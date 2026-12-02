@@ -259,6 +259,29 @@ function hasUserTextOutside(rel: string, stripped: string, config: NavoriConfig)
   });
 }
 
+/**
+ * What a retire path does with a file whose authorship came back `ours` (#1610): delete it
+ * (nothing but navori's blocks and scaffold), cut the managed blocks and keep the rest (the
+ * user wrote text outside them), or keep it whole (the blocks cannot be paired safely).
+ */
+export type RetireDecision =
+  | { kind: "remove" }
+  | { kind: "strip"; content: string }
+  | { kind: "keep" };
+
+/**
+ * The one criterion every retire path shares for an `ours` file (#1604, #1610): `content` is
+ * what is on disk at `rel`. Never a copy per route: the native twin is `retire_decision`.
+ */
+export function retireDecision(rel: string, content: string, config: NavoriConfig): RetireDecision {
+  const cut = stripManagedBlocks(rel, content);
+  if (cut.kind === "malformed") return { kind: "keep" };
+  if (cut.kind === "ok" && hasUserTextOutside(rel, cut.stripped, config)) {
+    return { kind: "strip", content: cut.stripped };
+  }
+  return { kind: "remove" };
+}
+
 /** The three answers `navoriAuthorship` can give. Only `ours` may be deleted. */
 export type NavoriAuthorship = "ours" | "newer" | "foreign" | "modified";
 
@@ -450,10 +473,9 @@ export function planOrphanRemoval(
       const authorship = navoriAuthorship(join(cwd, rel));
       if (authorship === "ours") {
         // Removing an engine removes its blocks, not the user's text (#1604).
-        const cut = stripManagedBlocks(rel, readFileSync(join(cwd, rel), "utf-8"));
-        if (cut.kind === "malformed") keep(rel, "modified");
-        else if (cut.kind === "ok" && hasUserTextOutside(rel, cut.stripped, config))
-          plan.strip.push(rel);
+        const decision = retireDecision(rel, readFileSync(join(cwd, rel), "utf-8"), config);
+        if (decision.kind === "keep") keep(rel, "modified");
+        else if (decision.kind === "strip") plan.strip.push(rel);
         else plan.remove.push(rel);
       } else keep(rel, authorship);
       return;

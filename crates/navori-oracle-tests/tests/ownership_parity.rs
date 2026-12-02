@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use navori_core::handoff::ownership::{Ownership, read_ownership};
+use navori_core::js_json;
+use navori_core::render::removable::{RetireDecision, retire_decision};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use serde_json::{Value, json};
@@ -161,6 +163,121 @@ proptest! {
         let rust = read_ownership(&tree, "feat", Some(DIR)).map_err(|_| fail("delegated"))?;
         prop_assert_eq!(reply, rust.as_ref().map_or(Value::Null, to_json), "{}", doc);
     }
+}
+
+fn retire_prelude() -> String {
+    format!(
+        "const r = await import({:?});",
+        cli_module("lib/render/removable.ts")
+    )
+}
+
+static RETIRE: Shared = Shared::new(
+    retire_prelude,
+    "return r.retireDecision(request.rel, request.content, request.config);",
+);
+
+const SH_OPEN: &str = "# navori:managed start id=\"h\" source=\"s\" version=\"0.1.0\" hash=\"x\"";
+const SH_CLOSE: &str = "# navori:managed end id=\"h\"";
+const MD_OPEN: &str = "<!-- navori:managed id=\"m\" source=\"s\" version=\"0.1.0\" hash=\"x\" -->";
+const MD_CLOSE: &str = "<!-- /navori:managed id=\"m\" -->";
+const SIGNATURE: &str = "# navori:native-hook v=1 file=sha256:0000000000000000000000000000000000000000000000000000000000000000 impl=sha256:0000000000000000000000000000000000000000000000000000000000000000\n";
+
+/// The text pieces the cases are built from: scaffold, markers (CRLF and BOM variants included)
+/// and user text.
+fn pieces() -> Vec<String> {
+    let sh = format!("{SH_OPEN}\necho\n{SH_CLOSE}\n");
+    let md = format!("{MD_OPEN}\nbody\n{MD_CLOSE}\n");
+    vec![
+        "#!/usr/bin/env bash\n".to_owned(),
+        "\u{feff}".to_owned(),
+        SIGNATURE.to_owned(),
+        sh.clone(),
+        sh.replace('\n', "\r\n"),
+        md.clone(),
+        md.replace('\n', "\r\n"),
+        "---\nname: x\ndescription: y\n---\n\n".to_owned(),
+        "mine\n".to_owned(),
+        "# a comment\n".to_owned(),
+        "\n\n\n".to_owned(),
+        "# navori:managed-file x\n".to_owned(),
+        format!("{SH_OPEN}\necho\n"),
+        format!("{SH_CLOSE}\n"),
+        format!("{SH_OPEN}\n{SH_OPEN}\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        "# navori:user-section\n# user: extra rules\n".to_owned(),
+    ]
+}
+
+const RELS: [&str; 6] = [
+    ".claude/hooks/h.sh",
+    ".pi/navori/scripts/s.sh",
+    ".codex/agents/a.toml",
+    ".agents/skills/x/agents/openai.yaml",
+    ".claude/context/c.md",
+    ".claude/hooks/h.txt",
+];
+
+fn decision_json(decision: &RetireDecision) -> Value {
+    match decision {
+        RetireDecision::Remove => json!({ "kind": "remove" }),
+        RetireDecision::Keep => json!({ "kind": "keep" }),
+        RetireDecision::Strip(content) => json!({ "kind": "strip", "content": content }),
+    }
+}
+
+fn retire_matches(rel: &str, content: &str, config: &Value) -> Result<(), TestCaseError> {
+    let ts = RETIRE
+        .ask(&json!({ "rel": rel, "content": content, "config": config }))
+        .map_err(TestCaseError::fail)?;
+    let parsed = js_json::parse(&config.to_string()).ok_or_else(|| fail("config"))?;
+    let rust = decision_json(&retire_decision(rel, content, &parsed));
+    prop_assert_eq!(ts, rust, "{} {:?}", rel, content);
+    Ok(())
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// The retire criterion (`retireDecision`) reads every combination of scaffold, markers and
+    /// user text the same in both implementations.
+    // Covers: R73, R74
+    #[test]
+    fn retire_decision_matches_the_ts(
+        picks in prop::collection::vec(0..16usize, 1..5),
+        rel in 0..RELS.len(),
+        areas in prop::bool::ANY,
+    ) {
+        let pool = pieces();
+        let content: String = picks.iter().map(|i| pool[*i].as_str()).collect();
+        let config = if areas {
+            json!({ "project": { "criticalAreas": ["billing"], "legacyPaths": ["old/"] } })
+        } else {
+            json!({})
+        };
+        retire_matches(RELS[rel], &content, &config)?;
+    }
+}
+
+/// Overlapping blocks, a leftover marker and a lone BOM-prefixed block, one by one.
+// Covers: R73, R74
+#[test]
+fn retire_decision_named_edge_cases_match_the_ts() -> Result<(), TestCaseError> {
+    let config = json!({});
+    let cases = [
+        format!("\u{feff}{SH_OPEN}\necho\n{SH_CLOSE}\nmine\n"),
+        format!("{SH_OPEN}\r\necho\r\n{SH_CLOSE}\r\nmine\r\n"),
+        format!("{SIGNATURE}{SH_OPEN}\necho\n{SH_CLOSE}\n"),
+        format!("{SIGNATURE}{SH_OPEN}\necho\n{SH_CLOSE}\nmine\n"),
+        format!("{SH_OPEN}\n{SH_OPEN}\necho\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        format!("{SH_OPEN}\necho\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        format!("# navori:managed-file x\n{SH_OPEN}\necho\n{SH_CLOSE}\n"),
+    ];
+    for rel in RELS {
+        for content in &cases {
+            retire_matches(rel, content, &config)?;
+        }
+    }
+    Ok(())
 }
 
 /// A missing record and a directory in its place read as no ownership.
