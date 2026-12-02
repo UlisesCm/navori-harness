@@ -32,9 +32,8 @@ static GNU_UTF8: LazyLock<Result<Policy, regex::Error>> =
 static C: LazyLock<Result<Policy, regex::Error>> = LazyLock::new(|| Policy::new(Locale::C));
 
 /// Apply the shared skeleton/live/segment transforms and this hook's two block rules.
-pub(super) fn reason(cmd: &str, locale: Locale) -> Result<Option<String>, Failure> {
-    let rules = Rules::get(locale);
-    let policy = match locale {
+pub(super) fn reason(cmd: &str, rules: &Rules) -> Result<Option<String>, Failure> {
+    let policy = match rules.locale {
         Locale::Utf8 => &UTF8,
         Locale::GnuUtf8 => &GNU_UTF8,
         Locale::C => &C,
@@ -65,4 +64,27 @@ pub(super) fn reason(cmd: &str, locale: Locale) -> Result<Option<String>, Failur
         ));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Policy patterns compile on first use, so nothing at runtime proves they are all valid.
+    #[test]
+    fn every_policy_pattern_compiles() {
+        for locale in [Locale::Utf8, Locale::GnuUtf8, Locale::C] {
+            assert!(Policy::new(locale).is_ok(), "{locale:?}");
+        }
+    }
+
+    /// A broken inert pattern is a failure (fail closed), never "no reason to block".
+    #[test]
+    fn broken_inert_rules_fail_closed() {
+        for locale in [Locale::Utf8, Locale::GnuUtf8, Locale::C] {
+            let rules = Rules::broken(locale);
+            let reason = reason("sleep 1 &", &rules);
+            assert!(reason.is_err(), "{locale:?}: {reason:?}");
+        }
+    }
 }

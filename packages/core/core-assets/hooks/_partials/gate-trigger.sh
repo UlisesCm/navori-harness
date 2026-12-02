@@ -47,7 +47,7 @@ has_trigger_token() {
   # bash×zsh differential suite.
   local _input="$1" _tok _nl=$'\n'
   local _toks="${TRIGGER_TOKENS// /$_nl}"
-  while IFS= read -r _tok; do
+  while LC_ALL=C IFS= read -r _tok; do
     [ -n "$_tok" ] || continue
     case "$_input" in *"$_tok"*) return 0 ;; esac
   done <<< "$_toks"
@@ -162,7 +162,7 @@ navori_count_triggers() {
   # an empty segment is skipped, as an empty `printf` never produced a match.
   # grep -c exits 1 on zero matches (and pipefail may add a failure): the
   # printed count is what counts, normalised to 0 so `set -e` callers survive.
-  navori_trigger_hits=$(while IFS= read -r segment; do
+  navori_trigger_hits=$(while LC_ALL=C IFS= read -r segment; do
     segment="${segment#"${segment%%[![:space:]]*}"}"        # strip leading ws
     # FIX C: peel wrappers so `(git …`, `\git`, `command git …` and
     # `VAR=val git …` all reduce to a plain `git …` before matching.

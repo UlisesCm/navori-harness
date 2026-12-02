@@ -34,7 +34,10 @@
         "packages/cli/src/__tests__/repo-config-gate.test.ts",
         "package.json",
         "scripts/js/asset-suites.mjs",
-        "scripts/js/post-cutover-check.mjs"
+        "scripts/js/post-cutover-check.mjs",
+        "scripts/js/hook-verdict-replay.mjs",
+        "scripts/js/rust-hook-adapter.mjs",
+        "packages/cli/src/__tests__/hook-verdict-replay.test.ts"
       ],
       "hookPaths": [
         "packages/core/core-assets/hooks/**",

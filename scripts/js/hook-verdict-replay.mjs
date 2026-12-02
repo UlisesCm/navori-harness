@@ -329,6 +329,21 @@ function readEvents(spool) {
 }
 
 /**
+ * Environment of one native (`--impl rust`) case. On Darwin the child runs with `LC_ALL=C`: the
+ * native PII lane defers by design under the BSD locale, so without it that lane would never be
+ * compared. The oracle corpus is locale-independent for ASCII, so the pin changes no verdict. It
+ * is set after the case's own variables and keyed on the platform only (no flag or env var turns it
+ * off); Linux keeps its environment unchanged. The shell half never goes through here.
+ *
+ * @param {Record<string, string>} env case environment
+ * @param {string} [platform]
+ * @returns {Record<string, string>}
+ */
+export function nativeCaseEnv(env, platform = process.platform) {
+  return platform === "darwin" ? { ...env, LC_ALL: "C" } : env;
+}
+
+/**
  * Runs `cases` in one mode and returns one verdict per case, in order.
  *
  * @param {CaseKey[]} cases
@@ -402,7 +417,7 @@ export function runMode(cases, mode, { resolveHook, runHookBatch, binary, timeou
         return { input, env, cwd, args };
       });
       const outputs = impl === "rust" ? batchCases.map((c, n) => {
-        const result = runRustHook({ binary, script: hookPath, timeoutMs, ...c });
+        const result = runRustHook({ binary, script: hookPath, timeoutMs, ...c, env: nativeCaseEnv(c.env) });
         if (result.modeDeferred) return { deferred: true };
         // Only where the recorded shell also died on the missing tool (`command not found`).
         if (result.toolDeferred && cases[indexes[n]].expected?.[mode]?.status === 127) {

@@ -35,14 +35,14 @@ _pii_external() {
   local _hre="[A-Za-z][A-Za-z0-9+.-]*://[^/?#\"'[:space:]]*"
   local _urls
   _urls=$(printf '%s\n' "$_seg" | grep -oE "$_hre" 2>/dev/null) || [ "$?" -eq 1 ]
-  while IFS= read -r _line; do
+  while LC_ALL=C IFS= read -r _line; do
     [ -n "$_line" ] || continue
     _found=1
     _pii_local "${_line#*://}" || return 0
   done <<<"$_urls"
   [ "$_found" -eq 1 ] && return 1
   # No scheme: local only when one word is a local host[:port][/path].
-  while IFS= read -r _w; do
+  while LC_ALL=C IFS= read -r _w; do
     case "$_w" in "" | -*) continue ;; esac
     _w="${_w#[\"\']}"
     _w="${_w%%/*}"
@@ -93,7 +93,7 @@ navori_pii_bash_check() {
   navori_inert_segments
   # Per live segment; a heredoc opener widens that segment to the whole command (the body is
   # the request body).
-  while IFS= read -r _seg; do
+  while LC_ALL=C IFS= read -r _seg; do
     [ -n "$_seg" ] || continue
     _pii_is_request "$_seg" || continue
     _pii_external "$_seg" || continue
