@@ -112,8 +112,12 @@ export function validateR17Debt(list) {
     seen.add(cell);
   }
 }
-/** R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest). */
-export const POST_CUTOVER_BUDGET_S = 300;
+/**
+ * R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest).
+ * Temporarily 900: `cargo test` alone takes 350-551 s there, with three navori-hooks binaries
+ * running in series (#1881 brings the budget back to 300 s).
+ */
+export const POST_CUTOVER_BUDGET_S = 900;
 /** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), kept as a regression guard. */
 export const POST_CUTOVER_CI_BUDGET_S = 600;
 

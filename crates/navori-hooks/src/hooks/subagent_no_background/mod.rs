@@ -17,6 +17,7 @@ pub use crate::shell::capture::{CaptureContext, ShellDialect};
 pub use crate::shell::payload::{Extractor, Profile};
 
 use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::shell::inert::Rules;
 use crate::shell::{capture, payload};
 
 /// Hosts that register this hook: Codex has no subagent identity to gate on.
@@ -173,6 +174,6 @@ fn evaluate_fields(fields: &Fields, profile: Profile) -> Result<Evaluation, Fail
         ))));
     }
     Ok(result(
-        inert::reason(&fields.command, profile.locale)?.as_deref(),
+        inert::reason(&fields.command, Rules::get(profile.locale))?.as_deref(),
     ))
 }

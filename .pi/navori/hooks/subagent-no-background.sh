@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:ce1247ef8afe10db67d80ba765c09ab6ce4d590b5f8fbf2a01e121352c564b34 impl=sha256:0405ab2b23bb2b5872d6b81e62a47f76a303d006f96d31f9c11f32041f772c7e
-# navori:managed start id="subagent-no-background-base" hash="1d6587e4" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f386de9f7dd4c7596edadf8d5c0828bba1af84a1d3fa3618358890cbcf939e44 impl=sha256:8ffd6a790cf06498ad86a5920fcfbc83d034ac859a0d792a2680ba3971527d51
+# navori:managed start id="subagent-no-background-base" hash="88eb6594" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -157,15 +157,15 @@ extract_cmd() {
 _payload_fields_read() {
   local _pf_spec _pf_val _pf_end _pf_extra
   for _pf_spec in "$@"; do
-    IFS= read -r -d '' _pf_val || return 1
+    LC_ALL=C IFS= read -r -d '' _pf_val || return 1
     # Suffix removal is quadratic in bash even without a newline. Only values
     # ending in one need command substitution's native trailing-newline trim.
     case "$_pf_val" in *$'\n') _pf_val=$(printf '%s' "$_pf_val") ;; esac
     printf -v "${_pf_spec%%=*}" '%s' "$_pf_val" || return 1
   done
-  IFS= read -r -d '' _pf_end || return 1
+  LC_ALL=C IFS= read -r -d '' _pf_end || return 1
   [ "$_pf_end" = END ] || return 1
-  if IFS= read -r -d '' _pf_extra; then return 1; fi
+  if LC_ALL=C IFS= read -r -d '' _pf_extra; then return 1; fi
   [ -z "$_pf_extra" ] || return 1
   return 0
 }
@@ -575,7 +575,7 @@ case "$cmd" in
   *'<<'*) _hd_scan=1 ;;
   *) _hd_scan=0 ;;
 esac
-while [ "$_hd_scan" = 1 ] && IFS= read -r _line; do
+while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # BOUNDED WORK (#511): the ceiling is checked HERE, per line, instead of by
   # counting first — the loop is the only thing the count would protect, so
   # stopping inside it costs at most LINE_MAX cheap iterations and saves a

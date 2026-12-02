@@ -10,7 +10,6 @@ use std::fs::File;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// What a discard destroys, as `_dsc_dirty` measures it.
@@ -161,18 +160,20 @@ fn stopped() -> bool {
 /// [`Children`]: stdin and stderr null, stdout piped when `piped` and null otherwise.
 ///
 /// [`git`]'s search reads permission bits, not the caller's access (another user's executable, a
-/// `noexec` mount). When the resolved path cannot be executed, the call runs again with the bare
-/// name, so `execvp` skips that entry as it would have, and the process keeps the bare name.
+/// `noexec` mount, a missing or unreadable `#!` interpreter). When the resolved path cannot be
+/// executed (`PermissionDenied` or `NotFound`), the call runs again with the bare name, so
+/// `execvp` skips that entry as it would have. No state is kept: each call decides alone.
 fn finish(command: &mut Command, piped: bool) -> io::Result<Output> {
     if stopped() {
         return Err(io::Error::other("the evaluation was abandoned"));
     }
     let mut child = match quiet(command, piped).spawn() {
         Err(error)
-            if error.kind() == io::ErrorKind::PermissionDenied
-                && command.get_program() != OsStr::new(BARE_GIT) =>
+            if matches!(
+                error.kind(),
+                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+            ) && command.get_program() != OsStr::new(BARE_GIT) =>
         {
-            GIT_DENIED.store(true, Ordering::Relaxed);
             quiet(&mut bare(command), piped).spawn()?
         }
         spawned => spawned?,
@@ -223,16 +224,10 @@ fn capture(command: &mut Command) -> Option<String> {
 /// child's working directory). Anything else keeps the bare name.
 fn git() -> &'static OsStr {
     static GIT: OnceLock<OsString> = OnceLock::new();
-    if GIT_DENIED.load(Ordering::Relaxed) {
-        return OsStr::new(BARE_GIT);
-    }
     GIT.get_or_init(|| resolve_git(std::env::var_os("PATH").as_deref()))
 }
 
 const BARE_GIT: &str = "git";
-
-/// Set once the resolved `git` could not be executed (see [`finish`]): from then on, the bare name.
-static GIT_DENIED: AtomicBool = AtomicBool::new(false);
 
 /// [`git`]'s search over `path`: the first absolute entry holding an executable regular file
 /// named `git`, or the bare name when the search cannot match `execvp` exactly.
@@ -534,31 +529,55 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_resolved_git_the_caller_cannot_execute_falls_back_to_the_bare_name() -> TestResult {
-        let root = std::env::temp_dir().join(format!("navori-git-denied-{}", std::process::id()));
+    /// Two `PATH` entries: `bad/git` (executable, `#!` interpreter `interpreter`, `None` for a
+    /// missing one) then `ok/git`, which prints `usable`. Returns the root and the `PATH`.
+    fn denied_then_usable(
+        tag: &str,
+        interpreter: Option<u32>,
+    ) -> Result<(PathBuf, OsString), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("navori-git-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let (denied, usable) = (root.join("a"), root.join("b"));
-        for (dir, mode, word) in [(&denied, 0o010, "denied"), (&usable, 0o755, "usable")] {
-            std::fs::create_dir_all(dir)?;
-            let git = dir.join("git");
-            install_executable(&git, &format!("#!/bin/sh\necho {word}\n"), mode)?;
-        }
-        let path = OsString::from(format!("{}:{}", denied.display(), usable.display()));
-        // Mode 0o010 passes `resolve_git`'s bit test, but only the group may execute it.
+        let (bad, ok) = (root.join("bad"), root.join("ok"));
+        std::fs::create_dir_all(&bad)?;
+        std::fs::create_dir_all(&ok)?;
+        let shebang = match interpreter {
+            // Mode 0644: Linux refuses to exec it (EACCES) even for root.
+            Some(mode) => {
+                let path = bad.join("interpreter");
+                install_executable(&path, "#!/bin/sh\n", mode)?;
+                path.display().to_string()
+            }
+            None => root.join("missing-interpreter").display().to_string(),
+        };
+        install_executable(&bad.join("git"), &format!("#!{shebang}\n"), 0o755)?;
+        install_executable(&ok.join("git"), "#!/bin/sh\necho usable\n", 0o755)?;
+        let path = OsString::from(format!("{}:{}", bad.display(), ok.display()));
+        Ok((root, path))
+    }
+
+    /// The retry runs the bare name and keeps no state: the next resolution is untouched.
+    fn assert_falls_back(tag: &str, interpreter: Option<u32>, first: io::ErrorKind) -> TestResult {
+        let (root, path) = denied_then_usable(tag, interpreter)?;
         let resolved = resolve_git(Some(&path));
-        assert_eq!(resolved, denied.join("git").into_os_string());
-        if Command::new(&resolved).output().is_ok() {
-            // Root executes any file with an execute bit: nothing to fall back from.
-            std::fs::remove_dir_all(root)?;
-            return Ok(());
-        }
+        assert_eq!(resolved, root.join("bad").join("git").into_os_string());
+        // The first spawn must really fail this way, or the test proves nothing.
+        let spawned = Command::new(&resolved).env("PATH", &path).output();
+        assert_eq!(spawned.map_err(|e| e.kind()).err(), Some(first));
         let mut command = Command::new(&resolved);
         command.env("PATH", &path).arg("--version");
         let output = finish(&mut command, true)?;
         assert_eq!(output.stdout, b"usable\n");
-        assert_eq!(git(), OsStr::new(BARE_GIT));
         std::fs::remove_dir_all(root)?;
         Ok(())
+    }
+
+    #[test]
+    fn a_git_with_an_unexecutable_interpreter_falls_back_to_the_bare_name() -> TestResult {
+        assert_falls_back("eacces", Some(0o644), io::ErrorKind::PermissionDenied)
+    }
+
+    #[test]
+    fn a_git_with_a_missing_interpreter_falls_back_to_the_bare_name() -> TestResult {
+        assert_falls_back("enoent", None, io::ErrorKind::NotFound)
     }
 }

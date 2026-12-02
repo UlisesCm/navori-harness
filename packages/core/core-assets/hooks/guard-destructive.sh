@@ -869,8 +869,8 @@ if [ "$nv_engine" = pi ]; then
     block "pi --no-extensions starts an agent without Navori's guards (no extension, no bridge, no hooks)" unspecified
   fi
   if [ "$nv_pi_rules" != "-" ]; then
-    _pr_segs=$(printf '%s' "$segments" | tr -d "'\"" | tr -s '[:blank:]' ' ')
-    while IFS= read -r _seg; do
+    _pr_segs=$(printf '%s' "$segments" | LC_ALL=C tr -d "'\"" | LC_ALL=C tr -s '[:blank:]' ' ')
+    while LC_ALL=C IFS= read -r _seg; do
       _seg=${_seg# }
       _seg=${_seg% }
       [ -n "$_seg" ] || continue
@@ -1001,7 +1001,7 @@ if [ -n "$_dsc_cands" ]; then
   _dsc_home=$(payload_field cwd 2>/dev/null || true)
   [ -n "$_dsc_home" ] || _dsc_home=$PWD
   _dsc_cur=$_dsc_home
-  while IFS= read -r _seg; do
+  while LC_ALL=C IFS= read -r _seg; do
     case "$_seg" in
       'cd' | 'cd '*)
         _dsc_arg=${_seg#cd}
@@ -1016,7 +1016,7 @@ if [ -n "$_dsc_cands" ]; then
     _dsc_dir=$_dsc_cur
     _dsc_c=0 _dsc_sub="" _dsc_want="" _dsc_kind=""
     _dsc_hard=0 _dsc_staged=0 _dsc_wt=0 _dsc_force=0 _dsc_dry=0 _dsc_all=0 _dsc_dot=0
-    while IFS= read -r _t; do
+    while LC_ALL=C IFS= read -r _t; do
       [ -n "$_t" ] || continue
       _dsc_c=$((_dsc_c + 1))
       [ "$_dsc_c" -gt 1 ] || continue   # the `git` word itself

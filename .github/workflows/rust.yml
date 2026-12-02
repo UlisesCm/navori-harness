@@ -42,6 +42,19 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
+  # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
+  # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
+  bash-52:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Bash is 5.2
+        run: |
+          bash -c 'echo "$BASH_VERSION"'
+          bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 5.2 ]'
+      - run: rustup show active-toolchain
+      - run: cargo test -p navori-hooks --locked --test guard_pii_bash --test bash52_read --test subagent_no_background --test guard_destructive --test guard_copy_dest
+
   oracle:
     runs-on: ubuntu-latest
     steps:

@@ -13,7 +13,10 @@ pub mod ownership;
 pub mod parallel;
 pub mod review;
 pub mod review_check;
+pub mod review_edit_binding;
 pub mod review_evidence;
+pub mod review_gate;
+pub mod review_produce;
 
 use crate::js_json::{JsObject, JsValue};
 

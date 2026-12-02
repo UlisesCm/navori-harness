@@ -103,7 +103,7 @@ pub fn iso_utc_ms(text: &str) -> Option<i64> {
 }
 
 /// `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/`.
-fn uuid(text: &str) -> bool {
+pub(super) fn uuid(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     parts.len() == 5
         && parts
@@ -130,26 +130,26 @@ fn number_is(value: Option<&JsValue>, expected: f64) -> bool {
 
 /// The identity half shared by the stamp, the evidence and the gate run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct IdentityFields {
-    fingerprint: String,
-    base: Option<String>,
-    gate: Option<String>,
-    inputs: String,
+pub(super) struct IdentityFields {
+    pub(super) fingerprint: String,
+    pub(super) base: Option<String>,
+    pub(super) gate: Option<String>,
+    pub(super) inputs: String,
 }
 
 /// `sameIdentity(a, b)`.
-fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
+pub(super) fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
     a == b
 }
 
 /// `IdentityShape`, parsed: the identity, `head`, `startedAt`, `reviewer` and `ownership`.
 #[derive(Debug, Clone)]
-struct Shape {
-    identity: IdentityFields,
-    head: String,
-    started_at: String,
-    reviewer: Option<JsValue>,
-    ownership: Option<String>,
+pub(super) struct Shape {
+    pub(super) identity: IdentityFields,
+    pub(super) head: String,
+    pub(super) started_at: String,
+    pub(super) reviewer: Option<JsValue>,
+    pub(super) ownership: Option<String>,
 }
 
 /// Keys a strict object accepts: required ones must be present, optional ones may be.
@@ -182,11 +182,11 @@ fn shape(o: &JsObject) -> Option<Shape> {
 
 /// `ReviewStampSchema`, parsed.
 #[derive(Debug, Clone)]
-struct Stamp {
-    nonce: String,
-    feature: String,
-    target: Option<String>,
-    shape: Shape,
+pub(super) struct Stamp {
+    pub(super) nonce: String,
+    pub(super) feature: String,
+    pub(super) target: Option<String>,
+    pub(super) shape: Shape,
 }
 
 /// `ReviewEditBindingSchema`.
@@ -257,7 +257,7 @@ impl Evidence {
     }
 }
 
-fn parse_evidence(value: &JsValue) -> Option<Evidence> {
+pub(super) fn parse_evidence(value: &JsValue) -> Option<Evidence> {
     let JsValue::Object(o) = value else {
         return None;
     };
@@ -329,12 +329,12 @@ fn canonical(value: &JsValue) -> Option<String> {
     }
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(super) fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
 /// `sealDigest(sidecar, body)`.
-fn seal_digest(sidecar: &Sidecar, body: &JsObject) -> Option<String> {
+pub(super) fn seal_digest(sidecar: &Sidecar, body: &JsObject) -> Option<String> {
     let mut head = JsObject::new();
     head.insert("feature", JsValue::string(&sidecar.feature));
     head.insert("verdict", sidecar.verdict.clone());
@@ -372,7 +372,11 @@ fn artifact(root: &StateRoot, name: &str) -> Result<String, Unmodeled> {
 }
 
 /// `readStamp(root, feature, nonce)`.
-fn read_stamp(root: &StateRoot, feature: &str, nonce: &str) -> Result<Option<Stamp>, Unmodeled> {
+pub(super) fn read_stamp(
+    root: &StateRoot,
+    feature: &str,
+    nonce: &str,
+) -> Result<Option<Stamp>, Unmodeled> {
     let path = artifact(root, &format!("review_{feature}.{nonce}.begin.json"))?;
     let Ok(meta) = std::fs::metadata(&path) else {
         return Ok(None);
@@ -387,7 +391,11 @@ fn read_stamp(root: &StateRoot, feature: &str, nonce: &str) -> Result<Option<Sta
 
 /// `ReviewGateSchema` checks, then `reviewGateDigest(root, stamp)`: the digest of a finished,
 /// matching gate run whose log still ends green, or `Ok(None)` where the TS throws.
-fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>, Unmodeled> {
+pub(super) fn review_gate_digest(
+    root: &StateRoot,
+    stamp: &Stamp,
+    target: Option<&str>,
+) -> Result<Option<String>, Unmodeled> {
     let path = artifact(
         root,
         &format!("review_{}.{}.gate.json", stamp.feature, stamp.nonce),
@@ -409,6 +417,7 @@ fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>,
         || run.nonce != stamp.nonce
         || run.cwd != root.cwd
         || Some(&run.target) != stamp.target.as_ref()
+        || target.is_some_and(|t| run.target != t)
         || !same_identity(&stamp.shape.identity, &run.identity)
         || run.started_at < stamp.shape.started_at
         || run.finished_at < run.started_at
@@ -587,7 +596,7 @@ pub fn check_sealed_evidence(
         return invalid;
     }
     if let Some(gate_run) = &evidence.gate_run
-        && review_gate_digest(root, &stamp)?.as_ref() != Some(gate_run)
+        && review_gate_digest(root, &stamp, None)?.as_ref() != Some(gate_run)
     {
         return invalid;
     }
@@ -616,12 +625,28 @@ pub struct EvidenceOptions<'a> {
     pub timeout: Option<Duration>,
 }
 
+/// `currentIdentity(root, options)` with what `begin` also reports.
+pub(super) struct Current {
+    pub(super) identity: IdentityFields,
+    pub(super) head: String,
+    pub(super) index_diverges: bool,
+}
+
 /// `currentIdentity(root, options)`.
 fn current_identity(
     root: &StateRoot,
     options: &EvidenceOptions<'_>,
     env: &Env,
 ) -> Option<(IdentityFields, String)> {
+    current_identity_full(root, options, env).map(|c| (c.identity, c.head))
+}
+
+/// `currentIdentity(root, options)`, with `indexDiverges`.
+pub(super) fn current_identity_full(
+    root: &StateRoot,
+    options: &EvidenceOptions<'_>,
+    env: &Env,
+) -> Option<Current> {
     let computed;
     let content = match options.current_content {
         Some(content) => content,
@@ -638,15 +663,16 @@ fn current_identity(
     };
     let content = content.as_ref().ok()?;
     let evidence = evidence_identity(Path::new(&root.cwd), options.gate).ok()?;
-    Some((
-        IdentityFields {
+    Some(Current {
+        identity: IdentityFields {
             fingerprint: content.fingerprint.clone(),
             base: content.base.clone(),
             gate: (!options.gate.is_empty()).then_some(evidence.gate),
             inputs: evidence.inputs,
         },
-        content.head.clone(),
-    ))
+        head: content.head.clone(),
+        index_diverges: content.index_diverges,
+    })
 }
 
 /// `process.env.CODEX_THREAD_ID` is set and not empty.

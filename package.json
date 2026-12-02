@@ -53,7 +53,7 @@
     "check:scoped": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore",
     "check": "bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets",
     "check:fast": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast",
-    "hooks:replay": "node scripts/js/frozen-ts.mjs > /dev/null && node scripts/js/hook-verdict-replay.mjs --impl rust --registered && node scripts/js/hook-verdict-replay.mjs --impl shell",
+    "hooks:replay": "node scripts/js/frozen-ts.mjs > /dev/null && NAVORI_RUST_BIN=target/debug/navori-rust node scripts/js/hook-verdict-replay.mjs --impl rust --registered && node scripts/js/hook-verdict-replay.mjs --impl shell",
     "test:assets": "node scripts/js/asset-suites.mjs"
   },
   "devDependencies": {

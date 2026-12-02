@@ -93,6 +93,7 @@ interface Replay {
     };
   }) => Promise<{ ok: boolean; cases: number; failure?: string }>;
   withActiveSession: (input: string) => string;
+  nativeCaseEnv: (env: Record<string, string>, platform?: string) => Record<string, string>;
   signedAssets: () => Promise<string>;
   createScratch: () => { cleanup: () => void };
   runMode: (
@@ -430,6 +431,42 @@ fs.writeFileSync(path.join(spool, 'e-1.json'), JSON.stringify({ v: 1, host: 'cla
     expect(replay.firstDifference(recorded as Verdict, silent as Verdict)).toMatchObject({
       field: "event",
     });
+  });
+
+  // Covers: R11
+  it("pins LC_ALL=C for the native child on Darwin only; the shell half is untouched", () => {
+    const env = { PATH: "/x", LC_ALL: "es_MX.UTF-8" };
+    expect(replay.nativeCaseEnv(env, "darwin")).toEqual({ PATH: "/x", LC_ALL: "C" });
+    expect(replay.nativeCaseEnv({ PATH: "/x" }, "darwin")).toEqual({ PATH: "/x", LC_ALL: "C" });
+    expect(replay.nativeCaseEnv(env, "linux")).toEqual(env);
+    expect(replay.nativeCaseEnv({ PATH: "/x" }, "linux")).not.toHaveProperty("LC_ALL");
+
+    // End to end through runMode: what each child really sees.
+    const dir = tmp();
+    const hook = join(dir, ".claude", "hooks", "fixture.sh");
+    mkdirp(dirname(hook));
+    writeFileSync(hook, 'printf "%s" "${LC_ALL-unset}"\n');
+    chmodSync(hook, 0o755);
+    const native = nativeFixture(dir, "process.stdout.write(process.env.LC_ALL ?? 'unset');");
+    const scratch = replay.createScratch();
+    try {
+      const cases = [base("{}")];
+      const [viaNative] = replay.runMode(cases, "off", {
+        resolveHook: () => hook,
+        binary: native,
+        impl: "rust",
+        scratch,
+      });
+      expect(viaNative?.stdout).toBe(process.platform === "darwin" ? "C" : "unset");
+      const [viaShell] = replay.runMode(cases, "off", {
+        resolveHook: () => hook,
+        runHookBatch,
+        scratch,
+      });
+      expect(viaShell?.stdout).toBe("unset");
+    } finally {
+      scratch.cleanup();
+    }
   });
 
   // Covers: R11, R12

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:0b2e60c27b3e49f49d039961b1e653c9fa32e931dc74297d7880ab20400ae75e impl=sha256:a798e8f9851850966c03cb669703fd48965e2f4bf51185cf467597cc09006381
-# navori:managed start id="implementer-no-markdown-base" hash="756a648e" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:23bd3c791b1049542dad88bce39e63fe81ae44a7cf6e547ea6a17cc341f2348a impl=sha256:c2252d7e95fe49272559f0bb32eab17a4da4c6124e98293a44b828bd9d78b3f4
+# navori:managed start id="implementer-no-markdown-base" hash="4e467618" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -152,15 +152,15 @@ extract_cmd() {
 _payload_fields_read() {
   local _pf_spec _pf_val _pf_end _pf_extra
   for _pf_spec in "$@"; do
-    IFS= read -r -d '' _pf_val || return 1
+    LC_ALL=C IFS= read -r -d '' _pf_val || return 1
     # Suffix removal is quadratic in bash even without a newline. Only values
     # ending in one need command substitution's native trailing-newline trim.
     case "$_pf_val" in *$'\n') _pf_val=$(printf '%s' "$_pf_val") ;; esac
     printf -v "${_pf_spec%%=*}" '%s' "$_pf_val" || return 1
   done
-  IFS= read -r -d '' _pf_end || return 1
+  LC_ALL=C IFS= read -r -d '' _pf_end || return 1
   [ "$_pf_end" = END ] || return 1
-  if IFS= read -r -d '' _pf_extra; then return 1; fi
+  if LC_ALL=C IFS= read -r -d '' _pf_extra; then return 1; fi
   [ -z "$_pf_extra" ] || return 1
   return 0
 }
