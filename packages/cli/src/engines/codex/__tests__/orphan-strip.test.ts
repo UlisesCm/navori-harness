@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { renderCodexEngine } from "../index.ts";
 import { readCliVersion } from "../../../lib/render/bundled-assets.ts";
 import { injectManagedSection } from "../../../lib/render/marker.ts";
+import { strippedWarning } from "../../../lib/render/removable.ts";
 import type { NavoriConfig } from "../../../lib/config/config.ts";
 
 /**
@@ -53,6 +54,7 @@ describe("collectOrphans (shared) via Codex — strip (#1610)", () => {
 
     expect(readFileSync(path, "utf-8")).toBe("# mia\n");
     expect(result.backupPath).not.toBeNull();
+    expect(result.warnings).toContain(strippedWarning(".codex/agents/ya-no-existe.toml"));
   });
 
   it("deletes the same orphan when nothing but the block is left", () => {
