@@ -50,7 +50,9 @@ static NODE: Shared = Shared::new(
          return null;\n\
        }\n\
        const fin = plan(request.root, request.config);\n\
+       const candidates = new Set(request.candidates || []);\n\
        return {\n\
+         strips: fin.pending.filter((p) => candidates.has(p.relPath) && !p.content.includes('navori:managed')).map((p) => [p.relPath, p.content]),\n\
          removals: fin.removals.map((r) => [path.relative(request.root, r.path), r.recursive === true]),\n\
          kept: fin.kept.map((k) => [path.isAbsolute(k.path) ? path.relative(request.root, k.path) : k.path, k.reason]),\n\
        };\n\
@@ -95,12 +97,26 @@ enum State {
     Edited,
     Newer,
     Foreign,
+    /// navori's block plus a line the user wrote after it (#1610): cut around, never deleted.
+    UserLine,
+    /// An opening marker with no close: kept whole.
+    Malformed,
 }
 
 fn place(path: &Path, id: &str, shell: bool, state: State) -> Result<(), TestCaseError> {
     match state {
         State::Missing => Ok(()),
         State::Ours => write(path, &block(id, "0.1.0", shell)),
+        State::UserLine => write(path, &format!("{}mine\n", block(id, "0.1.0", shell))),
+        State::Malformed => {
+            let whole = block(id, "0.1.0", shell);
+            let close = if shell {
+                "# navori:managed end"
+            } else {
+                "<!-- /navori:managed"
+            };
+            write(path, whole.rfind(close).map_or(&whole, |at| &whole[..at]))
+        }
         State::Edited => write(
             path,
             &block(id, "0.1.0", shell).replacen("Body.", "Mine.", 1),
@@ -180,6 +196,8 @@ fn state() -> BoxedStrategy<State> {
         State::Edited,
         State::Newer,
         State::Foreign,
+        State::UserLine,
+        State::Malformed,
     ])
     .boxed()
 }
@@ -228,6 +246,7 @@ fn rust_orphans(root: &Path, text: &str) -> Option<Value> {
     )
     .ok()?;
     Some(json!({
+        "strips": orphans.strips.iter().map(|s| json!([s.rel_path, s.content])).collect::<Vec<_>>(),
         "removals": orphans.removals.iter().map(|r| json!([r.rel_path, r.recursive])).collect::<Vec<_>>(),
         "kept": orphans.kept.iter().map(|k| json!([k.rel_path, k.reason.as_str()])).collect::<Vec<_>>(),
     }))
@@ -260,7 +279,17 @@ proptest! {
         }
         place(&root.join(".agents/skills/plan-simple/agents/openai.yaml"), "plan-simple-openai-policy", true, sidecar)?;
         let reply = NODE
-            .ask(&json!({ "root": root, "config": text }))
+            .ask(&json!({
+                "root": root,
+                "config": text,
+                "candidates": [
+                    ".codex/agents/old-agent.toml",
+                    ".agents/skills/old-skill/SKILL.md",
+                    ".agents/skills/plan-simple/agents/openai.yaml",
+                    ".codex/hooks/plan-gate.sh",
+                    ".codex/scripts/guard-search-routing.sh",
+                ],
+            }))
             .map_err(TestCaseError::fail)?;
         prop_assume!(reply.get("threw").is_none());
         let rust = rust_orphans(&root, &text).ok_or_else(|| fail("unexpected delegate"))?;

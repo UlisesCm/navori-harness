@@ -47,7 +47,7 @@ import {
 import { renderPiExtensionSource } from "./extension-source.ts";
 import { activePiHookBindings, piHookPath, type PiHookBinding } from "./hook-bindings.ts";
 import { buildPiPermissionRules, collectShellPermissionRules } from "../shared/permission-rules.ts";
-import { navoriAuthorship } from "../../lib/render/removable.ts";
+import { navoriAuthorship, strippedWarning } from "../../lib/render/removable.ts";
 import {
   buildLocalSkillPointerContent,
   classifyLocalSkills,
@@ -285,6 +285,14 @@ function mcpRoleDiagnostics(
 }
 
 /**
+ * A Pi hook or script: marker-managed shell, like any hook, so its blocks can be cut around the
+ * user's text (#1610) instead of judged whole by Pi's validators.
+ */
+export function isPiShellScript(rel: string): boolean {
+  return /^\.pi\/navori\/(hooks\/[a-z0-9-]+|scripts\/[A-Za-z0-9_][A-Za-z0-9_./-]*)\.sh$/.test(rel);
+}
+
+/**
  * Who wrote a `.pi/**` file, judged ONLY by Pi's own validators (spec 0047 R11). The generic
  * prune test reads `navori:managed ... version=` or a `$navori` key, neither of which Pi's
  * strict JSON / `navori:managed-file` headers carry, so it cannot answer for them. `ours` needs
@@ -297,7 +305,7 @@ export function piOwnershipVerdict(cwd: string, rel: string): "ours" | "modified
   const stats = lstatSync(path, { throwIfNoEntry: false });
   if (!stats?.isFile() || stats.isSymbolicLink()) return "foreign";
   // Hook scripts are marker-managed (shell comments) with a user-section, not whole-file owned.
-  if (/^\.pi\/navori\/(hooks\/[a-z0-9-]+|scripts\/[A-Za-z0-9_][A-Za-z0-9_./-]*)\.sh$/.test(rel)) {
+  if (isPiShellScript(rel)) {
     const authorship = navoriAuthorship(path, undefined, { verifyHash: true });
     return authorship === "ours" ? "ours" : authorship === "foreign" ? "foreign" : "modified";
   }
@@ -740,6 +748,11 @@ export function preparePiEngine(
         : collected.pending),
       ...(!collided ? piPending : []),
     ];
+    // #1610: an orphan whose blocks were cut keeps the user's text; a collided Pi generation
+    // drops the `.pi/navori/**` ones, so only the writes that survive are reported.
+    for (const rel of collected.stripped ?? []) {
+      if (pending.some((write) => write.relPath === rel)) warnings.push(strippedWarning(rel));
+    }
     if (!collided)
       finalizeNativeHooks({
         cwd,

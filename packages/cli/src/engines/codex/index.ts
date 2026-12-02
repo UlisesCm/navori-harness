@@ -103,7 +103,7 @@ import {
 } from "../../lib/assets/model-profile.ts";
 
 import { OwnedPathInventory, type SealedOwnedPaths } from "../shared/owned-path-inventory.ts";
-import { navoriAuthorship } from "../../lib/render/removable.ts";
+import { navoriAuthorship, strippedWarning } from "../../lib/render/removable.ts";
 import {
   CODEX_AGENTS_HEADER,
   CODEX_AGENTS_TRAILER,
@@ -554,6 +554,11 @@ export function prepareCodexEngine(
     // pruning old agent ids here too.
     for (const k of kept) {
       warnings.push(tc(lang).engine.keptOrphanCodex(k.path, k.reason));
+    }
+    // #1610: an orphan whose navori blocks were cut keeps the user's text; report it
+    // right after the kept ones, as the native twin does (`codex_engine.rs`).
+    for (const rel of collected.stripped ?? []) {
+      warnings.push(strippedWarning(rel));
     }
     for (const plugin of plugins) {
       for (const skill of plugin.skillAssets) {

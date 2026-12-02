@@ -47,6 +47,8 @@ import { getCoreRoot, readCliVersion } from "../../lib/render/bundled-assets.ts"
 import {
   isRemovableNavoriFile,
   navoriAuthorship,
+  retireDecision,
+  strippedWarning,
   type PristineOpts,
 } from "../../lib/render/removable.ts";
 import {
@@ -568,6 +570,8 @@ export function prepareClaudeEngine(
   // Declared here rather than beside the plugin sweeps below: the orchestrator
   // routing right under this line is the first thing that can retire a file.
   const removals: PendingRemoval[] = [];
+  /** Where a retire step queues what `retireDecision` answers for a file navori wrote (#1610). */
+  const retireSink: RetireSink = { cwd, config, removals, pending, warnings };
 
   // 1a-bis. Blocks addressed to the orchestrator (spec 0015, #573).
   //
@@ -593,7 +597,7 @@ export function prepareClaudeEngine(
     // bare id comes out on this render, whether the block still ships or not.
     const legacy = legacyContextPath(cwd, entry.asset.id);
     if (existsSync(legacy) && isRemovableNavoriFile(legacy, entry.asset.id)) {
-      removals.push({ path: legacy });
+      routeRetired({ path: legacy }, retireSink);
     }
     if (entry.newContent === null) {
       // The plan decided this block ships nowhere: `blocks.exclude`, a condition
@@ -603,7 +607,7 @@ export function prepareClaudeEngine(
       // off, out of a file they never learned exists.
       const dest = join(cwd, destRelPath);
       if (existsSync(dest) && isRemovableNavoriFile(dest, entry.asset.id)) {
-        removals.push({ path: dest });
+        routeRetired({ path: dest }, retireSink);
       }
       continue;
     }
@@ -630,7 +634,9 @@ export function prepareClaudeEngine(
     for (const [id, names] of Object.entries(RETIRED_CONTEXT_FILES)) {
       for (const name of names) {
         const path = join(cwd, ORCHESTRATOR_CONTEXT_DIR, name);
-        if (existsSync(path) && isRemovableNavoriFile(path, id)) removals.push({ path });
+        if (existsSync(path) && isRemovableNavoriFile(path, id)) {
+          routeRetired({ path }, retireSink);
+        }
       }
     }
   }
@@ -673,7 +679,7 @@ export function prepareClaudeEngine(
     // Same migration as the audience blocks (spec 0019 R2).
     const legacyIndex = legacyContextPath(cwd, AGENTS_INDEX_ID);
     if (existsSync(legacyIndex) && isRemovableNavoriFile(legacyIndex, AGENTS_INDEX_ID)) {
-      removals.push({ path: legacyIndex });
+      routeRetired({ path: legacyIndex }, retireSink);
     }
     const current = existsSync(destAbs) ? readFileSync(destAbs, "utf-8") : null;
     if (current !== file.output) {
@@ -1364,7 +1370,7 @@ export function prepareClaudeEngine(
       for (const removal of [planFlatSkillRemoval(cwd, id, id), planDirSkillRemoval(cwd, id, id)]) {
         if (!removal) continue;
         inspected += 1;
-        removals.push(removal);
+        routeRetired(removal, retireSink);
       }
     }
 
@@ -1414,7 +1420,7 @@ export function prepareClaudeEngine(
       for (const removal of [planFlatSkillRemoval(cwd, id, id), planDirSkillRemoval(cwd, id, id)]) {
         if (!removal) continue;
         inspected += 1;
-        removals.push(removal);
+        routeRetired(removal, retireSink);
       }
     }
 
@@ -1446,7 +1452,7 @@ export function prepareClaudeEngine(
       ]) {
         if (!removal) continue;
         inspected += 1;
-        removals.push(removal);
+        routeRetired(removal, retireSink);
       }
       // R39/R41 (spec 0026 T10): whichever shape survives (foreign or a newer
       // navori's) is reported, not silently left.
@@ -1479,7 +1485,7 @@ export function prepareClaudeEngine(
       const removal = planRetiredHookRemoval(cwd, retired.id, markerId);
       if (removal) {
         inspected += 1;
-        removals.push(removal);
+        routeRetired(removal, retireSink);
       }
       reportKeptRetired(
         warnings,
@@ -1501,7 +1507,7 @@ export function prepareClaudeEngine(
       const removal = planRetiredAgentRemoval(cwd, retired.id, markerId);
       if (removal) {
         inspected += 1;
-        removals.push(removal);
+        routeRetired(removal, retireSink);
       }
       reportKeptRetired(
         warnings,
@@ -1623,7 +1629,7 @@ export function prepareClaudeEngine(
       const removal = planFlatSkillRemoval(cwd, skill.id, skill.managedId);
       if (!removal) continue;
       inspected += 1;
-      removals.push(removal);
+      routeRetired(removal, retireSink);
     }
 
     // 8.9. Copies of the skills this workspace no longer writes (spec 0043 R3).
@@ -1900,6 +1906,34 @@ function composeClaudeSkill(
     }
   }
   return content;
+}
+
+/** Where a Claude retire step queues the answer of `retireDecision` (#1610). */
+interface RetireSink {
+  cwd: string;
+  config: NavoriConfig;
+  removals: PendingRemoval[];
+  pending: Array<{ path: string; content: string; status: RenderStatus }>;
+  warnings: string[];
+}
+
+/**
+ * A file navori wrote, judged `ours`, that nothing compares to a fresh render: delete it when
+ * only navori's blocks and scaffold are left, cut the blocks around the user's text (an
+ * update, which `commitWrites` backs up) with a `stripped` warning, or keep it whole when the
+ * blocks do not pair. `removal` is what the planner queued: a file, or a skill directory
+ * whose `SKILL.md` is its only child (the file is judged, the directory goes only on remove).
+ */
+function routeRetired(removal: PendingRemoval, sink: RetireSink): void {
+  const file = removal.recursive === true ? join(removal.path, "SKILL.md") : removal.path;
+  const rel = relative(sink.cwd, file);
+  const decision = retireDecision(rel, readFileSync(file, "utf-8"), sink.config);
+  if (decision.kind === "remove") sink.removals.push(removal);
+  else if (decision.kind === "keep") sink.warnings.push(`kept ${rel} — modified file`);
+  else {
+    sink.pending.push({ path: file, content: decision.content, status: "updated" });
+    sink.warnings.push(strippedWarning(rel));
+  }
 }
 
 /**

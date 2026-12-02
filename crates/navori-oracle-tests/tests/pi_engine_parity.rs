@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use navori_core::config;
+use navori_core::markers::{InjectOptions, MarkerMeta, inject_managed_section};
 use navori_core::render::collect::DiskView;
 use navori_core::render::native_hooks::embedded_native_hooks;
 use navori_core::render::pi_engine::{PiEngineInput, pi_observed, pi_seal, plan_pi_engine};
@@ -120,6 +121,29 @@ enum Edit {
     Orchestrator,
     /// The orchestrator path replaced by a symlink.
     OrchestratorLink,
+    /// An orphan hook: navori's block plus a line of the user's (cut around, #1610).
+    OrphanHookLine,
+    /// An orphan hook that holds only navori's block (deleted).
+    OrphanHookPristine,
+    /// An orphan script whose block is left open (kept whole).
+    OrphanScriptOpen,
+    /// An orphan skill with a line of the user's next to its block.
+    OrphanSkillLine,
+}
+
+/// navori's block, as a shell hook or a Markdown skill carries it.
+fn block(id: &str, shell: bool) -> String {
+    let meta = MarkerMeta {
+        source: Some("@navori/core".to_owned()),
+        version: Some("0.1.0".to_owned()),
+        fm_keys: None,
+        floor_version: None,
+    };
+    let options = InjectOptions {
+        shell,
+        ..InjectOptions::default()
+    };
+    inject_managed_section("", id, "Body.", &meta, options).output
 }
 
 fn apply_edit(root: &Path, edit: Edit) -> Result<(), TestCaseError> {
@@ -152,6 +176,26 @@ fn apply_edit(root: &Path, edit: Edit) -> Result<(), TestCaseError> {
             }
             Ok(())
         }
+        Edit::OrphanHookLine => write(
+            &root.join(".pi/navori/hooks/ghost.sh"),
+            &format!("{}# mine\n", block("ghost-base", true)),
+        ),
+        Edit::OrphanHookPristine => write(
+            &root.join(".pi/navori/hooks/ghost.sh"),
+            &block("ghost-base", true),
+        ),
+        Edit::OrphanScriptOpen => write(
+            &root.join(".pi/navori/scripts/ghost.sh"),
+            &block("ghost-script", true)
+                .split('\n')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Edit::OrphanSkillLine => write(
+            &root.join(".agents/skills/ghost/SKILL.md"),
+            &format!("{}# mine\n", block("ghost-base", false)),
+        ),
         Edit::HookBlock => {
             let path = root.join(".pi/navori/hooks/comment-draft-confirm.sh");
             match std::fs::read_to_string(&path) {
@@ -224,7 +268,7 @@ proptest! {
     #[test]
     fn pi_engine_matches_prepare_pi_engine(
         text in config(), first in config(), rendered in any::<bool>(),
-        edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink]),
+        edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink, Edit::OrphanHookLine, Edit::OrphanHookPristine, Edit::OrphanScriptOpen, Edit::OrphanSkillLine]),
     ) {
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
