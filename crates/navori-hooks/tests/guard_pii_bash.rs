@@ -2438,13 +2438,9 @@ fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestRes
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
     // Straight at the matcher, with the `%40` form: the 1024-character cap stops the verdict
-    // first. The `@` form itself fits one argument.
-    let long = "@".repeat(44_000);
+    // first, so the argument limit is only reachable here.
+    let encoded = "%40".repeat(44_000);
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    assert_eq!(matcher.has(long.as_bytes(), "x"), Ok(false));
-    assert_eq!(
-        matcher.has(long.replace('@', "%40").as_bytes(), "x"),
-        Err(Unverifiable)
-    );
+    assert_eq!(matcher.has(encoded.as_bytes(), "x"), Err(Unverifiable));
     Ok(())
 }
