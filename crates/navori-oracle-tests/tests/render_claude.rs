@@ -445,9 +445,15 @@ fn build_repo(root: &Path, recipe: &Recipe) {
     }
     let count = files.len().max(1);
     for (kind, index) in &recipe.edits {
-        let Some((_, text)) = files.get_mut(usize::from(*index) % count) else {
+        let Some((rel, text)) = files.get_mut(usize::from(*index) % count) else {
             continue;
         };
+        // Divergence retire-strip-user-text: a user tail on a retired file is cut around by Rust
+        // and deleted by the pinned TS (CLAUDE.md is not a retire path).
+        if *kind == 1 && rel.as_str() != "CLAUDE.md" && support::declared("retire-strip-user-text")
+        {
+            continue;
+        }
         match kind {
             0 => {
                 if let Some(at) = text.find("navori:managed")

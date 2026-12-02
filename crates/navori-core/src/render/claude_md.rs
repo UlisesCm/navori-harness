@@ -618,6 +618,7 @@ mod tests {
         }
     }
 
+    // Divergence: retire-strip-user-text
     /// #1610: the user's line next to the retired block is cut around, not deleted.
     #[test]
     fn cierre_sesion_context_file_with_a_user_line_is_stripped() {

@@ -204,6 +204,12 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
             rel,
             &format!(r#"{{"$navori":{{"managed":{managed}{version}}},"x":1}}"#),
         ),
+        // Divergence retire-strip-user-text: Rust keeps whole a file whose markers it cannot pair
+        // (the shapes the renderer never emits), the pinned TS deletes it; the pristine twin is
+        // compared instead.
+        Shape::Raw(_) if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
+        }
         Shape::Raw(text) => write(root, rel, &text.replace("ID", marker)),
         Shape::Symlink => {
             let real = format!("{rel}.real");
@@ -214,6 +220,11 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
         }
         Shape::Directory => {
             let _ = std::fs::create_dir_all(root.join(rel));
+        }
+        // Divergence retire-strip-user-text: the pinned TS deletes this file; Rust cuts around the
+        // user's line. Its pristine twin is compared instead.
+        Shape::UserLine if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
         }
         Shape::UserLine => write(
             root,
@@ -558,6 +569,8 @@ fn place_gated(root: &Path, rel: &str, content: &str, state: Gated) {
     match state {
         Gated::Absent => {}
         Gated::Pristine => write(root, rel, content),
+        // Divergence retire-strip-user-text: see `Shape::UserLine`.
+        Gated::Edited if support::declared("retire-strip-user-text") => write(root, rel, content),
         Gated::Edited => write(root, rel, &format!("{content}\nmine\n")),
         Gated::Newer => write(
             root,

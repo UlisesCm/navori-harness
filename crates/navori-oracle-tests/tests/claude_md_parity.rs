@@ -285,7 +285,13 @@ fn build_repo(root: &Path, recipe: &Recipe) {
         ] {
             let body = inject_managed_section("", id, "Legacy.\n", &meta, InjectOptions::default());
             // #1610: the user's line next to the block is cut around, an open block is kept.
-            let text = match recipe.context_edit {
+            // Divergence retire-strip-user-text: the pinned TS deletes a context file with a user
+            // line or an open block; those two edits are not applied.
+            let edit = match recipe.context_edit {
+                2 | 3 if support::declared("retire-strip-user-text") => 0,
+                other => other,
+            };
+            let text = match edit {
                 3 => format!("{}Mine.\n", body.output),
                 2 => body
                     .output
