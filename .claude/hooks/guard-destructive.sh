@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:097bc5ae8de4ed78196fcee4182bff0779f3480308bfbb5c26e55f0cf4ee532c impl=sha256:9f552f75026991674fb652909e2187aba6c6dc25ca1d2d91b0ba8fc4f9f2a807
-# navori:managed start id="guard-destructive-base" hash="280b1a75" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7d76a37c44352b3e302df354586bc56b785c26e0a719762673dbed13e37e6ba4 impl=sha256:8c1ccf7f0e65a571c6cf6f9954252b48b99030c7feb4cc3a18136698a4343f6b
+# navori:managed start id="guard-destructive-base" hash="1217147f" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1245,7 +1245,8 @@ navori_inert_skeleton
 # because the prose rule did not exist yet and a contact address "looked polite".
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
-# (entries shorter than 4 characters are ignored). No identifier resolvable → no verdict.
+# (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -1331,6 +1332,8 @@ navori_pii_verdict() {
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"
+    # Longer than the cap: could not verify (bash 3.2's `${//}` is cubic in the length).
+    [ "${#_v}" -le 1024 ] || exit 1
     if _pii_hits "$_v" "$_texts"; then
       if [ "$_src" = g ]; then exit 41; fi
       exit 42
@@ -2844,7 +2847,7 @@ navori_copy_dest_safe() {
     # root is under /private; never inspect or expand arbitrary symlinks.
     if (root ~ /^\/private\/(var|tmp)(\/|$)/ && p ~ /^\/(var|tmp)(\/|$)/)
       p = "/private" p
-    n = split(p, a, "/"); k = 0
+    n = split(p, a, /\//); k = 0
     for (i = 1; i <= n; i++) {
       if (a[i] == "" || a[i] == ".") continue
       if (a[i] == "..") { if (k > 0) k--; continue }
@@ -2858,7 +2861,7 @@ navori_copy_dest_safe() {
     return (p in files) || (tree && (p in dirs))
   }
   function base(p,    a,n) {
-    sub(/\/+$/, "", p); n = split(p, a, "/"); return a[n]
+    sub(/\/+$/, "", p); n = split(p, a, /\//); return a[n]
   }
   # Literal wrapper/global options only; unsupported copy contexts fail closed.
   function check(    i,v,argc,target,dir,recursive,noopts,x,s,d,j,move,wrapper,context,uncertain,k,c) {
