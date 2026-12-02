@@ -10,6 +10,7 @@ interface E2e {
   installPlan: (
     scenario: string,
     tarballs: string[],
+    prefix?: string,
   ) => { argv: string[]; env: Record<string, string> };
   unexpectedWarnings: (output: string, expected?: string[]) => string[];
   launcherNote: (output: string) => string | undefined;
@@ -52,7 +53,25 @@ const verify = await load<Verify>("activation-verify.mjs");
 describe("dist-e2e", () => {
   it("instala con npm, pnpm y npm sin scripts", () => {
     const tgz = ["/e2e/pkg/main.tgz", "/e2e/pkg/platform.tgz"];
-    expect(e2e.SCENARIOS).toEqual(["npm", "pnpm", "npm-ignore-scripts"]);
+    expect(e2e.SCENARIOS).toEqual([
+      "npm",
+      "pnpm",
+      "npm-ignore-scripts",
+      "npm-allow-scripts-blocked",
+    ]);
+    // a global install into a throwaway prefix that does NOT skip scripts itself: npm's policy does
+    const blocked = e2e.installPlan("npm-allow-scripts-blocked", tgz, "/p");
+    expect(blocked.argv.slice(0, 7)).toEqual([
+      "npx",
+      "-y",
+      "npm@12.2.3",
+      "install",
+      "--global",
+      "--prefix",
+      "/p",
+    ]);
+    expect(blocked.argv).not.toContain("--ignore-scripts");
+    expect(blocked.argv.slice(-2)).toEqual(tgz);
     expect(e2e.installPlan("npm", tgz).argv).not.toContain("--ignore-scripts");
     expect(e2e.installPlan("npm-ignore-scripts", tgz).argv).toContain("--ignore-scripts");
     const pnpm = e2e.installPlan("pnpm", tgz);
