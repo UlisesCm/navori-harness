@@ -2428,8 +2428,8 @@ fn the_probe_reads_the_email_as_read_user_email_does() -> TestResult {
     Ok(())
 }
 
-/// A needle whose encoded form does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the
-/// `@` entry fits, its `%40` form (three times as long) does not.
+/// A needle that does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the `%40` form of
+/// 44,000 `@` is 132,000 bytes, so the launch fails and the matcher answers `Unverifiable`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestResult {
