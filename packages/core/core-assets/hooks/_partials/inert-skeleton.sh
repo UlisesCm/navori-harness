@@ -110,7 +110,7 @@ case "$cmd" in
   *'<<'*) _hd_scan=1 ;;
   *) _hd_scan=0 ;;
 esac
-while [ "$_hd_scan" = 1 ] && IFS= read -r _line; do
+while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # BOUNDED WORK (#511): the ceiling is checked HERE, per line, instead of by
   # counting first — the loop is the only thing the count would protect, so
   # stopping inside it costs at most LINE_MAX cheap iterations and saves a
