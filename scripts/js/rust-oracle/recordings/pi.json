@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "tool": "pi",
+  "version": "0.9.0",
+  "responses": [
+    {
+      "args": [
+        "--version"
+      ],
+      "status": 0,
+      "stdout": "0.9.0\n",
+      "stderr": ""
+    }
+  ]
+}

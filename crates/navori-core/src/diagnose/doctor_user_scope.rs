@@ -9,7 +9,10 @@
 //! CLI delegates to the TS.
 
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::Duration;
+
+use regex::Regex;
 
 use crate::collate::{compare_ascii, default_locale_modeled};
 use crate::config::Config;
@@ -17,6 +20,7 @@ use crate::diagnose::doctor_machine::{Host, claude_user_dir, get, join_text, js_
 use crate::diagnose::health::{configured_engines, list_markers};
 use crate::js_json::{self, JsValue};
 use crate::process::Request;
+use crate::render::pi_projection::pi_map_migration_pending;
 use crate::workspace::patterns::Unmodeled;
 use crate::workspace::registry;
 
@@ -684,6 +688,202 @@ pub fn scan_foreign_harness(
 }
 
 // ---------------------------------------------------------------------------------------------
+// scanPiHealth
+// ---------------------------------------------------------------------------------------------
+
+/// `MIN_PI_VERSION`: the verified floor of the Pi runtime.
+pub const MIN_PI_VERSION: &str = "1.1.0";
+/// [`MIN_PI_VERSION`] as numbers.
+const MIN_PI: [u64; 3] = [1, 1, 0];
+/// `Number.MAX_SAFE_INTEGER`: a version part beyond it is unparseable to the TS.
+const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+/// `probePiVersion`'s limit (#268).
+const PI_PROBE_TIMEOUT: Duration = Duration::from_millis(5000);
+/// `execFileSync`'s default `maxBuffer`.
+const MAX_BUFFER: usize = 1024 * 1024;
+
+/// `PiHealth`: what `doctor` reports about the Pi runtime. Every finding is advisory and none
+/// flips `ok`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PiHealth {
+    /// The installed Pi when it is below [`MIN_PI_VERSION`], a prerelease or unparseable; `None`
+    /// when it is verified or absent.
+    pub version_unverified: Option<String>,
+    /// `defaultTools` (project, else user) selects `powershell`.
+    pub powershell_default: bool,
+    /// Project extension entries other than navori's own, sorted.
+    pub foreign_extensions: Vec<String>,
+    /// `models.codexMap` is set but `models.piMap` is not.
+    pub pi_map_migration: bool,
+}
+
+impl PiHealth {
+    /// Whether no finding applies (the note is not printed).
+    #[must_use]
+    pub fn is_clean(&self) -> bool {
+        self.version_unverified.is_none()
+            && !self.powershell_default
+            && self.foreign_extensions.is_empty()
+            && !self.pi_map_migration
+    }
+}
+
+/// `probePiVersion`: the first version-looking token of `pi --version`, or `None` when Pi is not
+/// on `PATH`, fails, times out or prints none.
+fn probe_pi_version(host: &Host<'_>) -> Option<String> {
+    static VERSION: LazyLock<Option<Regex>> =
+        LazyLock::new(|| Regex::new(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9_.-]+)?").ok());
+    let output = host
+        .runner
+        .run(&Request {
+            program: "pi",
+            args: &["--version"],
+            cwd: host.process_cwd,
+            env: host.env,
+            input: None,
+            timeout: PI_PROBE_TIMEOUT,
+        })
+        .ok()?;
+    if output.status.code() != Some(0) || output.stdout.len() > MAX_BUFFER {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    VERSION
+        .as_ref()?
+        .find(&text)
+        .map(|found| found.as_str().to_owned())
+}
+
+/// `isVerifiedPiRuntime(version)`: a stable release (an optional `+build` suffix) at or above
+/// [`MIN_PI_VERSION`]. The probe never yields a leading `v`, which the TS tolerates.
+fn is_verified_pi(version: &str) -> bool {
+    let (core, build) = match version.split_once('+') {
+        Some((core, build)) => (core, Some(build)),
+        None => (version, None),
+    };
+    if let Some(build) = build
+        && (build.is_empty()
+            || !build
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')))
+    {
+        return false;
+    }
+    let parts: Vec<Option<u64>> = core
+        .split('.')
+        .map(|part| {
+            if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            part.parse::<u64>().ok().filter(|n| *n <= MAX_SAFE_INTEGER)
+        })
+        .collect();
+    match parts.as_slice() {
+        [Some(major), Some(minor), Some(patch)] => [*major, *minor, *patch] >= MIN_PI,
+        _ => false,
+    }
+}
+
+/// `readSettings(path)`: a parsed JSON object, `Ok(None)` for anything else.
+fn read_settings(path: &str) -> Result<Option<JsValue>, Unmodeled> {
+    let Some(text) = read_text(path)? else {
+        return Ok(None);
+    };
+    Ok(parse_json(&text)?.filter(|value| matches!(value, JsValue::Object(_))))
+}
+
+/// `stringList(value)`: the strings of an array made only of strings, else `None`.
+fn string_list(value: Option<&JsValue>) -> Result<Option<Vec<String>>, Unmodeled> {
+    let Some(JsValue::Array(items)) = value else {
+        return Ok(None);
+    };
+    if !items.iter().all(|item| matches!(item, JsValue::String(_))) {
+        return Ok(None);
+    }
+    items
+        .iter()
+        .map(|item| match item {
+            JsValue::String(text) => text.to_rust().ok_or(Unmodeled),
+            _ => Err(Unmodeled),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// `selectsPowershell(defaultTools)`: a `-powershell` entry turns it off.
+fn selects_powershell(default_tools: Option<&[String]>) -> bool {
+    let Some(tools) = default_tools else {
+        return false;
+    };
+    let has = |name: &str| tools.iter().any(|tool| tool == name);
+    (has("powershell") || has("+powershell")) && !has("-powershell")
+}
+
+/// `scanPiHealth(cwd, config)`: `Ok(None)` unless the config enables the `pi` engine. The
+/// `pi --version` probe goes through `host.runner`.
+///
+/// # Errors
+/// [`Unmodeled`] for a non-array `engines`, settings JSON outside the model, text that is not
+/// UTF-8 and a settings directory Node resolves differently (a relative or empty
+/// `PI_CODING_AGENT_DIR`, a `HOME` Node reads from the password database).
+pub fn scan_pi_health(
+    host: &Host<'_>,
+    cwd: &str,
+    config: &Config,
+) -> Result<Option<PiHealth>, Unmodeled> {
+    let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
+    if !engines.iter().any(|engine| engine == "pi") {
+        return Ok(None);
+    }
+    let found = probe_pi_version(host);
+    let user_settings = match host.var("PI_CODING_AGENT_DIR")? {
+        Some(dir) if dir.starts_with('/') => join_all(dir, &["settings.json"]),
+        Some(_) => return Err(Unmodeled),
+        None => {
+            let home = host.home()?.ok_or(Unmodeled)?;
+            join_all(&home, &[".pi", "agent", "settings.json"])
+        }
+    };
+    let project = read_settings(&join_all(cwd, &[".pi", "settings.json"]))?;
+    let user = read_settings(&user_settings)?;
+    // A project value overrides the user one (Pi settings precedence).
+    let default_tools = match string_list(project.as_ref().and_then(|p| get(p, "defaultTools")))? {
+        Some(tools) => Some(tools),
+        None => string_list(user.as_ref().and_then(|u| get(u, "defaultTools")))?,
+    };
+
+    let mut foreign: Vec<String> = Vec::new();
+    // An unreadable directory reports nothing rather than guess.
+    if let Ok(entries) = std::fs::read_dir(join_all(cwd, &[".pi", "extensions"]))
+        .and_then(|dir| dir.collect::<Result<Vec<_>, _>>())
+    {
+        for entry in entries {
+            let name = entry.file_name().into_string().map_err(|_| Unmodeled)?;
+            if name != "navori.ts" {
+                foreign.push(format!(".pi/extensions/{name}"));
+            }
+        }
+    }
+    for entry in
+        string_list(project.as_ref().and_then(|p| get(p, "extensions")))?.unwrap_or_default()
+    {
+        // `builtin:*` entries are Pi's own extensions, not a third party's.
+        let bare = entry.strip_prefix(['+', '-']).unwrap_or(&entry);
+        if !bare.starts_with("builtin:") && !foreign.contains(&entry) {
+            foreign.push(entry);
+        }
+    }
+    js_sort(&mut foreign);
+
+    Ok(Some(PiHealth {
+        version_unverified: found.filter(|version| !is_verified_pi(version)),
+        powershell_default: selects_powershell(default_tools.as_deref()),
+        foreign_extensions: foreign,
+        pi_map_migration: pi_map_migration_pending(&config.data),
+    }))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Doctor scans that stay in the TS
 // ---------------------------------------------------------------------------------------------
 
@@ -694,9 +894,6 @@ pub enum TsOnlyScan {
     /// `scanOtelReceiver`, which applies when `config.audit?.mode === "always"`. It probes the
     /// local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported.
     OtelReceiver,
-    /// `scanPiHealth`, which applies when `config.engines.includes("pi")`. It probes `pi --version`
-    /// and resolves Pi's settings precedence (`PI_CODING_AGENT_DIR`); not ported.
-    PiHealth,
     /// `scanOperationalTools`, which applies when `plugins.tgrep`, `plugins.codegraph` or
     /// `plugins.engram` is `enabled === true`. It runs the operational tools' own CLIs (status and
     /// indexes); not ported.
@@ -712,7 +909,6 @@ impl TsOnlyScan {
     pub const fn name(self) -> &'static str {
         match self {
             Self::OtelReceiver => "scanOtelReceiver",
-            Self::PiHealth => "scanPiHealth",
             Self::OperationalTools => "scanOperationalTools",
             Self::CodegraphWiring => "scanCodegraphWiring",
         }
@@ -724,9 +920,6 @@ impl TsOnlyScan {
         match self {
             Self::OtelReceiver => {
                 "probes the local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported"
-            }
-            Self::PiHealth => {
-                "probes `pi --version` and resolves Pi's settings precedence (PI_CODING_AGENT_DIR); not ported"
             }
             Self::OperationalTools => {
                 "runs the operational tools' own CLIs (status and indexes); not ported"
@@ -769,10 +962,8 @@ pub fn doctor_ts_only_scans(config: &Config) -> Result<Vec<TsOnlyScan>, Unmodele
     if codegraph {
         scans.push(TsOnlyScan::CodegraphWiring);
     }
-    let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
-    if engines.iter().any(|engine| engine == "pi") {
-        scans.push(TsOnlyScan::PiHealth);
-    }
+    // `engines` still has to be an array of strings, as every native scan reads it.
+    configured_engines(&config.data).ok_or(Unmodeled)?;
     Ok(scans)
 }
 
@@ -815,11 +1006,9 @@ mod tests {
     }
 
     #[test]
-    fn the_pi_engine_keeps_pi_health_in_the_ts() {
-        assert_eq!(
-            scans(r#"{"engines":["claude","pi"]}"#),
-            Ok(vec![TsOnlyScan::PiHealth])
-        );
+    fn the_pi_engine_no_longer_delegates() {
+        assert_eq!(scans(r#"{"engines":["claude","pi"]}"#), Ok(vec![]));
+        assert_eq!(scans(r#"{"engines":["pi"]}"#), Ok(vec![]));
         assert_eq!(scans(r#"{"engines":["claude","codex"]}"#), Ok(vec![]));
         assert_eq!(scans(r#"{"engines":"pi"}"#), Err(Unmodeled));
     }
@@ -864,8 +1053,7 @@ mod tests {
             [
                 TsOnlyScan::OtelReceiver,
                 TsOnlyScan::OperationalTools,
-                TsOnlyScan::CodegraphWiring,
-                TsOnlyScan::PiHealth
+                TsOnlyScan::CodegraphWiring
             ]
         );
         for scan in all {
@@ -884,5 +1072,233 @@ mod tests {
         assert_eq!(parse_json(r#"{"a":"\ud800"}"#), Err(Unmodeled));
         assert_eq!(parse_json("1e999"), Err(Unmodeled));
         assert_eq!(parse_json(&"[".repeat(200)), Err(Unmodeled));
+    }
+}
+
+#[cfg(test)]
+mod pi_health_tests {
+    use std::ffi::OsString;
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::path::{Path, PathBuf};
+    use std::process::ExitStatus;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::{PiHealth, is_verified_pi, scan_pi_health};
+    use crate::config::Config;
+    use crate::diagnose::doctor_machine::Host;
+    use crate::js_json;
+    use crate::process::{Failure, Output, ProcessRunner, Request};
+    use crate::workspace::patterns::Unmodeled;
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    /// A fresh directory; removed on drop.
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            let n = NEXT.fetch_add(1, Ordering::Relaxed);
+            let dir =
+                std::env::temp_dir().join(format!("navori-pi-health-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).ok();
+            Self(std::fs::canonicalize(&dir).unwrap_or(dir))
+        }
+
+        fn text(&self) -> &str {
+            self.0.to_str().unwrap_or_default()
+        }
+
+        fn write(&self, rel: &str, text: &str) {
+            let path = self.0.join(rel);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).ok();
+            }
+            std::fs::write(path, text).ok();
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// `pi --version` answers `Some((code, stdout))`; `None` is a `pi` that cannot start.
+    struct Pi(Option<(i32, &'static str)>);
+
+    impl ProcessRunner for Pi {
+        fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
+            assert_eq!((request.program, request.args), ("pi", &["--version"][..]));
+            self.0
+                .map(|(code, stdout)| Output {
+                    status: ExitStatus::from_raw(code << 8),
+                    stdout: stdout.as_bytes().to_vec(),
+                })
+                .ok_or_else(|| Failure::Spawn(std::io::Error::other("no pi")))
+        }
+    }
+
+    fn config(json: &str) -> Config {
+        Config {
+            data: js_json::parse(json).unwrap_or(js_json::JsValue::Null),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn scan(
+        project: &Temp,
+        agent: &Temp,
+        pi: &Pi,
+        json: &str,
+    ) -> Result<Option<PiHealth>, Unmodeled> {
+        let env = vec![
+            (OsString::from("HOME"), OsString::from(project.text())),
+            (
+                OsString::from("PI_CODING_AGENT_DIR"),
+                OsString::from(agent.text()),
+            ),
+        ];
+        let host = Host {
+            env: &env,
+            process_cwd: Path::new(project.text()),
+            runner: pi,
+        };
+        scan_pi_health(&host, project.text(), &config(json))
+    }
+
+    const PI_ONLY: &str = r#"{"engines":["pi"]}"#;
+
+    #[test]
+    fn only_the_pi_engine_runs_the_scan() {
+        let (project, agent) = (Temp::new(), Temp::new());
+        let pi = Pi(Some((0, "0.1.0\n")));
+        assert_eq!(
+            scan(&project, &agent, &pi, r#"{"engines":["claude"]}"#),
+            Ok(None)
+        );
+        assert_eq!(
+            scan(&project, &agent, &pi, r#"{"engines":"pi"}"#),
+            Err(Unmodeled)
+        );
+        let clean = scan(&project, &agent, &Pi(None), PI_ONLY);
+        assert_eq!(clean.map(|h| h.map(|h| h.is_clean())), Ok(Some(true)));
+    }
+
+    #[test]
+    fn the_version_floor_and_prereleases_are_judged_like_the_ts() {
+        for (stdout, unverified) in [
+            ("pi 1.1.0\n", None),
+            ("1.2.3+build.5", None),
+            ("v2.0.0", None),
+            ("0.9.9", Some("0.9.9")),
+            ("1.0.99", Some("1.0.99")),
+            ("1.2.0-beta.1", Some("1.2.0-beta.1")),
+            ("no version here", None),
+        ] {
+            let (project, agent) = (Temp::new(), Temp::new());
+            let health = scan(&project, &agent, &Pi(Some((0, stdout))), PI_ONLY)
+                .ok()
+                .flatten();
+            assert_eq!(
+                health.and_then(|h| h.version_unverified).as_deref(),
+                unverified,
+                "{stdout}"
+            );
+        }
+        // A failing `pi` reads as absent.
+        let (project, agent) = (Temp::new(), Temp::new());
+        let failing = scan(&project, &agent, &Pi(Some((1, "0.1.0"))), PI_ONLY);
+        assert_eq!(
+            failing.map(|h| h.and_then(|h| h.version_unverified)),
+            Ok(None)
+        );
+        assert!(is_verified_pi("1.1.0") && !is_verified_pi("1.1.0+") && !is_verified_pi("1.1"));
+    }
+
+    #[test]
+    fn powershell_follows_the_project_over_the_user_settings() {
+        let (project, agent) = (Temp::new(), Temp::new());
+        let powershell = |project: &Temp, agent: &Temp| {
+            scan(project, agent, &Pi(None), PI_ONLY)
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.powershell_default)
+        };
+        assert!(!powershell(&project, &agent));
+        agent.write(
+            "settings.json",
+            r#"{"defaultTools":["bash","+powershell"]}"#,
+        );
+        assert!(powershell(&project, &agent));
+        // A project list overrides the user's one, and `-powershell` turns it off.
+        project.write(".pi/settings.json", r#"{"defaultTools":["read"]}"#);
+        assert!(!powershell(&project, &agent));
+        project.write(
+            ".pi/settings.json",
+            r#"{"defaultTools":["powershell","-powershell"]}"#,
+        );
+        assert!(!powershell(&project, &agent));
+        project.write(".pi/settings.json", r#"{"defaultTools":["powershell"]}"#);
+        assert!(powershell(&project, &agent));
+        // A project value that is not a string list falls back to the user's.
+        project.write(".pi/settings.json", r#"{"defaultTools":[1]}"#);
+        assert!(powershell(&project, &agent));
+    }
+
+    #[test]
+    fn foreign_extensions_skip_navori_and_builtins_and_come_out_sorted() {
+        let (project, agent) = (Temp::new(), Temp::new());
+        project.write(".pi/extensions/navori.ts", "");
+        project.write(".pi/extensions/zeta.ts", "");
+        project.write(
+            ".pi/settings.json",
+            r#"{"extensions":["npm:b","+builtin:x","-builtin:y","builtin:z",".pi/extensions/zeta.ts","-npm:a"]}"#,
+        );
+        let health = scan(&project, &agent, &Pi(None), PI_ONLY).ok().flatten();
+        assert_eq!(
+            health.map(|h| h.foreign_extensions),
+            Some(vec![
+                "-npm:a".to_owned(),
+                ".pi/extensions/zeta.ts".to_owned(),
+                "npm:b".to_owned()
+            ])
+        );
+    }
+
+    #[test]
+    fn the_codex_map_migration_is_reported_until_pi_map_is_defined() {
+        let (project, agent) = (Temp::new(), Temp::new());
+        let migration = |json: &str| {
+            scan(&project, &agent, &Pi(None), json)
+                .ok()
+                .flatten()
+                .is_some_and(|h| h.pi_map_migration)
+        };
+        assert!(migration(
+            r#"{"engines":["pi"],"models":{"codexMap":{"opus":"gpt-5"}}}"#
+        ));
+        assert!(!migration(
+            r#"{"engines":["pi"],"models":{"codexMap":{"opus":"gpt-5"},"piMap":{}}}"#
+        ));
+        assert!(!migration(PI_ONLY));
+    }
+
+    #[test]
+    fn a_settings_dir_node_would_resolve_elsewhere_is_unmodeled() {
+        let project = Temp::new();
+        for dir in ["", "relative/dir"] {
+            let env = vec![(OsString::from("PI_CODING_AGENT_DIR"), OsString::from(dir))];
+            let host = Host {
+                env: &env,
+                process_cwd: Path::new(project.text()),
+                runner: &Pi(None),
+            };
+            assert_eq!(
+                scan_pi_health(&host, project.text(), &config(PI_ONLY)),
+                Err(Unmodeled),
+                "{dir:?}"
+            );
+        }
     }
 }
