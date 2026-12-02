@@ -20,8 +20,8 @@ import { isMain } from "./is-main.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails or the whole run exceeds its host's R18 budget: 300 s on the reference machine, 600 s
- * on CI (`GITHUB_ACTIONS=true`).
+ * step fails or the whole run exceeds its host's R18 budget: 900 s on the reference machine
+ * (temporary, #1881 brings it back to 300 s), 600 s on CI (`GITHUB_ACTIONS=true`).
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -104,8 +104,15 @@ export const STEPS = [
   { name: "check:doc-budgets", cmd: "bun", args: ["run", "check:doc-budgets"] },
 ];
 
-/** Parallel processes for the hook oracle: one per available core. */
-export const ORACLE_SHARDS = availableParallelism();
+/**
+ * Most hook-oracle shards at once. Each case also starts the native binary and its bash probes,
+ * so one shard per core (10 on the reference machine) exhausted the native host-fact probe
+ * deadline and turned cases into "native runtime deferred"; 5 shards ran clean (#1699).
+ */
+export const ORACLE_MAX_SHARDS = 5;
+
+/** Parallel processes for the hook oracle: one per available core, at most `ORACLE_MAX_SHARDS`. */
+export const ORACLE_SHARDS = Math.min(availableParallelism(), ORACLE_MAX_SHARDS);
 
 /**
  * The host whose R18 budget applies.
