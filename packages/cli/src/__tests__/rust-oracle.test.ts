@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { computeManagedHash } from "../lib/render/marker.ts";
 
@@ -82,6 +82,7 @@ interface Oracle {
       rust: Runner;
       tsCli: string;
       base: string;
+      binDir?: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[]; known: Difference[] };
   runCaseOrSetupFailure: (
@@ -145,6 +146,40 @@ describe("rust oracle", () => {
       opts,
     );
     expect(next.differences).toEqual([]);
+  });
+
+  it("los dos lados ven primero en el PATH el directorio del binario medido, antes del heredado", () => {
+    const dir = tmp();
+    const base = tmp();
+    const binDir = tmp();
+    // Each side prints its whole PATH on stdout: the same PATH on both sides, no difference.
+    const body = `printf '%s\\n' "$PATH"`;
+    const same = oracle.runCase(
+      { id: "path", fixture: "empty", args: [] },
+      {
+        ts: stub(dir, "ts.sh", body),
+        rust: stub(dir, "rust.sh", body),
+        tsCli: "/unused/index.js",
+        base,
+        binDir,
+      },
+    );
+    expect(same.differences).toEqual([]);
+    // What a side saw: the measured binary's directory first, then the inherited PATH intact.
+    const probe = stub(dir, "probe.sh", `printf '%s' "$PATH" > "${join(dir, "seen.txt")}"`);
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [] },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base, binDir },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(
+      `${binDir}${delimiter}${process.env.PATH ?? ""}`,
+    );
+    // Without a binary (a self-check) the inherited PATH is untouched.
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [] },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(process.env.PATH ?? "");
   });
 
   // Covers: R8
