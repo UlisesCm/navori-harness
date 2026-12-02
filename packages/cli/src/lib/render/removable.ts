@@ -282,6 +282,11 @@ export function retireDecision(rel: string, content: string, config: NavoriConfi
   return { kind: "remove" };
 }
 
+/** The warning every retire route reports a strip with; the native twin is `stripped_warning`. */
+export function strippedWarning(rel: string): string {
+  return `stripped ${rel} — navori blocks removed, text outside them kept`;
+}
+
 /** The three answers `navoriAuthorship` can give. Only `ours` may be deleted. */
 export type NavoriAuthorship = "ours" | "newer" | "foreign" | "modified";
 

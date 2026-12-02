@@ -326,6 +326,28 @@ pub fn retire_decision(rel: &str, content: &str, config: &JsValue) -> RetireDeci
     }
 }
 
+/// `retireDecision` of the file on disk at `rel`; a file that cannot be read is `Remove` (its
+/// authorship, judged before, already said it is navori's).
+#[must_use]
+pub fn retire_decision_of(view: &dyn RepoView, rel: &str, config: &JsValue) -> RetireDecision {
+    view.read_regular(rel)
+        .map_or(RetireDecision::Remove, |content| {
+            retire_decision(rel, &content, config)
+        })
+}
+
+/// The write a strip is: the file's new content, as an update of the existing path (the commit
+/// backs the file up before it is rewritten).
+#[must_use]
+pub fn strip_write(rel: &str, content: String) -> crate::render::collect::PendingWrite {
+    crate::render::collect::PendingWrite {
+        rel_path: rel.to_owned(),
+        content,
+        status: crate::markers::InjectStatus::Updated,
+        chmod_exec: false,
+    }
+}
+
 /// The warning every route reports a strip with (the same text in TS and Rust).
 #[must_use]
 pub fn stripped_warning(rel: &str) -> String {
