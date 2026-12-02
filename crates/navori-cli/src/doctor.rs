@@ -58,11 +58,11 @@ use navori_core::diagnose::doctor_machine::{
     GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS, GlobalClaudeMdIssue, Host, MissingExternalTool,
     MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates, VersionAdvisoryHit,
     WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue, claude_user_dir,
-    scan_audit_root_permissions, scan_disk_usage, scan_external_tool_capabilities,
-    scan_global_claude_md, scan_js_launcher_on_path, scan_missing_external_tools,
-    scan_missing_optional_tools, scan_pinned_version_drift, scan_stale_global_cli,
-    scan_tool_updates, scan_version_advisories, scan_workspace_dead_repos, scan_workspace_drift,
-    scan_workspace_link,
+    host_platform_package, scan_audit_root_permissions, scan_disk_usage,
+    scan_external_tool_capabilities, scan_global_claude_md, scan_js_launcher_on_path,
+    scan_missing_external_tools, scan_missing_optional_tools, scan_pinned_version_drift,
+    scan_stale_global_cli, scan_tool_updates, scan_version_advisories, scan_workspace_dead_repos,
+    scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
@@ -164,7 +164,7 @@ fn js_launcher_note_before_delegating(
     let mut clack = Clack::default();
     clack.log(
         Symbol::Warn,
-        &Doctor(lang).js_launcher_on_path(&bins.join("', '")),
+        &Doctor(lang).js_launcher_on_path(&bins.join("', '"), host_platform_package()),
     );
     clack.out.stdout
 }
@@ -1101,7 +1101,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.js_launchers.is_empty() {
         clack.log(
             Symbol::Warn,
-            &td.js_launcher_on_path(&report.js_launchers.join("', '")),
+            &td.js_launcher_on_path(&report.js_launchers.join("', '"), host_platform_package()),
         );
     }
     for (health, missing, drift, title) in [
@@ -2435,6 +2435,46 @@ mod tests {
 
     // Covers: R73
     #[test]
+    fn the_js_launcher_note_names_the_allow_scripts_fix_and_the_platform_package() {
+        let package = "navori-linux-x64";
+        for (lang, prefix, hooks) in [
+            (
+                Lang::En,
+                "'navori', 'navori-rust' on PATH is the package's Node launcher",
+                "the hooks look up 'navori-rust'",
+            ),
+            (
+                Lang::Es,
+                "'navori', 'navori-rust' en el PATH es el lanzador de Node del paquete",
+                "los hooks buscan 'navori-rust'",
+            ),
+        ] {
+            let note = Doctor(lang).js_launcher_on_path("navori', 'navori-rust", package);
+            assert!(note.starts_with(prefix), "{note}");
+            assert!(note.contains(hooks), "{note}");
+            for fix in [
+                "npm config set allow-scripts=navori --location=user",
+                "npm i -g navori --allow-scripts=navori",
+                "navori self-link",
+                package,
+            ] {
+                assert!(note.contains(fix), "{fix}: {note}");
+            }
+            // the old, wrong advice and the old package name are gone
+            assert!(!note.contains("npm rebuild"), "{note}");
+            assert!(!note.contains("@navori/"), "{note}");
+        }
+        // pnpm's fix names the bins the hooks look up, never a bare "put it on PATH".
+        assert!(Doctor(Lang::En).js_launcher_on_path("navori-rust", package).contains(
+            "create a symlink on PATH for each name ('navori-rust') to the 'navori-linux-x64' binary (its 'bin/navori')"
+        ));
+        assert!(Doctor(Lang::Es).js_launcher_on_path("navori-rust", package).contains(
+            "crea en el PATH un enlace simbólico por cada nombre ('navori-rust') hacia el binario de 'navori-linux-x64'"
+        ));
+    }
+
+    // Covers: R73
+    #[test]
     fn closing_note_texts_interpolate_like_the_ts_catalog() {
         let en = Doctor(Lang::En);
         let es = Doctor(Lang::Es);
@@ -2442,21 +2482,6 @@ mod tests {
             en.global_cli_stale("0.1.0", "0.2.0"),
             "the global 'navori' on PATH is 0.1.0, older than this CLI (0.2.0) and the rendered hooks run it: they would silently run old logic \u{2014} update with 'npm i -g navori@0.2.0'"
         );
-        assert!(
-            en.js_launcher_on_path("navori', 'navori-rust")
-                .starts_with("'navori', 'navori-rust' on PATH is the package's Node launcher")
-        );
-        assert!(
-            es.js_launcher_on_path("navori")
-                .contains("pnpm: sus atajos siempre ejecutan 'node <bin>'")
-        );
-        // pnpm's fix names the bins the hooks look up, never a bare "put it on PATH".
-        assert!(en.js_launcher_on_path("navori-rust").contains(
-            "create a symlink on PATH for each name ('navori-rust') to the '@navori/<platform>' binary (its 'bin/navori')"
-        ));
-        assert!(es.js_launcher_on_path("navori-rust").contains(
-            "crea en el PATH un enlace simbólico por cada nombre ('navori-rust') hacia el binario de '@navori/<plataforma>'"
-        ));
         assert_eq!(
             es.workspace_drift_sibling_row("branchBase", "main", "dev", 2, 3),
             "branchBase: main (2/3 repos usan dev)"
