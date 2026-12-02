@@ -128,7 +128,7 @@ tmp=$(mktemp)
 cat >"$tmp"
 {
   printf '%s\0' "$@" | od -An -v -tx1 | tr -d ' \n'
-  printf ' %s\n' "$(sha256sum <"$tmp" | cut -d' ' -f1)"
+  printf ' %s\n' "$({ sha256sum || shasum -a 256; } 2>/dev/null <"$tmp" | cut -d' ' -f1)"
 } >>"$PII_GREP_LOG"
 /usr/bin/grep "$@" <"$tmp"
 rc=$?
@@ -1102,6 +1102,7 @@ fn a_grep_that_cannot_answer_is_unverifiable() -> TestResult {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn grep_output_goes_nowhere() -> TestResult {
     let scratch = Scratch::new("streams")?;
@@ -1119,9 +1120,14 @@ fn grep_output_goes_nowhere() -> TestResult {
     Ok(())
 }
 
-/// Whether process `pid` still exists (a reaped child has no `/proc` entry).
+/// Whether process `pid` still exists (`kill -0`: the same answer on Linux and macOS; a
+/// zombie still answers, a reaped child does not).
 fn alive(pid: &str) -> bool {
-    Path::new("/proc").join(pid).exists()
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[test]
@@ -1170,13 +1176,18 @@ fn the_bound_is_cumulative_over_the_calls_of_one_evaluation() -> TestResult {
         matcher.has(b"abcd", "x"),
     ];
     let took = started.elapsed();
+    // Before the results: a spawn failure also yields `Err`s and must not pass for the bound.
+    let pids = fs::read_to_string(&shim.log).unwrap_or_default();
+    assert!(
+        !pids.is_empty(),
+        "grep never spawned: the spawn failed, the bound was not exercised"
+    );
+    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert_eq!(
         results,
         [Ok(false), Ok(false), Err(Unverifiable), Err(Unverifiable)]
     );
     assert!(took < Duration::from_secs(6), "the bound did not hold");
-    let pids = fs::read_to_string(&shim.log)?;
-    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert!(pids.lines().all(|pid| !alive(pid)));
     Ok(())
 }
@@ -1380,6 +1391,18 @@ fn same_grep_calls(locale: Locale) -> TestResult {
     cases.extend(generated(200));
     // Those never reach `grep` natively by design; an_incomplete_utf8_email_* covers them.
     cases.retain(|case| !invalid_identifier(case, locale));
+    // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
+    // trims them off an identifier before `grep`. This test drives the native lane with the
+    // glibc locale, which does not; in production Darwin selects `Locale::Utf8`, which trims
+    // them too (the verdicts agree either way).
+    if cfg!(target_os = "macos") {
+        cases.retain(|case| {
+            !case
+                .ids
+                .as_deref()
+                .is_some_and(|ids| ids.chars().any(|c| !c.is_ascii() && c.is_whitespace()))
+        });
+    }
     let theirs = shim(&scratch.0, "shell", LOGGING_GREP)?;
     let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
     let shell = shell_verdicts(&cases, locale, &scratch.0, Some(&theirs))?;
@@ -1528,8 +1551,13 @@ const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
 fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult {
     let scratch = Scratch::new("incomplete")?;
     let calls = shim(&scratch.0, "incomplete", LOGGING_GREP)?;
-    // The written-down shell column is Bash 5.3's; 5.2 differs (the documented divergence).
-    let shell_is_52 = bash_version()? == "5.2";
+    // The written-down shell column is Bash 5.3's; older shells (3.2, 5.2) differ (the
+    // documented divergence).
+    let version = bash_version()?;
+    let shell_is_52 = version
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)))
+        .is_none_or(|v| v < (5, 3));
     let mut wrong = Vec::new();
     let mut shell_wrong = Vec::new();
     let mut grep_called = Vec::new();
