@@ -383,7 +383,11 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
 
     let restore = () => {};
     if (readOnly) {
-      if (process.getuid?.() === 0) return failures; // root ignores the mode: nothing to refuse
+      if (process.getuid?.() === 0) {
+        // Root ignores the mode, so there is nothing to refuse: say so instead of passing silently.
+        console.warn("npm-allow-scripts-blocked (read-only): skipped, running as root ignores the read-only bin/");
+        return failures;
+      }
       chmodSync(pkgBin, 0o555);
       restore = () => chmodSync(pkgBin, 0o755);
     }
