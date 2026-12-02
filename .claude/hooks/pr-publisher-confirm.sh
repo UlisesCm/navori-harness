@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:8f4fb829b147ba68f23c85dad3588dc9b47464cc3a4e09c55f7181d5318a25ad impl=sha256:d1f2cb288aff035d292115f9ae8f12b68e7d95e147e92e8076932dcc22859eb7
-# navori:managed start id="pr-publisher-confirm-base" hash="f9cbc154" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:3c56919d5fa0b5967a306dc966131858dd09aa621207d94f0135d5112a3d4843 impl=sha256:bd13ab5156fc4f81d716b4ca27f159b0e2113e9bda3882b2bf3d7f7b66380d27
+# navori:managed start id="pr-publisher-confirm-base" hash="3ccf9f0a" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -108,15 +108,15 @@ extract_cmd() {
 _payload_fields_read() {
   local _pf_spec _pf_val _pf_end _pf_extra
   for _pf_spec in "$@"; do
-    IFS= read -r -d '' _pf_val || return 1
+    LC_ALL=C IFS= read -r -d '' _pf_val || return 1
     # Suffix removal is quadratic in bash even without a newline. Only values
     # ending in one need command substitution's native trailing-newline trim.
     case "$_pf_val" in *$'\n') _pf_val=$(printf '%s' "$_pf_val") ;; esac
     printf -v "${_pf_spec%%=*}" '%s' "$_pf_val" || return 1
   done
-  IFS= read -r -d '' _pf_end || return 1
+  LC_ALL=C IFS= read -r -d '' _pf_end || return 1
   [ "$_pf_end" = END ] || return 1
-  if IFS= read -r -d '' _pf_extra; then return 1; fi
+  if LC_ALL=C IFS= read -r -d '' _pf_extra; then return 1; fi
   [ -z "$_pf_extra" ] || return 1
   return 0
 }
@@ -234,7 +234,7 @@ has_trigger_token() {
   # bash×zsh differential suite.
   local _input="$1" _tok _nl=$'\n'
   local _toks="${TRIGGER_TOKENS// /$_nl}"
-  while IFS= read -r _tok; do
+  while LC_ALL=C IFS= read -r _tok; do
     [ -n "$_tok" ] || continue
     case "$_input" in *"$_tok"*) return 0 ;; esac
   done <<< "$_toks"
@@ -349,7 +349,7 @@ navori_count_triggers() {
   # an empty segment is skipped, as an empty `printf` never produced a match.
   # grep -c exits 1 on zero matches (and pipefail may add a failure): the
   # printed count is what counts, normalised to 0 so `set -e` callers survive.
-  navori_trigger_hits=$(while IFS= read -r segment; do
+  navori_trigger_hits=$(while LC_ALL=C IFS= read -r segment; do
     segment="${segment#"${segment%%[![:space:]]*}"}"        # strip leading ws
     # FIX C: peel wrappers so `(git …`, `\git`, `command git …` and
     # `VAR=val git …` all reduce to a plain `git …` before matching.

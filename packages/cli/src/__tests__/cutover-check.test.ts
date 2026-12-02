@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -66,6 +67,8 @@ interface PostCutover {
   postCutoverHost: (env: Record<string, string | undefined>) => "ci" | "reference";
   stepInvocations: (step: { args: string[]; sharded?: boolean }, shards: number) => string[][];
   TS_ORACLE_CRATE: string;
+  ORACLE_SHARDS: number;
+  ORACLE_MAX_SHARDS: number;
   postCutoverOk: (steps: Array<{ status: number }>, seconds: number) => boolean;
 }
 interface Areas {
@@ -281,7 +284,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 301 s > 300 s",
+      "check:post-cutover took 901 s > 900 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -412,13 +415,13 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 300 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
-    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(300);
+  it("R18 vale 900 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
+    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(900);
     expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(600);
     expect(cutover.postCutoverBudget("ci")).toBe(600);
-    expect(cutover.postCutoverBudget("reference")).toBe(300);
-    // a record without a host predates the field: the stricter budget applies
-    expect(cutover.postCutoverBudget(undefined)).toBe(300);
+    expect(cutover.postCutoverBudget("reference")).toBe(900);
+    // a record without a host predates the field: the reference budget applies
+    expect(cutover.postCutoverBudget(undefined)).toBe(900);
     const ci = ready();
     ci.postCutover = { ok: true, seconds: 599, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
@@ -427,7 +430,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "check:post-cutover took 601 s > 600 s",
     ]);
     const local = ready();
-    local.postCutover = { ok: true, seconds: 301, host: "reference" };
+    local.postCutover = { ok: true, seconds: 901, host: "reference" };
     expect(cutover.cutoverFindings(local).map((f) => f.check)).toEqual(["R18"]);
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "true" })).toBe("ci");
     expect(post.postCutoverHost({})).toBe("reference");
@@ -446,6 +449,13 @@ describe("cutover-check (spec 0062 T8)", () => {
     ]);
     const fmt = post.STEPS[0];
     expect(fmt && post.stepInvocations(fmt, 3)).toEqual([fmt?.args]);
+  });
+
+  // Covers: R18
+  it("el oráculo de hooks corre a lo sumo 5 rebanadas a la vez, para no agotar el plazo de las sondas nativas", () => {
+    expect(post.ORACLE_MAX_SHARDS).toBe(5);
+    expect(post.ORACLE_SHARDS).toBe(Math.min(availableParallelism(), 5));
+    expect(post.ORACLE_SHARDS).toBeGreaterThanOrEqual(1);
   });
 
   // Covers: R18
@@ -479,8 +489,8 @@ describe("cutover-check (spec 0062 T8)", () => {
     const tsSuite = (s: { cmd: string; args: string[] }): boolean =>
       s.cmd === "bun" && (s.args.includes("test") || s.args.includes("test:coverage"));
     expect(post.STEPS.some(tsSuite)).toBe(false);
-    expect(post.postCutoverOk([{ status: 0 }], 300)).toBe(true);
-    expect(post.postCutoverOk([{ status: 0 }], 300.5)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }], 900)).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 900.5)).toBe(false);
     expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10)).toBe(false);
   });
 

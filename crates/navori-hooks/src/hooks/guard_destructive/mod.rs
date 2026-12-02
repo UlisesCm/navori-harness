@@ -37,6 +37,7 @@ pub use rendered::Rendered;
 use crate::runner::Engine;
 use crate::shell::Locale;
 use crate::shell::hook_input::Host;
+use crate::shell::inert::Rules;
 use crate::shell::pii_egress::{self, Code};
 use crate::shell::repo::Repo;
 
@@ -104,7 +105,7 @@ pub fn evaluate(
     locale: Locale,
     probe: &dyn pii_bash::Probe,
 ) -> Result<Outcome, String> {
-    rules::evaluate(cmd, rendered, engine, host, repo, locale, probe)
+    rules::evaluate(cmd, rendered, engine, host, repo, Rules::get(locale), probe)
 }
 
 /// The whole script's answer: what the host sees and what the exit trap records.

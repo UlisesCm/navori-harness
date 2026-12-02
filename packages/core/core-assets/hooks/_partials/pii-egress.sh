@@ -31,6 +31,37 @@
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
+_pii_mb=$'\303\251'
+# Byte classes for `_pii_utf8` (bracket ranges are byte order under `LC_ALL=C`).
+_pii_hi=$'[\x80-\xff]'
+_pii_ascii=$'[!\x80-\xff]'
+_pii_c=$'[\x80-\xbf]'
+
+# 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
+# (2 + 4 × 1024: no line longer holds fewer than the 1024-character cap, valid or not); 1
+# otherwise. No fork, linear: a 4-byte window per sequence, never a suffix cut (those are
+# quadratic in bash). A function, so `local LC_ALL=C` makes `${#}` and `${:}` count bytes.
+_pii_utf8() {
+  local LC_ALL=C
+  local _s="$1" _n=${#1} _i=0 _w
+  [ "$_n" -le 4098 ] || return 1
+  case "$_s" in *$_pii_hi*) ;; *) return 0 ;; esac
+  while [ "$_i" -lt "$_n" ]; do
+    _w=${_s:_i:4}
+    case "$_w" in
+      $_pii_ascii*) _i=$((_i + 1)) ;;
+      [$'\xc2'-$'\xdf']$_pii_c*) _i=$((_i + 2)) ;;
+      $'\xe0'[$'\xa0'-$'\xbf']$_pii_c*) _i=$((_i + 3)) ;;
+      [$'\xe1'-$'\xec'$'\xee'$'\xef']$_pii_c$_pii_c*) _i=$((_i + 3)) ;;
+      $'\xed'[$'\x80'-$'\x9f']$_pii_c*) _i=$((_i + 3)) ;;
+      $'\xf0'[$'\x90'-$'\xbf']$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
+      [$'\xf1'-$'\xf3']$_pii_c$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
+      $'\xf4'[$'\x80'-$'\x8f']$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
+      *) return 1 ;;
+    esac
+  done
+}
 
 # 1 when the text holds identifier $1, 0 otherwise; a grep error leaves the
 # subshell (exit 1 → "could not verify").
@@ -80,18 +111,29 @@ _pii_local() {
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src
+  local _texts="$1" _ids="" _email _v _line _src _l=()
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _ids="g:${_email}${_pii_nl}"
+  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
-    while IFS= read -r _v; do
+    # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
+    # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
+    # (#1699). Lines go to an array, joined once: appending to a string is quadratic.
+    while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _ids="${_ids}e:${_v}${_pii_nl}"
-    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | tr ',' '\n')"
+      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
-  [ -n "$_ids" ] || exit 0
-  while IFS= read -r _line; do
+  [ "${#_l[@]}" -gt 0 ] || exit 0
+  _ids=$(printf '%s\n' "${_l[@]}")
+  # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
+  # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
+  if [ "${#_pii_mb}" -eq 1 ]; then
+    while LC_ALL=C IFS= read -r _line; do
+      _pii_utf8 "$_line" || exit 1
+    done <<<"$_ids"
+  fi
+  while LC_ALL=C IFS= read -r _line; do
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"

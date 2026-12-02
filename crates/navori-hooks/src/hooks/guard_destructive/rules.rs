@@ -340,7 +340,7 @@ pub(super) fn evaluate(
     engine: Engine,
     host: &Host,
     repo: &dyn Repo,
-    locale: Locale,
+    rules: &Rules,
     probe: &dyn Probe,
 ) -> Result<Outcome, String> {
     if cmd.is_empty() {
@@ -349,7 +349,7 @@ pub(super) fn evaluate(
         });
     }
     // Nothing compiles here: each inert pattern is built on first use (see `Rules`).
-    let rules = Rules::get(locale);
+    let locale = rules.locale;
     let size = length(cmd, locale);
     if size > CMD_MAX {
         return Ok(block(
@@ -646,6 +646,33 @@ mod tests {
             assert!(p.managed().is_ok(), "{locale:?} managed");
             assert!(p.managed_pi().is_ok(), "{locale:?} managed_pi");
             assert!(p.pi().is_ok(), "{locale:?} pi");
+        }
+    }
+
+    /// A broken inert pattern must block, never allow: the seam carries the broken rules in.
+    #[test]
+    fn broken_inert_rules_fail_closed() {
+        let rendered = Rendered {
+            base: "main".to_owned(),
+            pi_rules: "-".to_owned(),
+            owned_paths: "-".to_owned(),
+            progress_lane: "0".to_owned(),
+            progress_cap: None,
+            search_lane: false,
+        };
+        for locale in [Locale::Utf8, Locale::GnuUtf8, Locale::C] {
+            let rules = Rules::broken(locale);
+            // A non-empty command: an empty one returns before the rules are touched.
+            let outcome = evaluate(
+                "git push --force origin main",
+                &rendered,
+                Engine::Claude,
+                &Host::default(),
+                &crate::shell::repo::System,
+                &rules,
+                &crate::shell::pii_egress::NullProbe,
+            );
+            assert!(outcome.is_err(), "{locale:?}: {outcome:?}");
         }
     }
 }

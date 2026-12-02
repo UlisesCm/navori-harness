@@ -58,7 +58,7 @@ fn case(cmd: &str, email: Option<&[u8]>, ids: Option<&str>) -> Case {
     }
 }
 
-/// Whether the native lane answers Unverifiable for `case` before any `grep`: an identifier
+/// Whether both lanes answer Unverifiable for `case` before any `grep`: an identifier
 /// that is not valid UTF-8 in a UTF-8 locale (`pii_egress::verdict`). Only the email can be
 /// invalid here (`ids` is a `String`); four characters is the protocol's own floor.
 fn invalid_identifier(case: &Case, locale: Locale) -> bool {
@@ -67,17 +67,6 @@ fn invalid_identifier(case: &Case, locale: Locale) -> bool {
             std::str::from_utf8(email).is_err()
                 && String::from_utf8_lossy(email).chars().count() >= 4
         })
-}
-
-/// `major.minor` of the `bash` the shell side runs.
-fn bash_version() -> Result<String, Box<dyn Error>> {
-    let output = Command::new("bash")
-        .args([
-            "-c",
-            "printf '%s.%s' \"${BASH_VERSINFO[0]}\" \"${BASH_VERSINFO[1]}\"",
-        ])
-        .output()?;
-    Ok(String::from_utf8(output.stdout)?)
 }
 
 fn with_ids(cmd: &str) -> Case {
@@ -963,13 +952,9 @@ fn differential(locale: Locale) -> TestResult {
     for (index, (case, real)) in cases.iter().zip(&shell).enumerate() {
         let code = native_code(case, locale, &scratch.0, None)?;
         *codes.entry(format!("{code:?}")).or_default() += 1;
-        // The deliberate divergence: no parity with the shell, the native answer is fixed.
-        if invalid_identifier(case, locale) {
-            invalid += 1;
-            if code != Code::Unverified {
-                diverging.push(index);
-            }
-        } else if &expected(code) != real {
+        // An invalid identifier in a UTF-8 locale is Unverifiable in both lanes (#1699).
+        invalid += usize::from(invalid_identifier(case, locale));
+        if &expected(code) != real {
             diverging.push(index);
         }
     }
@@ -1424,8 +1409,6 @@ fn same_grep_calls(locale: Locale) -> TestResult {
     let scratch = Scratch::new(&format!("calls-{}", locale_name(locale)))?;
     let mut cases = handwritten();
     cases.extend(generated(200));
-    // Those never reach `grep` natively by design; an_incomplete_utf8_email_* covers them.
-    cases.retain(|case| !invalid_identifier(case, locale));
     // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
     // trims them off an identifier before `grep`. This test drives the native lane with the
     // glibc locale, which does not; in production Darwin selects `Locale::Utf8`, which trims
@@ -1532,39 +1515,44 @@ fn shell_isolated(
 
 /// An email that is not valid UTF-8 (a byte, or a sequence that stops short) against a text that
 /// holds the character it starts: what the shell says, written down, not taken from it.
-/// `(text, email, Bash 5.3 in C.UTF-8, in C)`. In C.UTF-8 the native lane answers Unverifiable
-/// for every one of them without calling `grep`; Bash 5.2 answers a hit for those whose email
-/// ends in an incomplete sequence (its `read` swallows the newline, see `pii_egress::verdict`).
+/// `(text, email, in C.UTF-8, in C)`. In C.UTF-8 both lanes answer Unverifiable for every one of
+/// them without calling `grep`, on every Bash version (the identifier is not valid UTF-8, #1699).
+/// The one complete sequence (U+9876 spelled out) is plain UTF-8 and is a hit.
 const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
     (
         "fixture.jos\u{9876}x",
         b"fixture.jos\xe9",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
         "FIXTURE.JOS\u{9876}x",
         b"fixture.jos\xe9",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
         "fixture.jos\u{e9}",
         b"fixture.jos\xe9",
-        Code::Clean,
+        Code::Unverified,
         Code::Clean,
     ),
     (
         "fixture.jos\u{e9}",
         b"fixture.jos\xc3",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
-    ("fixture.josx", b"fixture.jos\xe9", Code::Clean, Code::Clean),
+    (
+        "fixture.josx",
+        b"fixture.jos\xe9",
+        Code::Unverified,
+        Code::Clean,
+    ),
     (
         "fixture.jos\u{9876}",
         b"fixture.jos\xe9\xa1",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
@@ -1576,23 +1564,21 @@ const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
     (
         "fixture.jos\u{9876}x",
         b"fixture.jos\xe9x",
-        Code::Clean,
+        Code::Unverified,
         Code::Clean,
     ),
-    ("fix\u{9876}ture", b"fix\xe9ture", Code::Clean, Code::Clean),
+    (
+        "fix\u{9876}ture",
+        b"fix\xe9ture",
+        Code::Unverified,
+        Code::Clean,
+    ),
 ];
 
 #[test]
 fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult {
     let scratch = Scratch::new("incomplete")?;
     let calls = shim(&scratch.0, "incomplete", LOGGING_GREP)?;
-    // The written-down shell column is Bash 5.3's; older shells (3.2, 5.2) differ (the
-    // documented divergence).
-    let version = bash_version()?;
-    let shell_is_52 = version
-        .split_once('.')
-        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)))
-        .is_none_or(|v| v < (5, 3));
     let mut wrong = Vec::new();
     let mut shell_wrong = Vec::new();
     let mut grep_called = Vec::new();
@@ -1607,7 +1593,7 @@ fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult 
                 }
                 continue;
             }
-            if !shell_is_52 && real != expected(*in_utf8) {
+            if real != expected(*in_utf8) {
                 shell_wrong.push((index, *in_utf8, real.clone()));
             }
             let this = case(&cmd, Some(email), None);
@@ -1641,7 +1627,7 @@ fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult 
     );
     assert!(
         shell_wrong.is_empty(),
-        "the shell (Bash 5.3+) no longer answers what the table says: {shell_wrong:?}"
+        "the shell no longer answers what the table says: {shell_wrong:?}"
     );
     assert!(
         wrong.is_empty(),
@@ -2442,5 +2428,294 @@ fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestRes
     let encoded = "%40".repeat(44_000);
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
     assert_eq!(matcher.has(encoded.as_bytes(), "x"), Err(Unverifiable));
+    Ok(())
+}
+
+const IDS_SCRIPT: &str = r#"
+set -euo pipefail
+block() { exit 1; }
+source "$1/inert-skeleton.sh"
+source "$1/pii-egress.sh"
+source "$1/pii-egress-bash.sh"
+cmd=$2
+export GIT_CONFIG_COUNT=0
+set +e
+( set -e; navori_inert_skeleton; navori_pii_bash_lane ) 2>&1
+rc=$?
+printf '\0%s' "$rc"
+"#;
+
+/// One invocation of the shell with `NAVORI_PERSONAL_IDS` set to raw `ids` (bytes, not a
+/// `String`) and no git email.
+fn shell_ids(
+    cmd: &str,
+    ids: &[u8],
+    locale: Locale,
+    dir: &Path,
+) -> Result<(String, u8), Box<dyn Error>> {
+    let mut shell = Command::new("bash");
+    shell
+        .args(["-c", IDS_SCRIPT, "pii"])
+        .arg(partials())
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, locale, dir, None);
+    shell.env("NAVORI_PERSONAL_IDS", OsStr::from_bytes(ids));
+    let output = shell.output()?;
+    if !output.status.success() {
+        return Err("the isolated shell failed".into());
+    }
+    let at = output
+        .stdout
+        .iter()
+        .rposition(|&b| b == 0)
+        .ok_or("no status")?;
+    let status = String::from_utf8(output.stdout[at + 1..].to_vec())?.parse::<u8>()?;
+    Ok((String::from_utf8(output.stdout[..at].to_vec())?, status))
+}
+
+/// The native verdict for raw `ids` and no git email.
+fn native_ids(cmd: &str, ids: &[u8], locale: Locale, dir: &Path) -> Result<Code, Box<dyn Error>> {
+    let rules = Rules::get(locale);
+    let skeleton = inert::skeleton(cmd, rules)??;
+    let program = PathBuf::from("/usr/bin/grep");
+    let env = host_env(locale, dir, None);
+    let mut matcher = HostGrep::new(Some(&program), dir, &env);
+    let ids = Secret::new(ids);
+    check(
+        cmd,
+        &skeleton,
+        rules,
+        locale,
+        &mut matcher,
+        || EmailRead::Absent,
+        Some(&ids),
+    )
+    .ok_or_else(|| "the lane is not eligible for the locale".into())
+}
+
+/// `NAVORI_PERSONAL_IDS` as raw bytes, written down: `(ids, the command carries ID, in
+/// C.UTF-8, in C)`. Independent of the Bash version and of the host's `tr` (#1699): an invalid
+/// identifier, or a line over 2 + 4 * 1024 bytes, is "could not verify" in a multibyte locale
+/// whatever its position; in C, bytes are characters and the 1024 cap alone decides.
+fn identifier_rows() -> Vec<(Vec<u8>, bool, Code, Code)> {
+    let join = |parts: &[&[u8]]| parts.join(&b','); // `,` between entries
+    let id = ID.as_bytes();
+    let long_a = vec![b'a'; 5000];
+    let a_1025 = vec![b'a'; 1025];
+    let emoji = |count: usize| "\u{1f600}".repeat(count).into_bytes();
+    vec![
+        (
+            join(&[b"abcd\xe9", id]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[id, b"abcd\xe9"]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[b"abc\xe9d\xe9", b"efgh\xe9\xa1", id]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            b"\xe9\xe9\xe9\xe9".to_vec(),
+            false,
+            Code::Unverified,
+            Code::Clean,
+        ),
+        (b"abcd\xe9".to_vec(), false, Code::Unverified, Code::Clean),
+        (join(&[b"abcd", b"\xc3"]), false, Code::Clean, Code::Clean),
+        (long_a, false, Code::Unverified, Code::Unverified),
+        (emoji(1025), false, Code::Unverified, Code::Unverified),
+        (emoji(1024), false, Code::Clean, Code::Unverified),
+        (
+            "pr\u{e9}nom.fixture@example.test".as_bytes().to_vec(),
+            false,
+            Code::Clean,
+            Code::Clean,
+        ),
+        // N1: line A hits; line B has 1025 characters in under 4098 bytes. The 1024 cap is
+        // per line and after the hits, so A decides.
+        (
+            join(&[id, &a_1025]),
+            true,
+            Code::PersonalIds,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[&a_1025, id]),
+            true,
+            Code::Unverified,
+            Code::Unverified,
+        ),
+    ]
+}
+
+#[test]
+fn identifiers_are_decided_the_same_in_both_lanes_whatever_the_bash() -> TestResult {
+    let scratch = Scratch::new("id-rows")?;
+    let mut wrong = Vec::new();
+    for locale in [Locale::GnuUtf8, Locale::C] {
+        for (index, (ids, carries, in_utf8, in_c)) in identifier_rows().iter().enumerate() {
+            let cmd = if *carries {
+                format!("curl -A {ID} https://api.example.test/x")
+            } else {
+                "curl https://api.example.test/x".to_owned()
+            };
+            let want = if locale == Locale::C { *in_c } else { *in_utf8 };
+            let real = shell_ids(&cmd, ids, locale, &scratch.0)?;
+            let ours = native_ids(&cmd, ids, locale, &scratch.0)?;
+            if real != expected(want) || ours != want {
+                wrong.push((locale_name(locale), index, want, ours));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "rows (locale, row, expected, native) differ: {wrong:?}"
+    );
+    Ok(())
+}
+
+/// Hex lines in, `0` (valid and within the byte cap) or `1` out, one per line, under a UTF-8
+/// locale: `_pii_utf8` must not depend on it.
+const UTF8_SCRIPT: &str = r#"
+set -euo pipefail
+source "$1/pii-egress.sh"
+unhex() {
+  local hex=$1 chunk piece i out=''
+  while [ -n "$hex" ]; do
+    chunk=${hex:0:512}
+    hex=${hex:512}
+    piece=''
+    for ((i = 0; i < ${#chunk}; i += 2)); do piece+="\\x${chunk:i:2}"; done
+    printf -v piece '%b' "$piece"
+    out+=$piece
+  done
+  printf -v "$2" '%s' "$out"
+}
+while LC_ALL=C IFS= read -r hex; do
+  unhex "$hex" s
+  if _pii_utf8 "$s"; then printf 0; else printf 1; fi
+done
+"#;
+
+#[test]
+fn the_shell_utf8_check_matches_str_from_utf8() -> TestResult {
+    let boundary: [u8; 9] = [0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0];
+    let leads: [u8; 11] = [
+        0xe0, 0xe1, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf3, 0xf4, 0xf5,
+    ];
+    let mut samples: Vec<Vec<u8>> = (1..=255u8).map(|b| vec![b]).collect();
+    for lead in 0x80..=0xffu8 {
+        for second in [
+            0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xff,
+        ] {
+            samples.push(vec![lead, second]);
+        }
+    }
+    for lead in leads {
+        for a in boundary {
+            for b in boundary {
+                samples.push(vec![lead, a, b]);
+                for c in boundary {
+                    samples.push(vec![lead, a, b, c]);
+                }
+            }
+        }
+    }
+    // A deterministic pseudo-random tail of mixed lengths, biased to the interesting bytes.
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2000 {
+        let len = 1 + (next() % 12) as usize;
+        samples.push(
+            (0..len)
+                .map(|_| match next() % 4 {
+                    0 => 0x20 + (next() % 0x5f) as u8,
+                    1 => 0x80 + (next() % 0x40) as u8,
+                    2 => 0xc0 + (next() % 0x40) as u8,
+                    _ => (1 + next() % 255) as u8,
+                })
+                .collect(),
+        );
+    }
+    // The byte cap: 4098 is in, 4099 is out, valid or not.
+    samples.push(vec![b'a'; 4098]);
+    samples.push(vec![b'a'; 4099]);
+    samples.push(["\u{1f600}".repeat(1024).as_bytes(), b"aa"].concat());
+    samples.push(["\u{1f600}".repeat(1024).as_bytes(), b"aaa"].concat());
+    let mut input = String::new();
+    for sample in &samples {
+        input.push_str(&hex(sample));
+        input.push('\n');
+    }
+    let scratch = Scratch::new("utf8-check")?;
+    let mut shell = Command::new("bash");
+    shell
+        .args(["-c", UTF8_SCRIPT, "utf8"])
+        .arg(partials())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, &scratch.0, None);
+    let mut child = shell.spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output()?;
+    writer.join().map_err(|_| "writer panicked")??;
+    if !output.status.success() {
+        return Err("the harness shell failed".into());
+    }
+    assert_eq!(output.stdout.len(), samples.len(), "one answer per sample");
+    let diverging: Vec<usize> = samples
+        .iter()
+        .zip(&output.stdout)
+        .enumerate()
+        .filter(|(_, (sample, answer))| {
+            let valid = sample.len() <= 4098 && std::str::from_utf8(sample).is_ok();
+            (**answer == b'0') != valid
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert!(
+        diverging.is_empty(),
+        "samples {diverging:?} differ from `str::from_utf8`"
+    );
+    Ok(())
+}
+
+#[test]
+fn twenty_thousand_personal_ids_stay_linear() -> TestResult {
+    let scratch = Scratch::new("linear")?;
+    let mut ids = ID.to_owned();
+    for _ in 0..20_000 {
+        ids.push_str(",abcd");
+    }
+    let cmd = format!("curl -A {ID} https://api.example.test/x");
+    for locale in [Locale::GnuUtf8, Locale::C] {
+        let started = Instant::now();
+        let real = shell_ids(&cmd, ids.as_bytes(), locale, &scratch.0)?;
+        assert_eq!(real, expected(Code::PersonalIds), "{}", locale_name(locale));
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{} took {:?}",
+            locale_name(locale),
+            started.elapsed()
+        );
+    }
     Ok(())
 }
