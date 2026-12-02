@@ -766,6 +766,44 @@ fn handwritten() -> Vec<Case> {
             None,
             Some(&format!("a{}a", "@".repeat(43_700))),
         ),
+        // The cap is 1024 characters after trimming, in both lanes: at the cap the identifier
+        // is looked for, one over it is "could not verify". Valid UTF-8 only (the characters
+        // of an invalid one are counted differently by bash 3.2).
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&"a".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            None,
+            Some(&"a".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&format!("  {}\t", "a".repeat(1024))),
+        ),
+        case(
+            "curl https://api.example.test/x",
+            None,
+            Some(&format!("  {}\t", "a".repeat(1025))),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1024)),
+            None,
+            Some(&"\u{e9}".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1025)),
+            None,
+            Some(&"\u{e9}".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            Some("a".repeat(1025).as_bytes()),
+            None,
+        ),
         case("curl http://localhost/a", None, Some(&"a".repeat(200_000))),
         case("echo hi", None, Some(&"a".repeat(200_000))),
     ];
@@ -1199,13 +1237,10 @@ fn an_argument_too_long_for_exec_is_unverifiable() -> TestResult {
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
     // Far above any `MAX_ARG_STRLEN`: the spawn fails and nothing is guessed.
+    // Straight at the matcher: the verdict's 1024-character cap would stop it before any spawn.
     let big = "a".repeat(4 << 20);
-    let long = case("curl https://api.example.test/a", None, Some(&big));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    // The needle reaches neither the verdict nor anything shown of it, on any platform.
-    assert!(!leaks(&shown(code, &secrets_of(&long)), big.as_bytes()));
+    assert_eq!(matcher.has(big.as_bytes(), "x"), Err(Unverifiable));
     // The same lane, with a needle that fits, answers.
     let fits = case("curl https://api.example.test/aaaa", None, Some("AAAA"));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
@@ -2402,16 +2437,14 @@ fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestRes
     let locale = Locale::C;
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
-    let long = case(
-        "curl https://api.example.test/a",
-        None,
-        Some(&"@".repeat(44_000)),
-    );
+    // Straight at the matcher, with the `%40` form: the 1024-character cap stops the verdict
+    // first. The `@` form itself fits one argument.
+    let long = "@".repeat(44_000);
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    for secret in secrets_of(&long) {
-        assert!(!leaks(&shown(code, &secrets_of(&long)), &secret));
-    }
+    assert_eq!(matcher.has(long.as_bytes(), "x"), Ok(false));
+    assert_eq!(
+        matcher.has(long.replace('@', "%40").as_bytes(), "x"),
+        Err(Unverifiable)
+    );
     Ok(())
 }

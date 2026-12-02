@@ -8,7 +8,8 @@
 # because the prose rule did not exist yet and a contact address "looked polite".
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
-# (entries shorter than 4 characters are ignored). No identifier resolvable → no verdict.
+# (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -94,6 +95,8 @@ navori_pii_verdict() {
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"
+    # Longer than the cap: could not verify (bash 3.2's `${//}` is cubic in the length).
+    [ "${#_v}" -le 1024 ] || exit 1
     if _pii_hits "$_v" "$_texts"; then
       if [ "$_src" = g ]; then exit 41; fi
       exit 42

@@ -17,8 +17,9 @@
 //! # Failure contract
 //!
 //! [`Code::Unverified`] is every status other than 0, 41 and 42 of the shell's subshell: the
-//! caller denies ("could not verify"). It is also what an unreadable email, a `grep` that cannot
-//! answer (see [`HostGrep`]) and, in `guard_destructive::pii_bash`, a panic of the lane become.
+//! caller denies ("could not verify"). It is also what an identifier over 1024 characters (after
+//! trimming), an unreadable email, a `grep` that cannot answer (see [`HostGrep`]) and, in
+//! `guard_destructive::pii_bash`, a panic of the lane become.
 //!
 //! # Matching
 //!
@@ -46,6 +47,10 @@ use super::subcommand::{self, Call, Capture, Input};
 /// Total wall time the `grep` calls of one evaluation of the lane may take. The shell has no
 /// bound (the host kills the hook at 10 s); this one is deliberately tighter and fails closed.
 const GREP_BUDGET: Duration = Duration::from_secs(4);
+
+/// Longest identifier, in characters (bytes under `LC_ALL=C`) after trimming, that is looked
+/// for: a longer one is [`Code::Unverified`], as in the shell (bash 3.2's `${//}` is cubic).
+const MAX_ID_CHARS: usize = 1024;
 
 /// Bytes of a personal identifier. `Debug` is redacted; there is no `Display` or `Serialize`.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -375,6 +380,9 @@ pub fn verdict(
             ),
             None => (line, line),
         };
+        if length(value, locale) > MAX_ID_CHARS {
+            return Code::Unverified;
+        }
         match hits(value, texts, matcher) {
             Err(Unverifiable) => return Code::Unverified,
             Ok(true) if source == b"g" => return Code::GitEmail,
