@@ -13,6 +13,7 @@ pub mod dominio_inject;
 pub mod facts_cache;
 pub mod gate_foreign;
 pub mod gate_probe;
+pub mod gate_run;
 pub mod handoff;
 pub mod help;
 pub mod hook;
@@ -105,6 +106,14 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["audit"],
         run: audit_arm::run,
+    },
+    NativeCommand {
+        path: &["gate", "fast"],
+        run: gate_run::run,
+    },
+    NativeCommand {
+        path: &["gate", "full"],
+        run: gate_run::run,
     },
     NativeCommand {
         path: &["gate", "foreign"],

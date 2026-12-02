@@ -40,6 +40,7 @@ Entorno: macOS y Linux, binario `navori-rust` construido desde la rama, `PATH` s
 ## Entorno y datos
 
 - Inventario en H (`997128b9`): `gate` (salvo `probe` y `foreign`, ya nativos) y `receipt` están en `TRANSITIONAL_DELEGATION` (`scripts/js/rust-areas.mjs`). Tamaño TS: `commands/gate.ts` 131 líneas y `commands/receipt.ts` 381; usan `lib/gate/` (caché 293 y corrida 386), `lib/handoff/review-evidence.ts` (717), `lib/diagnose/receipt.ts` (635) y `receipt-ci.ts` (367), `lib/audit/cli-event.ts` (1.220) y la clasificación de specs. Rust ya tiene la caché y la corrida del gate, la evidencia de revisión y `checkReceipt` de solo lectura; faltan `sign`, `check` con escritura, `ci` y el evento de auditoría.
+- La clave del verde guardado incluye las versiones de `bun` y `node` (`--version`; `unavailable` si falta), igual que en el TS. Un verde guardado con otra herramienta (por ejemplo, con `node` en `PATH` y sin él) no se reutiliza; es un diseño intencional (decisión del usuario, 1 de diciembre).
 - `gh` autenticado y un PR de prueba con CI para el paso 8.
 
 ## Fuera de alcance
