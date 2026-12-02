@@ -28,7 +28,7 @@ import { isMain } from "./is-main.mjs";
  * One more scenario installs without the platform package (`--omit=optional`): `navori` is then the
  * frozen TS and `navori-native-hook` exits 127 so the hook prologue runs its shell body (R22).
  *
- *   node scripts/js/dist-probe.mjs [--binary <path>] [--managers npm,pnpm,bun] [--keep]
+ *   node scripts/js/dist-probe.mjs [--binary <path>] [--managers npm,pnpm,bun] [--keep] [--npm <npm that blocks install scripts>]
  *                                  [--legacy-tarball <tgz> --legacy-pin <json>]
  *
  * The legacy package is the pinned one (`packaging/legacy.json`), downloaded from npm; a rehearsal
@@ -84,10 +84,14 @@ export function installPlan(manager, scripts, tarballs) {
 }
 
 /**
- * The npm that blocks install scripts not covered by `allowScripts` (npm 12; 11.x only warns and still
- * runs them, which would make the scenario test nothing). The scenario installs through it with npx.
+ * The npm the global-install scenarios run: `--npm`, else NAVORI_DIST_NPM, else the `npm` on PATH. It
+ * must block install scripts that `allowScripts` does not cover (npm 12; 11.x only warns and still runs
+ * them): the scenario fails, never passes, when it does not. CI provisions npm 12.2.3 and points here.
+ * @param {string | undefined} [flag]
  */
-export const NPM_BLOCKING = "12.2.3";
+export function blockingNpm(flag, env = process.env) {
+  return flag ?? env.NAVORI_DIST_NPM ?? "npm";
+}
 
 /** The global-install scenarios, run when npm is among the managers: scripts blocked, then also with a read-only `bin/`. */
 export const BLOCKED_SCENARIOS = ["npm-allow-scripts-blocked", "npm-allow-scripts-blocked-readonly"];
@@ -103,14 +107,15 @@ export function blockedScenarios(managers) {
 }
 
 /**
- * A global install into a throwaway prefix through {@link NPM_BLOCKING}, WITHOUT `--ignore-scripts`:
+ * A global install into a throwaway prefix through `npm`, WITHOUT `--ignore-scripts`:
  * it is npm's own policy that skips the postinstall, which `checkBlocked` verifies before it goes on.
+ * @param {string} npm the npm binary (see {@link blockingNpm})
  * @param {string} prefix
  * @param {string[]} tarballs
  * @returns {string[]}
  */
-export function blockedInstallArgv(prefix, tarballs) {
-  return ["npx", "-y", `npm@${NPM_BLOCKING}`, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs];
+export function blockedInstallArgv(npm, prefix, tarballs) {
+  return [npm, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs];
 }
 
 /** Whether a file starts with `#!`, i.e. is still the JS launcher rather than the binary. */
@@ -346,7 +351,7 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
  * @param {{ prefix: string, platform: string, installOutput: string, legacyVersion: string, readOnly: boolean }} s
  * @returns {string[]}
  */
-export function checkBlocked({ prefix, platform, installOutput, legacyVersion, readOnly }) {
+export function checkBlocked({ prefix, platform, installOutput, legacyVersion, readOnly, npm }) {
   const failures = [];
   const pkgBin = join(prefix, "lib", "node_modules", "navori", "bin");
   const names = ["navori", "navori-native-hook", "navori-rust"];
@@ -359,7 +364,7 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
   try {
     // Without this the scenario tests nothing: npm must really have skipped the postinstall.
     if (!scripts().every(Boolean) || installOutput.includes("navori postinstall:")) {
-      return [`npm@${NPM_BLOCKING} ran the postinstall (or linked the bins): the scenario needs an npm that blocks install scripts`];
+      return [`${npm} ${spawnSync(npm, ["--version"], { encoding: "utf8" }).stdout.trim()} did not block the postinstall for a global install (bins are not the JS launcher, or it printed 'navori postinstall:'): point --npm or NAVORI_DIST_NPM at an npm that blocks install scripts (npm 12)`];
     }
     if (run(["git", "init", "-q"]).status !== 0 || run(["navori", "init", "--yes"]).status !== 0) {
       return ["navori init --yes failed in the fixture project"];
@@ -417,7 +422,7 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
 }
 
 function parseArgs(argv) {
-  const options = { binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false, legacyTarball: undefined, legacyPin: undefined };
+  const options = { npm: blockingNpm(), binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false, legacyTarball: undefined, legacyPin: undefined };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--keep") {
@@ -429,6 +434,7 @@ function parseArgs(argv) {
     if (flag === "--binary") options.binary = resolve(value);
     else if (flag === "--legacy-tarball") options.legacyTarball = resolve(value);
     else if (flag === "--legacy-pin") options.legacyPin = resolve(value);
+    else if (flag === "--npm") options.npm = value.includes("/") ? resolve(value) : value;
     else if (flag === "--managers") {
       options.managers = value.split(",");
       const unknown = options.managers.filter((m) => !MANAGERS.includes(m));
@@ -491,9 +497,9 @@ function main(argv) {
       writeFileSync(noGlobal, "");
       scenario(
         name,
-        blockedInstallArgv(prefix, [main, plat]),
+        blockedInstallArgv(options.npm, prefix, [main, plat]),
         { name: "navori-dist-probe", version: "1.0.0", private: true },
-        (_project, installOutput) => checkBlocked({ prefix, platform, installOutput, legacyVersion: pin.version, readOnly: name.endsWith("-readonly") }),
+        (_project, installOutput) => checkBlocked({ prefix, platform, installOutput, legacyVersion: pin.version, readOnly: name.endsWith("-readonly"), npm: options.npm }),
         { npm_config_userconfig: noConfig, npm_config_globalconfig: noGlobal },
       );
     }

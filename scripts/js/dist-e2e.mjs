@@ -57,7 +57,9 @@ const PNPM_VERSION = "12.16.1";
 const BINS = ["navori", "navori-native-hook", "navori-rust"];
 export const SCENARIOS = ["npm", "pnpm", "npm-ignore-scripts", "npm-allow-scripts-blocked"];
 
-/** The npm that blocks install scripts by default (npm 12; 11.x only warns and runs them). */
+/** The npm that blocks install scripts (npm 12; 11.x only warns): the image installs it and points here. */
+const BLOCKING_NPM_ENV = "NAVORI_DIST_NPM";
+/** Pinned npm the image provisions beside the Node one, so the other scenarios keep theirs. */
 const NPM_BLOCKING = "12.2.3";
 
 /** Where the `npm-allow-scripts-blocked` scenario installs globally (`npm install -g --prefix`). */
@@ -81,14 +83,15 @@ export const EXPECTED_DOCTOR_WARNINGS = [
  * @param {string} scenario
  * @param {string[]} tarballs
  * @param {string} [prefix] where `npm-allow-scripts-blocked` installs globally
+ * @param {string} [npm] the npm that runs it (NAVORI_DIST_NPM, else `npm`)
  * @returns {{ argv: string[], env: Record<string, string> }}
  */
-export function installPlan(scenario, tarballs, prefix = BLOCKED_PREFIX) {
+export function installPlan(scenario, tarballs, prefix = BLOCKED_PREFIX, npm = process.env[BLOCKING_NPM_ENV] ?? "npm") {
   switch (scenario) {
     case "npm-allow-scripts-blocked":
       // A global install without `--ignore-scripts`: npm 12 skips the package's postinstall (install
       // scripts need `allow-scripts`), which the scenario asserts before it goes on.
-      return { argv: ["npx", "-y", `npm@${NPM_BLOCKING}`, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs], env: {} };
+      return { argv: [npm, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs], env: {} };
     case "npm":
       return { argv: ["npm", "install", "--no-audit", "--no-fund", ...tarballs], env: {} };
     case "npm-ignore-scripts":
@@ -250,7 +253,7 @@ function inner(scenario, { version, alias }) {
     check(
       "precondition: npm blocked the postinstall (bins are the JS launcher, no postinstall output)",
       kinds.every((k) => k === "script") && !ran,
-      `bins ${kinds.join("/")}, postinstall ${ran ? "ran" : "did not run"}, npm ${NPM_BLOCKING}`,
+      `bins ${kinds.join("/")}, postinstall ${ran ? "ran" : "did not run"}, npm ${run([plan.argv[0], "--version"]).stdout.trim()}: the scenario needs an npm that blocks install scripts (NAVORI_DIST_NPM, npm 12)`,
     );
   }
   if (alias) symlinkSync(facts.navoriBin === "binary" ? join(pkg, "bin", "navori") : platformBinary, join(bin, "navori-rust"));
@@ -470,7 +473,9 @@ export function dockerfile(node) {
     `FROM node:${node}-trixie-slim`,
     "RUN apt-get update && apt-get install -y --no-install-recommends git jq ca-certificates && rm -rf /var/lib/apt/lists/* \\",
     ` && npm install --global pnpm@${PNPM_VERSION} \\`,
-    " && git config --system user.email e2e@navori.test && git config --system user.name e2e",
+    " && git config --system user.email e2e@navori.test && git config --system user.name e2e \\",
+    ` && npm install --prefix /opt/npm-blocking npm@${NPM_BLOCKING}`,
+    `ENV ${BLOCKING_NPM_ENV}=/opt/npm-blocking/node_modules/.bin/npm`,
     "",
   ].join("\n");
 }

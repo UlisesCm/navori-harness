@@ -60,16 +60,15 @@ describe("dist-e2e", () => {
       "npm-allow-scripts-blocked",
     ]);
     // a global install into a throwaway prefix that does NOT skip scripts itself: npm's policy does
-    const blocked = e2e.installPlan("npm-allow-scripts-blocked", tgz, "/p");
-    expect(blocked.argv.slice(0, 7)).toEqual([
-      "npx",
-      "-y",
-      "npm@12.2.3",
+    const blocked = e2e.installPlan("npm-allow-scripts-blocked", tgz, "/p", "/opt/npm12/bin/npm");
+    expect(blocked.argv.slice(0, 5)).toEqual([
+      "/opt/npm12/bin/npm",
       "install",
       "--global",
       "--prefix",
       "/p",
     ]);
+    expect(blocked.argv).not.toContain("npx");
     expect(blocked.argv).not.toContain("--ignore-scripts");
     expect(blocked.argv.slice(-2)).toEqual(tgz);
     expect(e2e.installPlan("npm", tgz).argv).not.toContain("--ignore-scripts");
@@ -107,6 +106,9 @@ describe("dist-e2e", () => {
     expect(text).toContain("FROM node:26.13.0-trixie-slim");
     expect(text).toMatch(/apt-get install .*\bjq\b/);
     expect(text).not.toMatch(/rustup|cargo/);
+    // the npm that blocks install scripts is provisioned beside the Node one, pinned, never through npx
+    expect(text).toMatch(/npm install --prefix \/opt\/npm-blocking npm@12\.2\.3/);
+    expect(text).toContain("ENV NAVORI_DIST_NPM=/opt/npm-blocking/node_modules/.bin/npm");
     expect(e2e.imageTag("26.13.0", text)).toMatch(/^navori-e2e:node26\.13\.0-[0-9a-f]{12}$/);
     expect(e2e.imageTag("26.13.0", `${text}#`)).not.toBe(e2e.imageTag("26.13.0", text));
   });
