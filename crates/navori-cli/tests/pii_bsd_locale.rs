@@ -167,8 +167,14 @@ fn the_hook_yields_before_reading_stdin() -> TestResult {
     // answers with the BSD space class. Every other probe runs on the real bash.
     let bin = project.join("bin");
     fs::create_dir(&bin)?;
+    // `cat` lives only in `/bin` on macOS; a dangling link would read as an absent tool.
     for tool in ["sed", "grep", "tr", "cat"] {
-        symlink(Path::new("/usr/bin").join(tool), bin.join(tool))?;
+        let real = ["/usr/bin", "/bin"]
+            .into_iter()
+            .map(|dir| Path::new(dir).join(tool))
+            .find(|path| path.is_file())
+            .ok_or(format!("no {tool} on the host"))?;
+        symlink(real, bin.join(tool))?;
     }
     let canned = project.join("text-probe.out");
     fs::write(&canned, bsd_text_probe())?;

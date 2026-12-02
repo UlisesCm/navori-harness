@@ -112,13 +112,13 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:c8dcda5ec6fc4d533785ffb60a0c959344c45a5020d71b0b16ef9be24271a4f3",
+        "guard-destructive-base": "sha256:9f2d46f2b735a582849eb03228626dec7f99d1f8b3d3a69ba82ff7e1cdadeb24",
         "tgrep-search-lane": "sha256:40c5028ff66f79e674daa948e7ad0c5e5a21fe1001cdcd8054179b3a66d0d484"
       },
       "deps": {
         "scripts/guard-search-routing.sh": "sha256:ae09f92a67ec3e6c796fbcf64fb59828f040ae71f57334341f9d1bdb90116b21"
       },
-      "impl": "sha256:9f552f75026991674fb652909e2187aba6c6dc25ca1d2d91b0ba8fc4f9f2a807"
+      "impl": "sha256:8c1ccf7f0e65a571c6cf6f9954252b48b99030c7feb4cc3a18136698a4343f6b"
     },
     "subagent-no-background": {
       "mode": "active",
@@ -126,7 +126,7 @@
       "blocks": {
         "subagent-no-background-base": "sha256:7a66430b90ea3006bfa6f7c3e9643e8c0de8532e7029bb6712e9adab2d4ee119"
       },
-      "impl": "sha256:61722caa43e1b7547b76a24f025caab0784b2b2a62b205452f2f59e42a217021"
+      "impl": "sha256:0405ab2b23bb2b5872d6b81e62a47f76a303d006f96d31f9c11f32041f772c7e"
     },
     "quality-gate-pre-commit": {
       "mode": "active",
@@ -134,7 +134,7 @@
       "blocks": {
         "qg-pre-commit-base": "sha256:afa3b41f46d37ba5881816702e1cdd4f692d6e1c06c81086ee8d8c5109737025"
       },
-      "impl": "sha256:211d47623f6a22e6d0adf965449ec0b6caa9fe08aa85a962b07df142a4bbf951"
+      "impl": "sha256:f5ef7ce4d077d561ae29ffe36316f9988610da2ebdc27085ae576e0ac66ab39c"
     },
     "plan-gate": {
       "mode": "active",
@@ -142,7 +142,7 @@
       "blocks": {
         "plan-gate-base": "sha256:a189e8f4d1921bfa2d6fb2e22722e0ac476245d40298a11eba23182a162c636b"
       },
-      "impl": "sha256:d4376269796260e6a1ad4ad738644cd3556180e65b18b9567ce471f124c8070a"
+      "impl": "sha256:394b16b5d53b7c5bd908e1881d79be798605b989a3e9d8492893c17d2259d806"
     },
     "session-start-context": {
       "mode": "active",
@@ -150,7 +150,7 @@
       "blocks": {
         "session-start-context-base": "sha256:1375d62cc3a3fd22ca8a6f84b1d9c63d6f9696648b308b81a1cbc2d744e3578c"
       },
-      "impl": "sha256:99ccc7f103b2f1560012093731eac0f6fdbe33127218d851f6c4bb3e44b9ebc2"
+      "impl": "sha256:5fbf7d6b61e5ab5b0854a6792c6be92b220dc49c5acfe25af40ec83b75897dca"
     },
     "subagent-stop-handoff": {
       "mode": "active",
@@ -158,7 +158,7 @@
       "blocks": {
         "subagent-stop-handoff-base": "sha256:76644a2563e07c75229dd738f66acffe0a9311c94070b0caa49267be054310b0"
       },
-      "impl": "sha256:afca09803078a862cb61c3a1986d37856ac93d15f9bce074181b46b96f982dd5"
+      "impl": "sha256:10471126716c973713805b818212f57c4590a238ac90952cbcdb555cd8033e72"
     },
     "model-advisor": {
       "mode": "active",
@@ -166,7 +166,7 @@
       "blocks": {
         "model-advisor-base": "sha256:c7beeedd2c3d7d088b774b52bff13b4fabae0c279532f69eb5a0ae31d6916a30"
       },
-      "impl": "sha256:0368e22e420f1b1f68b5e850a9c675cf34a3a9eb8cb0fc6c732f2cb823f8fe30"
+      "impl": "sha256:b0871da968063c84a5045e64dc7ed4a46cdb7b0a45503d45e3e675fffdffe550"
     },
     "general-purpose-confirm": {
       "mode": "active",
@@ -174,7 +174,7 @@
       "blocks": {
         "general-purpose-confirm-base": "sha256:a51c01bfedfc1a1aad2e8e360b84e88163d5be0352c742c360a3f27eff0543bf"
       },
-      "impl": "sha256:4bd427e748eee6cfacd62e4a1ea000e8d55db91f4b42de19f566f793cc01a487"
+      "impl": "sha256:517ac25aed202c374f938c166ca803c6aeca5f31ddf81eccff1ed5811a1d0010"
     },
     "implementer-no-markdown": {
       "mode": "active",
@@ -182,7 +182,7 @@
       "blocks": {
         "implementer-no-markdown-base": "sha256:ce00753f3e660e1510d91f2577841e57dcfba9df8006f84b2a0d3a38d9d71a7b"
       },
-      "impl": "sha256:9a2a3e2daaba15a8caf5850fedc8c6358cc5d334c3bcb107d4c01125cd747459"
+      "impl": "sha256:a798e8f9851850966c03cb669703fd48965e2f4bf51185cf467597cc09006381"
     },
     "comment-draft-confirm": {
       "mode": "active",
@@ -190,7 +190,7 @@
       "blocks": {
         "comment-draft-confirm-base": "sha256:1802adfc799603cf0d22ce9197f38ca4e7c0409239bad1f674712bddd1d83173"
       },
-      "impl": "sha256:cd9655219d8641d08c21230ac2525a1835f4e9f7c0540f27b646d52e99fe2eaf"
+      "impl": "sha256:eb5fbd9cabda51db261dba7cb3661adf1f1b5bc4b97eb99eeee3efac4948d0b2"
     },
     "pr-publisher-confirm": {
       "mode": "active",
@@ -198,15 +198,15 @@
       "blocks": {
         "pr-publisher-confirm-base": "sha256:9dab29bb39731d62b2f67011b6afd2b0fb4ec4b26e089ef817ed7fbc1b9a13d3"
       },
-      "impl": "sha256:590ccdecd8dbcdcb5a9777aa6ca555ea2a19fe9ff203928ff68655541aee4f34"
+      "impl": "sha256:d1f2cb288aff035d292115f9ae8f12b68e7d95e147e92e8076932dcc22859eb7"
     },
     "pii-egress-guard": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pii-egress-guard-base": "sha256:4ff455a3d96947dabf37f1d7817ff20f3e177a36bc54dc248abab77b7c202eec"
+        "pii-egress-guard-base": "sha256:ca764c56a0aa82ea077fe7c3f617164c9ddf2acdbdf6fc289f526dbc95476571"
       },
-      "impl": "sha256:cf9d8687accd005ae91fd357082ff177f19bd905a907b52432f9439b73eda9ac"
+      "impl": "sha256:0e7558cd50d7e3078463e3a678c1017bb7b322629541055aedada7bb161f33e0"
     }
   }
 }

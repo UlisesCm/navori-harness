@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:34fe1b99cf361ac798a3ea152a57c0da134fc32ef377568bfdfa7999adbfb093 impl=sha256:cf9d8687accd005ae91fd357082ff177f19bd905a907b52432f9439b73eda9ac
-# navori:managed start id="pii-egress-guard-base" hash="5443a13f" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7f1f7b53e8d22fb7931ce0ea9afcb4406001394f9abcf5f10802a49190e61a32 impl=sha256:0e7558cd50d7e3078463e3a678c1017bb7b322629541055aedada7bb161f33e0
+# navori:managed start id="pii-egress-guard-base" hash="5cc74499" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -425,7 +425,8 @@ navori_audit_log() {
 # because the prose rule did not exist yet and a contact address "looked polite".
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
-# (entries shorter than 4 characters are ignored). No identifier resolvable → no verdict.
+# (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -511,6 +512,8 @@ navori_pii_verdict() {
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"
+    # Longer than the cap: could not verify (bash 3.2's `${//}` is cubic in the length).
+    [ "${#_v}" -le 1024 ] || exit 1
     if _pii_hits "$_v" "$_texts"; then
       if [ "$_src" = g ]; then exit 41; fi
       exit 42

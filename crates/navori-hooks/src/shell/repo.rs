@@ -453,6 +453,23 @@ mod tests {
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+    /// Install `body` at `path` with `mode` without this process ever holding it open for
+    /// writing: a descriptor open here when a parallel test forks lives on in the child until
+    /// its exec, and running `path` then fails with ETXTBSY. `/bin/cp` writes it in its own
+    /// process; the mode is applied after the copy.
+    fn install_executable(path: &Path, body: &str, mode: u32) -> TestResult {
+        let mut staged = path.as_os_str().to_owned();
+        staged.push(".staged");
+        let staged = PathBuf::from(staged);
+        std::fs::write(&staged, body)?;
+        let status = Command::new("/bin/cp").arg(&staged).arg(path).status()?;
+        if !status.success() {
+            return Err(format!("cp exited with {status}").into());
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))?;
+        Ok(())
+    }
+
     /// A scratch directory with `bin/<name>` entries: executable when `exec`, plain otherwise.
     fn scratch(tag: &str, entries: &[(&str, bool)]) -> Result<PathBuf, io::Error> {
         let root =
@@ -525,8 +542,7 @@ mod tests {
         for (dir, mode, word) in [(&denied, 0o010, "denied"), (&usable, 0o755, "usable")] {
             std::fs::create_dir_all(dir)?;
             let git = dir.join("git");
-            std::fs::write(&git, format!("#!/bin/sh\necho {word}\n"))?;
-            std::fs::set_permissions(&git, std::fs::Permissions::from_mode(mode))?;
+            install_executable(&git, &format!("#!/bin/sh\necho {word}\n"), mode)?;
         }
         let path = OsString::from(format!("{}:{}", denied.display(), usable.display()));
         // Mode 0o010 passes `resolve_git`'s bit test, but only the group may execute it.

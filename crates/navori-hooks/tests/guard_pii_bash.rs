@@ -128,7 +128,7 @@ tmp=$(mktemp)
 cat >"$tmp"
 {
   printf '%s\0' "$@" | od -An -v -tx1 | tr -d ' \n'
-  printf ' %s\n' "$(sha256sum <"$tmp" | cut -d' ' -f1)"
+  printf ' %s\n' "$({ sha256sum || shasum -a 256; } 2>/dev/null <"$tmp" | cut -d' ' -f1)"
 } >>"$PII_GREP_LOG"
 /usr/bin/grep "$@" <"$tmp"
 rc=$?
@@ -766,6 +766,44 @@ fn handwritten() -> Vec<Case> {
             None,
             Some(&format!("a{}a", "@".repeat(43_700))),
         ),
+        // The cap is 1024 characters after trimming, in both lanes: at the cap the identifier
+        // is looked for, one over it is "could not verify". Valid UTF-8 only (the characters
+        // of an invalid one are counted differently by bash 3.2).
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&"a".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            None,
+            Some(&"a".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&format!("  {}\t", "a".repeat(1024))),
+        ),
+        case(
+            "curl https://api.example.test/x",
+            None,
+            Some(&format!("  {}\t", "a".repeat(1025))),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1024)),
+            None,
+            Some(&"\u{e9}".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1025)),
+            None,
+            Some(&"\u{e9}".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            Some("a".repeat(1025).as_bytes()),
+            None,
+        ),
         case("curl http://localhost/a", None, Some(&"a".repeat(200_000))),
         case("echo hi", None, Some(&"a".repeat(200_000))),
     ];
@@ -1102,6 +1140,7 @@ fn a_grep_that_cannot_answer_is_unverifiable() -> TestResult {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn grep_output_goes_nowhere() -> TestResult {
     let scratch = Scratch::new("streams")?;
@@ -1119,9 +1158,14 @@ fn grep_output_goes_nowhere() -> TestResult {
     Ok(())
 }
 
-/// Whether process `pid` still exists (a reaped child has no `/proc` entry).
+/// Whether process `pid` still exists (`kill -0`: the same answer on Linux and macOS; a
+/// zombie still answers, a reaped child does not).
 fn alive(pid: &str) -> bool {
-    Path::new("/proc").join(pid).exists()
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[test]
@@ -1170,13 +1214,18 @@ fn the_bound_is_cumulative_over_the_calls_of_one_evaluation() -> TestResult {
         matcher.has(b"abcd", "x"),
     ];
     let took = started.elapsed();
+    // Before the results: a spawn failure also yields `Err`s and must not pass for the bound.
+    let pids = fs::read_to_string(&shim.log).unwrap_or_default();
+    assert!(
+        !pids.is_empty(),
+        "grep never spawned: the spawn failed, the bound was not exercised"
+    );
+    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert_eq!(
         results,
         [Ok(false), Ok(false), Err(Unverifiable), Err(Unverifiable)]
     );
     assert!(took < Duration::from_secs(6), "the bound did not hold");
-    let pids = fs::read_to_string(&shim.log)?;
-    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert!(pids.lines().all(|pid| !alive(pid)));
     Ok(())
 }
@@ -1188,13 +1237,10 @@ fn an_argument_too_long_for_exec_is_unverifiable() -> TestResult {
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
     // Far above any `MAX_ARG_STRLEN`: the spawn fails and nothing is guessed.
+    // Straight at the matcher: the verdict's 1024-character cap would stop it before any spawn.
     let big = "a".repeat(4 << 20);
-    let long = case("curl https://api.example.test/a", None, Some(&big));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    // The needle reaches neither the verdict nor anything shown of it, on any platform.
-    assert!(!leaks(&shown(code, &secrets_of(&long)), big.as_bytes()));
+    assert_eq!(matcher.has(big.as_bytes(), "x"), Err(Unverifiable));
     // The same lane, with a needle that fits, answers.
     let fits = case("curl https://api.example.test/aaaa", None, Some("AAAA"));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
@@ -1380,6 +1426,18 @@ fn same_grep_calls(locale: Locale) -> TestResult {
     cases.extend(generated(200));
     // Those never reach `grep` natively by design; an_incomplete_utf8_email_* covers them.
     cases.retain(|case| !invalid_identifier(case, locale));
+    // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
+    // trims them off an identifier before `grep`. This test drives the native lane with the
+    // glibc locale, which does not; in production Darwin selects `Locale::Utf8`, which trims
+    // them too (the verdicts agree either way).
+    if cfg!(target_os = "macos") {
+        cases.retain(|case| {
+            !case
+                .ids
+                .as_deref()
+                .is_some_and(|ids| ids.chars().any(|c| !c.is_ascii() && c.is_whitespace()))
+        });
+    }
     let theirs = shim(&scratch.0, "shell", LOGGING_GREP)?;
     let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
     let shell = shell_verdicts(&cases, locale, &scratch.0, Some(&theirs))?;
@@ -1528,8 +1586,13 @@ const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
 fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult {
     let scratch = Scratch::new("incomplete")?;
     let calls = shim(&scratch.0, "incomplete", LOGGING_GREP)?;
-    // The written-down shell column is Bash 5.3's; 5.2 differs (the documented divergence).
-    let shell_is_52 = bash_version()? == "5.2";
+    // The written-down shell column is Bash 5.3's; older shells (3.2, 5.2) differ (the
+    // documented divergence).
+    let version = bash_version()?;
+    let shell_is_52 = version
+        .split_once('.')
+        .and_then(|(major, minor)| Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?)))
+        .is_none_or(|v| v < (5, 3));
     let mut wrong = Vec::new();
     let mut shell_wrong = Vec::new();
     let mut grep_called = Vec::new();
@@ -2365,8 +2428,8 @@ fn the_probe_reads_the_email_as_read_user_email_does() -> TestResult {
     Ok(())
 }
 
-/// A needle whose encoded form does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the
-/// `@` entry fits, its `%40` form (three times as long) does not.
+/// A needle that does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the `%40` form of
+/// 44,000 `@` is 132,000 bytes, so the launch fails and the matcher answers `Unverifiable`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestResult {
@@ -2374,16 +2437,10 @@ fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestRes
     let locale = Locale::C;
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
-    let long = case(
-        "curl https://api.example.test/a",
-        None,
-        Some(&"@".repeat(44_000)),
-    );
+    // Straight at the matcher, with the `%40` form: the 1024-character cap stops the verdict
+    // first, so the argument limit is only reachable here.
+    let encoded = "%40".repeat(44_000);
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    for secret in secrets_of(&long) {
-        assert!(!leaks(&shown(code, &secrets_of(&long)), &secret));
-    }
+    assert_eq!(matcher.has(encoded.as_bytes(), "x"), Err(Unverifiable));
     Ok(())
 }

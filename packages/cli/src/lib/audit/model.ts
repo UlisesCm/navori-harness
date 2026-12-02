@@ -570,6 +570,26 @@ export interface ChildSourceRegistration {
   sourceHeaderFingerprint: string;
 }
 
+/** Identity charset shared with the hook and the parser (`[A-Za-z0-9_-]`, 1..256). */
+export const AUDIT_ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
+
+/** Closed set of refusal reasons a root log may carry; never free text. */
+export type ChildSourceRefusalReason = "binding-unverified" | "binding-conflict";
+
+/**
+ * A refused `--capture-child`, so a silent hook failure stays visible in the report.
+ * Carries ids, a closed reason and a timestamp only: no path, no rollout content.
+ */
+export interface ChildSourceRefusal {
+  schemaVersion: 1;
+  event: "child-source-refused";
+  host: "codex";
+  rootSessionId: string;
+  threadId: string;
+  reason: ChildSourceRefusalReason;
+  observedAt: string;
+}
+
 /** Provider amounts are inclusive/subset facts, never Claude pricing estimates. */
 export type CodexUsageComponent =
   | "inputTotal"
@@ -669,7 +689,8 @@ export type EvidenceReason =
   | "unsupported-component"
   | "empty-population"
   | "incomplete-enumeration"
-  | "identity-conflict";
+  | "identity-conflict"
+  | "child-capture-refused";
 export interface MetricEvidence {
   state: AvailabilityState;
   reason: EvidenceReason | null;
@@ -681,6 +702,8 @@ export interface MetricEvidence {
 export interface SourceHealth extends MetricEvidence {
   normalizedOmissions?: number;
   metadataConflicts?: number;
+  /** Codex children whose capture was refused and never registered afterwards. */
+  childCaptureRefused?: number;
   unsupportedWire?: number;
   budget?: AuditBudgetDiagnostics;
   reading?: AuditReadDiagnostics;
