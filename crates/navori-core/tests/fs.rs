@@ -40,13 +40,38 @@ impl Drop for TempDir {
     }
 }
 
-fn atomic_ts() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/cli/src/lib/primitives/atomic.ts");
+/// `file://` URL of a module of the FROZEN TS (`$NAVORI_FROZEN_TS`, else the pin's tree under
+/// `target/frozen-ts/`, see `scripts/js/frozen-ts.mjs`), for `import()`.
+///
+/// # Panics
+/// Names `bun run frozen-ts` when the tree has not been prepared.
+fn frozen_ts(relative: &str) -> String {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
+        || {
+            let pin: serde_json::Value = serde_json::from_str(
+                &fs::read_to_string(repo.join("packaging/legacy.json")).expect("read legacy.json"),
+            )
+            .expect("parse legacy.json");
+            let commit = pin["commit"].as_str().expect("legacy.json has a commit");
+            repo.join("target/frozen-ts").join(commit)
+        },
+        PathBuf::from,
+    );
+    let path = root.join("packages/cli/src").join(relative);
+    assert!(
+        path.is_file(),
+        "frozen TS module not found at {}: run `bun run frozen-ts` (or set NAVORI_FROZEN_TS)",
+        path.display()
+    );
     format!(
         "file://{}",
         fs::canonicalize(&path).unwrap_or(path).display()
     )
+}
+
+fn atomic_ts() -> String {
+    frozen_ts("lib/primitives/atomic.ts")
 }
 
 /// `writeFileAtomic(dest, content)` in Node under `umask`: `ok`, or the thrown message.
@@ -259,12 +284,7 @@ fn an_injected_failure_at_any_step_keeps_the_original_and_removes_the_temporary(
 const CHILD_EPOCHS: &str = "NAVORI_FS_TEST_CHILD_EPOCHS";
 
 fn backup_ts() -> String {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/cli/src/lib/render/backup.ts");
-    format!(
-        "file://{}",
-        fs::canonicalize(&path).unwrap_or(path).display()
-    )
+    frozen_ts("lib/render/backup.ts")
 }
 
 fn json_list<S: AsRef<str>>(items: &[S]) -> String {
@@ -578,12 +598,7 @@ use navori_core::render::context::Lang;
 use navori_core::render::retirements::PendingRemoval;
 
 fn execute_plan_ts() -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/cli/src/engines/shared/execute-plan.ts");
-    format!(
-        "file://{}",
-        fs::canonicalize(&path).unwrap_or(path).display()
-    )
+    frozen_ts("engines/shared/execute-plan.ts")
 }
 
 /// `(rel, content, status, chmodExec)` of each pending write, CLAUDE.md first so `writeLast`

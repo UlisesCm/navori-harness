@@ -8,14 +8,64 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::Value;
 
-/// Absolute path of a file under `packages/cli/src`, as a `file://` URL for `import()`.
+/// Root of the frozen TS tree the parity tests import: `$NAVORI_FROZEN_TS`, else
+/// `target/frozen-ts/<commit of packaging/legacy.json>` (see `scripts/js/frozen-ts.mjs`).
+///
+/// # Panics
+/// Names `bun run frozen-ts` when the tree has not been prepared.
+#[must_use]
+pub fn frozen_root() -> PathBuf {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
+        || {
+            let pin: Value = serde_json::from_str(
+                &std::fs::read_to_string(repo.join("packaging/legacy.json"))
+                    .expect("read packaging/legacy.json"),
+            )
+            .expect("parse packaging/legacy.json");
+            let commit = pin["commit"].as_str().expect("legacy.json has a commit");
+            repo.join("target/frozen-ts").join(commit)
+        },
+        PathBuf::from,
+    );
+    assert!(
+        root.join("packages/cli/src/index.ts").is_file(),
+        "frozen TS tree not found at {}: run `bun run frozen-ts` (or set NAVORI_FROZEN_TS)",
+        root.display()
+    );
+    root
+}
+
+/// Absolute path of a file under the frozen `packages/cli/src`, as a `file://` URL for `import()`.
 #[must_use]
 pub fn cli_module(relative: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/cli/src")
-        .join(relative);
+    let path = frozen_root().join("packages/cli/src").join(relative);
     let absolute = path.canonicalize().unwrap_or(path);
     format!("file://{}", absolute.display())
+}
+
+/// Whether the divergence `id` of `scripts/js/rust-oracle/divergences.json` is declared: the frozen
+/// TS predates a change dev made on purpose, so the parity test replaces the inputs the pinned TS
+/// answers differently by their pristine twin, and a Rust test pins the new behaviour instead.
+///
+/// # Panics
+/// On an id the registry does not know, so removing an entry (after a re-pin) also forces removing
+/// its guard from the tests.
+#[must_use]
+pub fn declared(id: &str) -> bool {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../scripts/js/rust-oracle/divergences.json");
+    let registry: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read divergences.json"))
+            .expect("parse divergences.json");
+    assert!(
+        registry
+            .as_array()
+            .is_some_and(|entries| entries.iter().any(|e| e["id"] == id)),
+        "divergence `{id}` is not in {}",
+        path.display()
+    );
+    true
 }
 
 /// Running bridge. `handler` is the body of `async (request) => reply` in the generated script.

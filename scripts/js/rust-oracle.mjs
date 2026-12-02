@@ -22,6 +22,8 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { prepare, readPin } from "./frozen-ts.mjs";
+import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 
 /**
  * Spec 0057 R8-R10 / D5 - differential oracle: `navori` (TS `dist/`) vs `navori-rust`.
@@ -32,7 +34,11 @@ import { isMain } from "./is-main.mjs";
  *   node scripts/js/rust-oracle.mjs --rust-bin <path>      use that binary and skip `cargo build`
  *   node scripts/js/rust-oracle.mjs --self-check           TS against itself: proves the harness is deterministic
  *
- * Prerequisite: `packages/cli/dist/` built (`bun run oracle:rust` runs `ensure-dist` first).
+ * The TS side is the FROZEN TS (`scripts/js/frozen-ts.mjs`): the code of the commit pinned in
+ * `packaging/legacy.json`, built once into `target/frozen-ts/`, with the current assets and
+ * `crates/ported.json` overlaid. `NAVORI_TS_CLI` overrides the dist; `--ts dev` compares against
+ * the working tree's own `packages/cli/dist/` instead (corroboration only; build it with
+ * `bun run ensure-dist`).
  *
  * Each case copies its fixture to ONE path (`<tmp>/w/repo`), runs the TS CLI, snapshots, wipes the
  * whole work dir, copies the fixture again to the SAME path and runs `navori-rust`. Path-derived
@@ -68,8 +74,8 @@ export const SURFACE_GOLDEN = join(
   "cli-surface.golden.json",
 );
 export const MANIFEST_PATH = join(REPO_ROOT, "crates", "ported.json");
-const DEFAULT_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
-const TS_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
+const DEV_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
+const DEV_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
 const CARGO_TOML = join(REPO_ROOT, "Cargo.toml");
 const RUN_TIMEOUT_MS = 120_000;
 
@@ -972,7 +978,7 @@ export function loadCases(paths = {}) {
     args: c.args,
     ...(selectsNative(manifest, c.args) ? { mask: ["version"] } : {}),
   }));
-  const cliVersion = JSON.parse(readFileSync(TS_VERSION_SOURCE, "utf8")).version;
+  const cliVersion = JSON.parse(readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8")).version;
   return [
     ...handWritten,
     ...surface,
@@ -1000,12 +1006,27 @@ function flagValue(argv, name) {
  * @returns {number} exit code: 0 no differences, 1 differences, 2 cannot run
  */
 export function main(argv) {
-  const dist = process.env.NAVORI_TS_CLI || DEFAULT_DIST;
+  let dist = process.env.NAVORI_TS_CLI;
+  let tsVersionSource = DEV_VERSION_SOURCE;
+  if (flagValue(argv, "--ts") === "dev") {
+    dist = DEV_DIST;
+  } else if (!dist) {
+    try {
+      const frozen = prepare();
+      dist = frozen.cli;
+      tsVersionSource = join(frozen.root, "packages", "cli", "package.json");
+    } catch (err) {
+      process.stderr.write(`rust-oracle: cannot prepare the frozen TS: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 2;
+    }
+  } else if (process.env.NAVORI_FROZEN_TS) {
+    tsVersionSource = join(process.env.NAVORI_FROZEN_TS, "packages", "cli", "package.json");
+  }
   if (!existsSync(dist)) {
-    process.stderr.write(`rust-oracle: ${dist} not found; build it first (bun run ensure-dist)\n`);
+    process.stderr.write(`rust-oracle: ${dist} not found; run \`bun run frozen-ts\` (or \`bun run ensure-dist\` with --ts dev)\n`);
     return 2;
   }
-  const tsVersion = JSON.parse(readFileSync(TS_VERSION_SOURCE, "utf8")).version;
+  const tsVersion = JSON.parse(readFileSync(tsVersionSource, "utf8")).version;
   const selfCheck = argv.includes("--self-check");
   const ts = { cmd: process.execPath, args: [dist], version: tsVersion };
   let rust = ts;
@@ -1025,11 +1046,22 @@ export function main(argv) {
     rust = { cmd: resolve(bin), args: [], version: rustVersion() };
   }
   const only = flagValue(argv, "--only")?.split(",").filter(Boolean);
-  const cases = loadCases().filter((c) => !only || only.some((part) => c.id.includes(part)));
+  const cases = loadCases({ tsVersionSource }).filter((c) => !only || only.some((part) => c.id.includes(part)));
   if (cases.length === 0) {
     process.stderr.write("rust-oracle: no case matches\n");
     return 2;
   }
+  // Declared divergences (post-pin changes) only make sense against the pinned TS.
+  const checkRegistry = !selfCheck && flagValue(argv, "--ts") !== "dev";
+  /** @type {import("./rust-oracle/divergences.mjs").Divergence[]} */
+  let registry = [];
+  if (checkRegistry) {
+    registry = readRegistry(flagValue(argv, "--divergences"));
+    const invalid = validate(registry, { pin: readPin() });
+    for (const err of invalid) process.stderr.write(`rust-oracle: divergences: ${err}\n`);
+    if (invalid.length > 0) return 1;
+  }
+  const declaredCases = declaredCaseIds(registry);
   const base = realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-oracle-")));
   /** @type {Array<{ id: string, exit: number | null, differences: Difference[], known?: Difference[] }>} */
   const results = [];
@@ -1037,8 +1069,9 @@ export function main(argv) {
     for (const testCase of cases) {
       const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base });
       results.push(result);
+      const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
       for (const d of result.differences) {
-        process.stdout.write(`DIFF ${result.id} [${d.kind}] ${d.detail}\n`);
+        process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
       }
       for (const d of result.known ?? []) {
         process.stdout.write(`KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`);
@@ -1047,23 +1080,29 @@ export function main(argv) {
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
-  const total = results.reduce((n, r) => n + r.differences.length, 0);
+  // A declared case that no longer differs (stale) or differs otherwise (changed) is an error.
+  const applied = applyCli(registry, results, { partial: only !== undefined });
+  for (const err of applied.errors) process.stderr.write(`rust-oracle: ${err}\n`);
+  const declared = new Set(applied.declared);
+  const total = results.reduce((n, r) => n + (declared.has(r.id) ? 0 : r.differences.length), 0);
   const known = results.reduce((n, r) => n + (r.known?.length ?? 0), 0);
-  const report = { cases: results.length, differences: total, known, results };
+  const report = { cases: results.length, differences: total, declared: applied.declared.length, known, results };
   const reportPath = flagValue(argv, "--report");
   if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(
-    `rust-oracle: ${results.length} cases, ${total} differences${known ? `, ${known} known` : ""}\n`,
+    `rust-oracle: ${results.length} cases, ${total} differences${applied.declared.length ? `, ${applied.declared.length} declared` : ""}${known ? `, ${known} known` : ""}\n`,
   );
-  return total === 0 ? 0 : 1;
+  return total === 0 && applied.errors.length === 0 ? 0 : 1;
 }
 
-const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--rust-bin <path> | --self-check]
-  Differential oracle: navori (TS dist/) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
+const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--ts dev] [--divergences <file>] [--rust-bin <path> | --self-check]
+  Differential oracle: navori (frozen TS of the pin) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
   --only <ids>       only the cases whose id contains one of them
   --report <file>    also write the JSON report
   --rust-bin <path>  use that binary and skip cargo build
   --self-check       TS against itself
+  --divergences <f>  registry of declared post-pin divergences (default: rust-oracle/divergences.json)
+  --ts dev           reference = the working tree's packages/cli/dist (corroboration)
   -h, --help         print this text and exit`;
 
 if (isMain(import.meta.url)) {
