@@ -33,6 +33,7 @@ pub mod plan_gate_hook;
 pub mod preset;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
+pub mod receipt_review;
 pub mod remove;
 pub mod render;
 pub mod scan;
@@ -246,6 +247,18 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["handoff"],
         run: handoff::run_group,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "begin"],
+        run: receipt_review::run_begin,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "seal"],
+        run: receipt_review::run_seal,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "preflight"],
+        run: receipt_review::run_preflight,
     },
     NativeCommand {
         path: &["backup", "list"],
