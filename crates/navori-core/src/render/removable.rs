@@ -12,6 +12,7 @@ use crate::markers::{
 use crate::posix::js_trim;
 use crate::render::collect::RepoView;
 use crate::render::frontmatter::{parse_frontmatter_fields, split_frontmatter};
+use crate::render::scaffold::{has_user_text_outside, scaffold_kind_of};
 use crate::semver::is_downgrade;
 
 /// `NavoriAuthorship`: only `Ours` may be deleted.
@@ -244,4 +245,236 @@ pub fn navori_authorship_pristine(
 #[must_use]
 pub fn is_removable_navori_file(view: &dyn RepoView, rel: &str, marker_id: Option<&str>) -> bool {
     navori_authorship(view, rel, marker_id, false) == Authorship::Ours
+}
+
+/// What cutting a file's managed blocks yields (`StripResult`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StripResult {
+    /// No navori marker at all: nothing to cut.
+    None,
+    /// A marker is present but the blocks cannot be paired cleanly: never cut.
+    Malformed,
+    /// The file with every block (and the newline after it) cut, the rest byte for byte.
+    Ok(String),
+}
+
+/// `/navori:managed(?!-)/.test(text)`: the marker, but not `navori:managed-file`.
+fn has_managed_marker(text: &str) -> bool {
+    text.match_indices("navori:managed")
+        .any(|(at, found)| !text[at + found.len()..].starts_with('-'))
+}
+
+/// `stripManagedBlocks`: `signed` of the file at `rel` with its managed blocks cut out.
+#[must_use]
+pub fn strip_managed_blocks(rel: &str, signed: &str) -> StripResult {
+    // The native signature is navori's too, outside every block.
+    let content = crate::render::native_hooks::strip_signature(signed);
+    if !has_managed_marker(content) {
+        return StripResult::None;
+    }
+    let Some(style) = scaffold_kind_of(rel).style else {
+        return StripResult::Malformed;
+    };
+    let mut blocks = locate_managed_blocks(content, style);
+    blocks.sort_by_key(|block| block.open_start);
+    if blocks.is_empty() {
+        return StripResult::Malformed;
+    }
+    if blocks
+        .windows(2)
+        .any(|pair| pair[1].open_start < pair[0].close_end)
+    {
+        return StripResult::Malformed;
+    }
+    let mut stripped = content.to_owned();
+    for block in blocks.iter().rev() {
+        let mut end = block.close_end;
+        if content[end..].starts_with("\r\n") {
+            end += 2;
+        } else if content[end..].starts_with('\n') {
+            end += 1;
+        }
+        stripped.replace_range(block.open_start..end, "");
+    }
+    if has_managed_marker(&stripped) {
+        StripResult::Malformed
+    } else {
+        StripResult::Ok(stripped)
+    }
+}
+
+/// What a retire path does with a file whose authorship is `Ours` (`retireDecision`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetireDecision {
+    /// Nothing but navori's blocks and scaffold: delete it.
+    Remove,
+    /// The user wrote text outside the blocks: write this content, the blocks cut.
+    Strip(String),
+    /// The blocks cannot be paired safely: keep the file whole.
+    Keep,
+}
+
+/// `retireDecision`: the one criterion every retire path shares for an `Ours` file (#1604, #1610).
+#[must_use]
+pub fn retire_decision(rel: &str, content: &str, config: &JsValue) -> RetireDecision {
+    match strip_managed_blocks(rel, content) {
+        StripResult::Malformed => RetireDecision::Keep,
+        StripResult::Ok(stripped) if has_user_text_outside(rel, &stripped, config) => {
+            RetireDecision::Strip(stripped)
+        }
+        StripResult::Ok(_) | StripResult::None => RetireDecision::Remove,
+    }
+}
+
+/// `retireDecision` of the file on disk at `rel`; a file that cannot be read is `Remove` (its
+/// authorship, judged before, already said it is navori's).
+#[must_use]
+pub fn retire_decision_of(view: &dyn RepoView, rel: &str, config: &JsValue) -> RetireDecision {
+    view.read_regular(rel)
+        .map_or(RetireDecision::Remove, |content| {
+            retire_decision(rel, &content, config)
+        })
+}
+
+/// The write a strip is: the file's new content, as an update of the existing path (the commit
+/// backs the file up before it is rewritten).
+#[must_use]
+pub fn strip_write(rel: &str, content: String) -> crate::render::collect::PendingWrite {
+    crate::render::collect::PendingWrite {
+        rel_path: rel.to_owned(),
+        content,
+        status: crate::markers::InjectStatus::Updated,
+        chmod_exec: false,
+    }
+}
+
+/// The warning every route reports a strip with (the same text in TS and Rust).
+#[must_use]
+pub fn stripped_warning(rel: &str) -> String {
+    format!("stripped {rel} — navori blocks removed, text outside them kept")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::assets;
+    use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
+
+    const CONFIGS: [&str; 2] = [
+        r#"{"project":{"name":"demo"}}"#,
+        r#"{"project":{"name":"demo","criticalAreas":["billing"],"legacyPaths":["old/"]}}"#,
+    ];
+
+    fn config(text: &str) -> JsValue {
+        js_json::parse(text).unwrap_or(JsValue::Null)
+    }
+
+    fn fresh(asset: &str, style: CommentStyle, config: &JsValue, pi: bool) -> Option<String> {
+        let adapt = |text: &str| crate::render::pi_compat::adapt_harness_text_for_pi(text);
+        let input = RenderManagedFileInput {
+            asset,
+            style,
+            existing: None,
+            managed_id: "fixture",
+            source: "fixture",
+            version: STAMP_VERSION,
+            config,
+            extra_vars: std::collections::BTreeMap::new(),
+            transform: pi.then_some(&adapt as &dyn Fn(&str) -> String),
+            engine: None,
+            force_overwrite: false,
+            ambient_floor: None,
+        };
+        render_managed_file(&input).ok().map(|r| r.content)
+    }
+
+    /// No false positive: everything navori renders fresh, from every real asset, is removable.
+    #[test]
+    fn removable_scaffold_of_every_real_asset_is_deleted() {
+        let mut checked = 0usize;
+        for text in CONFIGS {
+            let config = config(text);
+            for (path, bytes) in assets::under("packages/") {
+                let asset = String::from_utf8_lossy(bytes);
+                let (style, rels): (CommentStyle, Vec<&str>) = if path.ends_with(".sh") {
+                    (
+                        CommentStyle::Shell,
+                        vec![".claude/hooks/x.sh", ".pi/navori/hooks/x.sh"],
+                    )
+                } else if path.ends_with(".md") && path.contains("core-assets/") {
+                    (
+                        CommentStyle::Html,
+                        vec![
+                            ".claude/skills/x.md",
+                            ".claude/agents/x.md",
+                            ".claude/context/x.md",
+                            ".agents/skills/x/SKILL.md",
+                        ],
+                    )
+                } else {
+                    continue;
+                };
+                for pi in [false, true] {
+                    let Some(content) = fresh(&asset, style, &config, pi) else {
+                        continue;
+                    };
+                    if !has_managed_marker(&content) {
+                        continue;
+                    }
+                    for rel in &rels {
+                        assert_eq!(
+                            retire_decision(rel, &content, &config),
+                            RetireDecision::Remove,
+                            "{path} as {rel} (pi={pi}) must be removable"
+                        );
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            checked > 50,
+            "the fixture checked too few assets: {checked}"
+        );
+    }
+
+    #[test]
+    fn removable_user_line_strips_and_keeps_the_text() {
+        let config = config(CONFIGS[0]);
+        let content = "#!/usr/bin/env bash\n# navori:managed start id=\"h\" source=\"s\" version=\"0.1.0\" hash=\"x\"\necho hi\n# navori:managed end id=\"h\"\n# my own line\n";
+        assert_eq!(
+            retire_decision(".claude/hooks/h.sh", content, &config),
+            RetireDecision::Strip("#!/usr/bin/env bash\n# my own line\n".to_owned())
+        );
+    }
+
+    #[test]
+    fn removable_malformed_marker_keeps_the_file() {
+        let config = config(CONFIGS[0]);
+        let orphan =
+            "# navori:managed start id=\"h\" source=\"s\" version=\"0.1.0\" hash=\"x\"\necho\n";
+        assert_eq!(
+            retire_decision(".claude/hooks/h.sh", orphan, &config),
+            RetireDecision::Keep
+        );
+        assert_eq!(
+            retire_decision(".claude/hooks/h.txt", orphan, &config),
+            RetireDecision::Keep
+        );
+    }
+
+    #[test]
+    fn removable_no_marker_is_nothing_to_cut() {
+        let config = config(CONFIGS[0]);
+        assert_eq!(
+            retire_decision(".claude/hooks/h.sh", "echo\n", &config),
+            RetireDecision::Remove
+        );
+    }
+
+    #[test]
+    fn removable_managed_file_marker_is_not_a_block_marker() {
+        assert!(!has_managed_marker("# navori:managed-file x"));
+        assert!(has_managed_marker("navori:managed-file navori:managed"));
+    }
 }

@@ -350,7 +350,7 @@ describe("#1779 — con planTiers y masterPlan el arranque sigue llegando como c
 
 describe("#1455 — retiro del bloque de cierre en repos ya renderizados", () => {
   const RETIRED =
-    '<!-- navori:managed id="cierre-sesion" hash="abc" version="VERSION" source="@navori/core" -->\n## Session closeout\n';
+    '<!-- navori:managed id="cierre-sesion" hash="abc" version="VERSION" source="@navori/core" -->\n## Session closeout\n<!-- /navori:managed id="cierre-sesion" -->\n';
 
   function seeded(version: string, name = "40-cierre-sesion.md"): { cwd: string; file: string } {
     const cwd = mkdtempSync(join(tmpdir(), "navori-retire-"));

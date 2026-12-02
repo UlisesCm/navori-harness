@@ -36,7 +36,7 @@ import { renderCursorEngine } from "../engines/cursor/index.ts";
 import { renderCopilotEngine } from "../engines/copilot/index.ts";
 import { prepareCodexEngine, renderCodexEngine } from "../engines/codex/index.ts";
 import { decideCodexWorkspaceSkills } from "../engines/codex/workspace-decision.ts";
-import { piOwnershipVerdict, preparePiEngine } from "../engines/pi/index.ts";
+import { isPiShellScript, piOwnershipVerdict, preparePiEngine } from "../engines/pi/index.ts";
 import { resolveCodexHooks, minCodexVersion } from "../engines/codex/hook-registrations.ts";
 import { readCodexTrustState } from "../lib/codex/trust.ts";
 import type { ProseEngineResult } from "../engines/shared/prose-harness.ts";
@@ -115,18 +115,32 @@ function applyPiOwnership(cwd: string, plan: OrphanRemovalPlan): OrphanRemovalPl
     if (verdict === "ours") out.remove.push(rel);
     else out.keep.push({ path: rel, reason: verdict });
   };
-  // A Pi file that mixes the user's text with blocks is not stripped here: Pi has
-  // its own validators, so it stays whole and is reported (when unsure, keep).
+  // A Pi hook or script is marker-managed shell like any hook (#1610): its blocks are cut
+  // around the user's text when Pi's own verdict still says it is navori's (an edited block
+  // is kept). Any other `.pi/**` file that mixes the two has Pi validators of its own, so it
+  // stays whole and is reported (when unsure, keep).
   for (const rel of plan.strip) {
-    if (isPi(rel)) out.keep.push({ path: rel, reason: "modified" });
-    else out.strip.push(rel);
+    if (!isPi(rel)) out.strip.push(rel);
+    else if (!isPiShellScript(rel)) out.keep.push({ path: rel, reason: "modified" });
+    else {
+      const verdict = piOwnershipVerdict(cwd, rel);
+      if (verdict === "ours") out.strip.push(rel);
+      else out.keep.push({ path: rel, reason: verdict });
+    }
   }
   for (const rel of plan.remove) {
     if (isPi(rel)) judge(rel);
     else out.remove.push(rel);
   }
   for (const kept of plan.keep) {
-    if (isPi(kept.path) && (kept.reason === "foreign" || kept.reason === "modified")) {
+    // A hook or script `planOrphanRemoval` kept (a malformed block, or text it did not cut)
+    // was already judged by the same criterion: re-judging it by authorship alone would
+    // call it `ours` again and delete it.
+    if (
+      isPi(kept.path) &&
+      !isPiShellScript(kept.path) &&
+      (kept.reason === "foreign" || kept.reason === "modified")
+    ) {
       judge(kept.path);
     } else out.keep.push(kept);
   }

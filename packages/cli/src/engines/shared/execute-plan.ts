@@ -26,6 +26,7 @@ import type { RenderStatus } from "../../lib/primitives/style.ts";
 import {
   isRemovableNavoriFile,
   navoriAuthorship,
+  retireDecision,
   type KeepReason,
 } from "../../lib/render/removable.ts";
 import { tc, DEFAULT_LANG, type Lang } from "../../lib/i18n.ts";
@@ -401,6 +402,9 @@ export interface CollectedPlan {
   skipped: SkippedFile[];
   /** Orphan matches preserved by the existing removal policy. */
   kept: KeptOrphan[];
+  /** Repo-relative paths whose managed blocks an orphan scan cut, keeping the user's text
+   *  (#1610). The writes themselves ride in `pending`; this is what the engine reports. */
+  stripped?: string[];
   /** Markerless core assets adopted under the existing render policy. */
   collisions: CollisionNotice[];
   /** Final `extraVars` of each asset placement, by destination: the native signer renders
@@ -585,11 +589,13 @@ function retainPlan(
           lang,
         );
       }
-      const { removals, kept } =
+      const { removals, kept, strips } =
         options.prune !== false
-          ? collectOrphans(adapter.orphanScans(plan, ctx), ctx.cwd, skipped)
-          : { removals: [], kept: [] };
-      result = { pending, removals, skipped, kept, collisions, renderVars };
+          ? collectOrphans(adapter.orphanScans(plan, ctx), ctx.cwd, skipped, ctx.config)
+          : { removals: [], kept: [], strips: [] };
+      pending.push(...strips);
+      const stripped = strips.map((write) => write.relPath);
+      result = { pending, removals, skipped, kept, stripped, collisions, renderVars };
       return result;
     },
   };
@@ -843,13 +849,35 @@ function statusOf(scan: OrphanScan): Pick<PendingRemoval, "status"> {
   return scan.removalStatus ? { status: scan.removalStatus } : {};
 }
 
+/**
+ * What an orphan navori wrote becomes when nothing compares it to a fresh render (#1610):
+ * `retireDecision` of its content. A kept (malformed) orphan is reported as `modified`; a
+ * strip is queued as an update of the file, so `commitWrites` backs it up before cutting.
+ * Returns true when the caller must NOT queue the removal.
+ */
+function routeRetired(
+  rel: string,
+  abs: string,
+  config: NavoriConfig,
+  kept: KeptOrphan[],
+  strips: PendingWrite[],
+): boolean {
+  const decision = retireDecision(rel, readFileSync(abs, "utf-8"), config);
+  if (decision.kind === "keep") kept.push({ path: rel, reason: "modified" });
+  else if (decision.kind === "strip")
+    strips.push({ path: abs, relPath: rel, content: decision.content, status: "updated" });
+  return decision.kind !== "remove";
+}
+
 function collectOrphans(
   scans: readonly OrphanScan[],
   cwd: string,
   skipped: readonly SkippedFile[],
-): { removals: PendingRemoval[]; kept: KeptOrphan[] } {
+  config: NavoriConfig,
+): { removals: PendingRemoval[]; kept: KeptOrphan[]; strips: PendingWrite[] } {
   const removals: PendingRemoval[] = [];
   const kept: KeptOrphan[] = [];
+  const strips: PendingWrite[] = [];
   for (const scan of scans) {
     const dirAbs = join(cwd, scan.dir);
     for (const entry of readDirSafe(dirAbs)) {
@@ -874,6 +902,9 @@ function collectOrphans(
             ...pristine,
           }) === "ours"
         ) {
+          // Without `expected` nothing compares the file to a fresh render: a line the user
+          // wrote outside the blocks is cut around, never deleted (#1610).
+          if (expected == null && routeRetired(relPath, absPath, config, kept, strips)) continue;
           removals.push({ path: absPath, ...statusOf(scan) });
         } else {
           pushKept(kept, cwd, absPath, undefined, true, expected, normalize);
@@ -892,6 +923,7 @@ function collectOrphans(
           pushKept(kept, cwd, nestedAbs);
           continue;
         }
+        if (routeRetired(relPath, nestedAbs, config, kept, strips)) continue;
         const parentDir = dirname(nestedAbs);
         const children = readDirSafe(parentDir);
         const onlyNested = children.length === 1 && children[0]?.name === basename(nestedRelPath);
@@ -933,6 +965,7 @@ function collectOrphans(
         );
         continue;
       }
+      if (skillExpected == null && routeRetired(relPath, skillPath, config, kept, strips)) continue;
       const children = readDirSafe(skillDir);
       const onlySkill = children.length === 1 && children[0]?.name === "SKILL.md";
       removals.push({
@@ -942,7 +975,7 @@ function collectOrphans(
       });
     }
   }
-  return { removals, kept };
+  return { removals, kept, strips };
 }
 
 let realWrites = 0;

@@ -55,7 +55,10 @@ use crate::render::presets::load_preset;
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks, plan_prose_file,
 };
-use crate::render::removable::{Authorship, navori_authorship};
+use crate::render::removable::{
+    Authorship, RetireDecision, navori_authorship, retire_decision_of, strip_write,
+    stripped_warning,
+};
 use crate::render::retirements::PendingRemoval;
 use crate::render::sub_blocks::{
     SubBlockCtx, SubBlocks, apply_hook_extension, remove_hook_extension,
@@ -771,12 +774,21 @@ pub fn pi_seal(observed: &[(String, bool)], excluded: &[String]) -> Result<Strin
     Ok(owned.seal())
 }
 
-/// A `file` orphan scan without `expected`: a hand-edited block or a newer one is kept.
+/// What the orphan scans queue: files to delete, and files to cut around the user's text (#1610).
+#[derive(Default)]
+struct OrphanQueue {
+    removals: Vec<PendingRemoval>,
+    strips: Vec<PendingWrite>,
+}
+
+/// A `file` orphan scan without `expected`: a hand-edited block or a newer one is kept, a file
+/// with the user's text outside its blocks is cut around them, the rest is deleted.
 fn scan_files(
     view: &dyn RepoView,
     dir: &str,
     desired: &[String],
-    removals: &mut Vec<PendingRemoval>,
+    config: &JsValue,
+    queue: &mut OrphanQueue,
 ) {
     let mut names = view.list_dir(dir).unwrap_or_default();
     names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
@@ -785,11 +797,16 @@ fn scan_files(
         if !name.ends_with(".sh") || view.read_regular(&rel).is_none() || desired.contains(&rel) {
             continue;
         }
-        if navori_authorship(view, &rel, None, true) == Authorship::Ours {
-            removals.push(PendingRemoval {
+        if navori_authorship(view, &rel, None, true) != Authorship::Ours {
+            continue;
+        }
+        match retire_decision_of(view, &rel, config) {
+            RetireDecision::Remove => queue.removals.push(PendingRemoval {
                 rel_path: rel,
                 recursive: false,
-            });
+            }),
+            RetireDecision::Strip(content) => queue.strips.push(strip_write(&rel, content)),
+            RetireDecision::Keep => {}
         }
     }
 }
@@ -850,7 +867,7 @@ pub fn plan_pi_engine(
         }));
     }
     // The orphan scans (`collectOrphans`).
-    let mut removals = Vec::new();
+    let mut queue = OrphanQueue::default();
     let desired_hooks: Vec<String> = p
         .plan
         .hooks
@@ -858,12 +875,19 @@ pub fn plan_pi_engine(
         .map(|h| pi_hook_path(&h.id))
         .filter(|path| p.installed_hooks.contains(path))
         .collect();
-    scan_files(view, ".pi/navori/hooks", &desired_hooks, &mut removals);
+    scan_files(
+        view,
+        ".pi/navori/hooks",
+        &desired_hooks,
+        &p.config,
+        &mut queue,
+    );
     scan_files(
         view,
         ".pi/navori/scripts",
         &p.installed_scripts,
-        &mut removals,
+        &p.config,
+        &mut queue,
     );
     if !p.codex {
         let desired: Vec<String> = p
@@ -881,15 +905,26 @@ pub fn plan_pi_engine(
                 continue;
             }
             if crate::render::removable::is_removable_navori_file(view, &rel, None) {
-                let children = view.list_dir(&dir).unwrap_or_default();
-                let only = children.len() == 1 && children[0] == "SKILL.md";
-                removals.push(PendingRemoval {
-                    rel_path: if only { dir } else { rel },
-                    recursive: only,
-                });
+                match retire_decision_of(view, &rel, &p.config) {
+                    RetireDecision::Remove => {
+                        let children = view.list_dir(&dir).unwrap_or_default();
+                        let only = children.len() == 1 && children[0] == "SKILL.md";
+                        queue.removals.push(PendingRemoval {
+                            rel_path: if only { dir } else { rel },
+                            recursive: only,
+                        });
+                    }
+                    RetireDecision::Strip(content) => {
+                        queue.strips.push(strip_write(&rel, content));
+                    }
+                    RetireDecision::Keep => {}
+                }
             }
         }
     }
+    let OrphanQueue { removals, strips } = queue;
+    // The strips ride in the pending writes, after the planned ones (`collectPlan`).
+    pending.extend(strips.iter().cloned());
 
     // `finalize`.
     let mut warnings = std::mem::take(&mut p.warnings);
@@ -958,6 +993,11 @@ pub fn plan_pi_engine(
     } else {
         pending
     };
+    for strip in &strips {
+        if pending.iter().any(|w| w.rel_path == strip.rel_path) {
+            warnings.push(stripped_warning(&strip.rel_path));
+        }
+    }
     if !p.collided {
         pending.extend(std::mem::take(&mut p.pi_pending));
         let hooks: Vec<_> = p
@@ -1034,4 +1074,73 @@ pub fn plan_pi_engine(
         warnings,
         context,
     })
+}
+
+#[cfg(test)]
+mod orphan_tests {
+    use super::*;
+    use crate::js_json;
+    use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+    use crate::render::collect::DiskView;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn block() -> String {
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some("0.1.0".to_owned()),
+            fm_keys: None,
+            floor_version: None,
+        };
+        let options = InjectOptions {
+            shell: true,
+            ..InjectOptions::default()
+        };
+        inject_managed_section("", "ghost-base", "Body.", &meta, options).output
+    }
+
+    /// Scans a scratch `.pi/navori/hooks/ghost.sh` holding `text`.
+    fn scan_ghost(text: &str) -> OrphanQueue {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-pi-orphans-unit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(root.join(".pi/navori/hooks"));
+        let _ = std::fs::write(root.join(".pi/navori/hooks/ghost.sh"), text);
+        let config = js_json::parse("{}").unwrap_or(JsValue::Null);
+        let mut queue = OrphanQueue::default();
+        scan_files(
+            &DiskView(&root),
+            ".pi/navori/hooks",
+            &[],
+            &config,
+            &mut queue,
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        queue
+    }
+
+    #[test]
+    fn pi_engine_orphan_hook_with_a_user_line_is_stripped() {
+        let queue = scan_ghost(&format!("{}# mine\n", block()));
+        assert!(queue.removals.is_empty());
+        assert_eq!(queue.strips.len(), 1);
+        assert_eq!(queue.strips[0].content, "# mine\n");
+    }
+
+    #[test]
+    fn pi_engine_pristine_orphan_hook_is_removed() {
+        let queue = scan_ghost(&block());
+        assert_eq!(queue.removals.len(), 1);
+        assert!(queue.strips.is_empty());
+    }
+
+    #[test]
+    fn pi_engine_orphan_hook_with_an_open_block_is_left_alone() {
+        let open = block().replace("# navori:managed end id=\"ghost-base\"\n", "");
+        let queue = scan_ghost(&format!("{open}# mine\n"));
+        assert!(queue.removals.is_empty() && queue.strips.is_empty());
+    }
 }

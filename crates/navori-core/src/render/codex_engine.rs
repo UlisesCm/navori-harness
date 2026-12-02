@@ -49,7 +49,7 @@ use crate::render::plugins::{
     retired_script_basenames,
 };
 use crate::render::presets::{LoadedPreset, load_preset};
-use crate::render::removable::Authorship;
+use crate::render::removable::{Authorship, stripped_warning};
 use crate::render::retirements::PendingRemoval;
 use crate::render::sub_blocks::{
     SubBlockCtx, SubBlocks, apply_hook_extension, remove_hook_extension,
@@ -665,6 +665,7 @@ pub fn plan_codex_engine(
         CodexOrphans::default()
     };
     plan.removals = orphans.removals;
+    plan.pending.extend(orphans.strips.iter().cloned());
 
     // `finalize`.
     plan.warnings.extend(sink);
@@ -710,6 +711,9 @@ pub fn plan_codex_engine(
             &kept.rel_path,
             kept.reason.as_str(),
         ));
+    }
+    for strip in &orphans.strips {
+        plan.warnings.push(stripped_warning(&strip.rel_path));
     }
     plan.warnings.extend(apply_codex_skill_sub_blocks(
         view,

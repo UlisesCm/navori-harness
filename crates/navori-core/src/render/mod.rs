@@ -51,5 +51,6 @@ pub mod prose;
 pub mod removable;
 pub mod report;
 pub mod retirements;
+pub mod scaffold;
 pub mod settings_file;
 pub mod sub_blocks;

@@ -63,12 +63,13 @@ static NODE: Shared = Shared::new(
        const fin = prepared.finalize();\n\
        const result = prepared.commit();\n\
        const inScope = (rel) => /^\\.claude\\/(skills|hooks|agents|scripts)(\\/|$)/.test(rel);\n\
-       const ours = (w) => (w.startsWith('kept ') && !w.includes(' \\u2014 retired block '))\n\
+       const ours = (w) => w.startsWith('stripped ') || (w.startsWith('kept ') && !w.includes(' \\u2014 retired block '))\n\
          || w.includes('registrado en .claude/settings.json') || w.includes('registered in .claude/settings.json');\n\
        return {\n\
          settingsSkipped: fin.skipped.some((s) => s.path === '.claude/settings.json'),\n\
          report: {\n\
            removals: fin.removals.map((x) => [path.relative(root, x.path), x.recursive === true]).filter((x) => inScope(x[0])),\n\
+           strips: fin.pending.filter((p) => inScope(p.relPath) && !p.content.includes('navori:managed')).map((p) => [p.relPath, p.content]),\n\
            warnings: result.warnings.filter(ours),\n\
          },\n\
        };\n\
@@ -114,6 +115,8 @@ enum Shape {
     Directory,
     /// `SKILL.md` with a sibling file.
     WithSibling,
+    /// navori's block plus a line of the user's after it (#1610): cut around, never deleted.
+    UserLine,
 }
 
 /// Marker lines the renderer never emits (`ID` is the checked id): an empty `version=` before
@@ -152,6 +155,7 @@ fn shape() -> BoxedStrategy<Shape> {
         1 => Just(Shape::Symlink),
         1 => Just(Shape::Directory),
         1 => Just(Shape::WithSibling),
+        2 => Just(Shape::UserLine),
     ]
     .boxed()
 }
@@ -211,6 +215,11 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
         Shape::Directory => {
             let _ = std::fs::create_dir_all(root.join(rel));
         }
+        Shape::UserLine => write(
+            root,
+            rel,
+            &format!("{}# mine\n", block(marker, shell, Some("0.1.0"), false)),
+        ),
         Shape::WithSibling => {
             write(root, rel, &block(marker, shell, Some("0.1.0"), false));
             if let Some(parent) = Path::new(rel).parent() {
@@ -378,6 +387,7 @@ fn rust_plan(root: &Path, text: &str, settings_skipped: bool) -> Option<Value> {
     let out = plan_retirements(&DiskView(root), &input).ok()?;
     Some(json!({
         "removals": out.removals.iter().map(|r| json!([r.rel_path, r.recursive])).collect::<Vec<_>>(),
+        "strips": out.strips.iter().map(|s| json!([s.rel_path, s.content])).collect::<Vec<_>>(),
         "warnings": out.script_warnings.iter().chain(&out.warnings).collect::<Vec<_>>(),
     }))
 }
