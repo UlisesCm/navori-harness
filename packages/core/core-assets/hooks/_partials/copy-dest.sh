@@ -36,7 +36,7 @@ navori_copy_dest_safe() {
     # root is under /private; never inspect or expand arbitrary symlinks.
     if (root ~ /^\/private\/(var|tmp)(\/|$)/ && p ~ /^\/(var|tmp)(\/|$)/)
       p = "/private" p
-    n = split(p, a, "/"); k = 0
+    n = split(p, a, /\//); k = 0
     for (i = 1; i <= n; i++) {
       if (a[i] == "" || a[i] == ".") continue
       if (a[i] == "..") { if (k > 0) k--; continue }
@@ -50,7 +50,7 @@ navori_copy_dest_safe() {
     return (p in files) || (tree && (p in dirs))
   }
   function base(p,    a,n) {
-    sub(/\/+$/, "", p); n = split(p, a, "/"); return a[n]
+    sub(/\/+$/, "", p); n = split(p, a, /\//); return a[n]
   }
   # Literal wrapper/global options only; unsupported copy contexts fail closed.
   function check(    i,v,argc,target,dir,recursive,noopts,x,s,d,j,move,wrapper,context,uncertain,k,c) {
