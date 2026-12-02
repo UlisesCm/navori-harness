@@ -55,7 +55,7 @@ static NODE: Shared = Shared::new(
          removals: fin.removals.map((r) => path.relative(root, r.path)).filter(inScope),\n\
          skipped: fin.skipped.filter((s) => inScope(s.path)).map((s) => [s.path, s.reason, s.status ?? null, s.resolution ? s.resolution.content : null]),\n\
          entries: result.claudeMdEntries.map((x) => [x.asset.id, rel(x.asset.relPath), x.source, x.status, x.newContent]),\n\
-         warnings: result.warnings.filter((w) => w.startsWith('CLAUDE.md:')),\n\
+         warnings: result.warnings.filter((w) => w.startsWith('CLAUDE.md:') || /^(stripped|kept) \\.claude\\/context\\//.test(w)),\n\
          updates: result.updatesAvailable.map(u), downgrades: result.downgrades.map(u),\n\
          fallbacks: result.languageFallbacks,\n\
        };\n\
@@ -277,9 +277,25 @@ fn build_repo(root: &Path, recipe: &Recipe) {
             version: Some(version.to_owned()),
             ..MarkerMeta::default()
         };
-        for id in ["orquestacion", "arranque-sesion", "agentes-disponibles"] {
+        for id in [
+            "orquestacion",
+            "arranque-sesion",
+            "agentes-disponibles",
+            "cierre-sesion",
+        ] {
             let body = inject_managed_section("", id, "Legacy.\n", &meta, InjectOptions::default());
-            write(root, &format!(".claude/context/{id}.md"), &body.output);
+            // #1610: the user's line next to the block is cut around, an open block is kept.
+            let text = match recipe.context_edit {
+                3 => format!("{}Mine.\n", body.output),
+                2 => body
+                    .output
+                    .replace(&format!("<!-- /navori:managed id=\"{id}\" -->"), ""),
+                _ => body.output,
+            };
+            write(root, &format!(".claude/context/{id}.md"), &text);
+            if id == "cierre-sesion" {
+                write(root, ".claude/context/40-cierre-sesion.md", &text);
+            }
         }
     }
     if recipe.context_edit == 4 {

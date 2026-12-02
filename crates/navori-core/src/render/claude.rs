@@ -297,6 +297,8 @@ pub fn plan_claude_engine(
             skipped_settings: skipped_settings.as_deref(),
         },
     ))?;
+    // A retired file with the user's text in it is cut around the blocks, not deleted (#1610).
+    pending.extend(retirements.strips.iter().cloned());
 
     // The native wiring, over the finished pending writes.
     let native_manifest = options

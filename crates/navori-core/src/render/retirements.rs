@@ -16,7 +16,7 @@ use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
 use crate::markers::CommentStyle;
 use crate::render::assets;
-use crate::render::collect::RepoView;
+use crate::render::collect::{PendingWrite, RepoView};
 use crate::render::context::Lang;
 use crate::render::harness_plan::{GATED_HOOK_IDS, GATED_WORKFLOW_SKILL_FLAGS, HarnessPlan};
 use crate::render::library_skills::{LIBRARY_SKILLS, REMOVED_LIB_SKILLS};
@@ -24,7 +24,8 @@ use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
 use crate::render::plan::CORE_SOURCE_ID;
 use crate::render::plugins::{LoadedPlugin, RETIRED_PLUGINS};
 use crate::render::removable::{
-    Authorship, Pristine, navori_authorship, navori_authorship_pristine,
+    Authorship, Pristine, RetireDecision, navori_authorship, navori_authorship_pristine,
+    retire_decision_of, strip_write, stripped_warning,
 };
 
 /// A path the render would delete (`PendingRemoval`).
@@ -116,8 +117,11 @@ pub struct Retirements {
     pub removals: Vec<PendingRemoval>,
     /// Notes on the disabled scripts kept (step 8.5), before the sub-block step 8.5-ter.
     pub script_warnings: Vec<String>,
-    /// `kept …` notes of steps 8.6–8.7d.
+    /// `kept …` notes of steps 8.6–8.7d, and the `stripped …` ones (#1610).
     pub warnings: Vec<String>,
+    /// Files navori wrote blocks into that also hold the user's text (steps 8.6–8.8): the content
+    /// with the blocks cut, written over the file.
+    pub strips: Vec<PendingWrite>,
     /// Destinations inspected: every removal, plus each disabled script kept (8.5 counts every
     /// script on disk).
     pub inspected: usize,
@@ -246,6 +250,7 @@ fn pristine_for(
 
 struct Planner<'a> {
     view: &'a dyn RepoView,
+    config: &'a JsValue,
     out: Retirements,
 }
 
@@ -258,6 +263,33 @@ impl Planner<'_> {
         });
     }
 
+    /// `routeRetired`'s verdict for an `Ours` file nothing compares to a fresh render (#1610):
+    /// true when it was NOT queued for removal. A file with the user's text outside the blocks
+    /// is cut around them (a write the commit backs up) with a `stripped` note; one whose blocks
+    /// do not pair stays whole with a `kept … modified` note. Every file that answers, in any of
+    /// the three ways, counts as inspected, like a removal does.
+    fn kept_or_stripped(&mut self, rel: &str, pristine: Option<&Pristine<'_>>) -> bool {
+        if pristine.is_some() {
+            return false;
+        }
+        match retire_decision_of(self.view, rel, self.config) {
+            RetireDecision::Remove => false,
+            RetireDecision::Keep => {
+                self.out.inspected += 1;
+                self.out
+                    .warnings
+                    .push(format!("kept {rel} \u{2014} modified file"));
+                true
+            }
+            RetireDecision::Strip(content) => {
+                self.out.inspected += 1;
+                self.out.warnings.push(stripped_warning(rel));
+                self.out.strips.push(strip_write(rel, content));
+                true
+            }
+        }
+    }
+
     /// `planFlatSkillRemoval`.
     fn flat_skill(
         &mut self,
@@ -266,7 +298,9 @@ impl Planner<'_> {
         pristine: Option<&Pristine<'_>>,
     ) -> Result<(), RetirementsDelegate> {
         let flat = format!(".claude/skills/{}.md", plain(id)?);
-        if authorship(self.view, &flat, marker, pristine) == Authorship::Ours {
+        if authorship(self.view, &flat, marker, pristine) == Authorship::Ours
+            && !self.kept_or_stripped(&flat, pristine)
+        {
             self.remove(flat, false);
         }
         Ok(())
@@ -281,7 +315,9 @@ impl Planner<'_> {
     ) -> Result<(), RetirementsDelegate> {
         let dir = format!(".claude/skills/{}", plain(id)?);
         let skill = format!("{dir}/SKILL.md");
-        if authorship(self.view, &skill, marker, pristine) != Authorship::Ours {
+        if authorship(self.view, &skill, marker, pristine) != Authorship::Ours
+            || self.kept_or_stripped(&skill, pristine)
+        {
             return Ok(());
         }
         let children = self.view.list_dir(&dir).unwrap_or_default();
@@ -295,7 +331,9 @@ impl Planner<'_> {
 
     /// `planRetiredHookRemoval` / `planRetiredAgentRemoval`.
     fn whole_file(&mut self, rel: String, marker: &str, pristine: Option<&Pristine<'_>>) {
-        if authorship(self.view, &rel, marker, pristine) == Authorship::Ours {
+        if authorship(self.view, &rel, marker, pristine) == Authorship::Ours
+            && !self.kept_or_stripped(&rel, pristine)
+        {
             self.remove(rel, false);
         }
     }
@@ -508,6 +546,7 @@ pub fn plan_retirements(
 ) -> Result<Retirements, RetirementsDelegate> {
     let mut planner = Planner {
         view,
+        config: input.config,
         out: Retirements::default(),
     };
     planner.disabled_scripts(input);
@@ -774,6 +813,104 @@ mod tests {
         assert_eq!(out.warnings.len(), 1);
         assert!(
             out.warnings[0].contains("foreign file"),
+            "{:?}",
+            out.warnings
+        );
+    }
+
+    /// navori's block, as a retired file carries it.
+    fn block(id: &str, shell: bool) -> String {
+        let meta = crate::markers::MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some("0.1.0".to_owned()),
+            ..crate::markers::MarkerMeta::default()
+        };
+        let options = crate::markers::InjectOptions {
+            shell,
+            ..crate::markers::InjectOptions::default()
+        };
+        crate::markers::inject_managed_section("", id, "Body.", &meta, options).output
+    }
+
+    /// #1610: a retired file with a line of the user's is cut around its block; a pristine one
+    /// goes; an open block stays whole. Steps 8.6 to 8.8 all decide this way.
+    #[test]
+    fn retired_files_with_the_users_text_are_stripped() {
+        let config = config(OFF);
+        let files = BTreeMap::from([
+            (
+                ".claude/skills/pr-create.md".to_owned(),
+                format!("{}# mine\n", block("pr-create", false)),
+            ),
+            (
+                ".claude/skills/debug-error/SKILL.md".to_owned(),
+                format!("{}# mine\n", block("debug-error-base", false)),
+            ),
+            (
+                ".claude/skills/debug-error/notes.md".to_owned(),
+                "notes\n".to_owned(),
+            ),
+            (
+                ".claude/hooks/precompact-session-summary.sh".to_owned(),
+                format!("{}# mine\n", block("precompact-session-summary-base", true)),
+            ),
+            (
+                ".claude/agents/leader.md".to_owned(),
+                format!("{}# mine\n", block("leader-base", false)),
+            ),
+        ]);
+        let out = run(files, &config);
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        let stripped: Vec<(&str, &str)> = out
+            .strips
+            .iter()
+            .map(|s| (s.rel_path.as_str(), s.content.as_str()))
+            .collect();
+        assert_eq!(
+            stripped,
+            [
+                (".claude/skills/pr-create.md", "# mine\n"),
+                (".claude/skills/debug-error/SKILL.md", "# mine\n"),
+                (".claude/hooks/precompact-session-summary.sh", "# mine\n"),
+                (".claude/agents/leader.md", "# mine\n"),
+            ]
+        );
+        assert_eq!(
+            out.warnings
+                .iter()
+                .filter(|w| w.starts_with("stripped "))
+                .count(),
+            4,
+            "{:?}",
+            out.warnings
+        );
+    }
+
+    #[test]
+    fn pristine_retired_files_are_removed_and_open_blocks_kept() {
+        let config = config(OFF);
+        let open =
+            block("leader-base", false).replace("<!-- /navori:managed id=\"leader-base\" -->", "");
+        let files = BTreeMap::from([
+            (
+                ".claude/skills/pr-create.md".to_owned(),
+                block("pr-create", false),
+            ),
+            (".claude/agents/leader.md".to_owned(), open),
+        ]);
+        let out = run(files, &config);
+        assert_eq!(
+            out.removals
+                .iter()
+                .map(|r| r.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            [".claude/skills/pr-create.md"]
+        );
+        assert!(out.strips.is_empty());
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| w == "kept .claude/agents/leader.md \u{2014} modified file"),
             "{:?}",
             out.warnings
         );

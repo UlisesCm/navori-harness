@@ -89,14 +89,17 @@ type FixtureName = "navori" | "foreign" | "fromTheFuture";
  * C only deletes `<id>.md` when the block inside carries that skill's own id, so
  * the fixture has to be built per route instead of shared as a constant.
  */
-function fixture(name: FixtureName, id: string): string {
+function fixture(name: FixtureName, id: string, style: "html" | "shell" = "html"): string {
   switch (name) {
     /** navori's own output at the current version — the only deletable one. */
     case "navori":
-      return injectManagedSection("", id, "managed body\n", {
-        version: readCliVersion(),
-        source: "@navori/core",
-      }).output;
+      return injectManagedSection(
+        "",
+        id,
+        "managed body\n",
+        { version: readCliVersion(), source: "@navori/core" },
+        style,
+      ).output;
     /** The user typed it. No marker, no deletion, ever. */
     case "foreign":
       return "# escrito a mano\n\nprosa del usuario\n";
@@ -167,19 +170,24 @@ afterEach(() => {
   rmSync(home.dir, { recursive: true, force: true });
 });
 
+/** The file's content after a render, or null when the render deleted it. */
+function survivor(path: string): string | null {
+  return existsSync(path) ? readFileSync(path, "utf-8") : null;
+}
+
 /**
  * Route A — `commitWrites`: an agent `.toml` the plan no longer wants is an
  * orphan, and `collectOrphans` decides its fate. (The Codex engine is used
  * because it is the one whose adapter declares real `orphanScans`.)
  * @returns whether the file was gone after the render.
  */
-function deletedByCommitWrites(content: string): boolean {
+function afterCommitWrites(content: string): string | null {
   const repo = newRepo();
   renderCodexEngine(repo, CODEX_CONFIG);
   const stale = join(repo, ".codex/agents/agente-que-ya-no-existe.toml");
   writeFileSync(stale, content, "utf-8");
   renderCodexEngine(repo, CODEX_CONFIG);
-  return !existsSync(stale);
+  return survivor(stale);
 }
 
 /**
@@ -187,7 +195,7 @@ function deletedByCommitWrites(content: string): boolean {
  * `codex`/`agents-md` engines, so it is reported as an orphan and pruned.
  * @returns whether the file was gone after the render.
  */
-function deletedByPrune(content: string): boolean {
+function afterPrune(content: string): string | null {
   const repo = newRepo();
   writeConfig(join(repo, "navori.config.json"), {
     name: "demo",
@@ -197,7 +205,7 @@ function deletedByPrune(content: string): boolean {
   const orphan = join(repo, "AGENTS.md");
   writeFileSync(orphan, content, "utf-8");
   runRender(repo, { dryRun: false, prune: true });
-  return !existsSync(orphan);
+  return survivor(orphan);
 }
 
 /**
@@ -208,7 +216,7 @@ function deletedByPrune(content: string): boolean {
  * functions, and the version guard had to be added to each.
  * @returns whether the file was gone after the render.
  */
-function deletedByClaudeSkillPrune(content: string, shape: "flat" | "dir"): boolean {
+function afterClaudeSkillPrune(content: string, shape: "flat" | "dir"): string | null {
   const repo = newRepo();
   const skills = join(repo, ".claude/skills");
   const stale =
@@ -216,7 +224,7 @@ function deletedByClaudeSkillPrune(content: string, shape: "flat" | "dir"): bool
   mkdirSync(dirname(stale), { recursive: true });
   writeFileSync(stale, content, "utf-8");
   renderClaudeEngine(repo, CLAUDE_CONFIG);
-  return !existsSync(stale);
+  return survivor(stale);
 }
 
 describe("every delete path shares ONE authorship criterion (#496)", () => {
@@ -225,10 +233,10 @@ describe("every delete path shares ONE authorship criterion (#496)", () => {
       // Asserted as one object, not as independent expectations: the failure this
       // guards against is the paths DISAGREEING, so the diff must show them all.
       expect({
-        commitWrites: deletedByCommitWrites(FIXTURES[name]),
-        prune: deletedByPrune(FIXTURES[name]),
-        claudeFlatSkill: deletedByClaudeSkillPrune(fixture(name, ORPHAN_LIB), "flat"),
-        claudeDirSkill: deletedByClaudeSkillPrune(fixture(name, ORPHAN_LIB), "dir"),
+        commitWrites: afterCommitWrites(fixture(name, "parity", "shell")) === null,
+        prune: afterPrune(FIXTURES[name]) === null,
+        claudeFlatSkill: afterClaudeSkillPrune(fixture(name, ORPHAN_LIB), "flat") === null,
+        claudeDirSkill: afterClaudeSkillPrune(fixture(name, ORPHAN_LIB), "dir") === null,
       }).toEqual({
         commitWrites: deletable,
         prune: deletable,
@@ -237,6 +245,27 @@ describe("every delete path shares ONE authorship criterion (#496)", () => {
       });
     });
   }
+});
+
+/** #1610: a navori file with a user line is cut, never deleted, on every route. */
+describe("a navori file with user text is stripped by ALL paths (#1610)", () => {
+  const USER = "linea del usuario\n";
+  const cut = (out: string | null): boolean =>
+    out !== null && out.includes(USER) && !out.includes("navori:managed");
+
+  it("keeps the user line and drops the blocks", () => {
+    expect({
+      commitWrites: cut(afterCommitWrites(fixture("navori", "parity", "shell") + USER)),
+      prune: cut(afterPrune(fixture("navori", "parity") + USER)),
+      claudeFlatSkill: cut(afterClaudeSkillPrune(fixture("navori", ORPHAN_LIB) + USER, "flat")),
+      claudeDirSkill: cut(afterClaudeSkillPrune(fixture("navori", ORPHAN_LIB) + USER, "dir")),
+    }).toEqual({
+      commitWrites: true,
+      prune: true,
+      claudeFlatSkill: true,
+      claudeDirSkill: true,
+    });
+  });
 });
 
 /**
