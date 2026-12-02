@@ -459,16 +459,16 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
 
 /// The args of a leaf as citty would read them.
 #[derive(Debug, Default, PartialEq, Eq)]
-struct LeafOptions<'a> {
-    feature: Option<&'a str>,
+pub(crate) struct LeafOptions<'a> {
+    pub(crate) feature: Option<&'a str>,
     strings: Vec<(&'static str, &'a str)>,
-    json: bool,
+    pub(crate) json: bool,
     /// `--parallel` (only `check` declares it).
     parallel: bool,
 }
 
 impl<'a> LeafOptions<'a> {
-    fn get(&self, name: &str) -> Option<&'a str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&'a str> {
         self.strings
             .iter()
             .find(|(key, _)| *key == name)
@@ -478,7 +478,10 @@ impl<'a> LeafOptions<'a> {
 
 /// `None` for any shape whose citty reading is not certain: unknown or short options, `--no-*`,
 /// `--json=<v>`, a repeated string option, or a value that is empty or looks like an option.
-fn parse_leaf<'a>(tokens: &[&'a str], names: &[&'static str]) -> Option<LeafOptions<'a>> {
+pub(crate) fn parse_leaf<'a>(
+    tokens: &[&'a str],
+    names: &[&'static str],
+) -> Option<LeafOptions<'a>> {
     let mut options = LeafOptions::default();
     let mut index = 0;
     while index < tokens.len() {
@@ -551,7 +554,7 @@ fn realpath(path: &str) -> Option<Option<String>> {
     }
 }
 
-fn print_warnings(out: &mut Output, config: &Config) {
+pub(crate) fn print_warnings(out: &mut Output, config: &Config) {
     for warning in &config.warnings {
         out.stderr.push_str(warning);
         out.stderr.push('\n');
@@ -824,7 +827,10 @@ fn check_base(
 
 /// `resolveReceiptOptions(...)`'s `target` and `gate`: `--target ?? prTarget ?? branchBase` and
 /// `qualityGate.full ?? ""`; `None` for a config shape Rust does not model.
-fn receipt_target_gate(config: &Config, target: Option<&str>) -> Option<(String, String)> {
+pub(crate) fn receipt_target_gate(
+    config: &Config,
+    target: Option<&str>,
+) -> Option<(String, String)> {
     let data = Some(&config.data);
     let target = match target {
         Some(target) => target.to_owned(),

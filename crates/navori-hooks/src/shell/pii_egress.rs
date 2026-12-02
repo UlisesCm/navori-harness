@@ -355,17 +355,16 @@ pub fn verdict(
             protocol.push(b'\n');
         }
     }
-    // An identifier that is not valid UTF-8 in a UTF-8 locale is not checked: it is
-    // Unverifiable (deny), before any `grep`. Deliberate divergence from the shell, whose answer
-    // depends on the Bash version: Bash 5.2's `read` swallows the newline after an incomplete
-    // sequence, so the line carries a `\n`, `grep -e` gets an empty pattern that matches any
-    // text, and the next identifier is merged into that line and never looked for. 5.3 splits
-    // correctly. The native lane cannot tell 5.2 from 5.3, and copying either would copy a
-    // false negative somewhere; failing closed has none.
+    // Outside C, a line over the byte cap (`2 + 4 * MAX_ID_CHARS`: a character is at most four
+    // bytes, so no longer line holds 1024 characters, valid or not) or one that is not valid
+    // UTF-8 is not checked: it is Unverifiable (deny), before any `grep` and before the
+    // per-line character cap, over all lines. The shell does the same (`_pii_utf8`): its `read`
+    // and `tr` disagree across Bash and libc versions on an invalid line, and the byte cap
+    // bounds the validator's work.
     if locale != Locale::C
         && protocol
             .split(|&b| b == b'\n')
-            .any(|line| std::str::from_utf8(line).is_err())
+            .any(|line| line.len() > 2 + 4 * MAX_ID_CHARS || std::str::from_utf8(line).is_err())
     {
         return Code::Unverified;
     }
