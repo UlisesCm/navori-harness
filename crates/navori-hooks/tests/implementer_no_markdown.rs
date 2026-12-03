@@ -15,6 +15,11 @@ use navori_hooks::shell::capture::{CaptureContext, ShellDialect};
 use navori_hooks::shell::payload::Profile;
 use serde_json::Value;
 
+#[macro_use]
+mod common;
+
+use common::Shard;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 struct Temp(PathBuf);
@@ -128,21 +133,61 @@ fn code(verdict: Verdict) -> u64 {
     }
 }
 
+/// How many `#[test]` shards split the corpus loop.
+const SHARDS: usize = 8;
+
+/// Whether the case runs here: only the recorded machine PATH (or none) means "the host's own
+/// tools"; the cases that shadow a tool with a fixture directory run end to end in the native
+/// replay.
+fn eligible(case: &Value) -> bool {
+    let path = case["envDelta"]["PATH"].as_str().unwrap_or("");
+    !(path.starts_with("@CWD@") || case.get("fixture").is_some())
+}
+
+fn corpus() -> Result<String, Box<dyn Error>> {
+    Ok(fs::read_to_string(repo().join(
+        "packages/cli/src/__tests__/fixtures/hook-verdict-corpus/implementer-no-markdown.sh.jsonl",
+    ))?)
+}
+
+/// The number of eligible cases in `shard`; the whole corpus when `shard` is `None`.
+fn eligible_count(shard: Option<Shard>) -> Result<usize, Box<dyn Error>> {
+    let mut count = 0;
+    for (index, line) in corpus()?.lines().enumerate() {
+        let case: Value = serde_json::from_str(line)?;
+        if shard.is_none_or(|s| s.has(index)) && eligible(&case) {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
 // Covers: R70
 #[test]
-fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
+fn the_shards_cover_the_corpus_exactly_once() -> TestResult {
+    let total = eligible_count(None)?;
+    assert!(total >= 650, "corpus shrank to {total} cases");
+    let mut sum = 0;
+    for shard in 0..SHARDS {
+        sum += eligible_count(Some(Shard {
+            index: shard,
+            count: SHARDS,
+        }))?;
+    }
+    assert_eq!(sum, total, "the shards do not partition the corpus");
+    Ok(())
+}
+
+fn reproduces_shard(shard: Shard) -> TestResult {
     let script = repo().join("packages/core/core-assets/hooks/implementer-no-markdown.sh");
     let rendered = Rendered::from_script(&fs::read_to_string(&script)?)?;
-    let corpus = fs::read_to_string(repo().join(
-        "packages/cli/src/__tests__/fixtures/hook-verdict-corpus/implementer-no-markdown.sh.jsonl",
-    ))?;
-    let mut seen = 0;
+    let corpus = corpus()?;
     for (index, line) in corpus.lines().enumerate() {
+        if !shard.has(index) {
+            continue;
+        }
         let case: Value = serde_json::from_str(line)?;
-        // Only the recorded machine PATH (or none) means "the host's own tools"; the cases that
-        // shadow a tool with a fixture directory run end to end in the native replay.
-        let path = case["envDelta"]["PATH"].as_str().unwrap_or("");
-        if path.starts_with("@CWD@") || case.get("fixture").is_some() {
+        if !eligible(&case) {
             continue;
         }
         let engine = match case["engine"].as_str() {
@@ -192,8 +237,18 @@ fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
             recorded,
             "{label}"
         );
-        seen += 1;
     }
-    assert!(seen >= 650, "corpus shrank to {seen} cases");
     Ok(())
 }
+
+// Covers: R70
+sharded!(SHARDS, |shard| reproduces_shard(shard);
+    reproduces_recorded_verdicts_shard_0 => 0,
+    reproduces_recorded_verdicts_shard_1 => 1,
+    reproduces_recorded_verdicts_shard_2 => 2,
+    reproduces_recorded_verdicts_shard_3 => 3,
+    reproduces_recorded_verdicts_shard_4 => 4,
+    reproduces_recorded_verdicts_shard_5 => 5,
+    reproduces_recorded_verdicts_shard_6 => 6,
+    reproduces_recorded_verdicts_shard_7 => 7,
+);
