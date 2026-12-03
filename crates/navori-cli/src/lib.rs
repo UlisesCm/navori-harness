@@ -33,6 +33,7 @@ pub mod plan_gate_hook;
 pub mod preset;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
+pub mod receipt_ci;
 pub mod receipt_gate;
 pub mod receipt_review;
 pub mod receipt_sign;
@@ -273,6 +274,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["receipt", "gate"],
         run: receipt_gate::run_gate,
+    },
+    NativeCommand {
+        path: &["receipt", "ci"],
+        run: receipt_ci::run_ci,
     },
     NativeCommand {
         path: &["backup", "list"],
