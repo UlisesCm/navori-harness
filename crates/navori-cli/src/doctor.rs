@@ -63,8 +63,8 @@ use navori_core::diagnose::doctor_machine::{
     host_platform_package, scan_audit_root_permissions, scan_disk_usage,
     scan_external_tool_capabilities, scan_global_claude_md, scan_js_launcher_on_path,
     scan_missing_external_tools, scan_missing_optional_tools, scan_pinned_version_drift,
-    scan_stale_global_cli, scan_tool_updates, scan_version_advisories, scan_workspace_dead_repos,
-    scan_workspace_drift, scan_workspace_link,
+    scan_probe_extension, scan_stale_global_cli, scan_tool_updates, scan_version_advisories,
+    scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
@@ -361,6 +361,8 @@ struct Machine {
     monorepo: Option<MonorepoDrift>,
     workspace_link: Option<WorkspaceLinkIssue>,
     dead_repos: Vec<WorkspaceDeadReposIssue>,
+    /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
+    probe_extension: Option<String>,
 }
 
 /// Every finding the native sections print, gathered (and every deferred scan confirmed empty)
@@ -535,6 +537,7 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         monorepo,
         workspace_link,
         dead_repos,
+        probe_extension: scan_probe_extension(&host).ok()?,
     };
 
     // Closing notes (5e5c, part 1): rendered here.
@@ -1912,6 +1915,9 @@ fn host_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             td.ws_dead_repos(&dead.workspace, &lines(rows)),
         ));
     }
+    if let Some(value) = &m.probe_extension {
+        out.push((Symbol::Warn, td.probe_extension_set(value)));
+    }
     Some(out)
 }
 
@@ -2424,6 +2430,7 @@ mod tests {
             monorepo: None,
             workspace_link: None,
             dead_repos: Vec::new(),
+            probe_extension: None,
         }
     }
 
@@ -2445,6 +2452,27 @@ mod tests {
             audit_root_repair_command("/a b/it's"),
             "find '/a b/it'\\''s' -type d -exec chmod 700 {} + && find '/a b/it'\\''s' -type f -exec chmod 600 {} +"
         );
+    }
+
+    #[test]
+    fn probe_extension_row_only_when_set_in_both_languages() {
+        let mut m = machine();
+        assert!(
+            host_logs(&m, Doctor(Lang::En))
+                .unwrap_or_default()
+                .is_empty()
+        );
+        m.probe_extension = Some("4000".to_owned());
+        let en = host_logs(&m, Doctor(Lang::En)).unwrap_or_default();
+        assert_eq!(en.len(), 1);
+        assert!(matches!(en[0].0, Symbol::Warn));
+        assert!(en[0].1.starts_with(
+            "NAVORI_TEST_HOOK_PROBE_EXTRA_MS=4000 is set: it is a test-only variable"
+        ));
+        assert!(en[0].1.contains("should not be set in a real session"));
+        let es = host_logs(&m, Doctor(Lang::Es)).unwrap_or_default();
+        assert!(es[0].1.contains("solo de pruebas"));
+        assert!(es[0].1.contains("no debe definirse en una sesión real"));
     }
 
     // Covers: R73

@@ -1411,6 +1411,19 @@ pub fn host_platform_package() -> &'static str {
     platform_package(std::env::consts::OS, std::env::consts::ARCH).unwrap_or("navori-<os>-<cpu>")
 }
 
+/// The test-only variable that widens the hook host-fact probe deadline (#1901). Mirrors
+/// `navori_cli::hook_facts::PROBE_EXTRA_MS_VAR`; the core cannot depend on the CLI.
+pub const PROBE_EXTRA_MS_VAR: &str = "NAVORI_TEST_HOOK_PROBE_EXTRA_MS";
+
+/// The value of [`PROBE_EXTRA_MS_VAR`] when the environment sets it (native-only note: the frozen
+/// TS has no such variable, so this stays silent, and the output byte-identical, when it is unset).
+///
+/// # Errors
+/// [`Unmodeled`] for a value that is not UTF-8.
+pub fn scan_probe_extension(host: &Host<'_>) -> Result<Option<String>, Unmodeled> {
+    Ok(host.var(PROBE_EXTRA_MS_VAR)?.map(str::to_owned))
+}
+
 /// The bins among `navori` and `navori-rust` whose first match on `PATH` is the package's Node
 /// launcher: hooks run through it pay a Node start (~30 ms) on every call. Reads only the first
 /// bytes of the file and spawns nothing; a bin that is not on `PATH`, the native binary and the
@@ -1906,6 +1919,20 @@ mod tests {
         let custom = env(&[("HOME", &home), ("CLAUDE_CONFIG_DIR", " other ")]);
         let issue = scan_global_claude_md(&host(&custom, &t.0, &fake), 5)?.ok_or(Unmodeled)?;
         assert_eq!(issue.path, format!("{}/other/CLAUDE.md", t.text()));
+        Ok(())
+    }
+
+    #[test]
+    fn probe_extension_is_reported_only_when_the_variable_is_set() -> Result<(), Unmodeled> {
+        let t = Temp::new("probe-extension");
+        let fake = Fake::none();
+        let unset = env(&[("HOME", "/h")]);
+        assert_eq!(scan_probe_extension(&host(&unset, &t.0, &fake))?, None);
+        let set = env(&[("HOME", "/h"), (PROBE_EXTRA_MS_VAR, "4000")]);
+        assert_eq!(
+            scan_probe_extension(&host(&set, &t.0, &fake))?,
+            Some("4000".to_owned())
+        );
         Ok(())
     }
 
