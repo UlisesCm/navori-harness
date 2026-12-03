@@ -118,6 +118,9 @@
       "deps": {
         "scripts/guard-search-routing.sh": "sha256:ae09f92a67ec3e6c796fbcf64fb59828f040ae71f57334341f9d1bdb90116b21"
       },
+      "optionalBlocks": {
+        "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
+      },
       "impl": "sha256:14277444f80aef2073b378856cf17e32cba16519cbd0b1713f811db0dc297e7f"
     },
     "subagent-no-background": {

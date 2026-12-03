@@ -1,0 +1,19 @@
+{
+  "block": "tgrep-search-lane",
+  "cases": [
+    { "name": "marker at line start", "script": "a\n# navori:managed start id=\"tgrep-search-lane\" x=1\nb\n", "hasBlock": true },
+    { "name": "no marker", "script": "a\nb\n", "hasBlock": false },
+    { "name": "marker after a CR on the same line", "script": "foo\r# navori:managed start id=\"tgrep-search-lane\" \nb\n", "hasBlock": false },
+    { "name": "marker after U+2028 on the same line", "script": "foo # navori:managed start id=\"tgrep-search-lane\" \nb\n", "hasBlock": false },
+    { "name": "marker after U+2029 on the same line", "script": "foo # navori:managed start id=\"tgrep-search-lane\" \nb\n", "hasBlock": false },
+    { "name": "marker line ending in CRLF", "script": "a\r\n# navori:managed start id=\"tgrep-search-lane\" \r\nb\r\n", "hasBlock": true },
+    { "name": "indented marker", "script": "a\n  # navori:managed start id=\"tgrep-search-lane\" \n", "hasBlock": false },
+    { "name": "marker without the trailing space", "script": "a\n# navori:managed start id=\"tgrep-search-lane\"\n", "hasBlock": false },
+    { "name": "marker mid-line", "script": "echo # navori:managed start id=\"tgrep-search-lane\" \n", "hasBlock": false },
+    { "name": "marker inside a heredoc", "script": "cat <<EOF\n# navori:managed start id=\"tgrep-search-lane\" \nEOF\n", "hasBlock": true },
+    { "name": "duplicated marker", "script": "# navori:managed start id=\"tgrep-search-lane\" \n# navori:managed start id=\"tgrep-search-lane\" \n", "hasBlock": true },
+    { "name": "another block id", "script": "# navori:managed start id=\"tgrep-search-lane-2\" \n", "hasBlock": false },
+    { "name": "invalid UTF-8 after the marker", "script": "a\n# navori:managed start id=\"tgrep-search-lane\" \n", "suffixHex": "fffe", "hasBlock": true, "utf8": false },
+    { "name": "invalid UTF-8 without the marker", "script": "a\n", "suffixHex": "fffe", "hasBlock": false, "utf8": false }
+  ]
+}
