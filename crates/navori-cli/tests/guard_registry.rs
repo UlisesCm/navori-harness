@@ -18,7 +18,6 @@ use navori_core::manifest::Manifest;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const HASH: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ROUTING: &str = "scripts/guard-search-routing.sh";
 const CHILD: &str = "NAVORI_GUARD_REGISTRY_CHILD";
 const ENGINES: [&str; 3] = [".claude", ".codex", ".pi/navori"];
@@ -31,60 +30,126 @@ fn implementation() -> Result<&'static str, Box<dyn Error>> {
     Ok(navori_hooks::compiled::implementation_hash("guard-destructive").ok_or("compiled hash")?)
 }
 
-/// The production manifest entry, in `mode`.
+/// The production `crates/ported.json` entry (blocks, deps and `optionalBlocks` as shipped), in
+/// `mode`, for the implementation compiled into this test.
 fn manifest(mode: &str) -> Result<Manifest, Box<dyn Error>> {
+    let shipped: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(workspace().join("crates/ported.json"))?)?;
+    let mut entry = shipped["hooks"]["guard-destructive"].clone();
+    assert!(
+        entry["optionalBlocks"].is_object(),
+        "production entry has optionalBlocks"
+    );
+    entry["mode"] = mode.into();
+    entry["impl"] = implementation()?.into();
     Ok(Manifest::parse(
-        &serde_json::json!({
-            "schema":2, "commands":[], "hooks":{"guard-destructive":{
-                "mode":mode, "gating":true,
-                "blocks":{"guard-destructive-base":HASH, "tgrep-search-lane":HASH},
-                "deps":{ROUTING:HASH}, "impl":implementation()?
-            }}
-        })
-        .to_string(),
+        &serde_json::json!({"schema":2, "commands":[], "hooks":{"guard-destructive":entry}})
+            .to_string(),
     )?)
+}
+
+/// How a rendered copy is installed under a project.
+#[derive(Clone, Copy, PartialEq)]
+enum Variant {
+    /// tgrep on: lane block present, routing script installed, signed with it.
+    On,
+    /// tgrep off: no lane block, no routing script, signed without deps.
+    Off,
+    /// tgrep off but signed as if the routing script applied.
+    OffSignedWithDep,
+    /// tgrep on, signed with the dep, routing script missing on disk.
+    OnWithoutRouting,
+    /// tgrep on and signed, then the lane block is stripped without re-signing.
+    OnStripped,
+}
+
+/// The script without its `tgrep-search-lane` block (and the blank line that follows it).
+fn strip_lane(script: &str) -> String {
+    let mut out = Vec::new();
+    let mut inside = false;
+    let mut skip_blank = false;
+    for line in script.split_inclusive('\n') {
+        if line.starts_with("# navori:managed start id=\"tgrep-search-lane\" ") {
+            inside = true;
+        }
+        if inside {
+            inside = !line.starts_with("# navori:managed end id=\"tgrep-search-lane\"");
+            skip_blank = !inside;
+            continue;
+        }
+        if skip_blank && line == "\n" {
+            skip_blank = false;
+            continue;
+        }
+        skip_blank = false;
+        out.push(line);
+    }
+    out.concat()
 }
 
 /// Install each engine's rendered copy and its search-routing script under `project`, signed
 /// for the compiled implementation as the renderer signs it.
 fn install(project: &Path) -> Result<Vec<PathBuf>, Box<dyn Error>> {
-    let zero = "0".repeat(64);
     ENGINES
         .iter()
-        .map(|engine| {
-            // This repository no longer renders Codex (`dev` dropped it in 318d5eff): its lane
-            // reads the Codex mirror rendered for this test binary.
-            let rendered_root = if *engine == ".codex" {
-                codex_render::codex_root()?.to_path_buf()
-            } else {
-                workspace().to_path_buf()
-            };
-            let routing = fs::read(rendered_root.join(engine).join(ROUTING))?;
-            let dest = project.join(engine).join(ROUTING);
-            fs::create_dir_all(dest.parent().ok_or("scripts")?)?;
-            fs::write(&dest, &routing)?;
-            let rendered = fs::read_to_string(
-                rendered_root
-                    .join(engine)
-                    .join("hooks/guard-destructive.sh"),
-            )?;
-            // A checkout copy may already carry the renderer's signature: sign its body again
-            // for the implementation compiled into this test.
-            let source = match rendered.split_once('\n') {
-                Some((first, body)) if first.starts_with("# navori:native-hook ") => body,
-                _ => rendered.as_str(),
-            };
-            let unsigned = format!(
-                "# navori:native-hook v=1 file=sha256:{zero} impl={}\n{source}",
-                implementation()?
-            );
-            let hash = script_hash(unsigned.as_bytes(), &[&routing]).ok_or("metadata")?;
-            let script = project.join(engine).join("hooks/guard-destructive.sh");
-            fs::create_dir_all(script.parent().ok_or("hooks")?)?;
-            fs::write(&script, unsigned.replacen(&zero, &hash[7..], 1))?;
-            Ok(script)
-        })
+        .map(|engine| install_engine(project, engine, Variant::On))
         .collect()
+}
+
+/// Install one engine's copy as `variant` describes.
+fn install_engine(
+    project: &Path,
+    engine: &str,
+    variant: Variant,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let zero = "0".repeat(64);
+    // This repository no longer renders Codex (`dev` dropped it in 318d5eff): its lane
+    // reads the Codex mirror rendered for this test binary.
+    let rendered_root = if engine == ".codex" {
+        codex_render::codex_root()?.to_path_buf()
+    } else {
+        workspace().to_path_buf()
+    };
+    let routing = fs::read(rendered_root.join(engine).join(ROUTING))?;
+    if !matches!(variant, Variant::Off | Variant::OnWithoutRouting) {
+        let dest = project.join(engine).join(ROUTING);
+        fs::create_dir_all(dest.parent().ok_or("scripts")?)?;
+        fs::write(&dest, &routing)?;
+    }
+    let rendered = fs::read_to_string(
+        rendered_root
+            .join(engine)
+            .join("hooks/guard-destructive.sh"),
+    )?;
+    // A checkout copy may already carry the renderer's signature: sign its body again
+    // for the implementation compiled into this test.
+    let body = match rendered.split_once('\n') {
+        Some((first, body)) if first.starts_with("# navori:native-hook ") => body,
+        _ => rendered.as_str(),
+    };
+    let source = if matches!(variant, Variant::Off | Variant::OffSignedWithDep) {
+        strip_lane(body)
+    } else {
+        body.to_owned()
+    };
+    let unsigned = format!(
+        "# navori:native-hook v=1 file=sha256:{zero} impl={}\n{source}",
+        implementation()?
+    );
+    let deps: Vec<&[u8]> = if variant == Variant::Off {
+        vec![]
+    } else {
+        vec![&routing]
+    };
+    let hash = script_hash(unsigned.as_bytes(), &deps).ok_or("metadata")?;
+    let mut signed = unsigned.replacen(&zero, &hash[7..], 1);
+    if variant == Variant::OnStripped {
+        signed = strip_lane(&signed);
+    }
+    let script = project.join(engine).join("hooks/guard-destructive.sh");
+    fs::create_dir_all(script.parent().ok_or("hooks")?)?;
+    fs::write(&script, signed)?;
+    Ok(script)
 }
 
 fn payload(cwd: &str, command: &str) -> Vec<u8> {
@@ -156,8 +221,71 @@ fn clear(spool: &Path) -> TestResult {
     Ok(())
 }
 
+/// Sibling projects of the scratch root, one per negative or tgrep-off install.
+const VARIANT_DIRS: [(&str, Variant); 4] = [
+    ("off", Variant::Off),
+    ("off-signed-with-dep", Variant::OffSignedWithDep),
+    ("on-without-routing", Variant::OnWithoutRouting),
+    ("on-stripped", Variant::OnStripped),
+];
+
+/// The guard of a repo without the tgrep plugin decides natively (#1880), and every way of
+/// disagreeing with the signed bytes still defers.
+fn variants(root: &Path, project: &Path) -> TestResult {
+    let cwd = project.to_string_lossy().into_owned();
+    let active = manifest("active")?;
+    let script = |dir: &str| root.join(dir).join(".claude/hooks/guard-destructive.sh");
+
+    // tgrep off: signed without the routing script, which is absent. A recursive delete of the
+    // filesystem root is blocked natively, never deferred.
+    let off = script("off");
+    assert!(!root.join("off/.claude").join(ROUTING).exists());
+    let (code, _, stderr) = native(&off, &active, Mode::Rust, &payload(&cwd, "rm -rf /"));
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert_eq!(code, 2, "{stderr}");
+    assert!(!stderr.contains("hook deferred"), "{stderr}");
+    for command in [
+        "git status",
+        "git reset --hard",
+        "grep -rn foo .",
+        "rm -rf /",
+    ] {
+        let case = payload(&cwd, command);
+        let (code, stdout, stderr) = native(&off, &active, Mode::Rust, &case);
+        let oracle = shell(&off, &case)?;
+        assert_eq!(
+            (Some(i32::from(code)), &stdout, &stderr),
+            (oracle.status.code(), &oracle.stdout, &oracle.stderr),
+            "{command}"
+        );
+        assert!(!String::from_utf8_lossy(&stderr).contains("guard-search-routing"));
+    }
+
+    // Negatives: each still defers (Rust mode: exit 1 with the cause).
+    for (dir, cause) in [
+        (
+            "on-without-routing",
+            "hook deferred: hook dependency escapes its engine root or is unavailable",
+        ),
+        ("on-stripped", "hook integrity mismatch"),
+        ("off-signed-with-dep", "hook integrity mismatch"),
+    ] {
+        let (code, _, stderr) = native(
+            &script(dir),
+            &active,
+            Mode::Rust,
+            &payload(&cwd, "rm -rf /"),
+        );
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(code, 1, "{dir}: {stderr}");
+        assert!(stderr.contains(cause), "{dir}: {stderr}");
+    }
+    Ok(())
+}
+
 /// Child half, in the scratch project with a clean environment.
 fn child(project: &Path) -> TestResult {
+    variants(project.parent().ok_or("root")?, project)?;
     let cwd = project.to_string_lossy().into_owned();
     let scripts: Vec<PathBuf> = ENGINES
         .iter()
@@ -257,6 +385,9 @@ fn el_registro_de_produccion_responde_como_cada_copia_renderizada() -> TestResul
         .status()?;
     assert!(status.success());
     install(&project)?;
+    for (dir, variant) in VARIANT_DIRS {
+        install_engine(&root.join(dir), ".claude", variant)?;
+    }
     let audits = root.join("audits");
     let spool = audits.join("project/spool-s1");
     fs::create_dir_all(&spool)?;
