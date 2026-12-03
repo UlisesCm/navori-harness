@@ -147,6 +147,10 @@ fn checkout(origin: Origin, docs: bool, ci: bool) -> Tree {
     tree.write("src/a.ts", b"a");
     tree.write("bun.lock", b"lock\n");
     tree.write("specs/x/spec.md", b"# spec\n");
+    tree.write(
+        "specs/x/tasks.md",
+        b"## E1 \xe2\x80\x94 One\nEstimated LOC: 100\n\n### M1 \xe2\x80\x94 a\n- [x] **T1** (R1) \xe2\x80\x94 a\n\n### M2 \xe2\x80\x94 b\n- [ ] **T2** (R1) \xe2\x80\x94 b\n",
+    );
     tree.write(".gitattributes", b"*.crlf text eol=crlf\n");
     tree.write("navori.config.json", config(docs, ci).as_bytes());
     tree.git(&["init", "-q", "-b", "main"]);
@@ -688,12 +692,191 @@ fn scope_flag_errors_print_error_why_fix_on_stderr() {
     }
 }
 
+fn scoped_spec(milestone: &'static str) -> Call {
+    Call {
+        spec: Some("x"),
+        milestone: Some(milestone),
+        ..gate_ran("scoped")
+    }
+}
+
+fn scoped_phase(phase: Option<&'static str>) -> Call {
+    Call {
+        phase,
+        ..gate_ran("scoped")
+    }
+}
+
+fn workplan(phases_done: &[&str]) -> String {
+    let progress: serde_json::Map<String, serde_json::Value> = phases_done
+        .iter()
+        .map(|id| ((*id).to_owned(), json!("cumplido")))
+        .collect();
+    let criterion =
+        |id: &str| json!({ "id": id, "description": "d", "command": "c", "expected": "e" });
+    json!({
+        "feature": FEATURE, "level": 3,
+        "classification": { "score": 1, "level": 3, "signals": [] },
+        "objective": "o",
+        "acceptance": [criterion("A1"), criterion("A2")],
+        "phases": [
+            { "name": "one", "acceptance": ["A1"] },
+            { "name": "two", "acceptance": ["A2"] },
+        ],
+        "progress": progress,
+    })
+    .to_string()
+}
+
 #[test]
-fn a_scoped_sign_is_left_to_the_ts() {
+fn a_scoped_sign_follows_the_recomputed_decision() {
     let t = checkout(Origin::None, false, false);
     dirty(&t);
-    assert!(rust(&t, &gate_ran("scoped")).is_none());
-    assert!(!t.handoffs().join("receipt.txt").exists());
+    // Spec form: M1 has later work pending, so the receipt is signed as scoped.
+    let (reply, signed) = same(&t, &scoped_spec("M1"));
+    assert_eq!(reply.code, 0, "{reply:?}");
+    let header = receipt(&signed)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(header.contains(" gate=scoped "), "{header}");
+    let (json_reply, _) = same(
+        &t,
+        &Call {
+            json: true,
+            ..scoped_spec("M1")
+        },
+    );
+    assert!(
+        json_reply.stdout.contains("\"gateKind\":\"scoped\""),
+        "{json_reply:?}"
+    );
+    // A scoped receipt reads back as scoped on both sides.
+    let (read, _) = same(
+        &t,
+        &Call {
+            json: true,
+            ..check()
+        },
+    );
+    assert!(
+        read.stdout.contains("\"gateKind\":\"scoped\""),
+        "{}",
+        read.stdout
+    );
+    // Every decision that is not `scoped` is refused with the same text.
+    for (call, needle) in [
+        (scoped_spec("M2"), "(closing-milestone)"),
+        (scoped_spec("M9"), "(unknown-milestone)"),
+        (
+            Call {
+                spec: Some("nope"),
+                ..scoped_spec("M1")
+            },
+            "(tasks-unreadable)",
+        ),
+        (scoped_phase(None), "(workplan-missing)"),
+    ] {
+        let (refused, _) = same(&t, &call);
+        assert_eq!(refused.code, 1, "{needle}");
+        assert!(refused.stdout.contains(needle), "{}", refused.stdout);
+        assert!(
+            refused
+                .stdout
+                .contains("a scoped receipt cannot stand in for the full gate"),
+            "{}",
+            refused.stdout
+        );
+    }
+}
+
+#[test]
+fn a_scoped_workplan_sign_reads_the_phase() {
+    let t = checkout(Origin::None, false, false);
+    dirty(&t);
+    let missing = same(&t, &scoped_phase(Some("1"))).0;
+    assert!(
+        missing
+            .stdout
+            .contains("write the workplan with the plan-simple skill"),
+        "{}",
+        missing.stdout
+    );
+    fs::write(t.handoffs().join("workplan_feat.json"), workplan(&[])).expect("write");
+    let (scoped, signed) = same(&t, &scoped_phase(Some("1")));
+    assert_eq!(scoped.code, 0, "{scoped:?}");
+    assert!(receipt(&signed).contains(" gate=scoped "));
+    let (by_name, _) = same(&t, &scoped_phase(Some("one")));
+    assert_eq!(by_name.code, 0);
+    fs::remove_file(t.handoffs().join("receipt.txt")).expect("rm");
+    for (phase, needle) in [
+        (Some("2"), "(closing-phase)"),
+        (Some("zero"), "(unknown-phase)"),
+        (None, "(no-completed-phase)"),
+    ] {
+        let (refused, _) = same(&t, &scoped_phase(phase));
+        assert_eq!(refused.code, 1, "{needle}");
+        assert!(refused.stdout.contains(needle), "{}", refused.stdout);
+        assert!(
+            refused.stdout.contains("(or without the spec flags)"),
+            "{}",
+            refused.stdout
+        );
+    }
+    // A draft gets the plan-simple FIX too; broken JSON is plain `workplan-unreadable`.
+    fs::write(
+        t.handoffs().join("workplan_feat.json"),
+        r#"{"feature":"feat","files":[{"path":"a.ts"}]}"#,
+    )
+    .expect("write");
+    let (draft, _) = same(&t, &scoped_phase(Some("1")));
+    assert!(
+        draft.stdout.contains("(workplan-draft)"),
+        "{}",
+        draft.stdout
+    );
+    assert!(
+        draft.stdout.contains("plan-simple skill"),
+        "{}",
+        draft.stdout
+    );
+    fs::write(t.handoffs().join("workplan_feat.json"), "{ broken").expect("write");
+    let (broken, _) = same(&t, &scoped_phase(Some("1")));
+    assert!(
+        broken.stdout.contains("(workplan-unreadable)"),
+        "{}",
+        broken.stdout
+    );
+    // The progress of the phases decides: with phase one done, the last phase is the next one.
+    fs::write(t.handoffs().join("workplan_feat.json"), workplan(&["A1"])).expect("write");
+    let (next, _) = same(&t, &scoped_phase(None));
+    assert_eq!(next.code, 0, "{next:?}");
+}
+
+#[test]
+fn a_scoped_spec_sign_repeats_the_config_warnings() {
+    let t = checkout(Origin::None, false, false);
+    let mut config: serde_json::Value =
+        serde_json::from_str(&config(false, false)).expect("config");
+    config["bogusKey"] = json!(1);
+    t.write("navori.config.json", config.to_string().as_bytes());
+    dirty(&t);
+    let (reply, _) = same(&t, &scoped_spec("M1"));
+    assert_eq!(reply.code, 0, "{reply:?}");
+    // `resolveReceiptOptions` and `decideGateFromDisk` each read the config.
+    let lines = reply.stderr.lines().count();
+    assert!(lines >= 2 && lines.is_multiple_of(2), "{}", reply.stderr);
+    // The decision is read for any scope flag, so a full sign with `--spec` warns twice as well.
+    let (full, _) = same(
+        &t,
+        &Call {
+            spec: Some("x"),
+            milestone: Some("M1"),
+            ..gate_ran("full")
+        },
+    );
+    assert_eq!(full.stderr.lines().count(), lines, "{}", full.stderr);
 }
 
 #[test]
