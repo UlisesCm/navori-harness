@@ -18,7 +18,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
@@ -492,11 +492,14 @@ export function stubEnv(work, tools, pathValue, recordings = RECORDINGS_DIR) {
  *
  * @param {string} work
  * @param {string} tsCli
+ * @param {string} [binDir] the measured `navori-rust`'s directory, put first on the inherited
+ *   `PATH` as an install does; both sides see it, so parity measures behavior, not the host
  * @returns {Record<string, string>}
  */
-export function hermeticEnv(work, tsCli) {
+export function hermeticEnv(work, tsCli, binDir) {
+  const inherited = process.env.PATH ?? "";
   return {
-    PATH: process.env.PATH ?? "",
+    PATH: binDir ? `${binDir}${delimiter}${inherited}` : inherited,
     HOME: join(work, "home"),
     USERPROFILE: join(work, "home"),
     TMPDIR: join(work, "tmp"),
@@ -659,7 +662,7 @@ function layout(work, testCase, opts) {
   // No detached auto-maintenance after the fixture commit: it would keep writing under `.git/`
   // while the next run wipes the work dir, and its packs are not output of either CLI.
   writeFileSync(join(work, "gitconfig"), "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n");
-  const env = hermeticEnv(work, opts.tsCli);
+  const env = hermeticEnv(work, opts.tsCli, opts.binDir);
   gitInit(repo, env);
   applySetup(repo, env, opts.ts, testCase.setup ?? []);
 }
@@ -671,7 +674,7 @@ function layout(work, testCase, opts) {
  * @param {string} work
  * @param {Runner} runner
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, tsCli: string, fixturesDir: string, template?: string }} opts
+ * @param {{ ts: Runner, tsCli: string, fixturesDir: string, template?: string, binDir?: string }} opts
  * @returns {Outcome}
  */
 function runOnce(work, runner, testCase, opts) {
@@ -691,7 +694,10 @@ function runOnce(work, runner, testCase, opts) {
       value.replaceAll("@REPO@", repo).replaceAll("@NODE_DIR@", dirname(process.execPath)),
     ]),
   );
-  const base = { ...hermeticEnv(work, opts.tsCli), ...caseEnv };
+  const base = { ...hermeticEnv(work, opts.tsCli, opts.binDir), ...caseEnv };
+  // A case that sets its own `PATH` (a missing-tools case) still finds the measured binary
+  // first: an install always has it, and the case is about the other tools.
+  if (opts.binDir && caseEnv.PATH !== undefined) base.PATH = `${opts.binDir}${delimiter}${caseEnv.PATH}`;
   const env = testCase.tools ? { ...base, ...stubEnv(work, testCase.tools, base.PATH) } : base;
   // A write-failure case: these directories are read-only during the run, then restored so the
   // snapshot and the cleanup can walk them.
@@ -729,11 +735,17 @@ function runOnce(work, runner, testCase, opts) {
  * Runs one case with both runners, sequentially on the same path, and compares.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string }} opts
+ *   `binDir` goes first on both sides' `PATH` ({@link hermeticEnv})
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCase(testCase, opts) {
-  const layoutOpts = { ts: opts.ts, tsCli: opts.tsCli, fixturesDir: opts.fixturesDir ?? FIXTURES_DIR };
+  const layoutOpts = {
+    ts: opts.ts,
+    tsCli: opts.tsCli,
+    fixturesDir: opts.fixturesDir ?? FIXTURES_DIR,
+    binDir: opts.binDir,
+  };
   const work = join(opts.base, "w");
   if (testCase.setup) {
     layoutOpts.template = join(opts.base, "template");
@@ -793,7 +805,7 @@ export function applyKnown(testCase, differences, selfCheck = false) {
  * `setup` difference of that case, and the run goes on with the next one instead of aborting.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string }} opts
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCaseOrSetupFailure(testCase, opts) {
@@ -1067,11 +1079,14 @@ export function main(argv) {
   }
   const declaredCases = declaredCaseIds(registry);
   const base = realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-oracle-")));
+  // The measured binary goes first on `PATH`, where an install puts it (the hook scripts and
+  // `doctor` look `navori-rust` up there); a self-check measures no binary.
+  const binDir = selfCheck ? undefined : dirname(rust.cmd);
   /** @type {Array<{ id: string, exit: number | null, differences: Difference[], known?: Difference[] }>} */
   const results = [];
   try {
     for (const testCase of cases) {
-      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck });
+      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck, binDir });
       results.push(result);
       const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
       for (const d of result.differences) {

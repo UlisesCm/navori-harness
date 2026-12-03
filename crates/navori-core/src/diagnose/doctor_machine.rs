@@ -1391,6 +1391,26 @@ fn is_package_launcher(head: &[u8]) -> bool {
             || (text.contains("node") && text.contains("/navori/bin/navori")))
 }
 
+/// The platform package that carries the binary for an OS/CPU pair (Rust's `std::env::consts`
+/// names), as the `navori` npm package declares it: `navori-<os>-<cpu>`, never `@navori/...`.
+/// `None` for a platform without a binary (those run the frozen TS).
+#[must_use]
+pub fn platform_package(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "aarch64") => Some("navori-darwin-arm64"),
+        ("macos", "x86_64") => Some("navori-darwin-x64"),
+        ("linux", "aarch64") => Some("navori-linux-arm64"),
+        ("linux", "x86_64") => Some("navori-linux-x64"),
+        _ => None,
+    }
+}
+
+/// The platform package of this machine, or the `navori-<os>-<cpu>` pattern when it has none.
+#[must_use]
+pub fn host_platform_package() -> &'static str {
+    platform_package(std::env::consts::OS, std::env::consts::ARCH).unwrap_or("navori-<os>-<cpu>")
+}
+
 /// The bins among `navori` and `navori-rust` whose first match on `PATH` is the package's Node
 /// launcher: hooks run through it pay a Node start (~30 ms) on every call. Reads only the first
 /// bytes of the file and spawns nothing; a bin that is not on `PATH`, the native binary and the
@@ -1544,6 +1564,28 @@ mod tests {
     }
 
     // Covers: R76
+    #[test]
+    fn js_launcher_platform_package_names_follow_the_npm_layout() {
+        assert_eq!(
+            platform_package("macos", "aarch64"),
+            Some("navori-darwin-arm64")
+        );
+        assert_eq!(
+            platform_package("macos", "x86_64"),
+            Some("navori-darwin-x64")
+        );
+        assert_eq!(
+            platform_package("linux", "aarch64"),
+            Some("navori-linux-arm64")
+        );
+        assert_eq!(
+            platform_package("linux", "x86_64"),
+            Some("navori-linux-x64")
+        );
+        assert_eq!(platform_package("windows", "x86_64"), None);
+        assert_eq!(platform_package("linux", "riscv64"), None);
+    }
+
     #[test]
     fn js_launcher_on_path_only_flags_the_package_launcher() {
         let launcher = "#!/usr/bin/env node\n\"use strict\";\n// Replaced by the platform binary when the postinstall runs.\nrequire(\"../lib/launcher.js\").launch(\"navori\", \"/p\");\n";

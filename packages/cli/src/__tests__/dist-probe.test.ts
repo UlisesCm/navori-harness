@@ -15,6 +15,10 @@ interface Plan {
 }
 interface Probe {
   MANAGERS: string[];
+  BLOCKED_SCENARIOS: string[];
+  blockedScenarios: (managers: string[]) => string[];
+  blockedInstallArgv: (npm: string, prefix: string, tarballs: string[]) => string[];
+  blockingNpm: (flag: string | undefined, env: Record<string, string>) => string;
   installPlan: (manager: string, scripts: boolean, tarballs: string[]) => Plan;
   delegationProbe: (list?: Array<{ path: string[] }>) => string[];
   blockingCase: () => { hook: string; engine: string; expected: { off: { status: number } } };
@@ -100,6 +104,24 @@ describe("dist-probe", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+  // Covers: R84
+  it("agrega la instalacion global con scripts bloqueados y su variante de solo lectura solo con npm", () => {
+    expect(probe.BLOCKED_SCENARIOS).toEqual([
+      "npm-allow-scripts-blocked",
+      "npm-allow-scripts-blocked-readonly",
+    ]);
+    expect(probe.blockedScenarios(["npm", "pnpm"])).toEqual(probe.BLOCKED_SCENARIOS);
+    expect(probe.blockedScenarios(["pnpm", "bun"])).toEqual([]);
+    const argv = probe.blockedInstallArgv("/n/npm", "/p", ["/d/a.tgz", "/d/b.tgz"]);
+    expect(argv.slice(0, 5)).toEqual(["/n/npm", "install", "--global", "--prefix", "/p"]);
+    expect(argv).not.toContain("npx");
+    // the npm is an explicit input: the flag, else NAVORI_DIST_NPM, else the one on PATH
+    expect(probe.blockingNpm("/f/npm", { NAVORI_DIST_NPM: "/e/npm" })).toBe("/f/npm");
+    expect(probe.blockingNpm(undefined, { NAVORI_DIST_NPM: "/e/npm" })).toBe("/e/npm");
+    expect(probe.blockingNpm(undefined, {})).toBe("npm");
+    expect(argv).not.toContain("--ignore-scripts");
+    expect(argv.slice(-2)).toEqual(["/d/a.tgz", "/d/b.tgz"]);
   });
   // Covers: R84
   it("distingue el binario del TS congelado sin depender de la versión", () => {

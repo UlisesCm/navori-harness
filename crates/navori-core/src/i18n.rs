@@ -3187,16 +3187,104 @@ impl Doctor {
 
     /// Native-only note: `navori`/`navori-rust` on `PATH` is the package's Node launcher.
     #[must_use]
-    pub fn js_launcher_on_path(self, bins: &str) -> String {
+    pub fn js_launcher_on_path(self, bins: &str, package: &str) -> String {
         if self.es() {
             format!(
-                "'{bins}' en el PATH es el lanzador de Node del paquete, no el binario: cada hook paga ~30 ms de más por llamada (medido: 31,8 ms frente a 1,4 ms de '--version'). Arreglo — npm: 'npm rebuild navori' (o reinstala sin --ignore-scripts); bun: agrega 'navori' a 'trustedDependencies' y reinstala; pnpm: sus atajos siempre ejecutan 'node <bin>', así que 'pnpm approve-builds' no basta: instala con npm, o crea en el PATH un enlace simbólico por cada nombre ('{bins}') hacia el binario de '@navori/<plataforma>' (su 'bin/navori'): los hooks buscan 'navori-rust'"
+                "'{bins}' en el PATH es el lanzador de Node del paquete, no el binario: cada hook paga ~30 ms de más por llamada (medido: 31,8 ms frente a 1,4 ms de '--version'). Arreglo — npm (bloquea por defecto el script de instalación del paquete): 'npm config set allow-scripts=navori --location=user' y reinstala, o 'npm i -g navori --allow-scripts=navori'; o corre 'navori self-link' una vez para enlazar el binario de '{package}' sin reinstalar; bun: agrega 'navori' a 'trustedDependencies' y reinstala; pnpm: sus atajos siempre ejecutan 'node <bin>', así que 'pnpm approve-builds' no basta: instala con npm, o crea en el PATH un enlace simbólico por cada nombre ('{bins}') hacia el binario de '{package}' (su 'bin/navori'): los hooks buscan 'navori-rust'"
             )
         } else {
             format!(
-                "'{bins}' on PATH is the package's Node launcher, not the binary: every hook pays ~30 ms extra per call (measured: 31.8 ms vs 1.4 ms for '--version'). Fix — npm: 'npm rebuild navori' (or reinstall without --ignore-scripts); bun: add 'navori' to 'trustedDependencies' and reinstall; pnpm: its shims always run 'node <bin>', so 'pnpm approve-builds' is not enough: install with npm, or create a symlink on PATH for each name ('{bins}') to the '@navori/<platform>' binary (its 'bin/navori'): the hooks look up 'navori-rust'"
+                "'{bins}' on PATH is the package's Node launcher, not the binary: every hook pays ~30 ms extra per call (measured: 31.8 ms vs 1.4 ms for '--version'). Fix — npm (blocks the package's install script by default): 'npm config set allow-scripts=navori --location=user' and reinstall, or 'npm i -g navori --allow-scripts=navori'; or run 'navori self-link' once to link the binary from '{package}' without reinstalling; bun: add 'navori' to 'trustedDependencies' and reinstall; pnpm: its shims always run 'node <bin>', so 'pnpm approve-builds' is not enough: install with npm, or create a symlink on PATH for each name ('{bins}') to the '{package}' binary (its 'bin/navori'): the hooks look up 'navori-rust'"
             )
         }
+    }
+
+    /// `doctor.piVersionUnverified`.
+    #[must_use]
+    pub fn pi_version_unverified(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!(
+                "pi {found} no está verificado (se requiere una versión estable {min} o posterior): la extensión bloquea bash, edit, write y powershell — corre 'pi --version' y actualiza Pi"
+            )
+        } else {
+            format!(
+                "pi {found} is not verified (needs a stable {min} or later): the extension blocks bash, edit, write and powershell — run 'pi --version' and upgrade Pi"
+            )
+        }
+    }
+
+    /// `doctor.piPowershellDefault`.
+    #[must_use]
+    pub fn pi_powershell_default(self) -> &'static str {
+        self.pick(
+            "defaultTools de Pi incluye powershell: Navori lo desactiva al iniciar y lo bloquea — instala Git for Windows y usa bash, o quítalo de defaultTools",
+            "Pi defaultTools includes powershell: Navori deactivates it at startup and blocks it — install Git for Windows and use bash, or remove it from defaultTools",
+        )
+    }
+
+    /// `doctor.piMapMigration`.
+    #[must_use]
+    pub fn pi_map_migration(self) -> &'static str {
+        self.pick(
+            "los roles de Pi ya no toman su modelo de models.codexMap: ahora heredan el modelo del Pi padre — define models.piMap (opus/sonnet/haiku como provider/id) para fijarlo, o {} para seguir heredando y silenciar este aviso",
+            "Pi roles no longer take their model from models.codexMap: they now inherit the parent Pi model — set models.piMap (opus/sonnet/haiku as provider/id) to pin them, or {} to keep inheriting and silence this warning",
+        )
+    }
+
+    /// `doctor.piForeignExtensions`.
+    #[must_use]
+    pub fn pi_foreign_extensions(self, names: &str) -> String {
+        if self.es() {
+            format!(
+                "extensiones de proyecto de Pi ajenas a Navori ({names}): pueden modificar una llamada después de las guardas de Navori — revísalas o quítalas"
+            )
+        } else {
+            format!(
+                "Pi project extensions that are not Navori's ({names}): they can mutate a tool call after Navori's guards — review or remove them"
+            )
+        }
+    }
+
+    /// Native-only note: why navori's hooks would run their shell scripts instead of the native
+    /// binary (`causes`, joined) and which ones (`hooks`, joined).
+    #[must_use]
+    pub fn hooks_run_in_shell(self, causes: &str, hooks: &str) -> String {
+        if self.es() {
+            format!(
+                "los hooks de navori correrían en shell, no en el binario nativo ({causes}). Hooks afectados: {hooks}. Con el binario en el PATH cada hook ahorra ~30 ms por llamada"
+            )
+        } else {
+            format!(
+                "navori's hooks would run their shell scripts, not the native binary ({causes}). Affected hooks: {hooks}. With the binary on PATH each hook saves ~30 ms per call"
+            )
+        }
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: `NAVORI_HOOK_IMPL=shell`.
+    #[must_use]
+    pub fn hooks_cause_forced_shell(self) -> &'static str {
+        self.pick(
+            "NAVORI_HOOK_IMPL=shell fuerza el shell",
+            "NAVORI_HOOK_IMPL=shell forces the shell",
+        )
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: no `navori-rust` on `PATH`.
+    #[must_use]
+    pub fn hooks_cause_no_binary(self) -> &'static str {
+        self.pick(
+            "'navori-rust' no está en el PATH",
+            "'navori-rust' is not on PATH",
+        )
+    }
+
+    /// Native-only note: no `jq` on `PATH`, which the shell scripts of some hooks need.
+    #[must_use]
+    pub fn hooks_no_jq(self) -> &'static str {
+        self.pick(
+            "'jq' no está en el PATH: los hooks de navori que corren en shell (el respaldo del binario nativo) y lo usan no pueden leer la llamada",
+            "'jq' is not on PATH: navori's hooks that run in shell (the native binary's fallback) and use it cannot read the call",
+        )
     }
 
     /// `doctor.gitignoreTitle`.
