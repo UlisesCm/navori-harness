@@ -107,6 +107,11 @@ fn place(path: &Path, id: &str, shell: bool, state: State) -> Result<(), TestCas
     match state {
         State::Missing => Ok(()),
         State::Ours => write(path, &block(id, "0.1.0", shell)),
+        // Divergence retire-strip-user-text: the pinned TS deletes these two; their pristine twin
+        // is compared instead.
+        State::UserLine | State::Malformed if support::declared("retire-strip-user-text") => {
+            write(path, &block(id, "0.1.0", shell))
+        }
         State::UserLine => write(path, &format!("{}mine\n", block(id, "0.1.0", shell))),
         State::Malformed => {
             let whole = block(id, "0.1.0", shell);
@@ -141,6 +146,9 @@ fn tamper(path: &Path, how: Tamper) -> Result<(), TestCaseError> {
     };
     let changed = match how {
         Tamper::None => return Ok(()),
+        // Divergence retire-strip-user-text: a user line on an orphan is cut around by Rust and
+        // deleted with the file by the pinned TS; no tamper instead.
+        Tamper::UserLine if support::declared("retire-strip-user-text") => return Ok(()),
         Tamper::UserLine => format!("{text}# my own line\n"),
         Tamper::EditedBody => match text.find("set -") {
             Some(at) => format!("{}#x\n{}", &text[..at], &text[at..]),

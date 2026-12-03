@@ -10,7 +10,7 @@
 
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -421,7 +421,9 @@ fn recipe() -> BoxedStrategy<Recipe> {
         .boxed()
 }
 
-fn build_repo(root: &Path, recipe: &Recipe) {
+/// Writes the baseline render plus the recipe's edits; `target` is the config the run will render,
+/// whose plan decides which baseline files stay live (the rest are retired or orphaned).
+fn build_repo(root: &Path, recipe: &Recipe, target: &str) {
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::create_dir_all(root);
     let Some(baseline) = recipe.baseline.as_deref() else {
@@ -443,11 +445,20 @@ fn build_repo(root: &Path, recipe: &Recipe) {
             );
         }
     }
+    let live: BTreeSet<String> = plan(root, target, None)
+        .map(|rendered| rendered.pending.into_iter().map(|w| w.rel_path).collect())
+        .unwrap_or_default();
     let count = files.len().max(1);
     for (kind, index) in &recipe.edits {
-        let Some((_, text)) = files.get_mut(usize::from(*index) % count) else {
+        let Some((rel, text)) = files.get_mut(usize::from(*index) % count) else {
             continue;
         };
+        // Divergence retire-strip-user-text: a user tail on a file the target plan retires or
+        // orphans is cut around by Rust and deleted by the pinned TS; live files keep it.
+        if *kind == 1 && !live.contains(rel.as_str()) && support::declared("retire-strip-user-text")
+        {
+            continue;
+        }
         match kind {
             0 => {
                 if let Some(at) = text.find("navori:managed")
@@ -1025,6 +1036,7 @@ fn accept_new_files_recomposes_hook_extensions() -> Result<(), String> {
                 restamp: None,
                 edits: Vec::new(),
             },
+            CONFIG,
         );
         write(&root, "navori.config.json", CONFIG);
         let hook = root.join(".claude/hooks/guard-destructive.sh");
@@ -1335,6 +1347,7 @@ fn render_report_matches_after_restamps() -> Result<(), String> {
                     restamp: Some(version),
                     edits: Vec::new(),
                 },
+                &config,
             );
             write(&root, "navori.config.json", &config);
             // The first `CLAUDE.md` block becomes another navori's intact output: a body this
@@ -1399,7 +1412,7 @@ proptest! {
         prop_assume!(!config.contains("codex"));
         let root = BASE.join("report");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         let config = extras.apply(&root, &config);
         write(&root, "navori.config.json", &config);
         for json in [false, true] {
@@ -1432,7 +1445,7 @@ proptest! {
         let root = BASE.join("sync-apply");
         let recipe = Recipe { baseline: Some(config.clone()), ..recipe };
         let setup = || {
-            build_repo(&root, &recipe);
+            build_repo(&root, &recipe, &config);
             write(&root, "navori.config.json", &config);
         };
         match compare_sync_apply(&root, &config, json, bulk, files, &setup) {
@@ -1464,7 +1477,7 @@ proptest! {
         prop_assume!(!config.contains("codex"));
         let root = BASE.join("sync");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         match compare_sync(&root, &config, json, bulk) {
             Ok(true) => {}
@@ -1499,7 +1512,7 @@ proptest! {
             text = format!("{}\n", serde_json::to_string_pretty(&value).map_err(|e| TestCaseError::fail(e.to_string()))?);
         }
         let setup = || {
-            build_repo(&root, &recipe);
+            build_repo(&root, &recipe, &text);
             extras.apply(&root, &config);
             write(&root, "navori.config.json", &text);
         };
@@ -1530,7 +1543,7 @@ proptest! {
         prop_assume!(!config.contains("codex"));
         let root = BASE.join("result");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         let ts = RENDER
             .ask(&json!({ "root": root.to_string_lossy() }))
@@ -1557,7 +1570,7 @@ proptest! {
     ) {
         let root = BASE.join("repo");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         let ts = NODE
             .ask(&json!({ "root": root.to_string_lossy(), "floor": floor }))

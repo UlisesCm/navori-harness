@@ -832,6 +832,7 @@ mod tests {
         crate::markers::inject_managed_section("", id, "Body.", &meta, options).output
     }
 
+    // Divergence: retire-strip-user-text
     /// #1610: a retired file with a line of the user's is cut around its block; a pristine one
     /// goes; an open block stays whole. Steps 8.6 to 8.8 all decide this way.
     #[test]
