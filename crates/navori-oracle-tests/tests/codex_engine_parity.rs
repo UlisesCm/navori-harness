@@ -170,6 +170,13 @@ proptest! {
         text in config(), first in config(), rendered in any::<bool>(),
         catalog in prop::option::of(pick(&[r#"{"models":[{"slug":"gpt-6.1-sol"},{"slug":"gpt-6-luna"}]}"#])),
     ) {
+        // Divergence guard-without-tgrep: Rust signs the guard natively when no plugin supplies
+        // the tgrep lane and the pinned TS does not; both configs render their tgrep-on twin.
+        let (text, first) = if support::declared("guard-without-tgrep") {
+            (support::tgrep_on_twin(&text), support::tgrep_on_twin(&first))
+        } else {
+            (text, first)
+        };
         let case = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&case);
         let root = case.join("repo");

@@ -448,18 +448,7 @@ fn guard_twin(config: &str) -> String {
     if !signs_guard_without_lane(config) || !support::declared("guard-without-tgrep") {
         return config.to_owned();
     }
-    let Ok(mut value) = serde_json::from_str::<Value>(config) else {
-        return config.to_owned();
-    };
-    if let Some(root) = value.as_object_mut()
-        && let Some(plugins) = root
-            .entry("plugins")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-    {
-        plugins.insert("tgrep".to_owned(), json!({ "enabled": true }));
-    }
-    value.to_string()
+    support::tgrep_on_twin(config)
 }
 
 /// `config` and `recipe` with each config that hits the guard divergence swapped for its twin

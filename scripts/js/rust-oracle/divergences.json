@@ -28,7 +28,7 @@
     "introducedBy": "e2ec8294f1d8501227ec156f8dbf5cbb4fa9a8a6",
     "reason": "With no plugin supplying the tgrep lane (tgrep off or removed), Rust removes the pristine optionalBlocks lane from the guard and signs it natively over its final bytes, without the routing script; the pinned TS has no optionalBlocks/activeDeps, so it leaves the guard unsigned and on the shell. A hand-edited or hash-less lane stays in both.",
     "kind": "module",
-    "tests": ["render_claude"],
+    "tests": ["codex_engine_parity", "pi_engine_parity", "render_claude"],
     "rustTests": [
       "crates/navori-oracle-tests/tests/render_claude.rs::native_guard_signs_without_tgrep_and_across_transitions"
     ]

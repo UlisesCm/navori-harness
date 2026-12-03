@@ -279,6 +279,13 @@ proptest! {
         text in config(), first in config(), rendered in any::<bool>(),
         edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink, Edit::OrphanHookLine, Edit::OrphanHookPristine, Edit::OrphanScriptOpen, Edit::OrphanSkillLine]),
     ) {
+        // Divergence guard-without-tgrep: Rust signs the guard natively when no plugin supplies
+        // the tgrep lane and the pinned TS does not; both configs render their tgrep-on twin.
+        let (text, first) = if support::declared("guard-without-tgrep") {
+            (support::tgrep_on_twin(&text), support::tgrep_on_twin(&first))
+        } else {
+            (text, first)
+        };
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).map_err(fail)?;
