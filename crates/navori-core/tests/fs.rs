@@ -45,6 +45,10 @@ impl Drop for TempDir {
 ///
 /// # Panics
 /// Names `bun run frozen-ts` when the tree has not been prepared.
+#[allow(
+    clippy::expect_used,
+    reason = "test support: a missing or malformed pin is a setup error"
+)]
 fn frozen_ts(relative: &str) -> String {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
