@@ -11,6 +11,7 @@ interface E2e {
     scenario: string,
     tarballs: string[],
     prefix?: string,
+    npm?: string,
   ) => { argv: string[]; env: Record<string, string> };
   unexpectedWarnings: (output: string, expected?: string[]) => string[];
   launcherNote: (output: string) => string | undefined;
