@@ -28,7 +28,7 @@ use crate::plan::gate_decision::decide_workplan_gate_from_disk;
 use crate::posix::{js_trim, resolve};
 use crate::process::{Env, ProcessRunner};
 use crate::spec::gate::{GateKind, decide_gate_from_disk};
-use crate::state_files::{StateRoot, artifact_path, resolve_state_root};
+use crate::state_files::{Refusal, StateRoot, artifact_path, resolve_state_root};
 
 /// `receipt sign` or `receipt check`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,12 +164,39 @@ fn member<'a>(value: Option<&'a JsValue>, key: &str) -> Option<&'a JsValue> {
     }
 }
 
+/// Why `readConfig` throws on `<cwd>/navori.config.json`, for the failures Rust words exactly: a
+/// missing file, text `JSON.parse` certainly rejects, or a retired key. `None` for a config that
+/// reads, or one whose failure the TS words (engine-specific JSON message, zod issues).
+fn config_failure(cwd: &str) -> Option<String> {
+    let path = format!("{cwd}/navori.config.json");
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Some(format!(
+                "Cannot read {path}: ENOENT: no such file or directory, open '{path}'"
+            ));
+        }
+        Err(_) => return None,
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    match config::read(text.as_bytes()) {
+        Err(config::Delegate::RetiredKeys) => {
+            Some("navori.config.json contains retired keys".to_owned())
+        }
+        Err(config::Delegate::Json) if crate::plan::gate_decision::json_rejected(&text) => {
+            Some(format!("Invalid JSON in {path}"))
+        }
+        _ => None,
+    }
+}
+
 /// `resolveReceiptOptions`' config half; `None` when the TS must handle the config (absent,
 /// unreadable, invalid, or a value of a type Rust does not model).
 #[must_use]
 pub fn read_facts(cwd: &str, explicit_target: Option<&str>) -> Option<Facts> {
     let bytes = fs::read(format!("{cwd}/navori.config.json")).ok()?;
-    let config = config::read(&bytes).ok()?;
+    // Node decodes invalid UTF-8 with U+FFFD, as `from_utf8_lossy` does.
+    let config = config::read(String::from_utf8_lossy(&bytes).as_bytes()).ok()?;
     let data = Some(&config.data);
     let target = match explicit_target {
         Some(target) => target.to_owned(),
@@ -463,15 +490,33 @@ pub fn execute(inv: &Invocation<'_>) -> Option<Rendered> {
         Some("ci") => GateRan::Ci,
         _ => GateRan::Full,
     };
-    // The command does not catch what `resolveStateRoot` and `readConfig` throw.
-    let root = resolve_state_root(
+    // The command does not catch what `resolveStateRoot` and `readConfig` throw: an uncaught
+    // exception, whose stack trace is the TS's. Only the exit code (1), the empty stdout and the
+    // cause on stderr are the contract.
+    let root = match resolve_state_root(
         inv.cwd.unwrap_or(inv.process_cwd),
         inv.process_cwd,
         inv.feature,
         inv.dir,
-    )
-    .ok()?;
-    let facts = read_facts(&root.cwd, inv.target)?;
+    ) {
+        Ok(root) => root,
+        Err(Refusal::Message(message)) => {
+            return Some(Rendered {
+                stdout: String::new(),
+                stderr: format!("navori-rust: {message}\n"),
+                code: 1,
+            });
+        }
+        Err(Refusal::Unmodeled) => return None,
+    };
+    let Some(facts) = read_facts(&root.cwd, inv.target) else {
+        // The same uncaught throw, for a config `readConfig` rejects.
+        return config_failure(&root.cwd).map(|message| Rendered {
+            stdout: String::new(),
+            stderr: format!("navori-rust: {message}\n"),
+            code: 1,
+        });
+    };
     let check = CheckOptions {
         cwd: &root.cwd,
         process_cwd: inv.process_cwd,
@@ -515,6 +560,7 @@ pub fn execute(inv: &Invocation<'_>) -> Option<Rendered> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
     use crate::process::RealRunner;
@@ -595,6 +641,50 @@ mod tests {
             ..base
         };
         assert_eq!(flag_problem(&valid), None);
+    }
+
+    #[test]
+    fn a_config_readconfig_rejects_is_an_uncaught_throw() {
+        let dir = std::env::temp_dir().join(format!("navori-sign-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let cwd = dir.to_str().expect("utf8");
+        let path = dir.join("navori.config.json");
+        assert!(config_failure(cwd).is_some_and(|m| m.contains("ENOENT")));
+        for (text, expected) in [
+            ("{ not json", Some("Invalid JSON in")),
+            ("", Some("Invalid JSON in")),
+            (r#"{"models":{"leader":"x"}}"#, Some("retired keys")),
+            // Valid JSON the schema may or may not accept: not decided here.
+            ("{}", None),
+        ] {
+            std::fs::write(&path, text).expect("write");
+            let found = config_failure(cwd);
+            assert_eq!(
+                found
+                    .as_deref()
+                    .map(|m| expected.is_some_and(|e| m.contains(e))),
+                expected.map(|_| true),
+                "{text:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_refused_state_root_is_an_uncaught_throw_with_exit_one() {
+        let env: Vec<_> = Vec::new();
+        let rendered = execute(&Invocation {
+            feature: "Bad Slug",
+            ..inv(Action::Check, &env)
+        })
+        .expect("answered natively");
+        assert_eq!(rendered.code, 1);
+        assert!(rendered.stdout.is_empty());
+        assert!(
+            rendered
+                .stderr
+                .starts_with("navori-rust: invalid feature slug")
+        );
     }
 
     #[test]

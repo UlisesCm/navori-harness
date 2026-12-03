@@ -95,10 +95,16 @@ pub trait Exec {
 
 /// Node's `error.code` of a failed spawn, for the errnos a missing program or directory gives.
 const fn errno_name(code: i32) -> Option<&'static str> {
+    // Only numbers that agree on Linux and macOS (`EAGAIN` is 11 and 35, so it stays out).
     match code {
+        1 => Some("EPERM"),
         2 => Some("ENOENT"),
+        7 => Some("E2BIG"),
+        12 => Some("ENOMEM"),
         13 => Some("EACCES"),
         20 => Some("ENOTDIR"),
+        23 => Some("ENFILE"),
+        24 => Some("EMFILE"),
         _ => None,
     }
 }

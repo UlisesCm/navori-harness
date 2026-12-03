@@ -274,7 +274,7 @@ const HANDOFF: CommandDef = CommandDef {
 };
 
 /// Names `name in subCommands` finds on `Object.prototype`: citty would run them as commands.
-const PROTOTYPE_KEYS: &[&str] = &[
+pub(crate) const PROTOTYPE_KEYS: &[&str] = &[
     "constructor",
     "hasOwnProperty",
     "isPrototypeOf",
