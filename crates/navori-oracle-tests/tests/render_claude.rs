@@ -1676,6 +1676,7 @@ fn guard_state(root: &Path, deps: &[&str]) -> Result<(bool, bool), String> {
 /// and TS and Rust agree byte for byte; flipping tgrep on -> off -> on re-signs each time.
 // Covers: R42
 // Divergence: guard-without-tgrep
+// Divergence: guard-without-tgrep-cli
 #[test]
 fn native_guard_signs_without_tgrep_and_across_transitions() -> Result<(), String> {
     const ON: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"plugins":{"tgrep":{"enabled":true}}}"#;
