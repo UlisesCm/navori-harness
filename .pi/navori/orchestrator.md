@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="81dcabfe5afaf1963ee416b6abc9732fbc58624109a47c7e5954e54f5d0f03a2" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="4f24ab72b4f8d63b16cce5048ea27610e4bbc4db0a6f5e16720fe0134079e481" -->
 ## Planning tiers — classified, never chosen
 
 Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -40,7 +40,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
 - One review per PR; minor fixes, a delta review.
-- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR.
+- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR. Each encargo names the exact tests of the touched files and their consumers, never the whole suite; CI covers the rest. A base update without file overlap needs no local rerun (delta review, then CI); a CI flake reruns only the failed job.
 - At close: `verify-before-done`'s Session close.
 - Subagent ban: work directly, say so.
 - **Reviewer preflight:** `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
