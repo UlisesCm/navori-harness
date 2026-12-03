@@ -234,7 +234,9 @@ fn write(root: &Path, rel: &str, text: &str) {
 }
 
 /// Builds the repo under `root` and returns nothing; every file is on disk for both sides.
-fn build_repo(root: &Path, recipe: &Recipe) {
+/// `config` is the one the plan runs with: a baseline file it retires is judged differently by
+/// the pinned TS (see `retire-strip-user-text`).
+fn build_repo(root: &Path, recipe: &Recipe, config: &str) {
     let _ = std::fs::remove_dir_all(root);
     let _ = std::fs::create_dir_all(root);
     let mut files: Vec<(String, String)> = recipe
@@ -251,6 +253,11 @@ fn build_repo(root: &Path, recipe: &Recipe) {
                 .collect()
         })
         .unwrap_or_default();
+    // Divergence retire-strip-user-text: a baseline context file with the user's tail that the
+    // new config retires is cut around by Rust and deleted by the pinned TS. The tail is only
+    // added when the config is unchanged, so no file is retired.
+    let user_tail = recipe.baseline.as_deref() == Some(config)
+        || !support::declared("retire-strip-user-text");
     for (rel, text) in &mut files {
         if let Some(version) = recipe.restamp {
             *text = text.replace(
@@ -263,7 +270,7 @@ fn build_repo(root: &Path, recipe: &Recipe) {
         } else {
             match recipe.context_edit {
                 0 => *text = text.replacen("-->\n", "-->\nHand edit.\n", 1),
-                1 => *text = format!("{text}\nUser tail.\n"),
+                1 if user_tail => *text = format!("{text}\nUser tail.\n"),
                 _ => {}
             }
         }
@@ -406,7 +413,7 @@ proptest! {
         } else {
             recipe
         };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         let ts = NODE
             .ask(&json!({
