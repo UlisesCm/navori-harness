@@ -2,6 +2,7 @@
 //! tests agree: a test that calls `support::declared("<id>")` names an entry, and every `module`
 //! entry lists exactly the test files that call it. The static rules (post-pin commit, Rust test
 //! per entry) are `scripts/js/rust-oracle/divergences.mjs`.
+#![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::collections::BTreeSet;
 use std::fs;

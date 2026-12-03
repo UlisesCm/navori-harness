@@ -14,6 +14,10 @@ use serde_json::Value;
 /// # Panics
 /// Names `bun run frozen-ts` when the tree has not been prepared.
 #[must_use]
+#[allow(
+    clippy::expect_used,
+    reason = "test support: a missing pin is a setup error"
+)]
 pub fn frozen_root() -> PathBuf {
     let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
@@ -52,6 +56,14 @@ pub fn cli_module(relative: &str) -> String {
 /// On an id the registry does not know, so removing an entry (after a re-pin) also forces removing
 /// its guard from the tests.
 #[must_use]
+#[allow(
+    clippy::expect_used,
+    reason = "test support: an unreadable registry is a setup error"
+)]
+#[allow(
+    dead_code,
+    reason = "shared module: only some test binaries guard a divergence"
+)]
 pub fn declared(id: &str) -> bool {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../scripts/js/rust-oracle/divergences.json");
