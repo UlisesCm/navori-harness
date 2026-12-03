@@ -32,7 +32,7 @@ pub const LOCKFILES: [&str; 5] = [
 ];
 
 /// The `gate=` of a receipt signed after a scoped cycle.
-const SCOPED_GATE: &str = "scoped";
+pub(super) const SCOPED_GATE: &str = "scoped";
 
 /// `PROGRESS_DIRS` (`primitives/progress-dirs.ts`).
 const PROGRESS_DIRS: [&str; 4] = [

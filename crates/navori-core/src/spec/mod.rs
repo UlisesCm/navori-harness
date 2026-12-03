@@ -3,6 +3,7 @@
 
 pub mod check;
 pub mod classify;
+pub mod gate;
 pub mod locate;
 pub mod onepage;
 pub mod tasks;
