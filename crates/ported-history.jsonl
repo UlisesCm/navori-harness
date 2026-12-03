@@ -46,3 +46,15 @@
 {"date":"2026-11-26","op":"activate","id":"comment-draft-confirm","reason":"lote D de la activación (spec 0062 R81-R83): ventana R81 del 19 al 26 nov sin divergencias","pr":1527}
 {"date":"2026-11-26","op":"activate","id":"pr-publisher-confirm","reason":"lote D de la activación (spec 0062 R81-R83): ventana R81 del 19 al 26 nov sin divergencias","pr":1527}
 {"date":"2026-11-24","op":"activate","id":"subagent-stop-handoff","reason":"activación ordenada por Ulises el 24 nov; cierra el lote 2","pr":1527}
+{"date":"2026-12-03","op":"port","id":"gate","reason":"nodo gate con router nativo por tipo: fast, full, probe y foreign (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"gate fast","reason":"gate fast nativo: corre, registra y reusa el verde (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"gate full","reason":"gate full nativo, atado a la revisión con --review-feature y --review-nonce (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt","reason":"grupo receipt nativo: ayuda y subcomando desconocido (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt sign","reason":"receipt sign nativo, incluido --gate-ran scoped (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt check","reason":"receipt check nativo, con deriva (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt gate","reason":"receipt gate nativo: decide el gate acotado o completo (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt ci","reason":"receipt ci nativo: verifica la CI del PR con gh (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review","reason":"grupo receipt review nativo: ayuda y subcomando desconocido (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review begin","reason":"receipt review begin nativo: escribe la evidencia del TS (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review seal","reason":"receipt review seal nativo: sella la evidencia del TS (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review preflight","reason":"receipt review preflight en el manifiesto; sigue lanzando node - por decisión del usuario (0070 M5b)","pr":1900}
