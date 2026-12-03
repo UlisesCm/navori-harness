@@ -217,10 +217,11 @@ sustituidos por R81 y R82.
 - **R18** — Tras el corte, el gate full (`check:post-cutover`: cargo, el oráculo congelado de hooks,
   las suites de artefacto y los checks de docs y render, sin la suite TS) SHALL tardar ≤ 5 minutos en
   reposo en la máquina de referencia y ≤ 10 minutos en el runner de CI (`ubuntu-latest`), medido en
-  `migration/rust` antes del corte (enmienda del 2026-11-02, D52). **Enmienda temporal del
-  2026-12-02:** en la máquina de referencia el presupuesto sube a 15 minutos (900 s), porque solo
-  `cargo test` tarda entre 350 y 551 s (tres binarios de `navori-hooks` en serie). #1881 lo devuelve
-  a 5 minutos.
+  `migration/rust` antes del corte (enmienda del 2026-11-02, D52). **Enmienda del
+  2026-12-03 (#1881):** en la máquina de referencia el presupuesto es 400 s. Con los corpus de
+  `navori-hooks` repartidos en shards el gate tarda ~335 s en reposo (`cargo test` 223 s); 300 s
+  exigiría paralelizar binarios de test (cargo nextest), que solo se agrega si el gate vuelve a
+  crecer.
 - **R20** — El corte SHALL ocurrir solo con `cutover:check` en verde (todo subcomando y flag de
   `cli.ts` en el manifiesto o en la lista de delegación permanente de `scripts/js/rust-areas.mjs`,
   todo hook o bloque de `core-assets` y de los plugins en el manifiesto, ningún hook en `shadow`,

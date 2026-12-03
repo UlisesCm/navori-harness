@@ -113,10 +113,11 @@ export function validateR17Debt(list) {
 }
 /**
  * R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest).
- * Temporarily 900: `cargo test` alone takes 350-551 s there, with three navori-hooks binaries
- * running in series (#1881 brings the budget back to 300 s).
+ * 400: the measured run at rest (~335 s, with the navori-hooks corpus loops sharded, #1881) plus a
+ * margin. 300 s is out of reach without parallelizing test binaries (cargo nextest), which is only
+ * worth adding if the gate grows again.
  */
-export const POST_CUTOVER_BUDGET_S = 900;
+export const POST_CUTOVER_BUDGET_S = 400;
 /** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), kept as a regression guard. */
 export const POST_CUTOVER_CI_BUDGET_S = 600;
 
