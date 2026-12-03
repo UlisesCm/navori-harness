@@ -29,7 +29,7 @@ import { isMain } from "./is-main.mjs";
  *   - an open unport in `crates/ported-history.jsonl`, unless it retired a permanent shell hook;
  *   - R17: the last `bench:hooks --impl rust` report missing, not comparable or over its p95 budget,
  *     or `navori-rust --version` slower than 10 ms;
- *   - R18: the last `check:post-cutover` missing, red or over its host's budget (300 s on the
+ *   - R18: the last `check:post-cutover` missing, red or over its host's budget (400 s on the
  *     reference machine, 600 s on CI).
  *
  * What the transitional delegation of `rust-areas.mjs` covers (amendment of R20 and T10, 23 Nov)

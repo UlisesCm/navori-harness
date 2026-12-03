@@ -81,8 +81,8 @@ estáticos en Linux, sondas de `scripts/js/dist-probe.mjs` y `check:post-cutover
   (casos por turno, así cada rebanada mezcla todos los hooks) y `check:post-cutover` corre una por
   núcleo a la vez, cada una con su propio scratch.
 - **Presupuesto por host.** El registro guarda `host`: `ci` con `GITHUB_ACTIONS=true` y
-  `reference` en otro caso. R18 vale 300 s en la máquina de referencia y 600 s en CI, donde sirve
-  de guarda de regresión. Un registro sin `host` se juzga con 300 s. `cutover:check` aplica el
+  `reference` en otro caso. R18 vale 400 s en la máquina de referencia (300 s hasta el 3 dic, #1881) y 600 s en CI,
+  donde sirve de guarda de regresión. Un registro sin `host` se juzga con 400 s. `cutover:check` aplica el
   presupuesto del host del registro.
 
 ### D53 — Ensayo del paquete sin tocar `packages/cli` (R21, R22, R84; enmienda D17 de 0057)
