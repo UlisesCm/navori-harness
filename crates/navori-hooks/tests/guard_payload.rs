@@ -7,6 +7,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod support;
 
@@ -38,8 +39,13 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Result<Self, Box<dyn Error>> {
-        let root =
-            std::env::temp_dir().join(format!("navori-guard-payload-{}", std::process::id()));
+        // Tests of this file run in parallel: one directory per scratch, not per process.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-guard-payload-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         if root.exists() {
             fs::remove_dir_all(&root)?;
         }
@@ -224,7 +230,11 @@ fn un_comando_con_bytes_no_utf8_se_rechaza_como_el_nativo() -> TestResult {
         let native = native_refusal(engine);
         assert_eq!(
             (i32::from(native.code()), native.stdout(), native.stderr()),
-            (shell.status, shell.stdout.as_slice(), shell.stderr.as_slice()),
+            (
+                shell.status,
+                shell.stdout.as_slice(),
+                shell.stderr.as_slice()
+            ),
             "{engine:?}: the shell must answer like native safe_failure"
         );
     }
