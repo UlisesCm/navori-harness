@@ -32,6 +32,33 @@ pub fn codex_root() -> Result<&'static Path, String> {
         .map_err(Clone::clone)
 }
 
+/// `packages/cli/src/commands/render.ts` of the FROZEN TS (`$NAVORI_FROZEN_TS`, else the pin's
+/// tree under `target/frozen-ts/`, see `scripts/js/frozen-ts.mjs`), so deleting the dev TS does
+/// not change this reference.
+fn frozen_render_module(workspace: &Path) -> Result<PathBuf, String> {
+    let root = match std::env::var_os("NAVORI_FROZEN_TS") {
+        Some(root) => PathBuf::from(root),
+        None => {
+            let pin = workspace.join("packaging/legacy.json");
+            let text =
+                std::fs::read_to_string(&pin).map_err(|e| format!("{}: {e}", pin.display()))?;
+            let pin: serde_json::Value =
+                serde_json::from_str(&text).map_err(|e| format!("{}: {e}", pin.display()))?;
+            let commit = pin["commit"].as_str().ok_or("legacy.json has no commit")?;
+            workspace.join("target/frozen-ts").join(commit)
+        }
+    };
+    let module = root.join("packages/cli/src/commands/render.ts");
+    if module.is_file() {
+        Ok(module)
+    } else {
+        Err(format!(
+            "frozen TS not found at {}: run `bun run frozen-ts`",
+            module.display()
+        ))
+    }
+}
+
 fn render() -> Result<PathBuf, String> {
     let workspace = workspace();
     // Outside the checkout: under the target directory the scratch would sit in its work tree.
@@ -71,7 +98,7 @@ fn render() -> Result<PathBuf, String> {
         .current_dir(&root)
         .env(
             "NAVORI_CODEX_RENDER_MODULE",
-            workspace.join("packages/cli/src/commands/render.ts"),
+            frozen_render_module(&workspace)?,
         )
         .env("NAVORI_CODEX_RENDER_ROOT", &root)
         .env("HOME", &home)

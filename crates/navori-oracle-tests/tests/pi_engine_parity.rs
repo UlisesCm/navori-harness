@@ -147,6 +147,15 @@ fn block(id: &str, shell: bool) -> String {
 }
 
 fn apply_edit(root: &Path, edit: Edit) -> Result<(), TestCaseError> {
+    // Divergence retire-strip-user-text: the pinned TS deletes these orphans; no edit instead.
+    let edit = match edit {
+        Edit::OrphanHookLine | Edit::OrphanScriptOpen | Edit::OrphanSkillLine
+            if support::declared("retire-strip-user-text") =>
+        {
+            Edit::None
+        }
+        other => other,
+    };
     let append = |rel: &str, extra: &str| -> Result<(), TestCaseError> {
         let path = root.join(rel);
         match std::fs::read_to_string(&path) {

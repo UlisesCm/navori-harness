@@ -13,6 +13,7 @@ import {
   permanentShellHook,
   permanentlyDelegated,
 } from "./rust-areas.mjs";
+import { frozenRoot } from "./frozen-ts.mjs";
 import { isMain } from "./is-main.mjs";
 
 /**
@@ -36,7 +37,7 @@ import { isMain } from "./is-main.mjs";
  * is reported apart as `transitional`, with its reason, and does not block: it is debt of 0.13.x.
  * Likewise, a p95 cell that `R17_DEBT` declares (24 Nov) is reported apart as `r17-debt`.
  *
- * The command tree is read from `packages/cli/src/cli.ts`, as the per-area inventory test does
+ * The command tree is read from `packages/cli/src/cli.ts` of the frozen TS (`bun run frozen-ts`), as the per-area inventory test does
  * (`dist/index.js` runs the CLI on import), so it runs under bun.
  */
 
@@ -323,7 +324,13 @@ async function main(argv) {
     process.stderr.write("cutover-check: run it with bun (bun run cutover:check)\n");
     return 2;
   }
-  const { main: cli } = await import(pathToFileURL(join(REPO_ROOT, "packages/cli/src/cli.ts")).href);
+  // The inventory of what must be ported or delegated is the FROZEN command tree of the pin.
+  const cliTs = join(frozenRoot(), "packages", "cli", "src", "cli.ts");
+  if (!existsSync(cliTs)) {
+    process.stderr.write(`cutover-check: ${cliTs} not found; run bun run frozen-ts\n`);
+    return 2;
+  }
+  const { main: cli } = await import(pathToFileURL(cliTs).href);
   const historyText = readFileSync(join(REPO_ROOT, "crates", "ported-history.jsonl"), "utf8");
   const bin = rustBinary();
   const findings = cutoverFindings({

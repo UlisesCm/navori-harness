@@ -165,18 +165,6 @@ proptest! {
     }
 }
 
-fn retire_prelude() -> String {
-    format!(
-        "const r = await import({:?});",
-        cli_module("lib/render/removable.ts")
-    )
-}
-
-static RETIRE: Shared = Shared::new(
-    retire_prelude,
-    "return r.retireDecision(request.rel, request.content, request.config);",
-);
-
 const SH_OPEN: &str = "# navori:managed start id=\"h\" source=\"s\" version=\"0.1.0\" hash=\"x\"";
 const SH_CLOSE: &str = "# navori:managed end id=\"h\"";
 const MD_OPEN: &str = "<!-- navori:managed id=\"m\" source=\"s\" version=\"0.1.0\" hash=\"x\" -->";
@@ -225,44 +213,47 @@ fn decision_json(decision: &RetireDecision) -> Value {
     }
 }
 
-fn retire_matches(rel: &str, content: &str, config: &Value) -> Result<(), TestCaseError> {
-    let ts = RETIRE
-        .ask(&json!({ "rel": rel, "content": content, "config": config }))
-        .map_err(TestCaseError::fail)?;
-    let parsed = js_json::parse(&config.to_string()).ok_or_else(|| fail("config"))?;
-    let rust = decision_json(&retire_decision(rel, content, &parsed));
-    prop_assert_eq!(ts, rust, "{} {:?}", rel, content);
-    Ok(())
-}
-
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
-
-    /// The retire criterion (`retireDecision`) reads every combination of scaffold, markers and
-    /// user text the same in both implementations.
-    // Covers: R73, R74
-    #[test]
-    fn retire_decision_matches_the_ts(
-        picks in prop::collection::vec(0..16usize, 1..5),
-        rel in 0..RELS.len(),
-        areas in prop::bool::ANY,
-    ) {
-        let pool = pieces();
-        let content: String = picks.iter().map(|i| pool[*i].as_str()).collect();
-        let config = if areas {
+/// `retire_decision` against the recorded answers of the TS `retireDecision`.
+///
+/// `retireDecision` was born after the pin (#1610, #1875), so the frozen TS has no such function
+/// and the dev TS may be deleted: the reference is `fixtures/retire-decision.golden.json`, generated
+/// once from the TS at f1d3cc9ec over every single and pair of `pieces()` on each of `RELS` (with
+/// and without critical areas for the singles) plus the named edge cases.
+// Divergence: retire-strip-user-text
+#[test]
+fn retire_decision_matches_the_recorded_ts_answers() -> Result<(), TestCaseError> {
+    let golden: Value =
+        serde_json::from_str(include_str!("fixtures/retire-decision.golden.json")).map_err(fail)?;
+    let pool = pieces();
+    let expected = |answer: &Value| match answer {
+        Value::String(kind) if kind == "r" => json!({ "kind": "remove" }),
+        Value::String(_) => json!({ "kind": "keep" }),
+        other => json!({ "kind": "strip", "content": other["s"] }),
+    };
+    let check =
+        |rel: &str, content: &str, config: &Value, answer: &Value| -> Result<(), TestCaseError> {
+            let parsed = js_json::parse(&config.to_string()).ok_or_else(|| fail("config"))?;
+            let rust = decision_json(&retire_decision(rel, content, &parsed));
+            prop_assert_eq!(rust, expected(answer), "{} {:?}", rel, content);
+            Ok(())
+        };
+    let grid = golden["grid"].as_array().ok_or_else(|| fail("grid"))?;
+    assert_eq!(grid.len(), 1728, "the golden grid changed shape");
+    for row in grid {
+        let picks = row[0].as_array().ok_or_else(|| fail("picks"))?;
+        let content: String = picks
+            .iter()
+            .map(|i| pool[i.as_u64().unwrap_or(0) as usize].as_str())
+            .collect();
+        let rel = RELS[row[1].as_u64().unwrap_or(0) as usize];
+        let config = if row[2] == 1 {
             json!({ "project": { "criticalAreas": ["billing"], "legacyPaths": ["old/"] } })
         } else {
             json!({})
         };
-        retire_matches(RELS[rel], &content, &config)?;
+        check(rel, &content, &config, &row[3])?;
     }
-}
-
-/// Overlapping blocks, a leftover marker and a lone BOM-prefixed block, one by one.
-// Covers: R73, R74
-#[test]
-fn retire_decision_named_edge_cases_match_the_ts() -> Result<(), TestCaseError> {
-    let config = json!({});
+    // Overlapping blocks, a leftover marker and a lone BOM-prefixed block, one by one.
     let cases = [
         format!("\u{feff}{SH_OPEN}\necho\n{SH_CLOSE}\nmine\n"),
         format!("{SH_OPEN}\r\necho\r\n{SH_CLOSE}\r\nmine\r\n"),
@@ -272,15 +263,20 @@ fn retire_decision_named_edge_cases_match_the_ts() -> Result<(), TestCaseError> 
         format!("{SH_OPEN}\necho\n{SH_CLOSE}\n{SH_CLOSE}\n"),
         format!("# navori:managed-file x\n{SH_OPEN}\necho\n{SH_CLOSE}\n"),
     ];
-    for rel in RELS {
-        for content in &cases {
-            retire_matches(rel, content, &config)?;
-        }
+    let named = golden["named"].as_array().ok_or_else(|| fail("named"))?;
+    assert_eq!(
+        named.len(),
+        cases.len() * RELS.len(),
+        "the named golden changed shape"
+    );
+    for row in named {
+        let content = &cases[row[0].as_u64().unwrap_or(0) as usize];
+        let rel = RELS[row[1].as_u64().unwrap_or(0) as usize];
+        check(rel, content, &json!({}), &row[2])?;
     }
     Ok(())
 }
 
-/// A missing record and a directory in its place read as no ownership.
 // Covers: R73, R74
 #[test]
 fn an_absent_or_unreadable_record_is_no_ownership() -> Result<(), TestCaseError> {

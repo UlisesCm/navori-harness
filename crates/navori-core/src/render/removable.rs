@@ -438,6 +438,7 @@ mod tests {
         );
     }
 
+    // Divergence: retire-strip-user-text
     #[test]
     fn removable_user_line_strips_and_keeps_the_text() {
         let config = config(CONFIGS[0]);
@@ -448,6 +449,7 @@ mod tests {
         );
     }
 
+    // Divergence: retire-strip-user-text
     #[test]
     fn removable_malformed_marker_keeps_the_file() {
         let config = config(CONFIGS[0]);
