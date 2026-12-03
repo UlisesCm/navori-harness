@@ -327,6 +327,55 @@ pub(crate) fn schema(raw: &JsValue) -> V<Plan> {
     })
 }
 
+/// What `WorkplanSchema.safeParse(raw)` decides, as far as Rust can tell.
+pub(crate) enum Parsed {
+    /// Accepted.
+    Valid(Box<Plan>),
+    /// Rejected by zod for a reason Rust models.
+    Rejected,
+    /// Depends on something Rust does not judge: a `source` projection or a lone surrogate.
+    Unmodeled,
+}
+
+/// Whether `value` holds a string (or key) with a lone surrogate, which Rust cannot represent.
+fn has_lone_surrogate(value: &JsValue) -> bool {
+    match value {
+        JsValue::String(s) => s.to_rust().is_none(),
+        JsValue::Array(items) => items.iter().any(has_lone_surrogate),
+        JsValue::Object(object) => object
+            .entries()
+            .iter()
+            .any(|(key, item)| key.to_rust().is_none() || has_lone_surrogate(item)),
+        _ => false,
+    }
+}
+
+/// [`schema`] told apart: [`schema`] returns `None` for a zod rejection, a `source` field and a
+/// lone surrogate alike, and only the first is a verdict. A workplan [`schema`] accepts without
+/// its `source`, or that holds a lone surrogate, is [`Parsed::Unmodeled`]: the caller hands the
+/// call to the TS. Rejecting a workplan whose only fault Rust sees is a fault zod sees too stays
+/// exact; the conservative cases never reach a verdict.
+pub(crate) fn parse_workplan(raw: &JsValue) -> Parsed {
+    if let Some(plan) = schema(raw) {
+        return Parsed::Valid(Box::new(plan));
+    }
+    if has_lone_surrogate(raw) {
+        return Parsed::Unmodeled;
+    }
+    if let JsValue::Object(object) = raw
+        && object
+            .get("source")
+            .is_some_and(|s| !matches!(s, JsValue::Undefined))
+    {
+        let mut stripped = object.clone();
+        stripped.remove("source");
+        if schema(&JsValue::Object(stripped)).is_some() {
+            return Parsed::Unmodeled;
+        }
+    }
+    Parsed::Rejected
+}
+
 /// `checkStructural` has no finding.
 fn structural(plan: &Plan, feature: &str) -> V<()> {
     let blocked = plan

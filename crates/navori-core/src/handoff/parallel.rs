@@ -19,7 +19,7 @@ use crate::content_identity::{self, CONTENT_MAX_BYTES, CONTENT_TIMEOUT, Identity
 use crate::js_json::{JsObject, JsValue};
 use crate::posix::{js_trim, relative};
 use crate::process::{self, Env, ProcessRunner};
-use crate::spec::classify::{DEFAULT_THRESHOLDS, Thresholds};
+use crate::spec::classify::Thresholds;
 use crate::state_files::{Refusal, StateRoot, artifact_path, resolve_state_root};
 
 /// `PROGRESS_DIRS`.
@@ -765,17 +765,7 @@ fn binding_hash(path: &str, text: &str) -> R<String> {
 
 /// `resolveDeliveryThresholds(config)`.
 fn thresholds(config: &JsValue) -> R<Thresholds> {
-    let deliveries = config_member(config, &["sdd", "deliveries"]);
-    let field = |key: &str, fallback: f64| match deliveries.and_then(|d| config_member(d, &[key])) {
-        None | Some(JsValue::Undefined | JsValue::Null) => Ok(fallback),
-        Some(JsValue::Number(n)) => Ok(*n),
-        Some(_) => Err(Stop::Unmodeled),
-    };
-    Ok(Thresholds {
-        split_min_tasks: field("splitMinTasks", DEFAULT_THRESHOLDS.split_min_tasks)?,
-        split_min_loc: field("splitMinLoc", DEFAULT_THRESHOLDS.split_min_loc)?,
-        max_prs_per_spec: field("maxPrsPerSpec", DEFAULT_THRESHOLDS.max_prs_per_spec)?,
-    })
+    crate::spec::classify::resolve_delivery_thresholds(config).ok_or(Stop::Unmodeled)
 }
 
 fn config_member<'a>(config: &'a JsValue, path: &[&str]) -> Option<&'a JsValue> {
