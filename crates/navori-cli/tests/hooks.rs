@@ -1836,7 +1836,9 @@ mod journal_bridge {
             Kind::Bash => serde_json::json!({
                 "mode":"shadow", "gating":true,
                 "blocks":{"guard-destructive-base":HASH, "tgrep-search-lane":HASH},
-                "deps":{"scripts/guard-search-routing.sh":HASH}, "impl":implementation
+                "deps":{"scripts/guard-search-routing.sh":HASH},
+                "optionalBlocks":{"tgrep-search-lane":["scripts/guard-search-routing.sh"]},
+                "impl":implementation
             }),
             Kind::Web => serde_json::json!({
                 "mode":"shadow", "gating":true,
