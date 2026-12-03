@@ -159,6 +159,11 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: npm install --global pnpm@12.16.1
+      # npm 12 blocks install scripts that allowScripts does not cover (11.x only warns); the
+      # npm-allow-scripts-blocked scenario runs through it, beside the Node one the other scenarios use.
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/npm-blocking" npm@12.2.3
+          echo "NAVORI_DIST_NPM=$RUNNER_TEMP/npm-blocking/node_modules/.bin/npm" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

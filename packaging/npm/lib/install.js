@@ -2,10 +2,12 @@
 // Spec 0062 T6 (R22; D17 of 0057, D53): the postinstall puts the platform binary in place of the
 // JS bins, so `navori`, `navori-native-hook` and `navori-rust` (the name the hook prologue looks up) start without Node. It only does so when the binary
 // answers `--version` with this package's version; otherwise the JS bins stay and run it through
-// Node (F43). It never fails the install.
+// Node (F43). It never fails the install. `navori self-link` (lib/self-link.js) reuses `linkBinary`
+// for the installs where the manager blocked this script.
 
 const { spawnSync } = require("node:child_process");
-const { chmodSync, copyFileSync, readFileSync, renameSync, rmSync } = require("node:fs");
+const { randomBytes } = require("node:crypto");
+const fs = require("node:fs");
 const { join } = require("node:path");
 const { findBinary } = require("./launcher.js");
 
@@ -20,29 +22,57 @@ function shimsRunNode(env) {
   return (env.npm_config_user_agent ?? "").startsWith("pnpm/");
 }
 
+/** A temporary name next to `target` that nobody can predict, so a planted file or link is never followed. */
+function tempName(target, kind) {
+  return `${target}.${kind}-${randomBytes(8).toString("hex")}.tmp`;
+}
+
 /**
- * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv }} options
+ * Replaces the three bins with `binary`, all or none: every copy is staged first under an
+ * unpredictable name (created exclusively), the originals are saved, and if a rename fails the
+ * bins already replaced are restored. No `*.tmp` is left behind.
+ * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv, ops?: Pick<typeof fs, "copyFileSync" | "chmodSync" | "renameSync" | "rmSync" | "readFileSync"> }} options
+ * `ops` exists so tests can inject a failing filesystem.
  * @returns {string} what happened, for the install log
  */
-function linkBinary({ root, binary, env }) {
+function linkBinary({ root, binary, env, ops = fs }) {
   if (shimsRunNode(env)) return "kept the JS bins: pnpm runs bins through node";
   if (binary === undefined) return "kept the JS bins: no binary for this platform";
-  const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  const { version } = JSON.parse(ops.readFileSync(join(root, "package.json"), "utf8"));
   const probe = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 });
   const reported = probe.status === 0 ? probe.stdout.trim() : undefined;
   if (reported !== version) {
     return `kept the JS bins: ${binary} --version answered ${reported ?? "nothing"}, expected ${version}`;
   }
-  for (const name of BINS) {
+  const entries = BINS.map((name) => {
     const target = join(root, "bin", name);
-    const staged = `${target}.${process.pid}.tmp`;
-    try {
-      copyFileSync(binary, staged);
-      chmodSync(staged, 0o755);
-      // Same directory, so the replacement is atomic: a bin is either the JS file or the binary.
-      renameSync(staged, target);
-    } finally {
-      rmSync(staged, { force: true });
+    return { target, staged: tempName(target, "new"), saved: tempName(target, "old"), replaced: false };
+  });
+  try {
+    for (const entry of entries) {
+      ops.copyFileSync(binary, entry.staged, fs.constants.COPYFILE_EXCL);
+      ops.chmodSync(entry.staged, 0o755);
+      ops.copyFileSync(entry.target, entry.saved, fs.constants.COPYFILE_EXCL);
+    }
+    for (const entry of entries) {
+      // Same directory, so each replacement is atomic: a bin is either the JS file or the binary.
+      ops.renameSync(entry.staged, entry.target);
+      entry.replaced = true;
+    }
+  } catch (error) {
+    for (const entry of entries) {
+      if (!entry.replaced) continue;
+      try {
+        ops.renameSync(entry.saved, entry.target);
+      } catch {
+        // The binary stays in that bin: still a working bin; reinstalling restores the JS file.
+      }
+    }
+    throw error;
+  } finally {
+    for (const entry of entries) {
+      ops.rmSync(entry.staged, { force: true });
+      ops.rmSync(entry.saved, { force: true });
     }
   }
   return `linked ${binary}`;
