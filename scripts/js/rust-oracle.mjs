@@ -177,11 +177,13 @@ export const RULES = [
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean }} ctx
+ *   `selfCheck`: both sides are the TS, so the "rust" side gets the TS-side masks too (its core
+ *   root is the same `assets/core`, not a Rust `(embedded)` line).
  * @param {{ stream: "stdout" | "stderr" | "file", mask: string[] }} where
  */
 export function maskSide(text, side, ctx, where) {
-  if (side !== "rust") {
+  if (side !== "rust" || ctx.selfCheck) {
     let out = text;
     if (where.mask.includes("provenance") && where.stream === "stdout")
       out = replaceProvenance(out, ctx.tsCli);
@@ -427,7 +429,7 @@ export function compareTrees(root, ts, rust, norm = (t) => t) {
  *
  * @param {Outcome} ts
  * @param {Outcome} rust
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean }} ctx
  * @param {string[]} mask
  * @returns {Difference[]}
  */
@@ -727,7 +729,7 @@ function runOnce(work, runner, testCase, opts) {
  * Runs one case with both runners, sequentially on the same path, and compares.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean }} opts
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCase(testCase, opts) {
@@ -746,7 +748,7 @@ export function runCase(testCase, opts) {
   };
   const rust = runOnce(work, opts.rust, testCase, rustOpts);
   if (layoutOpts.template) rmSync(layoutOpts.template, { recursive: true, force: true });
-  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli };
+  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli, selfCheck: opts.selfCheck };
   rmSync(work, { recursive: true, force: true });
   return {
     id: testCase.id,
@@ -789,7 +791,7 @@ export function applyKnown(testCase, differences) {
  * `setup` difference of that case, and the run goes on with the next one instead of aborting.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean }} opts
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCaseOrSetupFailure(testCase, opts) {
@@ -1067,7 +1069,7 @@ export function main(argv) {
   const results = [];
   try {
     for (const testCase of cases) {
-      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base });
+      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck });
       results.push(result);
       const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
       for (const d of result.differences) {

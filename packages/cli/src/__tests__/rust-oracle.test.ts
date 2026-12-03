@@ -64,7 +64,7 @@ interface Oracle {
   maskSide: (
     text: string,
     side: "ts" | "rust",
-    ctx: { tsVersion: string; rustVersion: string; tsCli: string },
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; selfCheck?: boolean },
     where: { stream: "stdout" | "stderr" | "file"; mask: string[] },
   ) => string;
   loadCases: () => OracleCase[];
@@ -499,6 +499,24 @@ describe("rust oracle", () => {
     expect(mask(line, "rust")).toBe(line);
     expect(mask(line, "ts", { stream: "stderr", mask: ["provenance"] })).toBe(line);
     expect(mask(line, "ts", { stream: "stdout", mask: [] })).toBe(line);
+  });
+
+  // Covers: R41
+  it("en --self-check el lado rust (que es el TS) recibe la misma máscara de procedencia", () => {
+    const ctx = {
+      tsVersion: "0.12.2",
+      rustVersion: "0.12.2",
+      tsCli: "/w/dist/index.js",
+      selfCheck: true,
+    };
+    const where = { stream: "stdout" as const, mask: ["provenance"] };
+    const line = "│  core: /w/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(line, "rust", ctx, where)).toBe(`│  core: ${oracle.EMBEDDED_CORE}\n`);
+    // without self-check the rust side is untouched: a real Rust path stays a difference
+    expect(oracle.maskSide(line, "rust", { ...ctx, selfCheck: false }, where)).toBe(line);
+    // a root that is not the CLI's own stays visible even in self-check
+    const other = "│  core: /x/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
   // Covers: R41, R49
