@@ -114,7 +114,11 @@ fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
     let Some(kind) = kind.to_str() else {
         return Outcome::Delegate;
     };
+    // A kind with its own manifest entry reaches the `gate` node only when that entry is missing
+    // or does not admit the flags (D3): the TS answers it.
+    let by_node = call.entry.path.len() == 1;
     match kind {
+        "fast" | "full" | "probe" | "foreign" if by_node => Outcome::Delegate,
         "fast" | "full" => gate_run::run(call),
         "probe" => gate_probe::run(call),
         "foreign" => gate_foreign::run(call),
@@ -133,8 +137,10 @@ fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
 #[cfg(test)]
 #[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
-    use super::{GATE_LEAF, ROOT, unknown_kind, usage};
+    use super::{GATE_LEAF, ROOT, run, unknown_kind, usage};
     use crate::help::{Paint, render_usage};
+    use crate::{NativeCall, Outcome};
+    use navori_core::manifest::Manifest;
     use std::ffi::OsString;
 
     /// The usage of the TS (`NO_COLOR=1`, captured in a directory later replaced by `{cwd}`).
@@ -146,6 +152,22 @@ mod tests {
             .map(str::trim_end)
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn a_kind_reached_through_the_gate_node_is_the_ts() {
+        // Only the group entry: each kind's own entry is missing, so the node hands it over (D3).
+        let manifest =
+            Manifest::parse(r#"{"schema":2,"commands":[{"path":["gate"]}]}"#).expect("manifest");
+        let entry = &manifest.commands[0];
+        for kind in ["fast", "full", "probe", "foreign"] {
+            let args: Vec<OsString> = vec!["gate".into(), kind.into()];
+            assert_eq!(
+                run(&NativeCall { args: &args, entry }),
+                Outcome::Delegate,
+                "{kind}"
+            );
+        }
     }
 
     #[test]
