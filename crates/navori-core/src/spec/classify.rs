@@ -1,6 +1,7 @@
 //! Spec classification, port of `classifySpec` (`lib/spec/classify.ts`, spec 0044 R4-R7, R14).
 
 use super::tasks::{Format, ParsedTasks};
+use crate::js_json::JsValue;
 
 /// Effective `sdd.deliveries` thresholds (`DeliveryThresholds`), as JS numbers.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -93,6 +94,30 @@ pub struct Classification {
     pub deliveries: Vec<ClassifiedDelivery>,
     pub warnings: Vec<Warning>,
     pub error: Option<SpecError>,
+}
+
+/// `resolveDeliveryThresholds(config)` over a validated config: `sdd.deliveries` fields over
+/// [`DEFAULT_THRESHOLDS`]. `None` when a field is neither absent, `null` nor a number (the schema
+/// would have rejected the config): the caller hands the call to the TS.
+#[must_use]
+pub fn resolve_delivery_thresholds(config: &JsValue) -> Option<Thresholds> {
+    fn member<'a>(value: Option<&'a JsValue>, key: &str) -> Option<&'a JsValue> {
+        match value {
+            Some(JsValue::Object(object)) => object.get(key),
+            _ => None,
+        }
+    }
+    let deliveries = member(member(Some(config), "sdd"), "deliveries");
+    let field = |key: &str, fallback: f64| match member(deliveries, key) {
+        None | Some(JsValue::Undefined | JsValue::Null) => Some(fallback),
+        Some(JsValue::Number(n)) => Some(*n),
+        Some(_) => None,
+    };
+    Some(Thresholds {
+        split_min_tasks: field("splitMinTasks", DEFAULT_THRESHOLDS.split_min_tasks)?,
+        split_min_loc: field("splitMinLoc", DEFAULT_THRESHOLDS.split_min_loc)?,
+        max_prs_per_spec: field("maxPrsPerSpec", DEFAULT_THRESHOLDS.max_prs_per_spec)?,
+    })
 }
 
 /// `${n}` of a JS number.

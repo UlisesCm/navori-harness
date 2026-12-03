@@ -9,6 +9,7 @@ pub mod doctor_user_scope;
 pub mod health;
 pub mod native_hooks;
 pub mod receipt;
+pub mod receipt_ci;
 pub mod receipt_sign;
 pub mod source_classify;
 pub mod verdict;
