@@ -4,20 +4,27 @@
 //! `isSafeGateChain`); and `runGate` for `gate fast|full` (spec 0070: refusals, cached green,
 //! the log under `.navori/state/gate`, and the record of the green).
 //!
-//! Signals (decided option A): no handler is installed and the steps stay in navori's own process
-//! group, so a signal to the group ends navori and the steps together. A step that dies of a
-//! signal is reported as the TS does: `128 + n` for SIGINT/SIGTERM, 129 for any other, with the
-//! note `killed by <NAME>`.
+//! Signals: like the TS runner, SIGINT and SIGTERM sent to navori are caught for the length of the
+//! chain, forwarded to the running step's own process group (each step leads one, as `detached`
+//! does), and end the chain: `128 + n` with the note `killed by <NAME>`. A step that dies of a
+//! signal on its own is reported the same way (129 for any signal other than SIGINT/SIGTERM).
+//! The last signal received wins, as in the TS. Outside a chain the TS has no handler left and
+//! the default disposition kills navori; the signal thread emulates that default
+//! (`emulate_default_handler`). Only `signal-hook`'s safe API is used (no `unsafe`).
 
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
-use std::os::unix::process::ExitStatusExt as _;
+use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::SystemTime;
+
+use signal_hook::consts::{SIGINT, SIGTERM};
+use signal_hook::iterator::Signals;
 
 use crate::atomic::random_bytes;
 use crate::config;
@@ -219,14 +226,106 @@ impl ChainResult {
     }
 }
 
+/// What the signal thread and the chain loop share: the running step's group leader, the last
+/// signal navori received, and how many chains are running. One lock makes forwarding exact:
+/// whichever side sees both the pid and the signal forwards it.
+struct Relay {
+    pid: Option<u32>,
+    received: Option<i32>,
+    chains: usize,
+}
+
+/// One per process. The TS adds and removes its handlers per chain; here the handler stays
+/// registered and `chains == 0` stands for "no handler", the default disposition.
+static RELAY: Mutex<Relay> = Mutex::new(Relay {
+    pid: None,
+    received: None,
+    chains: 0,
+});
+static SIGNAL_THREAD: Once = Once::new();
+
+fn relay_state() -> MutexGuard<'static, Relay> {
+    RELAY.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Sends `number` to the process group led by `pid` (`process.kill(-pid, signal)`), best effort.
+/// std has no safe `kill(2)`, so the shell builtin does it.
+fn kill_group(pid: u32, number: i32) {
+    let _ = Command::new("/bin/sh")
+        .args(["-c", "kill -s \"$0\" -- \"-$1\" 2>/dev/null"])
+        .arg(number.to_string())
+        .arg(pid.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Catches SIGINT and SIGTERM while alive, that is, while a chain runs.
+struct SignalRelay;
+
+impl SignalRelay {
+    fn install() -> Self {
+        SIGNAL_THREAD.call_once(|| {
+            let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) else {
+                return;
+            };
+            std::thread::spawn(move || {
+                for number in signals.forever() {
+                    let mut relay = relay_state();
+                    if relay.chains == 0 {
+                        // No chain: the TS has removed its handlers, so the default kills navori.
+                        drop(relay);
+                        let _ = signal_hook::low_level::emulate_default_handler(number);
+                        continue;
+                    }
+                    // `received = signal`: the last one wins.
+                    relay.received = Some(number);
+                    if let Some(pid) = relay.pid {
+                        kill_group(pid, number);
+                    }
+                }
+            });
+        });
+        let mut relay = relay_state();
+        if relay.chains == 0 {
+            relay.pid = None;
+            relay.received = None;
+        }
+        relay.chains += 1;
+        Self
+    }
+
+    fn received(&self) -> Option<i32> {
+        relay_state().received
+    }
+
+    /// Registers the running step; forwards a signal that arrived before it was known.
+    fn running(&self, pid: Option<u32>) {
+        let mut relay = relay_state();
+        relay.pid = pid;
+        if let (Some(pid), Some(number)) = (pid, relay.received) {
+            kill_group(pid, number);
+        }
+    }
+}
+
+impl Drop for SignalRelay {
+    fn drop(&mut self) {
+        let mut relay = relay_state();
+        relay.chains = relay.chains.saturating_sub(1);
+    }
+}
+
 /// Runs the validated chain without a shell; the steps' stdout and stderr go to `log` (one shared
 /// offset) and they see exactly `env`. `cd` is emulated in process. A missing binary is 127.
 pub fn run_chain(gate: &str, repo_cwd: &str, log: &File, env: &Env) -> ChainResult {
+    let relay = SignalRelay::install();
     let mut cwd = repo_cwd.to_owned();
     let mut status = 0;
     let mut signal = None;
     for ChainStep { op, text } in parse_chain(gate) {
-        if signal.is_some() {
+        if signal.is_some() || relay.received().is_some() {
             break;
         }
         if (op == ChainOp::And && status != 0) || (op == ChainOp::Or && status == 0) {
@@ -248,10 +347,16 @@ pub fn run_chain(gate: &str, repo_cwd: &str, log: &File, env: &Env) -> ChainResu
             }
             continue;
         }
-        let (code, received) = spawn_step(head, words, &cwd, log, env);
+        let (code, received) = spawn_step(head, words, &cwd, log, env, &relay);
         status = code;
         signal = received;
     }
+    // `received ??= signal`: the signal navori got wins over the one that ended a step.
+    let signal = match relay.received() {
+        Some(SIGINT) => Some("SIGINT"),
+        Some(SIGTERM) => Some("SIGTERM"),
+        _ => signal,
+    };
     ChainResult {
         code: status,
         signal,
@@ -264,10 +369,12 @@ fn spawn_step<'a>(
     cwd: &str,
     log: &File,
     env: &Env,
+    relay: &SignalRelay,
 ) -> (i32, Option<&'static str>) {
     let (Ok(out), Ok(err)) = (log.try_clone(), log.try_clone()) else {
         return (127, None);
     };
+    // Its own process group, like `detached: true`: the relay reaches grandchildren too.
     let spawned = Command::new(program)
         .args(args)
         .current_dir(cwd)
@@ -276,11 +383,15 @@ fn spawn_step<'a>(
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err))
+        .process_group(0)
         .spawn();
     let Ok(mut child) = spawned else {
         return (127, None);
     };
-    let Ok(status) = child.wait() else {
+    relay.running(Some(child.id()));
+    let waited = child.wait();
+    relay.running(None);
+    let Ok(status) = waited else {
         return (127, None);
     };
     match status.signal() {
