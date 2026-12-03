@@ -56,17 +56,28 @@ struct World {
 impl World {
     /// The backup id used by every case: it encodes the repo label `repo`, as navori names them.
     const BACKUP: &'static str = "repo-2026-01-02T03-04-05-006-p7";
+    /// The migration id used by every case; its repo is `repo`.
+    const MIGRATION: &'static str = "2026-10-01T10-00-00";
 
     fn new(name: &str, side: Side) -> Self {
         let tag = format!("{side:?}").to_lowercase();
-        let root =
-            std::env::temp_dir().join(format!("navori-pty-{name}-{tag}-{}", std::process::id()));
+        // Unique per world: tests of one binary run side by side.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let root = std::env::temp_dir().join(format!(
+            "navori-pty-{name}-{tag}-{}-{n}",
+            std::process::id()
+        ));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("home")).expect("mkdir home");
         let backup = root.join("backups").join(Self::BACKUP);
         fs::create_dir_all(backup.join("sub")).expect("mkdir backup");
         fs::write(backup.join("a.txt"), "from-backup-a\n").expect("write");
         fs::write(backup.join("sub/b.txt"), "from-backup-b\n").expect("write");
+        let migration = root.join("home/.navori/migrations").join(Self::MIGRATION);
+        fs::create_dir_all(migration.join("repo/sub")).expect("mkdir migration");
+        fs::write(migration.join("repo/a.txt"), "from-migration-a\n").expect("write");
+        fs::write(migration.join("repo/sub/b.txt"), "from-migration-b\n").expect("write");
         fs::create_dir_all(root.join("repo")).expect("mkdir repo");
         fs::write(root.join("repo/a.txt"), "current-a\n").expect("write");
         Self { root }
@@ -99,16 +110,8 @@ impl World {
         out
     }
 
-    /// A session of `navori <args>` on `side` under a PTY, inside `repo`, with a clean
-    /// environment (no color, 80 columns) and this world's `HOME` and backup root.
-    fn spawn(&self, side: Side, args: &[&str]) -> Pty {
-        // `stty` first: a fresh PTY is 0x0 and clack wraps by the terminal's columns.
-        let mut command = Command::new("sh");
-        command.args(["-c", "stty cols 80 rows 24; exec \"$0\" \"$@\""]);
-        match side {
-            Side::Ts => command.arg("node").arg(ts_cli()),
-            Side::Rust => command.arg(rust_bin()),
-        };
+    /// Arguments, working directory and a clean environment (no color) for `command`.
+    fn configure(&self, command: &mut Command, args: &[&str]) {
         command
             .args(args)
             .current_dir(self.repo())
@@ -120,6 +123,19 @@ impl World {
             .env("TERM", "xterm")
             .env("NO_COLOR", "1")
             .env("COLUMNS", "80");
+    }
+
+    /// A session of `navori <args>` on `side` under a PTY, inside `repo`, with a clean
+    /// environment (no color, 80 columns) and this world's `HOME` and backup root.
+    fn spawn(&self, side: Side, args: &[&str]) -> Pty {
+        // `stty` first: a fresh PTY is 0x0 and clack wraps by the terminal's columns.
+        let mut command = Command::new("sh");
+        command.args(["-c", "stty cols 80 rows 24; exec \"$0\" \"$@\""]);
+        match side {
+            Side::Ts => command.arg("node").arg(ts_cli()),
+            Side::Rust => command.arg(rust_bin()),
+        };
+        self.configure(&mut command, args);
         let mut session = Session::spawn(command).expect("spawn under a pty");
         session.set_expect_timeout(Some(Duration::from_secs(20)));
         Pty {
@@ -172,6 +188,10 @@ impl Pty {
         if let Some(caps) = exited.captures(&shown) {
             return caps[1].parse().expect("exit code");
         }
+        // A death by SIGINT is 130, as a shell reports it; both sides must end this way.
+        if shown.starts_with("Signaled(") && shown.contains("SIGINT") {
+            return 130;
+        }
         panic!("child did not exit normally: {shown}; saw:\n{}", self.seen);
     }
 }
@@ -196,5 +216,166 @@ fn smoke() {
         );
         assert!(pty.seen.contains("Abortado"), "{side:?}:\n{}", pty.seen);
         assert_eq!(world.tree(), before, "{side:?} writes nothing on `no`");
+    }
+}
+
+/// What `restore` asks, per command: the argv and a literal of the question (the TS text).
+const RESTORES: [(&str, &str); 2] = [
+    ("backup", "sobrescribirán. ¿Continuar?"),
+    ("migrations", "SOBRESCRIBIRÁN"),
+];
+
+fn restore_args(kind: &str) -> Vec<&'static str> {
+    match kind {
+        "backup" => vec!["backup", "restore", World::BACKUP],
+        _ => vec!["migrations", "restore", World::MIGRATION, "repo"],
+    }
+}
+
+/// Runs `restore` of `kind` on `side`, waits for the question, sends `keys` and returns the exit
+/// code, the tree of the repo and what was printed.
+fn restore_with(kind: &str, side: Side, keys: &[u8]) -> (i32, Vec<String>, String) {
+    let (_, question) = RESTORES.iter().find(|(k, _)| *k == kind).expect("kind");
+    let world = World::new(&format!("restore-{kind}"), side);
+    let mut pty = world.spawn(side, &restore_args(kind));
+    pty.expect(question);
+    pty.send(keys);
+    let code = pty.finish();
+    (code, world.tree(), pty.seen)
+}
+
+/// The same keys on both sides must leave the same exit code and tree.
+fn restore_parity(keys: &[u8]) -> Vec<(String, i32, Vec<String>)> {
+    let mut seen = Vec::new();
+    for (kind, _) in RESTORES {
+        let ts = restore_with(kind, Side::Ts, keys);
+        let rust = restore_with(kind, Side::Rust, keys);
+        assert_eq!(
+            (rust.0, &rust.1),
+            (ts.0, &ts.1),
+            "{kind} {keys:?}:\nTS:\n{}\nRust:\n{}",
+            ts.2,
+            rust.2
+        );
+        seen.push((kind.to_owned(), rust.0, rust.1));
+    }
+    seen
+}
+
+/// Steps 1 and 3: Enter takes "no": nothing changes, exit 0, `Abortado`.
+#[test]
+fn restore_enter_takes_the_default_no() {
+    for (kind, code, tree) in restore_parity(b"\r") {
+        assert_eq!(code, 0, "{kind}");
+        assert!(
+            tree.iter().any(|l| l == "a.txt=current-a"),
+            "{kind}: {tree:?}"
+        );
+    }
+    let (_, _, seen) = restore_with("backup", Side::Rust, b"\r");
+    assert!(seen.contains("Abortado"), "{seen}");
+}
+
+/// Steps 2 and 3: `y` (any case) restores like `--yes`.
+#[test]
+fn restore_y_restores() {
+    for keys in [&b"y"[..], b"Y"] {
+        for (kind, code, tree) in restore_parity(keys) {
+            assert_eq!(code, 0, "{kind}");
+            assert!(
+                tree.iter().any(|l| l.starts_with("a.txt=from-")),
+                "{kind}: {tree:?}"
+            );
+        }
+    }
+}
+
+/// `n`, Esc and Ctrl-C write nothing and exit 0 (R3).
+#[test]
+fn restore_cancel_keys_write_nothing() {
+    for keys in [&b"n"[..], b"\x1b", b"\x03"] {
+        for (kind, code, tree) in restore_parity(keys) {
+            assert_eq!(code, 0, "{kind} {keys:?}");
+            assert!(
+                tree.iter().any(|l| l == "a.txt=current-a"),
+                "{kind}: {tree:?}"
+            );
+        }
+    }
+}
+
+/// The keys the TS has and a library would not: the arrows and Space toggle a confirm, and `q`
+/// does not cancel (challenge C3, decision Q1-B).
+#[test]
+fn restore_arrows_toggle_and_q_does_not_cancel() {
+    for keys in [&b"\x1b[C\r"[..], b"\x1b[D\r", b" \r", b"qy"] {
+        for (kind, code, tree) in restore_parity(keys) {
+            assert_eq!(code, 0, "{kind} {keys:?}");
+            assert!(
+                tree.iter().any(|l| l.starts_with("a.txt=from-")),
+                "{kind} {keys:?}: {tree:?}"
+            );
+        }
+    }
+}
+
+/// Step 8 (R4): without a terminal on stdin Rust neither reads nor waits: exit non-zero naming
+/// `--yes`, nothing written. Stdin is `/dev/null`: it is never read.
+#[test]
+fn restore_without_a_terminal_names_yes() {
+    for (kind, _) in RESTORES {
+        let world = World::new(&format!("restore-pipe-{kind}"), Side::Rust);
+        let before = world.tree();
+        let mut command = Command::new(rust_bin());
+        world.configure(&mut command, &restore_args(kind));
+        let out = command
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{kind}: {stdout}");
+        assert!(stdout.contains("--yes"), "{kind}: {stdout}");
+        assert_eq!(world.tree(), before, "{kind} writes nothing");
+    }
+}
+
+/// Step 10: a missing backup is the TS message and exit 1, without a question.
+#[test]
+fn restore_missing_backup_has_no_question() {
+    for side in [Side::Ts, Side::Rust] {
+        let world = World::new("restore-missing", side);
+        let mut pty = world.spawn(side, &["backup", "restore", "nope"]);
+        let code = pty.finish();
+        assert_eq!(code, 1, "{side:?}:\n{}", pty.seen);
+        assert!(
+            pty.seen.contains("Backup no encontrado"),
+            "{side:?}: {}",
+            pty.seen
+        );
+        assert!(!pty.seen.contains("¿Continuar?"), "{side:?}: {}", pty.seen);
+    }
+}
+
+/// Step 7 and challenge B2: after the last answer a Ctrl-C has its normal effect again. The copy
+/// blocks on a FIFO nobody reads (`a.txt` is one), so the process is provably past the question
+/// when the key arrives; both sides must die by SIGINT (130) and not hang, which is what a
+/// handler left behind by the question would cause.
+#[test]
+fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
+    for (kind, question) in RESTORES {
+        for side in [Side::Ts, Side::Rust] {
+            let world = World::new(&format!("restore-sigint-{kind}"), side);
+            let fifo = world.repo().join("a.txt");
+            fs::remove_file(&fifo).expect("remove a.txt");
+            let made = Command::new("mkfifo").arg(&fifo).status().expect("mkfifo");
+            assert!(made.success(), "mkfifo");
+            let mut pty = world.spawn(side, &restore_args(kind));
+            pty.expect(question);
+            pty.send(b"y");
+            // The submit frame is drawn before the copy starts, with the terminal back in cooked mode.
+            pty.expect("│  Yes");
+            pty.send(b"\x03");
+            assert_eq!(pty.finish(), 130, "{kind} {side:?}:\n{}", pty.seen);
+        }
     }
 }
