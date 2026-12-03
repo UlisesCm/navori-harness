@@ -14,13 +14,15 @@
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: workspaces,
 //!   Codex health, native hooks, unreadable or corrupted `settings.json`);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver, operational tools, the codegraph wiring, Pi health) or to this repo (a master plan
+//!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
 //!   registry; a git checkout, where `scanNativeHooks` always prints its note);
 //! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
 //!   any answer other than "none" sends the whole report to the TS. The other closing notes
 //!   (stale global CLI, harness `.gitignore` and `.prettierignore`, git hygiene, workspace drift,
 //!   frozen harness, flat skills, foreign skill indexes, permission mode, foreign harness, global
-//!   layer leftovers) and the machine and tools sections of 5e5b are native;
+//!   layer leftovers), the Pi health note, the hooks-in-shell warnings (native-only: printed only
+//!   when `navori-rust` or `jq` is missing from `PATH` or `NAVORI_HOOK_IMPL=shell`, never on a
+//!   delegated run) and the machine and tools sections of 5e5b are native;
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 
 use std::ffi::OsString;
@@ -66,7 +68,8 @@ use navori_core::diagnose::doctor_machine::{
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
-    doctor_ts_only_scans, scan_foreign_harness, scan_global_layer_leftovers,
+    MIN_PI_VERSION, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
+    scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::health::{
     DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput, Unmodeled,
@@ -85,6 +88,8 @@ use navori_core::tools::notice::Plugins;
 
 use crate::backup::parse_leaf;
 use crate::clack::{Clack, Symbol, plain_output};
+use crate::hook::{Mode, NATIVE_HOOKS};
+use crate::hook_facts::command_v;
 use crate::native_io::{Output, member, read_config, specs_dir};
 use crate::render::{home, pending_changes};
 use crate::status::{kv, wrap};
@@ -194,6 +199,92 @@ fn ascii_opt(text: Option<&str>) -> Option<Option<&str>> {
         Some(text) => ascii(text).map(Some),
         None => Some(None),
     }
+}
+
+/// The rows of the `Pi` note, one per finding (`doctor.ts`: `piHealth`); `None` delegates (a
+/// value that is not plain ASCII).
+fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    if let Some(found) = &pi.version_unverified {
+        rows.push(format!(
+            "  {update} {}",
+            td.pi_version_unverified(ascii(found)?, MIN_PI_VERSION)
+        ));
+    }
+    if pi.powershell_default {
+        rows.push(format!("  {update} {}", td.pi_powershell_default()));
+    }
+    if !pi.foreign_extensions.is_empty() {
+        let names = pi.foreign_extensions.join(", ");
+        rows.push(format!(
+            "  {update} {}",
+            td.pi_foreign_extensions(ascii(&names)?)
+        ));
+    }
+    if pi.pi_map_migration {
+        rows.push(format!("  {update} {}", td.pi_map_migration()));
+    }
+    Some(rows)
+}
+
+/// Why navori's hooks would not run natively on this machine. Native-only: the frozen TS has no
+/// such section, so a delegated run does not print it (the js-launcher note is the exception, as
+/// it explains a cost the delegation itself hides).
+struct HooksInShell {
+    /// `NAVORI_HOOK_IMPL=shell` forces the shell scripts.
+    forced: bool,
+    /// No `navori-rust` on `PATH`, the binary the hook scripts look up.
+    no_binary: bool,
+    /// No `jq` on `PATH`, which the shell scripts of some hooks need.
+    no_jq: bool,
+    /// The compiled hooks that would run as shell scripts (`NATIVE_HOOKS` ids).
+    ids: Vec<&'static str>,
+}
+
+impl HooksInShell {
+    /// The warnings to print: the shell fallback and its causes, then the missing `jq`.
+    fn messages(&self, td: Doctor) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.forced || self.no_binary {
+            let mut causes = Vec::new();
+            if self.forced {
+                causes.push(td.hooks_cause_forced_shell());
+            }
+            if self.no_binary {
+                causes.push(td.hooks_cause_no_binary());
+            }
+            out.push(td.hooks_run_in_shell(&causes.join(", "), &self.ids.join(", ")));
+        }
+        if self.no_jq {
+            out.push(td.hooks_no_jq().to_owned());
+        }
+        out
+    }
+}
+
+/// `None` when the hooks run natively; otherwise what degrades them. Reads `PATH` only
+/// (`command -v`): it never spawns Node or bash.
+fn hooks_in_shell(env: &[(OsString, OsString)], process_cwd: &Path) -> Option<HooksInShell> {
+    let mode = Mode::from_env(
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == "NAVORI_HOOK_IMPL")
+            .map(|(_, value)| value.as_os_str()),
+    );
+    let forced = mode == Mode::Shell;
+    let no_binary = command_v("navori-rust", env, process_cwd).is_none();
+    let no_jq = command_v("jq", env, process_cwd).is_none();
+    if !(forced || no_binary || no_jq) {
+        return None;
+    }
+    // Every compiled hook: the manifest may select fewer, but the list stays a fact of the binary.
+    let ids = NATIVE_HOOKS.iter().map(|hook| hook.id).collect();
+    Some(HooksInShell {
+        forced,
+        no_binary,
+        no_jq,
+        ids,
+    })
 }
 
 /// `config.project?.<key> ?? []` as strings; `None` when it is not an array of strings.
@@ -308,6 +399,10 @@ struct Report {
     stale_global_cli: Option<StaleGlobalCli>,
     /// Bins whose `PATH` match is the package's Node launcher (native-only note).
     js_launchers: Vec<&'static str>,
+    /// Why the hooks would not run natively; `None` when they do (native-only note).
+    hooks: Option<HooksInShell>,
+    /// `scanPiHealth`; `None` unless the config enables the `pi` engine.
+    pi_health: Option<PiHealth>,
     gitignore: Option<IgnoreHealth>,
     prettier_ignore: Option<IgnoreHealth>,
     git_hygiene: Option<GitHygieneReport>,
@@ -446,6 +541,8 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
     let stale_global_cli =
         scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
     let js_launchers = scan_js_launcher_on_path(&host);
+    let hooks = hooks_in_shell(&env, process_cwd);
+    let pi_health = scan_pi_health(&host, cwd, config).ok()?;
     let gitignore = scan_gitignore_harness(root, config).ok()?;
     let prettier_ignore = scan_prettier_ignore(root, config).ok()?;
     let git_hygiene = scan_git_hygiene(root, config, &RealRunner, &env).ok()?;
@@ -510,6 +607,8 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         distribution,
         stale_global_cli,
         js_launchers,
+        hooks,
+        pi_health,
         gitignore,
         prettier_ignore,
         git_hygiene,
@@ -1092,6 +1191,14 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     .collect();
     note(&mut clack, &steps.join("\n"), td.next_steps_title())?;
 
+    // Spec 0048 D4/D10: advisory Pi runtime findings; never flips `ok` or `--strict`.
+    if let Some(pi) = &report.pi_health {
+        let rows = pi_rows(pi, td, update)?;
+        if !rows.is_empty() {
+            note(&mut clack, &lines(rows), "Pi")?;
+        }
+    }
+
     if let Some(stale) = &report.stale_global_cli {
         clack.log(
             Symbol::Warn,
@@ -1103,6 +1210,11 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             Symbol::Warn,
             &td.js_launcher_on_path(&report.js_launchers.join("', '"), host_platform_package()),
         );
+    }
+    if let Some(hooks) = &report.hooks {
+        for message in hooks.messages(td) {
+            clack.log(Symbol::Warn, &message);
+        }
     }
     for (health, missing, drift, title) in [
         (
@@ -2172,6 +2284,112 @@ mod tests {
     fn user_derived_note_text_must_be_ascii() {
         assert_eq!(ascii("plain"), Some("plain"));
         assert_eq!(ascii("ni\u{f1}o"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn the_pi_note_rows_follow_the_ts_in_both_languages() {
+        let pi = PiHealth {
+            version_unverified: Some("0.9.0".to_owned()),
+            powershell_default: true,
+            foreign_extensions: vec![".pi/extensions/a.ts".to_owned(), "npm:b".to_owned()],
+            pi_map_migration: true,
+        };
+        let en = pi_rows(&pi, Doctor(Lang::En), "\u{21e1}").unwrap_or_default();
+        assert_eq!(en.len(), 4);
+        assert_eq!(
+            en[0],
+            "  \u{21e1} pi 0.9.0 is not verified (needs a stable 1.1.0 or later): the extension blocks bash, edit, write and powershell \u{2014} run 'pi --version' and upgrade Pi"
+        );
+        assert!(en[1].starts_with("  \u{21e1} Pi defaultTools includes powershell:"));
+        assert_eq!(
+            en[2],
+            "  \u{21e1} Pi project extensions that are not Navori's (.pi/extensions/a.ts, npm:b): they can mutate a tool call after Navori's guards \u{2014} review or remove them"
+        );
+        assert!(en[3].ends_with("or {} to keep inheriting and silence this warning"));
+        let es = pi_rows(&pi, Doctor(Lang::Es), "\u{21e1}").unwrap_or_default();
+        assert!(es[0].contains("pi 0.9.0 no est\u{e1} verificado (se requiere una versi\u{f3}n estable 1.1.0 o posterior)"));
+        assert!(es[2].contains(
+            "extensiones de proyecto de Pi ajenas a Navori (.pi/extensions/a.ts, npm:b)"
+        ));
+        // Nothing to report: no rows, so no note.
+        let clean = PiHealth {
+            version_unverified: None,
+            powershell_default: false,
+            foreign_extensions: Vec::new(),
+            pi_map_migration: false,
+        };
+        assert_eq!(
+            pi_rows(&clean, Doctor(Lang::En), "\u{21e1}"),
+            Some(Vec::new())
+        );
+        // Text a note cannot carry unchanged delegates.
+        let accented = PiHealth {
+            foreign_extensions: vec!["npm:\u{f1}".to_owned()],
+            ..clean
+        };
+        assert_eq!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("navori-doctor-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stub = |bin: &str, names: &[&str]| -> OsString {
+            let bin = dir.join(bin);
+            std::fs::create_dir_all(&bin).ok();
+            for name in names {
+                let path = bin.join(name);
+                std::fs::write(&path, "#!/bin/sh\n").ok();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok();
+            }
+            bin.into_os_string()
+        };
+        let env = |path: &OsString, hook_impl: Option<&str>| {
+            let mut env = vec![(OsString::from("PATH"), path.clone())];
+            if let Some(value) = hook_impl {
+                env.push((OsString::from("NAVORI_HOOK_IMPL"), OsString::from(value)));
+            }
+            env
+        };
+        let both = stub("both", &["navori-rust", "jq"]);
+        let no_jq = stub("no-jq", &["navori-rust"]);
+        let nothing = stub("nothing", &[]);
+        let en = Doctor(Lang::En);
+
+        // Healthy: nothing, including under the automatic and forced-native modes.
+        assert!(hooks_in_shell(&env(&both, None), &dir).is_none());
+        assert!(hooks_in_shell(&env(&both, Some("rust")), &dir).is_none());
+        assert!(hooks_in_shell(&env(&both, Some("auto")), &dir).is_none());
+
+        // Forced shell: names the cause and the compiled hooks.
+        let forced = hooks_in_shell(&env(&both, Some("shell")), &dir);
+        let messages = forced.as_ref().map(|h| h.messages(en)).unwrap_or_default();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("(NAVORI_HOOK_IMPL=shell forces the shell)"));
+        assert!(messages[0].contains("guard-destructive"), "{}", messages[0]);
+
+        // Forced shell and no jq: both warnings.
+        let messages = hooks_in_shell(&env(&no_jq, Some("shell")), &dir)
+            .map(|h| h.messages(en))
+            .unwrap_or_default();
+        assert_eq!(messages.len(), 2);
+        // Missing jq alone: only the jq warning, no list of hooks.
+        let jq_only = hooks_in_shell(&env(&no_jq, None), &dir);
+        assert!(jq_only.as_ref().is_some_and(|h| h.no_jq && !h.no_binary));
+        let messages = jq_only.map(|h| h.messages(en)).unwrap_or_default();
+        assert_eq!(messages, [en.hooks_no_jq().to_owned()]);
+
+        // Neither on PATH: both warnings, the binary one lists the hooks.
+        let messages = hooks_in_shell(&env(&nothing, None), &dir)
+            .map(|h| h.messages(Doctor(Lang::Es)))
+            .unwrap_or_default();
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].contains("('navori-rust' no est\u{e1} en el PATH)"));
+        assert!(messages[1].starts_with("'jq' no est\u{e1} en el PATH"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     // Covers: R73

@@ -3199,6 +3199,94 @@ impl Doctor {
         }
     }
 
+    /// `doctor.piVersionUnverified`.
+    #[must_use]
+    pub fn pi_version_unverified(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!(
+                "pi {found} no está verificado (se requiere una versión estable {min} o posterior): la extensión bloquea bash, edit, write y powershell — corre 'pi --version' y actualiza Pi"
+            )
+        } else {
+            format!(
+                "pi {found} is not verified (needs a stable {min} or later): the extension blocks bash, edit, write and powershell — run 'pi --version' and upgrade Pi"
+            )
+        }
+    }
+
+    /// `doctor.piPowershellDefault`.
+    #[must_use]
+    pub fn pi_powershell_default(self) -> &'static str {
+        self.pick(
+            "defaultTools de Pi incluye powershell: Navori lo desactiva al iniciar y lo bloquea — instala Git for Windows y usa bash, o quítalo de defaultTools",
+            "Pi defaultTools includes powershell: Navori deactivates it at startup and blocks it — install Git for Windows and use bash, or remove it from defaultTools",
+        )
+    }
+
+    /// `doctor.piMapMigration`.
+    #[must_use]
+    pub fn pi_map_migration(self) -> &'static str {
+        self.pick(
+            "los roles de Pi ya no toman su modelo de models.codexMap: ahora heredan el modelo del Pi padre — define models.piMap (opus/sonnet/haiku como provider/id) para fijarlo, o {} para seguir heredando y silenciar este aviso",
+            "Pi roles no longer take their model from models.codexMap: they now inherit the parent Pi model — set models.piMap (opus/sonnet/haiku as provider/id) to pin them, or {} to keep inheriting and silence this warning",
+        )
+    }
+
+    /// `doctor.piForeignExtensions`.
+    #[must_use]
+    pub fn pi_foreign_extensions(self, names: &str) -> String {
+        if self.es() {
+            format!(
+                "extensiones de proyecto de Pi ajenas a Navori ({names}): pueden modificar una llamada después de las guardas de Navori — revísalas o quítalas"
+            )
+        } else {
+            format!(
+                "Pi project extensions that are not Navori's ({names}): they can mutate a tool call after Navori's guards — review or remove them"
+            )
+        }
+    }
+
+    /// Native-only note: why navori's hooks would run their shell scripts instead of the native
+    /// binary (`causes`, joined) and which ones (`hooks`, joined).
+    #[must_use]
+    pub fn hooks_run_in_shell(self, causes: &str, hooks: &str) -> String {
+        if self.es() {
+            format!(
+                "los hooks de navori correrían en shell, no en el binario nativo ({causes}). Hooks afectados: {hooks}. Con el binario en el PATH cada hook ahorra ~30 ms por llamada"
+            )
+        } else {
+            format!(
+                "navori's hooks would run their shell scripts, not the native binary ({causes}). Affected hooks: {hooks}. With the binary on PATH each hook saves ~30 ms per call"
+            )
+        }
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: `NAVORI_HOOK_IMPL=shell`.
+    #[must_use]
+    pub fn hooks_cause_forced_shell(self) -> &'static str {
+        self.pick(
+            "NAVORI_HOOK_IMPL=shell fuerza el shell",
+            "NAVORI_HOOK_IMPL=shell forces the shell",
+        )
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: no `navori-rust` on `PATH`.
+    #[must_use]
+    pub fn hooks_cause_no_binary(self) -> &'static str {
+        self.pick(
+            "'navori-rust' no está en el PATH",
+            "'navori-rust' is not on PATH",
+        )
+    }
+
+    /// Native-only note: no `jq` on `PATH`, which the shell scripts of some hooks need.
+    #[must_use]
+    pub fn hooks_no_jq(self) -> &'static str {
+        self.pick(
+            "'jq' no está en el PATH: los hooks de navori que corren en shell (el respaldo del binario nativo) y lo usan no pueden leer la llamada",
+            "'jq' is not on PATH: navori's hooks that run in shell (the native binary's fallback) and use it cannot read the call",
+        )
+    }
+
     /// `doctor.gitignoreTitle`.
     #[must_use]
     pub fn gitignore_title(self) -> &'static str {
