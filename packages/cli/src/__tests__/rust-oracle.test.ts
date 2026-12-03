@@ -82,6 +82,7 @@ interface Oracle {
       rust: Runner;
       tsCli: string;
       base: string;
+      selfCheck?: boolean;
     },
   ) => { id: string; exit: number | null; differences: Difference[]; known: Difference[] };
   runCaseOrSetupFailure: (
@@ -267,7 +268,12 @@ describe("rust oracle", () => {
     const dir = tmp();
     const base = tmp();
     const known = { issue: "#1750", kinds: ["stdout"], why: "Rust is right" };
-    const run = (tsBody: string, rustBody: string, entry: OracleCase["known"] = known) =>
+    const run = (
+      tsBody: string,
+      rustBody: string,
+      entry: OracleCase["known"] = known,
+      selfCheck = false,
+    ) =>
       oracle.runCase(
         { id: "known", fixture: "empty", args: [], known: entry },
         {
@@ -275,8 +281,14 @@ describe("rust oracle", () => {
           rust: stub(dir, "rust.sh", rustBody),
           tsCli: "/unused/index.js",
           base,
+          selfCheck,
         },
       );
+
+    // --self-check runs the TS on both sides: a known TS-vs-Rust entry is not enforced there
+    const self = run(`printf 'same\\n'`, `printf 'same\\n'`, known, true);
+    expect(self.differences).toEqual([]);
+    expect(self.known).toEqual([]);
 
     const tolerated = run(`printf 'updated\\n'`, `printf 'unchanged\\n'`);
     expect(tolerated.differences).toEqual([]);

@@ -753,7 +753,7 @@ export function runCase(testCase, opts) {
   return {
     id: testCase.id,
     exit: ts.status,
-    ...applyKnown(testCase, compareOutcomes(ts, rust, ctx, testCase.mask ?? [])),
+    ...applyKnown(testCase, compareOutcomes(ts, rust, ctx, testCase.mask ?? []), opts.selfCheck),
   };
 }
 
@@ -767,11 +767,13 @@ export function runCase(testCase, opts) {
  *
  * @param {OracleCase} testCase
  * @param {Difference[]} differences
+ * @param {boolean} [selfCheck] both sides are the TS, so a `known` entry (a TS-vs-Rust difference)
+ *   cannot apply and is not enforced
  * @returns {{ differences: Difference[], known: Difference[] }}
  */
-export function applyKnown(testCase, differences) {
+export function applyKnown(testCase, differences, selfCheck = false) {
   const entry = testCase.known;
-  if (!entry) return { differences, known: [] };
+  if (!entry || selfCheck) return { differences, known: [] };
   if (typeof entry.issue !== "string" || typeof entry.why !== "string" || !Array.isArray(entry.kinds))
     throw new Error(`rust-oracle: case ${testCase.id}: \`known\` needs issue, kinds and why`);
   const known = differences.filter((d) => entry.kinds.includes(d.kind));
