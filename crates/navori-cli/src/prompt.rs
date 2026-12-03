@@ -136,6 +136,9 @@ impl Ask for Terminal {
 trait Device {
     /// The next key; end of input is `UnexpectedEof`, a Ctrl-C is `Key::CtrlC`.
     fn key(&mut self) -> io::Result<Key>;
+    /// Whether a `SIGINT` already arrived. A tty Ctrl-C between two reads (the terminal is in
+    /// cooked mode then) raises one that no blocked read would see, so it is checked before each.
+    fn interrupted(&self) -> bool;
     /// Columns of the terminal.
     fn width(&self) -> usize;
     /// Erases the last `erase` lines and writes `frame`, one terminal line per entry.
@@ -167,6 +170,10 @@ impl Device for TermDevice {
         // A signal wakes the read with an error that console reports as Ctrl-C; one that landed
         // between two reads is still a cancel.
         if self.read.hit() { Ok(Key::CtrlC) } else { key }
+    }
+
+    fn interrupted(&self) -> bool {
+        self.read.hit()
     }
 
     fn width(&self) -> usize {
@@ -421,7 +428,11 @@ fn drive(
         let mut shown = frame(Phase::Active, width);
         device.draw(&shown, 0)?;
         loop {
-            let key = match device.key() {
+            let key = match if device.interrupted() {
+                Ok(Key::CtrlC)
+            } else {
+                device.key()
+            } {
                 Ok(key) => key,
                 // End of input and an interrupted read cancel.
                 Err(e)
@@ -551,6 +562,7 @@ mod tests {
         width: usize,
         log: Vec<String>,
         cursor_visible: bool,
+        interrupted: bool,
     }
 
     impl Fake {
@@ -560,6 +572,7 @@ mod tests {
                 width: 80,
                 log: Vec::new(),
                 cursor_visible: true,
+                interrupted: false,
             }
         }
 
@@ -573,6 +586,9 @@ mod tests {
             self.keys.pop_front().unwrap_or_else(|| {
                 Err(io::Error::new(io::ErrorKind::UnexpectedEof, "end of input"))
             })
+        }
+        fn interrupted(&self) -> bool {
+            self.interrupted
         }
         fn width(&self) -> usize {
             self.width
@@ -710,6 +726,17 @@ mod tests {
         let mut device = Fake::keys(&[Key::ArrowDown, Key::Escape]);
         let answer = select(&mut device, "Pick", &["a", "b"], 0).expect("select");
         assert_eq!(answer, Answer::Cancelled);
+        assert!(device.cursor_visible);
+    }
+
+    // A SIGINT that landed before the read cancels without reading: the read would block for ever.
+    #[test]
+    fn a_sigint_seen_before_the_read_cancels_without_reading() {
+        let mut device = Fake::keys(&[Key::Enter]);
+        device.interrupted = true;
+        let answer = confirm(&mut device, "Sure?", true).expect("confirm");
+        assert_eq!(answer, Answer::Cancelled);
+        assert_eq!(device.keys.len(), 1, "no key was read");
         assert!(device.cursor_visible);
     }
 

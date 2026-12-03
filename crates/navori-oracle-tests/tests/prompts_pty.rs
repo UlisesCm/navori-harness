@@ -17,10 +17,12 @@
 mod support;
 
 use std::fs;
+use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use expectrl::process::Termios as _;
 use expectrl::session::OsSession;
 use expectrl::{Eof, Expect as _, Session};
 use regex::Regex;
@@ -141,6 +143,7 @@ impl World {
         Pty {
             session,
             seen: String::new(),
+            label: format!("{side:?} {args:?}"),
         }
     }
 }
@@ -155,6 +158,8 @@ impl Drop for World {
 struct Pty {
     session: OsSession,
     seen: String,
+    /// Side, arguments and keys sent, named in every failure.
+    label: String,
 }
 
 impl Pty {
@@ -168,13 +173,67 @@ impl Pty {
             .push_str(&String::from_utf8_lossy(found.as_bytes()));
     }
 
+    /// Waits until the child reads keys one by one: the terminal is in raw mode (`-icanon
+    /// -isig`). A key sent earlier meets a cooked tty, where Ctrl-C is a SIGINT instead of a
+    /// byte. `stty -a` reads the termios of a duplicate of the PTY master, polled until a
+    /// deadline, never a fixed wait. (`echo` is no signal: the PTY starts with it off.)
+    fn ready(&mut self) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let master = self
+                .session
+                .get_stream()
+                .as_fd()
+                .try_clone_to_owned()
+                .expect("dup the master");
+            let flags = Command::new("stty")
+                .arg("-a")
+                .stdin(std::process::Stdio::from(master))
+                .output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                .expect("stty");
+            if flags.contains("-icanon") && flags.contains("-isig") {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "{} never read keys; saw:\n{}",
+                self.label,
+                self.seen
+            );
+            // Keep draining the PTY: the child's `tcsetattr(TCSADRAIN)` waits for its output to be
+            // read, so a poll that reads nothing would hold the child out of raw mode itself.
+            let mut chunk = [0u8; 4096];
+            if let Ok(n) = self.session.try_read(&mut chunk) {
+                self.seen.push_str(&String::from_utf8_lossy(&chunk[..n]));
+            }
+            std::thread::yield_now();
+        }
+    }
+
     fn send(&mut self, keys: &[u8]) {
+        self.label.push_str(&format!(" keys {keys:?}"));
         self.session.send(keys).expect("send keys");
     }
 
     /// Reads to the end and returns the exit code (`128 + n` for a signal).
     fn finish(&mut self) -> i32 {
-        let rest = self.session.expect(Eof).expect("process did not end");
+        let rest = match self.session.expect(Eof) {
+            Ok(rest) => rest,
+            Err(e) => {
+                let pid = self.session.get_process().pid();
+                let state = Command::new("ps")
+                    .args(["-o", "pid=,state=,wchan=,command=", "-p", &pid.to_string()])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+                    .unwrap_or_default();
+                let echo = self.session.get_process().is_echo();
+                panic!(
+                    "process did not end ({e}): {}; ps: {state}; echo: {echo:?}; saw:\n{}",
+                    self.label, self.seen
+                )
+            }
+        };
         self.seen
             .push_str(&String::from_utf8_lossy(rest.as_bytes()));
         let status = self
@@ -207,6 +266,7 @@ fn smoke() {
         let before = world.tree();
         let mut pty = world.spawn(side, &["backup", "restore", World::BACKUP]);
         pty.expect("sobrescribirán. ¿Continuar?");
+        pty.ready();
         pty.send(b"\r");
         let code = pty.finish();
         assert_eq!(
@@ -239,6 +299,7 @@ fn restore_with(kind: &str, side: Side, keys: &[u8]) -> (i32, Vec<String>, Strin
     let world = World::new(&format!("restore-{kind}"), side);
     let mut pty = world.spawn(side, &restore_args(kind));
     pty.expect(question);
+    pty.ready();
     pty.send(keys);
     let code = pty.finish();
     (code, world.tree(), pty.seen)
@@ -371,6 +432,7 @@ fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
             assert!(made.success(), "mkfifo");
             let mut pty = world.spawn(side, &restore_args(kind));
             pty.expect(question);
+            pty.ready();
             pty.send(b"y");
             // The submit frame is drawn before the copy starts, with the terminal back in cooked mode.
             pty.expect("│  Yes");
