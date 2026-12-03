@@ -32,6 +32,7 @@ use crate::js_json::JsValue;
 use crate::lockfile::LockOptions;
 use crate::posix::{js_trim, resolve};
 use crate::process::{Env, ProcessRunner};
+use crate::state_files::{self, Refusal};
 use crate::state_root::{checkout_root, contained_dir};
 use crate::workspace::registry::{self, Stop};
 
@@ -644,6 +645,38 @@ fn done(warnings: Vec<String>, exit_code: i32, stdout: String) -> GateOutcome {
     })
 }
 
+/// A throw the TS leaves uncaught: its stack trace is the TS's, so only the exit code (1) and
+/// the empty stdout are the contract; stderr carries the cause.
+fn crash(warnings: Vec<String>, message: &str) -> GateOutcome {
+    GateOutcome::Done(GateDone {
+        warnings,
+        exit_code: 1,
+        stdout: String::new(),
+        stderr: format!("navori-rust: {message}"),
+    })
+}
+
+/// What the TS says when `resolveStateRoot` throws for `req`, or a delegation when Rust does not
+/// model that throw.
+fn state_root_refusal(req: &GateRun<'_>, fallback: &'static str) -> GateOutcome {
+    let (Some(cwd), Some(process_cwd)) = (req.cwd.to_str(), req.process_cwd.to_str()) else {
+        return GateOutcome::Delegate(fallback);
+    };
+    match state_files::resolve_state_root(cwd, process_cwd, "gate", Some(GATE_DIR)) {
+        Err(Refusal::Message(message)) => crash(Vec::new(), &message),
+        _ => GateOutcome::Delegate(fallback),
+    }
+}
+
+/// The text Node puts after `Cannot read <path>: ` for the read errors Rust models.
+fn node_read_error(error: &io::Error, path: &str) -> Option<String> {
+    match error.raw_os_error()? {
+        13 => Some(format!("EACCES: permission denied, open '{path}'")),
+        21 => Some("EISDIR: illegal operation on a directory, read".to_owned()),
+        _ => None,
+    }
+}
+
 fn refuse_gate(warnings: Vec<String>, kind: GateKind, reason: &str) -> GateOutcome {
     GateOutcome::Done(GateDone {
         warnings,
@@ -711,9 +744,21 @@ fn plan_gate(repo: &Path, kind: GateKind) -> Result<Plan, GateOutcome> {
                 ),
             ));
         }
-        Err(_) => return Err(GateOutcome::Delegate("navori.config.json cannot be read")),
+        Err(error) => {
+            let shown = path.to_string_lossy();
+            return match node_read_error(&error, &shown) {
+                Some(text) => Err(refuse_gate(
+                    Vec::new(),
+                    kind,
+                    &format!("cannot read navori.config.json (Cannot read {shown}: {text})"),
+                )),
+                None => Err(GateOutcome::Delegate("navori.config.json cannot be read")),
+            };
+        }
     };
-    let Ok(config) = config::read(&bytes) else {
+    // Node decodes invalid UTF-8 with U+FFFD, as `from_utf8_lossy` does.
+    let decoded = String::from_utf8_lossy(&bytes);
+    let Ok(config) = config::read(decoded.as_bytes()) else {
         return Err(GateOutcome::Delegate(
             "navori.config.json is outside what Rust reads",
         ));
@@ -761,13 +806,13 @@ fn plan_gate(repo: &Path, kind: GateKind) -> Result<Plan, GateOutcome> {
 pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
     let kind = req.kind;
     let Ok(repo) = checkout_root(req.cwd, req.process_cwd, req.env) else {
-        return GateOutcome::Delegate("the checkout root is refused");
+        return state_root_refusal(req, "the checkout root is refused");
     };
     let Some(repo_text) = repo.to_str() else {
         return GateOutcome::Delegate("the checkout path is not UTF-8");
     };
     let Ok(dir) = contained_dir(&repo, GATE_DIR) else {
-        return GateOutcome::Delegate("the state directory is refused");
+        return state_root_refusal(req, "the state directory is refused");
     };
     let plan = match plan_gate(&repo, kind) {
         Ok(plan) => plan,
@@ -784,7 +829,8 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
     let tools = match &before {
         Some(_) => match toolchain(&ctx) {
             Some(tools) => Some(tools),
-            None => return GateOutcome::Delegate("a lockfile cannot be read"),
+            // `toolchainKey` reads the lockfiles outside any `try`: an uncaught throw.
+            None => return crash(plan.warnings, "cannot read a lockfile"),
         },
         None => None,
     };
@@ -821,7 +867,8 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
             .open(&log_path)
     });
     let Ok(log) = opened else {
-        return GateOutcome::Delegate("the log cannot be created");
+        // `ensureStateDirectory` and `openSync` throw uncaught.
+        return crash(plan.warnings, "cannot create the gate log");
     };
     let result = run_chain(&plan.gate, repo_text, &log, req.env);
     drop(log);

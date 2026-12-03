@@ -354,7 +354,39 @@ fn read_sidecar(path: &str) -> Result<Option<JsValue>, Unmodeled> {
     match std::fs::metadata(path) {
         Err(_) => Ok(None),
         Ok(meta) if meta.is_dir() => Ok(None),
-        Ok(_) => super::ownership::read_json(path),
+        Ok(_) => read_sidecar_text(path),
+    }
+}
+
+/// `readJson`: any read failure or text `JSON.parse` rejects is `undefined`, which the schema then
+/// refuses. A text that only Rust's parser cannot read (what JS accepts and serde does not:
+/// nesting past its limit, an overflowing number, a lone surrogate escape) stays [`Unmodeled`].
+fn read_sidecar_text(path: &str) -> Result<Option<JsValue>, Unmodeled> {
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(None);
+    };
+    // Node decodes invalid UTF-8 with U+FFFD, as `from_utf8_lossy` does.
+    let text = String::from_utf8_lossy(&bytes);
+    if let Some(value) = crate::js_json::parse(&text) {
+        if super::ownership::has_lone_surrogate(&value) {
+            return Err(Unmodeled);
+        }
+        return Ok(Some(value));
+    }
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Err(error)
+            if matches!(
+                error.classify(),
+                serde_json::error::Category::Syntax | serde_json::error::Category::Eof
+            ) =>
+        {
+            let why = error.to_string();
+            let js_accepts = ["recursion limit", "out of range", "surrogate"]
+                .iter()
+                .any(|marker| why.contains(marker));
+            if js_accepts { Err(Unmodeled) } else { Ok(None) }
+        }
+        _ => Err(Unmodeled),
     }
 }
 
