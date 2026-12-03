@@ -199,9 +199,7 @@ export const TRANSITIONAL_DELEGATION = {
   commands: [
     { path: ["add"], reason: NOT_PORTED },
     { path: ["configure"], subtree: true, reason: NOT_PORTED },
-    { path: ["gate"], reason: `${NOT_PORTED}; probe y foreign ya son nativos` },
     { path: ["init"], reason: NOT_PORTED },
-    { path: ["receipt"], subtree: true, reason: NOT_PORTED },
     { path: ["refresh"], reason: NOT_PORTED },
     { path: ["update"], reason: NOT_PORTED },
     { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
