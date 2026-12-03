@@ -1,0 +1,17 @@
+{
+  "id": "tgrep-search-lane",
+  "block": "# navori:managed start id=\"tgrep-search-lane\" hash=\"8cdb352a\" version=\"0.12.3\" source=\"@navori/plugin-tgrep\"\nlane body\n# navori:managed end id=\"tgrep-search-lane\"",
+  "cases": [
+    { "name": "injected layout: blank line on both sides", "before": "user before\n\n", "after": "\n\nuser after\n", "expected": "user before\n\nuser after\n" },
+    { "name": "user line touches the block on both sides", "before": "user before\n", "after": "\nuser after\n", "expected": "user before\nuser after\n" },
+    { "name": "user line touches the block before, blank after", "before": "user before\n", "after": "\n\nuser after\n", "expected": "user before\n\nuser after\n" },
+    { "name": "blank before, user line touches the block after", "before": "user before\n\n", "after": "\nuser after\n", "expected": "user before\nuser after\n" },
+    { "name": "block at the very start", "before": "", "after": "\n\nuser after\n", "expected": "\nuser after\n" },
+    { "name": "block at the very end", "before": "user before\n\n", "after": "\n", "expected": "user before\n" },
+    { "name": "marker starts mid-line after a 3-byte char", "before": "user €", "after": "\nuser after\n", "expected": "user €user after\n" },
+    { "name": "marker starts mid-line after a 2-byte char", "before": "user é", "after": "\nuser after\n", "expected": "user éuser after\n" },
+    { "name": "marker starts mid-line after a 4-byte char", "before": "user 😀", "after": "\nuser after\n", "expected": "user 😀user after\n" },
+    { "name": "multibyte char before the separator blank line", "before": "user €\n\n", "after": "\nuser after\n", "expected": "user €\nuser after\n" },
+    { "name": "no trailing newline after the block", "before": "user before\n\n", "after": "", "expected": "user before\n" }
+  ]
+}

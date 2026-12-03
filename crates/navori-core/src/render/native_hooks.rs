@@ -14,7 +14,8 @@ use crate::js_json::JsValue;
 use crate::manifest::{EMBEDDED_MANIFEST, Hook, Manifest};
 use crate::markers::{
     CommentStyle, InjectOptions, InjectStatus, MarkerMeta, compute_managed_hash,
-    inject_managed_section, read_marker_attrs,
+    inject_managed_section, read_marker_attrs, remove_extension_section,
+    remove_managed_section_guarded,
 };
 use crate::render::assets;
 use crate::render::collect::{PendingWrite, RepoView, read_if_exists};
@@ -302,23 +303,29 @@ fn reference_for(
             seen.insert(extension.id.as_str());
         }
     }
+    // A block the manifest marks optional may be absent (its plugin is off); the rest are required.
     Ok(descriptor
         .blocks
         .keys()
-        .all(|id| seen.contains(id.as_str()))
+        .all(|id| seen.contains(id.as_str()) || descriptor.optional_blocks.contains_key(id))
         .then_some(reference))
 }
 
 /// `depsFor`: each dependency is a plugin script whose source asset `deps` pins; the deployed
 /// copy (the planned write, else the file on disk) must be that asset's fresh render under its
-/// own marker. The deployed bytes, in sorted path order; `None` when any check fails.
+/// own marker. Only `names` (the deps that apply to the signed bytes, see `Hook::active_deps`)
+/// are asked for. The deployed bytes, in sorted path order; `None` when any check fails.
 fn deps_for(
     input: &NativeHooksInput<'_>,
     descriptor: &Hook,
     pending: &[PendingWrite],
+    names: &[&str],
 ) -> Result<Option<Vec<Vec<u8>>>, NativeHooksDelegate> {
     let mut deps = Vec::new();
-    for (path, expected) in &descriptor.deps {
+    for path in names {
+        let Some(expected) = descriptor.deps.get(*path) else {
+            return Ok(None);
+        };
         let Some(resolved) = native_dependency_path(input.engine, path) else {
             return Ok(None);
         };
@@ -452,8 +459,44 @@ pub fn finalize_native_hooks(
                 &without[body_start..]
             );
         }
+        // An optional block no enabled plugin supplies (tgrep removed from config rather than
+        // disabled, so no reconcile stripped it) is dropped when pristine: the guard is then
+        // signed without it and without its dependency. Hand-edited or newer blocks stay, the
+        // reference no longer matches and the hook is left unsigned.
+        let supplied: BTreeSet<&str> = input
+            .plugins
+            .iter()
+            .flat_map(|plugin| &plugin.hook_extension_assets)
+            .filter(|e| input.extension_target(&e.target).as_deref() == Some(target.as_str()))
+            .map(|e| e.id.as_str())
+            .collect();
+        for id in descriptor
+            .optional_blocks
+            .keys()
+            .filter(|id| !supplied.contains(id.as_str()))
+        {
+            // The guarded removal skips its hash check when the block has no `hash`; here a
+            // block without one is not provably pristine, so it stays.
+            let hashed = read_marker_attrs(&without, id, CommentStyle::Shell)
+                .is_some_and(|attrs| attrs.existing_hash.is_some());
+            if hashed
+                && remove_managed_section_guarded(&without, id, CommentStyle::Shell, STAMP_VERSION)
+                    .is_ok()
+            {
+                without = remove_extension_section(&without, id);
+            }
+        }
         let reference = reference_for(input, hook, &without, descriptor, &target)?;
-        let dependencies = deps_for(input, descriptor, pending)?;
+        // The deps that apply are a function of the final reference bytes, never of config.
+        let dependencies = match &reference {
+            Some(reference) => deps_for(
+                input,
+                descriptor,
+                pending,
+                &descriptor.active_deps(reference.as_bytes()),
+            )?,
+            None => None,
+        };
         let (Some(reference), Some(dependencies)) = (reference, dependencies) else {
             if let Some(i) = index {
                 pending[i].content = candidate;
@@ -498,6 +541,15 @@ pub fn finalize_native_hooks(
             STAMP_VERSION,
             input.ambient_floor,
         );
+        // The binary derives the deps from the signed bytes: they must be the ones just collected.
+        if descriptor.active_deps(wrapped.as_bytes())
+            != descriptor.active_deps(reference.as_bytes())
+        {
+            if let Some(i) = index {
+                pending[i].content = candidate;
+            }
+            continue;
+        }
         let dep_slices: Vec<&[u8]> = dependencies.iter().map(Vec::as_slice).collect();
         let signed = sign_native_script(&wrapped, &descriptor.r#impl, &dep_slices);
         eligible.insert(target.clone(), descriptor.clone());
@@ -554,6 +606,7 @@ fn variant(mode: crate::manifest::HookMode, gating: bool) -> Hook {
         gating,
         blocks: BTreeMap::new(),
         deps: BTreeMap::new(),
+        optional_blocks: BTreeMap::new(),
         r#impl: format!("sha256:{}", "0".repeat(64)),
         divergences: Vec::new(),
     }

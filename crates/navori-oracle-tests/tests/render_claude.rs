@@ -609,6 +609,7 @@ fn duplicate_entries(text: &str) -> String {
                 gating: true,
                 blocks: BTreeMap::new(),
                 deps: BTreeMap::new(),
+                optional_blocks: BTreeMap::new(),
                 r#impl: format!("sha256:{}", "0".repeat(64)),
                 divergences: Vec::new(),
             };
@@ -1572,4 +1573,189 @@ proptest! {
             ),
         }
     }
+}
+
+/// Applies a Rust plan to `root` as a render would: removals, then writes.
+fn apply_plan(root: &Path, plan: &ClaudeEnginePlan) {
+    for removal in &plan.removals {
+        let path = root.join(&removal.rel_path);
+        let _ = if removal.recursive {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
+    for w in &plan.pending {
+        write(root, &w.rel_path, &w.content);
+    }
+}
+
+/// Whether the guard under `root` is signed for the compiled-in digest of its own bytes, with
+/// exactly `deps` hashed after it, and whether it carries the lane block.
+fn guard_state(root: &Path, deps: &[&str]) -> Result<(bool, bool), String> {
+    let script = std::fs::read(root.join(".claude/hooks/guard-destructive.sh"))
+        .map_err(|e| format!("guard missing: {e}"))?;
+    let manifest = navori_core::manifest::Manifest::embedded().map_err(|e| e.to_string())?;
+    let hook = manifest
+        .hooks
+        .get("guard-destructive")
+        .ok_or("guard not ported")?;
+    let bytes: Vec<Vec<u8>> = deps
+        .iter()
+        .map(|d| std::fs::read(root.join(".claude").join(d)).map_err(|e| format!("{d}: {e}")))
+        .collect::<Result<_, _>>()?;
+    let slices: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
+    let signed = script.starts_with(b"# navori:native-hook ")
+        && navori_core::integrity::verify(&script, &slices, &hook.r#impl);
+    Ok((
+        signed,
+        navori_core::manifest::script_has_block(&script, "tgrep-search-lane"),
+    ))
+}
+
+/// #1880: a repo without the tgrep plugin signs the guard natively, without the routing script,
+/// and TS and Rust agree byte for byte; flipping tgrep on -> off -> on re-signs each time.
+// Covers: R42
+#[test]
+fn native_guard_signs_without_tgrep_and_across_transitions() -> Result<(), String> {
+    const ON: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"plugins":{"tgrep":{"enabled":true}}}"#;
+    const OFF: &str = r#"{"name":"demo","preset":"custom","engines":["claude"]}"#;
+    const ROUTING: &str = "scripts/guard-search-routing.sh";
+    let root = BASE.join("guard-tgrep-off");
+
+    // Fresh render without tgrep: signed, no lane block, no routing script, same as the TS.
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::create_dir_all(&root);
+    write(&root, "navori.config.json", OFF);
+    compare_engine(&root, OFF, "fresh tgrep off")?;
+    let fresh = plan(&root, OFF, None).ok_or("fresh off delegated")?;
+    apply_plan(&root, &fresh);
+    assert_eq!(guard_state(&root, &[])?, (true, false), "fresh tgrep off");
+    let fresh_guard = std::fs::read(root.join(".claude/hooks/guard-destructive.sh")).ok();
+    assert!(!root.join(".claude").join(ROUTING).exists());
+    compare_engine(&root, OFF, "fresh tgrep off, second pass")?;
+
+    // off -> on: the lane and its script arrive, the signature covers the script.
+    write(&root, "navori.config.json", ON);
+    compare_engine(&root, ON, "off -> on")?;
+    let on = plan(&root, ON, None).ok_or("on delegated")?;
+    apply_plan(&root, &on);
+    assert_eq!(guard_state(&root, &[ROUTING])?, (true, true), "off -> on");
+
+    // on -> off (C1), both ways of turning tgrep off. Each starts from the same rendered tgrep-on
+    // tree; TS and Rust must agree byte for byte and the guard must end up signed natively
+    // without the lane and without the routing dependency.
+    const DISABLED: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"plugins":{"tgrep":{"enabled":false}}}"#;
+    for (label, off_config) in [("enabled false", DISABLED), ("key removed", OFF)] {
+        write(&root, "navori.config.json", ON);
+        let on = plan(&root, ON, None).ok_or("on delegated")?;
+        apply_plan(&root, &on);
+        assert_eq!(guard_state(&root, &[ROUTING])?, (true, true), "{label}: on");
+        write(&root, "navori.config.json", off_config);
+        compare_engine(&root, off_config, &format!("on -> off ({label})"))?;
+        let off = plan(&root, off_config, None).ok_or("off delegated")?;
+        apply_plan(&root, &off);
+        assert_eq!(
+            guard_state(&root, &[])?,
+            (true, false),
+            "on -> off ({label}): signed without the dep, no lane"
+        );
+        // The very bytes of a fresh tgrep-off render (the guard_registry tgrep-off copy).
+        assert_eq!(
+            std::fs::read(root.join(".claude/hooks/guard-destructive.sh")).ok(),
+            fresh_guard,
+            "on -> off ({label}): same bytes as a fresh render"
+        );
+    }
+
+    // And back on.
+    write(&root, "navori.config.json", ON);
+    compare_engine(&root, ON, "off -> on again")?;
+    let again = plan(&root, ON, None).ok_or("on again delegated")?;
+    apply_plan(&root, &again);
+    assert_eq!(
+        guard_state(&root, &[ROUTING])?,
+        (true, true),
+        "off -> on again"
+    );
+    Ok(())
+}
+
+/// #1880: tgrep removed from config while the guard's lane was edited by hand. The edited lane
+/// is not navori's to strip, so it stays and the guard is left unsigned and unwrapped (the shell
+/// decides, fail closed); TS and Rust agree on every byte. `navori doctor` reports the drift:
+/// see `doctor-guard-without-tgrep.test.ts`.
+// Covers: R42
+#[test]
+fn hand_edited_lane_with_tgrep_removed_stays_on_the_shell() -> Result<(), String> {
+    lane_edit_stays_on_the_shell("guard-tgrep-hand-edited-lane", |rendered| {
+        rendered.replacen(
+            "# tgrep search lane (spec 0039 D6)",
+            "# HAND EDIT tgrep search lane (spec 0039 D6)",
+            1,
+        )
+    })
+}
+
+/// #1880 (review): a lane whose `hash` attribute is gone is not provably pristine, even though
+/// the guarded removal would skip its hash check: it stays too, and the guard stays on the shell.
+// Covers: R42
+#[test]
+fn hashless_lane_with_tgrep_removed_stays_on_the_shell() -> Result<(), String> {
+    lane_edit_stays_on_the_shell("guard-tgrep-hashless-lane", |rendered| {
+        let open = "# navori:managed start id=\"tgrep-search-lane\" hash=\"";
+        let Some(at) = rendered.find(open) else {
+            return rendered.to_owned();
+        };
+        let attr_start = at + open.len() - " hash=\"".len();
+        let value_start = at + open.len();
+        let attr_end = rendered[value_start..]
+            .find('"')
+            .map_or(attr_start, |i| value_start + i + 1);
+        format!("{}{}", &rendered[..attr_start], &rendered[attr_end..])
+    })
+}
+
+/// Renders tgrep on, applies `edit` to the guard, removes the tgrep key and checks that the
+/// lane stays, the guard is unsigned and unwrapped, and TS and Rust agree.
+fn lane_edit_stays_on_the_shell(dir: &str, edit: fn(&str) -> String) -> Result<(), String> {
+    const ON: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"plugins":{"tgrep":{"enabled":true}}}"#;
+    const OFF: &str = r#"{"name":"demo","preset":"custom","engines":["claude"]}"#;
+    let root = BASE.join(dir);
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::create_dir_all(&root);
+    write(&root, "navori.config.json", ON);
+    let on = plan(&root, ON, None).ok_or("on delegated")?;
+    apply_plan(&root, &on);
+    let guard = root.join(".claude/hooks/guard-destructive.sh");
+    let rendered = std::fs::read_to_string(&guard).map_err(|e| e.to_string())?;
+    let edited = edit(&rendered);
+    assert_ne!(
+        edited, rendered,
+        "the edit changed nothing: update this test"
+    );
+    write(&root, ".claude/hooks/guard-destructive.sh", &edited);
+
+    write(&root, "navori.config.json", OFF);
+    compare_engine(&root, OFF, "hand-edited lane, key removed")?;
+    let off = plan(&root, OFF, None).ok_or("off delegated")?;
+    apply_plan(&root, &off);
+    let after = std::fs::read(&guard).map_err(|e| e.to_string())?;
+    assert!(
+        navori_core::manifest::script_has_block(&after, "tgrep-search-lane"),
+        "the edited lane stays"
+    );
+    assert!(
+        String::from_utf8_lossy(&after).contains("tgrep search lane (spec 0039 D6)"),
+        "the lane body survives"
+    );
+    assert!(
+        !after.starts_with(b"# navori:native-hook "),
+        "the guard stays on the shell: unsigned"
+    );
+    assert!(
+        !String::from_utf8_lossy(&after).contains("# navori:native-runtime start"),
+        "the guard stays on the shell: no native wrapper"
+    );
+    Ok(())
 }

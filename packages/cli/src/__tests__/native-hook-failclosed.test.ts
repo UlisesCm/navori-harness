@@ -40,6 +40,7 @@ const entry = (gating = true): NativeHook => ({
   gating,
   blocks: { "example-base": `sha256:${"a".repeat(64)}` },
   deps: {},
+  optionalBlocks: {},
   impl: `sha256:${"a".repeat(64)}`,
 });
 

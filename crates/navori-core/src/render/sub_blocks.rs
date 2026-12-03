@@ -10,7 +10,8 @@ use crate::i18n;
 use crate::js_json::JsValue;
 use crate::markers::{
     CommentStyle, InjectOptions, InjectResult, InjectStatus, Kept, MarkerMeta,
-    inject_managed_section, remove_managed_section, remove_managed_section_guarded,
+    inject_managed_section, remove_extension_section, remove_managed_section,
+    remove_managed_section_guarded,
 };
 use crate::render::agent_mcp_tools::{with_agent_mcp_tools, without_agent_mcp_tools};
 use crate::render::assets;
@@ -422,7 +423,7 @@ pub fn remove_hook_extension(
     let Some(existing) = at.content(pending) else {
         return Ok(());
     };
-    let stripped = remove_managed_section(existing, &extension.id, CommentStyle::Shell);
+    let stripped = remove_extension_section(existing, &extension.id);
     if stripped == existing {
         return Ok(());
     }
