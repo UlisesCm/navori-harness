@@ -65,7 +65,7 @@ interface Oracle {
   maskSide: (
     text: string,
     side: "ts" | "rust",
-    ctx: { tsVersion: string; rustVersion: string; tsCli: string },
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; selfCheck?: boolean },
     where: { stream: "stdout" | "stderr" | "file"; mask: string[] },
   ) => string;
   loadCases: () => OracleCase[];
@@ -83,6 +83,7 @@ interface Oracle {
       rust: Runner;
       tsCli: string;
       base: string;
+      selfCheck?: boolean;
       binDir?: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[]; known: Difference[] };
@@ -309,7 +310,12 @@ describe("rust oracle", () => {
     const dir = tmp();
     const base = tmp();
     const known = { issue: "#1750", kinds: ["stdout"], why: "Rust is right" };
-    const run = (tsBody: string, rustBody: string, entry: OracleCase["known"] = known) =>
+    const run = (
+      tsBody: string,
+      rustBody: string,
+      entry: OracleCase["known"] = known,
+      selfCheck = false,
+    ) =>
       oracle.runCase(
         { id: "known", fixture: "empty", args: [], known: entry },
         {
@@ -317,8 +323,14 @@ describe("rust oracle", () => {
           rust: stub(dir, "rust.sh", rustBody),
           tsCli: "/unused/index.js",
           base,
+          selfCheck,
         },
       );
+
+    // --self-check runs the TS on both sides: a known TS-vs-Rust entry is not enforced there
+    const self = run(`printf 'same\\n'`, `printf 'same\\n'`, known, true);
+    expect(self.differences).toEqual([]);
+    expect(self.known).toEqual([]);
 
     const tolerated = run(`printf 'updated\\n'`, `printf 'unchanged\\n'`);
     expect(tolerated.differences).toEqual([]);
@@ -548,6 +560,24 @@ describe("rust oracle", () => {
     expect(mask(line, "rust")).toBe(line);
     expect(mask(line, "ts", { stream: "stderr", mask: ["provenance"] })).toBe(line);
     expect(mask(line, "ts", { stream: "stdout", mask: [] })).toBe(line);
+  });
+
+  // Covers: R41
+  it("en --self-check el lado rust (que es el TS) recibe la misma máscara de procedencia", () => {
+    const ctx = {
+      tsVersion: "0.12.2",
+      rustVersion: "0.12.2",
+      tsCli: "/w/dist/index.js",
+      selfCheck: true,
+    };
+    const where = { stream: "stdout" as const, mask: ["provenance"] };
+    const line = "│  core: /w/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(line, "rust", ctx, where)).toBe(`│  core: ${oracle.EMBEDDED_CORE}\n`);
+    // without self-check the rust side is untouched: a real Rust path stays a difference
+    expect(oracle.maskSide(line, "rust", { ...ctx, selfCheck: false }, where)).toBe(line);
+    // a root that is not the CLI's own stays visible even in self-check
+    const other = "│  core: /x/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
   // Covers: R41, R49

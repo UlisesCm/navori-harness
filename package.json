@@ -31,8 +31,9 @@
     "bench:context": "node scripts/js/bench-context.mjs",
     "check:deps": "node scripts/js/check-deps-sync.mjs",
     "check:links": "node scripts/js/check-links.mjs",
+    "frozen-ts": "node scripts/js/frozen-ts.mjs",
     "ensure-dist": "bun packages/cli/scripts/ensure-dist.ts",
-    "oracle:rust": "bun run ensure-dist && node scripts/js/rust-oracle.mjs",
+    "oracle:rust": "node scripts/js/rust-oracle.mjs",
     "rust:hooks-sync": "node scripts/js/rust-hooks-sync.mjs",
     "rust:verify": "node scripts/js/rust-verify.mjs",
     "check:render": "bun packages/cli/scripts/check-render-locked.ts",
@@ -42,7 +43,7 @@
     "check:blame-ignore": "node scripts/js/check-blame-ignore.mjs",
     "check:tests-preserved": "node scripts/js/check-test-preservation.mjs",
     "check:post-cutover": "node scripts/js/post-cutover-check.mjs",
-    "cutover:check": "bun scripts/js/cutover-check.mjs",
+    "cutover:check": "node scripts/js/frozen-ts.mjs > /dev/null && bun scripts/js/cutover-check.mjs",
     "check:dup": "./node_modules/.bin/jscpd -r silent || (./node_modules/.bin/jscpd; exit 1)",
     "check:dup:baseline": "./node_modules/.bin/jscpd --update-baseline",
     "check:ast": "./node_modules/.bin/ast-grep test --skip-snapshot-tests && ./node_modules/.bin/ast-grep scan",
@@ -52,7 +53,7 @@
     "check:scoped": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore",
     "check": "bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets",
     "check:fast": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast",
-    "hooks:replay": "NAVORI_RUST_BIN=target/debug/navori-rust node scripts/js/hook-verdict-replay.mjs --impl rust --registered && node scripts/js/hook-verdict-replay.mjs --impl shell",
+    "hooks:replay": "node scripts/js/frozen-ts.mjs > /dev/null && NAVORI_RUST_BIN=target/debug/navori-rust node scripts/js/hook-verdict-replay.mjs --impl rust --registered && node scripts/js/hook-verdict-replay.mjs --impl shell",
     "test:assets": "node scripts/js/asset-suites.mjs"
   },
   "devDependencies": {

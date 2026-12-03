@@ -1,0 +1,25 @@
+[
+  {
+    "id": "retire-strip-user-text",
+    "ref": "#1610",
+    "introducedBy": "f1d3cc9ece3b75edcd8ea8eaab0716c22e56d51a",
+    "reason": "A retired or orphaned managed file with the user's text next to its block is cut around (stripped) instead of deleted, and an open block is kept; the pinned TS deletes the file. retireDecision, the shared criterion, was born after the pin.",
+    "kind": "module",
+    "tests": [
+      "claude_md_parity",
+      "codex_orphans_parity",
+      "pi_engine_parity",
+      "render_claude",
+      "retirements_parity"
+    ],
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/ownership_parity.rs::retire_decision_matches_the_recorded_ts_answers",
+      "crates/navori-core/src/render/removable.rs::removable_user_line_strips_and_keeps_the_text",
+      "crates/navori-core/src/render/removable.rs::removable_malformed_marker_keeps_the_file",
+      "crates/navori-core/src/render/retirements.rs::retired_files_with_the_users_text_are_stripped",
+      "crates/navori-core/src/render/claude_md.rs::cierre_sesion_context_file_with_a_user_line_is_stripped",
+      "crates/navori-core/src/render/codex_orphans.rs::codex_orphans_agent_toml_with_a_user_line_is_stripped",
+      "crates/navori-core/src/render/pi_engine.rs::pi_engine_orphan_hook_with_a_user_line_is_stripped"
+    ]
+  }
+]

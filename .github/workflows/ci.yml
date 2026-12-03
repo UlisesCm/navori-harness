@@ -111,6 +111,15 @@ jobs:
       - name: Harness mirror up to date
         run: bun run check:render
 
+      # The cargo tests import the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
+      # prepared before check:post-cutover so its R18 timing does not include it. Cold: ~30 s.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - name: Frozen TS
+        run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
+
       - name: Rust gate and post-cutover checks
         run: bun run check:post-cutover
 
@@ -255,6 +264,15 @@ jobs:
 
       - name: Build
         run: bun run ensure-dist
+
+      # The hook replay links `navori` to the frozen TS CLI; without it the hooks take their
+      # no-CLI fallback and the corpus differs.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - name: Frozen TS
+        run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
 
       - name: Asset and docs suites
         run: bun run test:assets

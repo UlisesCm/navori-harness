@@ -47,15 +47,30 @@ fn install_executable(path: &std::path::Path, body: &str, mode: u32) -> TestResu
 }
 
 fn ts_cli() -> Option<PathBuf> {
+    // The frozen TS of the pin (`bun run frozen-ts`), unless `NAVORI_TS_CLI` names another dist.
     let path = std::env::var_os("NAVORI_TS_CLI").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/cli/dist/index.js"),
+        || {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
+                || {
+                    let pin = std::fs::read_to_string(repo.join("packaging/legacy.json"))
+                        .unwrap_or_default();
+                    let pin: serde_json::Value =
+                        serde_json::from_str(&pin).unwrap_or(serde_json::Value::Null);
+                    repo.join("target/frozen-ts")
+                        .join(pin["commit"].as_str().unwrap_or("missing-pin"))
+                },
+                PathBuf::from,
+            );
+            root.join("packages/cli/dist/index.js")
+        },
         PathBuf::from,
     );
     if path.is_file() {
         Some(path)
     } else {
         eprintln!(
-            "audit_arm: {} missing; run `bun run ensure-dist`",
+            "audit_arm: {} missing; run `bun run frozen-ts`",
             path.display()
         );
         None

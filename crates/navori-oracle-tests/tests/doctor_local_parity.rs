@@ -449,7 +449,7 @@ fn check(case: &Case) -> Result<(), String> {
 }
 
 fn check_in(case: &Case, root: &Path, home: &Path) -> Result<(), String> {
-    let cli = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../packages/cli/src/index.ts");
+    let cli = support::frozen_root().join("packages/cli/src/index.ts");
     let ts = NODE.ask(&json!({
         "dir": root, "home": home, "nodeDir": node_dir(), "doctor": case.doctor,
         "cli": cli.canonicalize().map_err(|e| e.to_string())?,
