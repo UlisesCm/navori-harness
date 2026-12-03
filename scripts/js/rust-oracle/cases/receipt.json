@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "cases": [
+    { "id": "receipt:group-no-command", "fixture": "empty", "mask": ["version"], "args": ["receipt"], "native": true },
+    { "id": "receipt:group-help", "fixture": "empty", "mask": ["version"], "args": ["receipt", "--help"], "native": true },
+    { "id": "receipt:group-help-short", "fixture": "empty", "mask": ["version"], "args": ["receipt", "-h"], "native": true },
+    { "id": "receipt:group-unknown", "fixture": "empty", "mask": ["version"], "args": ["receipt", "nope"], "native": true },
+    { "id": "receipt:group-unknown-help", "fixture": "empty", "mask": ["version"], "args": ["receipt", "nope", "--help"], "native": true },
+    { "id": "receipt:review-group-no-command", "fixture": "empty", "args": ["receipt", "review"], "native": true },
+    { "id": "receipt:review-group-help", "fixture": "empty", "args": ["receipt", "review", "--help"], "native": true },
+    { "id": "receipt:review-group-unknown", "fixture": "empty", "args": ["receipt", "review", "nope"], "native": true },
+    { "id": "receipt:sign-help", "fixture": "empty", "args": ["receipt", "sign", "--help"], "native": true },
+    { "id": "receipt:sign-missing-feature", "fixture": "empty", "args": ["receipt", "sign"], "native": true },
+    { "id": "receipt:sign-positional-only", "fixture": "empty", "args": ["receipt", "sign", "f"], "native": true },
+    { "id": "receipt:check-help", "fixture": "empty", "args": ["receipt", "check", "-h"], "native": true },
+    { "id": "receipt:check-missing-feature", "fixture": "empty", "args": ["receipt", "check", "--json"], "native": true },
+    { "id": "receipt:check-after-separator", "fixture": "empty", "args": ["receipt", "check", "--", "--feature", "f"], "native": true },
+    { "id": "receipt:gate-help", "fixture": "empty", "args": ["receipt", "gate", "--help"], "native": true },
+    { "id": "receipt:gate-missing-feature", "fixture": "empty", "args": ["receipt", "gate"], "native": true },
+    { "id": "receipt:gate-extra-positional", "fixture": "empty", "args": ["receipt", "gate", "--feature", "f", "extra"], "native": true },
+    { "id": "receipt:gate-separator", "fixture": "empty", "args": ["receipt", "gate", "--feature", "f", "--", "--phase", "x"], "native": true },
+    { "id": "receipt:ci-help", "fixture": "empty", "args": ["receipt", "ci", "--help"], "native": true },
+    { "id": "receipt:ci-missing-feature", "fixture": "empty", "args": ["receipt", "ci", "--pr", "1"], "native": true },
+    { "id": "receipt:ci-missing-pr", "fixture": "empty", "args": ["receipt", "ci", "--feature", "f"], "native": true },
+    { "id": "receipt:review-begin-help", "fixture": "empty", "args": ["receipt", "review", "begin", "--help"], "native": true },
+    { "id": "receipt:review-begin-missing-feature", "fixture": "empty", "args": ["receipt", "review", "begin"], "native": true },
+    { "id": "receipt:review-seal-missing-feature", "fixture": "empty", "args": ["receipt", "review", "seal", "--nonce", "n"], "native": true },
+    { "id": "receipt:review-seal-missing-nonce", "fixture": "empty", "args": ["receipt", "review", "seal", "f"], "native": true },
+    { "id": "receipt:review-preflight-missing-host-cwd", "fixture": "empty", "args": ["receipt", "review", "preflight", "f"], "native": true },
+    { "id": "receipt:review-preflight-missing-feature", "fixture": "empty", "args": ["receipt", "review", "preflight", "--host-cwd", "x"], "native": true },
+    {
+      "id": "receipt:sign-sin-config",
+      "fixture": "empty",
+      "args": ["receipt", "sign", "--feature", "f"],
+      "mask": ["stderr"],
+      "native": true,
+      "note": "readConfig throws uncaught in the TS: only the exit code and the empty stdout are compared (the stack trace is the TS's)"
+    },
+    {
+      "id": "receipt:check-config-json-invalido",
+      "fixture": "empty",
+      "args": ["receipt", "check", "--feature", "f"],
+      "files": { "navori.config.json": "{" },
+      "mask": ["stderr"],
+      "native": true,
+      "note": "same uncaught throw, for a config JSON.parse rejects"
+    },
+    {
+      "id": "receipt:gate-config-json-invalido-spec",
+      "fixture": "spec-repo",
+      "args": ["receipt", "gate", "--feature", "f", "--spec", "s", "--milestone", "M1"],
+      "files": { "navori.config.json": "{" },
+      "native": true,
+      "note": "readConfig throws inside the try: the decision is full (tasks-unreadable)"
+    }
+  ]
+}

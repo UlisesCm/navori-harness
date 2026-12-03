@@ -154,6 +154,17 @@ export const RULES = [
         "@RAND@",
       ).replace(/(?<=navori-gate-foreign-@RAND@\/fast-)\d{8}T\d{9}Z(?=\.log)/g, "@STAMP@"),
   },
+  {
+    name: "GATE_LOG",
+    token: "@STAMP@",
+    // `gate fast|full` log: `.navori/state/gate/<kind>-<timestamp()>.log`, in the verdict, in
+    // `results.json` and as a file name. Only the run's stamp is replaced (spec 0070 M5a).
+    apply: (t) =>
+      t.replace(
+        /(?<=\.navori\/state\/gate\/(?:fast|full)-)\d{8}T\d{9}Z(?=\.log(?![\dA-Za-z]))/g,
+        "@STAMP@",
+      ),
+  },
 ];
 
 /**
