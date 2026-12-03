@@ -15,6 +15,7 @@ use navori_core::process::RealRunner;
 
 use crate::handoff::parse_leaf;
 use crate::native_io::Output;
+use crate::receipt_usage::{CI, RECEIPT_PARENT, before_separator, help_usage, missing_option};
 use crate::{NativeCall, Outcome};
 
 /// The string options `receipt ci` declares (`--feature` is one of them, not a positional).
@@ -38,24 +39,30 @@ fn execute(argv: &[&str], process_cwd: &str, exec: &dyn Exec, clock: &dyn Clock)
     let [receipt, name, rest @ ..] = argv else {
         return None;
     };
-    if (*receipt, *name) != ("receipt", "ci") || rest.contains(&"--") {
+    if (*receipt, *name) != ("receipt", "ci") {
         return None;
     }
-    let options = parse_leaf(rest, CI_STRINGS)?;
-    // An undeclared positional is citty's to read; a missing required `--feature` or `--pr` is
-    // its usage error: all are the TS's.
-    if options.feature.is_some() {
-        return None;
+    if let Some(usage) = help_usage(rest, &CI, RECEIPT_PARENT) {
+        return Some(usage);
     }
+    // citty stops at `--`; an undeclared positional is ignored. Required options are checked in
+    // declaration order: `--feature`, then `--pr`.
+    let options = parse_leaf(before_separator(rest), CI_STRINGS)?;
+    let Some(feature) = options.get("feature") else {
+        return Some(missing_option(&CI, RECEIPT_PARENT, "feature"));
+    };
+    let Some(pr) = options.get("pr") else {
+        return Some(missing_option(&CI, RECEIPT_PARENT, "pr"));
+    };
     let env = process_env();
     let rendered = execute_ci(
         &CiInvocation {
-            feature: options.get("feature")?,
+            feature,
             target: options.get("target"),
             dir: options.get("dir"),
             cwd: options.get("cwd"),
             json: options.json,
-            pr: options.get("pr")?,
+            pr,
             wait: options.get("wait"),
             process_cwd,
             env: &env,
@@ -72,6 +79,7 @@ fn execute(argv: &[&str], process_cwd: &str, exec: &dyn Exec, clock: &dyn Clock)
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
 
@@ -82,16 +90,35 @@ mod tests {
     #[test]
     fn only_the_certain_shapes_run_here() {
         for delegated in [
-            &["receipt", "ci"][..],
-            &["receipt", "ci", "--feature", "f"],
-            &["receipt", "ci", "--pr", "1"],
-            &["receipt", "ci", "--feature", "f", "--pr", "1", "extra"],
+            &["receipt", "ci", "--feature", "--pr", "1"][..],
             &["receipt", "ci", "--feature", "f", "--pr", "-1"],
-            &["receipt", "ci", "--feature", "f", "--pr", "1", "--"],
             &["receipt", "gate", "--feature", "f", "--pr", "1"],
         ] {
             assert!(run_args(delegated).is_none(), "{delegated:?}");
         }
+    }
+
+    #[test]
+    fn usage_is_answered_like_citty() {
+        for (argv, missing) in [
+            (&["receipt", "ci"][..], "--feature"),
+            (&["receipt", "ci", "--pr", "1"], "--feature"),
+            (&["receipt", "ci", "--feature", "f"], "--pr"),
+            (
+                &["receipt", "ci", "--feature", "f", "--", "--pr", "1"],
+                "--pr",
+            ),
+        ] {
+            let out = run_args(argv).expect("usage");
+            assert_eq!(out.code, 1, "{argv:?}");
+            assert_eq!(
+                out.stderr,
+                format!("Missing required argument: {missing}\n"),
+                "{argv:?}"
+            );
+        }
+        let help = run_args(&["receipt", "ci", "-h"]).expect("help");
+        assert_eq!((help.code, help.stderr.as_str()), (0, ""));
     }
 
     #[test]

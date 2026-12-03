@@ -287,6 +287,91 @@ fn refusals_print_the_ts_message_and_run_nothing() {
     }
 }
 
+/// M5a: a `results.json` that is not JSON is an empty record for both sides, and the run rewrites it.
+#[test]
+fn an_invalid_record_is_an_empty_one_and_is_rewritten() {
+    let repo = checkout(Some(&config("bun run ok", None)));
+    let run = |side: Side| {
+        wipe(&repo.0);
+        fs::create_dir_all(repo.0.join(STATE)).expect("mkdir");
+        fs::write(repo.0.join(STATE).join("results.json"), "not json").expect("write");
+        let reply = match side {
+            Side::Ts => ts_run(&repo.0, "fast", false, T0),
+            Side::Rust => rust_run(&repo.0, "fast", false, T0, LockOptions::default()),
+        };
+        json!({ "reply": reply, "state": snapshot(&repo.0) })
+    };
+    let ts = run(Side::Ts);
+    assert_eq!(ts["reply"]["exitCode"], 0, "{ts}");
+    assert!(
+        ts["state"]["results.json"]
+            .as_str()
+            .is_some_and(|text| text.contains("\"entries\"")),
+        "{ts}"
+    );
+    let rust = run(Side::Rust);
+    assert!(ts == rust, "{}", first_difference(&ts, &rust));
+}
+
+/// M5a: a config that cannot be read answers with the TS refusal instead of delegating.
+#[test]
+fn an_unreadable_config_is_the_ts_refusal() {
+    let repo = checkout(None);
+    fs::create_dir(repo.0.join("navori.config.json")).expect("mkdir");
+    let script = [on(Side::Rust, "fast")];
+    let ts = drive(&repo.0, &script, Some(Side::Ts));
+    assert_eq!(ts["replies"][0]["exitCode"], 2, "{ts}");
+    assert_parity(&repo.0, &script);
+}
+
+/// M5a: Node decodes a config that is not UTF-8 with U+FFFD; so does the port.
+#[test]
+fn a_config_that_is_not_utf8_reads_like_node() {
+    let repo = checkout(None);
+    let mut raw = config("bun run ok", None).into_bytes();
+    let at = raw
+        .windows(8)
+        .position(|w| w == b"\"full\":\"")
+        .expect("full present");
+    // An unused string (`qualityGate.full`), so the replacement character reaches no check.
+    raw.insert(at + 8, 0xFF);
+    fs::write(repo.0.join("navori.config.json"), raw).expect("write");
+    let script = [on(Side::Rust, "fast")];
+    let ts = drive(&repo.0, &script, Some(Side::Ts));
+    assert_eq!(ts["replies"][0]["exitCode"], 0, "{ts}");
+    assert_parity(&repo.0, &script);
+}
+
+/// M5a: the throws the TS leaves uncaught (a symlinked `--cwd`) end with exit 1 and no stdout.
+#[test]
+fn a_symlinked_cwd_is_an_uncaught_throw_with_exit_one() {
+    let repo = checkout(Some(&config("bun run ok", None)));
+    let link = repo.0.join("link");
+    std::os::unix::fs::symlink(repo.0.join("sub"), &link).expect("symlink");
+    let env = process_env();
+    let request = GateRun {
+        kind: GateKind::Fast,
+        force: false,
+        cwd: &link,
+        process_cwd: &repo.0,
+        env: &env,
+        now_millis: Some(T0),
+        lock: LockOptions::default(),
+    };
+    match run_gate(&request) {
+        GateOutcome::Done(done) => {
+            assert_eq!(done.exit_code, 1);
+            assert!(done.stdout.is_empty());
+            assert!(
+                done.stderr.contains("symlinked --cwd is not allowed"),
+                "{}",
+                done.stderr
+            );
+        }
+        GateOutcome::Delegate(why) => panic!("delegated: {why}"),
+    }
+}
+
 #[test]
 fn a_green_full_satisfies_a_covered_fast() {
     let repo = checkout(Some(&config(

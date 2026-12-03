@@ -396,13 +396,24 @@ pub(super) fn review_gate_digest(
     stamp: &Stamp,
     target: Option<&str>,
 ) -> Result<Option<String>, Unmodeled> {
+    Ok(review_gate_check(root, stamp, target)?.ok())
+}
+
+/// [`review_gate_digest`] with the message the TS throws: `Err(Some(message))` for the three
+/// checks it words itself, `Err(None)` where the throw is a zod, filesystem or state-root error.
+pub(super) fn review_gate_check(
+    root: &StateRoot,
+    stamp: &Stamp,
+    target: Option<&str>,
+) -> Result<Result<String, Option<String>>, Unmodeled> {
+    let mismatch = || Ok(Err(Some("gate run does not match this review".to_owned())));
     let path = artifact(
         root,
         &format!("review_{}.{}.gate.json", stamp.feature, stamp.nonce),
     )?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Err(None)),
     };
     let raw = String::from_utf8(bytes).map_err(|_| Unmodeled)?;
     let value = crate::js_json::parse(&raw).ok_or(Unmodeled)?;
@@ -410,7 +421,7 @@ pub(super) fn review_gate_digest(
         return Err(Unmodeled);
     }
     let Some(run) = gate_run(&value) else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let now = iso_now();
     if run.feature != stamp.feature
@@ -423,7 +434,7 @@ pub(super) fn review_gate_digest(
         || run.finished_at < run.started_at
         || run.finished_at > now
     {
-        return Ok(None);
+        return mismatch();
     }
     if run.log.contains('\\') || run.log.contains('\0') {
         return Err(Unmodeled);
@@ -432,7 +443,7 @@ pub(super) fn review_gate_digest(
     let rel = crate::posix::relative(&root.cwd, &resolved);
     if run.log.starts_with('/') || rel.starts_with("..") || !rel.starts_with(".navori/state/gate/")
     {
-        return Ok(None);
+        return Ok(Err(Some("gate log escapes this checkout".to_owned())));
     }
     let Some(log_root) = refusal(resolve_state_root(
         &root.cwd,
@@ -441,14 +452,14 @@ pub(super) fn review_gate_digest(
         Some(".navori/state/gate"),
     ))?
     else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let name = crate::posix::relative(&log_root.path, &resolved);
     let Some(safe) = refusal(artifact_path(&log_root, &name))? else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let Ok(log) = std::fs::read(&safe) else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let text = String::from_utf8_lossy(&log);
     let last = crate::integrity::js_trim_end(&text)
@@ -457,9 +468,11 @@ pub(super) fn review_gate_digest(
         .unwrap_or_default();
     let sentinel = crate::gate::cache::pass_sentinel("full", &stamp.shape.identity.fingerprint);
     if sha256(&log) != run.log_hash || last != sentinel {
-        return Ok(None);
+        return Ok(Err(Some(
+            "gate log is missing, changed or incomplete".to_owned(),
+        )));
     }
-    Ok(Some(sha256(raw.as_bytes())))
+    Ok(Ok(sha256(raw.as_bytes())))
 }
 
 struct GateRun {

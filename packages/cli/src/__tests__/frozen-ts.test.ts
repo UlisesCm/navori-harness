@@ -1,0 +1,243 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+/**
+ * `scripts/js/frozen-ts.mjs`: the preparer of the frozen TS reference. The real build (bun install
+ * + tsdown of the pin) is exercised by `bun run frozen-ts`; here only throw-away git repos and
+ * pre-stamped trees, so nothing installs or builds.
+ */
+
+interface Prepared {
+  root: string;
+  commit: string;
+  cli: string;
+  src: string;
+  version: string;
+  built: boolean;
+}
+interface Frozen {
+  readPin: (path?: string) => string;
+  overlayRoots: (repo: string) => string[];
+  overlayHash: (repo: string) => string;
+  overlay: (root: string, repo?: string) => boolean;
+  prepare: (opts?: { commit?: string; dir?: string; repo?: string }) => Prepared;
+  formatEnv: (result: { root: string; cli: string }) => string;
+}
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, "..", "..", "..", "..");
+const frozen = (await import(
+  pathToFileURL(join(repoRoot, "scripts", "js", "frozen-ts.mjs")).href
+)) as Frozen;
+
+const dirs: string[] = [];
+const tmp = (): string => {
+  const dir = mkdtempSync(join(tmpdir(), "navori-frozen-test-"));
+  dirs.push(dir);
+  return dir;
+};
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+const write = (path: string, content: string): void => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+};
+
+/** A minimal repo with the overlay inputs `build.rs` embeds. */
+function fakeRepo(): string {
+  const repo = tmp();
+  write(join(repo, "packages", "core", "core-assets", "a.txt"), "a1");
+  write(join(repo, "packages", "plugins", "p1", "plugin.json"), "{}");
+  write(join(repo, "packages", "plugins", "p1", "skills", "s.md"), "s1");
+  write(join(repo, "packages", "plugins", "p1", "node_modules", "x", "i.js"), "ignored");
+  write(join(repo, "crates", "ported.json"), "{}");
+  return repo;
+}
+
+/** A frozen tree whose `copy-assets.mjs` only counts how many times it ran. */
+function fakeFrozenTree(): string {
+  const root = tmp();
+  write(
+    join(root, "packages", "cli", "scripts", "copy-assets.mjs"),
+    `import { appendFileSync } from "node:fs";\nappendFileSync("copy-count", "x");\n`,
+  );
+  write(
+    join(root, "packages", "cli", "package.json"),
+    JSON.stringify({ name: "navori", version: "9.9.9" }),
+  );
+  write(join(root, "packages", "core", "core-assets", "stale.txt"), "stale");
+  return root;
+}
+
+const sha = (n: string): string => n.repeat(40);
+
+describe("readPin", () => {
+  it("reads the commit of packaging/legacy.json", () => {
+    const pin = frozen.readPin(join(repoRoot, "packaging", "legacy.json"));
+    expect(pin).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it("rejects a commit that is not a 40-hex sha", () => {
+    const file = join(tmp(), "legacy.json");
+    writeFileSync(file, JSON.stringify({ commit: "HEAD" }));
+    expect(() => frozen.readPin(file)).toThrow(/40-hex/);
+  });
+});
+
+describe("overlay roots", () => {
+  it("are exactly the roots crates/navori-core/build.rs embeds, plus ported.json", () => {
+    const plugins = readdirSync(join(repoRoot, "packages", "plugins"), { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => join("packages", "plugins", e.name))
+      .sort();
+    expect(frozen.overlayRoots(repoRoot)).toEqual([
+      join("packages", "core", "core-assets"),
+      ...plugins,
+      join("crates", "ported.json"),
+    ]);
+    const buildRs = readFileSync(join(repoRoot, "crates", "navori-core", "build.rs"), "utf8");
+    expect(buildRs).toContain('repo.join("packages/core/core-assets")');
+    expect(buildRs).toContain('repo.join("packages/plugins")');
+  });
+
+  it("hash changes with any input byte and ignores node_modules", () => {
+    const repo = fakeRepo();
+    const before = frozen.overlayHash(repo);
+    write(join(repo, "packages", "plugins", "p1", "node_modules", "x", "i.js"), "still ignored");
+    expect(frozen.overlayHash(repo)).toBe(before);
+    write(join(repo, "crates", "ported.json"), '{"changed":true}');
+    expect(frozen.overlayHash(repo)).not.toBe(before);
+  });
+});
+
+describe("overlay", () => {
+  it("replaces the data roots, runs the frozen copy-assets, and re-applies only when the hash changed", () => {
+    const repo = fakeRepo();
+    const root = fakeFrozenTree();
+    const runs = (): number =>
+      readFileSync(join(root, "packages", "cli", "copy-count"), "utf8").length;
+
+    expect(frozen.overlay(root, repo)).toBe(true);
+    expect(readFileSync(join(root, "packages", "core", "core-assets", "a.txt"), "utf8")).toBe("a1");
+    // The pin's own asset that dev does not have is kept (see the next test).
+    expect(existsSync(join(root, "packages", "core", "core-assets", "stale.txt"))).toBe(true);
+    expect(existsSync(join(root, "packages", "plugins", "p1", "skills", "s.md"))).toBe(true);
+    expect(existsSync(join(root, "packages", "plugins", "p1", "node_modules"))).toBe(false);
+    expect(readFileSync(join(root, "crates", "ported.json"), "utf8")).toBe("{}");
+    expect(runs()).toBe(1);
+
+    expect(frozen.overlay(root, repo)).toBe(false);
+    expect(runs()).toBe(1);
+
+    write(join(repo, "packages", "core", "core-assets", "a.txt"), "a2");
+    expect(frozen.overlay(root, repo)).toBe(true);
+    expect(readFileSync(join(root, "packages", "core", "core-assets", "a.txt"), "utf8")).toBe("a2");
+    expect(runs()).toBe(2);
+  });
+});
+
+describe("overlay never deletes", () => {
+  it("keeps a pin asset that dev retired, also on a re-apply after the source file is gone", () => {
+    const repo = fakeRepo();
+    const root = fakeFrozenTree();
+    write(join(repo, "packages", "core", "core-assets", "hooks", "audit-mode-x.sh"), "dev");
+    write(join(root, "packages", "core", "core-assets", "hooks", "audit-mode-x.sh"), "pin");
+    write(join(root, "packages", "plugins", "gone", "plugin.json"), "{}");
+    frozen.overlay(root, repo);
+    // dev retires the asset and the plugin: the overlay source changes, so it is re-applied.
+    rmSync(join(repo, "packages", "core", "core-assets", "hooks", "audit-mode-x.sh"));
+    write(join(repo, "packages", "core", "core-assets", "a.txt"), "a3");
+    expect(frozen.overlay(root, repo)).toBe(true);
+    expect(
+      readFileSync(
+        join(root, "packages", "core", "core-assets", "hooks", "audit-mode-x.sh"),
+        "utf8",
+      ),
+    ).toBe("dev");
+    expect(existsSync(join(root, "packages", "plugins", "gone", "plugin.json"))).toBe(true);
+  });
+});
+
+/** A throw-away git repo with one commit that has no TS tree. */
+function repoWithoutTs(): { repo: string; commit: string } {
+  const repo = tmp();
+  const git = (...args: string[]): string => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  write(join(repo, "README.txt"), "no TS here");
+  git("add", ".");
+  git("commit", "-q", "-m", "init");
+  const commit = git("rev-parse", "HEAD");
+  return { repo, commit };
+}
+
+describe("prepare", () => {
+  const bunVersion = (): string =>
+    spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim();
+  const stamp = (commit: string, extra: object = {}): string =>
+    `${JSON.stringify({ commit, bunVersion: bunVersion(), nodeMajor: Number(process.versions.node.split(".")[0]), ...extra })}\n`;
+
+  it("reuses a tree whose stamp matches, without fetching or building", () => {
+    const repo = fakeRepo();
+    const dir = tmp();
+    const commit = sha("a");
+    const root = join(dir, commit);
+    write(join(root, ".ready"), stamp(commit));
+    write(join(root, "packages", "cli", "scripts", "copy-assets.mjs"), "");
+    write(
+      join(root, "packages", "cli", "package.json"),
+      JSON.stringify({ name: "navori", version: "9.9.9" }),
+    );
+
+    const result = frozen.prepare({ commit, dir, repo });
+    expect(result.built).toBe(false);
+    expect(result.root).toBe(root);
+    expect(result.cli).toBe(join(root, "packages", "cli", "dist", "index.js"));
+    expect(result.src).toBe(join(root, "packages", "cli", "src"));
+    expect(result.version).toBe("9.9.9");
+    expect(existsSync(join(root, "packages", "core", "core-assets", "a.txt"))).toBe(true);
+  });
+
+  it("refuses a commit without packages/cli/src/index.ts, also when the stamp differs", () => {
+    const { repo, commit } = repoWithoutTs();
+    const dir = tmp();
+
+    expect(() => frozen.prepare({ commit, dir, repo })).toThrow(/no packages\/cli\/src\/index\.ts/);
+
+    // A tree stamped with another bun is not reused: it goes down the same refusal path.
+    write(join(dir, commit, ".ready"), stamp(commit, { bunVersion: "0.0.0" }));
+    expect(() => frozen.prepare({ commit, dir, repo })).toThrow(/no packages\/cli\/src\/index\.ts/);
+  });
+
+  it("rejects a value that is not a sha", () => {
+    expect(() => frozen.prepare({ commit: "main", dir: tmp(), repo: tmp() })).toThrow(/40-hex/);
+  });
+});
+
+describe("formatEnv", () => {
+  it("prints NAVORI_FROZEN_TS and NAVORI_TS_CLI", () => {
+    expect(frozen.formatEnv({ root: "/r", cli: "/r/packages/cli/dist/index.js" })).toBe(
+      "NAVORI_FROZEN_TS=/r\nNAVORI_TS_CLI=/r/packages/cli/dist/index.js\n",
+    );
+  });
+});

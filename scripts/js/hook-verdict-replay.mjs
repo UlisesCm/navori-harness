@@ -17,6 +17,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, normalize as normalizePath, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { prepareRustReplay, runRustHook } from "./rust-hook-adapter.mjs";
+import { frozenRoot } from "./frozen-ts.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
 
@@ -256,7 +257,8 @@ export function createScratch() {
   dirs.cases = join(root, "cases");
   if (existsSync(join(REPO_ROOT, "navori.config.json"))) copyFileSync(join(REPO_ROOT, "navori.config.json"), join(dirs.project, "navori.config.json"));
   spawnSync("git", ["init", "-q"], { cwd: dirs.project, env: { PATH: process.env.PATH ?? "", HOME: dirs.home } });
-  const dist = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
+  // The `navori` the hooks call is the FROZEN TS (`bun run frozen-ts`), not the working tree's dist.
+  const dist = process.env.NAVORI_TS_CLI || join(frozenRoot(), "packages", "cli", "dist", "index.js");
   if (existsSync(dist)) symlinkSync(dist, join(dirs.bin, "navori"));
   // `project` is the template every "repo" case copies: a case never sees another's state files.
   return { ...dirs, cleanup: () => rmSync(root, { recursive: true, force: true }) };

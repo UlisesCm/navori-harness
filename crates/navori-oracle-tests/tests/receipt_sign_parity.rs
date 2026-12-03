@@ -899,3 +899,54 @@ fn a_codex_thread_without_a_review_fails_the_same() {
         },
     );
 }
+
+#[test]
+fn a_config_readconfig_rejects_is_an_uncaught_throw_on_both_sides() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let t = checkout(Origin::None, false, false);
+    let path = t.repo.join("navori.config.json");
+    let good = config(false, false);
+    // Exit 1 and an empty stdout are the contract; the TS stack trace is not, so the message is
+    // compared as a substring (Node appends `JSON.parse`'s wording, the schema issues, the hint).
+    let thrown = |what: &str| {
+        let theirs = NODE
+            .ask(
+                &json!({ "sub": "check", "at": t.text(), "ambient": AMBIENT, "env": {},
+                "args": { "feature": FEATURE } }),
+            )
+            .expect_err(what);
+        let ours = rust(&t, &check()).unwrap_or_else(|| panic!("{what}: Rust answers natively"));
+        assert_eq!((ours.code, ours.stdout.as_str()), (1, ""), "{what}");
+        let message = ours
+            .stderr
+            .trim_end()
+            .strip_prefix("navori-rust: ")
+            .unwrap_or_else(|| panic!("{what}: {}", ours.stderr))
+            .to_owned();
+        // The retired-keys text is localized and per key: only its exit and stdout are pinned.
+        if what != "retired" {
+            assert!(theirs.contains(&message), "{what}: {theirs} vs {message}");
+        }
+    };
+    for (what, text) in [
+        ("not json", "{ not json".to_owned()),
+        ("empty", String::new()),
+        ("schema", r#"{"name":1}"#.to_owned()),
+        ("retired", r#"{"models":{"leader":"x"}}"#.to_owned()),
+    ] {
+        fs::write(&path, text).expect("write");
+        thrown(what);
+    }
+    fs::remove_file(&path).expect("rm");
+    thrown("missing");
+    fs::create_dir(&path).expect("mkdir");
+    thrown("a directory");
+    fs::remove_dir(&path).expect("rmdir");
+    fs::write(&path, good).expect("write");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // Root reads anything: only assert where the mode is honored.
+    if fs::read(&path).is_err() {
+        thrown("unreadable");
+    }
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).expect("chmod");
+}

@@ -618,6 +618,11 @@ fn seal_refuses_in_the_ts_order() {
         json!({ "feature": "other", "verdict": "APPROVED", "findings": [] }).to_string(),
         json!({ "feature": "feat", "verdict": "", "findings": [] }).to_string(),
         json!([1]).to_string(),
+        // M5a: text `JSON.parse` rejects is `undefined`, answered natively, not delegated.
+        "not json".to_owned(),
+        String::new(),
+        "{\"feature\": \"feat\",}".to_owned(),
+        "\u{feff}{}".to_owned(),
     ] {
         fs::write(t.handoffs().join("review_feat.json"), text).expect("write");
         let (ts, _) = same(&t, &who, "seal", &call(&nonce));

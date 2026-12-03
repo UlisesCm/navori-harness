@@ -1,0 +1,240 @@
+#!/usr/bin/env node
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
+import { exitOnHelp } from "./script-help.mjs";
+
+/**
+ * Frozen TS: the reference every differential check compares Rust against.
+ *
+ * The TS code is the one at the commit pinned in `packaging/legacy.json` (the same commit the
+ * release ships as `navori-legacy`), extracted from git into `target/frozen-ts/<commit>/` and built
+ * once. The DATA both sides embed (`packages/core/core-assets`, `packages/plugins/*`,
+ * `crates/ported.json`) is overlaid from the working tree on every run, so the frozen code sees
+ * exactly what the Rust binary embeds (`crates/navori-core/build.rs`) and an asset edit after the
+ * pin is not a divergence. Deleting TS under `packages/cli/src` in dev never changes the reference.
+ */
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const REPO_ROOT = resolve(HERE, "..", "..");
+export const FROZEN_DIR = join(REPO_ROOT, "target", "frozen-ts");
+const LEGACY_PIN = join(REPO_ROOT, "packaging", "legacy.json");
+const SHA = /^[0-9a-f]{40}$/;
+/** Entry point a commit must carry to count as a TS tree (same test as `legacySource`). */
+const TS_ENTRY = join("packages", "cli", "src", "index.ts");
+
+/**
+ * The pinned commit of `packaging/legacy.json`.
+ * @param {string} [path]
+ * @returns {string}
+ */
+export function readPin(path = LEGACY_PIN) {
+  const { commit } = JSON.parse(readFileSync(path, "utf8"));
+  if (typeof commit !== "string" || !SHA.test(commit)) throw new Error(`${path}: "commit" is not a 40-hex sha`);
+  return commit;
+}
+
+/**
+ * Overlay inputs, relative to a repo root: the roots `build.rs` embeds plus the hook manifest.
+ * `packages/plugins/*` is one root per directory, as in `build.rs`.
+ * @param {string} repo
+ * @returns {string[]}
+ */
+export function overlayRoots(repo) {
+  const plugins = join(repo, "packages", "plugins");
+  const dirs = readdirSync(plugins, { withFileTypes: true })
+    .filter((e) => e.isDirectory())
+    .map((e) => join("packages", "plugins", e.name))
+    .sort();
+  return [join("packages", "core", "core-assets"), ...dirs, join("crates", "ported.json")];
+}
+
+/** Dirs a `cpSync` of an overlay root never carries (machine-local installs, not data). */
+const skipInstalled = (src) => !src.split("/").includes("node_modules");
+
+/**
+ * @param {string} dir
+ * @param {string[]} out
+ * @returns {string[]}
+ */
+function listFiles(dir, out = []) {
+  for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const p = join(dir, e.name);
+    if (e.name === "node_modules") continue;
+    if (e.isDirectory()) listFiles(p, out);
+    else if (e.isFile()) out.push(p);
+  }
+  return out;
+}
+
+/**
+ * sha256 over the path and bytes of every overlay input under `repo`.
+ * @param {string} repo
+ * @returns {string}
+ */
+export function overlayHash(repo) {
+  const h = createHash("sha256");
+  for (const root of overlayRoots(repo)) {
+    const abs = join(repo, root);
+    const files = statSync(abs).isDirectory() ? listFiles(abs) : [abs];
+    for (const f of files) {
+      h.update(`${relative(repo, f)}\0`);
+      h.update(readFileSync(f));
+      h.update("\0");
+    }
+  }
+  return h.digest("hex");
+}
+
+/**
+ * Adds or replaces (never deletes) the data of `repo` in the frozen tree `root` and re-runs the frozen
+ * `copy-assets.mjs` so `dist/assets` matches. A no-op when the overlay hash is unchanged.
+ * @param {string} root frozen tree
+ * @param {string} [repo]
+ * @returns {boolean} whether the overlay was (re)applied
+ */
+export function overlay(root, repo = REPO_ROOT) {
+  const stampPath = join(root, ".overlay");
+  const hash = overlayHash(repo);
+  if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === hash) return false;
+  // Add or replace only, never delete: an asset the pin has and dev retired stays in the frozen
+  // tree, or the frozen render would hit ENOENT on a file it still lists.
+  mkdirSync(join(root, "packages", "plugins"), { recursive: true });
+  for (const rel of overlayRoots(repo)) {
+    cpSync(join(repo, rel), join(root, rel), { recursive: true, filter: skipInstalled });
+  }
+  // The frozen build copies the plugins once; the overlay replaced them, so refresh dist/assets.
+  run("node", ["scripts/copy-assets.mjs"], join(root, "packages", "cli"), true);
+  writeFileSync(stampPath, hash);
+  return true;
+}
+
+/**
+ * @param {string} cmd
+ * @param {string[]} args
+ * @param {string} cwd
+ * @param {boolean} [quiet] send the child's stdout to stderr so `--env` output stays clean
+ * @returns {string}
+ */
+function run(cmd, args, cwd, quiet = false) {
+  const r = spawnSync(cmd, args, { cwd, encoding: "utf8", stdio: ["ignore", quiet ? 2 : "inherit", "inherit"] });
+  if (r.status !== 0) throw new Error(`${cmd} ${args.join(" ")} failed (exit ${r.status}) in ${cwd}`);
+  return r.stdout ?? "";
+}
+
+/**
+ * @param {string[]} args
+ * @param {string} cwd
+ * @returns {{ status: number | null, stdout: string }}
+ */
+function git(args, cwd) {
+  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
+  return { status: r.status, stdout: r.stdout ?? "" };
+}
+
+/**
+ * Makes sure the object of `commit` is in the local repo; fetches that single commit if not.
+ * @param {string} commit
+ * @param {string} repo
+ */
+function ensureCommit(commit, repo) {
+  if (git(["cat-file", "-e", `${commit}^{commit}`], repo).status === 0) return;
+  process.stderr.write(`frozen-ts: fetching ${commit}\n`);
+  run("git", ["fetch", "--no-tags", "--depth=1", "origin", commit], repo, true);
+  if (git(["cat-file", "-e", `${commit}^{commit}`], repo).status !== 0) throw new Error(`commit ${commit} is not available`);
+}
+
+/** The build identity a stamp records: a different bun or node major rebuilds the tree. */
+function currentStamp(commit) {
+  const bun = spawnSync("bun", ["--version"], { encoding: "utf8" });
+  if (bun.status !== 0) throw new Error("bun is required to build the frozen TS tree");
+  return { commit, bunVersion: bun.stdout.trim(), nodeMajor: Number(process.versions.node.split(".")[0]) };
+}
+
+/**
+ * Prepares `target/frozen-ts/<commit>/`: extract, install, build (only when the `.ready` stamp is
+ * missing or different), then overlay the current data.
+ * @param {{ commit?: string, dir?: string, repo?: string }} [opts] `dir` and `repo` override the cache
+ *   parent and the git/data repo (tests)
+ * @returns {{ root: string, commit: string, cli: string, src: string, version: string, built: boolean }}
+ */
+export function prepare(opts = {}) {
+  const repo = opts.repo ?? REPO_ROOT;
+  const commit = opts.commit ?? readPin(join(repo, "packaging", "legacy.json"));
+  if (!SHA.test(commit)) throw new Error(`"${commit}" is not a 40-hex sha`);
+  const root = join(opts.dir ?? FROZEN_DIR, commit);
+  const stamp = currentStamp(commit);
+  const stampPath = join(root, ".ready");
+  let built = false;
+  const ready = existsSync(stampPath) && readFileSync(stampPath, "utf8") === `${JSON.stringify(stamp)}\n`;
+  if (!ready) {
+    ensureCommit(commit, repo);
+    if (git(["cat-file", "-e", `${commit}:${TS_ENTRY.split("\\").join("/")}`], repo).status !== 0) {
+      throw new Error(`commit ${commit} has no ${TS_ENTRY}: it is not a TS tree`);
+    }
+    rmSync(root, { recursive: true, force: true });
+    mkdirSync(root, { recursive: true });
+    const archive = spawnSync("sh", ["-c", `git archive ${commit} | tar -x -C "${root}"`], { cwd: repo, stdio: "inherit" });
+    if (archive.status !== 0) throw new Error(`git archive ${commit} failed`);
+    // --ignore-scripts: no hooks:install into a shared .git (same recipe as `dist-assemble legacy`).
+    run("bun", ["install", "--frozen-lockfile", "--ignore-scripts"], root, true);
+    run("bun", ["run", "build"], join(root, "packages", "cli"), true);
+    writeFileSync(stampPath, `${JSON.stringify(stamp)}\n`);
+    built = true;
+  }
+  overlay(root, repo);
+  const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
+  return {
+    root,
+    commit,
+    cli: join(root, "packages", "cli", "dist", "index.js"),
+    src: join(root, "packages", "cli", "src"),
+    version,
+    built,
+  };
+}
+
+/**
+ * Where an already prepared tree lives: `$NAVORI_FROZEN_TS`, else the pin's cache dir.
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {string}
+ */
+export function frozenRoot(env = process.env) {
+  return env.NAVORI_FROZEN_TS || join(FROZEN_DIR, readPin());
+}
+
+/**
+ * `--env` output: the two variables the Rust tests and the oracle read.
+ * @param {{ root: string, cli: string }} result
+ * @returns {string}
+ */
+export function formatEnv(result) {
+  return `NAVORI_FROZEN_TS=${result.root}\nNAVORI_TS_CLI=${result.cli}\n`;
+}
+
+const USAGE = `usage: node scripts/js/frozen-ts.mjs [--commit <sha>] [--env]
+  Prepares target/frozen-ts/<commit>/ (default: the pin of packaging/legacy.json): the TS of that
+  commit, built, with the current assets and crates/ported.json overlaid.
+  --env   print NAVORI_FROZEN_TS and NAVORI_TS_CLI as KEY=VALUE lines (for $GITHUB_ENV / eval)
+  Default output: JSON { root, commit, cli, src, version }.`;
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  exitOnHelp(argv, USAGE);
+  try {
+    const at = argv.indexOf("--commit");
+    const result = prepare({ commit: at === -1 ? undefined : argv[at + 1] });
+    if (argv.includes("--env")) {
+      process.stdout.write(formatEnv(result));
+    } else {
+      const { built: _built, ...info } = result;
+      process.stdout.write(`${JSON.stringify(info, null, 2)}\n`);
+    }
+  } catch (err) {
+    process.stderr.write(`frozen-ts: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+  }
+}

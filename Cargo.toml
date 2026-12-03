@@ -24,6 +24,8 @@ regex = "=1.13.1"
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 # Local time for backup names, as `new Date()` reads it: `TZ`, then `/etc/localtime` (spec 0058 D24).
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# SIGINT/SIGTERM relay of the gate chain runner (spec 0070 A1); its safe iterator API only.
+signal-hook = "=0.4.6"
 
 # Deviations need `#[allow(<lint>, reason = "...")]` at the same site (R16).
 [workspace.lints.rust]
