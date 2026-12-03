@@ -16,7 +16,7 @@ use super::native_actor::env_var;
 use super::review::{iso_now, parse_sidecar};
 use super::review_edit_binding::Host;
 use super::review_evidence::{
-    EvidenceOptions, Stamp, current_identity_full, parse_evidence, read_stamp, review_gate_digest,
+    EvidenceOptions, Stamp, current_identity_full, parse_evidence, read_stamp, review_gate_check,
     same_identity, sha256, uuid,
 };
 use crate::fs::{Fs as _, RealFs, Syscall, node_message};
@@ -299,10 +299,11 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     ) {
         return say(&message);
     }
-    // The TS re-verifies what it just wrote and refuses with the failed check's message; this
-    // port reports the generic one (the check itself is the same).
-    match review_gate_digest(&ready.root, &ready.stamp, Some(req.target)) {
-        Ok(Some(_)) => Reviewed::Done(done),
+    // The TS re-verifies what it just wrote and refuses with the failed check's message. A
+    // throw it does not word itself (zod, filesystem) keeps the generic one.
+    match review_gate_check(&ready.root, &ready.stamp, Some(req.target)) {
+        Ok(Ok(_)) => Reviewed::Done(done),
+        Ok(Err(Some(message))) => say(&message),
         _ => say("gate run does not match this review"),
     }
 }

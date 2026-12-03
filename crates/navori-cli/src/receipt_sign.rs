@@ -13,6 +13,9 @@ use navori_core::process::RealRunner;
 
 use crate::handoff::parse_leaf;
 use crate::native_io::Output;
+use crate::receipt_usage::{
+    CHECK, RECEIPT_PARENT, SIGN, before_separator, help_usage, missing_option,
+};
 use crate::{NativeCall, Outcome};
 
 /// The string options `sign` declares (`--feature` is one of them, not a positional).
@@ -73,25 +76,27 @@ fn execute(argv: &[&str], action: Action, process_cwd: &str) -> Option<Output> {
     let [receipt, name, rest @ ..] = argv else {
         return None;
     };
-    let (leaf, strings) = match action {
-        Action::Sign => ("sign", SIGN_STRINGS),
-        Action::Check => ("check", CHECK_STRINGS),
+    let (leaf, strings, def) = match action {
+        Action::Sign => ("sign", SIGN_STRINGS, &SIGN),
+        Action::Check => ("check", CHECK_STRINGS, &CHECK),
     };
-    if (*receipt, *name) != ("receipt", leaf) || rest.contains(&"--") {
+    if (*receipt, *name) != ("receipt", leaf) {
         return None;
     }
+    if let Some(usage) = help_usage(rest, def, RECEIPT_PARENT) {
+        return Some(usage);
+    }
+    // citty stops at `--`; an undeclared positional is ignored.
+    let rest = before_separator(rest);
     let (tokens, include_consumed) = if action == Action::Check {
         without_include_consumed(rest, strings)
     } else {
         (rest.to_vec(), false)
     };
     let options = parse_leaf(&tokens, strings)?;
-    // An undeclared positional is citty's to read; a missing required `--feature` is its usage
-    // error: both are the TS's.
-    if options.feature.is_some() {
-        return None;
-    }
-    let feature = options.get("feature")?;
+    let Some(feature) = options.get("feature") else {
+        return Some(missing_option(def, RECEIPT_PARENT, "feature"));
+    };
     let env = process_env();
     let invocation = Invocation {
         action,
@@ -118,6 +123,7 @@ fn execute(argv: &[&str], action: Action, process_cwd: &str) -> Option<Output> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
 
@@ -125,18 +131,7 @@ mod tests {
     fn only_the_certain_shapes_run_here() {
         let cwd = "/";
         for (action, delegated) in [
-            (Action::Sign, &["receipt", "sign"][..]),
-            (Action::Sign, &["receipt", "sign", "f"]),
-            (Action::Sign, &["receipt", "sign", "--feature"]),
-            (Action::Sign, &["receipt", "sign", "--feature", "f", "--"]),
-            (
-                Action::Sign,
-                &["receipt", "sign", "--feature", "f", "--help"],
-            ),
-            (
-                Action::Sign,
-                &["receipt", "sign", "--feature", "f", "extra"],
-            ),
+            (Action::Sign, &["receipt", "sign", "--feature"][..]),
             (
                 Action::Sign,
                 &["receipt", "sign", "--feature=a", "--feature=b"],
@@ -178,6 +173,31 @@ mod tests {
         ] {
             assert!(execute(delegated, action, cwd).is_none(), "{delegated:?}");
         }
+    }
+
+    #[test]
+    fn usage_errors_are_answered_like_citty() {
+        let usage = |argv: &[&str], action| execute(argv, action, "/");
+        // Missing required `--feature`, with or without an undeclared positional.
+        for argv in [&["receipt", "sign"][..], &["receipt", "sign", "f"]] {
+            let out = usage(argv, Action::Sign).expect("usage");
+            assert_eq!(out.code, 1);
+            assert_eq!(out.stderr, "Missing required argument: --feature\n");
+            assert!(
+                out.stdout
+                    .contains("receipt sign [OPTIONS] --feature=<feature>")
+            );
+        }
+        // `--help` is usage with exit 0, wherever it sits; `--` ends the options.
+        let help = usage(
+            &["receipt", "check", "--feature", "f", "--help"],
+            Action::Check,
+        )
+        .expect("help");
+        assert_eq!((help.code, help.stderr.as_str()), (0, ""));
+        let after =
+            usage(&["receipt", "check", "--", "--feature", "f"], Action::Check).expect("usage");
+        assert_eq!(after.code, 1);
     }
 
     #[test]

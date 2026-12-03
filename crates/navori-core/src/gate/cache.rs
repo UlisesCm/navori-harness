@@ -182,16 +182,21 @@ pub fn pass_sentinel(kind: &str, fingerprint: &str) -> String {
     format!("[navori gate] PASS {kind} {fingerprint}")
 }
 
-/// `readFileSync(path, "utf8")` then `JSON.parse`: `Ok(None)` when the read fails. Text
-/// [`js_json::parse`] refuses is [`Delegate`], invalid JSON included: telling the two apart is
-/// the TS's job, and the probe only gets slower.
+/// `readFileSync(path, "utf8")` then `JSON.parse`: `Ok(None)` when the read fails or the text is
+/// not JSON (the TS catches both). Text [`js_json::parse`] refuses for a limit of its own is
+/// [`Delegate`].
 fn read_json(path: &Path) -> Result<Option<JsValue>, Delegate> {
     let Ok(bytes) = fs::read(path) else {
         return Ok(None);
     };
-    js_json::parse(&String::from_utf8_lossy(&bytes))
-        .map(Some)
-        .ok_or(Delegate)
+    let text = String::from_utf8_lossy(&bytes);
+    match js_json::parse(&text) {
+        Some(value) => Ok(Some(value)),
+        // `JSON.parse` throws and `readEntries` catches it: an empty record (spec 0070 M5a).
+        None if crate::plan::gate_decision::json_rejected(&text) => Ok(None),
+        // A limit of the Rust parser (lone surrogate, nesting, number range): the TS reads it.
+        None => Err(Delegate),
+    }
 }
 
 /// `readEntries`' file: unreadable, or behind a symlink, is an empty record.

@@ -11,6 +11,7 @@ pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
 pub mod facts_cache;
+pub mod gate;
 pub mod gate_foreign;
 pub mod gate_probe;
 pub mod gate_run;
@@ -37,6 +38,7 @@ pub mod receipt_ci;
 pub mod receipt_gate;
 pub mod receipt_review;
 pub mod receipt_sign;
+pub mod receipt_usage;
 pub mod remove;
 pub mod render;
 pub mod scan;
@@ -111,6 +113,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["audit"],
         run: audit_arm::run,
+    },
+    NativeCommand {
+        path: &["gate"],
+        run: gate::run,
     },
     NativeCommand {
         path: &["gate", "fast"],
@@ -251,6 +257,14 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["handoff"],
         run: handoff::run_group,
+    },
+    NativeCommand {
+        path: &["receipt", "review"],
+        run: receipt_usage::run_review,
+    },
+    NativeCommand {
+        path: &["receipt"],
+        run: receipt_usage::run_receipt,
     },
     NativeCommand {
         path: &["receipt", "review", "begin"],

@@ -1,0 +1,186 @@
+//! `navori gate <kind>`, the router (spec 0070 M5a): `gate.ts` is one leaf with a positional kind,
+//! so the manifest's `gate` node routes by it. `fast`/`full`, `probe` and `foreign` run in their
+//! own modules; an unknown kind is answered here as `gate.ts` does.
+//!
+//! `gate` with no kind and `gate --help` print citty's usage, whose `--cwd` default is the
+//! directory of the process (`ArgKind::StringDefaultCwd`). A directory that is not ASCII or
+//! cannot be read is the TS's: citty pads with UTF-16 lengths and Node throws on a lost cwd.
+
+use std::ffi::OsString;
+use std::io::Write as _;
+use std::process::ExitCode;
+
+use crate::help::{ArgDef, ArgKind, CommandDef, Parent};
+use crate::native_io::Output;
+use crate::{NativeCall, Outcome, gate_foreign, gate_probe, gate_run};
+
+const fn arg(name: &'static str, kind: ArgKind, description: &'static str) -> ArgDef {
+    ArgDef {
+        name,
+        kind,
+        description,
+    }
+}
+
+/// The `gate` leaf of `commands/gate.ts`, as citty renders it.
+const GATE_LEAF: CommandDef = CommandDef {
+    name: "gate",
+    description: "Run qualityGate.<fast|full>, or `foreign` for a registered destination repo (hooks only); full output goes to a log, stdout gets a verdict",
+    args: &[
+        arg("kind", ArgKind::Positional, "fast | full | probe | foreign"),
+        arg(
+            "force",
+            ArgKind::Boolean,
+            "Run even when a cached green matches",
+        ),
+        arg(
+            "index",
+            ArgKind::Boolean,
+            "probe: key on the index (git pre-commit)",
+        ),
+        arg(
+            "clean",
+            ArgKind::Boolean,
+            "probe: index, working tree and record must agree",
+        ),
+        arg("cwd", ArgKind::StringDefaultCwd, "Project root"),
+        arg(
+            "review-feature",
+            ArgKind::String,
+            "full: correlate this run to a review begin",
+        ),
+        arg(
+            "review-nonce",
+            ArgKind::String,
+            "full: nonce returned by receipt review begin",
+        ),
+        arg(
+            "target",
+            ArgKind::String,
+            "Review target branch (required with --review-feature)",
+        ),
+        arg(
+            "dir",
+            ArgKind::String,
+            "Review state directory (with --review-feature)",
+        ),
+    ],
+    sub_commands: &[],
+};
+
+const ROOT: Parent<'static> = Parent {
+    name: "navori",
+    version: Some(navori_core::VERSION),
+};
+
+/// `gate` alone (citty's missing-positional error) or `gate --help`/`-h`; `None` for anything
+/// else, or where the usage cannot be rendered like the TS.
+fn usage(args: &[OsString]) -> Option<Output> {
+    let cwd = std::env::current_dir().ok()?;
+    if !cwd.to_str()?.is_ascii() {
+        return None;
+    }
+    match args {
+        [gate] if gate == "gate" => Some(Output::usage(
+            &GATE_LEAF,
+            ROOT,
+            Some("Missing required positional argument: KIND".to_owned()),
+        )),
+        [gate, help] if gate == "gate" && (help == "--help" || help == "-h") => {
+            Some(Output::usage(&GATE_LEAF, ROOT, None))
+        }
+        _ => None,
+    }
+}
+
+/// What `gate.ts` prints for a kind it does not know.
+fn unknown_kind(kind: &str) -> String {
+    format!("navori gate: unknown kind \"{kind}\" (expected fast | full | probe | foreign)\n")
+}
+
+/// `gate` with the kind as its first argument; anything else is the TS's.
+#[must_use]
+pub fn run(call: &NativeCall<'_>) -> Outcome {
+    if let Some(output) = usage(call.args) {
+        return crate::outcome(Some(output.emit()));
+    }
+    match call.args {
+        [gate, kind, rest @ ..] if gate == "gate" => route(call, kind, rest),
+        _ => Outcome::Delegate,
+    }
+}
+
+fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
+    let Some(kind) = kind.to_str() else {
+        return Outcome::Delegate;
+    };
+    match kind {
+        "fast" | "full" => gate_run::run(call),
+        "probe" => gate_probe::run(call),
+        "foreign" => gate_foreign::run(call),
+        // `--help`, a flag before the kind, or any flag at all (the review check runs first in the
+        // TS, and `--cwd` could be what citty reads as the kind) is the TS's.
+        kind if kind.starts_with('-') || !rest.is_empty() => Outcome::Delegate,
+        kind => {
+            let _ = std::io::stderr()
+                .lock()
+                .write_all(unknown_kind(kind).as_bytes());
+            Outcome::Exit(ExitCode::from(2))
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod tests {
+    use super::{GATE_LEAF, ROOT, unknown_kind, usage};
+    use crate::help::{Paint, render_usage};
+    use std::ffi::OsString;
+
+    /// The usage of the TS (`NO_COLOR=1`, captured in a directory later replaced by `{cwd}`).
+    const FIXTURE: &str = include_str!("../tests/fixtures/receipt_usage.json");
+
+    /// Trailing blanks are padding that depends on the length of the directory.
+    fn unpadded(text: &str) -> String {
+        text.lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_unknown_kind_line_is_the_ts_one() {
+        // `gate_router_parity` runs the TS for the same bytes.
+        assert_eq!(
+            unknown_kind("x"),
+            "navori gate: unknown kind \"x\" (expected fast | full | probe | foreign)\n"
+        );
+    }
+
+    #[test]
+    fn the_usage_is_the_ts_one_with_the_process_directory_as_default() {
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).expect("fixture");
+        let cwd = std::env::current_dir().expect("cwd");
+        let cwd = cwd.to_str().expect("utf8");
+        assert!(cwd.is_ascii(), "the test needs an ASCII directory");
+        let expected = fixture["gate_leaf"]
+            .as_str()
+            .expect("gate")
+            .replace("{cwd}", cwd);
+        let rendered = format!(
+            "{}\n\n",
+            render_usage(&GATE_LEAF, ROOT, Paint { color: false })
+        );
+        assert_eq!(unpadded(&rendered), unpadded(&expected));
+        let args: Vec<OsString> = vec!["gate".into(), "--help".into()];
+        let help = usage(&args).expect("help");
+        assert_eq!((help.code, help.stderr.as_str()), (0, ""));
+        let bare = usage(&args[..1]).expect("missing kind");
+        assert_eq!(bare.code, 1);
+        assert_eq!(
+            Some(bare.stderr.as_str()),
+            fixture["gate_leaf_missing_kind_stderr"].as_str()
+        );
+        assert!(usage(&["gate".into(), "fast".into()]).is_none());
+    }
+}

@@ -168,8 +168,9 @@ impl Case {
         self
     }
 
-    /// Writes the repo and returns its layout.
-    fn write(&self) -> Result<Layout, String> {
+    /// Writes the repo and returns its layout, or `None` (after removing what it wrote) when the
+    /// filesystem rejects a non-UTF-8 name of `raw_files` (APFS answers `EILSEQ`, #1885).
+    fn write(&self) -> Result<Option<Layout>, String> {
         let base = std::env::temp_dir().join(format!(
             "navori-doctor-assets-{}-{}-{}",
             self.name.replace(['/', ' '], "-"),
@@ -205,10 +206,15 @@ impl Case {
         for (rel, body) in &self.raw_files {
             use std::os::unix::ffi::OsStrExt;
             let path = layout.root.join(std::ffi::OsStr::from_bytes(rel));
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let created = std::fs::create_dir_all(path.parent().unwrap_or(&layout.root))
+                .and_then(|()| std::fs::write(&path, body));
+            match created {
+                Err(e) if e.raw_os_error() == Some(EILSEQ) => {
+                    let _ = std::fs::remove_dir_all(&layout.base);
+                    return Ok(None);
+                }
+                other => other.map_err(|e| e.to_string())?,
             }
-            std::fs::write(&path, body).map_err(|e| e.to_string())?;
         }
         for name in &self.bins {
             put(&layout.bin, name, "#!/bin/sh\n")?;
@@ -220,9 +226,15 @@ impl Case {
                 git(&layout.root, &["add", "-f", "--", rel])?;
             }
         }
-        Ok(layout)
+        Ok(Some(layout))
     }
 }
+
+/// `EILSEQ`, the errno a filesystem that only takes UTF-8 names (APFS) gives for any other.
+#[cfg(target_os = "macos")]
+const EILSEQ: i32 = 92;
+#[cfg(not(target_os = "macos"))]
+const EILSEQ: i32 = 84;
 
 struct Layout {
     base: PathBuf,
@@ -566,7 +578,14 @@ fn is_trivial(value: &Value) -> bool {
 }
 
 fn check(case: &Case) -> Result<(), String> {
-    let layout = case.write()?;
+    let Some(layout) = case.write()? else {
+        // Never a silent skip: the reason is printed, and the other cases still compare.
+        eprintln!(
+            "[{}] skipped: the filesystem rejects non-UTF-8 names (EILSEQ)",
+            case.name
+        );
+        return Ok(());
+    };
     let result = check_in(case, &layout);
     if result.is_ok() {
         let _ = std::fs::remove_dir_all(&layout.base);
@@ -1159,6 +1178,23 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
     ])
 }
 
+/// Only `EILSEQ` turns a raw name into a skipped case: any other write error still aborts.
+#[test]
+fn a_raw_write_error_other_than_eilseq_aborts() {
+    // The parent of the raw path is a regular file, so the write fails with ENOTDIR.
+    let probe = case("raw-enotdir", json!({}))
+        .file("plain", "x")
+        .raw(b"plain/child", b"x");
+    match probe.write() {
+        Err(_) => {}
+        Ok(Some(layout)) => {
+            let _ = std::fs::remove_dir_all(&layout.base);
+            panic!("the write should have failed");
+        }
+        Ok(None) => panic!("ENOTDIR must abort, not skip"),
+    }
+}
+
 #[test]
 fn flat_skills() -> Result<(), String> {
     run_all(vec![
@@ -1386,7 +1422,7 @@ fn ignore_files() -> Result<(), String> {
     // A healthy block, written from the Rust body; the TS must agree it is healthy.
     let body = {
         let probe = case("probe", cfg("local"));
-        let layout = probe.write()?;
+        let layout = probe.write()?.ok_or("probe has no raw names")?;
         let bytes =
             std::fs::read(layout.root.join("navori.config.json")).map_err(|e| e.to_string())?;
         let parsed = config::read(&bytes).map_err(|e| format!("{e:?}"))?;
