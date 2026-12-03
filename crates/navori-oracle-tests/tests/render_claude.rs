@@ -455,7 +455,8 @@ fn build_repo(root: &Path, recipe: &Recipe, target: &str) {
         };
         // Divergence retire-strip-user-text: a user tail on a file the target plan retires or
         // orphans is cut around by Rust and deleted by the pinned TS; live files keep it.
-        if *kind == 1 && !live.contains(rel.as_str()) && support::declared("retire-strip-user-text") {
+        if *kind == 1 && !live.contains(rel.as_str()) && support::declared("retire-strip-user-text")
+        {
             continue;
         }
         match kind {

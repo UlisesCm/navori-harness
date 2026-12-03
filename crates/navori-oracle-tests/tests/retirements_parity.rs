@@ -125,10 +125,22 @@ enum Shape {
 /// them): the empty `hash=`, the stale hash on another id's block and the start line, swapped for their pristine twin while the divergence
 /// is declared.
 const RAW: [(&str, bool); 4] = [
-    ("<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n", false),
-    ("<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n", true),
-    ("<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n", true),
-    ("# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n", true),
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        false,
+    ),
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n",
+        true,
+    ),
 ];
 
 /// Which marker id the block carries.
