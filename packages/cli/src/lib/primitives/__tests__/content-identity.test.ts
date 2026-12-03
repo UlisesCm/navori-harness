@@ -167,6 +167,15 @@ describe("contentIdentity", () => {
     expect(ok(contentIdentity(cwd, { target: "main" })).base).toBe(git(cwd, "rev-parse", "HEAD"));
   });
 
+  // #1878
+  it("normalizes a target written as origin/<branch> to <branch>", () => {
+    const cwd = fixture();
+    git(cwd, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const head = git(cwd, "rev-parse", "HEAD");
+    expect(ok(contentIdentity(cwd, { target: "origin/main" })).base).toBe(head);
+    expect(ok(contentIdentity(cwd, { target: "main" })).base).toBe(head);
+  });
+
   // Covers: R16
   it("is unavailable, never partial, past the byte budget or the timeout, and outside a checkout", () => {
     const cwd = fixture();

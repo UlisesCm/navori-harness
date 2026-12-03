@@ -143,7 +143,8 @@ export function contentIdentity(
     const base = options.target
       ? (run(
           cwd,
-          ["rev-parse", "--verify", "-q", `origin/${options.target}`],
+          // A target written as `origin/<branch>` names the same branch (#1878).
+          ["rev-parse", "--verify", "-q", `origin/${options.target.replace(/^origin\//, "")}`],
           deadline,
           undefined,
           true,

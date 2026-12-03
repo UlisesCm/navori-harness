@@ -1,7 +1,7 @@
 //! The publication receipt check (`lib/diagnose/receipt.ts`, spec 0060 T10/T11): the evidence
 //! identity (`evidenceIdentity`) and `checkReceipt` in its read-only mode, the one `plan resume`
-//! uses. `sign`, a non-read-only `check` (it fetches and writes git objects) and the audit
-//! observer stay in the TS.
+//! uses. The writing `check` (it fetches and writes git objects, spec 0070 T4) shares the same
+//! body; `sign` lives in [`super::receipt_sign`].
 //!
 //! Git runs through a [`ProcessRunner`] (D42) with the TS's flags. A failure whose message is
 //! git's stderr (which the runner does not carry) or Node's is [`Unmodeled`], and the caller
@@ -20,7 +20,7 @@ use crate::handoff::review_evidence::{EvidenceOptions, codex_thread, review_evid
 use crate::js_json::{JsObject, JsValue};
 use crate::posix::{js_trim, relative, resolve};
 use crate::process::{Env, ProcessRunner, Request};
-use crate::state_files::{Refusal, StateRoot, artifact_path, resolve_state_root};
+use crate::state_files::{Refusal, StateRoot, artifact_path, plan_state_dirs, resolve_state_root};
 
 /// `LOCKFILES` (`lib/diagnose/detect.ts`), in its order.
 pub const LOCKFILES: [&str; 5] = [
@@ -41,6 +41,9 @@ const PROGRESS_DIRS: [&str; 4] = [
     ".navori/state/",
     "progress/",
 ];
+
+/// The `gate=` of a receipt whose full gate is the CI run (`receipt ci`).
+pub(super) const CI_GATE: &str = "ci";
 
 fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
@@ -98,7 +101,7 @@ pub struct ReceiptResult {
     pub fresh: bool,
     pub stale: Vec<&'static str>,
     pub consumed: bool,
-    /// `full`, `scoped` or `null`.
+    /// `full`, `scoped`, `ci` or `null`.
     pub gate_kind: Option<&'static str>,
     pub error: Option<String>,
 }
@@ -108,7 +111,7 @@ fn opt_string(value: Option<&String>) -> JsValue {
 }
 
 impl ReceiptResult {
-    fn error(target: &str, message: String) -> Self {
+    pub(super) fn error(target: &str, message: String) -> Self {
         Self {
             target: target.to_owned(),
             target_sha: None,
@@ -196,7 +199,7 @@ pub struct CheckOptions<'a> {
 }
 
 /// Why a step stopped: a message the TS puts in `result.error`, or [`Unmodeled`].
-enum Stop {
+pub(super) enum Stop {
     Message(String),
     Unmodeled,
 }
@@ -207,17 +210,17 @@ impl From<Unmodeled> for Stop {
     }
 }
 
-fn refusal(r: Refusal) -> Stop {
+pub(super) fn refusal(r: Refusal) -> Stop {
     match r {
         Refusal::Message(m) => Stop::Message(m),
         Refusal::Unmodeled => Stop::Unmodeled,
     }
 }
 
-type Step<T> = Result<T, Stop>;
+pub(super) type Step<T> = Result<T, Stop>;
 
 /// `git(cwd, args, nul, deadline)`: an `Err` is any throw, so callers that catch it can.
-struct Git<'a> {
+pub(super) struct Git<'a> {
     cwd: &'a Path,
     runner: &'a dyn ProcessRunner,
     env: Vec<(OsString, OsString)>,
@@ -226,7 +229,7 @@ struct Git<'a> {
 }
 
 impl<'a> Git<'a> {
-    fn new(cwd: &'a Path, options: &CheckOptions<'a>) -> Self {
+    pub(super) fn new(cwd: &'a Path, options: &CheckOptions<'a>) -> Self {
         let has_path = options
             .env
             .iter()
@@ -247,7 +250,7 @@ impl<'a> Git<'a> {
         }
     }
 
-    fn run(&self, args: &[&str], nul: bool) -> Step<String> {
+    pub(super) fn run(&self, args: &[&str], nul: bool) -> Step<String> {
         let timeout = match self.deadline {
             Some(deadline) => {
                 let now = Instant::now();
@@ -292,7 +295,7 @@ fn paths_from_nul(value: &str) -> Vec<String> {
 }
 
 /// `validatePath(cwd, path)`.
-fn validate_path(cwd: &str, path: &str) -> Step<()> {
+pub(super) fn validate_path(cwd: &str, path: &str) -> Step<()> {
     if path.contains(['\n', '\r']) {
         let quoted = JsValue::string(path)
             .stringify(None)
@@ -308,21 +311,23 @@ fn validate_path(cwd: &str, path: &str) -> Step<()> {
     Ok(())
 }
 
-/// `liveBlob(cwd, path, { readOnly: true })`.
-fn live_blob(git: &Git<'_>, cwd: &str, path: &str) -> Step<String> {
+/// `liveBlob(cwd, path, options)`: `--no-filters` when read-only, `-w` (the approved bytes are
+/// stored so a later drift can be inspected) otherwise.
+pub(super) fn live_blob(git: &Git<'_>, cwd: &str, path: &str, write: bool) -> Step<String> {
     let meta = std::fs::symlink_metadata(resolve(cwd, path)).map_err(|_| Stop::Unmodeled)?;
     if !meta.is_file() {
         return Err(Stop::Message(format!(
             "unsupported non-regular file: {path}"
         )));
     }
-    git.run(&["hash-object", "--no-filters", "--", path], false)
+    let flag = if write { "-w" } else { "--no-filters" };
+    git.run(&["hash-object", flag, "--", path], false)
 }
 
-struct Inspected {
-    target_sha: String,
-    head_sha: String,
-    paths: Vec<String>,
+pub(super) struct Inspected {
+    pub(super) target_sha: String,
+    pub(super) head_sha: String,
+    pub(super) paths: Vec<String>,
 }
 
 /// `/^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])/`.
@@ -344,10 +349,14 @@ fn raw_record(record: &str) -> Option<(&str, &str, &str, &str, char)> {
     .then_some((old_mode, new_mode, old_blob, new_blob, status))
 }
 
-/// `inspect(options)` with `readOnly`: no fetch.
-fn inspect(git: &Git<'_>, cwd: &str, target: &str) -> Step<Inspected> {
+/// `inspect(options)`: with `fetch` (not read-only) an `origin` remote is fetched first. A failed
+/// fetch is [`Stop::Unmodeled`]: its message is git's stderr, which the runner drops.
+pub(super) fn inspect(git: &Git<'_>, cwd: &str, target: &str, fetch: bool) -> Step<Inspected> {
     let remotes = git.run(&["remote"], false)?;
     let (reference, label) = if remotes.split('\n').any(|r| r == "origin") {
+        if fetch {
+            git.run(&["fetch", "origin", target], false)?;
+        }
         (format!("origin/{target}"), format!("origin/{target}"))
     } else {
         let local = format!("refs/heads/{target}");
@@ -448,11 +457,12 @@ fn inspect(git: &Git<'_>, cwd: &str, target: &str) -> Step<Inspected> {
     })
 }
 
-struct Header {
-    version: f64,
-    feature: String,
-    gate: Option<String>,
-    inputs: Option<String>,
+pub(super) struct Header {
+    pub(super) version: f64,
+    pub(super) feature: String,
+    pub(super) base: Option<String>,
+    pub(super) gate: Option<String>,
+    pub(super) inputs: Option<String>,
 }
 
 fn header_re() -> Option<Regex> {
@@ -471,8 +481,11 @@ fn record_re() -> Option<Regex> {
     .ok()
 }
 
-/// `readReceiptFile(path)`: the header and the records in `Map` insertion order.
-fn read_receipt(path: &str) -> Step<(Header, Vec<(String, String)>)> {
+/// What `readReceiptFile` returns: the header and the records in `Map` insertion order.
+pub(super) type Receipt = (Header, Vec<(String, String)>);
+
+/// `readReceiptFile(path)`.
+pub(super) fn read_receipt(path: &str) -> Step<Receipt> {
     if std::fs::metadata(path).is_err() {
         return Err(Stop::Message("receipt is absent".into()));
     }
@@ -491,6 +504,7 @@ fn read_receipt(path: &str) -> Step<(Header, Vec<(String, String)>)> {
             .and_then(|v| v.parse().ok())
             .ok_or(Stop::Unmodeled)?,
         feature: group(2).ok_or_else(malformed)?,
+        base: group(3),
         gate: group(4),
         inputs: group(5),
     };
@@ -510,21 +524,85 @@ fn read_receipt(path: &str) -> Step<(Header, Vec<(String, String)>)> {
     Ok((header, records))
 }
 
-fn exists(path: &str) -> bool {
+pub(super) fn exists(path: &str) -> bool {
     std::fs::metadata(path).is_ok()
 }
 
 /// `checkReceipt({ ...options, readOnly: true })`; `None` hands the call to the TS.
 #[must_use]
 pub fn check_receipt(options: &CheckOptions<'_>) -> Option<ReceiptResult> {
-    match check(options) {
+    check_receipt_with(options, false)
+}
+
+/// `checkReceipt(options)` without `readOnly` (spec 0070 T4): it creates the state directory,
+/// fetches `origin` and stores the hashed blobs (`-w`); `None` hands the call to the TS, which
+/// the writes make safe to repeat.
+#[must_use]
+pub fn check_receipt_writing(options: &CheckOptions<'_>) -> Option<ReceiptResult> {
+    check_receipt_with(options, true)
+}
+
+fn check_receipt_with(options: &CheckOptions<'_>, write: bool) -> Option<ReceiptResult> {
+    match check(options, write) {
         Ok(result) => Some(result),
         Err(Stop::Message(message)) => Some(ReceiptResult::error(options.target, message)),
         Err(Stop::Unmodeled) => None,
     }
 }
 
-fn check(options: &CheckOptions<'_>) -> Step<ReceiptResult> {
+/// `ensureStateDirectory(root)`: the missing directories, one by one. A failing `mkdir` is
+/// [`Stop::Unmodeled`]: the TS repeats the idempotent creation and words the error itself.
+pub(super) fn ensure_state_directory(root: &StateRoot) -> Step<()> {
+    for dir in plan_state_dirs(root).map_err(refusal)? {
+        std::fs::create_dir(&dir).map_err(|_| Stop::Unmodeled)?;
+    }
+    Ok(())
+}
+
+/// `receiptDelta(options, paths, records)`: the paths of the publish set the receipt does not
+/// list, and the recorded paths whose bytes or presence changed.
+pub(super) fn receipt_delta(
+    git: &Git<'_>,
+    cwd: &str,
+    write: bool,
+    paths: &[String],
+    records: &[(String, String)],
+) -> Step<(Vec<String>, Vec<Drift>)> {
+    let uncovered: Vec<String> = paths
+        .iter()
+        .filter(|p| !records.iter().any(|(r, _)| r == *p))
+        .cloned()
+        .collect();
+    let mut drift = Vec::new();
+    for (path, blob) in records {
+        validate_path(cwd, path)?;
+        let present = exists(&resolve(cwd, path));
+        if blob == "deleted" {
+            if present {
+                drift.push(Drift {
+                    path: path.clone(),
+                    blob: None,
+                    kind: "reappeared",
+                });
+            }
+        } else if !present {
+            drift.push(Drift {
+                path: path.clone(),
+                blob: Some(blob.clone()),
+                kind: "missing",
+            });
+        } else if live_blob(git, cwd, path, write)? != *blob {
+            drift.push(Drift {
+                path: path.clone(),
+                blob: Some(blob.clone()),
+                kind: "changed",
+            });
+        }
+    }
+    Ok((uncovered, drift))
+}
+
+fn check(options: &CheckOptions<'_>, write: bool) -> Step<ReceiptResult> {
     let root = resolve_state_root(
         options.cwd,
         options.process_cwd,
@@ -532,10 +610,13 @@ fn check(options: &CheckOptions<'_>) -> Step<ReceiptResult> {
         Some(options.dir),
     )
     .map_err(refusal)?;
+    if write {
+        ensure_state_directory(&root)?;
+    }
     require_current_review(&root, options)?;
     let cwd = root.cwd.as_str();
     let git = Git::new(Path::new(cwd), options);
-    let state = inspect(&git, cwd, options.target)?;
+    let state = inspect(&git, cwd, options.target, write)?;
     let main = artifact_path(&root, "receipt.txt").map_err(refusal)?;
     let (path, consumed) = if exists(&main) {
         (main, false)
@@ -554,38 +635,7 @@ fn check(options: &CheckOptions<'_>) -> Step<ReceiptResult> {
             header.feature, options.feature
         )));
     }
-    let uncovered: Vec<String> = state
-        .paths
-        .iter()
-        .filter(|p| !records.iter().any(|(r, _)| r == *p))
-        .cloned()
-        .collect();
-    let mut drift = Vec::new();
-    for (path, blob) in &records {
-        validate_path(cwd, path)?;
-        let present = exists(&resolve(cwd, path));
-        if blob == "deleted" {
-            if present {
-                drift.push(Drift {
-                    path: path.clone(),
-                    blob: None,
-                    kind: "reappeared",
-                });
-            }
-        } else if !present {
-            drift.push(Drift {
-                path: path.clone(),
-                blob: Some(blob.clone()),
-                kind: "missing",
-            });
-        } else if live_blob(&git, cwd, path)? != *blob {
-            drift.push(Drift {
-                path: path.clone(),
-                blob: Some(blob.clone()),
-                kind: "changed",
-            });
-        }
-    }
+    let (uncovered, drift) = receipt_delta(&git, cwd, write, &state.paths, &records)?;
     let mut stale = Vec::new();
     if header.version == 2.0 {
         let identity = evidence_identity(Path::new(cwd), options.gate)?;
@@ -600,10 +650,12 @@ fn check(options: &CheckOptions<'_>) -> Step<ReceiptResult> {
     }
     let gate_kind = if header.version != 2.0 {
         None
-    } else if header.gate.as_deref() == Some(SCOPED_GATE) {
-        Some("scoped")
     } else {
-        Some("full")
+        Some(match header.gate.as_deref() {
+            Some(SCOPED_GATE) => "scoped",
+            Some(CI_GATE) => "ci",
+            _ => "full",
+        })
     };
     let status = if uncovered.is_empty() && drift.is_empty() {
         "ok"
@@ -626,7 +678,7 @@ fn check(options: &CheckOptions<'_>) -> Step<ReceiptResult> {
 }
 
 /// `requireCurrentReview(root, options)`.
-fn require_current_review(root: &StateRoot, options: &CheckOptions<'_>) -> Step<()> {
+pub(super) fn require_current_review(root: &StateRoot, options: &CheckOptions<'_>) -> Step<()> {
     let mut recorded = false;
     for kind in ["ownership", "review"] {
         let path =
