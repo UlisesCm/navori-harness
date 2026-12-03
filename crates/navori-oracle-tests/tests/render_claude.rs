@@ -421,23 +421,6 @@ fn recipe() -> BoxedStrategy<Recipe> {
         .boxed()
 }
 
-const GUARD: &str = ".claude/hooks/guard-destructive.sh";
-
-/// Whether Rust signs the guard natively without the tgrep lane for `config` on a fresh repo.
-fn signs_guard_without_lane(config: &str) -> bool {
-    let root = BASE.join("guard-twin-probe");
-    plan(&root, config, None).is_some_and(|rendered| {
-        rendered.pending.iter().any(|w| {
-            w.rel_path == GUARD
-                && w.content.starts_with("# navori:native-hook ")
-                && !navori_core::manifest::script_has_block(
-                    w.content.as_bytes(),
-                    "tgrep-search-lane",
-                )
-        })
-    })
-}
-
 /// The tgrep-on twin of a config that hits the `guard-without-tgrep` divergence, else the config.
 ///
 /// The pinned TS leaves the guard unsigned when no plugin supplies the tgrep lane and Rust signs
@@ -445,10 +428,20 @@ fn signs_guard_without_lane(config: &str) -> bool {
 /// else compared; the Rust-side `native_guard_signs_without_tgrep_and_across_transitions` pins the
 /// real behaviour.
 fn guard_twin(config: &str) -> String {
-    if !signs_guard_without_lane(config) || !support::declared("guard-without-tgrep") {
+    if !support::declared("guard-without-tgrep") {
         return config.to_owned();
     }
-    support::tgrep_on_twin(config)
+    support::guard_twin(config, |text| {
+        plan(&BASE.join("guard-twin-probe"), text, None)
+            .map(|rendered| {
+                rendered
+                    .pending
+                    .into_iter()
+                    .map(|w| (w.rel_path, w.content))
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 /// `config` and `recipe` with each config that hits the guard divergence swapped for its twin
@@ -1377,9 +1370,9 @@ fn render_report_matches_after_restamps() -> Result<(), String> {
     let root = BASE.join("report-restamp");
     for language in ["es", "en"] {
         for version in ["999.0.0", "0.1.0"] {
-            let config = format!(
-                r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{language}","plugins":{{"engram":{{"enabled":true}},"tgrep":{{"enabled":true}}}}}}"#
-            );
+            let config = guard_twin(&format!(
+                r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{language}","plugins":{{"engram":{{"enabled":true}}}}}}"#
+            ));
             build_repo(
                 &root,
                 &Recipe {

@@ -106,6 +106,38 @@ pub fn tgrep_on_twin(config: &str) -> String {
     value.to_string()
 }
 
+/// Whether some `(path, content)` of a render's pending writes is a `guard-destructive.sh` that
+/// Rust signed natively (the `# navori:native-hook` header) without the tgrep lane block.
+#[must_use]
+#[allow(
+    dead_code,
+    reason = "shared module: only some test binaries guard a divergence"
+)]
+pub fn signs_guard_without_lane(pending: &[(String, String)]) -> bool {
+    pending.iter().any(|(rel, content)| {
+        rel.ends_with("/hooks/guard-destructive.sh")
+            && content.starts_with("# navori:native-hook ")
+            && !navori_core::manifest::script_has_block(content.as_bytes(), "tgrep-search-lane")
+    })
+}
+
+/// `config`, or its tgrep-on twin when `probe` (the engine's Rust plan on a fresh repo, as pending
+/// `(path, content)` writes) signs the guard without the lane, so only the configs that hit the
+/// divergence `guard-without-tgrep` stop being compared against the pinned TS. The caller gates
+/// it on `declared("guard-without-tgrep")`.
+#[must_use]
+#[allow(
+    dead_code,
+    reason = "shared module: only some test binaries guard a divergence"
+)]
+pub fn guard_twin(config: &str, probe: impl Fn(&str) -> Vec<(String, String)>) -> String {
+    if signs_guard_without_lane(&probe(config)) {
+        tgrep_on_twin(config)
+    } else {
+        config.to_owned()
+    }
+}
+
 /// Running bridge. `handler` is the body of `async (request) => reply` in the generated script.
 pub struct Bridge {
     // Held so the child lives as long as the bridge; closing stdin makes it exit.

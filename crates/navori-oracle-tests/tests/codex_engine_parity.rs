@@ -152,6 +152,20 @@ fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
     }))
 }
 
+/// The `(path, content)` writes Rust plans for `text` on the never-created `root`.
+fn pending_of(root: &Path, text: &str) -> Vec<(String, String)> {
+    rust_engine(root, &root.join("home"), text)
+        .and_then(|plan| {
+            plan["pending"].as_array().map(|writes| {
+                writes
+                    .iter()
+                    .filter_map(|w| Some((w[0].as_str()?.to_owned(), w[1].as_str()?.to_owned())))
+                    .collect()
+            })
+        })
+        .unwrap_or_default()
+}
+
 // Covers: R62
 #[test]
 fn min_codex_version_matches_ts() {
@@ -171,9 +185,13 @@ proptest! {
         catalog in prop::option::of(pick(&[r#"{"models":[{"slug":"gpt-6.1-sol"},{"slug":"gpt-6-luna"}]}"#])),
     ) {
         // Divergence guard-without-tgrep: Rust signs the guard natively when no plugin supplies
-        // the tgrep lane and the pinned TS does not; both configs render their tgrep-on twin.
+        // the tgrep lane and the pinned TS does not; a config that hits it renders its twin.
         let (text, first) = if support::declared("guard-without-tgrep") {
-            (support::tgrep_on_twin(&text), support::tgrep_on_twin(&first))
+            let probe = |config: &str| pending_of(&ROOT.join("guard-twin-probe"), config);
+            (
+                support::guard_twin(&text, probe),
+                support::guard_twin(&first, probe),
+            )
         } else {
             (text, first)
         };
