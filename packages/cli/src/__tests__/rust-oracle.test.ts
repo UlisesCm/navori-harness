@@ -35,6 +35,7 @@ interface OracleCase {
   id: string;
   fixture: string;
   args: string[];
+  env?: Record<string, string>;
   mask?: string[];
   native?: boolean;
   files?: Record<string, string>;
@@ -180,6 +181,12 @@ describe("rust oracle", () => {
       { ts: probe, rust: probe, tsCli: "/unused/index.js", base },
     );
     expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(process.env.PATH ?? "");
+    // A case that sets its own PATH (a missing-tools case) keeps the binary first, before it.
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [], env: { PATH: "/usr/bin:/bin" } },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base, binDir },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(`${binDir}${delimiter}/usr/bin:/bin`);
   });
 
   // Covers: R8

@@ -687,6 +687,9 @@ function runOnce(work, runner, testCase, opts) {
     ]),
   );
   const base = { ...hermeticEnv(work, opts.tsCli, opts.binDir), ...caseEnv };
+  // A case that sets its own `PATH` (a missing-tools case) still finds the measured binary
+  // first: an install always has it, and the case is about the other tools.
+  if (opts.binDir && caseEnv.PATH !== undefined) base.PATH = `${opts.binDir}${delimiter}${caseEnv.PATH}`;
   const env = testCase.tools ? { ...base, ...stubEnv(work, testCase.tools, base.PATH) } : base;
   // A write-failure case: these directories are read-only during the run, then restored so the
   // snapshot and the cleanup can walk them.
