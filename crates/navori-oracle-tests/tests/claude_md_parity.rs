@@ -256,8 +256,8 @@ fn build_repo(root: &Path, recipe: &Recipe, config: &str) {
     // Divergence retire-strip-user-text: a baseline context file with the user's tail that the
     // new config retires is cut around by Rust and deleted by the pinned TS. The tail is only
     // added when the config is unchanged, so no file is retired.
-    let user_tail = recipe.baseline.as_deref() == Some(config)
-        || !support::declared("retire-strip-user-text");
+    let user_tail =
+        recipe.baseline.as_deref() == Some(config) || !support::declared("retire-strip-user-text");
     for (rel, text) in &mut files {
         if let Some(version) = recipe.restamp {
             *text = text.replace(
