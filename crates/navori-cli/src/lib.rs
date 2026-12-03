@@ -40,6 +40,7 @@ pub mod receipt_sign;
 pub mod remove;
 pub mod render;
 pub mod scan;
+pub mod self_link;
 pub mod session_start;
 pub mod shadow;
 pub mod spec;
@@ -377,6 +378,10 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // Internal hooks never delegate, but still obey the global same-process loop guard.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
+    }
+    // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
+    if self_link::selects(args) {
+        return self_link::run();
     }
     // `index.ts`'s order: the private workers, then the update notice, then the command.
     if let Some(code) = notices::worker(args) {

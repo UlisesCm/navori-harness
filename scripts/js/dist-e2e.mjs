@@ -27,6 +27,9 @@
  *   4. activation-verify.mjs on the guard (decided by the native, and its time); a gate when the
  *      package's manifest has the guard active, information when it is in shadow;
  *   5. `navori doctor`: exit 0 and no warning outside EXPECTED_DOCTOR_WARNINGS.
+ * `npm-allow-scripts-blocked` installs globally (`--prefix`) through npm 12, which skips the package's
+ * postinstall: doctor must name the fix, `navori self-link` must link the three bins, and the steps
+ * above then run on the linked binary.
  * The calls run without NODE_* variables (the node image exports NODE_VERSION, and any NODE_*
  * variable makes the native hook defer); one informative check documents that case.
  * `--alias` (diagnostic, not a release mode) links `navori-rust` to the package's binary first,
@@ -36,7 +39,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,7 +53,17 @@ import { isMain } from "./is-main.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PNPM_VERSION = "12.16.1";
-export const SCENARIOS = ["npm", "pnpm", "npm-ignore-scripts"];
+/** The three bins of the `navori` package. */
+const BINS = ["navori", "navori-native-hook", "navori-rust"];
+export const SCENARIOS = ["npm", "pnpm", "npm-ignore-scripts", "npm-allow-scripts-blocked"];
+
+/** The npm that blocks install scripts (npm 12; 11.x only warns): the image installs it and points here. */
+const BLOCKING_NPM_ENV = "NAVORI_DIST_NPM";
+/** Pinned npm the image provisions beside the Node one, so the other scenarios keep theirs. */
+const NPM_BLOCKING = "12.2.3";
+
+/** Where the `npm-allow-scripts-blocked` scenario installs globally (`npm install -g --prefix`). */
+const BLOCKED_PREFIX = "/e2e/npm-allow-scripts-blocked/prefix";
 
 /**
  * Warnings (`▲` headings of the native doctor, Spanish) a fresh fabricated project legitimately
@@ -69,10 +82,16 @@ export const EXPECTED_DOCTOR_WARNINGS = [
  *
  * @param {string} scenario
  * @param {string[]} tarballs
+ * @param {string} [prefix] where `npm-allow-scripts-blocked` installs globally
+ * @param {string} [npm] the npm that runs it (NAVORI_DIST_NPM, else `npm`)
  * @returns {{ argv: string[], env: Record<string, string> }}
  */
-export function installPlan(scenario, tarballs) {
+export function installPlan(scenario, tarballs, prefix = BLOCKED_PREFIX, npm = process.env[BLOCKING_NPM_ENV] ?? "npm") {
   switch (scenario) {
+    case "npm-allow-scripts-blocked":
+      // A global install without `--ignore-scripts`: npm 12 skips the package's postinstall (install
+      // scripts need `allow-scripts`), which the scenario asserts before it goes on.
+      return { argv: [npm, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs], env: {} };
     case "npm":
       return { argv: ["npm", "install", "--no-audit", "--no-fund", ...tarballs], env: {} };
     case "npm-ignore-scripts":
@@ -199,7 +218,10 @@ function inner(scenario, { version, alias }) {
   const name = `e2e-${scenario}`;
   const project = join("/e2e", scenario, name);
   mkdirSync(project, { recursive: true });
-  const bin = join(project, "node_modules", ".bin");
+  // `npm-allow-scripts-blocked` is a global install: its bins and package live under the prefix.
+  const blocked = scenario === "npm-allow-scripts-blocked";
+  const modules = blocked ? join(BLOCKED_PREFIX, "lib", "node_modules") : join(project, "node_modules");
+  const bin = blocked ? join(BLOCKED_PREFIX, "bin") : join(project, "node_modules", ".bin");
   // The official node image exports NODE_VERSION; any NODE_* variable makes the native hook defer
   // (navori-hooks shell/prepare.rs), so the calls run as on a plain host and one check documents it.
   const env = Object.fromEntries(Object.entries({ ...process.env, PATH: `${bin}:${process.env.PATH}` }).filter(([k]) => !k.startsWith("NODE_")));
@@ -211,7 +233,7 @@ function inner(scenario, { version, alias }) {
   run(["git", "init", "-q"]);
   writeFileSync(join(project, "package.json"), `${JSON.stringify({ name, version: "1.0.0", private: true }, null, 2)}\n`);
   const tarballs = ["main", "platform", "legacy"].map((t) => `/e2e/pkg/${t}.tgz`);
-  const plan = installPlan(scenario, tarballs);
+  const plan = installPlan(scenario, tarballs, BLOCKED_PREFIX);
   const install = run(plan.argv, plan.env);
   facts.manager = run([plan.argv[0], "--version"]).stdout.trim();
   facts.jq = run(["sh", "-c", "jq --version 2>/dev/null || echo absent"]).stdout.trim();
@@ -219,11 +241,21 @@ function inner(scenario, { version, alias }) {
   check("install", install.status === 0, install.status === 0 ? "" : `${install.stderr}`.trim().slice(-400));
   if (install.status !== 0) return done();
 
-  const pkg = join(project, "node_modules", "navori");
+  const pkg = join(modules, "navori");
   facts.navoriBin = kindOf(join(pkg, "bin", "navori"));
   facts.nativeHookBin = kindOf(join(pkg, "bin", "navori-native-hook"));
-  const platformBinary = join(project, "node_modules", platformPackage("linux-x64"), "bin", "navori");
+  const platformBinary = join(modules, platformPackage("linux-x64"), "bin", "navori");
   facts.platformBinary = kindOf(platformBinary);
+  if (blocked) {
+    // The scenario tests nothing unless the manager really skipped the postinstall: guard against that.
+    const kinds = BINS.map((b) => kindOf(join(pkg, "bin", b)));
+    const ran = `${install.stdout}${install.stderr}`.includes("navori postinstall:");
+    check(
+      "precondition: npm blocked the postinstall (bins are the JS launcher, no postinstall output)",
+      kinds.every((k) => k === "script") && !ran,
+      `bins ${kinds.join("/")}, postinstall ${ran ? "ran" : "did not run"}, npm ${run([plan.argv[0], "--version"]).stdout.trim()}: the scenario needs an npm that blocks install scripts (NAVORI_DIST_NPM, npm 12)`,
+    );
+  }
   if (alias) symlinkSync(facts.navoriBin === "binary" ? join(pkg, "bin", "navori") : platformBinary, join(bin, "navori-rust"));
   const started = process.hrtime.bigint();
   const ver = run(["navori", "--version"]);
@@ -240,6 +272,7 @@ function inner(scenario, { version, alias }) {
   const init = run(["navori", "init", "--yes"]);
   check("navori init --yes", init.status === 0, init.status === 0 ? "" : `${init.stderr}`.trim().slice(-300));
   if (init.status !== 0) return done();
+  if (blocked) selfLinkPhase({ run, pkg, bin, facts, check });
   const configPath = join(project, "navori.config.json");
   /** @type {(edit: (config: Record<string, unknown>) => void) => void} */
   const editConfig = (edit) => {
@@ -332,6 +365,50 @@ function inner(scenario, { version, alias }) {
 }
 
 /**
+ * The `npm-allow-scripts-blocked` steps once a project exists: doctor names the cause and the fix
+ * while the bins are still the JS launcher, `navori self-link` turns all three into the binary
+ * (and a rerun changes nothing), and a delegated subcommand still finds the frozen TS beside it.
+ *
+ * @param {{ run: (argv: string[]) => import("node:child_process").SpawnSyncReturns<string>, pkg: string, bin: string, facts: Record<string, unknown>, check: (name: string, ok: boolean, detail?: string, gate?: boolean) => void }} ctx
+ */
+function selfLinkPhase({ run, pkg, bin, facts, check }) {
+  const doctor = () => {
+    const r = run(["navori", "doctor"]);
+    return `${r.stdout}${r.stderr}`;
+  };
+  const before = launcherNote(doctor());
+  const fix = ["allow-scripts=navori", "navori-linux-x64", "navori self-link"];
+  check(
+    "doctor, before: names the allow-scripts fix, the platform package and self-link",
+    before !== undefined && fix.every((part) => before.includes(part)) && !before.includes("npm rebuild"),
+    before ?? "no launcher note",
+  );
+  const bins = BINS.map((b) => join(pkg, "bin", b));
+  const link = run(["navori", "self-link"]);
+  check("navori self-link", link.status === 0 && /linked /.test(link.stdout), `exit ${link.status}: ${`${link.stdout}${link.stderr}`.trim().slice(0, 300)}`);
+  const kinds = bins.map(kindOf);
+  facts.navoriBinAfter = kindOf(bins[0]);
+  check("self-link: the three bins are the binary", kinds.every((k) => k === "binary"), kinds.join("/"));
+  const which = run(["sh", "-c", "command -v navori-rust"]).stdout.trim();
+  check("self-link: navori-rust on PATH is the binary", which !== "" && kindOf(which) === "binary", which || "absent");
+  const stray = readdirSync(join(pkg, "bin")).filter((entry) => entry.endsWith(".tmp"));
+  check("self-link leaves no *.tmp", stray.length === 0, stray.join(", "));
+  // `init` is not ported: the binary delegates it to `legacy/`, which it finds by its own path (a copy, not a symlink).
+  const delegated = run(["sh", "-c", 'd=$(mktemp -d) && cd "$d" && git init -q && navori init --yes']);
+  check("self-link: a delegated subcommand reaches legacy/", delegated.status === 0, `exit ${delegated.status}: ${delegated.stderr.trim().slice(-200)}`);
+  const stamp = () => bins.map((b) => statSync(b).mtimeMs).join(",");
+  const stamped = stamp();
+  const again = run(["navori", "self-link"]);
+  check(
+    "self-link again: reports, exit 0, writes nothing",
+    again.status === 0 && /ya es el binario|already the native binary/.test(again.stdout) && stamp() === stamped,
+    `exit ${again.status}: ${again.stdout.trim()}`,
+  );
+  const note = launcherNote(doctor());
+  check("doctor, after: no Node-launcher note", note === undefined && kindOf(join(bin, "navori")) === "binary", note ?? "no note");
+}
+
+/**
  * The `▲` heading of doctor's Node-launcher note (Spanish), if any: `'navori', 'navori-rust' en
  * el PATH es el lanzador de Node del paquete ...`.
  *
@@ -396,7 +473,9 @@ export function dockerfile(node) {
     `FROM node:${node}-trixie-slim`,
     "RUN apt-get update && apt-get install -y --no-install-recommends git jq ca-certificates && rm -rf /var/lib/apt/lists/* \\",
     ` && npm install --global pnpm@${PNPM_VERSION} \\`,
-    " && git config --system user.email e2e@navori.test && git config --system user.name e2e",
+    " && git config --system user.email e2e@navori.test && git config --system user.name e2e \\",
+    ` && npm install --prefix /opt/npm-blocking npm@${NPM_BLOCKING}`,
+    `ENV ${BLOCKING_NPM_ENV}=/opt/npm-blocking/node_modules/.bin/npm`,
     "",
   ].join("\n");
 }

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, openSync, readSync, closeSync, rmSync, writeFileSync, readdirSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readSync, closeSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,6 +19,8 @@ import { isMain } from "./is-main.mjs";
  *   - `navori-native-hook` blocks a destructive command (a `guard-destructive` case of the corpus
  *     whose recorded verdict is a block);
  *   - a delegated subcommand reaches the frozen TS shipped in `legacy/`;
+ *   - (npm) a global install whose postinstall npm blocked: doctor names the fix and `navori self-link`
+ *     links the binary, or refuses clearly when `bin/` is read-only;
  *   - the binary, not the frozen TS, answered: with `NAVORI_TS_CLI` set to a stub, a delegated
  *     subcommand reaches the stub (`--version` alone cannot tell them apart in a release, where
  *     Cargo and the legacy carry the same version).
@@ -26,7 +28,7 @@ import { isMain } from "./is-main.mjs";
  * One more scenario installs without the platform package (`--omit=optional`): `navori` is then the
  * frozen TS and `navori-native-hook` exits 127 so the hook prologue runs its shell body (R22).
  *
- *   node scripts/js/dist-probe.mjs [--binary <path>] [--managers npm,pnpm,bun] [--keep]
+ *   node scripts/js/dist-probe.mjs [--binary <path>] [--managers npm,pnpm,bun] [--keep] [--npm <npm that blocks install scripts>]
  *                                  [--legacy-tarball <tgz> --legacy-pin <json>]
  *
  * The legacy package is the pinned one (`packaging/legacy.json`), downloaded from npm; a rehearsal
@@ -79,6 +81,41 @@ export function installPlan(manager, scripts, tarballs) {
     default:
       throw new Error(`unknown manager ${manager}`);
   }
+}
+
+/**
+ * The npm the global-install scenarios run: `--npm`, else NAVORI_DIST_NPM, else the `npm` on PATH. It
+ * must block install scripts that `allowScripts` does not cover (npm 12; 11.x only warns and still runs
+ * them): the scenario fails, never passes, when it does not. CI provisions npm 12.2.3 and points here.
+ * @param {string | undefined} [flag]
+ */
+export function blockingNpm(flag, env = process.env) {
+  return flag ?? env.NAVORI_DIST_NPM ?? "npm";
+}
+
+/** The global-install scenarios, run when npm is among the managers: scripts blocked, then also with a read-only `bin/`. */
+export const BLOCKED_SCENARIOS = ["npm-allow-scripts-blocked", "npm-allow-scripts-blocked-readonly"];
+
+/**
+ * The global-install scenarios that apply to `managers`: only npm blocks install scripts by default
+ * (allowScripts) and has a global prefix whose bins the user can fix with `navori self-link`.
+ * @param {string[]} managers
+ * @returns {string[]}
+ */
+export function blockedScenarios(managers) {
+  return managers.includes("npm") ? BLOCKED_SCENARIOS : [];
+}
+
+/**
+ * A global install into a throwaway prefix through `npm`, WITHOUT `--ignore-scripts`:
+ * it is npm's own policy that skips the postinstall, which `checkBlocked` verifies before it goes on.
+ * @param {string} npm the npm binary (see {@link blockingNpm})
+ * @param {string} prefix
+ * @param {string[]} tarballs
+ * @returns {string[]}
+ */
+export function blockedInstallArgv(npm, prefix, tarballs) {
+  return [npm, "install", "--global", "--prefix", prefix, "--no-audit", "--no-fund", ...tarballs];
 }
 
 /** Whether a file starts with `#!`, i.e. is still the JS launcher rather than the binary. */
@@ -307,8 +344,89 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
   return failures;
 }
 
+/**
+ * Checks a global install whose postinstall npm blocked: doctor names the cause and the fix, then
+ * `navori self-link` turns the three bins into the binary (a rerun changes nothing), or, with a
+ * read-only `bin/`, refuses clearly and leaves every bin the JS launcher. Returns the failures.
+ * @param {{ prefix: string, platform: string, installOutput: string, legacyVersion: string, readOnly: boolean }} s
+ * @returns {string[]}
+ */
+export function checkBlocked({ prefix, platform, installOutput, legacyVersion, readOnly, npm }) {
+  const failures = [];
+  const pkgBin = join(prefix, "lib", "node_modules", "navori", "bin");
+  const names = ["navori", "navori-native-hook", "navori-rust"];
+  const scripts = () => names.map((n) => isScript(join(pkgBin, n)));
+  const env = { ...process.env, PATH: [join(prefix, "bin"), process.env.PATH ?? "", hookPath()].join(delimiter) };
+  delete env.NAVORI_TS_CLI;
+  delete env.NAVORI_DELEGATED;
+  const cwd = mkdtempSync(join(tmpdir(), "navori-probe-blocked-"));
+  const run = (args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8", env, timeout: 120_000 });
+  try {
+    // Without this the scenario tests nothing: npm must really have skipped the postinstall.
+    if (!scripts().every(Boolean) || installOutput.includes("navori postinstall:")) {
+      return [`${npm} ${spawnSync(npm, ["--version"], { encoding: "utf8" }).stdout.trim()} did not block the postinstall for a global install (bins are not the JS launcher, or it printed 'navori postinstall:'): point --npm or NAVORI_DIST_NPM at an npm that blocks install scripts (npm 12)`];
+    }
+    if (run(["git", "init", "-q"]).status !== 0 || run(["navori", "init", "--yes"]).status !== 0) {
+      return ["navori init --yes failed in the fixture project"];
+    }
+    const doctor = () => {
+      const r = run(["navori", "doctor"]);
+      return `${r.stdout}${r.stderr}`;
+    };
+    // Only the note's own line: the rest of doctor's output legitimately names `@navori/core`.
+    const noteOf = (output) => output.split("\n").find((line) => /lanzador de Node|Node launcher/.test(line)) ?? "";
+    const before = noteOf(doctor());
+    for (const part of ["allow-scripts=navori", `navori-${platform}`, "navori self-link"]) {
+      if (!before.includes(part)) failures.push(`doctor, before: the launcher note lacks ${JSON.stringify(part)}`);
+    }
+    if (before.includes("npm rebuild") || before.includes("@navori/")) failures.push("doctor, before: the note still suggests 'npm rebuild' or '@navori/'");
+
+    let restore = () => {};
+    if (readOnly) {
+      if (process.getuid?.() === 0) {
+        // Root ignores the mode, so there is nothing to refuse: say so instead of passing silently.
+        console.warn("npm-allow-scripts-blocked (read-only): skipped, running as root ignores the read-only bin/");
+        return failures;
+      }
+      chmodSync(pkgBin, 0o555);
+      restore = () => chmodSync(pkgBin, 0o755);
+    }
+    try {
+      const link = run(["navori", "self-link"]);
+      if (readOnly) {
+        if (link.status === 0 || !/read-only/.test(link.stderr)) failures.push(`self-link on a read-only bin/ answered exit ${link.status}: ${link.stderr.trim().slice(0, 200)}`);
+        if (!scripts().every(Boolean)) failures.push("self-link changed a bin of a read-only bin/");
+        if (!noteOf(doctor()).includes("allow-scripts=navori")) failures.push("doctor, after the refusal: the note is gone");
+        return failures;
+      }
+      if (link.status !== 0) return [...failures, `navori self-link exit ${link.status}: ${`${link.stdout}${link.stderr}`.trim().slice(0, 300)}`];
+      if (scripts().some(Boolean)) failures.push("self-link left a bin as the JS launcher");
+      const found = run(["sh", "-c", "command -v navori-rust"]).stdout.trim();
+      if (found === "" || isScript(found)) failures.push(`navori-rust on PATH is not the binary: ${found || "absent"}`);
+      const stray = readdirSync(pkgBin).filter((entry) => entry.endsWith(".tmp"));
+      if (stray.length > 0) failures.push(`self-link left ${stray.join(", ")}`);
+      const delegated = run(["navori", ...delegationProbe()]);
+      if ([69, 70].includes(delegated.status ?? -1) || !`${delegated.stdout}${delegated.stderr}`.includes(`v${legacyVersion}`)) {
+        failures.push(`after self-link a delegated subcommand did not reach the frozen TS v${legacyVersion} (exit ${delegated.status})`);
+      }
+      const stamp = () => names.map((n) => statSync(join(pkgBin, n)).mtimeMs).join(",");
+      const stamped = stamp();
+      const again = run(["navori", "self-link"]);
+      if (again.status !== 0 || !/ya es el binario|already the native binary/.test(again.stdout) || stamp() !== stamped) {
+        failures.push(`self-link again did not report and leave the bins alone (exit ${again.status}): ${again.stdout.trim()}`);
+      }
+      if (noteOf(doctor()) !== "") failures.push("doctor, after: still warns about the Node launcher");
+      return failures;
+    } finally {
+      restore();
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
 function parseArgs(argv) {
-  const options = { binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false, legacyTarball: undefined, legacyPin: undefined };
+  const options = { npm: blockingNpm(), binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false, legacyTarball: undefined, legacyPin: undefined };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--keep") {
@@ -320,6 +438,7 @@ function parseArgs(argv) {
     if (flag === "--binary") options.binary = resolve(value);
     else if (flag === "--legacy-tarball") options.legacyTarball = resolve(value);
     else if (flag === "--legacy-pin") options.legacyPin = resolve(value);
+    else if (flag === "--npm") options.npm = value.includes("/") ? resolve(value) : value;
     else if (flag === "--managers") {
       options.managers = value.split(",");
       const unknown = options.managers.filter((m) => !MANAGERS.includes(m));
@@ -358,7 +477,7 @@ function main(argv) {
       writeFileSync(join(project, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
       const [cmd, ...args] = managerCommand(argv);
       const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv } });
-      const failures = install.status === 0 ? check(project) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
+      const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
     for (const manager of options.managers) {
@@ -372,6 +491,21 @@ function main(argv) {
           plan.env,
         );
       }
+    }
+    for (const name of blockedScenarios(options.managers)) {
+      const prefix = join(root, `${name}-prefix`);
+      // The user's own npm config (an `allow-scripts` for navori, say) would defeat the scenario: install under npm's defaults.
+      const noConfig = join(root, `${name}.npmrc`);
+      const noGlobal = join(root, `${name}-global.npmrc`);
+      writeFileSync(noConfig, "");
+      writeFileSync(noGlobal, "");
+      scenario(
+        name,
+        blockedInstallArgv(options.npm, prefix, [main, plat]),
+        { name: "navori-dist-probe", version: "1.0.0", private: true },
+        (_project, installOutput) => checkBlocked({ prefix, platform, installOutput, legacyVersion: pin.version, readOnly: name.endsWith("-readonly"), npm: options.npm }),
+        { npm_config_userconfig: noConfig, npm_config_globalconfig: noGlobal },
+      );
     }
     scenario("npm-no-binary", ["npm", "install", "--no-audit", "--no-fund", "--omit=optional", main], { name: "navori-dist-probe", version: "1.0.0", private: true }, (project) =>
       checkInstall({ project, version, legacyVersion: pin.version, native: false, linked: false, hooks }),
