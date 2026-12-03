@@ -30,7 +30,7 @@ import { isMain } from "./is-main.mjs";
  *   - an open unport in `crates/ported-history.jsonl`, unless it retired a permanent shell hook;
  *   - R17: the last `bench:hooks --impl rust` report missing, not comparable or over its p95 budget,
  *     or `navori-rust --version` slower than 10 ms;
- *   - R18: the last `check:post-cutover` missing, red or over its host's budget (400 s on the
+ *   - R18: the last `check:post-cutover` missing, red or over its host's budget (500 s on the
  *     reference machine, 600 s on CI).
  *
  * What the transitional delegation of `rust-areas.mjs` covers (amendment of R20 and T10, 23 Nov)
@@ -114,11 +114,12 @@ export function validateR17Debt(list) {
 }
 /**
  * R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest).
- * 400: the measured run at rest (~335 s, with the navori-hooks corpus loops sharded, #1881) plus a
- * margin. 300 s is out of reach without parallelizing test binaries (cargo nextest), which is only
- * worth adding if the gate grows again.
+ * 500 is a TEMPORARY EXCEPTION to the rule of never raising a budget (Ulises, 3 Dec, #1891): the
+ * gate full saturates the machine itself, and two quiet-machine runs measured 444 s and 480 s
+ * (`cargo test` 328-383 s instead of 223 s at rest). Expires when the #1901 probe fix and the
+ * oracle shard cap are in: measure again, and if the run is under 400 s the budget goes back to 400.
  */
-export const POST_CUTOVER_BUDGET_S = 400;
+export const POST_CUTOVER_BUDGET_S = 500;
 /** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), kept as a regression guard. */
 export const POST_CUTOVER_CI_BUDGET_S = 600;
 

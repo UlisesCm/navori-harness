@@ -221,7 +221,10 @@ sustituidos por R81 y R82.
   2026-12-03 (#1881):** en la máquina de referencia el presupuesto es 400 s. Con los corpus de
   `navori-hooks` repartidos en shards el gate tarda ~335 s en reposo (`cargo test` 223 s); 300 s
   exigiría paralelizar binarios de test (cargo nextest), que solo se agrega si el gate vuelve a
-  crecer.
+  crecer. **Excepción temporal del 2026-12-03 (#1891), aprobada por Ulises como excepción a la regla
+  de no subir topes:** 500 s. El gate full se satura a sí mismo; con la máquina libre midió 444 s y
+  480 s (`cargo test` 328-383 s). Caduca cuando entren el arreglo de la sonda (#1901) y el límite de
+  shards: se vuelve a medir y, si baja de 400 s, el presupuesto regresa a 400 s.
 - **R20** — El corte SHALL ocurrir solo con `cutover:check` en verde (todo subcomando y flag de
   `cli.ts` en el manifiesto o en la lista de delegación permanente de `scripts/js/rust-areas.mjs`,
   todo hook o bloque de `core-assets` y de los plugins en el manifiesto, ningún hook en `shadow`,
