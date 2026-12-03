@@ -500,6 +500,32 @@ fn a_registered_checkout_with_an_invalid_config_delegates() {
 }
 
 #[test]
+fn a_registered_checkout_whose_config_cannot_be_read_is_refused_with_node_s_text() {
+    let world = World::new("unreadable");
+    init_repo(&world.temp.path("repo"), &config(OK));
+    register(&world.temp.path("home"), &world.temp.text("repo"));
+    // A directory in place of the file (`EISDIR`), and the file gone (`ENOENT`); the path is the
+    // canonical toplevel, as `resolve(top, "navori.config.json")` is in the TS.
+    let top = fs::canonicalize(world.temp.path("repo")).expect("canonical");
+    let file = top.join("navori.config.json");
+    fs::remove_file(&file).expect("rm");
+    let shown = file.to_string_lossy().into_owned();
+    assert_eq!(
+        refusal(world.prepare("repo")),
+        format!(
+            "navori gate foreign: refused — cannot read navori.config.json (Cannot read {shown}: ENOENT: no such file or directory, open '{shown}')"
+        )
+    );
+    fs::create_dir(&file).expect("mkdir");
+    assert_eq!(
+        refusal(world.prepare("repo")),
+        format!(
+            "navori gate foreign: refused — cannot read navori.config.json (Cannot read {shown}: EISDIR: illegal operation on a directory, read)"
+        )
+    );
+}
+
+#[test]
 fn a_directory_outside_git_is_refused_with_the_cwd_as_given() {
     let world = World::new("nogit");
     let message = refusal(world.prepare("home"));

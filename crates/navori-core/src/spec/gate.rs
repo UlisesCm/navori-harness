@@ -163,8 +163,19 @@ pub fn decide_gate_from_disk(
             // `existsSync` held, `readFileSync` threw (a directory, no permission).
             Err(_) => return unreadable(warnings),
         };
-        // Whether the TS throws or decodes with replacement characters is not modeled.
-        let read = config::read(&bytes).ok()?;
+        // Node decodes invalid UTF-8 with U+FFFD, as `from_utf8_lossy` does.
+        let text = String::from_utf8_lossy(&bytes);
+        let read = match config::read(text.as_bytes()) {
+            Ok(read) => read,
+            // `readConfig` throws and the whole decision is caught: `tasks-unreadable`, with no
+            // warnings (they are written only after a valid parse).
+            Err(config::Delegate::RetiredKeys) => return unreadable(warnings),
+            Err(config::Delegate::Json) if crate::plan::gate_decision::json_rejected(&text) => {
+                return unreadable(warnings);
+            }
+            // A schema failure Rust may word differently, or a limit of the Rust parser.
+            Err(_) => return None,
+        };
         warnings = read.warnings;
         if let Some(JsValue::Object(sdd)) = member(&read.data, "sdd")
             && let Some(dir) = sdd.get("specsDir")

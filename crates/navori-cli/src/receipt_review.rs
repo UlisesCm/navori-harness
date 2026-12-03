@@ -18,7 +18,12 @@ use navori_core::process::RealRunner;
 use navori_core::state_files::{Refusal, resolve_state_root};
 
 use crate::handoff::{LeafOptions, parse_leaf, print_warnings, receipt_target_gate};
+use crate::help::CommandDef;
 use crate::native_io::{Output, read_config};
+use crate::receipt_usage::{
+    BEGIN, PREFLIGHT, REVIEW_PARENT, SEAL, before_separator, help_usage, missing_feature,
+    missing_option,
+};
 use crate::{NativeCall, Outcome};
 
 /// The leaf being run.
@@ -35,6 +40,23 @@ impl Leaf {
             Self::Begin => "begin",
             Self::Seal => "seal",
             Self::Preflight => "preflight",
+        }
+    }
+
+    fn def(self) -> &'static CommandDef {
+        match self {
+            Self::Begin => &BEGIN,
+            Self::Seal => &SEAL,
+            Self::Preflight => &PREFLIGHT,
+        }
+    }
+
+    /// The required string option, if the leaf declares one.
+    fn required(self) -> Option<&'static str> {
+        match self {
+            Self::Begin => None,
+            Self::Seal => Some("nonce"),
+            Self::Preflight => Some("host-cwd"),
         }
     }
 
@@ -78,12 +100,24 @@ fn execute(argv: &[&str], leaf: Leaf, process_cwd: &str) -> Option<Output> {
     let [receipt, review, name, rest @ ..] = argv else {
         return None;
     };
-    if (*receipt, *review, *name) != ("receipt", "review", leaf.name()) || rest.contains(&"--") {
+    if (*receipt, *review, *name) != ("receipt", "review", leaf.name()) {
         return None;
     }
-    let options = parse_leaf(rest, leaf.strings())?;
-    // citty's missing required argument is its usage error: the TS's.
-    let feature = options.feature?;
+    let def = leaf.def();
+    if let Some(usage) = help_usage(rest, def, REVIEW_PARENT) {
+        return Some(usage);
+    }
+    // citty stops at `--`.
+    let options = parse_leaf(before_separator(rest), leaf.strings())?;
+    // The positional is checked before the options.
+    let Some(feature) = options.feature else {
+        return Some(missing_feature(def, REVIEW_PARENT));
+    };
+    if let Some(required) = leaf.required()
+        && options.get(required).is_none()
+    {
+        return Some(missing_option(def, REVIEW_PARENT, required));
+    }
     let env = process_env();
     let host = Host {
         process_cwd,
@@ -153,6 +187,7 @@ fn output(mut out: Output, rendered: Rendered) -> Output {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::{Leaf, execute};
 
@@ -160,14 +195,9 @@ mod tests {
     fn only_the_certain_shapes_run_here() {
         let cwd = "/";
         for delegated in [
-            &["receipt", "review", "begin"][..],
-            &["receipt", "review", "begin", "f", "--help"],
-            &["receipt", "review", "begin", "f", "--target"],
-            &["receipt", "review", "begin", "f", "--", "x"],
+            &["receipt", "review", "begin", "f", "--target"][..],
             &["receipt", "review", "begin", "f", "--nonce", "n"],
-            &["receipt", "review", "seal", "f"],
             &["receipt", "review", "seal", "f", "--target=a", "--target=b"],
-            &["receipt", "review", "preflight", "f"],
             &["receipt", "review", "preflight", "f", "--host-cwd", "-x"],
             &["receipt", "review", "begin", "f", "--no-json"],
         ] {
@@ -180,5 +210,43 @@ mod tests {
         }
         // The leaf name must be the one the manifest entry selected.
         assert!(execute(&["receipt", "review", "seal", "f"], Leaf::Begin, cwd).is_none());
+    }
+
+    #[test]
+    fn usage_is_answered_like_citty() {
+        let cwd = "/";
+        for (argv, leaf, error) in [
+            (
+                &["receipt", "review", "begin"][..],
+                Leaf::Begin,
+                "Missing required positional argument: FEATURE",
+            ),
+            (
+                &["receipt", "review", "seal"],
+                Leaf::Seal,
+                "Missing required positional argument: FEATURE",
+            ),
+            (
+                &["receipt", "review", "seal", "f"],
+                Leaf::Seal,
+                "Missing required argument: --nonce",
+            ),
+            (
+                &["receipt", "review", "preflight", "f"],
+                Leaf::Preflight,
+                "Missing required argument: --host-cwd",
+            ),
+        ] {
+            let out = execute(argv, leaf, cwd).expect("usage");
+            assert_eq!(out.code, 1, "{argv:?}");
+            assert_eq!(out.stderr, format!("{error}\n"), "{argv:?}");
+        }
+        let help = execute(
+            &["receipt", "review", "begin", "f", "--help"],
+            Leaf::Begin,
+            cwd,
+        )
+        .expect("help");
+        assert_eq!((help.code, help.stderr.as_str()), (0, ""));
     }
 }

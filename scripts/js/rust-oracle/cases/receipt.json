@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "cases": [
+    { "id": "receipt:group-no-command", "fixture": "empty", "mask": ["version"], "args": ["receipt"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:group-help", "fixture": "empty", "mask": ["version"], "args": ["receipt", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:group-help-short", "fixture": "empty", "mask": ["version"], "args": ["receipt", "-h"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:group-unknown", "fixture": "empty", "mask": ["version"], "args": ["receipt", "nope"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:group-unknown-help", "fixture": "empty", "mask": ["version"], "args": ["receipt", "nope", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-group-no-command", "fixture": "empty", "args": ["receipt", "review"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-group-help", "fixture": "empty", "args": ["receipt", "review", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-group-unknown", "fixture": "empty", "args": ["receipt", "review", "nope"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:sign-help", "fixture": "empty", "args": ["receipt", "sign", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:sign-missing-feature", "fixture": "empty", "args": ["receipt", "sign"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:sign-positional-only", "fixture": "empty", "args": ["receipt", "sign", "f"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:check-help", "fixture": "empty", "args": ["receipt", "check", "-h"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:check-missing-feature", "fixture": "empty", "args": ["receipt", "check", "--json"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:check-after-separator", "fixture": "empty", "args": ["receipt", "check", "--", "--feature", "f"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:gate-help", "fixture": "empty", "args": ["receipt", "gate", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:gate-missing-feature", "fixture": "empty", "args": ["receipt", "gate"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:gate-extra-positional", "fixture": "empty", "args": ["receipt", "gate", "--feature", "f", "extra"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:gate-separator", "fixture": "empty", "args": ["receipt", "gate", "--feature", "f", "--", "--phase", "x"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:ci-help", "fixture": "empty", "args": ["receipt", "ci", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:ci-missing-feature", "fixture": "empty", "args": ["receipt", "ci", "--pr", "1"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:ci-missing-pr", "fixture": "empty", "args": ["receipt", "ci", "--feature", "f"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-begin-help", "fixture": "empty", "args": ["receipt", "review", "begin", "--help"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-begin-missing-feature", "fixture": "empty", "args": ["receipt", "review", "begin"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-seal-missing-feature", "fixture": "empty", "args": ["receipt", "review", "seal", "--nonce", "n"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-seal-missing-nonce", "fixture": "empty", "args": ["receipt", "review", "seal", "f"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-preflight-missing-host-cwd", "fixture": "empty", "args": ["receipt", "review", "preflight", "f"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    { "id": "receipt:review-preflight-missing-feature", "fixture": "empty", "args": ["receipt", "review", "preflight", "--host-cwd", "x"], "note": "native:true returns in 0070 M5b, with the ported.json entries" },
+    {
+      "id": "receipt:sign-sin-config",
+      "fixture": "empty",
+      "args": ["receipt", "sign", "--feature", "f"],
+      "mask": ["stderr"],
+      "note": "native:true returns in 0070 M5b, with the ported.json entries. readConfig throws uncaught in the TS: only the exit code and the empty stdout are compared (the stack trace is the TS's)"
+    },
+    {
+      "id": "receipt:check-config-json-invalido",
+      "fixture": "empty",
+      "args": ["receipt", "check", "--feature", "f"],
+      "files": { "navori.config.json": "{" },
+      "mask": ["stderr"],
+      "note": "native:true returns in 0070 M5b, with the ported.json entries. same uncaught throw, for a config JSON.parse rejects"
+    },
+    {
+      "id": "receipt:gate-config-json-invalido-spec",
+      "fixture": "spec-repo",
+      "args": ["receipt", "gate", "--feature", "f", "--spec", "s", "--milestone", "M1"],
+      "files": { "navori.config.json": "{" },
+      "note": "native:true returns in 0070 M5b, with the ported.json entries. readConfig throws inside the try: the decision is full (tasks-unreadable)"
+    }
+  ]
+}

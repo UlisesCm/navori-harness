@@ -451,6 +451,13 @@ describe("rust oracle", () => {
       variantA: "log /w/tmp/navori-gate-foreign-aB3dE9/fast-2026-11-21T12:34:56.789Z.log\n",
       variantB: "log /w/tmp/navori-gate-foreign-Zy8xW2/fast-2027-12-02T01:02:03.004Z.log\n",
     },
+    GATE_LOG: {
+      a: "log .navori/state/gate/full-20261121T123456789Z.log\n",
+      b: "log .navori/state/gate/full-20271202T010203004Z.log\n",
+      outside: "log .navori/state/gate/full-20261121T123456789Z.logs\n",
+      variantA: "log .navori/state/gate/full-2026112T123456789Z.log\n",
+      variantB: "log .navori/state/gate/full-2027120T010203004Z.log\n",
+    },
   };
 
   // Covers: R8, R9

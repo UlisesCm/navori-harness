@@ -12,6 +12,7 @@ use navori_core::plan::gate_decision::{GateInvocation, execute_gate};
 
 use crate::handoff::parse_leaf;
 use crate::native_io::Output;
+use crate::receipt_usage::{GATE, RECEIPT_PARENT, before_separator, help_usage, missing_option};
 use crate::{NativeCall, Outcome};
 
 /// The string options `receipt gate` declares (`--feature` is one of them, not a positional).
@@ -43,17 +44,19 @@ fn execute(argv: &[&str], process_cwd: &str) -> Option<Output> {
     let [receipt, name, rest @ ..] = argv else {
         return None;
     };
-    if (*receipt, *name) != ("receipt", "gate") || rest.contains(&"--") {
+    if (*receipt, *name) != ("receipt", "gate") {
         return None;
     }
-    let options = parse_leaf(rest, GATE_STRINGS)?;
-    // An undeclared positional is citty's to read; a missing required `--feature` is its usage
-    // error: both are the TS's.
-    if options.feature.is_some() {
-        return None;
+    if let Some(usage) = help_usage(rest, &GATE, RECEIPT_PARENT) {
+        return Some(usage);
     }
+    // citty stops at `--`; an undeclared positional is ignored.
+    let options = parse_leaf(before_separator(rest), GATE_STRINGS)?;
+    let Some(feature) = options.get("feature") else {
+        return Some(missing_option(&GATE, RECEIPT_PARENT, "feature"));
+    };
     let rendered = execute_gate(&GateInvocation {
-        feature: options.get("feature")?,
+        feature,
         dir: options.get("dir"),
         cwd: options.get("cwd"),
         spec: options.get("spec"),
@@ -70,23 +73,30 @@ fn execute(argv: &[&str], process_cwd: &str) -> Option<Output> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
 
     #[test]
     fn only_the_certain_shapes_run_here() {
         for delegated in [
-            &["receipt", "gate"][..],
-            &["receipt", "gate", "f"],
-            &["receipt", "gate", "--feature"],
-            &["receipt", "gate", "--feature", "f", "--"],
-            &["receipt", "gate", "--feature", "f", "extra"],
-            &["receipt", "gate", "--feature", "f", "--help"],
+            &["receipt", "gate", "--feature"][..],
             &["receipt", "gate", "--feature", "f", "--phase"],
             &["receipt", "sign", "--feature", "f"],
         ] {
             assert!(execute(delegated, "/").is_none(), "{delegated:?}");
         }
+    }
+
+    #[test]
+    fn usage_is_answered_like_citty() {
+        for argv in [&["receipt", "gate"][..], &["receipt", "gate", "f", "extra"]] {
+            let out = execute(argv, "/").expect("usage");
+            assert_eq!(out.code, 1);
+            assert_eq!(out.stderr, "Missing required argument: --feature\n");
+        }
+        let help = execute(&["receipt", "gate", "--feature", "f", "--help"], "/").expect("help");
+        assert_eq!((help.code, help.stderr.as_str()), (0, ""));
     }
 
     #[test]

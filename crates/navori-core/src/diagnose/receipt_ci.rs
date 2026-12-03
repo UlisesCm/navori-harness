@@ -5,9 +5,11 @@
 //!
 //! `gh`, `git` and the hooks command go through [`Exec`], which carries stderr (the reason text
 //! quotes it) and maps a failed spawn to Node's message; the clock is [`Clock`], so tests poll
-//! without waiting. A `gh` answer whose shape the port does not model (an entry that is not an
-//! object, a run id that is not a number) returns `None`: the TS would throw a `TypeError` there,
-//! and the caller hands the invocation to it (spec 0070 M5 lists these).
+//! without waiting. A `gh` answer that makes the TS throw a `TypeError` (`workflow_runs` or `jobs`
+//! that is not an array, a `null` entry) is answered with V8's message as the `error` result
+//! `executeReceiptCi` prints. A shape the port does not model (a run id that is not a number, an
+//! array where a string is quoted, a spawn errno it cannot name) returns `None`: the caller hands
+//! the invocation to the TS.
 
 use std::process::{Command, Stdio};
 
@@ -95,8 +97,12 @@ pub trait Exec {
 
 /// Node's `error.code` of a failed spawn, for the errnos a missing program or directory gives.
 const fn errno_name(code: i32) -> Option<&'static str> {
+    // Only numbers that agree on Linux and macOS (`EAGAIN` is 11 and 35, so it stays out).
+    // Each name is checked against Node in `receipt_ci_parity` (`the_exec_layer_reads_like_realexec`);
+    // an errno that test cannot provoke stays out and goes to the TS.
     match code {
         2 => Some("ENOENT"),
+        7 => Some("E2BIG"),
         13 => Some("EACCES"),
         20 => Some("ENOTDIR"),
         _ => None,
@@ -109,6 +115,14 @@ pub struct RealExec;
 
 impl Exec for RealExec {
     fn run(&self, command: &str, args: &[&str], cwd: &str) -> Option<ExecResult> {
+        // libuv changes directory first and reports its errno; std's spawn reports `ENOENT`
+        // for a `cwd` that is a file, so that case is worded here.
+        if std::fs::metadata(cwd).is_ok_and(|meta| !meta.is_dir()) {
+            return Some(ExecResult {
+                error: Some(format!("spawnSync {command} ENOTDIR")),
+                ..ExecResult::default()
+            });
+        }
         match Command::new(command)
             .args(args)
             .current_dir(cwd)
@@ -281,8 +295,23 @@ pub struct CiRequest<'a> {
     pub poll_ms: f64,
 }
 
-/// A step the port cannot judge exactly.
-struct Unmodeled;
+/// Why a step has no verdict of its own.
+enum Unmodeled {
+    /// A shape the port cannot judge exactly: the invocation goes to the TS.
+    Delegate,
+    /// The TS throws here: `executeReceiptCi` turns the message (V8's wording) into its `error`
+    /// result.
+    Throw(&'static str),
+}
+
+/// `TypeError` of `(answer ?? []).filter(...)` when `workflow_runs` is a non-nullish non-array.
+const RUNS_NOT_ARRAY: &str = "((intermediate value) ?? []).filter is not a function";
+/// `TypeError` of `runs.filter((run) => run.head_sha …)` over a `null` entry.
+const RUN_IS_NULL: &str = "Cannot read properties of null (reading 'head_sha')";
+/// `TypeError` of `found.find(...)` when `jobs` is a non-nullish non-array.
+const JOBS_NOT_ARRAY: &str = "found.find is not a function";
+/// `TypeError` of `found.find((record) => record.name …)` reaching a `null` entry.
+const JOB_IS_NULL: &str = "Cannot read properties of null (reading 'name')";
 
 type Verdict = Result<(&'static str, String), Unmodeled>;
 
@@ -315,7 +344,7 @@ fn glob_regex(glob: &str) -> Option<Regex> {
 fn matching(paths: &[String], globs: &[String]) -> Result<Vec<String>, Unmodeled> {
     let patterns: Vec<Regex> = globs
         .iter()
-        .map(|g| glob_regex(g).ok_or(Unmodeled))
+        .map(|g| glob_regex(g).ok_or(Unmodeled::Delegate))
         .collect::<Result<_, _>>()?;
     Ok(paths
         .iter()
@@ -356,7 +385,7 @@ fn parse_json(text: &str) -> Result<Option<JsValue>, Unmodeled> {
     match js_json::parse(text) {
         Some(value) => Ok(Some(value)),
         None if json_rejected(text) => Ok(None),
-        None => Err(Unmodeled),
+        None => Err(Unmodeled::Delegate),
     }
 }
 
@@ -386,7 +415,9 @@ fn quality_gate_at(
     reference: &str,
 ) -> Result<Option<JsValue>, Unmodeled> {
     let spec = format!("{reference}:navori.config.json");
-    let shown = exec.run("git", &["show", &spec], cwd).ok_or(Unmodeled)?;
+    let shown = exec
+        .run("git", &["show", &spec], cwd)
+        .ok_or(Unmodeled::Delegate)?;
     if shown.status != Some(0) {
         return Ok(None);
     }
@@ -411,8 +442,8 @@ struct Run {
 fn conclusion(value: Option<&JsValue>) -> Result<Option<String>, Unmodeled> {
     match value {
         Some(JsValue::Null) => Ok(None),
-        Some(JsValue::String(s)) => s.to_rust().map(Some).ok_or(Unmodeled),
-        _ => Err(Unmodeled),
+        Some(JsValue::String(s)) => s.to_rust().map(Some).ok_or(Unmodeled::Delegate),
+        _ => Err(Unmodeled::Delegate),
     }
 }
 
@@ -421,13 +452,14 @@ fn parse_runs(answer: &JsValue, head_sha: &str) -> Result<Vec<Run>, Unmodeled> {
     let items = match prop(answer, "workflow_runs") {
         None | Some(JsValue::Null) => return Ok(Vec::new()),
         Some(JsValue::Array(items)) => items,
-        Some(_) => return Err(Unmodeled),
+        Some(_) => return Err(Unmodeled::Throw(RUNS_NOT_ARRAY)),
     };
+    // The TS filters first: a `null` entry throws before any other entry is read.
+    if items.iter().any(|item| matches!(item, JsValue::Null)) {
+        return Err(Unmodeled::Throw(RUN_IS_NULL));
+    }
     let mut runs = Vec::new();
     for item in items {
-        if !matches!(item, JsValue::Object(_)) {
-            return Err(Unmodeled);
-        }
         let Some(JsValue::String(sha)) = prop(item, "head_sha") else {
             continue;
         };
@@ -436,15 +468,15 @@ fn parse_runs(answer: &JsValue, head_sha: &str) -> Result<Vec<Run>, Unmodeled> {
         }
         let number = |key: &str| match prop(item, key) {
             Some(JsValue::Number(n)) if n.is_finite() => Ok(*n),
-            _ => Err(Unmodeled),
+            _ => Err(Unmodeled::Delegate),
         };
         let Some(JsValue::String(status)) = prop(item, "status") else {
-            return Err(Unmodeled);
+            return Err(Unmodeled::Delegate);
         };
         runs.push(Run {
             id: number("id")?,
             attempt: number("run_attempt")?,
-            status: status.to_rust().ok_or(Unmodeled)?,
+            status: status.to_rust().ok_or(Unmodeled::Delegate)?,
             conclusion: conclusion(prop(item, "conclusion"))?,
         });
     }
@@ -479,17 +511,35 @@ fn matrix_base(name: &str) -> Option<&str> {
 
 /// A job record of a run attempt: its name (when a string) and its conclusion.
 struct JobRecord {
+    /// A `null` entry: reading its `name` throws.
+    is_null: bool,
     name: Option<String>,
     conclusion: Option<JsValue>,
 }
 
+/// `found.find((record) => record.name === wanted)`, which throws on a `null` entry it reaches.
+fn find_job<'a>(found: &'a [JobRecord], wanted: &str) -> Result<Option<&'a JobRecord>, Unmodeled> {
+    for record in found {
+        if record.is_null {
+            return Err(Unmodeled::Throw(JOB_IS_NULL));
+        }
+        if record.name.as_deref() == Some(wanted) {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
 /// `conclusionOf(found, name)`: the conclusion of a required job; `None` = missing.
 fn conclusion_of(found: &[JobRecord], name: &str) -> Result<Option<String>, Unmodeled> {
-    let by_name = |wanted: &str| found.iter().find(|r| r.name.as_deref() == Some(wanted));
-    if let Some(job) = by_name(name) {
+    if let Some(job) = find_job(found, name)? {
         return conclusion(job.conclusion.as_ref());
     }
-    let skipped = match matrix_base(name).and_then(by_name) {
+    let matrix = match matrix_base(name) {
+        Some(base) => find_job(found, base)?,
+        None => None,
+    };
+    let skipped = match matrix {
         Some(matrix) => conclusion(matrix.conclusion.as_ref())?.as_deref() == Some("skipped"),
         None => false,
     };
@@ -556,7 +606,7 @@ impl Poll<'_> {
         let listed = self
             .exec
             .run("gh", &["api", &endpoint], self.cwd)
-            .ok_or(Unmodeled)?;
+            .ok_or(Unmodeled::Delegate)?;
         if listed.status != Some(0) {
             return Ok(JobsOf::Failed(gh_unavailable(&listed)));
         }
@@ -566,10 +616,8 @@ impl Poll<'_> {
                 None | Some(JsValue::Null) => {}
                 Some(JsValue::Array(items)) => {
                     for item in items {
-                        if !matches!(item, JsValue::Object(_)) {
-                            return Err(Unmodeled);
-                        }
                         found.push(JobRecord {
+                            is_null: matches!(item, JsValue::Null),
                             name: match prop(item, "name") {
                                 Some(JsValue::String(s)) => s.to_rust(),
                                 _ => None,
@@ -578,7 +626,9 @@ impl Poll<'_> {
                         });
                     }
                 }
-                Some(_) => return Err(Unmodeled),
+                // `found.find` is only called once per required job.
+                Some(_) if self.ci.jobs.is_empty() => {}
+                Some(_) => return Err(Unmodeled::Throw(JOBS_NOT_ARRAY)),
             }
         }
         let jobs = self
@@ -611,7 +661,7 @@ fn verify(
 ) -> Verdict {
     let ci = request.ci;
     let cwd = request.receipt.cwd;
-    let git = |args: &[&str]| exec.run("git", args, cwd).ok_or(Unmodeled);
+    let git = |args: &[&str]| exec.run("git", args, cwd).ok_or(Unmodeled::Delegate);
 
     let head = git(&["rev-parse", "HEAD"])?;
     if head.status != Some(0) {
@@ -646,7 +696,7 @@ fn verify(
             ],
             cwd,
         )
-        .ok_or(Unmodeled)?;
+        .ok_or(Unmodeled::Delegate)?;
     if view.status != Some(0) {
         return done("no-evidence", gh_unavailable(&view));
     }
@@ -659,14 +709,18 @@ fn verify(
             "PR comes from a fork: CI evidence of a fork is not trusted",
         );
     }
-    // `${value ?? "?"}` of a property the port words only for a string or its absence.
+    // `${value ?? "?"}` and whether `value` is a string (only a string can equal what it is
+    // compared with). Arrays join their items: left to the TS.
     let shown = |key: &str| match prop(&pull, key) {
         None | Some(JsValue::Null) => Ok(("?".to_owned(), None)),
         Some(JsValue::String(s)) => {
-            let value = s.to_rust().ok_or(Unmodeled)?;
+            let value = s.to_rust().ok_or(Unmodeled::Delegate)?;
             Ok((value.clone(), Some(value)))
         }
-        Some(_) => Err(Unmodeled),
+        Some(JsValue::Bool(b)) => Ok((b.to_string(), None)),
+        Some(JsValue::Number(n)) => Ok((number_to_js(*n), None)),
+        Some(JsValue::Object(_)) => Ok(("[object Object]".to_owned(), None)),
+        Some(_) => Err(Unmodeled::Delegate),
     };
     let (oid_text, oid) = shown("headRefOid")?;
     if oid.as_deref() != Some(head_sha.as_str()) {
@@ -687,7 +741,7 @@ fn verify(
     let mut options = request.receipt;
     options.include_consumed = true;
     let Some(receipt) = check_receipt_writing(&options) else {
-        return Err(Unmodeled);
+        return Err(Unmodeled::Delegate);
     };
     if receipt.exit_code() == 1 {
         return done(
@@ -756,7 +810,7 @@ fn verify(
     if !result.hooks.paths.is_empty() {
         let hooks = exec
             .run("sh", &["-c", &ci.hooks_command], cwd)
-            .ok_or(Unmodeled)?;
+            .ok_or(Unmodeled::Delegate)?;
         result.hooks.ran = true;
         result.hooks.exit_code = hooks.status;
         if hooks.status != Some(0) {
@@ -784,7 +838,9 @@ fn verify(
         basename(&ci.workflow)
     );
     loop {
-        let listed = exec.run("gh", &["api", &endpoint], cwd).ok_or(Unmodeled)?;
+        let listed = exec
+            .run("gh", &["api", &endpoint], cwd)
+            .ok_or(Unmodeled::Delegate)?;
         if listed.status != Some(0) {
             return done("no-evidence", gh_unavailable(&listed));
         }
@@ -872,7 +928,15 @@ pub fn verify_receipt_ci(
     clock: &dyn Clock,
 ) -> Option<(u8, CiResult)> {
     let mut result = CiResult::blank("no-evidence", String::new());
-    let (status, reason) = verify(request, exec, clock, &mut result).ok()?;
+    let (status, reason) = match verify(request, exec, clock, &mut result) {
+        Ok(verdict) => verdict,
+        Err(Unmodeled::Delegate) => return None,
+        // `executeReceiptCi`'s catch: a blank `error` result, whatever was filled in so far.
+        Err(Unmodeled::Throw(message)) => {
+            let result = CiResult::error(message.to_owned());
+            return Some((result.exit_code(), result));
+        }
+    };
     result.status = status;
     result.reason = reason;
     Some((result.exit_code(), result))

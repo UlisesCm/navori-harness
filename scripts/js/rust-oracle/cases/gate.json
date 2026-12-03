@@ -1,6 +1,12 @@
 {
   "schema": 1,
   "cases": [
+    { "id": "gate:kind-desconocido", "fixture": "gate", "args": ["gate", "x"], "note": "native:true returns in 0070 M5b, with the ported.json entries. M5a router: the `gate` node answers an unknown kind (exit 2, the TS line); it needs the manifest entry of M5b" },
+    { "id": "gate-fast:verde", "fixture": "gate", "args": ["gate", "fast"], "note": "native:true returns in 0070 M5b, with the ported.json entries. M5a: needs the manifest entries of M5b; the GATE_LOG rule hides the run stamp in the log name" },
+    { "id": "gate-fast:reuso", "fixture": "gate", "args": ["gate", "fast"], "setup": [{ "navori": ["gate", "fast"] }], "note": "native:true returns in 0070 M5b, with the ported.json entries. M5a: a recorded green answers `PASS (cached ...)`; needs the manifest entries of M5b" },
+    { "id": "gate-fast:force", "fixture": "gate", "args": ["gate", "fast", "--force"], "setup": [{ "navori": ["gate", "fast"] }], "note": "native:true returns in 0070 M5b, with the ported.json entries. M5a: --force reruns; needs the manifest entries of M5b" },
+    { "id": "gate-full:verde", "fixture": "gate", "args": ["gate", "full"], "note": "native:true returns in 0070 M5b, with the ported.json entries. M5a: needs the manifest entries of M5b" },
+    { "id": "gate-fast:config-no-legible", "fixture": "gate", "args": ["gate", "fast"], "setup": [{ "write": "navori.config.json", "content": "{" }], "native": false, "note": "M5a: invalid JSON in the config is worded by the engine (V8 vs JSC), so it stays a delegation" },
     { "id": "gate-probe:sin-cache", "fixture": "gate", "args": ["gate", "probe"] },
     { "id": "gate-probe:sin-cache-clean", "fixture": "gate", "args": ["gate", "probe", "--clean"] },
     { "id": "gate-probe:sin-config", "fixture": "empty", "args": ["gate", "probe"] },

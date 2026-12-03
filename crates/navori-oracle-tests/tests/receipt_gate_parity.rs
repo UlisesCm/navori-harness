@@ -268,11 +268,32 @@ fn an_unreadable_config_or_tasks_decides_full() {
         ..spec_call("single", "M1")
     };
     assert_eq!(reason(&same(&t, &bad)), "full (tasks-unreadable)");
-    // An invalid config is the TS's: it throws inside the `try` and decides `full`.
-    t.write("navori.config.json", "{ not json");
-    let theirs = ts(&t, &spec_call("single", "M1"));
-    assert_eq!(reason(&theirs), "full (tasks-unreadable)");
-    assert!(rust(&t, &spec_call("single", "M1")).is_none());
+    // An invalid config throws inside the `try` and decides `full`, now answered natively
+    // (M5a): not JSON, truncated, or carrying a retired key.
+    for config in [
+        "{ not json".to_owned(),
+        String::new(),
+        "{\"models\":{\"leader\":\"x\"}".to_owned(),
+        json!({ "models": { "leader": "x" } }).to_string(),
+    ] {
+        t.write("navori.config.json", &config);
+        let theirs = ts(&t, &spec_call("single", "M1"));
+        assert_eq!(reason(&theirs), "full (tasks-unreadable)");
+        assert_eq!(
+            reason(&same(&t, &spec_call("single", "M1"))),
+            "full (tasks-unreadable)"
+        );
+    }
+    // Bytes that are not UTF-8 decode with U+FFFD, as in Node.
+    let valid = config(&json!({}));
+    let at = valid.find("\"full\":\"").expect("full") + 8;
+    let mut raw = valid.into_bytes();
+    raw.insert(at, 0xFF);
+    fs::write(t.repo.join("navori.config.json"), raw).expect("write");
+    assert_eq!(
+        reason(&same(&t, &spec_call("single", "M1"))),
+        reason(&ts(&t, &spec_call("single", "M1")))
+    );
 }
 
 fn plan(progress: &Value, phases: &Value) -> String {
