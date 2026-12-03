@@ -1068,18 +1068,81 @@ fn polling_sleeps_between_listings_until_the_deadline() {
     let _ = finished;
 }
 
+/// The `receipt ci` command (`executeReceiptCi`'s catch included) with `replacement` over the
+/// happy path, equal on both sides.
+fn shaped(t: &Tree, replacement: Rule) -> Reply {
+    let args = json!({ "feature": FEATURE, "pr": "123", "wait": "0" });
+    same_command(t, &with(happy(t), replacement), &args)
+}
+
+#[test]
+fn gh_answers_that_make_the_ts_throw_are_its_error_result() {
+    let t = signed_branch(&plain_ci(), &[]);
+    let head = t.head();
+    let good = run(&head, 100, 1, "completed", json!("success")).to_string();
+    let runs_of = |body: String| rule("workflows/", vec![raw(&body)]);
+    for body in [
+        r#"{"workflow_runs":[null]}"#.to_owned(),
+        format!(r#"{{"workflow_runs":[{good},null]}}"#),
+        r#"{"workflow_runs":{}}"#.to_owned(),
+        r#"{"workflow_runs":"abc"}"#.to_owned(),
+        r#"{"workflow_runs":5}"#.to_owned(),
+        r#"{"workflow_runs":false}"#.to_owned(),
+        r#"{"workflow_runs":true}"#.to_owned(),
+    ] {
+        let reply = shaped(&t, runs_of(body.clone()));
+        assert_eq!(reply.code, 1, "{body}: {reply:?}");
+        assert!(reply.stdout.starts_with("error: "), "{body}: {reply:?}");
+    }
+    // Entries that are not objects are filtered out by `run.head_sha === headSha`.
+    let reply = shaped(
+        &t,
+        runs_of(format!(r#"{{"workflow_runs":[5,"a",[],{{}},{good}]}}"#)),
+    );
+    assert!(reply.stdout.starts_with("ok: CI run 100"), "{reply:?}");
+    let jobs_of = |body: &str| rule("runs/100/attempts/1/jobs", vec![raw(body)]);
+    let named = r#"{"name":"test","conclusion":"success"}"#;
+    for body in [
+        r#"{"jobs":{}}"#.to_owned(),
+        r#"{"jobs":"abc"}"#.to_owned(),
+        r#"{"jobs":0}"#.to_owned(),
+        r#"{"jobs":[null]}"#.to_owned(),
+        format!(r#"{{"jobs":[{named},null]}}"#),
+        format!(r#"{{"jobs":[5,"x",[],{{}},{named}]}}"#),
+        format!(r#"{{"jobs":[null,{named}]}}"#),
+    ] {
+        // Equal on both sides is the assertion (`shaped`).
+        shaped(&t, jobs_of(&body));
+    }
+    // Shapes a property of the PR can take: its text is what the reason quotes.
+    for view in [
+        r#"{"headRefOid":5,"isCrossRepository":false,"baseRefName":"main"}"#,
+        r#"{"headRefOid":true,"isCrossRepository":false,"baseRefName":"main"}"#,
+        r#"{"headRefOid":{},"isCrossRepository":false,"baseRefName":"main"}"#,
+        r#"{"isCrossRepository":false,"baseRefName":7}"#,
+        r#"[1]"#,
+        r#"5"#,
+    ] {
+        let reply = shaped(&t, rule("pr view", vec![raw(view)]));
+        assert_eq!(reply.code, 2, "{view}: {reply:?}");
+    }
+}
+
 #[test]
 fn a_gh_answer_the_port_does_not_model_is_left_to_the_ts() {
     let t = signed_branch(&plain_ci(), &[]);
-    let rules = with(
+    // `String([1,2])` joins the items: left to the TS.
+    let array_oid = with(
         happy(&t),
-        rule("workflows/", vec![ok(&json!({ "workflow_runs": [null] }))]),
+        rule(
+            "pr view",
+            vec![raw(
+                r#"{"headRefOid":[1,2],"isCrossRepository":false,"baseRefName":"main"}"#,
+            )],
+        ),
     );
-    assert!(
-        ts(&t, &plain_ci(), &rules, 0.0, 30_000.0).is_err(),
-        "the TS throws a TypeError"
-    );
-    assert!(rust(&t, &plain_ci(), &rules, 0.0, 30_000.0).is_none());
+    let args = json!({ "feature": FEATURE, "pr": "123", "wait": "0" });
+    assert_eq!(command(&t, &array_oid, &args).1.stdout, "delegated");
     let text_id = with(
         happy(&t),
         rule(
@@ -1101,7 +1164,12 @@ static EXEC: Shared = Shared::new(
 
 #[test]
 fn the_exec_layer_reads_like_realexec() {
+    let huge = "x".repeat(4 * 1024 * 1024);
     for (command, args, cwd) in [
+        // ENOENT (program), EACCES (not executable), ENOTDIR (cwd is a file), E2BIG (arguments).
+        ("/etc/hosts", vec!["x"], "/"),
+        ("sh", vec!["-c", "exit 0"], "/etc/hosts"),
+        ("sh", vec![huge.as_str()], "/"),
         ("navori-no-such-tool", vec!["x"], "/"),
         ("sh", vec!["-c", "printf out; printf err >&2; exit 3"], "/"),
         ("sh", vec!["-c", "kill -9 $$"], "/"),

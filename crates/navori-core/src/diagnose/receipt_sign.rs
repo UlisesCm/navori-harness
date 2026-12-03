@@ -176,13 +176,19 @@ fn config_failure(cwd: &str) -> Option<String> {
                 "Cannot read {path}: ENOENT: no such file or directory, open '{path}'"
             ));
         }
-        Err(_) => return None,
+        Err(error) => {
+            return crate::gate::run::node_read_error(&error, &path)
+                .map(|why| format!("Cannot read {path}: {why}"));
+        }
     };
     let text = String::from_utf8_lossy(&bytes);
     match config::read(text.as_bytes()) {
         Err(config::Delegate::RetiredKeys) => {
             Some("navori.config.json contains retired keys".to_owned())
         }
+        // The issues and the "newer navori" hint are part of the TS stack trace, not of the
+        // contract (exit 1, empty stdout).
+        Err(config::Delegate::Schema) => Some(format!("Validation failed for {path}")),
         Err(config::Delegate::Json) if crate::plan::gate_decision::json_rejected(&text) => {
             Some(format!("Invalid JSON in {path}"))
         }
@@ -654,8 +660,8 @@ mod tests {
             ("{ not json", Some("Invalid JSON in")),
             ("", Some("Invalid JSON in")),
             (r#"{"models":{"leader":"x"}}"#, Some("retired keys")),
-            // Valid JSON the schema may or may not accept: not decided here.
-            ("{}", None),
+            // Valid JSON the schema rejects: `name` is required, as in the TS zod schema.
+            ("{}", Some("Validation failed")),
         ] {
             std::fs::write(&path, text).expect("write");
             let found = config_failure(cwd);

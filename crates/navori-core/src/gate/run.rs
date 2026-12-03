@@ -477,10 +477,29 @@ pub fn prepare_foreign(
         }
         Err(stop) => return delegate(stop),
     }
-    let Ok(bytes) = fs::read(Path::new(&top).join("navori.config.json")) else {
-        return Prepared::Delegate("navori.config.json cannot be read");
+    let config_path = format!("{top}/navori.config.json");
+    let bytes = match fs::read(&config_path) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let why = if error.kind() == io::ErrorKind::NotFound {
+                Some(format!(
+                    "ENOENT: no such file or directory, open '{config_path}'"
+                ))
+            } else {
+                node_read_error(&error, &config_path)
+            };
+            return match why {
+                Some(why) => refuse(
+                    Vec::new(),
+                    &format!("cannot read navori.config.json (Cannot read {config_path}: {why})"),
+                ),
+                None => Prepared::Delegate("navori.config.json cannot be read"),
+            };
+        }
     };
-    let Ok(config) = config::read(&bytes) else {
+    // Node decodes invalid UTF-8 with U+FFFD, as `from_utf8_lossy` does.
+    let decoded = String::from_utf8_lossy(&bytes);
+    let Ok(config) = config::read(decoded.as_bytes()) else {
         return Prepared::Delegate("navori.config.json is outside what Rust reads");
     };
     let warnings = config.warnings;
@@ -669,7 +688,7 @@ fn state_root_refusal(req: &GateRun<'_>, fallback: &'static str) -> GateOutcome 
 }
 
 /// The text Node puts after `Cannot read <path>: ` for the read errors Rust models.
-fn node_read_error(error: &io::Error, path: &str) -> Option<String> {
+pub(crate) fn node_read_error(error: &io::Error, path: &str) -> Option<String> {
     match error.raw_os_error()? {
         13 => Some(format!("EACCES: permission denied, open '{path}'")),
         21 => Some("EISDIR: illegal operation on a directory, read".to_owned()),

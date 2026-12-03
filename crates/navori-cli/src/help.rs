@@ -52,6 +52,9 @@ pub enum ArgKind {
     Boolean,
     /// `type: "string", required: true`, without default.
     RequiredString,
+    /// `type: "string", default: process.cwd()`: citty prints `(Default: <cwd>)` after the
+    /// description, with the directory of the process that renders the usage.
+    StringDefaultCwd,
 }
 
 /// One entry of a citty `args` table, in declaration order.
@@ -153,7 +156,10 @@ pub fn render_usage(cmd: &CommandDef, parent: Parent<'_>, paint: Paint) -> Strin
                 ]);
                 usage_line.push(format!("<{name}>"));
             }
-            ArgKind::String | ArgKind::Boolean | ArgKind::RequiredString => {
+            ArgKind::String
+            | ArgKind::Boolean
+            | ArgKind::RequiredString
+            | ArgKind::StringDefaultCwd => {
                 let hint = if arg.kind == ArgKind::Boolean {
                     String::new()
                 } else {
@@ -161,11 +167,21 @@ pub fn render_usage(cmd: &CommandDef, parent: Parent<'_>, paint: Paint) -> Strin
                 };
                 let required = arg.kind == ArgKind::RequiredString;
                 let gray = paint.gray("(Required)");
-                let description = [arg.description, if required { gray.as_str() } else { "" }]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let default = if arg.kind == ArgKind::StringDefaultCwd {
+                    let cwd = std::env::current_dir().unwrap_or_default();
+                    paint.gray(&format!("(Default: {})", cwd.to_string_lossy()))
+                } else {
+                    String::new()
+                };
+                let description = [
+                    arg.description,
+                    if required { gray.as_str() } else { "" },
+                    default.as_str(),
+                ]
+                .into_iter()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
                 options.push([paint.cyan(&format!("--{}{hint}", arg.name)), description]);
                 if required {
                     usage_line.push(format!("--{}{hint}", arg.name));
