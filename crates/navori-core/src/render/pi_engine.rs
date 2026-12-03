@@ -1122,6 +1122,7 @@ mod orphan_tests {
         queue
     }
 
+    // Divergence: retire-strip-user-text
     #[test]
     fn pi_engine_orphan_hook_with_a_user_line_is_stripped() {
         let queue = scan_ghost(&format!("{}# mine\n", block()));

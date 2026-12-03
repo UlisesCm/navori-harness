@@ -431,6 +431,7 @@ mod tests {
         (found.unwrap_or_default(), root)
     }
 
+    // Divergence: retire-strip-user-text
     #[test]
     fn codex_orphans_agent_toml_with_a_user_line_is_stripped() {
         let (found, _) = scan(&[(

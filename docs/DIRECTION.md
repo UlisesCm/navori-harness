@@ -97,8 +97,13 @@ plane" no longer applies. These rules hold after the cutover:
 - **The TS in `packages/cli/src` is frozen.** It is the source of `navori-legacy`, the TypeScript
   CLI the package runs for the permanent and the transitional delegation
   (`scripts/js/rust-areas.mjs`) and on platforms without a binary, and it supports the artifact
-  suites. It changes only to fix the legacy, reviewed by hand. Deleting it, and the differential
-  oracle, is deferred to a later PR (spec 0062 T10, option C).
+  suites. It changes only to fix the legacy, reviewed by hand. Deleting it is deferred to a later PR
+  (spec 0062 T10, option C).
+- **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
+  `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
+  divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
+  it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
+  stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
 - **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
   `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
   `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),

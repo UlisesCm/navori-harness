@@ -108,7 +108,7 @@ enum Shape {
     /// Generated JSON (`$navori.managed`).
     Json(bool, &'static str),
     /// Literal text, for marker lines the renderer never emits.
-    Raw(&'static str),
+    Raw(&'static str, bool),
     /// A symlink to a navori-looking file.
     Symlink,
     /// A directory at the path.
@@ -120,12 +120,27 @@ enum Shape {
 }
 
 /// Marker lines the renderer never emits (`ID` is the checked id): an empty `version=` before
-/// a real one, an empty `hash=`, and a stale hash on another id's block.
-const RAW: [&str; 4] = [
-    "<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n",
+/// a real one, an empty `hash=`, and a stale hash on another id's block, plus a start line with no
+/// pairable block. The flag marks shapes Rust cannot pair (it keeps them whole, the pinned TS deletes
+/// them): the empty `hash=`, the stale hash on another id's block and the start line, swapped for their pristine twin while the divergence
+/// is declared.
+const RAW: [(&str, bool); 4] = [
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        false,
+    ),
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n",
+        true,
+    ),
 ];
 
 /// Which marker id the block carries.
@@ -151,7 +166,7 @@ fn shape() -> BoxedStrategy<Shape> {
         1 => Just(Shape::Foreign),
         1 => (prop::bool::ANY, prop::sample::select(vec![r#","version":"0.1.0""#, r#","version":"""#, r#","version":"999.0.0""#, ""]))
             .prop_map(|(managed, version)| Shape::Json(managed, version)),
-        1 => prop::sample::select(RAW.to_vec()).prop_map(Shape::Raw),
+        1 => prop::sample::select(RAW.to_vec()).prop_map(|(text, unpairable)| Shape::Raw(text, unpairable)),
         1 => Just(Shape::Symlink),
         1 => Just(Shape::Directory),
         1 => Just(Shape::WithSibling),
@@ -204,7 +219,13 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
             rel,
             &format!(r#"{{"$navori":{{"managed":{managed}{version}}},"x":1}}"#),
         ),
-        Shape::Raw(text) => write(root, rel, &text.replace("ID", marker)),
+        // Divergence retire-strip-user-text: Rust keeps whole a file whose markers it cannot pair
+        // (the shapes the renderer never emits), the pinned TS deletes it; the pristine twin is
+        // compared instead.
+        Shape::Raw(_, true) if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
+        }
+        Shape::Raw(text, _) => write(root, rel, &text.replace("ID", marker)),
         Shape::Symlink => {
             let real = format!("{rel}.real");
             write(root, &real, &block(marker, shell, Some("0.1.0"), false));
@@ -214,6 +235,11 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
         }
         Shape::Directory => {
             let _ = std::fs::create_dir_all(root.join(rel));
+        }
+        // Divergence retire-strip-user-text: the pinned TS deletes this file; Rust cuts around the
+        // user's line. Its pristine twin is compared instead.
+        Shape::UserLine if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
         }
         Shape::UserLine => write(
             root,
@@ -558,6 +584,8 @@ fn place_gated(root: &Path, rel: &str, content: &str, state: Gated) {
     match state {
         Gated::Absent => {}
         Gated::Pristine => write(root, rel, content),
+        // Divergence retire-strip-user-text: see `Shape::UserLine`.
+        Gated::Edited if support::declared("retire-strip-user-text") => write(root, rel, content),
         Gated::Edited => write(root, rel, &format!("{content}\nmine\n")),
         Gated::Newer => write(
             root,

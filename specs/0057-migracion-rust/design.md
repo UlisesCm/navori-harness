@@ -853,7 +853,14 @@ coincidir byte a byte.
   `--target`; Linux: runners x64 y arm64) y los tarballs de plataforma. `npm publish` sigue siendo
   el paso manual 7 de README § Releases, extendido a esos paquetes.
 - **R24:** el PR `migration/rust` → `dev` re-apunta `rust.yml` a `dev`, agrega el release, el
-  empaquetado y `legacy/`, elimina la delegación y el oráculo TS, y requiere el gate full verde.
+  empaquetado y `legacy/`, elimina la delegación, y requiere el gate full verde.
+
+El oráculo TS sobrevive al borrado del TS de dev. Compara Rust contra el TS del pin de
+`packaging/legacy.json`, con los datos actuales (assets y `crates/ported.json`) superpuestos. Cada
+divergencia posterior al pin se declara en `scripts/js/rust-oracle/divergences.json`, citando el PR
+que la introdujo y un test o golden de Rust que la cubre; el reviewer independiente la valida. Una
+entrada obsoleta o cambiada hace fallar el CI. El último pin legal es el padre del primer merge que
+borra el TS.
 
 ## Contracts
 
