@@ -59,3 +59,7 @@ Entorno: macOS y Linux, binario `navori-rust` construido desde la rama, `PATH` s
 6. El oráculo compara veredictos, estado y salidas con el TS; los estados se leen en los dos sentidos.
 7. `gate` y `receipt` salen de la delegación transitoria.
 8. El guion pasa sobre el binario construido, sin Node en `PATH`.
+
+## Cierre
+
+Las tareas 1 a 8 están hechas (M1 a M5b). En M5b, `crates/ported.json` declara `gate` como nodo con un router nativo por tipo (`fast`, `full`, `probe`, `foreign`) y cada subcomando de `receipt`. `gate` y `receipt` salen de `TRANSITIONAL_DELEGATION`, los 35 casos del oráculo de `gate` y `receipt` son nativos y se comparan contra el TS congelado del pin sin divergencias, y las 7 pruebas de `acceptance_0070.rs` corren sin `#[ignore]`. Excepción documentada: `receipt review preflight` sigue lanzando `node -` (decisión del usuario).

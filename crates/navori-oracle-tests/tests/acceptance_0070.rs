@@ -8,9 +8,7 @@
 //! failing one). The test PR of step 8 is a `gh` stub that answers what the real one answers for
 //! a green run on HEAD; the origin is a local bare repository, so `receipt ci` fetches for real.
 //!
-//! The tests are `#[ignore]`d until M5b: the binary delegates `gate fast|full` and `receipt` to
-//! the TS until `crates/ported.json` selects them. Run them with `--include-ignored` after the
-//! manifest change, on a binary built with `cargo build -p navori-cli`; `NAVORI_RUST_BIN`
+//! The binary under test is built with `cargo build -p navori-cli`; `NAVORI_RUST_BIN`
 //! overrides the path.
 #![allow(clippy::expect_used, reason = "test assertions")]
 
@@ -188,7 +186,6 @@ fn nonce_of(stdout: &str) -> String {
 
 /// Steps 4 and 5: `review begin`, a sidecar, a `gate full` bound to that review, and `seal`.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects receipt review and gate full"]
 fn steps_4_and_5_a_review_is_begun_bound_to_a_gate_run_and_sealed() {
     let world = World::new("review", "bun run ok");
     world.feature_branch();
@@ -241,7 +238,6 @@ fn steps_4_and_5_a_review_is_begun_bound_to_a_gate_run_and_sealed() {
 
 /// Step 6: `sign` writes the receipt, `check` is green, and an edit to a covered file is drift.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects receipt sign and check"]
 fn step_6_a_receipt_is_signed_checked_and_reports_drift() {
     let world = World::new("receipt", "bun run ok");
     world.feature_branch();
@@ -262,7 +258,6 @@ fn step_6_a_receipt_is_signed_checked_and_reports_drift() {
 
 /// Step 7: `receipt gate` decides from the workplan of a level-1 plan.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects receipt gate"]
 fn step_7_the_gate_decision_of_a_level_one_plan() {
     let world = World::new("decision", "bun run ok");
     world.feature_branch();
@@ -290,7 +285,6 @@ fn step_7_the_gate_decision_of_a_level_one_plan() {
 /// Steps 8 and 9: `receipt ci` answers `ok` over a recorded green run, and the TS error shape
 /// (`no-evidence`, exit 2, nothing marked ready) when `gh` fails.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects receipt ci"]
 fn steps_8_and_9_receipt_ci_with_a_recorded_gh_and_with_gh_failing() {
     let world = World::new("ci", "bun run ok");
     world.feature_branch();
@@ -343,7 +337,6 @@ fn steps_8_and_9_receipt_ci_with_a_recorded_gh_and_with_gh_failing() {
 
 /// Steps 1 and 2: a green run leaves the log and reuses the green; `--force` runs again.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects gate fast"]
 fn steps_1_and_2_a_green_gate_is_recorded_reused_and_forced() {
     let world = World::new("green", "bun run ok");
     let first = world.run(&["gate", "fast"]);
@@ -370,7 +363,6 @@ fn steps_1_and_2_a_green_gate_is_recorded_reused_and_forced() {
 
 /// Step 3: a red `gate full` keeps the exit code of the failing step and names the log.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects gate full"]
 fn step_3_a_red_full_gate_reports_the_failure() {
     let world = World::new("red", "bun run bad");
     let out = world.run(&["gate", "full"]);
@@ -380,7 +372,6 @@ fn step_3_a_red_full_gate_reports_the_failure() {
 
 /// Step 10: without `qualityGate.full` the TS refuses with exit 2.
 #[test]
-#[ignore = "runs after M5b, when crates/ported.json selects gate full"]
 fn step_10_a_missing_full_gate_is_the_ts_refusal() {
     let world = World::new("missing", "   ");
     let out = world.run(&["gate", "full"]);

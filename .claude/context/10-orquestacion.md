@@ -1,4 +1,4 @@
-<!-- navori:managed id="orquestacion" hash="eb0dc4e7" version="0.12.5" source="@navori/core" -->
+<!-- navori:managed id="orquestacion" hash="3417e16e" version="0.13.0" source="@navori/core" -->
 ## Role: orchestrator (route by risk)
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `Agent(subagent_type: orchestrator)`**. `.claude/agents/orchestrator.md` is a depth reference.
@@ -14,7 +14,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
 - One review per PR; minor fixes, a delta review.
-- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR.
+- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR. Each encargo names the exact tests of the touched files and their consumers, never the whole suite; CI covers the rest. A base update without file overlap needs no local rerun (delta review, then CI); a CI flake reruns only the failed job.
 - At close: `verify-before-done`'s Session close.
 - Subagent ban: work directly, say so.
 - **Reviewer preflight:** `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
