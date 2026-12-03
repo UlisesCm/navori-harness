@@ -3,7 +3,7 @@
 //!
 //! Anything the TS would answer in a way this port does not reproduce returns `None` and the
 //! caller hands the invocation to the TS: an error thrown outside the command's own `try`
-//! (state root, config), `--gate-ran scoped` (`decideGate` is not ported), a failed `git fetch`
+//! (state root, config), a gate decision the port does not model, a failed `git fetch`
 //! (its message is git's stderr) and a non-`ENOENT` errno while hashing. Every writing step is
 //! idempotent, so the TS can repeat it: the state directory, `hash-object -w` and the receipt
 //! rename. The early `mkdir` of the state directory is done like the TS does it, before any
@@ -16,16 +16,18 @@ use std::path::Path;
 use regex::Regex;
 
 use super::receipt::{
-    CI_GATE, CheckOptions, EvidenceIdentity, Git, Inspected, ReceiptResult, Step, Stop,
-    check_receipt_writing, ensure_state_directory, evidence_identity, exists, inspect, live_blob,
-    read_receipt, receipt_delta, refusal, require_current_review,
+    CI_GATE, CheckOptions, EvidenceIdentity, Git, Inspected, ReceiptResult, SCOPED_GATE, Step,
+    Stop, check_receipt_writing, ensure_state_directory, evidence_identity, exists, inspect,
+    live_blob, read_receipt, receipt_delta, refusal, require_current_review,
 };
 use crate::config;
 use crate::fs::{Syscall, node_message};
 use crate::js_json::JsValue;
 use crate::js_re::DOT;
+use crate::plan::gate_decision::decide_workplan_gate_from_disk;
 use crate::posix::{js_trim, resolve};
 use crate::process::{Env, ProcessRunner};
+use crate::spec::gate::{GateKind, decide_gate_from_disk};
 use crate::state_files::{StateRoot, artifact_path, resolve_state_root};
 
 /// `receipt sign` or `receipt check`.
@@ -82,11 +84,13 @@ pub struct Invocation<'a> {
     pub runner: &'a dyn ProcessRunner,
 }
 
-/// The gate a sign declares to have run (`--gate-ran`); `scoped` is not modeled.
+/// The gate a sign declares to have run (`--gate-ran`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GateRan {
     /// The full gate, or no declaration.
     Full,
+    /// A scoped cycle: only valid when the recomputed decision is `scoped`.
+    Scoped,
     /// A Markdown-only delta over a current full receipt.
     Docs,
     /// The CI run is the full gate.
@@ -104,6 +108,9 @@ pub struct SignOptions<'a> {
     pub docs_gate: Option<&'a str>,
     /// `qualityGate.ci` is declared.
     pub ci_declared: bool,
+    /// `gateDecision`: whether it is `scoped`, and its `reason`; `None` when no spec flags
+    /// were given.
+    pub gate_decision: Option<(bool, &'a str)>,
 }
 
 const WHY_FLAGS: &str = "the gate kind is recomputed from the spec and milestone (or the workplan), so all the flags of one form are needed";
@@ -140,12 +147,14 @@ fn flag_problem(inv: &Invocation<'_>) -> Option<String> {
 }
 
 /// The facts `resolveReceiptOptions` reads from `navori.config.json`.
-struct Facts {
-    target: String,
-    gate: String,
+pub struct Facts {
+    pub target: String,
+    pub gate: String,
     docs_gate: Option<String>,
     ci_declared: bool,
-    warnings: Vec<String>,
+    /// `qualityGate.ci`, as validated.
+    pub ci: Option<JsValue>,
+    pub warnings: Vec<String>,
 }
 
 fn member<'a>(value: Option<&'a JsValue>, key: &str) -> Option<&'a JsValue> {
@@ -157,7 +166,8 @@ fn member<'a>(value: Option<&'a JsValue>, key: &str) -> Option<&'a JsValue> {
 
 /// `resolveReceiptOptions`' config half; `None` when the TS must handle the config (absent,
 /// unreadable, invalid, or a value of a type Rust does not model).
-fn read_facts(cwd: &str, explicit_target: Option<&str>) -> Option<Facts> {
+#[must_use]
+pub fn read_facts(cwd: &str, explicit_target: Option<&str>) -> Option<Facts> {
     let bytes = fs::read(format!("{cwd}/navori.config.json")).ok()?;
     let config = config::read(&bytes).ok()?;
     let data = Some(&config.data);
@@ -180,6 +190,9 @@ fn read_facts(cwd: &str, explicit_target: Option<&str>) -> Option<Facts> {
         docs_gate: optional("docs")?,
         // `qualityGate.ci` is an object; `!== undefined` is all `--gate-ran ci` asks.
         ci_declared: !matches!(member(quality, "ci"), None | Some(JsValue::Undefined)),
+        ci: member(quality, "ci")
+            .filter(|ci| !matches!(ci, JsValue::Undefined))
+            .cloned(),
         warnings: config.warnings,
     })
 }
@@ -335,6 +348,20 @@ fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {
         .map_err(refusal)?;
     ensure_state_directory(&root)?;
     require_current_review(&root, check)?;
+    if options.gate_ran == GateRan::Scoped {
+        let (scoped, reason) = options.gate_decision.unwrap_or((false, "no-spec-flags"));
+        if !scoped {
+            let no_workplan = reason == "workplan-missing" || reason == "workplan-draft";
+            let fix = if no_workplan {
+                "write the workplan with the plan-simple skill; without it the gate is full. Otherwise run qualityGate.full and sign again with --gate-ran full"
+            } else {
+                "run qualityGate.full and sign again with --gate-ran full (or without the spec flags)"
+            };
+            return Err(Stop::Message(format!(
+                "this cycle needs qualityGate.full ({reason}), but --gate-ran scoped was declared\nWHY:   a scoped receipt cannot stand in for the full gate\nFIX:   {fix}"
+            )));
+        }
+    }
     if options.gate_ran == GateRan::Ci && !options.ci_declared {
         return Err(Stop::Message(format!(
             "--gate-ran ci refused: qualityGate.ci is not declared in navori.config.json\nWHY:   without it there is no CI run to verify\nFIX:   {FIX_FULL}"
@@ -346,6 +373,7 @@ fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {
     let identity = evidence_identity(Path::new(cwd), check.gate)?;
     let (gate, inputs) = match options.gate_ran {
         GateRan::Docs => docs_resign_header(&root, options, &git, &state, &identity)?,
+        GateRan::Scoped => (SCOPED_GATE.to_owned(), identity.inputs.clone()),
         GateRan::Ci => (CI_GATE.to_owned(), identity.inputs.clone()),
         GateRan::Full => (identity.gate.clone(), identity.inputs.clone()),
     };
@@ -367,10 +395,10 @@ fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {
         fresh: true,
         stale: Vec::new(),
         consumed: false,
-        gate_kind: Some(if options.gate_ran == GateRan::Ci {
-            CI_GATE
-        } else {
-            "full"
+        gate_kind: Some(match options.gate_ran {
+            GateRan::Ci => CI_GATE,
+            GateRan::Scoped => SCOPED_GATE,
+            GateRan::Full | GateRan::Docs => "full",
         }),
         error: None,
     })
@@ -395,6 +423,28 @@ fn flag_error(problem: &str) -> Rendered {
     }
 }
 
+/// The `gateDecision` of `executeReceipt` for a scoped sign: `decideGateFromDisk` for the spec
+/// form, `decideWorkplanGateFromDisk` for the workplan form. The workplan form re-resolves the
+/// state root from the resolved checkout and the original `--dir`; a throw there is the TS's.
+/// A spec read appends the `readConfig` warnings of its own read.
+fn decide(
+    inv: &Invocation<'_>,
+    root: &StateRoot,
+    warnings: &mut Vec<String>,
+) -> Option<(bool, &'static str)> {
+    if let (Some(spec), Some(milestone)) = (inv.spec, inv.milestone) {
+        let decided = decide_gate_from_disk(&root.cwd, spec, milestone)?;
+        warnings.extend(decided.warnings);
+        return Some((
+            decided.decision.gate_kind == GateKind::Scoped,
+            decided.decision.reason,
+        ));
+    }
+    let again = resolve_state_root(&root.cwd, inv.process_cwd, inv.feature, inv.dir).ok()?;
+    let decision = decide_workplan_gate_from_disk(&again, inv.feature, inv.phase)?;
+    Some((decision.scoped, decision.reason))
+}
+
 /// `executeReceipt(action, args)`: validate, resolve, run and print. `None` hands the invocation
 /// to the TS before any output.
 #[must_use]
@@ -407,11 +457,8 @@ pub fn execute(inv: &Invocation<'_>) -> Option<Rendered> {
     if let Some(problem) = flag_problem(inv) {
         return Some(flag_error(&problem));
     }
-    // `decideGate` is not ported: a scoped sign is the TS's.
-    if inv.gate_ran == Some("scoped") {
-        return None;
-    }
     let gate_ran = match inv.gate_ran {
+        Some("scoped") => GateRan::Scoped,
         Some("docs") => GateRan::Docs,
         Some("ci") => GateRan::Ci,
         _ => GateRan::Full,
@@ -438,12 +485,20 @@ pub fn execute(inv: &Invocation<'_>) -> Option<Rendered> {
         runner: inv.runner,
         env: inv.env,
     };
+    let mut warnings = facts.warnings;
+    // The TS decides for any scope flag, used or not: the read can print `readConfig` warnings.
+    let decision = if inv.action == Action::Sign && inv.gate_ran.is_some() {
+        Some(decide(inv, &root, &mut warnings)?)
+    } else {
+        None
+    };
     let result = match inv.action {
         Action::Sign => sign_receipt(&SignOptions {
             check,
             gate_ran,
             docs_gate: facts.docs_gate.as_deref(),
             ci_declared: facts.ci_declared,
+            gate_decision: decision,
         })?,
         Action::Check => check_receipt_writing(&check)?,
     };
@@ -454,7 +509,7 @@ pub fn execute(inv: &Invocation<'_>) -> Option<Rendered> {
     };
     Some(Rendered {
         stdout: format!("{body}\n"),
-        stderr: facts.warnings.iter().map(|w| format!("{w}\n")).collect(),
+        stderr: warnings.iter().map(|w| format!("{w}\n")).collect(),
         code: result.exit_code(),
     })
 }
@@ -543,13 +598,8 @@ mod tests {
     }
 
     #[test]
-    fn a_scoped_sign_and_a_missing_config_are_the_ts() {
+    fn a_missing_config_is_the_ts() {
         let env: Vec<_> = Vec::new();
-        let scoped = Invocation {
-            gate_ran: Some("scoped"),
-            ..inv(Action::Sign, &env)
-        };
-        assert!(execute(&scoped).is_none());
         let rendered = execute(&Invocation {
             spec: Some("s"),
             ..inv(Action::Sign, &env)
