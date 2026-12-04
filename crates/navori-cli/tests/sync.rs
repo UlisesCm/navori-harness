@@ -1,4 +1,4 @@
-//! Native `sync` (spec 0058 T29, R48): only the forms that never prompt are native.
+//! Native `sync` (spec 0058 T29, R48; spec 0067 M3): the flags that answer and the ones that ask.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -20,12 +20,9 @@ fn argv(args: &[&str]) -> Vec<OsString> {
 
 // Covers: R48
 #[test]
-fn only_a_sync_that_cannot_prompt_is_native() -> TestResult {
+fn sync_parses_the_flags_that_answer_and_the_ones_that_ask() -> TestResult {
     let manifest = Manifest::embedded()?;
     let selected = |args: &[&str]| dispatch(&manifest, &parser::parse(&argv(args))).map(|(_, e)| e);
-    // `requires`: a bare sync (or one with only --cwd) would prompt, so it is delegated.
-    assert!(selected(&["sync"]).is_none());
-    assert!(selected(&["sync", "--cwd", "x"]).is_none());
     for flag in [
         "--apply",
         "--yes",
@@ -33,23 +30,35 @@ fn only_a_sync_that_cannot_prompt_is_native() -> TestResult {
         "--json",
         "--accept-new",
         "--keep-mine",
+        "--interactive",
     ] {
         assert!(selected(&["sync", flag]).is_some(), "{flag}");
     }
-    for flag in ["--interactive", "--workspace"] {
-        assert!(selected(&["sync", "--apply", flag]).is_none(), "{flag}");
-    }
-    let entry = selected(&["sync", "--apply"]).ok_or("entry")?;
+    // A bare sync (or only --cwd) asks natively: the manifest no longer gates it with `requires`.
+    assert!(selected(&["sync"]).is_some());
+    assert!(selected(&["sync", "--cwd", "x"]).is_some());
+    // `--workspace` stays the TS's (transitional list), whatever else is on the line.
+    assert!(selected(&["sync", "--apply", "--workspace"]).is_none());
+    let entry = selected(&["sync"]).ok_or("entry")?;
+    assert!(entry.requires.is_none());
     let base = Path::new("/repo");
     let parsed = |args: &[&str]| parse_args(&argv(args), entry, base);
     let args = parsed(&["sync", "--yes", "--keep-mine", "--cwd", "sub"]).ok_or("parse")?;
     assert_eq!(args.cwd, PathBuf::from("/repo/sub"));
     assert!(args.flags.yes && args.flags.keep_mine && !args.flags.apply);
+    assert!(parsed(&["sync"]).is_some());
+    assert!(parsed(&["sync", "--cwd", "x"]).is_some());
+    let args = parsed(&["sync", "--interactive"]).ok_or("interactive")?;
+    assert!(args.flags.interactive);
     for args in [
         &["sync", "--accept-new", "--keep-mine"][..],
         &["sync", "--accept-new-files", "--keep-mine"],
+        &["sync", "--interactive", "--accept-new"],
+        &["sync", "--interactive", "--keep-mine"],
+        &["sync", "--interactive", "--accept-new-files"],
         &["sync", "--apply=1"],
         &["sync", "--apply", "--apply"],
+        &["sync", "--workspace"],
         &["sync", "-y"],
         &["sync", "extra"],
     ] {

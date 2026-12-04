@@ -53,10 +53,6 @@ pub(crate) trait Ask {
     fn confirm(&mut self, message: &str, default: bool) -> Result<Answer<bool>, PromptError>;
 
     /// One of `labels`; `default` is the index Enter takes.
-    #[allow(
-        dead_code,
-        reason = "first caller is `sync` (M3); `select` is tested here"
-    )]
     fn select(
         &mut self,
         message: &str,
@@ -579,8 +575,11 @@ fn select(
 #[cfg(test)]
 pub(crate) struct Scripted {
     answers: std::collections::VecDeque<Result<Answer<bool>, ()>>,
+    selects: std::collections::VecDeque<Result<Answer<usize>, ()>>,
     /// The messages asked, in order.
     pub(crate) asked: Vec<String>,
+    /// The labels offered by each select, in order.
+    pub(crate) offered: Vec<Vec<String>>,
 }
 
 #[cfg(test)]
@@ -589,8 +588,16 @@ impl Scripted {
     pub(crate) fn new(answers: Vec<Result<Answer<bool>, ()>>) -> Self {
         Self {
             answers: answers.into(),
+            selects: std::collections::VecDeque::new(),
             asked: Vec::new(),
+            offered: Vec::new(),
         }
+    }
+
+    /// The answers of the selects; `Err(())` is a select asked without a terminal.
+    pub(crate) fn with_selects(mut self, selects: Vec<Result<Answer<usize>, ()>>) -> Self {
+        self.selects = selects.into();
+        self
     }
 }
 
@@ -606,11 +613,17 @@ impl Ask for Scripted {
 
     fn select(
         &mut self,
-        _message: &str,
-        _labels: &[&str],
+        message: &str,
+        labels: &[&str],
         _default: usize,
     ) -> Result<Answer<usize>, PromptError> {
-        Err(PromptError::NotInteractive)
+        self.asked.push(message.to_owned());
+        self.offered
+            .push(labels.iter().map(|l| (*l).to_owned()).collect());
+        match self.selects.pop_front() {
+            Some(Ok(answer)) => Ok(answer),
+            _ => Err(PromptError::NotInteractive),
+        }
     }
 }
 
