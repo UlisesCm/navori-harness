@@ -4,7 +4,7 @@ import type { NavoriConfig } from "../../lib/config/config.ts";
 import type { LoadedPlugin } from "../../lib/config/plugins.ts";
 import { resolveLang, tc } from "../../lib/i18n.ts";
 import { readCliVersion } from "../../lib/render/bundled-assets.ts";
-import { injectManagedSection, removeManagedSection } from "../../lib/render/marker.ts";
+import { injectManagedSection, removeExtensionSection } from "../../lib/render/marker.ts";
 import { classifyVersionDrift, type UpdateAvailable } from "../../lib/render/render-plan.ts";
 import type { RenderStatus } from "../../lib/primitives/style.ts";
 import type { SkippedFile } from "./execute-plan.ts";
@@ -138,7 +138,7 @@ export function removeHookExtension(input: {
   else if (existsSync(targetAbs)) currentContent = readFileSync(targetAbs, "utf-8");
   else return;
 
-  const stripped = removeManagedSection(currentContent, input.extension.id, "shell");
+  const stripped = removeExtensionSection(currentContent, input.extension.id);
   if (stripped === currentContent) return;
   if (pendingEntry) {
     pendingEntry.content = stripped;

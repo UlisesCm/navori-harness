@@ -543,6 +543,22 @@ export function removeManagedSection(
 }
 
 /**
+ * Inverse of injecting a hook-extension block: also drops the blank line the injection put in
+ * front of it, so removing the block gives back the bytes a render without it writes (#1880).
+ */
+export function removeExtensionSection(existing: string, id: string): string {
+  const match = findMarker(existing, id, "shell");
+  if (!match) return existing;
+  const start = match.openStart;
+  const blank = existing.slice(0, start).endsWith("\n\n");
+  return removeManagedSection(
+    blank ? existing.slice(0, start - 1) + existing.slice(start) : existing,
+    id,
+    "shell",
+  );
+}
+
+/**
  * `removeManagedSection` that refuses what is not navori's to remove (spec 0039
  * D3, R5): a block stamped by a NEWER navori than this CLI (`version` ahead),
  * with no `version` at all, or whose body no longer hashes to its stored hash (edited by hand), is kept

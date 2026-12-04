@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { renderClaudeEngine } from "../index.ts";
 import { renderAgentsMdEngine } from "../../agents-md/index.ts";
 import { claudeHookCommand } from "../build-settings.ts";
+import { loadNativeHooks } from "../../../lib/render/native-hook.ts";
 import { readTemplateFile } from "../../../lib/master/templates.ts";
 import { allTasks, parseTasks } from "../../../lib/spec/tasks.ts";
 import type { NavoriConfig } from "../../../lib/config/config.ts";
@@ -284,8 +285,14 @@ describe("renderClaudeEngine — settings.json coexist injection (DT-2 / #69)", 
     const commands = (settings.hooks.PreToolUse as Array<{ hooks: Array<{ command: string }> }>)
       .flatMap((e) => e.hooks)
       .map((h) => h.command);
+    // Without the tgrep plugin the guard is still signed natively (#1880).
     expect(commands).toContain(
-      claudeHookCommand("PreToolUse", ".claude/hooks/guard-destructive.sh"),
+      claudeHookCommand(
+        "PreToolUse",
+        ".claude/hooks/guard-destructive.sh",
+        undefined,
+        loadNativeHooks()["guard-destructive"],
+      ),
     );
     // deny/ask defensive rules injected.
     expect(settings.permissions.deny).toContain("Bash(rm -rf /)");

@@ -754,7 +754,14 @@ describe("hook bridge: direct native call", () => {
     const block = nativeRunnerShell({
       engine: "pi",
       hook: "probe",
-      descriptor: { mode, gating, blocks: {}, deps: {}, impl: `sha256:${"0".repeat(64)}` },
+      descriptor: {
+        mode,
+        gating,
+        blocks: {},
+        deps: {},
+        optionalBlocks: {},
+        impl: `sha256:${"0".repeat(64)}`,
+      },
       invocation: '--via-script "$0"',
       args: '"$@"',
     });
