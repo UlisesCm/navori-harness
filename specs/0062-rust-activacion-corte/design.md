@@ -83,7 +83,11 @@ estáticos en Linux, sondas de `scripts/js/dist-probe.mjs` y `check:post-cutover
 - **Presupuesto por host.** El registro guarda `host`: `ci` con `GITHUB_ACTIONS=true` y
   `reference` en otro caso. R18 vale 400 s en la máquina de referencia (300 s hasta el 3 dic, #1881; la excepción temporal de 500 s de #1891 caducó) y 600 s en CI,
   donde sirve de guarda de regresión. Un registro sin `host` se juzga con 400 s. `cutover:check` aplica el
-  presupuesto del host del registro.
+  presupuesto del host del registro. **Enmienda del 2026-12-04 (#1920, decisión de Ulises, opción D):**
+  solo CI hace cumplir el presupuesto (600 s); en la máquina de referencia, pasar de 400 s imprime un
+  aviso y no pone el gate en rojo, porque una máquina compartida casi nunca está en reposo (578 s con
+  carga ~11 y todos los pasos en verde). Un paso rojo sigue siendo rojo en ambos hosts. `cutover:check`
+  marca R18 solo para un registro `ci` por encima de 600 s; un registro local o sin `host` no lo marca.
 
 ### D53 — Ensayo del paquete sin tocar `packages/cli` (R21, R22, R84; enmienda D17 de 0057)
 
