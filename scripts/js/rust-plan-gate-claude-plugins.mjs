@@ -12,7 +12,8 @@
  * Usage: node scripts/js/rust-plan-gate-claude-plugins.mjs
  *
  * Env:
- *   NAVORI_RUST_BIN  native binary (default: $CARGO_TARGET_DIR/debug/navori-rust).
+ *   NAVORI_RUST_BIN  native binary (default: $CARGO_TARGET_DIR/debug/navori-rust, or the
+ *                    checkout's target/debug/navori-rust when CARGO_TARGET_DIR is unset).
  *
  * The repo is the checkout this script lives in. Node builtins only.
  */
@@ -24,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** @type {string} */
 const BIN = process.env.NAVORI_RUST_BIN ??
-  join(process.env.CARGO_TARGET_DIR ?? `${process.env.HOME}/.cache/navori-rust/target-s2`, "debug", "navori-rust");
+  join(process.env.CARGO_TARGET_DIR ?? join(REPO, "target"), "debug", "navori-rust");
 process.env.NAVORI_RUST_BIN = BIN;
 const replay = await import("./hook-verdict-replay.mjs");
 const adapter = await import("./rust-hook-adapter.mjs");

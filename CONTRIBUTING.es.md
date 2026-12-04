@@ -232,6 +232,12 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
 - **Build y pruebas con cargo, además de bun:** `cargo fmt --check`,
   `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace --locked`.
   El toolchain está fijado en `rust-toolchain.toml`.
+- **El target de cargo se queda en el worktree:** no exportes `CARGO_TARGET_DIR` a una ruta fuera
+  del checkout (como `~/.cache/...`). `worktree-reclaim` borra un worktree mergeado junto con su
+  `target/`, pero nada reclama uno externo, y esas carpetas llenaron el disco (#1917). Un target
+  por worktree además mantiene al oráculo en el binario correcto: lee
+  `$CARGO_TARGET_DIR/debug/navori-rust`, así que un target compartido por dos ramas sirve el
+  equivocado.
 - **Hooks:** `crates/navori-hooks` es la fuente de un hook nativo. Sus copias renderizadas en
   `.claude/hooks` y `.pi/navori/hooks`, su cabecera firmada `navori:native-hook` y los hashes de
   `crates/ported.json` se regeneran con `bun run rust:hooks-sync`, nunca a mano. Después de un merge

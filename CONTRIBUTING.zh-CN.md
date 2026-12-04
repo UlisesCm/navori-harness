@@ -89,6 +89,11 @@
 - **除 bun 外，还要用 cargo 构建和测试：** `cargo fmt --check`、
   `cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace --locked`。
   工具链固定在 `rust-toolchain.toml` 中。
+- **cargo 的 target 留在工作树内：** 不要把 `CARGO_TARGET_DIR` 导出到检出目录之外的路径
+  （例如 `~/.cache/...`）。`worktree-reclaim` 会在删除已合并的工作树时连同其 `target/` 一起删除，
+  但外部的 target 没有任何机制回收，这些目录曾占满磁盘（#1917）。每个工作树一个 target 也能让
+  oracle 使用正确的二进制：它读取 `$CARGO_TARGET_DIR/debug/navori-rust`，两个分支共用一个 target
+  时会拿到错误的那个。
 - **钩子：** `crates/navori-hooks` 是原生钩子的来源。它在 `.claude/hooks` 和
   `.pi/navori/hooks` 中的渲染副本、带签名的 `navori:native-hook` 头部以及
   `crates/ported.json` 中的哈希，都用 `bun run rust:hooks-sync` 重新生成，绝不手工修改。
