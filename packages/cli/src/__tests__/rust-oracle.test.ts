@@ -61,7 +61,7 @@ interface Oracle {
   RECORDINGS_DIR: string;
   stubEnv: (work: string, tools: string[], pathValue: string) => Record<string, string>;
   readAreaCases: (dir: string) => OracleCase[];
-  normalizeText: (text: string) => string;
+  normalizeText: (text: string, workDirs?: readonly string[]) => string;
   maskSide: (
     text: string,
     side: "ts" | "rust",
