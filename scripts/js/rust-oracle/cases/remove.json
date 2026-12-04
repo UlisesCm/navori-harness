@@ -10,7 +10,7 @@
     { "id": "adopt:remove-not-declared", "fixture": "adopt", "args": ["remove", "tgrep", "--yes"] },
     { "id": "sync-conflicts:remove-not-declared", "fixture": "sync-conflicts", "args": ["remove", "gh", "--yes"] },
     { "id": "drifted-block:remove-not-declared", "fixture": "drifted-block", "args": ["remove", "gh", "--yes"] },
-    { "id": "remove-delegates:no-yes", "fixture": "remove-plugin", "args": ["remove", "tgrep"] },
+    { "id": "remove-plugin:remove-r4-no-terminal", "fixture": "remove-plugin", "args": ["remove", "tgrep"], "native": true },
     { "id": "remove-delegates:engram", "fixture": "remove-plugin", "args": ["remove", "engram", "--yes"] },
     { "id": "remove-delegates:codex", "fixture": "user-content", "args": ["remove", "engram", "--yes"] },
     { "id": "aged-backups:remove-not-declared", "fixture": "aged-backups", "args": ["remove", "gh", "--yes"] },

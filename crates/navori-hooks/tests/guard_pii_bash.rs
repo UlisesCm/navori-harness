@@ -36,10 +36,18 @@ use navori_hooks::shell::repo::{Holding, Loss, Repo, System};
 use navori_hooks::shell::subcommand::{Call, Capture, Input};
 use serde_json::Value;
 
+#[macro_use]
+mod common;
+
+use common::Shard;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const ID: &str = "dev.fixture@example.test";
 const MIN_CASES: usize = 2000;
+
+/// How many `#[test]` shards split each long corpus loop.
+const SHARDS: usize = 4;
 
 /// One call of the lane: the command, the `git config user.email` of the repository (none: not
 /// configured) and `NAVORI_PERSONAL_IDS` (none: unset).
@@ -941,37 +949,60 @@ fn all_cases(locale: Locale) -> Result<Vec<Case>, Box<dyn Error>> {
     Ok(cases)
 }
 
-fn differential(locale: Locale) -> TestResult {
-    let scratch = Scratch::new(locale_name(locale))?;
+fn differential(locale: Locale, shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("{}-{}", locale_name(locale), shard.index))?;
+    let slice = shard.of(&all_cases(locale)?);
+    let cases: Vec<Case> = slice.iter().map(|(_, case)| case.clone()).collect();
+    let shell = shell_verdicts(&cases, locale, &scratch.0, None)?;
+    let mut diverging = Vec::new();
+    for ((index, case), real) in slice.iter().zip(&shell) {
+        if &expected(native_code(case, locale, &scratch.0, None)?) != real {
+            diverging.push(*index);
+        }
+    }
+    assert!(
+        diverging.is_empty(),
+        "cases {diverging:?} diverge from the shell"
+    );
+    Ok(())
+}
+
+sharded!(SHARDS, |shard| differential(Locale::C, shard);
+    differential_c_shard_0 => 0,
+    differential_c_shard_1 => 1,
+    differential_c_shard_2 => 2,
+    differential_c_shard_3 => 3,
+);
+
+sharded!(SHARDS, |shard| differential(Locale::GnuUtf8, shard);
+    differential_c_utf8_shard_0 => 0,
+    differential_c_utf8_shard_1 => 1,
+    differential_c_utf8_shard_2 => 2,
+    differential_c_utf8_shard_3 => 3,
+);
+
+/// What the differential's shards cannot see: over the whole corpus (native side only, no
+/// shell), every code is reached and a UTF-8 locale reaches an invalid identifier.
+fn corpus_reaches(locale: Locale) -> TestResult {
+    let scratch = Scratch::new(&format!("{}-corpus", locale_name(locale)))?;
     let cases = all_cases(locale)?;
     assert!(cases.len() >= MIN_CASES);
-    let shell = shell_verdicts(&cases, locale, &scratch.0, None)?;
     let mut codes: BTreeMap<String, usize> = BTreeMap::new();
-    let mut diverging = Vec::new();
     let mut invalid = 0;
-    for (index, (case, real)) in cases.iter().zip(&shell).enumerate() {
+    for case in &cases {
         let code = native_code(case, locale, &scratch.0, None)?;
         *codes.entry(format!("{code:?}")).or_default() += 1;
         // An invalid identifier in a UTF-8 locale is Unverifiable in both lanes (#1699).
         invalid += usize::from(invalid_identifier(case, locale));
-        if &expected(code) != real {
-            diverging.push(index);
-        }
     }
     println!(
-        "differential {}: {} cases, codes {codes:?}, {} with an invalid identifier, {} diverging",
+        "corpus {}: {} cases, codes {codes:?}, {invalid} with an invalid identifier",
         locale_name(locale),
-        cases.len(),
-        invalid,
-        diverging.len()
+        cases.len()
     );
     assert!(
         locale == Locale::C || invalid > 0,
         "the corpus no longer reaches an invalid identifier in a UTF-8 locale"
-    );
-    assert!(
-        diverging.is_empty(),
-        "cases {diverging:?} diverge from the shell"
     );
     for code in ["Clean", "GitEmail", "PersonalIds", "Unverified"] {
         assert!(codes.contains_key(code), "no case reaches {code}");
@@ -980,13 +1011,13 @@ fn differential(locale: Locale) -> TestResult {
 }
 
 #[test]
-fn differential_c() -> TestResult {
-    differential(Locale::C)
+fn the_corpus_reaches_every_code_in_c() -> TestResult {
+    corpus_reaches(Locale::C)
 }
 
 #[test]
-fn differential_c_utf8() -> TestResult {
-    differential(Locale::GnuUtf8)
+fn the_corpus_reaches_every_code_in_c_utf8() -> TestResult {
+    corpus_reaches(Locale::GnuUtf8)
 }
 
 fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
@@ -1039,12 +1070,15 @@ fn secrets_of(case: &Case) -> Vec<Vec<u8>> {
     secrets
 }
 
-#[test]
-fn never_echo() -> TestResult {
+fn never_echo(shard: Shard) -> TestResult {
     let mut checked = 0;
     for locale in [Locale::C, Locale::GnuUtf8] {
-        let scratch = Scratch::new("echo")?;
-        for case in handwritten().into_iter().chain(corpus_cases(locale)?) {
+        let scratch = Scratch::new(&format!("echo-{}", shard.index))?;
+        let all: Vec<Case> = handwritten()
+            .into_iter()
+            .chain(corpus_cases(locale)?)
+            .collect();
+        for (_, case) in shard.of(&all) {
             let code = native_code(&case, locale, &scratch.0, None)?;
             let secrets = secrets_of(&case);
             let shown = shown(code, &secrets);
@@ -1061,9 +1095,17 @@ fn never_echo() -> TestResult {
         }
         assert_eq!(format!("{:?}", Secret::new("x")), "Secret(<redacted>)");
     }
-    assert!(checked > 100, "the check did not run");
+    // A scaled floor: each shard holds about 1/SHARDS of the 100 identifiers that must be checked.
+    assert!(checked * SHARDS > 100, "the check did not run");
     Ok(())
 }
+
+sharded!(SHARDS, |shard| never_echo(shard);
+    never_echo_shard_0 => 0,
+    never_echo_shard_1 => 1,
+    never_echo_shard_2 => 2,
+    never_echo_shard_3 => 3,
+);
 
 /// One request to an external host, with the fictitious identifier configured as both sources.
 fn request() -> Case {
@@ -1403,10 +1445,8 @@ fn folding_controls_follow_the_host_not_the_shell_script() -> TestResult {
 /// `-qiF`, NUL, `-e`, NUL: the head of the argv of every `_pii_has`, in the shim's hex.
 const PII_ARGV: &str = "2d716946002d6500";
 
-/// The same `FOLD_PAIRS`, call by call, through a logging `grep` on each side: the shell and the
-/// native lane must launch the same programs with the same argv and stdin, in the same order.
-fn same_grep_calls(locale: Locale) -> TestResult {
-    let scratch = Scratch::new(&format!("calls-{}", locale_name(locale)))?;
+/// The cases of the call-by-call comparison.
+fn grep_cases() -> Vec<Case> {
     let mut cases = handwritten();
     cases.extend(generated(200));
     // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
@@ -1421,6 +1461,28 @@ fn same_grep_calls(locale: Locale) -> TestResult {
                 .is_some_and(|ids| ids.chars().any(|c| !c.is_ascii() && c.is_whitespace()))
         });
     }
+    cases
+}
+
+/// The `_pii_has` calls (`-qiF -e`) a logging `grep` recorded; the inert skeleton calls `grep`
+/// too, for its own purposes.
+fn pii_calls(log: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(fs::read_to_string(log)?
+        .lines()
+        .filter(|line| line.starts_with(PII_ARGV))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The same `FOLD_PAIRS`, call by call, through a logging `grep` on each side: the shell and the
+/// native lane must launch the same programs with the same argv and stdin, in the same order.
+fn same_grep_calls(locale: Locale, shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("calls-{}-{}", locale_name(locale), shard.index))?;
+    let cases: Vec<Case> = shard
+        .of(&grep_cases())
+        .into_iter()
+        .map(|(_, case)| case)
+        .collect();
     let theirs = shim(&scratch.0, "shell", LOGGING_GREP)?;
     let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
     let shell = shell_verdicts(&cases, locale, &scratch.0, Some(&theirs))?;
@@ -1431,23 +1493,8 @@ fn same_grep_calls(locale: Locale) -> TestResult {
         }
     }
     assert!(diverging.is_empty(), "cases {diverging:?} diverge");
-    // The inert skeleton calls `grep` too, for its own purposes; the lane's are `-qiF -e`.
-    let pii_only = |log: &Path| -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(fs::read_to_string(log)?
-            .lines()
-            .filter(|line| line.starts_with(PII_ARGV))
-            .map(str::to_owned)
-            .collect())
-    };
-    let shell_calls = pii_only(&theirs.log)?;
-    let native_calls = pii_only(&ours.log)?;
-    // A measured floor (438 calls on this corpus): the shim is in `PATH` and the corpus still
-    // reaches `_pii_has`; the call-by-call comparison below is the parity check.
-    assert!(
-        shell_calls.len() >= 400,
-        "the shim saw too few `_pii_has` calls: {}",
-        shell_calls.len()
-    );
+    let shell_calls = pii_calls(&theirs.log)?;
+    let native_calls = pii_calls(&ours.log)?;
     let first = shell_calls
         .iter()
         .zip(&native_calls)
@@ -1457,14 +1504,38 @@ fn same_grep_calls(locale: Locale) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn grep_calls_match_the_shell_in_c() -> TestResult {
-    same_grep_calls(Locale::C)
-}
+sharded!(SHARDS, |shard| same_grep_calls(Locale::C, shard);
+    grep_calls_match_the_shell_in_c_shard_0 => 0,
+    grep_calls_match_the_shell_in_c_shard_1 => 1,
+    grep_calls_match_the_shell_in_c_shard_2 => 2,
+    grep_calls_match_the_shell_in_c_shard_3 => 3,
+);
 
+sharded!(SHARDS, |shard| same_grep_calls(Locale::GnuUtf8, shard);
+    grep_calls_match_the_shell_in_c_utf8_shard_0 => 0,
+    grep_calls_match_the_shell_in_c_utf8_shard_1 => 1,
+    grep_calls_match_the_shell_in_c_utf8_shard_2 => 2,
+    grep_calls_match_the_shell_in_c_utf8_shard_3 => 3,
+);
+
+/// A measured floor (438 calls on this corpus) over the whole corpus, native side only: the shim
+/// is in `PATH` and the corpus still reaches `_pii_has`. The shards own the call-by-call parity.
 #[test]
-fn grep_calls_match_the_shell_in_c_utf8() -> TestResult {
-    same_grep_calls(Locale::GnuUtf8)
+fn the_corpus_still_reaches_pii_has() -> TestResult {
+    for locale in [Locale::C, Locale::GnuUtf8] {
+        let scratch = Scratch::new(&format!("floor-{}", locale_name(locale)))?;
+        let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
+        for case in grep_cases() {
+            native_code(&case, locale, &scratch.0, Some(&ours))?;
+        }
+        let calls = pii_calls(&ours.log)?.len();
+        assert!(
+            calls >= 400,
+            "the shim saw too few `_pii_has` calls in {}: {calls}",
+            locale_name(locale)
+        );
+    }
+    Ok(())
 }
 
 const ISOLATED: &str = r#"

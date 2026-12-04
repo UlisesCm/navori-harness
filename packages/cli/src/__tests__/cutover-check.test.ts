@@ -205,18 +205,22 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("sync y remove sin sus banderas quedan excusados como prompt interactivo, con los flags exactos del manifiesto", async () => {
+  it("sync sin sus banderas queda excusado como prompt interactivo, con los flags exactos del manifiesto; remove ya no lo necesita (0067)", async () => {
     const { readFileSync } = await import("node:fs");
     const manifest = JSON.parse(readFileSync(join(root, "crates", "ported.json"), "utf8")) as {
       commands: Array<{ path: string[]; requires?: string[][] }>;
     };
-    for (const path of ["sync", "remove"]) {
+    for (const path of ["sync"]) {
       const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
       const gated = manifest.commands.find((c) => c.path.join(" ") === path);
       expect(entry?.reason).toContain("prompt interactivo de clack");
       expect([...(entry?.unless ?? [])].sort()).toEqual((gated?.requires ?? []).flat().sort());
       expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
     }
+    // remove asks natively: no `requires` in the manifest and no entry in the list
+    const remove = manifest.commands.find((c) => c.path.join(" ") === "remove");
+    expect(remove?.requires).toBeUndefined();
+    expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === "remove")).toBe(false);
   });
 
   // Covers: R20 (enmienda: hooks shell permanentes)
@@ -284,7 +288,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 901 s > 900 s",
+      "check:post-cutover took 501 s > 500 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -415,13 +419,13 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 900 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
-    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(900);
+  it("R18 vale 500 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
+    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(500);
     expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(600);
     expect(cutover.postCutoverBudget("ci")).toBe(600);
-    expect(cutover.postCutoverBudget("reference")).toBe(900);
+    expect(cutover.postCutoverBudget("reference")).toBe(500);
     // a record without a host predates the field: the reference budget applies
-    expect(cutover.postCutoverBudget(undefined)).toBe(900);
+    expect(cutover.postCutoverBudget(undefined)).toBe(500);
     const ci = ready();
     ci.postCutover = { ok: true, seconds: 599, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
@@ -430,7 +434,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "check:post-cutover took 601 s > 600 s",
     ]);
     const local = ready();
-    local.postCutover = { ok: true, seconds: 901, host: "reference" };
+    local.postCutover = { ok: true, seconds: 501, host: "reference" };
     expect(cutover.cutoverFindings(local).map((f) => f.check)).toEqual(["R18"]);
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "true" })).toBe("ci");
     expect(post.postCutoverHost({})).toBe("reference");
@@ -489,8 +493,8 @@ describe("cutover-check (spec 0062 T8)", () => {
     const tsSuite = (s: { cmd: string; args: string[] }): boolean =>
       s.cmd === "bun" && (s.args.includes("test") || s.args.includes("test:coverage"));
     expect(post.STEPS.some(tsSuite)).toBe(false);
-    expect(post.postCutoverOk([{ status: 0 }], 900)).toBe(true);
-    expect(post.postCutoverOk([{ status: 0 }], 900.5)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }], 500)).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 500.5)).toBe(false);
     expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10)).toBe(false);
   });
 
@@ -505,7 +509,6 @@ describe("cutover-check (spec 0062 T8)", () => {
       "registry",
       "doctor",
       "sync",
-      "remove",
     ]);
     for (const entry of areas.PERMANENT_DELEGATION.slice(0, 5)) expect(entry.subtree).toBe(true);
     expect(areas.PERMANENT_DELEGATION[5]?.flags).toEqual(["json"]);
@@ -527,17 +530,17 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20 (T24)
-  it("remove sin --yes queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas; restore ya pregunta nativo (0067)", () => {
-    for (const path of ["remove"]) {
+  it("sync sin banderas queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas; restore y remove ya preguntan nativo (0067)", () => {
+    for (const path of ["sync"]) {
       const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
-      expect(entry?.unless).toEqual(["yes"]);
+      expect(entry?.unless).toContain("yes");
       expect(entry?.reason).toContain("prompt interactivo de clack");
       expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "yes")).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "cwd")).toBe(false);
     }
-    // backup restore y migrations restore salieron de la lista: ni delegados ni con `unless`
-    for (const path of ["backup restore", "migrations restore"]) {
+    // backup restore, migrations restore and remove left the list: neither delegated nor `unless`
+    for (const path of ["backup restore", "migrations restore", "remove"]) {
       expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
       for (const flag of [undefined, "yes", "cwd"]) {
         expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);
