@@ -1,0 +1,470 @@
+//! `navori autonomy init|consent|status` (spec 0073, E1) on the built binary, with a local bare
+//! origin, a `gh` stub on `PATH` and, where a terminal is needed, a pseudo-terminal from
+//! `script(1)`.
+
+use std::error::Error;
+use std::fs;
+use std::io::{Read as _, Write as _};
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use navori_core::autonomy::consent;
+
+const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
+type TestResult = Result<(), Box<dyn Error>>;
+
+const CONFIG: &str = r#"{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+
+/// Installs `body` as an executable through `/bin/cp`, so no descriptor open for writing here is
+/// inherited by a forked child (ETXTBSY on exec).
+fn executable(path: &Path, body: &str) -> TestResult {
+    let staged = path.with_extension("staged");
+    fs::write(&staged, body)?;
+    let status = Command::new("/bin/cp").arg(&staged).arg(path).status()?;
+    fs::remove_file(&staged)?;
+    assert!(status.success());
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+fn git(dir: &Path, args: &[&str]) -> TestResult {
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_AUTHOR_NAME", "t")
+        .env("GIT_AUTHOR_EMAIL", "t@example.com")
+        .env("GIT_COMMITTER_NAME", "t")
+        .env("GIT_COMMITTER_EMAIL", "t@example.com")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()?;
+    assert!(status.success(), "git {args:?}");
+    Ok(())
+}
+
+struct World {
+    root: PathBuf,
+    home: PathBuf,
+    repo: PathBuf,
+    bin: PathBuf,
+}
+
+impl World {
+    /// A main checkout on `dev` with `origin` pushed, a config with the key and a `gh` that
+    /// answers `default_branch` (empty: `gh` fails, as offline).
+    fn new(name: &str, default_branch: &str) -> Result<Self, Box<dyn Error>> {
+        let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?
+            .join(format!("autonomy-{name}-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root)?;
+        }
+        let (home, repo, bin) = (root.join("home"), root.join("repo"), root.join("bin"));
+        for dir in [&home, &repo, &bin] {
+            fs::create_dir_all(dir)?;
+        }
+        git(&root, &["init", "--bare", "-q", "origin.git"])?;
+        git(&repo, &["init", "-q", "-b", "dev"])?;
+        git(
+            &repo,
+            &[
+                "remote",
+                "add",
+                "origin",
+                root.join("origin.git").to_str().ok_or("utf8")?,
+            ],
+        )?;
+        fs::write(repo.join("navori.config.json"), CONFIG)?;
+        let world = Self {
+            root,
+            home,
+            repo,
+            bin,
+        };
+        world.gh(default_branch)?;
+        Ok(world)
+    }
+
+    fn gh(&self, default_branch: &str) -> TestResult {
+        let body = if default_branch.is_empty() {
+            "#!/bin/sh\nexit 1\n".to_owned()
+        } else {
+            format!("#!/bin/sh\necho {default_branch}\n")
+        };
+        executable(&self.bin.join("gh"), &body)
+    }
+
+    /// `init` through the binary, then the first commit and the push.
+    fn with_rules(&self) -> TestResult {
+        assert!(
+            self.run(&[
+                "autonomy",
+                "init",
+                "--cwd",
+                self.repo.to_str().ok_or("utf8")?
+            ])
+            .status
+            .success()
+        );
+        git(&self.repo, &["add", "."])?;
+        git(&self.repo, &["commit", "-q", "-m", "init"])?;
+        git(&self.repo, &["push", "-q", "origin", "dev"])
+    }
+
+    fn command(&self, program: &str) -> Command {
+        let mut cmd = Command::new(program);
+        cmd.current_dir(&self.repo)
+            .env_clear()
+            .env("HOME", &self.home)
+            .env("PATH", format!("{}:/usr/bin:/bin", self.bin.display()))
+            .env("TERM", "xterm");
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        self.command(BIN)
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap_or_else(|error| panic!("cannot run the binary: {error}"))
+    }
+
+    fn consent_file(&self) -> Option<PathBuf> {
+        let root = self.home.join(".navori/autonomy");
+        fs::read_dir(root)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("consent.json"))
+            .find(|path| path.exists())
+    }
+
+    /// Runs the binary under a pseudo-terminal in `dir`, answering `answer` once `wait_for`
+    /// appears on screen (or at once when it is empty). Returns the exit success and the screen.
+    fn pty(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        wait_for: &str,
+        answer: &str,
+    ) -> Result<(bool, String), Box<dyn Error>> {
+        let line = format!("{BIN} {}", args.join(" "));
+        let mut cmd = self.command("script");
+        if cfg!(target_os = "macos") {
+            cmd.args(["-q", "/dev/null", BIN]).args(args);
+        } else {
+            cmd.args(["-qec", &line, "/dev/null"]);
+        }
+        let mut child = cmd
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("stdin")?;
+        let mut stdout = child.stdout.take().ok_or("stdout")?;
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let reader = std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = stdout.read(&mut chunk) {
+                if n == 0 || tx.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut screen = String::new();
+        let mut answered = answer.is_empty();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < deadline {
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(bytes) => screen.push_str(&String::from_utf8_lossy(&bytes)),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if !answered && screen.contains(wait_for) {
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = stdin.write_all(answer.as_bytes());
+                let _ = stdin.flush();
+                answered = true;
+            }
+        }
+        drop(stdin);
+        let status = child.wait()?;
+        let _ = reader.join();
+        while let Ok(bytes) = rx.try_recv() {
+            screen.push_str(&String::from_utf8_lossy(&bytes));
+        }
+        Ok((status.success(), screen))
+    }
+}
+
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[test]
+fn init_writes_the_flight_rules_once_and_refuses_to_overwrite() -> TestResult {
+    let w = World::new("init", "main")?;
+    let first = w.run(&["autonomy", "init"]);
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let file = w.repo.join(".navori/flight-rules.json");
+    let written = fs::read(&file)?;
+    fs::write(&file, [written.as_slice(), b" "].concat())?;
+    let second = w.run(&["autonomy", "init"]);
+    assert_eq!(second.status.code(), Some(1));
+    assert!(text(&second.stderr).contains("never overwritten"));
+    assert_eq!(fs::read(&file)?, [written.as_slice(), b" "].concat());
+    Ok(())
+}
+
+#[test]
+fn consent_without_a_terminal_exits_non_zero_and_writes_nothing() -> TestResult {
+    let w = World::new("notty", "main")?;
+    w.with_rules()?;
+    let out = w.run(&["autonomy", "consent"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("TTY"), "{}", text(&out.stderr));
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+#[test]
+fn consent_in_a_linked_worktree_is_refused_and_writes_nothing() -> TestResult {
+    let w = World::new("linked", "main")?;
+    w.with_rules()?;
+    let linked = w.root.join("linked");
+    git(
+        &w.repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feat",
+            linked.to_str().ok_or("utf8")?,
+        ],
+    )?;
+    let (ok, screen) = w.pty(&linked, &["autonomy", "consent"], "", "")?;
+    assert!(!ok, "{screen}");
+    assert!(screen.contains("main checkout"), "{screen}");
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+#[test]
+fn consent_in_the_main_checkout_shows_every_rule_and_stores_it_after_a_yes() -> TestResult {
+    let w = World::new("consent", "main")?;
+    w.with_rules()?;
+    let (ok, screen) = w.pty(
+        &w.repo,
+        &["autonomy", "consent"],
+        "Consent to autonomy level",
+        "y",
+    )?;
+    assert!(ok, "{screen}");
+    assert!(screen.contains("level: orchestrated"), "{screen}");
+    assert!(screen.contains("integration branches: dev"), "{screen}");
+    assert!(
+        screen.contains(&format!("director checkout: {}", w.repo.display())),
+        "{screen}"
+    );
+    let rules: serde_json::Value =
+        serde_json::from_slice(&fs::read(w.repo.join(".navori/flight-rules.json"))?)?;
+    for rule in rules["rules"].as_array().ok_or("rules")? {
+        let id = rule["id"].as_str().ok_or("id")?;
+        assert!(
+            screen.contains(&format!("{id}:")),
+            "rule {id} missing: {screen}"
+        );
+    }
+    assert!(
+        screen.contains("[director]") && screen.contains("[only Ulises]"),
+        "{screen}"
+    );
+    assert!(screen.contains("spec 0073 R3"), "{screen}");
+    assert!(w.consent_file().is_some());
+    let status = w.run(&["autonomy", "status"]);
+    assert!(
+        text(&status.stdout).contains("consent: valid"),
+        "{}",
+        text(&status.stdout)
+    );
+    assert!(text(&status.stdout).contains("effective orchestrated"));
+    Ok(())
+}
+
+#[test]
+fn consent_answered_no_writes_nothing() -> TestResult {
+    let w = World::new("no", "main")?;
+    w.with_rules()?;
+    let (ok, screen) = w.pty(
+        &w.repo,
+        &["autonomy", "consent"],
+        "Consent to autonomy level",
+        "n",
+    )?;
+    assert!(ok, "answering no is an abort, not an error: {screen}");
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+#[test]
+fn consent_rejects_the_remote_default_branch() -> TestResult {
+    let w = World::new("default", "dev")?;
+    w.with_rules()?;
+    let (ok, screen) = w.pty(&w.repo, &["autonomy", "consent"], "", "")?;
+    assert!(!ok, "{screen}");
+    assert!(screen.contains("default branch"), "{screen}");
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+#[test]
+fn consent_without_network_refuses_with_sin_conexion() -> TestResult {
+    let w = World::new("offline", "")?;
+    w.with_rules()?;
+    let (ok, screen) = w.pty(&w.repo, &["autonomy", "consent"], "", "")?;
+    assert!(!ok, "{screen}");
+    assert!(screen.contains("Sin conexion"), "{screen}");
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+#[test]
+fn consent_in_a_repo_without_origin_is_refused() -> TestResult {
+    let w = World::new("noorigin", "main")?;
+    w.with_rules()?;
+    git(&w.repo, &["remote", "remove", "origin"])?;
+    let (ok, screen) = w.pty(&w.repo, &["autonomy", "consent"], "", "")?;
+    assert!(!ok, "{screen}");
+    assert!(screen.contains("no origin"), "{screen}");
+    assert!(w.consent_file().is_none());
+    Ok(())
+}
+
+/// Stores a consent the way the command does, without a terminal.
+fn store_consent(w: &World) -> TestResult {
+    let prepared = consent::prepare(&w.repo).map_err(|e| e.to_string())?;
+    prepared.commit(&w.home, Path::new(BIN), "2026-12-04T00:00:00Z")?;
+    Ok(())
+}
+
+#[test]
+fn status_names_the_stale_component_and_deletes_the_consent() -> TestResult {
+    let w = World::new("stale", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let rules = w.repo.join(".navori/flight-rules.json");
+    fs::write(&rules, [fs::read(&rules)?.as_slice(), b"\n"].concat())?;
+    let out = w.run(&["autonomy", "status"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let stdout = text(&out.stdout);
+    assert!(stdout.contains("consent: stale (flightRules)"), "{stdout}");
+    assert!(stdout.contains("effective off"), "{stdout}");
+    assert!(w.consent_file().is_none(), "the stale consent was deleted");
+    // Raising it again needs a new consent: the file is gone.
+    assert!(text(&w.run(&["autonomy", "status"]).stdout).contains("consent: missing"));
+    Ok(())
+}
+
+#[test]
+fn status_reports_a_failed_deletion_and_keeps_nothing_granted() -> TestResult {
+    let w = World::new("faildelete", "main")?;
+    w.with_rules()?;
+    store_consent(&w)?;
+    let file = w.consent_file().ok_or("consent")?;
+    let dir = file.parent().ok_or("dir")?.to_path_buf();
+    let rules = w.repo.join(".navori/flight-rules.json");
+    fs::write(&rules, [fs::read(&rules)?.as_slice(), b"\n"].concat())?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500))?;
+    let out = w.run(&["autonomy", "status"]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))?;
+    if file.exists() {
+        // Not root: the deletion really failed.
+        assert_eq!(out.status.code(), Some(1));
+        assert!(
+            text(&out.stderr).contains("cannot delete"),
+            "{}",
+            text(&out.stderr)
+        );
+        assert!(text(&out.stdout).contains("effective off"));
+    }
+    Ok(())
+}
+
+#[test]
+fn status_with_an_invalid_key_fails_naming_it() -> TestResult {
+    let w = World::new("invalid", "main")?;
+    fs::write(
+        w.repo.join("navori.config.json"),
+        r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["main"]}}"#,
+    )?;
+    let out = w.run(&["autonomy", "status"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr).contains("autonomy.integrationBranches[0]"),
+        "{}",
+        text(&out.stderr)
+    );
+    Ok(())
+}
+
+#[test]
+fn status_without_the_key_is_off() -> TestResult {
+    let w = World::new("nokey", "main")?;
+    fs::write(w.repo.join("navori.config.json"), "{}")?;
+    let out = w.run(&["autonomy", "status"]);
+    assert!(out.status.success());
+    assert!(
+        text(&out.stdout).contains("effective off"),
+        "{}",
+        text(&out.stdout)
+    );
+    Ok(())
+}
+
+// Divergence: autonomy-unknown-key
+#[test]
+fn autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns() -> TestResult {
+    let config = br#"{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{"mode":"routine","integrationBranches":["dev"],"knownReds":[{"workflow":"CI","job":"j","issue":1,"expires":"2026-12-31"}]}}"#;
+    let read = navori_core::config::read(config).map_err(|_| "config reads")?;
+    assert!(read.warnings.is_empty(), "{:?}", read.warnings);
+    let typo = config.to_vec();
+    let typo = String::from_utf8(typo)?.replace("integrationBranches", "integrationBranchs");
+    let read = navori_core::config::read(typo.as_bytes()).map_err(|_| "config reads")?;
+    assert!(
+        read.warnings
+            .iter()
+            .any(|w| w.contains("autonomy.integrationBranchs"))
+    );
+    Ok(())
+}
+
+// Divergence: autonomy-help-roots
+#[test]
+fn root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have() -> TestResult {
+    let w = World::new("help", "main")?;
+    let out = w.run(&["--help"]);
+    assert!(
+        text(&out.stdout).contains("autonomy"),
+        "{}",
+        text(&out.stdout)
+    );
+    let group = w.run(&["autonomy", "--help"]);
+    let stdout = text(&group.stdout);
+    for sub in ["init", "consent", "status"] {
+        assert!(stdout.contains(sub), "{stdout}");
+    }
+    Ok(())
+}

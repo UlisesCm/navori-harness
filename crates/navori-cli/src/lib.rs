@@ -3,6 +3,7 @@
 pub mod adopt;
 pub mod audit_arm;
 pub(crate) mod audit_target;
+pub mod autonomy;
 pub mod backup;
 pub(crate) mod clack;
 pub mod commands;
@@ -114,6 +115,22 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["audit"],
         run: audit_arm::run,
+    },
+    NativeCommand {
+        path: &["autonomy", "init"],
+        run: autonomy::run_init,
+    },
+    NativeCommand {
+        path: &["autonomy", "consent"],
+        run: autonomy::run_consent,
+    },
+    NativeCommand {
+        path: &["autonomy", "status"],
+        run: autonomy::run_status,
+    },
+    NativeCommand {
+        path: &["autonomy"],
+        run: autonomy::run_group,
     },
     NativeCommand {
         path: &["gate"],
