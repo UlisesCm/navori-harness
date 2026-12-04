@@ -21,5 +21,20 @@
       "crates/navori-core/src/render/codex_orphans.rs::codex_orphans_agent_toml_with_a_user_line_is_stripped",
       "crates/navori-core/src/render/pi_engine.rs::pi_engine_orphan_hook_with_a_user_line_is_stripped"
     ]
+  },
+  {
+    "id": "restore-r4-no-terminal",
+    "ref": "spec 0067 R4",
+    "introducedBy": "379ff58ef793ed7d57c8a42237dbe88b78175c4a",
+    "reason": "Without a terminal on stdin, backup restore and migrations restore no longer take the answer from the pipe (the pinned TS reads it, exits 13 on EOF or hangs): Rust does not ask, does not read, writes nothing and exits 1 naming --yes. Decision of Ulises, 24 Nov (spec 0067 R4).",
+    "kind": "cli",
+    "cases": {
+      "backup:restore-r4-no-terminal": "sha256:6fdcdb9d967cdc8448e8d6caf63b8ecfb235638f7bcb3396a85057af28544985",
+      "migrations:restore-r4-no-terminal": "sha256:f9f046a63980709d625be0666db28db8dbd14d547f636024200a1fc88635e4a7"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/backup.rs::restore_without_a_terminal_names_yes_and_writes_nothing",
+      "crates/navori-cli/src/migrations.rs::restore_without_a_terminal_names_yes_and_writes_nothing"
+    ]
   }
 ]
