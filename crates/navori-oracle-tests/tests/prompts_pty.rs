@@ -602,3 +602,260 @@ fn remove_not_declared_has_no_question() {
         assert_eq!(world.tree(), before, "{side:?}");
     }
 }
+
+/// The two `CLAUDE.md` blocks and the hook every `sync` case edits, and the hook it deletes.
+const SYNC_BLOCK_A: &str = "idioma-rol";
+const SYNC_BLOCK_B: &str = "tipado-fuerte";
+const SYNC_FILE_EDITED: &str = ".claude/hooks/bash-outcome-watch.sh";
+const SYNC_FILE_MISSING: &str = ".claude/hooks/subagent-stop-handoff.sh";
+
+/// What a `sync` session left behind.
+struct SyncRun {
+    code: i32,
+    tree: Vec<String>,
+    seen: String,
+}
+
+/// A repo rendered by the frozen TS (both sides start from the same bytes) in `lang`, then
+/// edited: with `conflicts`, two blocks of `CLAUDE.md` and a hook that kept its markers are
+/// changed; either way a rendered hook is deleted, so there is a pending write.
+fn sync_world(name: &str, side: Side, lang: &str, conflicts: bool) -> World {
+    let world = World::new(name, side);
+    let config = format!(
+        r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{lang}","plugins":{{"tgrep":{{"enabled":true}}}}}}"#
+    );
+    fs::write(world.repo().join("navori.config.json"), config).expect("write config");
+    let mut render = Command::new("node");
+    render.arg(ts_cli());
+    world.configure(&mut render, &["render", "--apply"]);
+    let out = render
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("render");
+    assert!(
+        out.status.success(),
+        "setup render: {}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let edit = |rel: &str, f: &dyn Fn(&str) -> String| {
+        let path = world.repo().join(rel);
+        let text = fs::read_to_string(&path).expect("read");
+        fs::write(&path, f(&text)).expect("write");
+    };
+    if conflicts {
+        for id in [SYNC_BLOCK_A, SYNC_BLOCK_B] {
+            let close = format!("<!-- /navori:managed id=\"{id}\" -->");
+            edit("CLAUDE.md", &|t| {
+                t.replacen(&close, &format!("my edit of {id}\n{close}"), 1)
+            });
+        }
+        edit(SYNC_FILE_EDITED, &|t| {
+            let end = t.rfind("# navori:managed end").unwrap_or(t.len());
+            format!("{}# my edit\n{}", &t[..end], &t[end..])
+        });
+    }
+    fs::remove_file(world.repo().join(SYNC_FILE_MISSING)).expect("delete a hook");
+    world
+}
+
+/// Runs `sync <args>` on `side` and plays `script`: for each step wait for the literal, wait for
+/// raw mode and send the keys.
+fn sync_with(
+    side: Side,
+    lang: &str,
+    conflicts: bool,
+    args: &[&str],
+    script: &[(&str, &[u8])],
+) -> SyncRun {
+    let world = sync_world("sync", side, lang, conflicts);
+    let mut argv = vec!["sync"];
+    argv.extend(args);
+    let mut pty = world.spawn(side, &argv);
+    for (question, keys) in script {
+        pty.expect(question);
+        pty.ready();
+        pty.send(keys);
+    }
+    let code = pty.finish();
+    SyncRun {
+        code,
+        tree: world.tree(),
+        seen: pty.seen,
+    }
+}
+
+/// The same script on both sides must leave the same exit code and tree.
+fn sync_parity(lang: &str, args: &[&str], script: &[(&str, &[u8])]) -> SyncRun {
+    let ts = sync_with(Side::Ts, lang, true, args, script);
+    let rust = sync_with(Side::Rust, lang, true, args, script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "sync {args:?}:\nTS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    rust
+}
+
+const ENTER: &[u8] = b"\r";
+const DOWN_ENTER: &[u8] = b"\x1b[B\r";
+const DOWN_DOWN_ENTER: &[u8] = b"\x1b[B\x1b[B\r";
+const GATE: &str = "conflict(s). What do you want to do?";
+const ASK_A: &str = "idioma-rol: keep your edit or accept the new version?";
+const ASK_B: &str = "tipado-fuerte: keep your edit or accept the new version?";
+/// The path is long: the message wraps at 80 columns, so only its start is matched.
+const ASK_FILE: &str = ".claude/hooks/bash-outcome-watch.sh: keep your edit";
+
+fn edited_block_kept(tree: &[String], id: &str) -> bool {
+    tree.iter()
+        .any(|l| l.starts_with("CLAUDE.md=") && l.contains(&format!("my edit of {id}")))
+}
+
+/// Spec step 5: the first gate choice applies what does not conflict and keeps every edit.
+#[test]
+fn sync_skip_conflicts_matches_the_ts() {
+    let run = sync_parity("en", &[], &[(GATE, ENTER)]);
+    assert_eq!(run.code, 0, "{}", run.seen);
+    assert!(edited_block_kept(&run.tree, SYNC_BLOCK_A), "{}", run.seen);
+    assert!(edited_block_kept(&run.tree, SYNC_BLOCK_B));
+    assert!(
+        run.tree
+            .iter()
+            .any(|l| l.starts_with(&format!("{SYNC_FILE_MISSING}="))),
+        "the pending write is applied"
+    );
+}
+
+/// Spec step 5: the last gate choice writes nothing.
+#[test]
+fn sync_abort_writes_nothing_and_exits_zero() {
+    let before = sync_with(Side::Rust, "en", true, &["--dry-run"], &[]).tree;
+    let run = sync_parity("en", &[], &[(GATE, DOWN_DOWN_ENTER)]);
+    assert_eq!(run.code, 0, "{}", run.seen);
+    assert!(run.seen.contains("Aborted"), "{}", run.seen);
+    assert_eq!(run.tree, before, "abort is a dry run on disk");
+}
+
+/// Spec step 5: "interactive" from the gate resolves block by block, then file by file.
+#[test]
+fn sync_interactive_from_the_gate_matches_the_ts() {
+    let run = sync_parity(
+        "en",
+        &[],
+        &[
+            (GATE, DOWN_ENTER),
+            (ASK_A, ENTER),
+            (ASK_B, DOWN_ENTER),
+            (ASK_FILE, ENTER),
+        ],
+    );
+    assert_eq!(run.code, 0, "{}", run.seen);
+}
+
+/// Spec step 6: `--interactive` keeps block A and accepts block B: the TS's diff, question order
+/// and tree.
+#[test]
+fn sync_interactive_flag_keeps_one_block_and_accepts_the_other() {
+    let run = sync_parity(
+        "en",
+        &["--interactive"],
+        &[(ASK_A, ENTER), (ASK_B, DOWN_ENTER), (ASK_FILE, ENTER)],
+    );
+    assert_eq!(run.code, 0, "{}", run.seen);
+    assert!(edited_block_kept(&run.tree, SYNC_BLOCK_A), "A is kept");
+    assert!(!edited_block_kept(&run.tree, SYNC_BLOCK_B), "B is accepted");
+    assert!(
+        run.seen.contains("my edit of tipado-fuerte"),
+        "the diff is shown"
+    );
+}
+
+/// Spec step 7: Ctrl-C after the first block writes nothing and exits 0 (R3), like the TS.
+#[test]
+fn sync_ctrl_c_after_the_first_block_writes_nothing() {
+    let before = sync_with(Side::Rust, "en", true, &["--dry-run"], &[]).tree;
+    let args = ["--interactive"];
+    // The TS walks on to the file questions after a cancelled block (`sync.ts:373-374` awaits
+    // both resolvers before testing for `null`), so it needs a second Ctrl-C; Rust stops asking
+    // at the first cancel. Both end with the same tree, exit code and message.
+    let ts = sync_with(
+        Side::Ts,
+        "en",
+        true,
+        &args,
+        &[(ASK_A, DOWN_ENTER), (ASK_B, b"\x03"), (ASK_FILE, b"\x03")],
+    );
+    let rust = sync_with(
+        Side::Rust,
+        "en",
+        true,
+        &args,
+        &[(ASK_A, DOWN_ENTER), (ASK_B, b"\x03")],
+    );
+    for (side, run) in [("TS", &ts), ("Rust", &rust)] {
+        assert_eq!(run.code, 0, "{side}: {}", run.seen);
+        assert!(run.seen.contains("Aborted"), "{side}: {}", run.seen);
+        assert_eq!(
+            run.tree, before,
+            "{side}: the accepted block A was not written"
+        );
+    }
+}
+
+/// R8: with no conflicts, the "apply changes?" gate takes "no" on Enter (the intended divergence
+/// from the TS's "yes"): the pending write stays pending.
+// Divergence: sync-r8-default-no
+#[test]
+fn sync_gate_enter_takes_the_default_no() {
+    let question = "Apply changes?";
+    let rust = sync_with(Side::Rust, "en", false, &[], &[(question, ENTER)]);
+    assert_eq!(rust.code, 0, "{}", rust.seen);
+    assert!(rust.seen.contains("Aborted"), "{}", rust.seen);
+    let missing = |tree: &[String]| {
+        !tree
+            .iter()
+            .any(|l| l.starts_with(&format!("{SYNC_FILE_MISSING}=")))
+    };
+    assert!(missing(&rust.tree), "Rust keeps everything on Enter");
+    let ts = sync_with(Side::Ts, "en", false, &[], &[(question, ENTER)]);
+    assert_eq!(ts.code, 0);
+    assert!(!missing(&ts.tree), "the TS's default is yes");
+    // `y` applies on both sides, with the same tree.
+    let ts = sync_with(Side::Ts, "en", false, &[], &[(question, b"y")]);
+    let rust = sync_with(Side::Rust, "en", false, &[], &[(question, b"y")]);
+    assert_eq!((rust.code, &rust.tree), (ts.code, &ts.tree));
+    assert!(!missing(&rust.tree));
+}
+
+/// Spec step 8 (R4): without a terminal on stdin Rust neither reads nor waits at the question:
+/// exit non-zero naming `--apply`/`--yes` and the bulk flags, nothing written.
+// Divergence: sync-r4-no-terminal
+#[test]
+fn sync_without_a_terminal_names_the_flags() {
+    for args in [&["sync"][..], &["sync", "--interactive"]] {
+        let world = sync_world("sync-pipe", Side::Rust, "en", true);
+        let before = world.tree();
+        let mut command = Command::new(rust_bin());
+        world.configure(&mut command, args);
+        let out = command
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stdout}");
+        for flag in ["--apply", "--yes", "--accept-new", "--keep-mine"] {
+            assert!(stdout.contains(flag), "{args:?} names {flag}: {stdout}");
+        }
+        assert_eq!(world.tree(), before, "{args:?} writes nothing");
+    }
+}
+
+/// R2: an English config asks in English and a Spanish one in Spanish, on both sides.
+#[test]
+fn sync_asks_in_the_config_language() {
+    let en = sync_parity("en", &[], &[(GATE, DOWN_DOWN_ENTER)]);
+    assert!(en.seen.contains("Found 3 conflict(s)"), "{}", en.seen);
+    let es = sync_parity("es", &[], &[("conflict(s). ¿Qué hago?", DOWN_DOWN_ENTER)]);
+    assert!(es.seen.contains("Abortado"), "{}", es.seen);
+}
