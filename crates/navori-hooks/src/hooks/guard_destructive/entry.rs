@@ -278,7 +278,7 @@ fn evaluate_with(
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |index: usize| fields.values.get(index).cloned().unwrap_or_default();
     let (cwd, cmd) = (field(CWD), field(COMMAND));
-    if fields.bytes.get(COMMAND).copied().unwrap_or_default() != cmd.len() {
+    if !fields.utf8(COMMAND) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
     let mut host = context.host.clone();

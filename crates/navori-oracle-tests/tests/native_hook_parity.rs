@@ -28,7 +28,7 @@ fn prelude() -> String {
 
 static NODE: Shared = Shared::new(
     prelude,
-    "const d = { mode: request.mode, gating: request.gating, blocks: {}, deps: {}, impl: request.impl };\n\
+    "const d = { mode: request.mode, gating: request.gating, blocks: {}, deps: {}, optionalBlocks: {}, impl: request.impl };\n\
      const deps = request.deps.map((t) => Buffer.from(t));\n\
      const dep = n.nativeDependencyPath('/r', request.engine, request.dep);\n\
      return {\n\
@@ -53,6 +53,7 @@ fn descriptor(mode: HookMode, gating: bool, implementation: &str) -> Hook {
         gating,
         blocks: BTreeMap::new(),
         deps: BTreeMap::new(),
+        optional_blocks: BTreeMap::new(),
         r#impl: implementation.to_owned(),
         divergences: Vec::new(),
     }

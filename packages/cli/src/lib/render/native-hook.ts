@@ -6,13 +6,33 @@ import { z } from "zod";
 
 export type NativeEngine = "claude" | "codex" | "pi";
 const hash = z.string().regex(/^sha256:[a-f0-9]{64}$/);
-const hookSchema = z.object({
-  mode: z.enum(["shadow", "active"]),
-  gating: z.boolean(),
-  blocks: z.record(z.string(), hash),
-  deps: z.record(z.string(), hash).default({}),
-  impl: hash,
-});
+const hookSchema = z
+  .object({
+    mode: z.enum(["shadow", "active"]),
+    gating: z.boolean(),
+    blocks: z.record(z.string(), hash),
+    deps: z.record(z.string(), hash).default({}),
+    /** Blocks that may be absent from the script, with the deps that apply only when present. */
+    optionalBlocks: z.record(z.string(), z.array(z.string())).default({}),
+    impl: hash,
+  })
+  .superRefine((hook, ctx): void => {
+    const optional = Object.entries(hook.optionalBlocks);
+    const bound = new Set<string>();
+    const fail = (message: string): void => {
+      ctx.addIssue({ code: "custom", message, path: ["optionalBlocks"] });
+    };
+    for (const [block, deps] of optional) {
+      if (!Object.hasOwn(hook.blocks, block)) fail(`${block}: not one of the hook's blocks`);
+      for (const dep of deps) {
+        if (!Object.hasOwn(hook.deps, dep)) fail(`${block}: ${dep} is not one of the hook's deps`);
+        if (bound.has(dep)) fail(`${block}: ${dep} is bound to more than one block`);
+        bound.add(dep);
+      }
+    }
+    if (optional.length > 0 && optional.length >= Object.keys(hook.blocks).length)
+      fail("at least one block must stay required");
+  });
 const manifestSchema = z.object({
   schema: z.literal(2),
   hooks: z.record(z.string().regex(/^[a-z0-9_-]+$/), hookSchema),
@@ -32,6 +52,46 @@ export function stripNativeSignature(content: string): string {
     "",
   );
 }
+
+/**
+ * True when some `\n`-separated line of `script` starts with the start marker of `block`.
+ * Byte-level and split on `\n` only, exactly like `Hook::active_deps` and `Rendered::from_script`
+ * in Rust: never a `/^/m` regex (JS also breaks lines on `\r`, U+2028 and U+2029).
+ */
+export function scriptHasBlock(script: string | Uint8Array, block: string): boolean {
+  const bytes = typeof script === "string" ? Buffer.from(script, "utf8") : Buffer.from(script);
+  const marker = Buffer.from(`# navori:managed start id="${block}" `);
+  let start = 0;
+  while (start <= bytes.length) {
+    const found = bytes.indexOf(0x0a, start);
+    const end = found < 0 ? bytes.length : found;
+    if (bytes.subarray(start, start + marker.length).equals(marker)) return true;
+    if (found < 0) return false;
+    start = end + 1;
+  }
+  return false;
+}
+
+/**
+ * The manifest `deps` that apply to `script`, in sorted key order (the digest order). A dep bound
+ * to an optional block applies only when the script carries that block's start marker. Derive it
+ * from the exact bytes being signed, never from config: the digest has no length framing.
+ */
+export function activeDeps(
+  descriptor: Pick<NativeHook, "deps" | "optionalBlocks">,
+  script: string | Uint8Array,
+): string[] {
+  const blockOf = new Map<string, string>();
+  for (const [block, deps] of Object.entries(descriptor.optionalBlocks))
+    for (const dep of deps) blockOf.set(dep, block);
+  return Object.keys(descriptor.deps)
+    .sort()
+    .filter((dep: string): boolean => {
+      const block = blockOf.get(dep);
+      return block === undefined || scriptHasBlock(script, block);
+    });
+}
+
 const ZERO = "0".repeat(64);
 const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
 

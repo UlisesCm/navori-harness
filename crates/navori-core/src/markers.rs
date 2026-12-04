@@ -639,6 +639,22 @@ pub fn remove_managed_section(existing: &str, id: &str, style: CommentStyle) -> 
     format!("{}{}", &existing[..found.open_start], &existing[end..])
 }
 
+/// `removeExtensionSection`: also drops the blank line a hook-extension injection put in front
+/// of the block, so removing it gives back the bytes a render without it writes (#1880).
+#[must_use]
+pub fn remove_extension_section(existing: &str, id: &str) -> String {
+    let Some(found) = find_marker(existing, id, CommentStyle::Shell) else {
+        return existing.to_owned();
+    };
+    let start = found.open_start;
+    // `ends_with` on the bytes: a marker that starts mid-line may follow a multibyte char.
+    if existing[..start].ends_with("\n\n") {
+        let shifted = format!("{}{}", &existing[..start - 1], &existing[start..]);
+        return remove_managed_section(&shifted, id, CommentStyle::Shell);
+    }
+    remove_managed_section(existing, id, CommentStyle::Shell)
+}
+
 /// Why [`remove_managed_section_guarded`] kept a block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kept {

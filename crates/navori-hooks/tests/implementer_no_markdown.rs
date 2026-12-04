@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use navori_hooks::hooks::implementer_no_markdown::{Analyzer, Context, Host, Rendered, evaluate};
 use navori_hooks::runner::{Engine, Failure, Verdict};
+use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::{CaptureContext, ShellDialect};
-use navori_hooks::shell::payload::Profile;
+use navori_hooks::shell::payload::{Extractor, Profile};
 use serde_json::Value;
 
 #[macro_use]
@@ -252,3 +253,38 @@ sharded!(SHARDS, |shard| reproduces_shard(shard);
     reproduces_recorded_verdicts_shard_6 => 6,
     reproduces_recorded_verdicts_shard_7 => 7,
 );
+
+/// #1896: in the C locale the sed lane reads raw bytes; `\xf0\x9f\x98` keeps its length through
+/// lossy decoding, so a field that ends in it is refused only by validity on the raw bytes.
+#[test]
+fn a_truncated_four_byte_field_is_refused_natively_in_the_c_locale() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/implementer-no-markdown.sh");
+    let context = Context {
+        engine: Engine::Claude,
+        profile: Profile {
+            extractor: Extractor::Sed,
+            locale: Locale::C,
+        },
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+            fallback_line: 0,
+        },
+        rendered: Rendered::from_script(&fs::read_to_string(&script)?)?,
+        claude_project_dir: None,
+    };
+    let temp = Temp::new()?;
+    let host = ToolHost {
+        cwd: temp.0.clone(),
+    };
+    let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    raw.extend_from_slice(b"\xf0\x9f\x98");
+    raw.extend_from_slice(br#""}}"#);
+    let result = evaluate(&raw, &context, &host);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "a payload field is not valid UTF-8"),
+        "not refused"
+    );
+    Ok(())
+}

@@ -17,6 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
+import { activeDeps } from "../lib/render/native-hook.ts";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
 import { runHookBatch, runHookIsolated } from "./helpers/hook-batch.ts";
 import {
@@ -221,7 +222,14 @@ describe("native hook replay transport", () => {
   it("without a hooks dir, signs the expanded assets the corpus recorded, with their deps", async () => {
     const repo = resolve(here, "..", "..", "..", "..");
     const manifest = JSON.parse(readFileSync(join(repo, "crates", "ported.json"), "utf8")) as {
-      hooks: Record<string, { impl: string; deps?: Record<string, string> }>;
+      hooks: Record<
+        string,
+        {
+          impl: string;
+          deps?: Record<string, string>;
+          optionalBlocks?: Record<string, string[]>;
+        }
+      >;
     };
     const dir = await replay.signedAssets();
     try {
@@ -239,7 +247,17 @@ describe("native hook replay transport", () => {
           const digest = createHash("sha256").update(
             signed.replace(/file=sha256:[a-f0-9]{64}/, `file=sha256:${"0".repeat(64)}`),
           );
+          const active = activeDeps(
+            { deps: hook.deps ?? {}, optionalBlocks: hook.optionalBlocks ?? {} },
+            asset,
+          );
           for (const [name, pinned] of Object.entries(hook.deps ?? {}).sort()) {
+            if (!active.includes(name)) {
+              // #1880: a dep bound to an optional block (the tgrep lane) the core asset does not
+              // carry is neither signed nor written, so the replay never leans on it.
+              expect(existsSync(join(dir, engine, name)), `${id}: ${name}`).toBe(false);
+              continue;
+            }
             const bytes = readFileSync(join(dir, engine, name));
             // The dependency is the source asset the manifest pins, not a rendered copy.
             expect(`sha256:${createHash("sha256").update(bytes).digest("hex")}`).toBe(pinned);

@@ -134,10 +134,8 @@ pub fn evaluate(
         });
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
-    for (index, value) in fields.values.iter().enumerate() {
-        if fields.bytes.get(index).copied().unwrap_or_default() != value.len() {
-            return Err(Failure("a payload field is not valid UTF-8".to_owned()));
-        }
+    if (0..fields.values.len()).any(|index| !fields.utf8(index)) {
+        return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
     let stderr = capture::prepend(
         context.capture,

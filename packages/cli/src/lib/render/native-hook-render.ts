@@ -9,10 +9,17 @@ import { pluginExtraVars } from "../../engines/shared/plugin-extra-vars.ts";
 import { pluginScriptPlacements } from "../../engines/shared/plugin-scripts.ts";
 import { renderManagedFile } from "../../engines/shared/render-managed-file.ts";
 import { expandHookIncludes } from "./hook-includes.ts";
-import { computeManagedHash, injectManagedSection, readMarkerAttrs } from "./marker.ts";
+import {
+  computeManagedHash,
+  injectManagedSection,
+  readMarkerAttrs,
+  removeExtensionSection,
+  removeManagedSectionGuarded,
+} from "./marker.ts";
 import { readCliVersion } from "./bundled-assets.ts";
 import {
   INTEGRITY_PREFIX,
+  activeDeps,
   loadNativeHooks,
   nativeDependencyPath,
   nativePathContained,
@@ -56,11 +63,16 @@ export function stripSignature(content: string): string {
 /**
  * Each dependency is a plugin script: `deps` pins its source asset, and the deployed copy (the
  * planned write, else the file on disk) must be that asset's fresh render under its own marker.
- * The returned bytes are the deployed ones, the bytes the binary re-hashes.
+ * Only the `names` that apply to the signed bytes are asked for (`activeDeps`). The returned bytes
+ * are the deployed ones, the bytes the binary re-hashes.
  */
-function depsFor(input: NativeRenderInput, descriptor: NativeHook): Buffer[] | null {
+function depsFor(
+  input: NativeRenderInput,
+  descriptor: NativeHook,
+  names: readonly string[],
+): Buffer[] | null {
   const deps: Buffer[] = [];
-  for (const path of Object.keys(descriptor.deps).sort()) {
+  for (const path of names) {
     const resolved = nativeDependencyPath(input.cwd, input.engine, path);
     if (resolved === null || !nativePathContained(input.cwd, resolved)) return null;
     const script = input.plugins
@@ -155,7 +167,10 @@ function referenceFor(
       seen.add(extension.id);
     }
   }
-  return Object.keys(descriptor.blocks).every((id: string): boolean => seen.has(id))
+  // A block the manifest marks optional may be absent (its plugin is off); the rest are required.
+  return Object.keys(descriptor.blocks).every(
+    (id: string): boolean => seen.has(id) || Object.hasOwn(descriptor.optionalBlocks, id),
+  )
     ? reference
     : null;
 }
@@ -230,11 +245,34 @@ export function finalizeNativeHooks(input: NativeRenderInput): ReadonlyMap<strin
           `hash="${computeManagedHash(withoutWrapper.slice(bodyStart, bodyEnd))}"`,
         ) + withoutWrapper.slice(bodyStart);
     }
+    // An optional block no enabled plugin supplies (tgrep removed from config rather than
+    // disabled, so no reconcile stripped it) is dropped when pristine: the guard is then signed
+    // without it and without its dependency. Hand-edited or newer blocks stay, the reference no
+    // longer matches and the hook is left unsigned.
+    const supplied = new Set(
+      input.plugins.flatMap((plugin: LoadedPlugin): string[] =>
+        (plugin.hookExtensionAssets ?? [])
+          .filter((e): boolean => hookExtensionTarget(e.target, input.engine) === target)
+          .map((e): string => e.id),
+      ),
+    );
+    for (const id of Object.keys(descriptor.optionalBlocks)) {
+      // The guarded removal skips its hash check when the block has no `hash`; here a block
+      // without one is not provably pristine, so it stays.
+      if (
+        !supplied.has(id) &&
+        readMarkerAttrs(withoutWrapper, id, "shell")?.existingHash &&
+        "content" in removeManagedSectionGuarded(withoutWrapper, id, "shell")
+      )
+        withoutWrapper = removeExtensionSection(withoutWrapper, id);
+    }
     let reference: string | null;
     let dependencies: Buffer[] | null;
     try {
       reference = referenceFor(input, hook, withoutWrapper, descriptor, target);
-      dependencies = depsFor(input, descriptor);
+      // The deps that apply are a function of the final reference bytes, never of config.
+      dependencies =
+        reference === null ? null : depsFor(input, descriptor, activeDeps(descriptor, reference));
     } catch {
       if (planned) planned.content = candidate;
       continue;
@@ -262,6 +300,13 @@ export function finalizeNativeHooks(input: NativeRenderInput): ReadonlyMap<strin
       },
       "shell",
     ).output;
+    // The binary derives the deps from the signed bytes: they must be the ones just collected.
+    if (
+      activeDeps(descriptor, wrapped).join("\n") !== activeDeps(descriptor, reference).join("\n")
+    ) {
+      if (planned) planned.content = candidate;
+      continue;
+    }
     const signed = signNativeScript(wrapped, descriptor.impl, dependencies);
     eligible.set(target, descriptor);
     if (signed === existing) {

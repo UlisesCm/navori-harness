@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
+  removeExtensionSection,
   computeManagedHash,
   injectManagedSection,
   removeManagedSection,
@@ -1191,5 +1194,26 @@ describe("fmkeys snapshot attribute (#907)", () => {
     });
     expect(again.status).toBe("unchanged");
     expect(again.output).toBe(migrated.output);
+  });
+});
+
+describe("removeExtensionSection (#1880)", () => {
+  // Covers: R34. Same fixture as the Rust `remove_extension_section` test.
+  it("drops the block and its one separator blank line, keeping every user line", () => {
+    const fixture = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, "../../../__tests__/fixtures/extension-removal-cases.json"),
+        "utf8",
+      ),
+    ) as {
+      id: string;
+      block: string;
+      cases: { name: string; before: string; after: string; expected: string }[];
+    };
+    for (const c of fixture.cases) {
+      const text = `${c.before}${fixture.block}${c.after}`;
+      expect(removeExtensionSection(text, fixture.id), c.name).toBe(c.expected);
+      expect(removeExtensionSection(c.expected, fixture.id), c.name).toBe(c.expected);
+    }
   });
 });

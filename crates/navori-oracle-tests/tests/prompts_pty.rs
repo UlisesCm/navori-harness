@@ -462,10 +462,17 @@ fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
     }
 }
 
-/// The config of every `remove` case: `tgrep` declared, in `lang`.
+/// The plugin every `remove` case removes. Not `tgrep`: removing it leaves no plugin supplying the
+/// guard's tgrep lane, so Rust signs the guard natively while the pinned TS does not (divergence
+/// `guard-without-tgrep`) and the two trees could not be compared whole. `tgrep` stays declared.
+/// Not `engram` either: it is refused before any question (it still delegates), so it cannot
+/// exercise the native prompt.
+const REMOVED: &str = "codegraph";
+
+/// The config of every `remove` case: `engram`, `tgrep` and `codegraph` declared, in `lang`.
 fn remove_config(lang: &str) -> String {
     format!(
-        "{{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"harnessVersion\": \"0.12.2\",\n  \"engines\": [\"claude\"],\n  \"preset\": \"custom\",\n  \"language\": \"{lang}\",\n  \"branchBase\": \"main\",\n  \"plugins\": {{ \"engram\": {{ \"enabled\": true }}, \"tgrep\": {{ \"enabled\": true }} }}\n}}\n"
+        "{{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"harnessVersion\": \"0.12.2\",\n  \"engines\": [\"claude\"],\n  \"preset\": \"custom\",\n  \"language\": \"{lang}\",\n  \"branchBase\": \"main\",\n  \"plugins\": {{ \"engram\": {{ \"enabled\": true }}, \"tgrep\": {{ \"enabled\": true }}, \"codegraph\": {{ \"enabled\": true }} }}\n}}\n"
     )
 }
 
@@ -476,11 +483,11 @@ fn remove_world(name: &str, side: Side, lang: &str) -> World {
     world
 }
 
-/// Runs `remove tgrep` on `side` in `lang`, waits for `question`, sends `keys` and returns the exit
-/// code, the tree of the repo and what was printed.
+/// Runs `remove codegraph` on `side` in `lang`, waits for `question`, sends `keys` and returns
+/// the exit code, the tree of the repo and what was printed.
 fn remove_with(side: Side, lang: &str, question: &str, keys: &[u8]) -> (i32, Vec<String>, String) {
     let world = remove_world(&format!("remove-{lang}"), side, lang);
-    let mut pty = world.spawn(side, &["remove", "tgrep"]);
+    let mut pty = world.spawn(side, &["remove", REMOVED]);
     pty.expect(question);
     pty.ready();
     pty.send(keys);
@@ -488,16 +495,16 @@ fn remove_with(side: Side, lang: &str, question: &str, keys: &[u8]) -> (i32, Vec
     (code, world.tree(), pty.seen)
 }
 
-/// Whether the config of a tree still declares `tgrep`.
-fn declares_tgrep(tree: &[String]) -> bool {
+/// Whether the config of a tree still declares `codegraph`.
+fn declares_removed(tree: &[String]) -> bool {
     tree.iter()
-        .any(|l| l.starts_with("navori.config.json=") && l.contains("tgrep"))
+        .any(|l| l.starts_with("navori.config.json=") && l.contains(&format!("\"{REMOVED}\"")))
 }
 
 /// The same keys on both sides must leave the same exit code and tree.
 fn remove_parity(keys: &[u8]) -> (i32, Vec<String>) {
-    let ts = remove_with(Side::Ts, "es", "¿Quitar 'tgrep'?", keys);
-    let rust = remove_with(Side::Rust, "es", "¿Quitar 'tgrep'?", keys);
+    let ts = remove_with(Side::Ts, "es", "¿Quitar 'codegraph'?", keys);
+    let rust = remove_with(Side::Rust, "es", "¿Quitar 'codegraph'?", keys);
     assert_eq!(
         (rust.0, &rust.1),
         (ts.0, &ts.1),
@@ -512,13 +519,13 @@ fn remove_parity(keys: &[u8]) -> (i32, Vec<String>) {
 // Divergence: remove-r8-default-no
 #[test]
 fn remove_enter_takes_the_default_no() {
-    let (code, tree, seen) = remove_with(Side::Rust, "es", "¿Quitar 'tgrep'?", b"\r");
+    let (code, tree, seen) = remove_with(Side::Rust, "es", "¿Quitar 'codegraph'?", b"\r");
     assert_eq!(code, 0, "{seen}");
-    assert!(declares_tgrep(&tree), "{tree:?}");
+    assert!(declares_removed(&tree), "{tree:?}");
     assert!(seen.contains("Abortado"), "{seen}");
-    let (ts_code, ts_tree, _) = remove_with(Side::Ts, "es", "¿Quitar 'tgrep'?", b"\r");
+    let (ts_code, ts_tree, _) = remove_with(Side::Ts, "es", "¿Quitar 'codegraph'?", b"\r");
     assert_eq!(ts_code, 0);
-    assert!(!declares_tgrep(&ts_tree), "the TS's default is yes");
+    assert!(!declares_removed(&ts_tree), "the TS's default is yes");
 }
 
 /// Steps 4 and 9: `y` (any case) removes, with the tree `--yes` gives.
@@ -526,14 +533,14 @@ fn remove_enter_takes_the_default_no() {
 fn remove_y_gives_the_yes_tree() {
     let world = remove_world("remove-yes", Side::Rust, "es");
     let mut command = Command::new(rust_bin());
-    world.configure(&mut command, &["remove", "tgrep", "--yes"]);
+    world.configure(&mut command, &["remove", REMOVED, "--yes"]);
     let out = command
         .stdin(std::process::Stdio::null())
         .output()
         .expect("run");
     assert_eq!(out.status.code(), Some(0));
     let yes_tree = world.tree();
-    assert!(!declares_tgrep(&yes_tree), "{yes_tree:?}");
+    assert!(!declares_removed(&yes_tree), "{yes_tree:?}");
     for keys in [&b"y"[..], b"Y"] {
         let (code, tree) = remove_parity(keys);
         assert_eq!(code, 0);
@@ -547,7 +554,7 @@ fn remove_cancel_keys_write_nothing() {
     for keys in [&b"n"[..], b"\x1b", b"\x03"] {
         let (code, tree) = remove_parity(keys);
         assert_eq!(code, 0, "{keys:?}");
-        assert!(declares_tgrep(&tree), "{keys:?}: {tree:?}");
+        assert!(declares_removed(&tree), "{keys:?}: {tree:?}");
     }
 }
 
@@ -558,7 +565,7 @@ fn remove_without_a_terminal_names_yes() {
     let world = remove_world("remove-pipe", Side::Rust, "es");
     let before = world.tree();
     let mut command = Command::new(rust_bin());
-    world.configure(&mut command, &["remove", "tgrep"]);
+    world.configure(&mut command, &["remove", REMOVED]);
     let out = command
         .stdin(std::process::Stdio::null())
         .output()
@@ -572,8 +579,8 @@ fn remove_without_a_terminal_names_yes() {
 /// R2: an English config asks in English, and `y` removes.
 #[test]
 fn remove_asks_in_the_config_language() {
-    let ts = remove_with(Side::Ts, "en", "Remove 'tgrep'?", b"y");
-    let rust = remove_with(Side::Rust, "en", "Remove 'tgrep'?", b"y");
+    let ts = remove_with(Side::Ts, "en", "Remove 'codegraph'?", b"y");
+    let rust = remove_with(Side::Rust, "en", "Remove 'codegraph'?", b"y");
     assert_eq!(
         (rust.0, &rust.1),
         (ts.0, &ts.1),
@@ -581,7 +588,7 @@ fn remove_asks_in_the_config_language() {
         ts.2,
         rust.2
     );
-    assert!(!declares_tgrep(&rust.1));
+    assert!(!declares_removed(&rust.1));
 }
 
 /// A plugin the config does not declare prints the info and asks nothing.

@@ -221,6 +221,7 @@ export function applyNativeClaudeSettings(
                 gating,
                 blocks: {},
                 deps: {},
+                optionalBlocks: {},
                 impl: `sha256:${"0".repeat(64)}`,
               }),
             );

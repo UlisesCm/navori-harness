@@ -289,22 +289,30 @@ function inner(scenario, { version, alias }) {
   const nativeBlock = () => guardScripts.every((s) => existsSync(join(project, s)) && readFileSync(join(project, s), "utf8").includes("navori:native-runtime start"));
   const render1 = run(["navori", "render", "--apply"]);
   check("render --apply (claude + pi)", render1.status === 0, render1.status === 0 ? "" : `${render1.stderr}`.trim().slice(-300));
+  // Gating (#1880): the tgrep lane block and its routing script are optional (`optionalBlocks`),
+  // so a repo without plugins.tgrep still gets the signed native guard.
   check(
     "guard carries the native block with the default plugins",
     nativeBlock(),
-    nativeBlock() ? "" : "no: the signed guard includes tgrep-search-lane, so without plugins.tgrep the guard is shell only",
-    // Informative until Ulises decides whether a guard without tgrep must go native for the release.
-    false,
+    nativeBlock() ? "" : "no: without plugins.tgrep the guard is shell only",
   );
+  const manifestPath = join(pkg, "legacy", "crates", "ported.json");
+  const mode = JSON.parse(readFileSync(manifestPath, "utf8")).hooks?.["guard-destructive"]?.mode ?? "missing";
+  facts.guardMode = mode;
+  // Before tgrep is enabled: the signed guard (no lane block, no routing script) must verify.
+  const verifyOff = run(["node", "/e2e/scripts/js/activation-verify.mjs", "--root", project, "--manifest", manifestPath, "--hook", "guard-destructive", "--engine", "claude", "--engine", "pi", "--runs", "10", "--json"]);
+  try {
+    const report = JSON.parse(verifyOff.stdout);
+    check(`activation-verify on guard-destructive without tgrep (mode ${mode})`, report.rows.every((r) => r.ok), report.rows.map(verifyRowDetail).join(" | "), verifyGates(mode));
+  } catch {
+    check("activation-verify on guard-destructive without tgrep", false, `${verifyOff.stderr}`.trim().slice(-300), verifyGates(mode));
+  }
   editConfig((config) => {
     config.plugins = { .../** @type {Record<string, unknown>} */ (config.plugins ?? {}), tgrep: { enabled: true } };
   });
   const render2 = run(["navori", "render", "--apply"]);
   check("render --apply with plugins.tgrep", render2.status === 0 && nativeBlock(), nativeBlock() ? "" : "guard still without the native block");
 
-  const manifestPath = join(pkg, "legacy", "crates", "ported.json");
-  const mode = JSON.parse(readFileSync(manifestPath, "utf8")).hooks?.["guard-destructive"]?.mode ?? "missing";
-  facts.guardMode = mode;
   const payload = JSON.stringify({ session_id: "e2e", cwd: project, hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "echo hi" } });
   const callGuard = (extra = {}) => run(["bash", guardScripts[0]], extra, payload);
   callGuard();

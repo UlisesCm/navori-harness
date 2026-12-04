@@ -1,7 +1,7 @@
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { signNativeScript } from "../../packages/cli/src/lib/render/native-hook.ts";
+import { activeDeps, signNativeScript } from "../../packages/cli/src/lib/render/native-hook.ts";
 import { corpusAsset } from "./corpus-asset.mjs";
 import { assetSources } from "./rust-manifest-check.mjs";
 
@@ -26,14 +26,18 @@ export function writeSignedAssets(dir, manifestPath = join(REPO_ROOT, "crates", 
   const { deps: sources } = assetSources(REPO_ROOT);
   const core = join(REPO_ROOT, "packages/core/core-assets/hooks");
   for (const [id, hook] of Object.entries(manifest.hooks ?? {})) {
-    const deps = Object.keys(hook.deps ?? {})
-      .sort()
-      .map((name) => {
-        const source = sources.get(name);
-        if (source === undefined) throw new Error(`${id}: unknown dependency ${name}`);
-        return { name, bytes: readFileSync(source) };
-      });
     const script = corpusAsset(core, `${id}.sh`);
+    // Only the deps that apply to these bytes: a dep bound to an optional block (the tgrep lane)
+    // is neither signed nor written for the core asset, which carries no such block.
+    const active = activeDeps(
+      { deps: hook.deps ?? {}, optionalBlocks: hook.optionalBlocks ?? {} },
+      script,
+    );
+    const deps = active.map((name) => {
+      const source = sources.get(name);
+      if (source === undefined) throw new Error(`${id}: unknown dependency ${name}`);
+      return { name, bytes: readFileSync(source) };
+    });
     const signed = signNativeScript(
       script,
       hook.impl,
@@ -49,6 +53,11 @@ export function writeSignedAssets(dir, manifestPath = join(REPO_ROOT, "crates", 
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, signed);
       chmodSync(target, 0o755);
+      // Proof that the replay never leans on an inactive dep: it must not exist on disk.
+      for (const name of Object.keys(hook.deps ?? {})) {
+        if (!active.includes(name) && existsSync(join(dir, engine, name)))
+          throw new Error(`${id}: inactive dependency ${name} is present under ${engine}`);
+      }
     }
   }
   return dir;
