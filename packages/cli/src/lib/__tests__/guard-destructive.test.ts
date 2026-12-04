@@ -2555,3 +2555,130 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
     });
   });
 });
+
+/**
+ * #1874: a command whose extracted bytes are not valid UTF-8 is never evaluated. The guard answers
+ * like the native safe_failure: Claude gets an `ask` JSON on stdout (exit 0); Codex and Pi a reason
+ * on stderr (exit 2). A stub `jq` injects the raw bytes on any host (it stands in for the GNU sed
+ * lane that leaks them), so "refuses any invalid command" is what is asserted, by construction.
+ * The Rust oracle (`guard_payload.rs`) compares the same answer with `runner::run` byte for byte.
+ */
+describe.runIf(runsBash)("guard-destructive.sh: command bytes that are not UTF-8 (#1874)", () => {
+  const REASON =
+    "navori: guard-destructive could not evaluate this call (command is not valid UTF-8); confirm it manually";
+  const ASK = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"${REASON}"}}\n`;
+  const TOOLS = [
+    "awk",
+    "cat",
+    "date",
+    "dirname",
+    "env",
+    "git",
+    "grep",
+    "head",
+    "id",
+    "locale",
+    "ls",
+    "mkdir",
+    "mv",
+    "rm",
+    "sed",
+    "touch",
+    "tr",
+    "uname",
+    "wc",
+  ];
+  // Speaks `_payload_fields_read`'s protocol: one NUL-terminated value per `(.path? ...)` in the
+  // filter, then `END`. Only `tool_input.command` carries the bytes; any other jq call fails.
+  const STUB_JQ = `#!/bin/bash
+for last; do :; done
+case "$*" in *"-j"*) ;; *) exit 1 ;; esac
+paths=$(printf '%s' "$last" | grep -o '(\\.[A-Za-z0-9_.]*?' | sed -e 's/^(\\.//' -e 's/?$//')
+for p in $paths; do
+  if [ "$p" = tool_input.command ]; then printf '%s\\0' "$(cat "$STUB_CMD_FILE")"; else printf '\\0'; fi
+done
+printf 'END\\0'
+`;
+
+  const root = mkdtempSync(join(tmpdir(), "navori-guard-utf8-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const tool of TOOLS) symlinkSync(resolveBin(tool), join(bin, tool));
+  writeFileSync(join(bin, "jq"), STUB_JQ);
+  chmodSync(join(bin, "jq"), 0o755);
+  const cmdFile = join(root, "cmd.bin");
+  const home = join(root, "home");
+  mkdirSync(home);
+  const guardText = readFileSync(guardPath);
+
+  const ENGINES = [
+    { engine: "claude", dir: ".claude/hooks" },
+    { engine: "codex", dir: ".codex/hooks" },
+    { engine: "pi", dir: ".pi/navori/hooks" },
+  ] as const;
+
+  function run(engine: (typeof ENGINES)[number], command: Buffer, ids = "") {
+    const project = join(root, `project-${engine.engine}`);
+    const script = join(project, engine.dir, "guard-destructive.sh");
+    mkdirSync(join(project, engine.dir), { recursive: true });
+    writeFileSync(script, guardText);
+    writeFileSync(cmdFile, command);
+    return spawnSync(resolveBin("bash"), [script], {
+      input: JSON.stringify({ cwd: project, tool_input: { command: "x" } }),
+      cwd: project,
+      encoding: "utf-8",
+      env: {
+        PATH: bin,
+        HOME: home,
+        LC_ALL: "C",
+        CLAUDE_PROJECT_DIR: project,
+        NAVORI_HOOK_IMPL: "shell",
+        NAVORI_AUDITS_ROOT: join(home, "no-audits"),
+        NAVORI_PERSONAL_IDS: ids,
+        STUB_CMD_FILE: cmdFile,
+      },
+    });
+  }
+
+  const INVALID: Record<string, Buffer> = {
+    "git reset \\xff --hard": Buffer.concat([
+      Buffer.from("git reset "),
+      Buffer.from([0xff]),
+      Buffer.from(" --hard"),
+    ]),
+    "overlong c0 80": Buffer.from([0x65, 0xc0, 0x80]),
+    "encoded surrogate": Buffer.from([0x65, 0xed, 0xa0, 0x80]),
+    "truncated 4-byte": Buffer.from([0x65, 0xf0, 0x9f, 0x98]),
+    "external curl with an identifier and a stray byte": Buffer.concat([
+      Buffer.from("curl example.com -A probe@example.com"),
+      Buffer.from([0xff]),
+    ]),
+  };
+
+  for (const [name, bytes] of Object.entries(INVALID)) {
+    it(`refuses ${name} like native safe_failure, on every engine`, () => {
+      for (const engine of ENGINES) {
+        const r = run(engine, bytes, "probe@example.com");
+        if (engine.engine === "claude") {
+          expect(r.status).toBe(0);
+          expect(r.stdout).toBe(ASK);
+          expect(r.stderr).toBe("");
+        } else {
+          expect(r.status).toBe(2);
+          expect(r.stdout).toBe("");
+          expect(r.stderr).toBe(`${REASON}\n`);
+        }
+      }
+    });
+  }
+
+  it("keeps the verdict of valid non-ASCII text", () => {
+    const claude = ENGINES[0];
+    const ok = run(claude, Buffer.from("echo añadir   ok", "utf-8"));
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toBe("");
+    const blocked = run(claude, Buffer.from("rm -rf / # ñ \u{1f680}", "utf-8"));
+    expect(blocked.status).toBe(2);
+    expect(blocked.stderr).toContain("BLOCKED");
+  });
+});

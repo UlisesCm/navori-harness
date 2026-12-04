@@ -7,12 +7,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod support;
 
 use navori_hooks::hooks::guard_destructive::Rendered;
 use navori_hooks::hooks::guard_destructive::entry::{self, Context, Pii};
-use navori_hooks::runner::{Engine, Verdict};
+use navori_hooks::runner::{self, Engine, Failure, Verdict};
 use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::hook_input::Host;
@@ -38,8 +39,13 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Result<Self, Box<dyn Error>> {
-        let root =
-            std::env::temp_dir().join(format!("navori-guard-payload-{}", std::process::id()));
+        // Tests of this file run in parallel: one directory per scratch, not per process.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-guard-payload-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         if root.exists() {
             fs::remove_dir_all(&root)?;
         }
@@ -179,6 +185,60 @@ fn run_shell(
         stdout: output.stdout,
         stderr: output.stderr,
     })
+}
+
+/// The bytes native sends for a command that is not valid UTF-8: `runner::run` turns the
+/// `entry.rs` failure into `safe_failure`, so the shell is compared with the real thing and
+/// not with a retyped string (#1874).
+fn native_refusal(engine: runner::Engine) -> runner::Response {
+    let context = runner::Context {
+        engine,
+        hook: "guard-destructive",
+        gating: true,
+    };
+    runner::run(
+        context,
+        &mut std::io::empty(),
+        || Ok(true),
+        |_| Err(Failure("command is not valid UTF-8".to_owned())),
+    )
+}
+
+// Covers: #1874. A raw byte in the command never reaches a byte-sensitive tool: under the sed
+// lane in the C locale it survives extraction, and the shell must refuse it exactly as native
+// does, for each engine (the engine is decided by where the script lives).
+#[test]
+fn un_comando_con_bytes_no_utf8_se_rechaza_como_el_nativo() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.root.join("home");
+    fs::create_dir_all(&home)?;
+    let bin = tool_dir(&scratch.root, Extractor::Sed)?;
+    let source = fs::read(workspace().join(".claude/hooks/guard-destructive.sh"))?;
+    let mut payload = br#"{"tool_input":{"command":"git reset "#.to_vec();
+    payload.extend_from_slice(b"\xff");
+    payload.extend_from_slice(br#" --hard"}}"#);
+    for (hook_dir, engine) in [
+        (".claude/hooks", runner::Engine::Claude),
+        (".codex/hooks", runner::Engine::Codex),
+        (".pi/navori/hooks", runner::Engine::Pi),
+    ] {
+        let project = scratch.root.join(hook_dir.replace('/', "_"));
+        let script = project.join(hook_dir).join("guard-destructive.sh");
+        fs::create_dir_all(script.parent().ok_or("hooks")?)?;
+        fs::write(&script, &source)?;
+        let shell = run_shell(&script, &payload, &project, &bin, "C", &home)?;
+        let native = native_refusal(engine);
+        assert_eq!(
+            (i32::from(native.code()), native.stdout(), native.stderr()),
+            (
+                shell.status,
+                shell.stdout.as_slice(),
+                shell.stderr.as_slice()
+            ),
+            "{engine:?}: the shell must answer like native safe_failure"
+        );
+    }
+    Ok(())
 }
 
 // Covers: R11, R12

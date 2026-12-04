@@ -454,10 +454,18 @@ fs.writeFileSync(path.join(spool, 'e-1.json'), JSON.stringify({ v: 1, host: 'cla
   // Covers: R11
   it("pins LC_ALL=C for the native child on Darwin only; the shell half is untouched", () => {
     const env = { PATH: "/x", LC_ALL: "es_MX.UTF-8" };
-    expect(replay.nativeCaseEnv(env, "darwin")).toEqual({ PATH: "/x", LC_ALL: "C" });
-    expect(replay.nativeCaseEnv({ PATH: "/x" }, "darwin")).toEqual({ PATH: "/x", LC_ALL: "C" });
-    expect(replay.nativeCaseEnv(env, "linux")).toEqual(env);
+    const probe = { NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "4000" };
+    expect(replay.nativeCaseEnv(env, "darwin")).toEqual({ PATH: "/x", LC_ALL: "C", ...probe });
+    expect(replay.nativeCaseEnv({ PATH: "/x" }, "darwin")).toEqual({
+      PATH: "/x",
+      LC_ALL: "C",
+      ...probe,
+    });
+    expect(replay.nativeCaseEnv(env, "linux")).toEqual({ ...env, ...probe });
     expect(replay.nativeCaseEnv({ PATH: "/x" }, "linux")).not.toHaveProperty("LC_ALL");
+    // The widening stays within the binary's 5000 ms cap and never reaches the shell half's env.
+    expect(Number(probe.NAVORI_TEST_HOOK_PROBE_EXTRA_MS)).toBeLessThanOrEqual(5000);
+    expect(env).not.toHaveProperty("NAVORI_TEST_HOOK_PROBE_EXTRA_MS");
 
     // End to end through runMode: what each child really sees.
     const dir = tmp();
