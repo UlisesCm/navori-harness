@@ -489,6 +489,7 @@ fn remove_parity(keys: &[u8]) -> (i32, Vec<String>) {
 }
 
 /// R8: Enter takes "no" on Rust (the intended divergence from the TS's "yes"): everything stays.
+// Divergence: remove-r8-default-no
 #[test]
 fn remove_enter_takes_the_default_no() {
     let (code, tree, seen) = remove_with(Side::Rust, "es", "¿Quitar 'tgrep'?", b"\r");

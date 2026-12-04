@@ -425,6 +425,7 @@ mod tests {
         }
     }
 
+    // Divergence: remove-r4-no-terminal
     // Covers: R4
     #[test]
     fn without_a_terminal_it_names_yes_and_writes_nothing() {

@@ -36,5 +36,31 @@
       "crates/navori-cli/src/backup.rs::restore_without_a_terminal_names_yes_and_writes_nothing",
       "crates/navori-cli/src/migrations.rs::restore_without_a_terminal_names_yes_and_writes_nothing"
     ]
+  },
+  {
+    "id": "remove-r4-no-terminal",
+    "ref": "spec 0067 R4",
+    "introducedBy": "bd36212b7c88167ec4ca6d1fa86b298fb977cf22",
+    "reason": "Without a terminal on stdin, remove no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input with exit 0): Rust does not ask, does not read, writes nothing and exits 1 naming --yes, in the config language. Decision of Ulises, 24 Nov (spec 0067 R4).",
+    "kind": "cli",
+    "cases": {
+      "remove-plugin:remove-r4-no-terminal": "sha256:d2c4ee7a7a6fcd9e968bf48fcb123c6fd1ad52c84fbd1013eb1262181a2ce7b7"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/remove.rs::without_a_terminal_it_names_yes_and_writes_nothing"
+    ]
+  },
+  {
+    "id": "remove-r8-default-no",
+    "ref": "spec 0067 R8",
+    "introducedBy": "bd36212b7c88167ec4ca6d1fa86b298fb977cf22",
+    "reason": "Enter on the remove confirmation takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps the plugin. Decision of Ulises, 24 Nov (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4, the only place where Rust and the pinned TS answer the same question differently; the PTY test pins the Enter itself.",
+    "kind": "cli",
+    "cases": {
+      "remove-plugin:remove-r4-no-terminal": "sha256:d2c4ee7a7a6fcd9e968bf48fcb123c6fd1ad52c84fbd1013eb1262181a2ce7b7"
+    },
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/prompts_pty.rs::remove_enter_takes_the_default_no"
+    ]
   }
 ]
