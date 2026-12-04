@@ -288,7 +288,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 501 s > 500 s",
+      "check:post-cutover took 401 s > 400 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -419,13 +419,13 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 500 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
-    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(500);
+  it("R18 vale 400 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
+    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(400);
     expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(600);
     expect(cutover.postCutoverBudget("ci")).toBe(600);
-    expect(cutover.postCutoverBudget("reference")).toBe(500);
+    expect(cutover.postCutoverBudget("reference")).toBe(400);
     // a record without a host predates the field: the reference budget applies
-    expect(cutover.postCutoverBudget(undefined)).toBe(500);
+    expect(cutover.postCutoverBudget(undefined)).toBe(400);
     const ci = ready();
     ci.postCutover = { ok: true, seconds: 599, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
@@ -493,8 +493,8 @@ describe("cutover-check (spec 0062 T8)", () => {
     const tsSuite = (s: { cmd: string; args: string[] }): boolean =>
       s.cmd === "bun" && (s.args.includes("test") || s.args.includes("test:coverage"));
     expect(post.STEPS.some(tsSuite)).toBe(false);
-    expect(post.postCutoverOk([{ status: 0 }], 500)).toBe(true);
-    expect(post.postCutoverOk([{ status: 0 }], 500.5)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }], 400)).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 400.5)).toBe(false);
     expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10)).toBe(false);
   });
 
