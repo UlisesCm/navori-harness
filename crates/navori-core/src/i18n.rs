@@ -3199,6 +3199,20 @@ impl Doctor {
         }
     }
 
+    /// Native-only note: the test-only probe-deadline variable is set in the environment.
+    #[must_use]
+    pub fn probe_extension_set(self, value: &str) -> String {
+        if self.es() {
+            format!(
+                "NAVORI_TEST_HOOK_PROBE_EXTRA_MS={value} está definida: es una variable solo de pruebas que amplía el plazo del probe de hechos de los hooks; no debe definirse en una sesión real — quítala del entorno"
+            )
+        } else {
+            format!(
+                "NAVORI_TEST_HOOK_PROBE_EXTRA_MS={value} is set: it is a test-only variable that widens the hook fact-probe deadline and should not be set in a real session — unset it"
+            )
+        }
+    }
+
     /// `doctor.piVersionUnverified`.
     #[must_use]
     pub fn pi_version_unverified(self, found: &str, min: &str) -> String {
