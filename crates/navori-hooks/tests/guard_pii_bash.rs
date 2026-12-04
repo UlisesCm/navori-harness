@@ -2711,8 +2711,12 @@ fn the_shell_utf8_check_matches_str_from_utf8() -> TestResult {
 }
 
 /// Extra personal ids after `ID` in the smaller list the growth test times; the larger list
-/// doubles it.
-const LINEAR_IDS: usize = 20_000;
+/// doubles it to 20k, the most that fits under `ARG_STRLEN_MAX`.
+const LINEAR_IDS: usize = 10_000;
+/// Linux's `MAX_ARG_STRLEN`: the most bytes one environment string (`NAME=value` and its NUL)
+/// may hold, or `exec` fails with `E2BIG`. macOS has no such per-string limit, so this test
+/// holds itself to Linux's.
+const ARG_STRLEN_MAX: usize = 128 * 1024;
 /// Timed rounds per list; each size keeps its cheapest round.
 const LINEAR_ROUNDS: usize = 3;
 /// Doubling the list costs ~2x the work when the lane is linear and ~4x when it is quadratic, but
@@ -2756,15 +2760,17 @@ fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration,
 /// Doubling the personal ids does not blow up the lane's work. The work is the CPU time above a
 /// one-id baseline (shell start-up and sourcing), and each size keeps its cheapest of
 /// interleaved rounds. CPU time, not wall-clock time: under load the wall-clock ratio of the
-/// same lane rose to 4.6-4.8 (1-min load at 30-37), while its CPU ratio stayed at 2.5-2.8
-/// (1-min load at 25-47; 2.7 idle). The 20k work is ~1 s of CPU (2.5 s under load), so even a
-/// 10 ms accounting resolution moves the ratio by about 2% at most.
+/// lane rose to 4.6-4.8 (1-min load at 30-37), while its CPU ratio stayed under 3.
 ///
-/// This catches catastrophic growth; it does not prove linearity. Under `/bin/bash` 3.2 (the
-/// macOS shell this test runs) the lane itself costs ~2.8x per doubling at these sizes: its
-/// `read` loop over a here-string measured 2.4-2.9x and its array append 2.9-3.45x, while a
-/// string-append regression (#1699) measured ~3.0x. No cap separates those reliably, so 3.5
-/// only rejects growth well past the lane's own (#1903).
+/// 10k against 20k, not more: 40k ids is ~200 KB in one environment string, over Linux's
+/// `ARG_STRLEN_MAX`. Measured CPU ratios at 10k→20k: 2.3-2.5 under macOS `/bin/bash` 3.2, 2.0-2.3
+/// under Linux Bash 5.2. The 10k work is 0.2-1.1 s of CPU, so a 10 ms
+/// accounting resolution moves the ratio by up to ~10% in the worst case, still far from 3.5.
+///
+/// This catches catastrophic growth; it does not prove linearity. Bash 3.2 sits between linear and
+/// quadratic: its `read` loop over a here-string measured 2.4-2.9x per doubling and its array
+/// append 2.9-3.45x, while a string-append regression (#1699) measured ~3.0x. No cap separates
+/// those reliably, so 3.5 only rejects growth well past the lane's own (#1903).
 #[test]
 fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
     let scratch = Scratch::new("linear")?;
@@ -2774,6 +2780,11 @@ fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
         personal_ids(LINEAR_IDS),
         personal_ids(2 * LINEAR_IDS),
     ];
+    let largest = "NAVORI_PERSONAL_IDS=".len() + lists[2].len() + 1;
+    assert!(
+        largest <= ARG_STRLEN_MAX,
+        "the largest list is {largest} bytes of environment, over Linux's {ARG_STRLEN_MAX}"
+    );
     for locale in [Locale::GnuUtf8, Locale::C] {
         let mut cheapest = [Duration::MAX; 3];
         for _ in 0..LINEAR_ROUNDS {
