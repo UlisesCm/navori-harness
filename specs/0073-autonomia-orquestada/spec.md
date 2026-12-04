@@ -47,7 +47,7 @@ Entorno: Mac, repo fabricado en GitHub con `main`, `dev` y rulesets, y un segund
 
 ## Entorno y datos
 
-- `gh` con escritura en ambos repos.
+- `gh` con escritura.
 - Calibración: decisiones reales de Ulises e incidentes de coordinación (#1878).
 - TS congelado: todo es nativo.
 
