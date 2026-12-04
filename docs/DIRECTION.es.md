@@ -159,7 +159,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    ya estén implementados o aceptados. Se prefiere ownership soportado existente del host cuando
    satisface las garantías; cualquier cliente parent nuevo debe imponer el mismo alcance inmutable
    y límite de entrada humana ([regla](../specs/0050-codex-resultados-equivalentes/design.md)).
-   Un proyecto también puede activar `autonomy.mode: "routine"` (solo Pi,
+   Un proyecto también puede activar `autonomy.mode: "routine"` (aplica en la extensión de Pi,
    [Spec 0065](../specs/0065-autonomia/spec.md)): con el consentimiento vigente del usuario, la
    extensión de Pi responde ella misma la confirmación de cuatro operaciones en el repo propio
    (abrir un PR hacia una rama de integración declarada, comentar, revisar sin aprobar, crear un
@@ -167,10 +167,22 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    sesión antes de ejecutar. El consentimiento caduca si cambian la política, el harness de Pi
    instalado, las extensiones de Pi del host o el binario `navori-rust`. El merge y toda otra
    publicación conservan la decisión por operación; con la clave presente, publicar paquetes,
-   releases, tags, merges de administrador y escrituras a `main` se bloquean. Es un cinturón contra
-   saltarse un paso por descuido, no un límite: el agente corre como el mismo usuario y puede
-   falsificar una marca o publicar con un script; los rulesets y las credenciales siguen siendo el
-   límite.
+   releases, tags, merges de administrador y escrituras a `main` se bloquean. El proyecto fija su
+   nivel por proyecto, en `autonomy.mode` de su propio `navori.config.json`: `off` (por defecto,
+   nada cambia), `routine` u `orchestrated`. El usuario da el consentimiento una vez con
+   `navori autonomy consent`, solo desde una terminal interactiva y solo en el checkout principal.
+   El consentimiento se guarda fuera del árbol, ligado al common dir de git y al remoto origin, y a
+   los hashes de `autonomy`, de los `knownReds` leídos de las ramas de integración, de
+   `.navori/flight-rules.json` y del binario. Bajar el nivel aplica en el acto; subirlo o cambiar
+   cualquier hash requiere consentir de nuevo. Las reglas de vuelo viven en
+   `.navori/flight-rules.json`; cada regla lleva un origen fechado y una clase: (a) para el director
+   o (c) para el dueño del repositorio. El piso de clase (c) (`main`, `npm`, `tags`, `releases`, `accept-spec`,
+   `change-invariant`, `level2-design`, `escalation-reset`, `irreversible-or-scope`) no se puede
+   quitar ni bajar. Editar las reglas de vuelo o la config del proyecto siempre pregunta. Es un
+   cinturón contra saltarse un paso por descuido, no un límite: el agente corre como el mismo
+   usuario y puede falsificar una marca o publicar con un script; un proceso que falsifica `HOME`,
+   `GIT_DIR` o `GIT_COMMON_DIR` puede leer otro almacén de consentimiento u otro repo. Los rulesets
+   y las credenciales siguen siendo el límite.
    *Por qué*: mantiene el CLI simple y el harness portable.
 10. **Auto-hospedaje** — el harness (`.claude/` + `CLAUDE.md` + `navori.config.json`) SÍ se
     commitea en este repo y en todo repo no-Bonum: navori se come su propia comida. (En repos
@@ -178,7 +190,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
 
 ## Unidad de PR y de verificación
 
-La unidad de PR es la entrega funcional; el milestone es la unidad de verificación y de commit. Una spec pequeña va en 1 PR; una grande se reparte en 2 a 4 PRs según `sdd.deliveries`. El gate completo corre una vez por PR, sobre los bytes que se publican. No hay rama de integración: cada entrega mergea a `prTarget` en su propio PR; mergear en orden se recomienda, no es obligatorio. Master-plan sigue las mismas reglas. Detalle y evidencia: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
+La unidad de PR es la entrega funcional; el milestone es la unidad de verificación y de commit. Una spec pequeña va en 1 PR; una grande se reparte en hasta `sdd.deliveries.maxPrsPerSpec` PRs según `sdd.deliveries`. El gate completo corre una vez por PR, sobre los bytes que se publican. Por defecto no existe rama de integración; las ramas solo existen si se declaran en `autonomy.integrationBranches` (nunca `main`). Cada entrega mergea a `prTarget` en su propio PR; mergear en orden se recomienda, no es obligatorio. Master-plan sigue las mismas reglas. Detalle y evidencia: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
 
 ## Criterio de admisión por superficie
 

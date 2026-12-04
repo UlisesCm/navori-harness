@@ -165,7 +165,7 @@ plane" no longer applies. These rules hold after the cutover:
    Prefer existing supported host ownership when it meets the guarantees. Any new parent client
    must enforce the same immutable scope and human-entry limit
    ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
-   `autonomy.mode: "routine"` (Pi only, [Spec 0065](../specs/0065-autonomia/spec.md)): with the
+   `autonomy.mode: "routine"` (it applies in the Pi extension, [Spec 0065](../specs/0065-autonomia/spec.md)): with the
    user's standing consent, the Pi extension answers the confirmation itself for four operations in
    the project's own repository (opening a PR into a declared integration branch, commenting,
    reviewing without approving, creating an issue), only in the interactive session, only with a
@@ -173,9 +173,21 @@ plane" no longer applies. These rules hold after the cutover:
    policy, the installed Pi harness, the host's Pi extensions or the `navori-rust` binary change.
    Merging and every other publication keep the per-operation decision; with the key present,
    publishing packages, releases, tags, administrator merges and writes to `main` are blocked.
+   The project sets its level per project, in `autonomy.mode` of its own `navori.config.json`:
+   `off` (the default, nothing changes), `routine` or `orchestrated`. The user gives consent once
+   with `navori autonomy consent`, only from an interactive terminal and only in the main checkout.
+   The consent is stored outside the tree, bound to the git common directory and the origin
+   remote, and to hashes of `autonomy`, of the `knownReds` read from the integration branches, of
+   `.navori/flight-rules.json` and of the binary. Lowering the level applies at once; raising it or
+   any hash change needs new consent. The flight rules live in `.navori/flight-rules.json`; each
+   rule carries a dated origin and a class: (a) for the director or (c) for the repository owner. The class (c)
+   floor (`main`, `npm`, `tags`, `releases`, `accept-spec`, `change-invariant`, `level2-design`,
+   `escalation-reset`, `irreversible-or-scope`) cannot be removed or downgraded. Editing the flight
+   rules or the project config always asks.
    This is a seatbelt against skipping a step by accident, not a boundary: the agent runs as the
-   same user and can forge a marker or publish through a script; rulesets and credentials remain
-   the boundary. Navori may run the
+   same user and can forge a marker or publish through a script; a process that forges `HOME`,
+   `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or another repository. Rulesets
+   and credentials remain the boundary. Navori may run the
    `qualityGate.fast` of **another** repository only when the user registered it with
    `navori workspace link`, the chain is flat (`isSafeGateChain`), and it runs without a shell
    (`navori gate foreign`); otherwise the commit only warns (#1097). *Why*: keep the CLI simple and
@@ -191,10 +203,11 @@ plane" no longer applies. These rules hold after the cutover:
 ## PR and verification unit
 
 The functional delivery is the unit of a PR; the milestone is the unit of verification and
-commit. A small spec fits in one PR. A larger spec is split into two to four PRs according to
-`sdd.deliveries`. Run the full gate once per PR against the exact contents to be published.
-There is no integration branch: each delivery merges into `prTarget` in its own PR; merging in
-order is recommended, not required. Master plans follow the same rules. Details and evidence: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
+commit. A small spec fits in one PR. A larger spec is split into up to
+`sdd.deliveries.maxPrsPerSpec` PRs according to `sdd.deliveries`. Run the full gate once per PR
+against the exact contents to be published. By default no integration branch exists; branches
+exist only when declared in `autonomy.integrationBranches` (never `main`). Each delivery merges
+into `prTarget` in its own PR; merging in order is recommended, not required. Master plans follow the same rules. Details and evidence: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
 
 ## Admission criterion by surface
 

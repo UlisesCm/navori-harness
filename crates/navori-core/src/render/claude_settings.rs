@@ -983,7 +983,9 @@ pub fn build_claude_settings(
             );
         }
     }
-    let rules = collect_shell_permission_rules(config, plugins)?;
+    let mut rules = collect_shell_permission_rules(config, plugins)?;
+    // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
+    crate::autonomy::overlay::apply(config, &mut rules.allow, &mut rules.ask, &mut rules.deny);
     merge_into(
         &mut s,
         object(vec![(
