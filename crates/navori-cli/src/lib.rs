@@ -32,6 +32,7 @@ pub mod plan;
 pub mod plan_gate;
 pub mod plan_gate_hook;
 pub mod preset;
+pub(crate) mod prompt;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
 pub mod receipt_ci;

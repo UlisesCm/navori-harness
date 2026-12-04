@@ -504,8 +504,6 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "registry",
       "doctor",
-      "backup restore",
-      "migrations restore",
       "sync",
       "remove",
     ]);
@@ -529,14 +527,21 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20 (T24)
-  it("restore sin --yes queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas", () => {
-    for (const path of ["backup restore", "migrations restore"]) {
+  it("remove sin --yes queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas; restore ya pregunta nativo (0067)", () => {
+    for (const path of ["remove"]) {
       const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
       expect(entry?.unless).toEqual(["yes"]);
       expect(entry?.reason).toContain("prompt interactivo de clack");
       expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "yes")).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "cwd")).toBe(false);
+    }
+    // backup restore y migrations restore salieron de la lista: ni delegados ni con `unless`
+    for (const path of ["backup restore", "migrations restore"]) {
+      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      for (const flag of [undefined, "yes", "cwd"]) {
+        expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);
+      }
     }
     expect(() =>
       areas.validateDelegation([{ path: ["x"], unless: ["yes"], flags: ["json"], reason: "r" }]),
