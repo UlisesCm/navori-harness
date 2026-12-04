@@ -458,13 +458,6 @@ describe("rust oracle", () => {
       variantA: "log .navori/state/gate/full-2026112T123456789Z.log\n",
       variantB: "log .navori/state/gate/full-2027120T010203004Z.log\n",
     },
-    WORKDIR: {
-      a: "de /private/var/folders/ly/T/navori-rust-oracle-aB3dE9/home/b en x\n",
-      b: "de /tmp/navori-rust-oracle-Zy8xW2/home/b en x\n",
-      outside: "de /tmp/navori-rust-oracle-Zy8xW2/home/c en x\n",
-      variantA: "de /tmp/navori-rust-oracle-aB3dE/home/b en x\n",
-      variantB: "de /tmp/navori-rust-oracle-Zy8xW/home/b en x\n",
-    },
   };
 
   // Covers: R8, R9
@@ -487,19 +480,37 @@ describe("rust oracle", () => {
   });
 
   // Covers: R8
-  it("WORKDIR iguala la longitud del directorio de trabajo pero no oculta una diferencia real junto a la ruta", () => {
-    const n = oracle.normalizeText;
+  it("WORKDIR oculta solo el directorio base de esta corrida, en su forma real y en la cruda", () => {
+    const real = "/private/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const raw = "/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const dirs = [real, raw];
+    const n = (text: string): string => oracle.normalizeText(text, dirs);
     const line = (base: string, tail: string, before = "de", dir = "backups"): string =>
       `│  Se restaurarán 2 archivo(s) ${before} ${base}/${dir}/x en ${base}/repo:\n${tail}\n`;
-    const mac = "/private/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
-    const linux = "/tmp/navori-rust-oracle-aB3dE9";
-    // the same output under a long and a short work dir normalizes to the same bytes
-    expect(n(line(mac, "ok"))).toBe(n(line(linux, "ok")));
-    expect(n(line(mac, "ok"))).toContain("@WORK@/backups/x en @WORK@/repo:");
+    // the exact base and its raw form are replaced: a short and a long spelling are equal
+    expect(n(line(real, "ok"))).toBe(n(line(raw, "ok")));
+    expect(n(line(real, "ok"))).toBe(
+      n(
+        line("/tmp/navori-rust-oracle-aB3dE9", "ok").replaceAll(
+          "/tmp/navori-rust-oracle-aB3dE9",
+          real,
+        ),
+      ),
+    );
+    expect(n(line(real, "ok"))).toContain("@WORK@/backups/x en @WORK@/repo:");
+    // without the run's dirs nothing is replaced
+    expect(oracle.normalizeText(line(real, "ok"))).toContain(real);
+    // another oracle-looking directory is NOT this run's: it stays visible
+    const other = "/tmp/navori-rust-oracle-Zy8xW2";
+    expect(n(`x ${other}/repo\n`)).toBe(`x ${other}/repo\n`);
+    expect(n(`x ${real}2/repo\n`)).toBe(`x ${real}2/repo\n`);
+    // a path glued before the base keeps its characters: `b=` does not disappear
+    expect(n(`a/b=${real}/repo\n`)).toBe("a/b=@WORK@/repo\n");
+    expect(n(`/pre${real}/repo\n`)).toBe(`/pre${real}/repo\n`);
     // a real difference next to the path (before it, after it) or in the tail still shows
-    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "no")));
-    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "ok", "del")));
-    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "ok", "de", "bkups")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "no")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "del")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "de", "bkups")));
     // text outside the work dir keeps its own path
     expect(n("/etc/hosts\n")).toBe("/etc/hosts\n");
   });

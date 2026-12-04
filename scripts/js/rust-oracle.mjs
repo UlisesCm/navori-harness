@@ -171,17 +171,6 @@ export const RULES = [
         "@STAMP@",
       ),
   },
-  {
-    name: "WORKDIR",
-    token: "@WORK@",
-    // The run's base work dir, `<tmpdir()>/navori-rust-oracle-<mkdtemp suffix>` (a `realpath`, so
-    // `/private/var/folders/…/T` on macOS and `/tmp` on Linux): its length decides the byte
-    // offsets and sizes a diff reports, which are fingerprinted in divergences.json (spec 0067).
-    // The absolute prefix and the suffix are replaced, whichever form (realpath or not) a side
-    // prints; everything after the directory (`/repo/…`, `/home/…`) stays visible.
-    apply: (t) =>
-      t.replace(/\/(?:[^\s/]+\/)*?navori-rust-oracle-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, "@WORK@"),
-  },
 ];
 
 /**
@@ -199,7 +188,7 @@ export const RULES = [
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
  *   `selfCheck`: both sides are the TS, so the "rust" side gets the TS-side masks too (its core
  *   root is the same `assets/core`, not a Rust `(embedded)` line).
  * @param {{ stream: "stdout" | "stderr" | "file", mask: string[] }} where
@@ -242,13 +231,38 @@ function replaceVersion(text, version) {
 }
 
 /**
- * Applies the closed table to text.
+ * The one per-run rule of the table (D5): the run's own base work dir,
+ * `<tmpdir()>/navori-rust-oracle-<mkdtemp suffix>`, becomes `@WORK@`. Its length (a `realpath`:
+ * `/private/var/folders/…/T` on macOS, `/tmp` on Linux) decides the byte offsets and sizes a
+ * diff reports, and divergences.json fingerprints them (spec 0067). It cannot be a fixed pattern
+ * like the others: only THIS run's directory may be hidden, never another path that happens to
+ * look like one. `dirs` are the exact literals a side can print (the realpath and the raw
+ * `mkdtemp` result); only they are replaced, and a path character glued before one (`b=/tmp/…`)
+ * or a longer name after it keeps the text visible. Everything after the directory stays.
+ *
+ * @param {string[]} dirs
+ * @returns {Rule}
+ */
+export function workDirRule(dirs) {
+  const literals = [...new Set(dirs)].sort((a, b) => b.length - a.length);
+  const escaped = literals.map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(?<![A-Za-z0-9._/-])(?:${escaped.join("|")})(?![A-Za-z0-9])`, "g");
+  return {
+    name: "WORKDIR",
+    token: "@WORK@",
+    apply: (t) => (literals.length === 0 ? t : t.replace(pattern, "@WORK@")),
+  };
+}
+
+/**
+ * Applies the closed table to text, plus the per-run work dir rule when `workDirs` is given.
  *
  * @param {string} text
+ * @param {string[]} [workDirs] the run's base work dir, in every form a side can print it
  * @returns {string}
  */
-export function normalizeText(text) {
-  let out = text;
+export function normalizeText(text, workDirs = []) {
+  let out = workDirs.length > 0 ? workDirRule(workDirs).apply(text) : text;
   for (const rule of RULES) out = rule.apply(out);
   return out;
 }
@@ -451,7 +465,7 @@ export function compareTrees(root, ts, rust, norm = (t) => t) {
  *
  * @param {Outcome} ts
  * @param {Outcome} rust
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
  * @param {string[]} mask
  * @returns {Difference[]}
  */
@@ -469,11 +483,11 @@ export function compareOutcomes(ts, rust, ctx, mask = []) {
   const streams = mask.includes("stderr") ? ["stdout"] : ["stdout", "stderr"];
   for (const stream of /** @type {Array<"stdout" | "stderr">} */ (streams)) {
     const side = (outcome, which) =>
-      mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask })));
+      mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask }), ctx.workDirs));
     diffs.push(...compareBytes(stream, side(ts, "ts"), side(rust, "rust")));
   }
   for (const root of Object.keys(ts.trees)) {
-    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), normalizeText));
+    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), (t) => normalizeText(t, ctx.workDirs)));
   }
   const tsCalls = (ts.calls ?? []).join("\n");
   const rustCalls = (rust.calls ?? []).join("\n");
@@ -757,7 +771,7 @@ function runOnce(work, runner, testCase, opts) {
  * Runs one case with both runners, sequentially on the same path, and compares.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string, workDirs?: string[] }} opts
  *   `binDir` goes first on both sides' `PATH` ({@link hermeticEnv})
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
@@ -782,7 +796,7 @@ export function runCase(testCase, opts) {
   };
   const rust = runOnce(work, opts.rust, testCase, rustOpts);
   if (layoutOpts.template) rmSync(layoutOpts.template, { recursive: true, force: true });
-  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli, selfCheck: opts.selfCheck };
+  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli, selfCheck: opts.selfCheck, workDirs: opts.workDirs ?? [opts.base] };
   rmSync(work, { recursive: true, force: true });
   return {
     id: testCase.id,
@@ -827,7 +841,7 @@ export function applyKnown(testCase, differences, selfCheck = false) {
  * `setup` difference of that case, and the run goes on with the next one instead of aborting.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string, workDirs?: string[] }} opts
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCaseOrSetupFailure(testCase, opts) {
@@ -1100,7 +1114,10 @@ export function main(argv) {
     if (invalid.length > 0) return 1;
   }
   const declaredCases = declaredCaseIds(registry);
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-oracle-")));
+  const made = mkdtempSync(join(tmpdir(), "navori-rust-oracle-"));
+  const base = realpathSync(made);
+  // Both spellings of the run's directory are normalized (the raw one differs on macOS).
+  const workDirs = [base, made];
   // The measured binary goes first on `PATH`, where an install puts it (the hook scripts and
   // `doctor` look `navori-rust` up there); a self-check measures no binary.
   const binDir = selfCheck ? undefined : dirname(rust.cmd);
@@ -1108,7 +1125,7 @@ export function main(argv) {
   const results = [];
   try {
     for (const testCase of cases) {
-      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck, binDir });
+      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck, binDir, workDirs });
       results.push(result);
       const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
       for (const d of result.differences) {
