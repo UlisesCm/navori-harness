@@ -3,6 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { frozenStepEnv } from "./frozen-ts.mjs";
 
 /**
  * Spec 0062 T10: `bun run test:assets`, the TS tests that stay after the cutover because they read
@@ -182,7 +183,16 @@ const USAGE =
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
   const cwd = join(REPO_ROOT, "packages", "cli");
-  const run = (suites) => spawnSync("bun", ["run", "vitest", "run", ...suites], { cwd, stdio: "inherit" }).status ?? 1;
+  // hooks-zsh-parity links the frozen TS CLI only if it exists, so a missing tree must fail here.
+  let frozenEnv;
+  try {
+    frozenEnv = frozenStepEnv();
+  } catch (err) {
+    process.stderr.write(`frozen-ts: ${err instanceof Error ? err.message : String(err)}\n`);
+    process.exit(1);
+  }
+  const env = { ...process.env, ...frozenEnv };
+  const run = (suites) => spawnSync("bun", ["run", "vitest", "run", ...suites], { cwd, env, stdio: "inherit" }).status ?? 1;
   const parallel = run(ASSET_SUITES);
   const serial = run(SERIAL_ASSET_SUITES);
   process.exitCode = parallel !== 0 ? parallel : serial;

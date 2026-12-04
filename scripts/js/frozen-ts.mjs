@@ -89,19 +89,63 @@ export function overlayHash(repo) {
   return h.digest("hex");
 }
 
+/** The paths the overlay touches, as git sees them (a plugin added after the pin is under the dir). */
+const RESET_ROOTS = ["packages/core/core-assets", "packages/plugins", "crates/ported.json"];
+
 /**
- * Adds or replaces (never deletes) the data of `repo` in the frozen tree `root` and re-runs the frozen
- * `copy-assets.mjs` so `dist/assets` matches. A no-op when the overlay hash is unchanged.
+ * Prefix of the `.overlay` stamp of an overlay applied over a pin reset. A bare-hash stamp was
+ * written without the reset (by the code before #1894, or by `overlay` without `commit`) and may
+ * hide assets dev retired, so it never matches and the next apply with `commit` resets once.
+ */
+const RESET_STAMP = "overlay-v2";
+
+/**
+ * Restores the overlay roots of `root` to their state at `commit`: removes them and extracts the
+ * pin's own copy (a root the pin lacks stays absent).
+ * @param {string} root frozen tree
+ * @param {string} commit
+ * @param {string} repo git repo holding `commit`
+ */
+function resetToPin(root, commit, repo) {
+  ensureCommit(commit, repo);
+  const inPin = [];
+  for (const rel of RESET_ROOTS) {
+    rmSync(join(root, rel), { recursive: true, force: true });
+    if (git(["cat-file", "-e", `${commit}:${rel}`], repo).status === 0) inPin.push(rel);
+  }
+  if (inPin.length === 0) return;
+  // Through a file, not a shell pipe: each step's own exit status is checked, and no argument is
+  // ever parsed by a shell.
+  const tarball = join(root, ".overlay-reset.tar");
+  try {
+    const archive = spawnSync("git", ["archive", `--output=${tarball}`, commit, "--", ...inPin], {
+      cwd: repo,
+      stdio: "inherit",
+    });
+    if (archive.status !== 0) throw new Error(`git archive ${commit} (overlay roots) failed`);
+    const extract = spawnSync("tar", ["-x", "-f", tarball, "-C", root], { stdio: "inherit" });
+    if (extract.status !== 0) throw new Error(`extracting the overlay roots of ${commit} failed`);
+  } finally {
+    rmSync(tarball, { force: true });
+  }
+}
+
+/**
+ * Overlays the data of `repo` onto the frozen tree `root` and re-runs the frozen `copy-assets.mjs`
+ * so `dist/assets` matches. A no-op when the overlay hash is unchanged. With `commit`, the roots
+ * are first restored from the pin: an asset added after the pin and retired in dev does not linger
+ * in a reused (or CI-cached) tree, while a pin asset dev retired stays (the frozen render still
+ * lists it and would hit ENOENT without it). Without `commit` it only adds or replaces.
  * @param {string} root frozen tree
  * @param {string} [repo]
+ * @param {string} [commit] the pinned commit the tree was built from
  * @returns {boolean} whether the overlay was (re)applied
  */
-export function overlay(root, repo = REPO_ROOT) {
+export function overlay(root, repo = REPO_ROOT, commit = undefined) {
   const stampPath = join(root, ".overlay");
-  const hash = overlayHash(repo);
+  const hash = commit ? `${RESET_STAMP} ${overlayHash(repo)}` : overlayHash(repo);
   if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === hash) return false;
-  // Add or replace only, never delete: an asset the pin has and dev retired stays in the frozen
-  // tree, or the frozen render would hit ENOENT on a file it still lists.
+  if (commit) resetToPin(root, commit, repo);
   mkdirSync(join(root, "packages", "plugins"), { recursive: true });
   for (const rel of overlayRoots(repo)) {
     cpSync(join(repo, rel), join(root, rel), { recursive: true, filter: skipInstalled });
@@ -185,7 +229,7 @@ export function prepare(opts = {}) {
     writeFileSync(stampPath, `${JSON.stringify(stamp)}\n`);
     built = true;
   }
-  overlay(root, repo);
+  overlay(root, repo, commit);
   const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
   return {
     root,
@@ -213,6 +257,18 @@ export function frozenRoot(env = process.env) {
  */
 export function formatEnv(result) {
   return `NAVORI_FROZEN_TS=${result.root}\nNAVORI_TS_CLI=${result.cli}\n`;
+}
+
+/**
+ * Prepares the frozen tree for a gate step and returns the env its children read. Shared by
+ * `check:post-cutover` and `test:assets`, so both fail at once, with the same message, instead of
+ * mid-suite on a missing tree.
+ * @param {() => { root: string, cli: string }} [prepareFn] injectable for tests
+ * @returns {{ NAVORI_FROZEN_TS: string, NAVORI_TS_CLI: string }}
+ */
+export function frozenStepEnv(prepareFn = prepare) {
+  const { root, cli } = prepareFn();
+  return { NAVORI_FROZEN_TS: root, NAVORI_TS_CLI: cli };
 }
 
 const USAGE = `usage: node scripts/js/frozen-ts.mjs [--commit <sha>] [--env]

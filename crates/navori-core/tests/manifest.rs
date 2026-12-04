@@ -117,6 +117,25 @@ fn selection_uses_path_and_flag_containment() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+// Covers: R7
+#[test]
+fn embedded_entries_list_children_before_their_group() -> Result<(), Box<dyn Error>> {
+    // `select` takes the first entry whose path is a prefix: a group entry (`gate`, `receipt`)
+    // listed before one of its children would answer every invocation of that child.
+    let commands = Manifest::embedded()?.commands;
+    for (i, child) in commands.iter().enumerate() {
+        for group in &commands[..i] {
+            assert!(
+                group.path == child.path || !child.path.starts_with(&group.path),
+                "{:?} is listed before its child {:?} and shadows it",
+                group.path,
+                child.path
+            );
+        }
+    }
+    Ok(())
+}
+
 // Covers: R48
 #[test]
 fn an_invocation_without_the_required_flags_is_delegated() -> Result<(), Box<dyn Error>> {
