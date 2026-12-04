@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use navori_cli::hook::{Handler, Invocation, Mode, NativeHook, run_with};
+// The children below run the real native hook to assert verdict parity, not latency (R17): the
+// knob keeps a loaded gate's probe deadline out of them (#1901, #1920). `env_clear()` drops
+// anything the parent had, so each child gets it explicitly.
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
 use navori_core::integrity::script_hash;
 use navori_core::manifest::Manifest;
 use navori_hooks::runner::{Evaluation, Failure, Verdict};
@@ -1303,6 +1307,7 @@ mod prepared_handlers {
             .current_dir(&scratch.0)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("LC_ALL", "C")
             .env("NAVORI_AUDITS_ROOT", scratch.0.join("audit-off"))
             .env(CHILD, &path)
@@ -1419,6 +1424,7 @@ mod prepared_handlers {
             .current_dir(&project)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("LC_ALL", "C")
             .env("NAVORI_AUDITS_ROOT", &audits)
             .env(AUDIT_CHILD, &path)
@@ -1952,6 +1958,7 @@ mod journal_bridge {
             .current_dir(&project)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("HOME", &project)
             .env("LC_ALL", "C")
             .env("CLAUDE_PROJECT_DIR", &project)
