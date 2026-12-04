@@ -154,6 +154,24 @@ pub fn evaluate(
     };
     let cmd = fields.values[COMMAND].as_str();
     let locale = context.profile.locale;
+    // An empty command stays quiet unless the payload carries a command string the sed lane could
+    // not read: that fails safe, as the script's `nv_fail_safe` does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, "tool_input.command") {
+        let mut refused = payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "pr-publisher-confirm",
+            "tool_input.command",
+        )?;
+        refused.stderr = capture::prepend(
+            context.capture,
+            payload.contains(&0),
+            fields.nul_substitutions,
+            refused.stderr,
+        );
+        return Ok(refused);
+    }
     if cmd.is_empty() || !scan(cmd, &TOKENS, trigger(locale)?, false, locale).map_err(Failure)? {
         return Ok(done(Vec::new(), "skip", SKIP));
     }

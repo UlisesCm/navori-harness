@@ -274,3 +274,313 @@ fn pr_publisher_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() 
     );
     Ok(())
 }
+
+/// A hook's observable answer: exit status, stdout and stderr.
+type Answer = (i32, Vec<u8>, Vec<u8>);
+
+/// What `runner::run` answers for `result`: a failure becomes `safe_failure`, as in production.
+fn answer(result: Result<Evaluation, Failure>, engine: Engine, hook: &str) -> Answer {
+    match result {
+        Ok(evaluation) => (
+            i32::try_from(code(evaluation.verdict)).unwrap_or(-1),
+            evaluation.stdout,
+            evaluation.stderr,
+        ),
+        Err(failure) => {
+            let response = navori_hooks::runner::run(
+                navori_hooks::runner::Context {
+                    engine,
+                    hook,
+                    gating: true,
+                },
+                &mut std::io::empty(),
+                || Ok(true),
+                |_| Err(failure),
+            );
+            (
+                i32::from(response.code()),
+                response.stdout().to_vec(),
+                response.stderr().to_vec(),
+            )
+        }
+    }
+}
+
+/// The rendered copy of `hook` under `hook_dir`, run without jq or node (the sed lane).
+fn shell_sed_lane(
+    hook: &str,
+    hook_dir: &str,
+    payload: &[u8],
+    lc_all: &str,
+    project: &Path,
+) -> Result<Answer, Box<dyn Error>> {
+    let source = fs::read(repo().join(format!(".claude/hooks/{hook}.sh")))?;
+    let script = project.join(hook_dir).join(format!("{hook}.sh"));
+    fs::create_dir_all(script.parent().ok_or("hooks dir")?)?;
+    fs::write(&script, source)?;
+    let bin = project.join("bin");
+    if !bin.exists() {
+        fs::create_dir_all(&bin)?;
+        for tool in [
+            "awk", "cat", "cut", "date", "dirname", "env", "git", "grep", "head", "id", "ls",
+            "mkdir", "mv", "rm", "sed", "tail", "touch", "tr", "uname", "wc",
+        ] {
+            let located = Command::new("/bin/sh")
+                .args(["-c", "command -v \"$1\"", "lookup", tool])
+                .output()?;
+            let path = String::from_utf8(located.stdout)?.trim().to_owned();
+            if !path.is_empty() {
+                std::os::unix::fs::symlink(path, bin.join(tool))?;
+            }
+        }
+    }
+    let mut child = Command::new("/bin/bash")
+        .arg(&script)
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("HOME", project)
+        .env("PWD", project)
+        .env("LC_ALL", lc_all)
+        .env("CLAUDE_PROJECT_DIR", project)
+        .env("NAVORI_AUDITS_ROOT", project.join("no-audits"))
+        .env("NAVORI_HOOK_IMPL", "shell")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().ok_or("stdin")?.write_all(payload)?;
+    let out = child.wait_with_output()?;
+    Ok((out.status.code().unwrap_or(-1), out.stdout, out.stderr))
+}
+
+/// A scratch directory per call, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "navori-publish-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path.canonicalize()?))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Payloads for a publish hook whose trigger word is `word`: the sed lane's residue, decoded
+/// escapes, absent values and raw 0xff bytes.
+fn sed_lane_payloads(word: &str) -> Vec<Vec<u8>> {
+    let call = |command: &str, mode: &str| {
+        let mode = if mode.is_empty() {
+            String::new()
+        } else {
+            format!(r#""permission_mode":"{mode}","#)
+        };
+        format!(r#"{{{mode}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#)
+            .into_bytes()
+    };
+    let mut cases = Vec::new();
+    for mode in [
+        "",
+        "default",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "dontAsk",
+        "plan",
+        "x",
+    ] {
+        cases.push(call(&format!("{word} x\\u001b"), mode));
+    }
+    // Decoded escapes and an absent or empty command keep their verdicts.
+    cases.push(call(&format!("echo \\\"{word}\\\""), "default"));
+    cases.push(call(&format!("echo a\\n{word} x"), "default"));
+    cases.push(call("", "default"));
+    cases.push(format!(r#"{{"tool_name":"Bash","tool_input":{{}},"note":"{word}"}}"#).into_bytes());
+    // A raw 0xff in the command and on an earlier line.
+    for (before, after) in [
+        (
+            format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{word} "#),
+            r#""}}"#.to_owned(),
+        ),
+        (
+            r#"{"description":""#.to_owned(),
+            format!("\",\n\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"{word} x\"}}}}"),
+        ),
+    ] {
+        let mut bytes = before.into_bytes();
+        bytes.push(0xff);
+        bytes.extend_from_slice(after.as_bytes());
+        cases.push(bytes);
+    }
+    cases
+}
+
+fn utf8_locale() -> (&'static str, Locale) {
+    if cfg!(target_os = "macos") {
+        ("en_US.UTF-8", Locale::Utf8)
+    } else {
+        ("C.UTF-8", Locale::GnuUtf8)
+    }
+}
+
+// Covers: #1895. comment-draft-confirm and pr-publisher-confirm without jq or node, in both
+// locales and for each engine's copy: the sed lane's residue (`\u001b`) fails safe by
+// `permission_mode`, a raw 0xff in the command is refused, and the shell and the native hook answer
+// the same bytes.
+#[test]
+fn the_sed_lane_fails_safe_like_the_native_hooks() -> TestResult {
+    let comment = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let pr = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let comment_rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let pr_rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let mut mismatches = Vec::new();
+    for (hook_dir, engine) in [
+        (".claude/hooks", Engine::Claude),
+        (".codex/hooks", Engine::Codex),
+        (".pi/navori/hooks", Engine::Pi),
+    ] {
+        for (lc_all, locale) in [utf8_locale(), ("C", Locale::C)] {
+            let profile = Profile {
+                extractor: Extractor::Sed,
+                locale,
+            };
+            for hook in ["comment-draft-confirm", "pr-publisher-confirm"] {
+                let word = if hook == "comment-draft-confirm" {
+                    "gh pr comment"
+                } else {
+                    "gh pr create"
+                };
+                let scratch = Scratch::new()?;
+                for payload in sed_lane_payloads(word) {
+                    let native = if hook == "comment-draft-confirm" {
+                        let context = comment_draft_confirm::Context {
+                            engine,
+                            profile,
+                            capture: CaptureContext {
+                                shell: ShellDialect::Bash5,
+                                script: &comment,
+                                input_line: 0,
+                                fallback_line: 0,
+                            },
+                            rendered: comment_rendered.clone(),
+                        };
+                        comment_draft_confirm::evaluate(&payload, &context, &ToolHost)
+                    } else {
+                        let context = pr_publisher_confirm::Context {
+                            engine,
+                            profile,
+                            capture: CaptureContext {
+                                shell: ShellDialect::Bash5,
+                                script: &pr,
+                                input_line: 0,
+                                fallback_line: 0,
+                            },
+                            rendered: pr_rendered.clone(),
+                        };
+                        pr_publisher_confirm::evaluate(&payload, &context, &ToolHost)
+                    };
+                    let native = answer(native, engine, hook);
+                    let shell = shell_sed_lane(hook, hook_dir, &payload, lc_all, &scratch.0)?;
+                    if native != shell {
+                        mismatches.push(format!(
+                            "{hook} {engine:?} {lc_all} {}\n  shell:  {} {:?} {:?}\n  native: {} {:?} {:?}",
+                            String::from_utf8_lossy(&payload),
+                            shell.0,
+                            String::from_utf8_lossy(&shell.1),
+                            String::from_utf8_lossy(&shell.2),
+                            native.0,
+                            String::from_utf8_lossy(&native.1),
+                            String::from_utf8_lossy(&native.2),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} differ:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+    Ok(())
+}
+
+// Covers: #1895. The verdicts the differential above must not agree on wrongly: an undecodable
+// command asks in `default`, exits 2 in `plan` and for Codex and Pi, in both hooks.
+#[test]
+fn an_undecodable_command_asks_in_default_and_blocks_in_plan() -> TestResult {
+    let comment = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let pr = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let comment_rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let pr_rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let capture = |script| CaptureContext {
+        shell: ShellDialect::Bash5,
+        script,
+        input_line: 0,
+        fallback_line: 0,
+    };
+    for (hook, word) in [
+        ("comment-draft-confirm", "gh pr comment"),
+        ("pr-publisher-confirm", "gh pr create"),
+    ] {
+        let run = |engine: Engine, mode: &str| -> Answer {
+            let payload = format!(
+                r#"{{"permission_mode":"{mode}","tool_name":"Bash","tool_input":{{"command":"{word} x\u001b"}}}}"#
+            );
+            let result = if hook == "comment-draft-confirm" {
+                comment_draft_confirm::evaluate(
+                    payload.as_bytes(),
+                    &comment_draft_confirm::Context {
+                        engine,
+                        profile: C_SED,
+                        capture: capture(&comment),
+                        rendered: comment_rendered.clone(),
+                    },
+                    &ToolHost,
+                )
+            } else {
+                pr_publisher_confirm::evaluate(
+                    payload.as_bytes(),
+                    &pr_publisher_confirm::Context {
+                        engine,
+                        profile: C_SED,
+                        capture: capture(&pr),
+                        rendered: pr_rendered.clone(),
+                    },
+                    &ToolHost,
+                )
+            };
+            answer(result, engine, hook)
+        };
+        let asked = run(Engine::Claude, "default");
+        assert_eq!(asked.0, 0, "{hook}");
+        assert!(String::from_utf8_lossy(&asked.1).contains(r#""permissionDecision":"ask""#));
+        assert!(String::from_utf8_lossy(&asked.1).contains("tool_input.command could not be read"));
+        for mode in ["bypassPermissions", "dontAsk", "plan", ""] {
+            let blocked = run(Engine::Claude, mode);
+            assert_eq!(
+                (blocked.0, blocked.1.is_empty()),
+                (2, true),
+                "{hook} {mode}"
+            );
+        }
+        assert_eq!(run(Engine::Codex, "default").0, 2, "{hook}");
+        assert_eq!(run(Engine::Pi, "default").0, 2, "{hook}");
+    }
+    Ok(())
+}

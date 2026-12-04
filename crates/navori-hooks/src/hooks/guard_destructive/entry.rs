@@ -38,6 +38,7 @@ const FIELDS: [&str; 9] = [
 ];
 const CWD: usize = 1;
 const COMMAND: usize = 4;
+const COMMAND_PATH: &str = "tool_input.command";
 
 /// Everything fixed before stdin: the accredited extraction profile and diagnostics context,
 /// the rendered values and the host facts read from the environment.
@@ -280,6 +281,17 @@ fn evaluate_with(
     let (cwd, cmd) = (field(CWD), field(COMMAND));
     if !fields.utf8(COMMAND) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
+    }
+    // An empty command is "nothing to inspect" only when the payload holds no command string; one
+    // the lane could not read (`\uXXXX`) fails safe, as the script does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, COMMAND_PATH) {
+        return payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "guard-destructive",
+            COMMAND_PATH,
+        );
     }
     let mut host = context.host.clone();
     host.project_dir = hook_input::project_dir(

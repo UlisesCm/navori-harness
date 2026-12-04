@@ -226,6 +226,24 @@ pub fn evaluate(
             reason: reason.to_owned(),
         }),
     };
+    // An empty command is "nothing to inspect" only when the payload carries no command string;
+    // one the sed lane could not read fails safe, as the script's `nv_fail_safe` does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, "tool_input.command") {
+        let mut refused = payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "comment-draft-confirm",
+            "tool_input.command",
+        )?;
+        refused.stderr = capture::prepend(
+            context.capture,
+            payload.contains(&0),
+            fields.nul_substitutions,
+            refused.stderr,
+        );
+        return Ok(refused);
+    }
     if cmd.is_empty() {
         return Ok(done(String::new(), "skip", SKIP));
     }

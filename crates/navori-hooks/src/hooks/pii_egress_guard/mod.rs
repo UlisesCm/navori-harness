@@ -87,7 +87,19 @@ fn check(captured: &[u8], profile: Profile, probe: &dyn Probe) -> (Code, usize) 
     }
     let field = |index: usize| fields.values.get(index).map_or("", String::as_str);
     let Some(text) = text_of(field(TOOL_NAME), field(URL), field(QUERY)) else {
-        return (Code::Clean, nul);
+        // An empty URL or query is "nothing to check" only when the payload carries none; one the
+        // sed lane could not read is "could not verify" (#1895), as `pii_web_check` exits 1.
+        let path = match field(TOOL_NAME) {
+            "WebFetch" if field(URL).is_empty() => "tool_input.url",
+            "WebSearch" if field(QUERY).is_empty() => "tool_input.query",
+            _ => return (Code::Clean, nul),
+        };
+        let code = if payload::unreadable(captured, path) {
+            Code::Unverified
+        } else {
+            Code::Clean
+        };
+        return (code, nul);
     };
     let mut matcher = probe.matcher();
     let code = pii_egress::verdict(
