@@ -21,6 +21,7 @@ pub mod config;
 pub mod conflict_markers;
 pub mod content_identity;
 pub mod diagnose;
+pub mod diff;
 pub mod fs;
 pub mod gate;
 pub mod handoff;
