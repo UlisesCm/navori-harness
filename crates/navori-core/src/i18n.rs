@@ -443,6 +443,143 @@ pub const fn sync_conflict_diff_file_level(lang: Lang) -> &'static str {
     }
 }
 
+/// `sync.conflictPrompt(count)`.
+#[must_use]
+pub fn sync_conflict_prompt(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Es => format!("Encontr\u{e9} {count} conflict(s). \u{bf}Qu\u{e9} hago?"),
+        Lang::En => format!("Found {count} conflict(s). What do you want to do?"),
+    }
+}
+
+/// `sync.optSkipConflicts`.
+#[must_use]
+pub const fn sync_opt_skip_conflicts(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aplicar los cambios sin conflict, dejar mis ediciones intactas",
+        Lang::En => "Apply the non-conflicting changes, keep my edits intact",
+    }
+}
+
+/// `sync.optInteractive`.
+#[must_use]
+pub const fn sync_opt_interactive(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Resolver uno por uno (ver diff, keep/accept)",
+        Lang::En => "Resolve one by one (see diff, keep/accept)",
+    }
+}
+
+/// `sync.optAbort`.
+#[must_use]
+pub const fn sync_opt_abort(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Abortar \u{2014} no escribir nada",
+        Lang::En => "Abort \u{2014} write nothing",
+    }
+}
+
+/// `sync.applyChanges`.
+#[must_use]
+pub const fn sync_apply_changes(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aplicar cambios?",
+        Lang::En => "Apply changes?",
+    }
+}
+
+/// `sync.conflictHeader(label, id)`.
+#[must_use]
+pub fn sync_conflict_header(label: &str, id: &str) -> String {
+    format!("Conflict [{label}] CLAUDE.md:{id}")
+}
+
+/// `sync.conflictDiffLegend`.
+#[must_use]
+pub const fn sync_conflict_diff_legend(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "(- tu edici\u{f3}n, + renderizado)",
+        Lang::En => "(- your edit, + rendered)",
+    }
+}
+
+/// `sync.conflictChoice(id)`.
+#[must_use]
+pub fn sync_conflict_choice(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Es => {
+            format!("{id}: \u{bf}mantener tu edici\u{f3}n o aceptar la nueva versi\u{f3}n?")
+        }
+        Lang::En => format!("{id}: keep your edit or accept the new version?"),
+    }
+}
+
+/// `sync.optKeepMine`.
+#[must_use]
+pub const fn sync_opt_keep_mine(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Mantener la m\u{ed}a \u{2014} se salta, tu edici\u{f3}n queda",
+        Lang::En => "Keep mine \u{2014} skip, your edit stays",
+    }
+}
+
+/// `sync.optAcceptNew`.
+#[must_use]
+pub const fn sync_opt_accept_new(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aceptar la nueva \u{2014} sobrescribe con la versi\u{f3}n renderizada",
+        Lang::En => "Accept new \u{2014} overwrite with the rendered version",
+    }
+}
+
+/// `sync.fileConflictHeader(label, path)`.
+#[must_use]
+pub fn sync_file_conflict_header(lang: Lang, label: &str, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("Conflicto de archivo [{label}] {path}"),
+        Lang::En => format!("File conflict [{label}] {path}"),
+    }
+}
+
+/// `sync.markerlessFileWarning(path)`.
+#[must_use]
+pub fn sync_markerless_file_warning(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{path} no tiene marcador de navori. Aceptar reemplaza TODO su contenido por la versi\u{f3}n renderizada; si es un archivo tuyo en una ruta que navori usa, tambi\u{e9}n se pierde. Se guarda un backup en ~/.navori/backups."
+        ),
+        Lang::En => format!(
+            "{path} has no navori marker. Accepting replaces ALL of its content with the rendered version; if it is your own file at a path navori uses, that is lost too. A backup goes to ~/.navori/backups."
+        ),
+    }
+}
+
+/// `sync.optReplaceWholeFile`.
+#[must_use]
+pub const fn sync_opt_replace_whole_file(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Reemplazar el archivo completo \u{2014} tu versi\u{f3}n queda solo en el backup (se conserva 30 d\u{ed}as)"
+        }
+        Lang::En => {
+            "Replace the whole file \u{2014} your version survives only in the backup (kept 30 days)"
+        }
+    }
+}
+
+/// `sync.markerlessBackupHint`.
+#[must_use]
+pub const fn sync_markerless_backup_hint(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Tu versi\u{f3}n anterior est\u{e1} en el backup; rec\u{fa}perala con 'navori backup restore'."
+        }
+        Lang::En => {
+            "Your previous version is in the backup; restore it with 'navori backup restore'."
+        }
+    }
+}
+
 /// `remove.notDeclared(id)`.
 #[must_use]
 pub fn remove_not_declared(lang: Lang, id: &str) -> String {

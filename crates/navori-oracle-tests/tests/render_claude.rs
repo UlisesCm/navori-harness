@@ -1005,7 +1005,9 @@ fn compare_sync_apply(
     );
     let (stdout, stderr) = match run {
         Ok(SyncRun::Done { stdout, stderr, .. }) => (stdout, stderr),
-        Ok(SyncRun::Delegate) | Err(navori_core::render::command::RenderError::Delegate) => {
+        // A run that asks is the pty oracle's (spec 0067): the pipe oracle skips it as before.
+        Ok(SyncRun::Delegate | SyncRun::Ask { .. })
+        | Err(navori_core::render::command::RenderError::Delegate) => {
             return Ok(None);
         }
         Err(error) => return Err(format!("rust sync failed: {error:?}")),

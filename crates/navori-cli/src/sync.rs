@@ -150,7 +150,9 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         &mut apply,
     );
     match run {
-        Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => Outcome::Delegate,
+        Ok(SyncRun::Delegate | SyncRun::Ask { .. }) | Err(RenderError::Delegate) => {
+            Outcome::Delegate
+        }
         Ok(SyncRun::Done {
             stdout,
             stderr,
