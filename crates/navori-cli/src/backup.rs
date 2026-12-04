@@ -1,9 +1,10 @@
 //! `navori backup list|restore|prune`, native (spec 0060 T27, M11, R73).
 //!
 //! The command layer of `commands/backup.ts` over `navori_core::backup`, with the clack output
-//! of [`crate::clack`]. `restore` without `--yes` asks with an interactive confirm and stays
-//! with the TS; so does a flag value `Number()` would read differently from plain digits, a
-//! backup root the TS cannot resolve, a name that is not UTF-8 and colored output.
+//! of [`crate::clack`]. `restore` without `--yes` asks natively ([`crate::prompt`]); a `list` or
+//! `prune` in a terminal stays with the TS; so does a flag value `Number()` would read
+//! differently from plain digits, a backup root the TS cannot resolve, a name that is not UTF-8
+//! and colored output.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -14,9 +15,10 @@ use navori_core::backup::{backup_repo_label, backup_root, purge_old_backups};
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue, number_to_js};
 
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, env_plain, plain_output};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
+use crate::prompt::{self, Ask, Terminal};
 use crate::{NativeCall, Outcome};
 
 const LIST: CommandDef = CommandDef {
@@ -125,32 +127,32 @@ enum Row {
 /// `backup` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(run(call.args, Row::Group, &mut Terminal))
 }
 
 /// `backup list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List))
+    outcome(run(call.args, Row::List, &mut Terminal))
 }
 
 /// `backup restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore))
+    outcome(run(call.args, Row::Restore, &mut Terminal))
 }
 
 /// `backup prune`.
 #[must_use]
 pub fn run_prune(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Prune))
+    outcome(run(call.args, Row::Prune, &mut Terminal))
 }
 
 fn outcome(code: Option<ExitCode>) -> Outcome {
     code.map_or(Outcome::Delegate, Outcome::Exit)
 }
 
-fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
+fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
     let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
     let (first, rest) = argv.split_first()?;
     if *first != "backup" || rest.contains(&"--") {
@@ -200,13 +202,19 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         let error = "Missing required positional argument: TIMESTAMP".to_owned();
         return Some(Output::usage(def, BACKUP_PARENT, Some(error)).emit());
     }
-    if !plain_output() {
+    // `restore` asks natively in a terminal; `list` and `prune` still hand a TTY to the TS.
+    let plain = if row == Row::Restore {
+        env_plain()
+    } else {
+        plain_output()
+    };
+    if !plain {
         return None;
     }
     let root = backup_root().ok()?;
     let out = match row {
         Row::List => list(&root, &options)?,
-        Row::Restore => restore(&root, &options)?,
+        Row::Restore => restore(&root, &options, ask)?,
         Row::Prune => prune(&root, &options)?,
         Row::Group => return None,
     };
@@ -485,11 +493,9 @@ fn backup_id_repo_label(id: &str) -> Option<&str> {
     (shape && !label.is_empty()).then_some(label)
 }
 
-fn restore(root: &Path, options: &Leaf<'_>) -> Option<Output> {
-    // Without `--yes` the TS asks with an interactive confirm.
-    if !options.flag("yes") {
-        return None;
-    }
+/// `restore`. Every decision to delegate is taken before the first question: a late one would
+/// make the TS ask again.
+fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output> {
     let ts = options.positional?;
     // A timestamp that walks out of the backup root is left to the TS's own (lack of) checks.
     if ts.contains('/') || ts.starts_with('.') {
@@ -537,11 +543,27 @@ fn restore(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     for f in &files {
         clack.log(Symbol::Bar, &format!("  · {f}"));
     }
+    let dests: Vec<(&String, PathBuf, PathBuf)> = files
+        .iter()
+        .map(|rel| {
+            let dest = cwd.join(rel);
+            let parent = dest.parent().map(Path::to_path_buf)?;
+            Some((rel, dest, parent))
+        })
+        .collect::<Option<_>>()?;
+    if !options.flag("yes")
+        && !prompt::proceed(
+            &mut clack,
+            ask,
+            "Los archivos existentes se sobrescribirán. ¿Continuar?",
+            "--yes",
+        )
+    {
+        return Some(clack.out);
+    }
     let mut fs = RealFs::default();
-    for rel in &files {
-        let dest = cwd.join(rel);
-        let parent = dest.parent()?;
-        if fs.mkdir_all(parent).is_err() || fs.copy(&backup_dir.join(rel), &dest).is_err() {
+    for (rel, dest, parent) in &dests {
+        if fs.mkdir_all(parent).is_err() || fs.copy(&backup_dir.join(rel), dest).is_err() {
             // `copyFileSync` throws uncaught after the checks: only stderr reports it.
             clack.out.stderr = format!("navori-rust: cannot restore {rel}\n");
             clack.out.code = 1;
@@ -580,6 +602,7 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
     use super::*;
 
     // Covers: R73
@@ -596,5 +619,107 @@ mod tests {
         assert_eq!(human_age(0.0, 59_999.0), "(recién)");
         assert_eq!(human_age(0.0, 3_600_000.0 * 25.0), "(hace 1 d)");
         assert_eq!(iso(1.9).as_deref(), Some("1970-01-01T00:00:00.001Z"));
+    }
+
+    const TS: &str = "repo-2026-01-02T03-04-05-006-p7";
+
+    /// A backup root holding `TS` with `a.txt`, and a destination with a different `a.txt`.
+    fn world(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("navori-bk-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("backups");
+        std::fs::create_dir_all(root.join(TS)).expect("mkdir backup");
+        std::fs::write(root.join(TS).join("a.txt"), "backup").expect("write backup");
+        let cwd = base.join("repo");
+        std::fs::create_dir_all(&cwd).expect("mkdir repo");
+        std::fs::write(cwd.join("a.txt"), "current").expect("write current");
+        (base, root, cwd)
+    }
+
+    fn ask_restore(
+        root: &Path,
+        cwd: &Path,
+        ts: &str,
+        yes: bool,
+        ask: &mut dyn Ask,
+    ) -> Option<Output> {
+        let mut args = vec![ts, "--cwd", cwd.to_str().expect("utf8")];
+        if yes {
+            args.push("--yes");
+        }
+        let options = parse_leaf(&args, &["cwd"], &["yes"]).expect("parse");
+        restore(root, &options, ask)
+    }
+
+    fn current(cwd: &Path) -> String {
+        std::fs::read_to_string(cwd.join("a.txt")).expect("read")
+    }
+
+    // Covers: R2
+    #[test]
+    fn restore_asks_in_spanish_with_no_as_the_default_and_a_yes_restores() {
+        let (_base, root, cwd) = world("yes");
+        let mut ask = prompt::Scripted::new(vec![Ok(prompt::Answer::Picked(true))]);
+        let out = ask_restore(&root, &cwd, TS, false, &mut ask).expect("native");
+        assert_eq!(
+            ask.asked,
+            ["Los archivos existentes se sobrescribirán. ¿Continuar?"]
+        );
+        assert_eq!((out.code, current(&cwd).as_str()), (0, "backup"));
+        assert!(
+            out.stdout.ends_with("└  Restauré 1 archivo(s)\n\n"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // Covers: R3
+    #[test]
+    fn restore_writes_nothing_on_no_or_cancel() {
+        for answer in [prompt::Answer::Picked(false), prompt::Answer::Cancelled] {
+            let (_base, root, cwd) = world("no");
+            let mut ask = prompt::Scripted::new(vec![Ok(answer)]);
+            let out = ask_restore(&root, &cwd, TS, false, &mut ask).expect("native");
+            assert_eq!((out.code, current(&cwd).as_str()), (0, "current"));
+            assert_eq!(out.stdout, "└  Abortado\n\n");
+        }
+    }
+
+    // Divergence: restore-r4-no-terminal
+    // Covers: R4
+    #[test]
+    fn restore_without_a_terminal_names_yes_and_writes_nothing() {
+        let (_base, root, cwd) = world("r4");
+        let mut ask = prompt::Scripted::new(vec![Err(())]);
+        let out = ask_restore(&root, &cwd, TS, false, &mut ask).expect("native");
+        assert_eq!((out.code, current(&cwd).as_str()), (1, "current"));
+        assert!(out.stdout.contains("--yes"), "{}", out.stdout);
+    }
+
+    // Covers: R5
+    #[test]
+    fn restore_with_yes_does_not_ask() {
+        let (_base, root, cwd) = world("flag");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert!(ask.asked.is_empty());
+        assert_eq!((out.code, current(&cwd).as_str()), (0, "backup"));
+    }
+
+    // Covers: R10
+    #[test]
+    fn a_missing_or_empty_backup_fails_before_any_question() {
+        let (_base, root, cwd) = world("empty");
+        std::fs::create_dir_all(root.join("repo-2026-01-02T03-04-05-007-p7")).expect("mkdir");
+        for (ts, message) in [
+            ("nope", "Backup no encontrado: "),
+            ("repo-2026-01-02T03-04-05-007-p7", "El backup está vacío: "),
+        ] {
+            let mut ask = prompt::Scripted::new(vec![]);
+            let out = ask_restore(&root, &cwd, ts, false, &mut ask).expect("native");
+            assert!(ask.asked.is_empty(), "{ts} asked");
+            assert_eq!(out.code, 1);
+            assert!(out.stdout.contains(message), "{}", out.stdout);
+        }
     }
 }

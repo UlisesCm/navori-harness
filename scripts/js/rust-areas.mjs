@@ -79,7 +79,7 @@ export const AREAS = {
  * manifest declares. `subtree: true` covers the path and every subcommand under it (compared by
  * whole segments, so `master` does not cover `masterx`); it cannot be combined with `flags`.
  * `unless` records a runtime delegation of a subcommand the manifest declares: it delegates only
- * when none of those flags is present (e.g. `restore` without `--yes` asks with clack's prompt).
+ * when none of those flags is present (e.g. `remove` without `--yes` asks with clack's prompt).
  * Such an entry excuses neither the subcommand nor its flags in `cutover:check`; when the manifest
  * gates the subcommand with `requires` of single flags and `unless` names exactly those flags, it
  * excuses the `requires` finding (the invocations left to the TS are the prompt). It cannot be
@@ -117,18 +117,6 @@ export const PERMANENT_DELEGATION = [
     flags: ["json"],
     reason:
       "el JSON de doctor incluye datos de origen del entrypoint de Node (invokedCli, entrypointSha256, host.node/host.bun) que el binario no puede reproducir sin falsearlos; --json se queda en TS por decisión de Ulises (17 nov)",
-  },
-  {
-    path: ["backup", "restore"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (T24, decisión de Ulises del 18 nov, #262)",
-  },
-  {
-    path: ["migrations", "restore"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (T24, decisión de Ulises del 18 nov, #262)",
   },
   {
     path: ["sync"],

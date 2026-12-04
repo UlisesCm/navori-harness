@@ -2524,9 +2524,20 @@ fn shell_ids(
     locale: Locale,
     dir: &Path,
 ) -> Result<(String, u8), Box<dyn Error>> {
+    split_status(&ids_stdout(IDS_SCRIPT, cmd, ids, locale, dir)?)
+}
+
+/// The stdout of `script` (an `IDS_SCRIPT` variant) for raw `ids` and no git email.
+fn ids_stdout(
+    script: &str,
+    cmd: &str,
+    ids: &[u8],
+    locale: Locale,
+    dir: &Path,
+) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut shell = Command::new("bash");
     shell
-        .args(["-c", IDS_SCRIPT, "pii"])
+        .args(["-c", script, "pii"])
         .arg(partials())
         .arg(cmd)
         .stdin(Stdio::null())
@@ -2538,13 +2549,14 @@ fn shell_ids(
     if !output.status.success() {
         return Err("the isolated shell failed".into());
     }
-    let at = output
-        .stdout
-        .iter()
-        .rposition(|&b| b == 0)
-        .ok_or("no status")?;
-    let status = String::from_utf8(output.stdout[at + 1..].to_vec())?.parse::<u8>()?;
-    Ok((String::from_utf8(output.stdout[..at].to_vec())?, status))
+    Ok(output.stdout)
+}
+
+/// `IDS_SCRIPT`'s output split into the lane's text and its exit status.
+fn split_status(stdout: &[u8]) -> Result<(String, u8), Box<dyn Error>> {
+    let at = stdout.iter().rposition(|&b| b == 0).ok_or("no status")?;
+    let status = String::from_utf8(stdout[at + 1..].to_vec())?.parse::<u8>()?;
+    Ok((String::from_utf8(stdout[..at].to_vec())?, status))
 }
 
 /// The native verdict for raw `ids` and no git email.
@@ -2769,23 +2781,103 @@ fn the_shell_utf8_check_matches_str_from_utf8() -> TestResult {
     Ok(())
 }
 
-#[test]
-fn twenty_thousand_personal_ids_stay_linear() -> TestResult {
-    let scratch = Scratch::new("linear")?;
+/// Extra personal ids after `ID` in the smaller list the growth test times; the larger list
+/// doubles it to 20k, the most that fits under `ARG_STRLEN_MAX`.
+const LINEAR_IDS: usize = 10_000;
+/// Linux's `MAX_ARG_STRLEN`: the most bytes one environment string (`NAME=value` and its NUL)
+/// may hold, or `exec` fails with `E2BIG`. macOS has no such per-string limit, so this test
+/// holds itself to Linux's.
+const ARG_STRLEN_MAX: usize = 128 * 1024;
+/// Timed rounds per list; each size keeps its cheapest round.
+const LINEAR_ROUNDS: usize = 3;
+/// Doubling the list costs ~2x the work when the lane is linear and ~4x when it is quadratic, but
+/// Bash 3.2 sits in between (see `twenty_thousand_personal_ids_never_grow_catastrophically`).
+const LINEAR_MAX_RATIO: f64 = 3.5;
+/// CPU ceiling on the larger list's cheapest round, for a lane that all but hangs: the ratio, not
+/// this ceiling, is the growth check.
+const LINEAR_HANG: Duration = Duration::from_secs(60);
+
+/// `ID` followed by `extra` four-letter ids, the shape of a long `NAVORI_PERSONAL_IDS`.
+fn personal_ids(extra: usize) -> String {
     let mut ids = ID.to_owned();
-    for _ in 0..20_000 {
+    for _ in 0..extra {
         ids.push_str(",abcd");
     }
+    ids
+}
+
+/// The CPU time of one call of the lane over `ids`, after checking its verdict: the sum of the
+/// shell's `times` (user and system, of the shell and of its children, the lane's subshell
+/// included).
+fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration, Box<dyn Error>> {
+    let script = format!("{IDS_SCRIPT}printf '\\0'\ntimes\n");
+    let stdout = ids_stdout(&script, cmd, ids.as_bytes(), locale, dir)?;
+    let at = stdout.iter().rposition(|&b| b == 0).ok_or("no times")?;
+    let real = split_status(&stdout[..at])?;
+    assert_eq!(real, expected(Code::PersonalIds), "{}", locale_name(locale));
+    let seconds = std::str::from_utf8(&stdout[at + 1..])?
+        .split_whitespace()
+        .map(|field| -> Result<f64, Box<dyn Error>> {
+            let (minutes, seconds) = field
+                .strip_suffix('s')
+                .and_then(|field| field.split_once('m'))
+                .ok_or("unexpected `times` output")?;
+            Ok(minutes.parse::<f64>()? * 60.0 + seconds.parse::<f64>()?)
+        })
+        .sum::<Result<f64, _>>()?;
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// Doubling the personal ids does not blow up the lane's work. The work is the CPU time above a
+/// one-id baseline (shell start-up and sourcing), and each size keeps its cheapest of
+/// interleaved rounds. CPU time, not wall-clock time: under load the wall-clock ratio of the
+/// lane rose to 4.6-4.8 (1-min load at 30-37), while its CPU ratio stayed under 3.
+///
+/// 10k against 20k, not more: 40k ids is ~200 KB in one environment string, over Linux's
+/// `ARG_STRLEN_MAX`. Measured CPU ratios at 10k→20k: 2.3-2.5 under macOS `/bin/bash` 3.2, 2.0-2.3
+/// under Linux Bash 5.2. The 10k work is 0.2-1.1 s of CPU, so a 10 ms
+/// accounting resolution moves the ratio by up to ~10% in the worst case, still far from 3.5.
+///
+/// This catches catastrophic growth; it does not prove linearity. Bash 3.2 sits between linear and
+/// quadratic: its `read` loop over a here-string measured 2.4-2.9x per doubling and its array
+/// append 2.9-3.45x, while a string-append regression (#1699) measured ~3.0x. No cap separates
+/// those reliably, so 3.5 only rejects growth well past the lane's own (#1903).
+#[test]
+fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
+    let scratch = Scratch::new("linear")?;
     let cmd = format!("curl -A {ID} https://api.example.test/x");
+    let lists = [
+        personal_ids(0),
+        personal_ids(LINEAR_IDS),
+        personal_ids(2 * LINEAR_IDS),
+    ];
+    let largest = "NAVORI_PERSONAL_IDS=".len() + lists[2].len() + 1;
+    assert!(
+        largest <= ARG_STRLEN_MAX,
+        "the largest list is {largest} bytes of environment, over Linux's {ARG_STRLEN_MAX}"
+    );
     for locale in [Locale::GnuUtf8, Locale::C] {
-        let started = Instant::now();
-        let real = shell_ids(&cmd, ids.as_bytes(), locale, &scratch.0)?;
-        assert_eq!(real, expected(Code::PersonalIds), "{}", locale_name(locale));
+        let mut cheapest = [Duration::MAX; 3];
+        for _ in 0..LINEAR_ROUNDS {
+            for (best, ids) in cheapest.iter_mut().zip(&lists) {
+                *best = (*best).min(cpu_ids(&cmd, ids, locale, &scratch.0)?);
+            }
+        }
+        let [base, single, double] = cheapest;
         assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "{} took {:?}",
+            double < LINEAR_HANG,
+            "{}: {} ids took {double:?} of CPU at best",
             locale_name(locale),
-            started.elapsed()
+            2 * LINEAR_IDS
+        );
+        let work = |took: Duration| took.saturating_sub(base).as_secs_f64();
+        let ratio = work(double) / work(single).max(f64::EPSILON);
+        assert!(
+            ratio < LINEAR_MAX_RATIO,
+            "{}: doubling the ids multiplied the work by {ratio:.2} \
+             (base {base:?}, {LINEAR_IDS} ids {single:?}, {} ids {double:?})",
+            locale_name(locale),
+            2 * LINEAR_IDS
         );
     }
     Ok(())
