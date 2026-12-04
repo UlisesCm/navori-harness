@@ -178,6 +178,24 @@ impl Pty {
     /// byte. `stty -a` reads the termios of a duplicate of the PTY master, polled until a
     /// deadline, never a fixed wait. (`echo` is no signal: the PTY starts with it off.)
     fn ready(&mut self) {
+        self.wait_for_tty("never read keys", |flags| {
+            flags.contains("-icanon") && flags.contains("-isig")
+        });
+    }
+
+    /// Waits until the terminal is cooked again (`icanon` and `isig` on, matched as whole words:
+    /// `-icanon` contains `icanon`), the state after the child's last question. A Ctrl-C sent
+    /// earlier meets raw mode, where it is an unread byte instead of a SIGINT.
+    fn cooked(&mut self) {
+        self.wait_for_tty("never went back to cooked mode", |flags| {
+            let on = |name: &str| flags.split_whitespace().any(|word| word == name);
+            on("icanon") && on("isig")
+        });
+    }
+
+    /// Polls `stty -a` on a duplicate of the PTY master, draining it meanwhile, until `done` holds
+    /// for its output or a deadline passes.
+    fn wait_for_tty(&mut self, what: &str, done: impl Fn(&str) -> bool) {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
             let master = self
@@ -192,12 +210,12 @@ impl Pty {
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .expect("stty");
-            if flags.contains("-icanon") && flags.contains("-isig") {
+            if done(&flags) {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "{} never read keys; saw:\n{}",
+                "{} {what}; saw:\n{}",
                 self.label,
                 self.seen
             );
@@ -436,8 +454,151 @@ fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
             pty.send(b"y");
             // The submit frame is drawn before the copy starts, with the terminal back in cooked mode.
             pty.expect("│  Yes");
+            // The submit frame is drawn while the tty is still raw: wait for cooked mode.
+            pty.cooked();
             pty.send(b"\x03");
             assert_eq!(pty.finish(), 130, "{kind} {side:?}:\n{}", pty.seen);
         }
+    }
+}
+
+/// The config of every `remove` case: `tgrep` declared, in `lang`.
+fn remove_config(lang: &str) -> String {
+    format!(
+        "{{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"harnessVersion\": \"0.12.2\",\n  \"engines\": [\"claude\"],\n  \"preset\": \"custom\",\n  \"language\": \"{lang}\",\n  \"branchBase\": \"main\",\n  \"plugins\": {{ \"engram\": {{ \"enabled\": true }}, \"tgrep\": {{ \"enabled\": true }} }}\n}}\n"
+    )
+}
+
+/// A world whose repo holds `remove_config(lang)`.
+fn remove_world(name: &str, side: Side, lang: &str) -> World {
+    let world = World::new(name, side);
+    fs::write(world.repo().join("navori.config.json"), remove_config(lang)).expect("write config");
+    world
+}
+
+/// Runs `remove tgrep` on `side` in `lang`, waits for `question`, sends `keys` and returns the exit
+/// code, the tree of the repo and what was printed.
+fn remove_with(side: Side, lang: &str, question: &str, keys: &[u8]) -> (i32, Vec<String>, String) {
+    let world = remove_world(&format!("remove-{lang}"), side, lang);
+    let mut pty = world.spawn(side, &["remove", "tgrep"]);
+    pty.expect(question);
+    pty.ready();
+    pty.send(keys);
+    let code = pty.finish();
+    (code, world.tree(), pty.seen)
+}
+
+/// Whether the config of a tree still declares `tgrep`.
+fn declares_tgrep(tree: &[String]) -> bool {
+    tree.iter()
+        .any(|l| l.starts_with("navori.config.json=") && l.contains("tgrep"))
+}
+
+/// The same keys on both sides must leave the same exit code and tree.
+fn remove_parity(keys: &[u8]) -> (i32, Vec<String>) {
+    let ts = remove_with(Side::Ts, "es", "¿Quitar 'tgrep'?", keys);
+    let rust = remove_with(Side::Rust, "es", "¿Quitar 'tgrep'?", keys);
+    assert_eq!(
+        (rust.0, &rust.1),
+        (ts.0, &ts.1),
+        "remove {keys:?}:\nTS:\n{}\nRust:\n{}",
+        ts.2,
+        rust.2
+    );
+    (rust.0, rust.1)
+}
+
+/// R8: Enter takes "no" on Rust (the intended divergence from the TS's "yes"): everything stays.
+// Divergence: remove-r8-default-no
+#[test]
+fn remove_enter_takes_the_default_no() {
+    let (code, tree, seen) = remove_with(Side::Rust, "es", "¿Quitar 'tgrep'?", b"\r");
+    assert_eq!(code, 0, "{seen}");
+    assert!(declares_tgrep(&tree), "{tree:?}");
+    assert!(seen.contains("Abortado"), "{seen}");
+    let (ts_code, ts_tree, _) = remove_with(Side::Ts, "es", "¿Quitar 'tgrep'?", b"\r");
+    assert_eq!(ts_code, 0);
+    assert!(!declares_tgrep(&ts_tree), "the TS's default is yes");
+}
+
+/// Steps 4 and 9: `y` (any case) removes, with the tree `--yes` gives.
+#[test]
+fn remove_y_gives_the_yes_tree() {
+    let world = remove_world("remove-yes", Side::Rust, "es");
+    let mut command = Command::new(rust_bin());
+    world.configure(&mut command, &["remove", "tgrep", "--yes"]);
+    let out = command
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run");
+    assert_eq!(out.status.code(), Some(0));
+    let yes_tree = world.tree();
+    assert!(!declares_tgrep(&yes_tree), "{yes_tree:?}");
+    for keys in [&b"y"[..], b"Y"] {
+        let (code, tree) = remove_parity(keys);
+        assert_eq!(code, 0);
+        assert_eq!(tree, yes_tree, "{keys:?}");
+    }
+}
+
+/// `n`, Esc and Ctrl-C write nothing and exit 0 (R3).
+#[test]
+fn remove_cancel_keys_write_nothing() {
+    for keys in [&b"n"[..], b"\x1b", b"\x03"] {
+        let (code, tree) = remove_parity(keys);
+        assert_eq!(code, 0, "{keys:?}");
+        assert!(declares_tgrep(&tree), "{keys:?}: {tree:?}");
+    }
+}
+
+/// Step 8 (R4): without a terminal on stdin Rust neither reads nor waits: exit non-zero naming
+/// `--yes`, nothing written.
+#[test]
+fn remove_without_a_terminal_names_yes() {
+    let world = remove_world("remove-pipe", Side::Rust, "es");
+    let before = world.tree();
+    let mut command = Command::new(rust_bin());
+    world.configure(&mut command, &["remove", "tgrep"]);
+    let out = command
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("--yes"), "{stdout}");
+    assert_eq!(world.tree(), before, "nothing is written");
+}
+
+/// R2: an English config asks in English, and `y` removes.
+#[test]
+fn remove_asks_in_the_config_language() {
+    let ts = remove_with(Side::Ts, "en", "Remove 'tgrep'?", b"y");
+    let rust = remove_with(Side::Rust, "en", "Remove 'tgrep'?", b"y");
+    assert_eq!(
+        (rust.0, &rust.1),
+        (ts.0, &ts.1),
+        "TS:\n{}\nRust:\n{}",
+        ts.2,
+        rust.2
+    );
+    assert!(!declares_tgrep(&rust.1));
+}
+
+/// A plugin the config does not declare prints the info and asks nothing.
+#[test]
+fn remove_not_declared_has_no_question() {
+    for side in [Side::Ts, Side::Rust] {
+        let world = remove_world("remove-missing", side, "en");
+        let before = world.tree();
+        let mut pty = world.spawn(side, &["remove", "gh"]);
+        let code = pty.finish();
+        assert_eq!(code, 0, "{side:?}:\n{}", pty.seen);
+        assert!(
+            pty.seen.contains("not in this repo's config"),
+            "{side:?}: {}",
+            pty.seen
+        );
+        assert!(!pty.seen.contains("Remove 'gh'?"), "{side:?}: {}", pty.seen);
+        assert_eq!(world.tree(), before, "{side:?}");
     }
 }

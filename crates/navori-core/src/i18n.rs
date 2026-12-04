@@ -3930,3 +3930,40 @@ impl Doctor {
         }
     }
 }
+
+/// `remove.confirm(id)`.
+#[must_use]
+pub fn remove_confirm(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Es => {
+            format!(
+                "\u{bf}Quitar '{id}'? Se desactiva y se limpian sus bloques, sub-bloques y scripts."
+            )
+        }
+        Lang::En => format!(
+            "Remove '{id}'? It's disabled and its blocks, sub-blocks and scripts are cleaned up."
+        ),
+    }
+}
+
+/// `common.aborted` of the commands that ask before they write.
+#[must_use]
+pub const fn common_aborted(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Abortado",
+        Lang::En => "Aborted",
+    }
+}
+
+/// The error of R4 (spec 0067): no terminal to ask on, naming the flag that answers the question.
+#[must_use]
+pub fn prompt_not_interactive(lang: Lang, flag: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: usa {flag} para continuar sin preguntar"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: use {flag} to continue without asking"
+        ),
+    }
+}
