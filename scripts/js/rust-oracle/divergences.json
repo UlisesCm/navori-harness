@@ -29,8 +29,8 @@
     "reason": "Without a terminal on stdin, backup restore and migrations restore no longer take the answer from the pipe (the pinned TS reads it, exits 13 on EOF or hangs): Rust does not ask, does not read, writes nothing and exits 1 naming --yes. Decision of Ulises, 24 Nov (spec 0067 R4).",
     "kind": "cli",
     "cases": {
-      "backup:restore-r4-no-terminal": "sha256:cf983f9d89b32e2ecb2b9afa6b112eadf633058948afe0c5e8a07781a241f141",
-      "migrations:restore-r4-no-terminal": "sha256:a3b1279c6af104c2585023f076857d06944b80f94888692e0faf23cf866fa02c"
+      "backup:restore-r4-no-terminal": "sha256:6fdcdb9d967cdc8448e8d6caf63b8ecfb235638f7bcb3396a85057af28544985",
+      "migrations:restore-r4-no-terminal": "sha256:f9f046a63980709d625be0666db28db8dbd14d547f636024200a1fc88635e4a7"
     },
     "rustTests": [
       "crates/navori-cli/src/backup.rs::restore_without_a_terminal_names_yes_and_writes_nothing",
