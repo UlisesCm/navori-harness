@@ -14,6 +14,7 @@ pub mod atomic;
 pub mod audit;
 pub mod audit_arm;
 pub mod audit_private;
+pub mod autonomy;
 pub mod backup;
 pub mod collate;
 pub mod commit;

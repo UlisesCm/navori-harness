@@ -255,5 +255,33 @@
     "rustTests": [
       "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_gate_enter_takes_the_default_no"
     ]
+  },
+  {
+    "id": "autonomy-unknown-key",
+    "ref": "spec 0073",
+    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
+    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown.",
+    "kind": "cli",
+    "cases": {
+      "doctor:autonomy-key": "sha256:4bfa7d4e84f07a18360483905b4cf444b181596006c1f32e67f65ab50e9a3197"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/autonomy.rs::autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns"
+    ]
+  },
+  {
+    "id": "autonomy-help-roots",
+    "ref": "spec 0073",
+    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
+    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage.",
+    "kind": "cli",
+    "cases": {
+      "surface:--help": "sha256:61abfa597d4b168b546c186e5a0737c39b5280a2eb053720a27f66141949d0ee",
+      "cli:autonomy-root": "sha256:bc5543d7451665259b16d7f48f420ae0da93b30b7cd95478065f7b0d3cd029ed",
+      "cli:autonomy-status": "sha256:24ceed324334de4d4200e1dff2ff30dce226f41c67dfae7a738e1196b18204e3"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+    ]
   }
 ]

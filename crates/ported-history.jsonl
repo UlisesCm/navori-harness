@@ -58,3 +58,7 @@
 {"date":"2026-12-03","op":"port","id":"receipt review begin","reason":"receipt review begin nativo: escribe la evidencia del TS (0070 M5b)","pr":1900}
 {"date":"2026-12-03","op":"port","id":"receipt review seal","reason":"receipt review seal nativo: sella la evidencia del TS (0070 M5b)","pr":1900}
 {"date":"2026-12-03","op":"port","id":"receipt review preflight","reason":"receipt review preflight en el manifiesto; sigue lanzando node - por decisión del usuario (0070 M5b)","pr":1900}
+{"date":"2026-12-04","op":"port","id":"autonomy init","reason":"autonomy init nativo y sin equivalente en el TS: escribe las reglas de vuelo una vez (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy consent","reason":"autonomy consent nativo y sin equivalente en el TS: solo con terminal y en el checkout principal (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy status","reason":"autonomy status nativo y sin equivalente en el TS: nivel efectivo y consentimiento caducado (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy","reason":"grupo autonomy nativo y sin equivalente en el TS (0073 E1)","pr":1921}

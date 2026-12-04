@@ -314,7 +314,15 @@ fn prepare<'a>(
             });
         }
     }
-    let permissions = collect_shell_permission_rules(&config, &enabled).map_err(|_| PiDelegate)?;
+    let mut permissions =
+        collect_shell_permission_rules(&config, &enabled).map_err(|_| PiDelegate)?;
+    // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
+    crate::autonomy::overlay::apply(
+        &config,
+        &mut permissions.allow,
+        &mut permissions.ask,
+        &mut permissions.deny,
+    );
     for hook in &plan.hooks {
         if !bindings.iter().any(|b| b.script == hook.id) {
             continue;

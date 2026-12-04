@@ -115,7 +115,11 @@
     { "path": ["handoff", "begin-parallel"], "flags": ["dir", "h", "help", "json", "run", "target"] },
     { "path": ["handoff", "complete-parallel"], "flags": ["dir", "h", "help", "json", "reason", "run", "status", "target"] },
     { "path": ["handoff", "finalize-parallel"], "flags": ["dir", "h", "help", "json", "target"] },
-    { "path": ["handoff"], "flags": ["h", "help"] }
+    { "path": ["handoff"], "flags": ["h", "help"] },
+    { "path": ["autonomy", "init"], "flags": ["cwd", "h", "help"] },
+    { "path": ["autonomy", "consent"], "flags": ["cwd", "h", "help"] },
+    { "path": ["autonomy", "status"], "flags": ["cwd", "h", "help"] },
+    { "path": ["autonomy"], "flags": ["h", "help"] }
   ],
   "hooks": {
     "guard-destructive": {
