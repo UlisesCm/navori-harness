@@ -10,9 +10,10 @@ use std::process::{Command, Stdio};
 
 use navori_hooks::hooks::{comment_draft_confirm, pr_publisher_confirm};
 use navori_hooks::runner::{Engine, Evaluation, Failure, Verdict};
+use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::{CaptureContext, ShellDialect};
 use navori_hooks::shell::draft_body::DraftHost;
-use navori_hooks::shell::payload::Profile;
+use navori_hooks::shell::payload::{Extractor, Profile};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -209,5 +210,67 @@ fn pr_publisher_confirm_reproduces_the_recorded_verdicts() -> TestResult {
         check(case, &actual, &format!("case {}", index + 1));
     }
     assert!(cases.len() >= 30, "corpus shrank to {}", cases.len());
+    Ok(())
+}
+
+/// #1896: in the C locale the sed lane reads raw bytes; `\xf0\x9f\x98` keeps its length through
+/// lossy decoding, so a command that ends in it is refused only by validity on the raw bytes.
+fn truncated_command() -> Vec<u8> {
+    let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"gh pr create --title "#.to_vec();
+    raw.extend_from_slice(b"\xf0\x9f\x98");
+    raw.extend_from_slice(br#""}}"#);
+    raw
+}
+
+const C_SED: Profile = Profile {
+    extractor: Extractor::Sed,
+    locale: Locale::C,
+};
+
+#[test]
+fn comment_draft_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let context = comment_draft_confirm::Context {
+        engine: Engine::Claude,
+        profile: C_SED,
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+            fallback_line: 0,
+        },
+        rendered,
+    };
+    let result = comment_draft_confirm::evaluate(&truncated_command(), &context, &ToolHost);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "command is not valid UTF-8"),
+        "not refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn pr_publisher_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: C_SED,
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+            fallback_line: 0,
+        },
+        rendered,
+    };
+    let result = pr_publisher_confirm::evaluate(&truncated_command(), &context, &ToolHost);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "a payload field is not valid UTF-8"),
+        "not refused"
+    );
     Ok(())
 }

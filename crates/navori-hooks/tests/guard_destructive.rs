@@ -1437,3 +1437,29 @@ fn system_holds_is_unknown_when_git_is_unusable() -> TestResult {
     assert_eq!(system_holds_under(&status_fails, &repo)?, "Unknown");
     Ok(())
 }
+
+/// #1896: the sed lane in the C locale reads raw bytes; `\xf0\x9f\x98` (a 4-byte sequence cut
+/// after three bytes) lossy-decodes to one 3-byte U+FFFD, the same length, so only validity
+/// computed on the raw bytes refuses it. Runs the real extraction, not a synthetic refusal.
+#[test]
+fn a_truncated_four_byte_command_is_refused_natively_in_the_c_locale() -> TestResult {
+    let mut context = plain_context()?;
+    context.profile = Profile {
+        extractor: Extractor::Sed,
+        locale: Locale::C,
+    };
+    let mut payload = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    payload.extend_from_slice(b"\xf0\x9f\x98");
+    payload.extend_from_slice(br#""}}"#);
+    let result = entry::evaluate(&payload, &context, &NoState);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "command is not valid UTF-8"),
+        "not refused"
+    );
+    // A complete sequence is accepted by the same lane.
+    let mut whole = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    whole.extend_from_slice("\u{1f600}".as_bytes());
+    whole.extend_from_slice(br#""}}"#);
+    assert!(entry::evaluate(&whole, &context, &NoState).is_ok());
+    Ok(())
+}

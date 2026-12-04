@@ -572,3 +572,36 @@ fn a_panic_never_reaches_stderr() -> TestResult {
     }
     Ok(())
 }
+
+/// #1896: a URL that ends in `\xf0\x9f\x98` keeps its length through lossy decoding; the sed
+/// lane in the C locale must still deny it as unverifiable.
+#[test]
+fn a_truncated_four_byte_url_is_denied_in_the_c_locale() -> Result<(), Box<dyn Error>> {
+    let temp = Temp::new()?;
+    let env = [(OsString::from("PATH"), OsString::from("/usr/bin:/bin"))];
+    let mut raw =
+        br#"{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/p?q="#.to_vec();
+    raw.extend_from_slice(b"\xf0\x9f\x98");
+    raw.extend_from_slice(br#""}}"#);
+    let mut sed = context();
+    sed.profile = Profile {
+        extractor: Extractor::Sed,
+        locale: Locale::C,
+    };
+    let pii = Pii::from_env(&env, Some(PathBuf::from(GREP)), Some(PathBuf::from(GIT)));
+    let probe = HostProbe {
+        env: &env,
+        grep: pii.grep.as_deref(),
+        git: pii.git.as_deref(),
+        pwd: &temp.0,
+        ids: pii.ids.as_ref(),
+        until: None,
+    };
+    let denied = evaluate(&raw, &sed, &probe);
+    assert_eq!(code(denied.verdict), 2);
+    assert_eq!(
+        denied.audit.as_ref().map(|audit| audit.reason.as_str()),
+        Some("pii-egress")
+    );
+    Ok(())
+}
