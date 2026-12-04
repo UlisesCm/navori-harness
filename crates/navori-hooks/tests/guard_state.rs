@@ -17,6 +17,11 @@ use navori_hooks::shell::Locale;
 use navori_hooks::shell::hook_input::Host;
 use navori_hooks::shell::repo::{Repo, System};
 
+#[macro_use]
+mod common;
+
+use common::Shard;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// Install `body` at `path` as an executable that this process never held open for writing.
@@ -211,7 +216,12 @@ fn soup(vocab: &[&str], count: usize, max: usize, seed: u64) -> Vec<String> {
         .collect()
 }
 
-/// Compare every command; returns the outcome labels seen.
+/// How many `#[test]` shards split each long corpus loop.
+const SHARDS: usize = 4;
+
+/// Compare every command; returns the outcome labels seen. The native verdict (and its label)
+/// is computed for every command, so corpus-level label assertions hold in each shard; only the
+/// slow shell run is limited to the commands of `shard`.
 fn compare(
     script: &str,
     engine: Engine,
@@ -219,6 +229,7 @@ fn compare(
     env: &[(&str, &str)],
     commands: &[String],
     locales: &[(&str, Locale)],
+    shard: Shard,
 ) -> Result<Vec<String>, Box<dyn Error>> {
     // The model reads the command as jq does; extract-cmd's sed fallback reads escaped quotes
     // differently, so a host without jq would compare two different commands.
@@ -240,8 +251,18 @@ fn compare(
     let mut labels = Vec::new();
     let mut mismatches = Vec::new();
     for &(lc_all, locale) in locales {
-        for cmd in commands {
+        for (position, cmd) in commands.iter().enumerate() {
             let decision = decide(cmd, &rendered, engine, &host, &System, locale, &NullProbe)?;
+            labels.push(match decision.verdict {
+                "block" if decision.stderr.starts_with(b"[navori] Commit BLOCKED") => {
+                    "ratchet".to_owned()
+                }
+                "block" | "fail-open" => format!("{}/{}", decision.verdict, decision.reason),
+                verdict => verdict.to_owned(),
+            });
+            if !shard.has(position) {
+                continue;
+            }
             let want = Run {
                 status: decision.status,
                 stdout: decision.stdout.clone(),
@@ -266,13 +287,6 @@ fn compare(
                     got.status, got.stdout, got.stderr, want.status, want.stdout, want.stderr
                 ));
             }
-            labels.push(match decision.verdict {
-                "block" if want.stderr.starts_with("[navori] Commit BLOCKED") => {
-                    "ratchet".to_owned()
-                }
-                "block" | "fail-open" => format!("{}/{}", decision.verdict, decision.reason),
-                verdict => verdict.to_owned(),
-            });
         }
     }
     if !mismatches.is_empty() {
@@ -311,9 +325,8 @@ fn ask_text_drops_what_the_trap_tr_drops() -> TestResult {
 }
 
 // Covers: R11
-#[test]
-fn pi_arm_matches_the_rendered_pi_copy() -> TestResult {
-    let scratch = Scratch::new("guard-pi")?;
+fn pi_arm_shard(shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("guard-pi-{}", shard.index))?;
     let script = scratch.install_guard(
         ".pi/navori/hooks/guard-destructive.sh",
         "proj/.pi/navori/hooks/guard-destructive.sh",
@@ -435,6 +448,7 @@ fn pi_arm_matches_the_rendered_pi_copy() -> TestResult {
         &[("HOME", &home)],
         &commands,
         &locales(),
+        shard,
     )?;
     for label in ["block/managed-rewrite", "block/unspecified", "ask", "allow"] {
         assert!(labels.iter().any(|l| l == label), "{label} never decided");
@@ -443,9 +457,8 @@ fn pi_arm_matches_the_rendered_pi_copy() -> TestResult {
 }
 
 // Covers: R11
-#[test]
-fn discards_match_the_rendered_claude_copy_over_real_repositories() -> TestResult {
-    let scratch = Scratch::new("guard-discard")?;
+fn discards_shard(shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("guard-discard-{}", shard.index))?;
     let script = scratch.install_guard(
         ".claude/hooks/guard-destructive.sh",
         "proj/.claude/hooks/guard-destructive.sh",
@@ -561,7 +574,15 @@ fn discards_match_the_rendered_claude_copy_over_real_repositories() -> TestResul
         ("HOME", home.as_str()),
         ("CLAUDE_PROJECT_DIR", project.as_str()),
     ];
-    let labels = compare(&script, Engine::Claude, &host, &env, &commands, &locales())?;
+    let labels = compare(
+        &script,
+        Engine::Claude,
+        &host,
+        &env,
+        &commands,
+        &locales(),
+        shard,
+    )?;
     for label in ["block/unspecified", "block/oversize", "allow"] {
         assert!(labels.iter().any(|l| l == label), "{label} never decided");
     }
@@ -722,8 +743,16 @@ fn search_lane_matches_the_rendered_copy_for_every_tgrep_state() -> TestResult {
                     ];
                     let all = locales();
                     let locales = if *both { &all[..] } else { &all[..1] };
-                    compare(script, Engine::Claude, &host, &env, commands, locales)
-                        .map_err(|e| format!("{path} in {cwd}: {e}"))
+                    compare(
+                        script,
+                        Engine::Claude,
+                        &host,
+                        &env,
+                        commands,
+                        locales,
+                        Shard::ALL,
+                    )
+                    .map_err(|e| format!("{path} in {cwd}: {e}"))
                 })
             })
             .collect();
@@ -935,7 +964,7 @@ fn progress_ratchet_matches_the_rendered_copies_over_real_repositories() -> Test
                     if leaked {
                         env.push(("CLAUDE_PROJECT_DIR", proj.as_str()));
                     }
-                    compare(script, engine, &host, &env, commands, utf8)
+                    compare(script, engine, &host, &env, commands, utf8, Shard::ALL)
                         .map_err(|e| format!("{engine:?} in {cwd}: {e}"))
                 })
             })
@@ -954,3 +983,19 @@ fn progress_ratchet_matches_the_rendered_copies_over_real_repositories() -> Test
     }
     Ok(())
 }
+
+// Covers: R11
+sharded!(SHARDS, |shard| pi_arm_shard(shard);
+    pi_arm_matches_the_rendered_pi_copy_shard_0 => 0,
+    pi_arm_matches_the_rendered_pi_copy_shard_1 => 1,
+    pi_arm_matches_the_rendered_pi_copy_shard_2 => 2,
+    pi_arm_matches_the_rendered_pi_copy_shard_3 => 3,
+);
+
+// Covers: R11
+sharded!(SHARDS, |shard| discards_shard(shard);
+    discards_match_the_rendered_claude_copy_shard_0 => 0,
+    discards_match_the_rendered_claude_copy_shard_1 => 1,
+    discards_match_the_rendered_claude_copy_shard_2 => 2,
+    discards_match_the_rendered_claude_copy_shard_3 => 3,
+);
