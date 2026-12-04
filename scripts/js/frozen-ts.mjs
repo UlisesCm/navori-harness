@@ -93,6 +93,13 @@ export function overlayHash(repo) {
 const RESET_ROOTS = ["packages/core/core-assets", "packages/plugins", "crates/ported.json"];
 
 /**
+ * Prefix of the `.overlay` stamp of an overlay applied over a pin reset. A bare-hash stamp was
+ * written without the reset (by the code before #1894, or by `overlay` without `commit`) and may
+ * hide assets dev retired, so it never matches and the next apply with `commit` resets once.
+ */
+const RESET_STAMP = "overlay-v2";
+
+/**
  * Restores the overlay roots of `root` to their state at `commit`: removes them and extracts the
  * pin's own copy (a root the pin lacks stays absent).
  * @param {string} root frozen tree
@@ -136,7 +143,7 @@ function resetToPin(root, commit, repo) {
  */
 export function overlay(root, repo = REPO_ROOT, commit = undefined) {
   const stampPath = join(root, ".overlay");
-  const hash = overlayHash(repo);
+  const hash = commit ? `${RESET_STAMP} ${overlayHash(repo)}` : overlayHash(repo);
   if (existsSync(stampPath) && readFileSync(stampPath, "utf8") === hash) return false;
   if (commit) resetToPin(root, commit, repo);
   mkdirSync(join(root, "packages", "plugins"), { recursive: true });

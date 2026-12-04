@@ -208,6 +208,19 @@ describe("overlay resets to the pin", () => {
     expect(readFileSync(join(assets, "pin-only.txt"), "utf8")).toBe("pin");
     expect(readFileSync(join(assets, "a.txt"), "utf8")).toBe("a1");
   });
+
+  it("resets a tree whose stamp predates the reset, even when its hash matches the current data", () => {
+    const repo = fakeRepo();
+    const commit = commitAll(repo);
+    const root = fakeFrozenTree();
+    // The code before #1894 overlaid without deleting and stamped the bare data hash.
+    write(join(root, "packages", "core", "core-assets", "retired.txt"), "left over");
+    write(join(root, ".overlay"), frozen.overlayHash(repo));
+
+    expect(frozen.overlay(root, repo, commit)).toBe(true);
+    expect(existsSync(join(root, "packages", "core", "core-assets", "retired.txt"))).toBe(false);
+    expect(frozen.overlay(root, repo, commit)).toBe(false);
+  });
 });
 
 describe("frozenStepEnv", () => {
