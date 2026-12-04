@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { postCutoverBudget } from "./cutover-check.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { frozenStepEnv } from "./frozen-ts.mjs";
 
 /**
  * Spec 0062 T8 (R18; D17 of 0057): `bun run check:post-cutover`, the full gate with the
@@ -159,6 +160,14 @@ async function main(argv) {
   const keepGoing = argv.includes("--keep-going");
   const host = postCutoverHost();
   const budget = postCutoverBudget(host);
+  // Prepare the frozen TS before cargo and outside the R18 clock (CI restores it from cache).
+  let frozenEnv;
+  try {
+    frozenEnv = frozenStepEnv();
+  } catch (err) {
+    process.stderr.write(`frozen-ts: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
   const started = process.hrtime.bigint();
   const steps = [];
   for (const step of STEPS) {
@@ -166,7 +175,7 @@ async function main(argv) {
     const shardNote = invocations.length > 1 ? ` (${invocations.length} shards)` : "";
     process.stdout.write(`check:post-cutover: ${step.name}${shardNote}\n`);
     const t0 = process.hrtime.bigint();
-    const options = { cwd: join(REPO_ROOT, step.cwd ?? "."), env: { ...process.env, ...step.env?.() } };
+    const options = { cwd: join(REPO_ROOT, step.cwd ?? "."), env: { ...process.env, ...frozenEnv, ...step.env?.() } };
     const statuses = await Promise.all(invocations.map((args) => runOnce(step.cmd, args, options)));
     const status = statuses.find((code) => code !== 0) ?? 0;
     steps.push({ name: step.name, status, seconds: Number(process.hrtime.bigint() - t0) / 1e9 });
