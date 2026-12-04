@@ -79,7 +79,7 @@ export const AREAS = {
  * manifest declares. `subtree: true` covers the path and every subcommand under it (compared by
  * whole segments, so `master` does not cover `masterx`); it cannot be combined with `flags`.
  * `unless` records a runtime delegation of a subcommand the manifest declares: it delegates only
- * when none of those flags is present (e.g. `sync` without a flag that answers asks with clack's prompt).
+ * when none of those flags is present (a command that asks with clack's prompt unless a flag answers it).
  * Such an entry excuses neither the subcommand nor its flags in `cutover:check`; when the manifest
  * gates the subcommand with `requires` of single flags and `unless` names exactly those flags, it
  * excuses the `requires` finding (the invocations left to the TS are the prompt). It cannot be
@@ -117,12 +117,6 @@ export const PERMANENT_DELEGATION = [
     flags: ["json"],
     reason:
       "el JSON de doctor incluye datos de origen del entrypoint de Node (invokedCli, entrypointSha256, host.node/host.bun) que el binario no puede reproducir sin falsearlos; --json se queda en TS por decisión de Ulises (17 nov)",
-  },
-  {
-    path: ["sync"],
-    unless: ["apply", "yes", "dry-run", "json", "accept-new", "keep-mine", "accept-new-files"],
-    reason:
-      "prompt interactivo de clack: sin una de esas banderas el TS pregunta con p.select/p.confirm; con una es nativo (mismo motivo que restore, T24; decisión de Ulises del 22 nov)",
   },
 ];
 validateDelegation(PERMANENT_DELEGATION);
@@ -225,7 +219,7 @@ export const TRANSITIONAL_DELEGATION = {
       reason: "modos de audit sin portar (decisión del 22 nov; inventario post-0.13)",
     },
     { path: ["render"], flags: ["all", "prune", "verbose", "workspace"], reason: NOT_PORTED },
-    { path: ["sync"], flags: ["interactive", "workspace"], reason: NOT_PORTED },
+    { path: ["sync"], flags: ["workspace"], reason: NOT_PORTED },
   ],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last

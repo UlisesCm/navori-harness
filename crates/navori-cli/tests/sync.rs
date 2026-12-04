@@ -30,18 +30,19 @@ fn sync_parses_the_flags_that_answer_and_the_ones_that_ask() -> TestResult {
         "--json",
         "--accept-new",
         "--keep-mine",
+        "--interactive",
     ] {
         assert!(selected(&["sync", flag]).is_some(), "{flag}");
     }
+    // A bare sync (or only --cwd) asks natively: the manifest no longer gates it with `requires`.
+    assert!(selected(&["sync"]).is_some());
+    assert!(selected(&["sync", "--cwd", "x"]).is_some());
     // `--workspace` stays the TS's (transitional list), whatever else is on the line.
     assert!(selected(&["sync", "--apply", "--workspace"]).is_none());
-    // The entry as the cutover leaves it (step 5): no `requires`, `--interactive` declared. A
-    // bare sync (or only --cwd) asks natively; the routing itself is pinned with that change.
-    let mut entry = selected(&["sync", "--apply"]).ok_or("entry")?.clone();
-    entry.requires = None;
-    entry.flags.push("interactive".to_owned());
+    let entry = selected(&["sync"]).ok_or("entry")?;
+    assert!(entry.requires.is_none());
     let base = Path::new("/repo");
-    let parsed = |args: &[&str]| parse_args(&argv(args), &entry, base);
+    let parsed = |args: &[&str]| parse_args(&argv(args), entry, base);
     let args = parsed(&["sync", "--yes", "--keep-mine", "--cwd", "sub"]).ok_or("parse")?;
     assert_eq!(args.cwd, PathBuf::from("/repo/sub"));
     assert!(args.flags.yes && args.flags.keep_mine && !args.flags.apply);
