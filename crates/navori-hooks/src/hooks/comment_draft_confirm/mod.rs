@@ -208,7 +208,7 @@ pub fn evaluate(
     let [cmd] = fields.values.as_slice() else {
         return Err(Failure("payload extraction lost a field".to_owned()));
     };
-    if fields.bytes.first().copied().unwrap_or_default() != cmd.len() {
+    if !fields.utf8(0) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
     let stderr = capture::prepend(
