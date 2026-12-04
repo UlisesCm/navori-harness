@@ -79,9 +79,18 @@ enum Row {
     Status,
 }
 
-/// `autonomy` alone.
+/// `autonomy` alone. A subcommand reaches the group only when its own manifest entry is
+/// missing, so it is handed on like any unlisted implementation.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
+    let sub = call.args.get(1).and_then(|arg| arg.to_str());
+    if AUTONOMY
+        .sub_commands
+        .iter()
+        .any(|(name, _)| Some(*name) == sub)
+    {
+        return Outcome::Delegate;
+    }
     dispatch(call.args, Row::Group)
 }
 
