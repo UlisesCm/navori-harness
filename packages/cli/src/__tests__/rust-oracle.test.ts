@@ -458,6 +458,13 @@ describe("rust oracle", () => {
       variantA: "log .navori/state/gate/full-2026112T123456789Z.log\n",
       variantB: "log .navori/state/gate/full-2027120T010203004Z.log\n",
     },
+    WORKDIR: {
+      a: "de /private/var/folders/ly/T/navori-rust-oracle-aB3dE9/home/b en x\n",
+      b: "de /tmp/navori-rust-oracle-Zy8xW2/home/b en x\n",
+      outside: "de /tmp/navori-rust-oracle-Zy8xW2/home/c en x\n",
+      variantA: "de /tmp/navori-rust-oracle-aB3dE/home/b en x\n",
+      variantB: "de /tmp/navori-rust-oracle-Zy8xW/home/b en x\n",
+    },
   };
 
   // Covers: R8, R9
@@ -477,6 +484,24 @@ describe("rust oracle", () => {
       expect(n(m.variantA), `${rule.name}: format variant`).not.toBe(n(m.variantB));
       expect(n(m.variantA)).not.toContain(rule.token);
     }
+  });
+
+  // Covers: R8
+  it("WORKDIR iguala la longitud del directorio de trabajo pero no oculta una diferencia real junto a la ruta", () => {
+    const n = oracle.normalizeText;
+    const line = (base: string, tail: string, before = "de", dir = "backups"): string =>
+      `│  Se restaurarán 2 archivo(s) ${before} ${base}/${dir}/x en ${base}/repo:\n${tail}\n`;
+    const mac = "/private/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const linux = "/tmp/navori-rust-oracle-aB3dE9";
+    // the same output under a long and a short work dir normalizes to the same bytes
+    expect(n(line(mac, "ok"))).toBe(n(line(linux, "ok")));
+    expect(n(line(mac, "ok"))).toContain("@WORK@/backups/x en @WORK@/repo:");
+    // a real difference next to the path (before it, after it) or in the tail still shows
+    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "no")));
+    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "ok", "del")));
+    expect(n(line(mac, "ok"))).not.toBe(n(line(linux, "ok", "de", "bkups")));
+    // text outside the work dir keeps its own path
+    expect(n("/etc/hosts\n")).toBe("/etc/hosts\n");
   });
 
   // Covers: R8

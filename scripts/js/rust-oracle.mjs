@@ -171,6 +171,17 @@ export const RULES = [
         "@STAMP@",
       ),
   },
+  {
+    name: "WORKDIR",
+    token: "@WORK@",
+    // The run's base work dir, `<tmpdir()>/navori-rust-oracle-<mkdtemp suffix>` (a `realpath`, so
+    // `/private/var/folders/…/T` on macOS and `/tmp` on Linux): its length decides the byte
+    // offsets and sizes a diff reports, which are fingerprinted in divergences.json (spec 0067).
+    // The absolute prefix and the suffix are replaced, whichever form (realpath or not) a side
+    // prints; everything after the directory (`/repo/…`, `/home/…`) stays visible.
+    apply: (t) =>
+      t.replace(/\/(?:[^\s/]+\/)*?navori-rust-oracle-[A-Za-z0-9]{6}(?![A-Za-z0-9])/g, "@WORK@"),
+  },
 ];
 
 /**
