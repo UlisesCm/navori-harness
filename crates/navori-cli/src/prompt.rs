@@ -487,8 +487,9 @@ fn drive(
         loop {
             // `console` enters raw mode only for each read, so a Ctrl-C typed before the read is a
             // tty SIGINT, seen here through the flag. A SIGINT that lands between this check and
-            // console's switch to raw mode (a few syscalls) is still lost: the read waits and the
-            // next Ctrl-C, read raw, cancels. Nothing is written either way. Closing that window
+            // console's switch to raw mode (a few syscalls) only sets the flag: the read waits, and
+            // the next key, whatever it is, is taken as that Ctrl-C and cancels. Nothing is written
+            // either way. Closing that window
             // needs raw mode for the whole question (termios via libc or a new dependency); the
             // residual race is accepted (spec 0067 M1, option A).
             let key = match if device.interrupted() {
