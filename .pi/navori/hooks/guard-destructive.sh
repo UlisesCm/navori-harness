@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:f655fbbef633349a744edcf24dcd2299e5468a765c70982629dd86f71f434f55 impl=sha256:14277444f80aef2073b378856cf17e32cba16519cbd0b1713f811db0dc297e7f
-# navori:managed start id="guard-destructive-base" hash="7150f8ba" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:b935dc84de4f86c3286d4574ea5aa6395058caf477081877d5446cd3266cccd8 impl=sha256:14277444f80aef2073b378856cf17e32cba16519cbd0b1713f811db0dc297e7f
+# navori:managed start id="guard-destructive-base" hash="d97f9619" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -625,6 +625,38 @@ navori_audit_on_exit() {
   return 0
 }
 trap navori_audit_on_exit EXIT
+
+# UTF-8 BOUNDARY (#1874) — never evaluate a command whose bytes are not valid UTF-8. Every
+# byte-sensitive tool below misbehaves on them: BSD `grep` returns 1 on an invalid line (the rule
+# never matches), BSD `tr` truncates at the bad byte, BSD `sed` dies under `set -e` (exit 1, which
+# Claude treats as non-blocking) and GNU `sed` leaks JSON junk into the command. The native hook
+# refuses the same input (`entry.rs` "command is not valid UTF-8" -> `runner.rs` safe_failure), so
+# this answers byte for byte like it: Claude gets an `ask` on stdout (exit 0), Codex/Pi a reason on
+# stderr (exit 2). Trade-off, accepted: on invalid input a call that a rule would have blocked is
+# now an `ask` on Claude, in exchange for closing the cells where it was silently allowed.
+# ASCII commands cost one fork-free `case`; only a byte >= 0x80 pays one `sed` fork. The table is
+# the one in `_pii_utf8` (`str::from_utf8` rules); a sed failure counts as invalid (fail closed).
+nv_cmd_utf8() {
+  local LC_ALL=C _left
+  case "$cmd" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
+  local _c=$'[\x80-\xbf]' _valid _hi=$'[\x80-\xff]'
+  _valid='['$'\xc2''-'$'\xdf'']'$_c'|'$'\xe0''['$'\xa0''-'$'\xbf'']'$_c'|['$'\xe1''-'$'\xec\xee\xef'']'$_c$_c'|'$'\xed''['$'\x80''-'$'\x9f'']'$_c'|'$'\xf0''['$'\x90''-'$'\xbf'']'$_c$_c'|['$'\xf1''-'$'\xf3'']'$_c$_c$_c'|'$'\xf4''['$'\x80''-'$'\x8f'']'$_c$_c
+  _left=$(printf '%s\n' "$cmd" | LC_ALL=C sed -E -n "s/($_valid)//g; /$_hi/{s/.*/X/;p;q;}") || return 1
+  [ -z "$_left" ]
+}
+if ! nv_cmd_utf8; then
+  nv_utf8_reason="navori: guard-destructive could not evaluate this call (command is not valid UTF-8); confirm it manually"
+  if [ "$nv_engine" = claude ]; then
+    navori_audit_verdict="ask"
+    navori_audit_reason=""
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_utf8_reason"
+    exit 0
+  fi
+  echo "$nv_utf8_reason" >&2
+  navori_audit_verdict="block"
+  navori_audit_reason=""
+  exit 2
+fi
 
 if [ -z "$cmd" ]; then
   navori_audit_verdict="skip"
