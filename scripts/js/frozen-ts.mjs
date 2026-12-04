@@ -104,14 +104,23 @@ function resetToPin(root, commit, repo) {
   const inPin = [];
   for (const rel of RESET_ROOTS) {
     rmSync(join(root, rel), { recursive: true, force: true });
-    if (git(["cat-file", "-e", `${commit}:${rel}`], repo).status === 0) inPin.push(`"${rel}"`);
+    if (git(["cat-file", "-e", `${commit}:${rel}`], repo).status === 0) inPin.push(rel);
   }
   if (inPin.length === 0) return;
-  const archive = spawnSync("sh", ["-c", `git archive ${commit} -- ${inPin.join(" ")} | tar -x -C "${root}"`], {
-    cwd: repo,
-    stdio: "inherit",
-  });
-  if (archive.status !== 0) throw new Error(`git archive ${commit} (overlay roots) failed`);
+  // Through a file, not a shell pipe: each step's own exit status is checked, and no argument is
+  // ever parsed by a shell.
+  const tarball = join(root, ".overlay-reset.tar");
+  try {
+    const archive = spawnSync("git", ["archive", `--output=${tarball}`, commit, "--", ...inPin], {
+      cwd: repo,
+      stdio: "inherit",
+    });
+    if (archive.status !== 0) throw new Error(`git archive ${commit} (overlay roots) failed`);
+    const extract = spawnSync("tar", ["-x", "-f", tarball, "-C", root], { stdio: "inherit" });
+    if (extract.status !== 0) throw new Error(`extracting the overlay roots of ${commit} failed`);
+  } finally {
+    rmSync(tarball, { force: true });
+  }
 }
 
 /**
