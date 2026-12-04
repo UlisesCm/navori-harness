@@ -205,18 +205,22 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("sync y remove sin sus banderas quedan excusados como prompt interactivo, con los flags exactos del manifiesto", async () => {
+  it("sync sin sus banderas queda excusado como prompt interactivo, con los flags exactos del manifiesto; remove ya no lo necesita (0067)", async () => {
     const { readFileSync } = await import("node:fs");
     const manifest = JSON.parse(readFileSync(join(root, "crates", "ported.json"), "utf8")) as {
       commands: Array<{ path: string[]; requires?: string[][] }>;
     };
-    for (const path of ["sync", "remove"]) {
+    for (const path of ["sync"]) {
       const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
       const gated = manifest.commands.find((c) => c.path.join(" ") === path);
       expect(entry?.reason).toContain("prompt interactivo de clack");
       expect([...(entry?.unless ?? [])].sort()).toEqual((gated?.requires ?? []).flat().sort());
       expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
     }
+    // remove asks natively: no `requires` in the manifest and no entry in the list
+    const remove = manifest.commands.find((c) => c.path.join(" ") === "remove");
+    expect(remove?.requires).toBeUndefined();
+    expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === "remove")).toBe(false);
   });
 
   // Covers: R20 (enmienda: hooks shell permanentes)
@@ -505,7 +509,6 @@ describe("cutover-check (spec 0062 T8)", () => {
       "registry",
       "doctor",
       "sync",
-      "remove",
     ]);
     for (const entry of areas.PERMANENT_DELEGATION.slice(0, 5)) expect(entry.subtree).toBe(true);
     expect(areas.PERMANENT_DELEGATION[5]?.flags).toEqual(["json"]);
@@ -527,17 +530,17 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20 (T24)
-  it("remove sin --yes queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas; restore ya pregunta nativo (0067)", () => {
-    for (const path of ["remove"]) {
+  it("sync sin banderas queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas; restore y remove ya preguntan nativo (0067)", () => {
+    for (const path of ["sync"]) {
       const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
-      expect(entry?.unless).toEqual(["yes"]);
+      expect(entry?.unless).toContain("yes");
       expect(entry?.reason).toContain("prompt interactivo de clack");
       expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "yes")).toBe(false);
       expect(areas.permanentlyDelegated(path.split(" "), "cwd")).toBe(false);
     }
-    // backup restore y migrations restore salieron de la lista: ni delegados ni con `unless`
-    for (const path of ["backup restore", "migrations restore"]) {
+    // backup restore, migrations restore and remove left the list: neither delegated nor `unless`
+    for (const path of ["backup restore", "migrations restore", "remove"]) {
       expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
       for (const flag of [undefined, "yes", "cwd"]) {
         expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);

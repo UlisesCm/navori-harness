@@ -23,6 +23,9 @@ use console::{Key, Term};
 use signal_hook::consts::signal::SIGINT;
 use signal_hook::flag;
 
+use navori_core::i18n;
+use navori_core::render::context::Lang;
+
 use crate::clack::Clack;
 use crate::native_io::Output;
 
@@ -75,9 +78,7 @@ pub(crate) fn ensure_interactive(stdin_tty: bool, stdout_tty: bool) -> Result<()
 /// The error of R4 in the language of `restore` (always the default one), naming the flag that
 /// answers the question.
 pub(crate) fn not_interactive_message(flag: &str) -> String {
-    format!(
-        "No hay una terminal interactiva para preguntar: usa {flag} para continuar sin preguntar"
-    )
+    i18n::prompt_not_interactive(Lang::Es, flag)
 }
 
 /// Prints what a command has accumulated so far, so the question comes after its preamble.
@@ -91,25 +92,54 @@ pub(crate) fn flush(out: &mut Output) {
 
 /// The `confirm` of a command that writes only on yes: `true` to go on. On `false` the clack
 /// output already holds the end of the run: "Abortado" and exit 0 on no, Esc, Ctrl-C and end of
-/// input (R3), the error of R4 and exit 1 without a terminal.
+/// input (R3), the error of R4 and exit 1 without a terminal. Texts in the default language.
 pub(crate) fn proceed(clack: &mut Clack, ask: &mut dyn Ask, message: &str, flag: &str) -> bool {
     flush(&mut clack.out);
-    match ask.confirm(message, false) {
-        Ok(Answer::Picked(true)) => true,
-        Ok(Answer::Picked(false) | Answer::Cancelled) => {
-            clack.abort("Abortado");
+    match decide(ask, message) {
+        Decision::Go => true,
+        Decision::Stop => {
+            clack.abort(i18n::common_aborted(Lang::Es));
             false
         }
-        Err(PromptError::NotInteractive) => {
+        Decision::NoTerminal => {
             clack.cancel(&not_interactive_message(flag));
             false
         }
-        Err(PromptError::Io(error)) => {
-            clack.out.stderr = format!("navori-rust: cannot ask: {error}\n");
+        Decision::Failed(error) => {
+            clack.out.stderr = failed_message(&error);
             clack.out.code = 1;
             false
         }
     }
+}
+
+/// How a yes/no question that gates a write ended.
+#[derive(Debug)]
+pub(crate) enum Decision {
+    /// Yes: the command goes on.
+    Go,
+    /// No, Esc, Ctrl-C or end of input (R3): stop without writing, exit 0.
+    Stop,
+    /// No terminal to ask on (R4): stop with exit 1 naming the flag.
+    NoTerminal,
+    /// The terminal failed.
+    Failed(io::Error),
+}
+
+/// Asks `message` with default no (R8) and sorts the answer into a [`Decision`]. The caller
+/// prints what it has accumulated first and renders the outcome with its own clack and language.
+pub(crate) fn decide(ask: &mut dyn Ask, message: &str) -> Decision {
+    match ask.confirm(message, false) {
+        Ok(Answer::Picked(true)) => Decision::Go,
+        Ok(Answer::Picked(false) | Answer::Cancelled) => Decision::Stop,
+        Err(PromptError::NotInteractive) => Decision::NoTerminal,
+        Err(PromptError::Io(error)) => Decision::Failed(error),
+    }
+}
+
+/// The stderr line of a terminal that failed.
+pub(crate) fn failed_message(error: &io::Error) -> String {
+    format!("navori-rust: cannot ask: {error}\n")
 }
 
 /// The terminal of the process, as the user sees it.

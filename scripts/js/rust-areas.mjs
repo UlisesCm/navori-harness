@@ -79,7 +79,7 @@ export const AREAS = {
  * manifest declares. `subtree: true` covers the path and every subcommand under it (compared by
  * whole segments, so `master` does not cover `masterx`); it cannot be combined with `flags`.
  * `unless` records a runtime delegation of a subcommand the manifest declares: it delegates only
- * when none of those flags is present (e.g. `remove` without `--yes` asks with clack's prompt).
+ * when none of those flags is present (e.g. `sync` without a flag that answers asks with clack's prompt).
  * Such an entry excuses neither the subcommand nor its flags in `cutover:check`; when the manifest
  * gates the subcommand with `requires` of single flags and `unless` names exactly those flags, it
  * excuses the `requires` finding (the invocations left to the TS are the prompt). It cannot be
@@ -123,12 +123,6 @@ export const PERMANENT_DELEGATION = [
     unless: ["apply", "yes", "dry-run", "json", "accept-new", "keep-mine", "accept-new-files"],
     reason:
       "prompt interactivo de clack: sin una de esas banderas el TS pregunta con p.select/p.confirm; con una es nativo (mismo motivo que restore, T24; decisión de Ulises del 22 nov)",
-  },
-  {
-    path: ["remove"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (mismo motivo que restore, T24; decisión de Ulises del 22 nov)",
   },
 ];
 validateDelegation(PERMANENT_DELEGATION);

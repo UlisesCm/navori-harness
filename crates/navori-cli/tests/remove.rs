@@ -1,5 +1,5 @@
-//! Native `remove` (spec 0058 T30, R48): only `--yes` runs are native, so none reaches the
-//! confirmation prompt.
+//! Native `remove` (spec 0058 T30, R48; spec 0067 M2): native with or without `--yes`; without
+//! it the run asks natively.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -21,19 +21,23 @@ fn argv(args: &[&str]) -> Vec<OsString> {
 
 // Covers: R48
 #[test]
-fn only_a_confirmed_remove_is_native() -> TestResult {
+fn remove_is_native_with_or_without_yes() -> TestResult {
     let manifest = Manifest::embedded()?;
     let selected = |args: &[&str]| dispatch(&manifest, &parser::parse(&argv(args))).map(|(_, e)| e);
-    assert!(selected(&["remove", "tgrep"]).is_none());
-    assert!(selected(&["remove", "tgrep", "--cwd", "x"]).is_none());
+    assert!(selected(&["remove", "tgrep"]).is_some());
+    assert!(selected(&["remove", "tgrep", "--cwd", "x"]).is_some());
     let entry = selected(&["remove", "tgrep", "--yes"]).ok_or("entry")?;
     let base = Path::new("/repo");
     let parsed = |args: &[&str]| parse_args(&argv(args), entry, base);
     let args = parsed(&["remove", "--yes", "tgrep", "--cwd", "sub"]).ok_or("parse")?;
     assert_eq!(args.plugin, "tgrep");
     assert_eq!(args.cwd, PathBuf::from("/repo/sub"));
+    assert!(args.yes);
+    let asking = parsed(&["remove", "tgrep"]).ok_or("parse without --yes")?;
+    assert!(!asking.yes);
     for args in [
-        &["remove", "tgrep"][..],
+        &["remove"][..],
+        &["remove", "a", "b"],
         &["remove", "--yes"],
         &["remove", "a", "b", "--yes"],
         &["remove", "tgrep", "--yes=1"],
