@@ -227,6 +227,36 @@
     ]
   },
   {
+    "id": "sync-r4-no-terminal",
+    "ref": "spec 0067 R4",
+    "introducedBy": "671abd4000559025e9958d2a27825b6a126fa354",
+    "reason": "Without a terminal on stdin, a sync that has to ask (the conflict gate, the apply-changes gate or the --interactive resolver) no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input): Rust does not ask, does not read, writes nothing and exits 1 naming --apply/--yes and the bulk flags, in the config language, after printing the report like the TS. Decision of Ulises, 24 Nov (spec 0067 R4).",
+    "kind": "cli",
+    "cases": {
+      "sync-conflicts:sync-r4-no-terminal": "sha256:abe449d783bc933edd7fbae562cec133485cb94f0da56972ab328da41d9fa31c",
+      "sync-conflicts:sync-interactive-r4-no-terminal": "sha256:01f796b60a3afe5fd7420f39eceac66f7a896acf88db6688e6357e5d024ebcf5",
+      "fresh-init:sync-r4-no-terminal": "sha256:0194791a2a29cac7a48cf50e279390c79a1174ba12147d73d3137ef7eb297b41",
+      "user-content:sync-r4-no-terminal": "sha256:98d1403004cf8e3acdbeb40fd0af13e61ab204142167df97e81dbbeb363d64f0"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/sync.rs::without_a_terminal_the_first_question_is_the_guard_and_nothing_is_written",
+      "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_without_a_terminal_names_the_flags"
+    ]
+  },
+  {
+    "id": "sync-r8-default-no",
+    "ref": "spec 0067 R8",
+    "introducedBy": "671abd4000559025e9958d2a27825b6a126fa354",
+    "reason": "Enter on the apply-changes confirmation of sync (no conflicts, pending writes) takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps everything pending. Decision of Ulises, 1 Dec (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4 that reaches that gate; the PTY test pins the Enter itself.",
+    "kind": "cli",
+    "cases": {
+      "fresh-init:sync-r4-no-terminal": "sha256:0194791a2a29cac7a48cf50e279390c79a1174ba12147d73d3137ef7eb297b41"
+    },
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_gate_enter_takes_the_default_no"
+    ]
+  },
+  {
     "id": "autonomy-unknown-key",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",

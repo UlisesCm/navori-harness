@@ -23,6 +23,55 @@ pub(crate) fn env_plain() -> bool {
         && std::env::var_os("TERM").is_none_or(|t| t != "linux")
 }
 
+/// The SGR open and close codes picocolors gives a clack glyph: `gray` guides, `blue` info,
+/// `yellow` warn, `green` success and steps, `red` error.
+const fn glyph_color(glyph: char) -> Option<(&'static str, &'static str)> {
+    match glyph {
+        '│' | '┌' | '└' | '├' => Some(("90", "39")),
+        '●' => Some(("34", "39")),
+        '▲' => Some(("33", "39")),
+        '◆' | '◇' => Some(("32", "39")),
+        '■' => Some(("31", "39")),
+        _ => None,
+    }
+}
+
+/// Colours the clack glyph at column 0 of each line of `text` when `on` (a terminal that takes
+/// colour), over the plain text the core produced. Only the first character of a line is looked
+/// at and nothing after it is touched: clack puts its own `│  ` in front of every line of a
+/// message, so a user line that starts with a glyph is never at column 0.
+#[must_use]
+pub(crate) fn paint(text: &str, on: bool) -> String {
+    if !on {
+        return text.to_owned();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let mut chars = line.chars();
+        match chars
+            .next()
+            .and_then(|c| glyph_color(c).map(|code| (c, code)))
+        {
+            Some((glyph, (open, close))) => {
+                out.push_str(&format!("\x1b[{open}m{glyph}\x1b[{close}m"));
+                out.push_str(chars.as_str());
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
+/// Whether stdout takes colour as picocolors decides it: a terminal, no `NO_COLOR`, `TERM` not
+/// `dumb`. `FORCE_COLOR` and `CI` keep a run on the TS, so they never get here.
+#[must_use]
+pub(crate) fn stdout_colors() -> bool {
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    std::io::stdout().is_terminal()
+        && !set("NO_COLOR")
+        && std::env::var_os("TERM").is_none_or(|t| t != "dumb")
+}
+
 /// `fast-string-width` for the characters Rust measures as one column; `None` for any other
 /// (wide, combining, control or unassigned).
 #[must_use]
@@ -156,5 +205,21 @@ mod tests {
         let mut clack = Clack::default();
         clack.log(Symbol::Info, "a\n\nb");
         assert_eq!(clack.out.stdout, "│\n●  a\n│\n│  b\n");
+    }
+
+    // Covers: R-4
+    #[test]
+    fn paint_colours_only_the_glyph_at_column_zero() {
+        assert_eq!(paint("│\n●  a\n", false), "│\n●  a\n");
+        assert_eq!(
+            paint("│\n●  a ● b\n", true),
+            "\x1b[90m│\x1b[39m\n\x1b[34m●\x1b[39m  a ● b\n"
+        );
+        // A user line inside a log message sits behind clack's `│  `: only that is painted.
+        assert_eq!(
+            paint("│  ● mine\n│  ■ x\n", true),
+            "\x1b[90m│\x1b[39m  ● mine\n\x1b[90m│\x1b[39m  ■ x\n"
+        );
+        assert_eq!(paint("plain\nlast", true), "plain\nlast");
     }
 }
