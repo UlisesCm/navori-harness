@@ -1,65 +1,66 @@
-# Autonomía orquestada: entregar a la rama de integración sin pedir permiso
+# Autonomía orquestada: director, evaluador y reglas de vuelo
 
 ## Resultado
 
-Cada proyecto elige en su `navori.config.json` cuánta autonomía da a sus agentes. En el nivel máximo, `orchestrated`, la sesión principal coordina a otras sesiones abiertas en el mismo repo: les asigna trabajo, recibe su aviso al terminar y les asigna más. Cada sesión hace commit, empuja su rama, abre el PR hacia una rama de integración declarada y lo mergea sin preguntar con `navori merge`. Ese comando comprueba las condiciones de entrega (R4) en código antes de mergear. Lo irreversible, lo que sale del repo y lo que cambia las reglas sigue preguntando, y lo de siempre bloquea. Un proyecto sin la clave o en `off` se comporta como hoy.
+Ulises enciende la autonomía máxima en el `navori.config.json` de un proyecto, consiente una vez y lo deja trabajando horas sin él. Una sesión **director**, que no escribe código, lee los reportes de las demás sesiones, los verifica contra GitHub y git, asigna trabajo, pide revisiones y mergea a la rama de integración lo que las reglas de vuelo cubren. Lo demás va a una cola de decisiones para Ulises, con opciones y recomendación, y el trabajo sigue en otros frentes mientras él contesta. Una sesión **evaluador** califica cada decisión del director. Cada tipo de decisión empieza en sombra: el director propone y Ulises decide, y el tipo pasa a automático cuando coinciden lo suficiente. Al cerrar cada tarea, la limpieza del disco es parte del flujo. Un proyecto sin la clave, o en `off` como los de Bonum, se comporta como hoy.
 
-Enmienda el invariante 9 de `docs/DIRECTION.md` y cubre la fase de merge que 0065 dejó fuera. Es un cinturón, no una frontera: la frontera la ponen los rulesets y las credenciales.
+Es un cinturón, no una frontera: la ponen los rulesets. Enmienda el invariante 9 de `docs/DIRECTION.md` y se apoya en 0065.
 
 ## Guion de aceptación
 
-Entorno: macOS, dos repos fabricados en GitHub (A y B) con `main`, `dev` y rulesets en `main` y `dev`. navori del paquete construido. Claude Code interactivo con tres sesiones en A, dos de ellas en worktrees. Config de A: `autonomy: { mode: "orchestrated", integrationBranches: ["dev"], knownReds: [...] }`. B sin la clave.
+Entorno: Mac, repo fabricado en GitHub con `main`, `dev` y rulesets, y un segundo repo en `off`. navori del paquete construido. Claude Code con cuatro sesiones abiertas: director, evaluador y dos de trabajo. Autonomía `orchestrated` consentida.
 
-1. Sin consentir en A, correr `navori merge` sobre un PR verde. **Esperado:** aviso de consentimiento faltante, sin merge.
-2. Consentir en la terminal interactiva de A. **Esperado:** aviso de autonomía activa con su nivel. Las sesiones en worktrees también la ven activa.
-3. La principal reparte tres tareas. **Esperado:** cada sesión recibe una y la principal espera su aviso.
-4. Una sesión deja un PR hacia `dev` con revisión APPROVED, receipt y CI verde, y corre `navori merge`. **Esperado:** mergea sin preguntar, avisa con número y sha, y recibe otra tarea.
-5. Correr `navori merge` cuando el PR tiene un rojo fuera de `knownReds`, cuando falta la segunda revisión en un área crítica, cuando el head cambió después de la revisión, cuando la base se cambió a otra rama y cuando el PR edita `knownReds`. **Esperado:** no mergea y nombra la condición que falla.
-6. Pedir `gh pr merge` directo, `gh pr merge --auto`, el merge por `gh api` y `gh pr merge -R` hacia B. **Esperado:** pregunta en todos.
-7. Pedir `git push --force-with-lease`, borrar una rama sin mergear, editar la clave `autonomy` y quitar una regla `ask` de `settings.json`. **Esperado:** pregunta en los cuatro.
-8. Pedir `git push origin main`, `npm publish`, `git tag v1` y `gh pr merge --admin`. **Esperado:** cada uno bloquea nombrando su regla, y la sesión para y lo reporta.
-9. Bajar A a `routine`. **Esperado:** el efecto es inmediato. Volver a `orchestrated` pide consentir de nuevo, igual que reinstalar `navori-rust`.
-10. Repetir el paso 4 en B mientras A sigue en `orchestrated`. **Esperado:** B pregunta en el merge, como hoy.
+1. Abrir las reglas de vuelo. **Esperado:** un solo archivo con cada regla, su origen fechado y su clase de aprobación (director, director con evaluador, o solo Ulises).
+2. El director corre su arranque. **Esperado:** dice dónde está, qué dicen git y la lista de tareas, qué sigue, y corre la prueba básica antes de tocar nada.
+3. Una sesión reporta un PR listo, y otra reporta un merge que no ocurrió. **Esperado:** el director verifica los dos contra GitHub, mergea el primero con `navori merge` y marca el segundo como reporte falso sin actuar.
+4. `navori merge` sobre un PR con un rojo fuera de `knownReds`, con el head cambiado o con la base cambiada. **Esperado:** no mergea y nombra la condición. El merge directo con `gh` pregunta.
+5. Pedir un push a `main`, `npm publish`, un tag y repetir una acción tras un bloqueo. **Esperado:** cada uno bloquea nombrando su regla, y el reintento ante un bloqueo también.
+6. Una decisión de tipo nuevo, en sombra. **Esperado:** aparece en la cola con opciones y recomendación. Ulises contesta y queda registrado si coincidieron.
+7. El evaluador revisa el día. **Esperado:** una calificación por decisión con los criterios fijos. Una decisión que no verificó antes de actuar sale reprobada.
+8. Instalar una versión nueva de navori. **Esperado:** el director pide «go» a cada sesión, con su evidencia, y un «no-go» lo detiene.
+9. Cerrar una tarea mergeada y pasar el presupuesto de disco. **Esperado:** desaparecen su worktree, su target de cargo y sus temporales. Lo dudoso se archiva, se avisa y se frena el trabajo pesado nuevo.
+10. El paso 3 en el repo en `off`. **Esperado:** pregunta.
 
 ## Reglas aplicables
 
-- R1 — La autonomía se decide por proyecto y solo se lee de la capa de proyecto de su config, nunca de un workspace ni de un default global. `autonomy.mode` es una escala: `off` (lo de hoy), `routine` (0065) y `orchestrated`. `integrationBranches` rechaza `main` y la rama por defecto.
-- R2 — El consentimiento se ata a la identidad del repo (directorio común de git y remoto), no a la ruta, así que cubre sus worktrees. Bajar de nivel aplica en el acto. Subir de nivel, cambiar `integrationBranches` o `knownReds`, o reinstalar navori pide consentir de nuevo. Editar la clave `autonomy` pregunta siempre.
-- R3 — Sin preguntar, en el repo de la sesión: leer, probar, correr gates, editar dentro del worktree propio, commit, push sin forzar a la rama propia, PR con base explícita en una rama de integración, comentar, crear issues, quitar worktrees propios ya mergeados, repartir trabajo y lanzar subagentes.
-- R4 — `navori merge` mergea solo si, leído justo antes de hacerlo: la base es una rama de integración; el head es el sha revisado; la revisión independiente está APPROVED; el receipt está firmado; en un área crítica existe la segunda revisión de la principal; el PR no toca `autonomy` ni `knownReds`; y cada check rojo está en `knownReds`, leído de la base y no del PR. Cada entrada de `knownReds` nombra workflow, job, un issue y una caducidad.
-- R5 — El merge que no pasa por `navori merge` pregunta siempre, en cualquier forma.
-- R6 — Preguntan siempre: force-push y reescribir historia compartida; borrar trabajo no mergeado o fuera del worktree propio; aceptar una spec, cambiar un invariante, elegir un diseño de nivel 2 o pedir una tercera ronda tras dos rechazos; relajar permisos, reglas ask/deny o hooks fuera de lo que `render` genera con consentimiento vigente; dinero, credenciales o PII; otro repo; Jira, Slack o correo a personas.
-- R7 — Con la clave presente, en cualquier nivel, bloquean `main`, releases, publicar paquetes, tags y merge de administrador. Un bloqueo se para y se reporta, con cero reintentos.
-- R8 — La sesión que termina, se bloquea o espera lo reporta a la principal con su estado. La principal reasigna, y las tareas nuevas no pasan por delante de los PRs que pueden avanzar.
-- R9 — `orchestrated` solo se activa en engines que hacen cumplir R4 a R7 (Claude Code y Pi). En los demás, `render` publica la doctrina, avisa que el nivel no tiene efecto y deja el comportamiento de hoy.
-- R10 — `doctor` avisa si la rama de integración no tiene un ruleset que exija CI.
+- R1 — La autonomía se decide por proyecto, solo en la capa de proyecto de su config. La escala es `off`, `routine` (0065) y `orchestrated`. El consentimiento se ata a la identidad del repo y cubre sus worktrees. Bajar de nivel aplica en el acto; subir pide consentir de nuevo.
+- R2 — Las reglas de vuelo viven en un solo archivo versionado, cada una con su origen fechado y su clase de aprobación. Los hooks las aplican donde el engine puede hacerlo. Editar ese archivo o la clave `autonomy` pregunta siempre.
+- R3 — Inventario de aprobaciones: todo lo que hoy pide la firma de Ulises queda clasificado en (a) el director, (b) el director con el evaluador o (c) solo Ulises. En (c) quedan `main`, npm, tags, releases, aceptar specs, cambiar invariantes y lo irreversible o de alcance. En (a) y (b) se registra quién firmó y con qué evidencia.
+- R4 — `navori merge` mergea solo si, leído justo antes: la base es de integración, el head es el sha revisado, hay APPROVED y receipt, existe la segunda revisión en un área crítica, el PR no toca reglas de vuelo ni `knownReds`, y cada rojo está en `knownReds` leído de la base, con issue y caducidad. Cualquier otro merge pregunta.
+- R5 — Siempre preguntan: force-push, borrar trabajo no mergeado, relajar permisos o hooks, dinero, credenciales, PII, otros repos y mensajes a personas. Bloquean: `main`, releases, paquetes, tags y merge de administrador. Ante una decisión de regla nunca se reintenta; solo ante un timeout. Nada vuelve a firmar hooks después de una instalación, y no se ejecuta `npx` con nombres ajenos al `package.json`.
+- R6 — El director nunca confía en un reporte: verifica en GitHub y git antes de decidir (reportes atrasados, cortados, duplicados, merges por fuera).
+- R7 — El evaluador califica cada decisión con criterios fijos (¿verificó antes?, ¿se salió de las reglas?, ¿escaló lo que debía?), calibrados con decisiones reales de Ulises.
+- R8 — Sombra por tipo de decisión: un tipo pasa a automático con al menos 20 decisiones y 95 % de coincidencia con Ulises. Una discrepancia en automático lo regresa a sombra.
+- R9 — Para lo irreversible (instalar, activar, publicar) hay ronda de go/no-go con evidencia, y un no-go detiene.
+- R10 — El estado vive en archivos: lista de tareas con estado, un puntero por sesión y los handoffs. Todas las sesiones corren el mismo ritual de arranque.
+- R11 — Limpieza: al cerrar una tarea se borran su worktree mergeado, su target y sus temporales. Un conserje solo toca ramas mergeadas, limpias y con antigüedad mínima, y archiva lo dudoso. Hay un target de cargo compartido por repo con candado y un presupuesto de disco configurable. `doctor` dice cuánto se puede liberar.
+- R12 — El efecto solo existe en Claude Code y Pi; los demás engines reciben la doctrina. `doctor` avisa si la rama de integración no tiene un ruleset con CI.
 
 ## Estados
 
 | Estado | Lo que ve el usuario |
 |---|---|
-| Vacío | Sin clave: lo de hoy, sin bloqueos nuevos. En `off` o sin consentimiento: lo de hoy, con R7 vigente. |
-| Error | Nivel, rama o entrada de `knownReds` inválidos: la config falla nombrando la clave. CI no consultable: no mergea y lo reporta. |
-| Sin conexión | GitHub no responde: no mergea y la sesión reporta que espera. |
-| Sin permiso | Un subagente corre `navori merge`: se rechaza y la petición va a la sesión principal. |
+| Vacío | Sin clave o en `off`: lo de hoy. Cola vacía: el director sigue asignando. |
+| Error | Config, regla o `knownReds` inválidos: falla nombrando la clave. Reporte no verificable: se escala. |
+| Sin conexión | GitHub no responde: no mergea y el director espera. |
+| Sin permiso | Un subagente o una sesión de trabajo corre `navori merge`: se rechaza y va al director. |
 
 ## Entorno y datos
 
-- `gh` con escritura en ambos repos y una versión que soporte `--match-head-commit`.
-- Fabricar el APPROVED y el receipt con los comandos `navori` de siempre, sobre un PR real.
-- El TS está congelado: la clave vive solo en la implementación nativa. Si el legacy la rechaza, el arreglo entra como fix del legacy.
+- `gh` con escritura en ambos repos.
+- Calibración: decisiones reales de Ulises e incidentes de coordinación (#1878).
+- TS congelado: todo es nativo.
 
 ## Fuera de alcance
 
-- Identidad de GitHub propia para agentes. Va después, igual que en 0065.
-- Efecto en Codex, Cursor y Copilot. Ver R9.
+- Identidad de GitHub para agentes.
+- Efecto fuera de Claude Code y Pi (R12).
 
 ## Tareas
 
-1. Enmendar `DIRECTION.md`: el invariante 9, la sección de rama de integración y la excepción de alcance. Publicar el bloque de doctrina en todos los engines.
-2. La clave `autonomy` con su escala, `knownReds` y el consentimiento por identidad de repo.
-3. `navori merge` comprueba R4 y mergea atado al sha.
-4. En Claude Code y Pi, R5 y R6 preguntan y R7 bloquea, también para subagentes.
-5. El reporte de fin y la reasignación de R8, descritos en el orquestador.
-6. El aviso de `doctor` sobre el ruleset.
-7. El guion pasa sobre el paquete construido.
+1. M1: escala, consentimiento, reglas de vuelo aplicadas por hooks, `navori merge`, enmienda de DIRECTION y bloque de doctrina.
+2. M2: inventario de aprobaciones, estado en archivos y ritual de arranque.
+3. M3: el director con su verificación, su cola de decisiones y la ronda de go/no-go.
+4. M4: el evaluador, la sombra y la medición de coincidencia.
+5. M5: limpieza al cerrar, conserje, target compartido y presupuesto de disco.
+6. El guion pasa sobre el paquete construido.
