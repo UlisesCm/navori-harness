@@ -115,6 +115,35 @@ if [ "$navori_agent_type" != "implementer" ]; then
   exit 0
 fi
 
+# SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
+# comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
+# field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
+# stdout, exit 0; everything else: the reason on stderr, exit 2 — byte for byte like the native
+# `payload::unreadable_evaluation` / `runner::safe_failure`.
+nv_fail_safe() {
+  nv_safe_failure_plan implementer-no-markdown "$1" "$2"
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+}
+# A field this lane extracted as an empty value but that the payload carries as a non-empty string.
+nv_unreadable_field() {
+  [ -z "$(payload_field "$1")" ] && payload_unreadable "$1"
+}
+
+# UTF-8 BOUNDARY (#1895): the sed fallback now reads invalid bytes (LC_ALL=C) instead of emptying the
+# field, and the byte-sensitive tools below misbehave on them (BSD grep returns 1 on an invalid line,
+# so no rule would match). Refuse them, as the native hook does.
+if ! nv_payload_utf8; then
+  nv_fail_safe "a payload field is not valid UTF-8" 0
+fi
+
 navori_tool=$(nv_tool)
 
 # Closed list of AI-doctrine prefixes (R49), relative to the repo root.
@@ -237,6 +266,20 @@ case "$navori_tool" in
     # Codex's `apply_patch` can touch several files in ONE call (Add/Update/
     # Delete/Move headers in the same patch); `nv_edited_paths` yields one per
     # line, so every one of them is checked, not just the first.
+    # An empty path is "not Markdown" only when the payload has none: a path the lane could not
+    # read (`\uXXXX`) would otherwise be allowed unseen (#1895).
+    if [ "$nv_engine" = codex ]; then
+      if nv_unreadable_field tool_input.command; then
+        nv_fail_safe "tool_input.command could not be read without jq or node" 1
+      fi
+    else
+      if nv_unreadable_field tool_input.file_path; then
+        nv_fail_safe "tool_input.file_path could not be read without jq or node" 1
+      fi
+      if nv_unreadable_field tool_input.notebook_path; then
+        nv_fail_safe "tool_input.notebook_path could not be read without jq or node" 1
+      fi
+    fi
     while IFS= read -r navori_path; do
       [ -n "$navori_path" ] || continue
       if is_md_path "$navori_path" && ! is_doctrine_path "$navori_path"; then
@@ -251,6 +294,9 @@ EOF
     ;;
   NotebookEdit)
     navori_path=$(payload_field tool_input.notebook_path)
+    if [ -z "$navori_path" ] && payload_unreadable tool_input.notebook_path; then
+      nv_fail_safe "tool_input.notebook_path could not be read without jq or node" 1
+    fi
     if is_md_path "$navori_path" && ! is_doctrine_path "$navori_path"; then
       block "NotebookEdit sobre '$navori_path'"
     fi
@@ -267,6 +313,9 @@ EOF
 esac
 
 cmd=$(extract_cmd)
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_fail_safe "tool_input.command could not be read without jq or node" 1
+fi
 if [ -z "$cmd" ]; then
   navori_audit_verdict="skip"
   navori_audit_reason="sin comando que inspeccionar"

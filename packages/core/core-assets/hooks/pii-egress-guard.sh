@@ -65,12 +65,20 @@ payload_fields navori_tool=tool_name navori_url=tool_input.url navori_query=tool
   local _texts=""
   case "$navori_tool" in
     WebFetch)
-      [ -n "$navori_url" ] || exit 0
+      # An empty URL is "nothing to check" only when the payload carries none; one the sed
+      # fallback could not read (`\uXXXX`) is "could not verify" -> exit 1 -> the block below (#1895).
+      if [ -z "$navori_url" ]; then
+        payload_unreadable tool_input.url && exit 1
+        exit 0
+      fi
       _pii_local "${navori_url#*://}" && exit 0
       _texts="$navori_url"
       ;;
     WebSearch)
-      [ -n "$navori_query" ] || exit 0
+      if [ -z "$navori_query" ]; then
+        payload_unreadable tool_input.query && exit 1
+        exit 0
+      fi
       _texts="$navori_query"
       ;;
     *) exit 0 ;;

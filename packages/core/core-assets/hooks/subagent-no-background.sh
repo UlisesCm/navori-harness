@@ -111,6 +111,30 @@ payload_load
 # One extraction for the three fields the shell lane reads (spec 0054 R22).
 payload_fields navori_tool=tool_name navori_bg=tool_input.run_in_background cmd=tool_input.command
 
+# SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
+# comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
+# field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
+# stdout, exit 0; everything else: the reason on stderr, exit 2 — byte for byte like the native
+# `payload::unreadable_evaluation` / `runner::safe_failure`.
+nv_fail_safe() {
+  nv_safe_failure_plan subagent-no-background "$1" "$2"
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+}
+
+# UTF-8 BOUNDARY (#1895): the sed fallback reads invalid bytes raw (LC_ALL=C), and `${#cmd}` plus every
+# `grep`/`sed` below misbehave on them. Refuse them, as the native hook does.
+if ! nv_payload_utf8; then
+  nv_fail_safe "a payload field is not valid UTF-8" 0
+fi
+
 block() {
   echo "[navori] BLOCKED by subagent-no-background: $1" >&2
   echo "[navori] a subagent does not background its own work (verify-before-done: run chained steps one by one in the foreground, or report Status: BLOCKED)." >&2
@@ -135,9 +159,12 @@ if [ "$navori_bg" = "true" ]; then
   block "Bash run_in_background dentro de un subagente"
 fi
 
-# SHELL LANE. `cmd` is read only here, past the cheap gates above: a payload
-# with no command (or a jq/node-less host that cannot extract it) has nothing to
-# inspect and falls through to allow, the same fail-open posture as the rest.
+# SHELL LANE. `cmd` is read only here, past the cheap gates above: a payload with no command has
+# nothing to inspect and falls through to allow. A command string the sed fallback could not read
+# (`\uXXXX`, an invalid escape) is NOT "no command": it fails safe (#1895).
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_fail_safe "tool_input.command could not be read without jq or node" 1
+fi
 if [ -n "$cmd" ]; then
   if [ "${#cmd}" -gt "$CMD_MAX" ]; then
     block "comando demasiado grande para inspeccionarlo (${#cmd} > ${CMD_MAX})"

@@ -44,6 +44,34 @@ navori_audit_on_exit() {
 }
 trap navori_audit_on_exit EXIT
 
+# SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
+# comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
+# field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
+# stdout, exit 0; everything else: the reason on stderr, exit 2 — byte for byte like the native
+# `payload::unreadable_evaluation` / `runner::safe_failure`.
+nv_fail_safe() {
+  nv_safe_failure_plan master-accept-confirm "$1" "$2"
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+}
+
+# UTF-8 BOUNDARY (#1895): see `comment-draft-confirm.sh`.
+if ! nv_payload_utf8; then
+  nv_fail_safe "command is not valid UTF-8" 0
+fi
+
+# An empty command is "nothing to inspect" only when the payload carries no command string; one the
+# sed fallback could not read fails safe (#1895), after `has_trigger_token` like the sibling hooks.
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_fail_safe "tool_input.command could not be read without jq or node" 1
+fi
 [ -n "$cmd" ] || exit 0
 
 # Same boundary as D6/R43: a command after `&&`, `;`, `|`, in a subshell or a
