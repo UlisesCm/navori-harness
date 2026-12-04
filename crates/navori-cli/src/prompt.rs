@@ -147,6 +147,8 @@ pub(crate) struct Terminal;
 
 impl Ask for Terminal {
     fn confirm(&mut self, message: &str, default: bool) -> Result<Answer<bool>, PromptError> {
+        // The device (and with it the `SIGINT` scope) is dropped when this returns, before any
+        // caller writes: a Ctrl-C left over from the question kills the process right there.
         let mut device = TermDevice::open()?;
         confirm(&mut device, message, default).map_err(PromptError::Io)
     }
@@ -199,11 +201,15 @@ impl Device for TermDevice {
         let key = self.term.read_key_raw();
         // A signal wakes the read with an error that console reports as Ctrl-C; one that landed
         // between two reads is still a cancel.
-        if self.read.hit() { Ok(Key::CtrlC) } else { key }
+        if self.read.take_hit() {
+            Ok(Key::CtrlC)
+        } else {
+            key
+        }
     }
 
     fn interrupted(&self) -> bool {
-        self.read.hit()
+        self.read.take_hit()
     }
 
     fn width(&self) -> usize {
@@ -269,17 +275,38 @@ impl ReadScope {
         Self(flags)
     }
 
-    fn hit(&self) -> bool {
-        self.0.is_some_and(|f| f.hit.load(Ordering::SeqCst))
+    /// Whether a `SIGINT` arrived, consuming it: a signal that cancels a question is answered by
+    /// the question ("Abortado", exit 0) and must not be delivered again when the scope ends.
+    fn take_hit(&self) -> bool {
+        self.0.is_some_and(|f| f.hit.swap(false, Ordering::SeqCst))
     }
 }
 
 impl Drop for ReadScope {
     fn drop(&mut self) {
         if let Some(flags) = self.0 {
-            flags.outside.store(true, Ordering::SeqCst);
+            close_scope(flags, deliver_default_sigint);
         }
     }
+}
+
+/// Ends a scope: the default action is armed again and a `SIGINT` no question consumed (typed in
+/// the cooked gap after the last answer, where it only set the flag) is delivered, so a Ctrl-C
+/// before the command's writes is not lost.
+fn close_scope(flags: &SigintFlags, deliver: impl FnOnce()) {
+    flags.outside.store(true, Ordering::SeqCst);
+    if flags.hit.swap(false, Ordering::SeqCst) {
+        deliver();
+    }
+}
+
+/// Terminates the process by `SIGINT` itself. `emulate_default_handler` applies the default
+/// action for this one delivery, so it does not depend on the order of the registered handlers
+/// (a plain `raise` would only set the flag again) and leaves them in place: they live in a
+/// `OnceLock` and later scopes need them.
+fn deliver_default_sigint() {
+    // Only returns if there is no default termination to emulate; nothing more to do then.
+    let _ = signal_hook::low_level::emulate_default_handler(SIGINT);
 }
 
 /// What a key did to a question.
@@ -866,15 +893,45 @@ mod tests {
         {
             let scope = ReadScope::enter();
             assert!(!flags.outside.load(Ordering::SeqCst));
-            assert!(!scope.hit());
+            assert!(!scope.take_hit());
             signal_hook::low_level::raise(SIGINT).expect("raise");
-            assert!(scope.hit(), "a SIGINT during the read is seen, not fatal");
+            // Consumed as a cancel would: the drop below must not deliver it, or the runner dies.
+            assert!(
+                scope.take_hit(),
+                "a SIGINT during the read is seen, not fatal"
+            );
         }
         assert!(
             flags.outside.load(Ordering::SeqCst),
             "the default action is back after the read"
         );
         // A new read starts clean.
-        assert!(!ReadScope::enter().hit());
+        assert!(!ReadScope::enter().take_hit());
+    }
+
+    // A real SIGINT would kill the runner, so the delivery is injected and counted.
+    #[test]
+    fn a_sigint_nobody_consumed_is_delivered_when_the_scope_closes() {
+        let delivered = |hit: bool, consumed: bool| {
+            let flags = SigintFlags {
+                outside: Arc::new(AtomicBool::new(false)),
+                hit: Arc::new(AtomicBool::new(hit)),
+            };
+            if consumed {
+                assert!(flags.hit.swap(false, Ordering::SeqCst));
+            }
+            let mut calls = 0;
+            close_scope(&flags, || calls += 1);
+            assert!(flags.outside.load(Ordering::SeqCst), "default armed again");
+            assert!(!flags.hit.load(Ordering::SeqCst), "flag cleared");
+            calls
+        };
+        assert_eq!(delivered(true, false), 1, "left set: delivered once");
+        assert_eq!(
+            delivered(true, true),
+            0,
+            "consumed by a cancel: not delivered"
+        );
+        assert_eq!(delivered(false, false), 0, "nothing arrived: not delivered");
     }
 }

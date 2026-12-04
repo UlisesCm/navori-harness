@@ -178,6 +178,24 @@ impl Pty {
     /// byte. `stty -a` reads the termios of a duplicate of the PTY master, polled until a
     /// deadline, never a fixed wait. (`echo` is no signal: the PTY starts with it off.)
     fn ready(&mut self) {
+        self.wait_for_tty("never read keys", |flags| {
+            flags.contains("-icanon") && flags.contains("-isig")
+        });
+    }
+
+    /// Waits until the terminal is cooked again (`icanon` and `isig` on, matched as whole words:
+    /// `-icanon` contains `icanon`), the state after the child's last question. A Ctrl-C sent
+    /// earlier meets raw mode, where it is an unread byte instead of a SIGINT.
+    fn cooked(&mut self) {
+        self.wait_for_tty("never went back to cooked mode", |flags| {
+            let on = |name: &str| flags.split_whitespace().any(|word| word == name);
+            on("icanon") && on("isig")
+        });
+    }
+
+    /// Polls `stty -a` on a duplicate of the PTY master, draining it meanwhile, until `done` holds
+    /// for its output or a deadline passes.
+    fn wait_for_tty(&mut self, what: &str, done: impl Fn(&str) -> bool) {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
             let master = self
@@ -192,12 +210,12 @@ impl Pty {
                 .output()
                 .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
                 .expect("stty");
-            if flags.contains("-icanon") && flags.contains("-isig") {
+            if done(&flags) {
                 return;
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "{} never read keys; saw:\n{}",
+                "{} {what}; saw:\n{}",
                 self.label,
                 self.seen
             );
@@ -436,6 +454,8 @@ fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
             pty.send(b"y");
             // The submit frame is drawn before the copy starts, with the terminal back in cooked mode.
             pty.expect("│  Yes");
+            // The submit frame is drawn while the tty is still raw: wait for cooked mode.
+            pty.cooked();
             pty.send(b"\x03");
             assert_eq!(pty.finish(), 130, "{kind} {side:?}:\n{}", pty.seen);
         }
