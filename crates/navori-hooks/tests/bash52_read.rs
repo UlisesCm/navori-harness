@@ -183,13 +183,13 @@ fn render_guard(pi_rules: &str) -> Result<String, Box<dyn Error>> {
 }
 
 /// Run the rendered guard at `script` with a `PATH` that holds no `jq` and no `node`: the `sed`
-/// extraction hands the raw bytes to the loops. Returns the exit status and stderr.
+/// extraction hands the raw bytes to the loops. Returns the exit status, stdout and stderr.
 fn run_guard(
     scratch: &Path,
     script: &Path,
     cwd: &Path,
     payload: &[u8],
-) -> Result<(i32, String), Box<dyn Error>> {
+) -> Result<(i32, String, String), Box<dyn Error>> {
     let bin = scratch.join("bin");
     if !bin.exists() {
         fs::create_dir_all(&bin)?;
@@ -231,6 +231,7 @@ fn run_guard(
     let output = child.wait_with_output()?;
     Ok((
         output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stdout).into_owned(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     ))
 }
@@ -278,34 +279,53 @@ fn git(dir: &Path, args: &[&str]) -> TestResult {
     Ok(())
 }
 
+/// What the guard says for a command that is not valid UTF-8 (#1874), as native `safe_failure`.
+const NOT_UTF8: &str = "command is not valid UTF-8";
+
 #[test]
-fn the_pi_deny_rules_see_the_segment_after_an_incomplete_sequence() -> TestResult {
+fn the_pi_deny_rules_see_the_segment_after_a_multibyte_character_and_refuse_invalid_bytes()
+-> TestResult {
     let scratch = Scratch::new("pi")?;
     let project = scratch.0.join("project");
     let script = project.join(".pi/navori/hooks/guard-destructive.sh");
     fs::create_dir_all(script.parent().ok_or("hooks")?)?;
     fs::write(&script, render_guard("'deny rm -rf /tmp/x'")?)?;
-    // The second segment is denied by the shared rule; the first ends in an incomplete sequence.
-    let (status, why) = run_guard(
+    // Valid UTF-8 (`é`): the second segment is denied by the shared rule.
+    let (status, _, why) = run_guard(
         &scratch.0,
         &script,
         &project,
-        &payload(&project, b"echo x\xe9; rm -rf /tmp/x"),
+        &payload(&project, "echo xé; rm -rf /tmp/x".as_bytes()),
     )?;
     assert_eq!(status, 2, "the Pi deny rule did not see the segment: {why}");
+    assert!(
+        why.contains("shared permission deny rule"),
+        "not the rule: {why}"
+    );
     // Control: the same payload without the rule is allowed (the deny came from the rule).
-    let (control, _) = run_guard(
+    let (control, _, _) = run_guard(
+        &scratch.0,
+        &script,
+        &project,
+        &payload(&project, "echo xé; echo y".as_bytes()),
+    )?;
+    assert_eq!(control, 0);
+    // An incomplete sequence is never evaluated: Pi exits 2 with the reason, even for `echo`.
+    let (invalid, stdout, why) = run_guard(
         &scratch.0,
         &script,
         &project,
         &payload(&project, b"echo x\xe9; echo y"),
     )?;
-    assert_eq!(control, 0);
+    assert_eq!(invalid, 2, "{why}");
+    assert_eq!(stdout, "");
+    assert!(why.contains(NOT_UTF8), "{why}");
     Ok(())
 }
 
 #[test]
-fn the_discard_rule_sees_the_segment_after_an_incomplete_sequence() -> TestResult {
+fn the_discard_rule_sees_the_segment_after_a_multibyte_character_and_invalid_bytes_ask()
+-> TestResult {
     let scratch = Scratch::new("discard")?;
     let project = scratch.0.join("project");
     let script = project.join(".claude/hooks/guard-destructive.sh");
@@ -316,11 +336,26 @@ fn the_discard_rule_sees_the_segment_after_an_incomplete_sequence() -> TestResul
     git(&project, &["add", "work.txt"])?;
     git(&project, &["commit", "-q", "-m", "init"])?;
     fs::write(project.join("work.txt"), "two\n")?;
-    // `git reset --hard` in a dirty repository discards work: denied, after an incomplete
-    // sequence as well as plain.
-    for command in [&b"echo x\xe9; git reset --hard"[..], b"git reset --hard"] {
-        let (status, why) = run_guard(&scratch.0, &script, &project, &payload(&project, command))?;
-        assert_eq!(status, 2, "{:?}: {why}", String::from_utf8_lossy(command));
+    // `git reset --hard` in a dirty repository discards work: denied, after a multibyte
+    // character (valid UTF-8) as well as plain.
+    for command in ["echo xé; git reset --hard", "git reset --hard"] {
+        let (status, _, why) = run_guard(
+            &scratch.0,
+            &script,
+            &project,
+            &payload(&project, command.as_bytes()),
+        )?;
+        assert_eq!(status, 2, "{command:?}: {why}");
     }
+    // Invalid bytes are not evaluated: Claude asks with the native JSON and exits 0.
+    let (status, stdout, why) = run_guard(
+        &scratch.0,
+        &script,
+        &project,
+        &payload(&project, b"echo x\xe9; git reset --hard"),
+    )?;
+    assert_eq!(status, 0, "{why}");
+    assert!(stdout.contains(r#""permissionDecision":"ask""#), "{stdout}");
+    assert!(stdout.contains(NOT_UTF8), "{stdout}");
     Ok(())
 }
