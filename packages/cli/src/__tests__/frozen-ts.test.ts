@@ -31,9 +31,10 @@ interface Frozen {
   readPin: (path?: string) => string;
   overlayRoots: (repo: string) => string[];
   overlayHash: (repo: string) => string;
-  overlay: (root: string, repo?: string) => boolean;
+  overlay: (root: string, repo?: string, commit?: string) => boolean;
   prepare: (opts?: { commit?: string; dir?: string; repo?: string }) => Prepared;
   formatEnv: (result: { root: string; cli: string }) => string;
+  frozenStepEnv: (prepareFn?: () => { root: string; cli: string }) => Record<string, string>;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -172,6 +173,70 @@ describe("overlay never deletes", () => {
   });
 });
 
+/** Commits everything under `repo` (a git repo is created if needed); returns the commit. */
+function commitAll(repo: string): string {
+  const git = (...args: string[]): string => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+      cwd: repo,
+      encoding: "utf8",
+    });
+    expect(r.status, r.stderr).toBe(0);
+    return r.stdout.trim();
+  };
+  git("init", "-q");
+  git("add", "-f", ".");
+  git("commit", "-q", "-m", "pin");
+  return git("rev-parse", "HEAD");
+}
+
+describe("overlay resets to the pin", () => {
+  it("drops a post-pin asset dev retired, keeps a pin asset dev retired, in a reused tree", () => {
+    const repo = fakeRepo();
+    write(join(repo, "packages", "core", "core-assets", "pin-only.txt"), "pin");
+    const commit = commitAll(repo);
+    const root = fakeFrozenTree();
+    // A previous apply left a post-pin asset (dev has since retired it) in the tree.
+    write(join(root, "packages", "core", "core-assets", "post-pin.txt"), "later");
+    write(join(root, "packages", "plugins", "late", "plugin.json"), "{}");
+    rmSync(join(repo, "packages", "core", "core-assets", "pin-only.txt"));
+
+    expect(frozen.overlay(root, repo, commit)).toBe(true);
+    const assets = join(root, "packages", "core", "core-assets");
+    expect(existsSync(join(assets, "post-pin.txt"))).toBe(false);
+    expect(existsSync(join(root, "packages", "plugins", "late"))).toBe(false);
+    expect(existsSync(join(assets, "stale.txt"))).toBe(false);
+    expect(readFileSync(join(assets, "pin-only.txt"), "utf8")).toBe("pin");
+    expect(readFileSync(join(assets, "a.txt"), "utf8")).toBe("a1");
+  });
+
+  it("resets a tree whose stamp predates the reset, even when its hash matches the current data", () => {
+    const repo = fakeRepo();
+    const commit = commitAll(repo);
+    const root = fakeFrozenTree();
+    // The code before #1894 overlaid without deleting and stamped the bare data hash.
+    write(join(root, "packages", "core", "core-assets", "retired.txt"), "left over");
+    write(join(root, ".overlay"), frozen.overlayHash(repo));
+
+    expect(frozen.overlay(root, repo, commit)).toBe(true);
+    expect(existsSync(join(root, "packages", "core", "core-assets", "retired.txt"))).toBe(false);
+    expect(frozen.overlay(root, repo, commit)).toBe(false);
+  });
+});
+
+describe("frozenStepEnv", () => {
+  it("returns the two variables of the prepared tree and lets a prepare error through", () => {
+    expect(frozen.frozenStepEnv(() => ({ root: "/r", cli: "/r/cli.js" }))).toEqual({
+      NAVORI_FROZEN_TS: "/r",
+      NAVORI_TS_CLI: "/r/cli.js",
+    });
+    expect(() =>
+      frozen.frozenStepEnv(() => {
+        throw new Error("commit x is not available");
+      }),
+    ).toThrow(/not available/);
+  });
+});
+
 /** A throw-away git repo with one commit that has no TS tree. */
 function repoWithoutTs(): { repo: string; commit: string } {
   const repo = tmp();
@@ -199,8 +264,8 @@ describe("prepare", () => {
 
   it("reuses a tree whose stamp matches, without fetching or building", () => {
     const repo = fakeRepo();
+    const commit = commitAll(repo);
     const dir = tmp();
-    const commit = sha("a");
     const root = join(dir, commit);
     write(join(root, ".ready"), stamp(commit));
     write(join(root, "packages", "cli", "scripts", "copy-assets.mjs"), "");
