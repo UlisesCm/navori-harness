@@ -801,6 +801,10 @@ fn sync_ctrl_c_after_the_first_block_writes_nothing() {
             "{side}: the accepted block A was not written"
         );
     }
+    // Deliberate divergence (spec 0067, accepted by the coordinator on 4 Dec): the first cancel
+    // ends the run, so Rust never shows the file question the TS still asks.
+    assert!(ts.seen.contains(ASK_FILE), "TS: {}", ts.seen);
+    assert!(!rust.seen.contains(ASK_FILE), "Rust: {}", rust.seen);
 }
 
 /// R8: with no conflicts, the "apply changes?" gate takes "no" on Enter (the intended divergence
