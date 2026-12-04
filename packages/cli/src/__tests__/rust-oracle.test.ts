@@ -61,7 +61,7 @@ interface Oracle {
   RECORDINGS_DIR: string;
   stubEnv: (work: string, tools: string[], pathValue: string) => Record<string, string>;
   readAreaCases: (dir: string) => OracleCase[];
-  normalizeText: (text: string) => string;
+  normalizeText: (text: string, workDirs?: readonly string[]) => string;
   maskSide: (
     text: string,
     side: "ts" | "rust",
@@ -477,6 +477,42 @@ describe("rust oracle", () => {
       expect(n(m.variantA), `${rule.name}: format variant`).not.toBe(n(m.variantB));
       expect(n(m.variantA)).not.toContain(rule.token);
     }
+  });
+
+  // Covers: R8
+  it("WORKDIR oculta solo el directorio base de esta corrida, en su forma real y en la cruda", () => {
+    const real = "/private/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const raw = "/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const dirs = [real, raw];
+    const n = (text: string): string => oracle.normalizeText(text, dirs);
+    const line = (base: string, tail: string, before = "de", dir = "backups"): string =>
+      `│  Se restaurarán 2 archivo(s) ${before} ${base}/${dir}/x en ${base}/repo:\n${tail}\n`;
+    // the exact base and its raw form are replaced: a short and a long spelling are equal
+    expect(n(line(real, "ok"))).toBe(n(line(raw, "ok")));
+    expect(n(line(real, "ok"))).toBe(
+      n(
+        line("/tmp/navori-rust-oracle-aB3dE9", "ok").replaceAll(
+          "/tmp/navori-rust-oracle-aB3dE9",
+          real,
+        ),
+      ),
+    );
+    expect(n(line(real, "ok"))).toContain("@WORK@/backups/x en @WORK@/repo:");
+    // without the run's dirs nothing is replaced
+    expect(oracle.normalizeText(line(real, "ok"))).toContain(real);
+    // another oracle-looking directory is NOT this run's: it stays visible
+    const other = "/tmp/navori-rust-oracle-Zy8xW2";
+    expect(n(`x ${other}/repo\n`)).toBe(`x ${other}/repo\n`);
+    expect(n(`x ${real}2/repo\n`)).toBe(`x ${real}2/repo\n`);
+    // a path glued before the base keeps its characters: `b=` does not disappear
+    expect(n(`a/b=${real}/repo\n`)).toBe("a/b=@WORK@/repo\n");
+    expect(n(`/pre${real}/repo\n`)).toBe(`/pre${real}/repo\n`);
+    // a real difference next to the path (before it, after it) or in the tail still shows
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "no")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "del")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "de", "bkups")));
+    // text outside the work dir keeps its own path
+    expect(n("/etc/hosts\n")).toBe("/etc/hosts\n");
   });
 
   // Covers: R8

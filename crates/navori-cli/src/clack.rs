@@ -1,6 +1,5 @@
 //! `@clack/prompts` output without color, at its default 80 columns, for the native commands that
-//! print through it (spec 0060). Interactive prompts are never reproduced: a command that would
-//! prompt delegates.
+//! print through it (spec 0060). The questions themselves are drawn by [`crate::prompt`].
 
 use std::io::IsTerminal as _;
 
@@ -11,9 +10,15 @@ use crate::native_io::Output;
 /// without `NO_COLOR`, and `TERM` is not `linux`.
 #[must_use]
 pub(crate) fn plain_output() -> bool {
+    !std::io::stdout().is_terminal() && env_plain()
+}
+
+/// [`plain_output`] without the TTY condition: what `FORCE_COLOR`, `CI` and `TERM` decide. The
+/// commands that ask natively use it, since a terminal no longer sends them to the TS (spec 0067).
+#[must_use]
+pub(crate) fn env_plain() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some();
-    !std::io::stdout().is_terminal()
-        && !set("FORCE_COLOR")
+    !set("FORCE_COLOR")
         && (set("NO_COLOR") || !set("CI"))
         && std::env::var_os("TERM").is_none_or(|t| t != "linux")
 }
@@ -82,6 +87,12 @@ impl Clack {
     pub(crate) fn cancel(&mut self, message: &str) {
         self.out.stdout.push_str(&format!("└  {message}\n\n"));
         self.out.code = 1;
+    }
+
+    /// `p.cancel(message)` after a question answered no or cancelled: clack does not exit, so the
+    /// command returns and the exit code stays 0.
+    pub(crate) fn abort(&mut self, message: &str) {
+        self.out.stdout.push_str(&format!("└  {message}\n\n"));
     }
 
     /// `p.log.message(text, { symbol })` (and `info`, `warn`, ...): a bar line, then the first

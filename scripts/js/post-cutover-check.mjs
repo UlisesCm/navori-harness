@@ -21,8 +21,8 @@ import { frozenStepEnv } from "./frozen-ts.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails or the whole run exceeds its host's R18 budget: 900 s on the reference machine
- * (temporary, #1881 brings it back to 300 s), 600 s on CI (`GITHUB_ACTIONS=true`).
+ * step fails or the whole run exceeds its host's R18 budget: 500 s on the reference machine
+ * (temporary exception, #1891), 600 s on CI (`GITHUB_ACTIONS=true`).
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");

@@ -342,7 +342,12 @@ function readEvents(spool) {
  * @returns {Record<string, string>}
  */
 export function nativeCaseEnv(env, platform = process.platform) {
-  return platform === "darwin" ? { ...env, LC_ALL: "C" } : env;
+  // The gate full saturates the machine itself (cargo test + the oracle shards, load 6 -> 19), so the
+  // native host-fact probe (250 ms) expires and defers a hook that is eligible. The oracle compares
+  // verdicts, not latency (latency is R17, `bench:hooks`), so the native child gets a wider probe
+  // budget. The binary only widens it and caps it at 5000 ms; `doctor` warns when it is set.
+  const widened = { ...env, NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "4000" };
+  return platform === "darwin" ? { ...widened, LC_ALL: "C" } : widened;
 }
 
 /**
