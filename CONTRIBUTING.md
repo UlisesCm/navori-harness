@@ -95,6 +95,11 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
 - **Build and test with cargo as well as bun:** `cargo fmt --check`,
   `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`.
   The toolchain is pinned in `rust-toolchain.toml`.
+- **The cargo target stays in the worktree:** do not export `CARGO_TARGET_DIR` to a path outside
+  the checkout (such as `~/.cache/...`). `worktree-reclaim` removes a merged worktree together with
+  its `target/`, but nothing reclaims an external one, and those directories filled the disk
+  (#1917). One target per worktree also keeps the oracle on the right binary: it reads
+  `$CARGO_TARGET_DIR/debug/navori-rust`, so a target shared by two branches serves the wrong one.
 - **Hooks:** `crates/navori-hooks` is the source of a native hook. Its rendered copies in `.claude/hooks`
   and `.pi/navori/hooks`, their signed `navori:native-hook` header and the hashes in
   `crates/ported.json` are regenerated with `bun run rust:hooks-sync`, never by hand. After a merge
