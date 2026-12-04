@@ -226,12 +226,16 @@ fn a_jq_init_file_defers_the_host_before_any_probe() -> TestResult {
         .err()
         .ok_or("a host with ~/.jq must defer")?;
     assert!(error.0.contains("$HOME/.jq"), "{error}");
-    // The same host without the file is eligible (when the machine's own tools are).
+    // The same host without the file is eligible: any error fails, not only the `~/.jq` one
+    // (#1913). The knob keeps a loaded runner's probe deadline out of it, as in the other
+    // eligibility tests (#1910).
     fs::remove_file(temp.0.join(".jq"))?;
-    let deferred = collect_cached(request(&script, &source, &env), &temp.0, PROBE_LIMITS, None)
-        .err()
-        .is_some_and(|error| error.0.contains("$HOME/.jq"));
-    assert!(!deferred);
+    env.push((
+        PROBE_EXTRA_MS_VAR.into(),
+        PROBE_EXTRA_MS_CAP.to_string().into(),
+    ));
+    collect_cached(request(&script, &source, &env), &temp.0, PROBE_LIMITS, None)
+        .map_err(|error| format!("a host without ~/.jq must be eligible: {error}"))?;
     Ok(())
 }
 
