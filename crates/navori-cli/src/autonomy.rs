@@ -217,7 +217,7 @@ fn init(cwd: &Path) -> Output {
 fn class_label(class: Class) -> &'static str {
     match class {
         Class::Director => "director",
-        Class::Ulises => "only Ulises",
+        Class::Owner => "only the owner",
     }
 }
 
@@ -268,7 +268,7 @@ fn consent_command(cwd: &Path, ask: &mut dyn Ask, env: &Env) -> Output {
     match consent::remote_default_branch(cwd) {
         Err(DefaultBranchError::Offline) => {
             return fail(
-                "Sin conexion: the default branch of the remote cannot be read (gh), so the consent is refused\n"
+                "Offline: the default branch of the remote cannot be read (gh), so the consent is refused\n"
                     .to_owned(),
             );
         }

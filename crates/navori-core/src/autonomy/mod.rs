@@ -205,7 +205,7 @@ fn parse_branches(value: &Value, path: &str) -> Result<Vec<String>, AutonomyErro
             ));
         }
         if name == "main" {
-            return Err(invalid(at, "must not be main: main is only for Ulises"));
+            return Err(invalid(at, "must not be main: main is only for the owner"));
         }
         if out.contains(name) {
             return Err(invalid(at, "is repeated"));

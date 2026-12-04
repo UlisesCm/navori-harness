@@ -289,7 +289,7 @@ fn consent_in_the_main_checkout_shows_every_rule_and_stores_it_after_a_yes() -> 
         );
     }
     assert!(
-        screen.contains("[director]") && screen.contains("[only Ulises]"),
+        screen.contains("[director]") && screen.contains("[only the owner]"),
         "{screen}"
     );
     assert!(screen.contains("spec 0073 R3"), "{screen}");
@@ -336,7 +336,7 @@ fn consent_without_network_refuses_with_sin_conexion() -> TestResult {
     w.with_rules()?;
     let (ok, screen) = w.pty(&w.repo, &["autonomy", "consent"], "", "")?;
     assert!(!ok, "{screen}");
-    assert!(screen.contains("Sin conexion"), "{screen}");
+    assert!(screen.contains("Offline:"), "{screen}");
     assert!(w.consent_file().is_none());
     Ok(())
 }

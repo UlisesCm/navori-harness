@@ -1,6 +1,6 @@
 //! The flight rules: one versioned file, `.navori/flight-rules.json`, where each rule carries a
 //! dated origin and a class. Class `director` (a) is decided by the director session; class
-//! `ulises` (c) is only decided by the human. The (c) floor lives in code, so no edit of the file
+//! `owner` (c) is only decided by the human. The (c) floor lives in code, so no edit of the file
 //! can lower it.
 
 use std::fmt;
@@ -18,8 +18,8 @@ pub const FLIGHT_RULES_FILE: &str = ".navori/flight-rules.json";
 pub enum Class {
     /// (a): the director decides and logs the decision.
     Director,
-    /// (c): only Ulises decides; the director queues it.
-    Ulises,
+    /// (c): only the owner decides; the director queues it.
+    Owner,
 }
 
 impl Class {
@@ -28,7 +28,7 @@ impl Class {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Director => "director",
-            Self::Ulises => "ulises",
+            Self::Owner => "owner",
         }
     }
 }
@@ -55,10 +55,10 @@ pub struct Rule {
     pub origin: Origin,
 }
 
-/// The ids that must exist with class `ulises`: `main`, npm, tags, releases, accepting specs,
+/// The ids that must exist with class `owner`: `main`, npm, tags, releases, accepting specs,
 /// changing invariants, the level-2 design choice, `escalation-reset` and what is irreversible or
 /// of scope.
-pub const ULISES_FLOOR: [&str; 9] = [
+pub const OWNER_FLOOR: [&str; 9] = [
     "main",
     "npm",
     "tags",
@@ -137,10 +137,10 @@ pub fn parse(bytes: &[u8]) -> Result<FlightRules, FlightRulesError> {
         }
         let class = match item.get("class").and_then(Value::as_str) {
             Some("director") => Class::Director,
-            Some("ulises") => Class::Ulises,
+            Some("owner") => Class::Owner,
             _ => {
                 return Err(bad(format!(
-                    "{path}.class (rule \"{id}\") must be \"director\" or \"ulises\""
+                    "{path}.class (rule \"{id}\") must be \"director\" or \"owner\""
                 )));
             }
         };
@@ -163,15 +163,15 @@ pub fn parse(bytes: &[u8]) -> Result<FlightRules, FlightRulesError> {
             },
         });
     }
-    for floor in ULISES_FLOOR {
+    for floor in OWNER_FLOOR {
         match rules.iter().find(|rule| rule.id == floor) {
             None => {
                 return Err(bad(format!(
-                    "rule \"{floor}\" is required and must have class ulises"
+                    "rule \"{floor}\" is required and must have class owner"
                 )));
             }
-            Some(rule) if rule.class != Class::Ulises => {
-                return Err(bad(format!("rule \"{floor}\" must have class ulises")));
+            Some(rule) if rule.class != Class::Owner => {
+                return Err(bad(format!("rule \"{floor}\" must have class owner")));
             }
             Some(_) => {}
         }
@@ -228,10 +228,7 @@ pub fn default_file(date: &str) -> String {
         ),
     ];
     let director: [(&str, &str); 5] = [
-        (
-            "merge-integration",
-            "Merge into an integration branch with navori merge",
-        ),
+        ("merge-integration", "Merge into an integration branch"),
         ("create-issues", "Create issues in the own repo"),
         ("comment", "Comment on PRs and issues of the own repo"),
         ("assign-tasks", "Assign tasks to work sessions"),
@@ -252,7 +249,7 @@ pub fn default_file(date: &str) -> String {
     rules.extend(
         floor
             .iter()
-            .map(|(id, text)| rule(id, Class::Ulises, text, "spec 0073 R3")),
+            .map(|(id, text)| rule(id, Class::Owner, text, "spec 0073 R3")),
     );
     let text = serde_json::to_string_pretty(&json!({ "v": 1, "rules": rules })).unwrap_or_default();
     format!("{text}\n")
@@ -311,19 +308,19 @@ mod tests {
     fn autonomy_flight_rules_default_file_is_valid_and_has_both_classes() {
         let rules = parse(default_file("2026-12-04").as_bytes()).expect("valid");
         assert!(rules.rules.iter().any(|r| r.class == Class::Director));
-        for floor in ULISES_FLOOR {
+        for floor in OWNER_FLOOR {
             assert!(
                 rules
                     .rules
                     .iter()
-                    .any(|r| r.id == floor && r.class == Class::Ulises)
+                    .any(|r| r.id == floor && r.class == Class::Owner)
             );
         }
     }
 
     #[test]
     fn autonomy_flight_rules_floor_cannot_be_removed_or_downgraded() {
-        for floor in ULISES_FLOOR {
+        for floor in OWNER_FLOOR {
             let removed = rewrite(|v| {
                 if let Some(Value::Array(rules)) = v.get_mut("rules") {
                     rules.retain(|r| r["id"] != floor);
