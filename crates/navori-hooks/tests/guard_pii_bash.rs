@@ -2757,7 +2757,8 @@ fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration,
 /// one-id baseline (shell start-up and sourcing), and each size keeps its cheapest of
 /// interleaved rounds. CPU time, not wall-clock time: under load the wall-clock ratio of the
 /// same lane rose to 4.6-4.8 (1-min load at 30-37), while its CPU ratio stayed at 2.5-2.8
-/// (1-min load at 25-47; 2.7 idle).
+/// (1-min load at 25-47; 2.7 idle). The 20k work is ~1 s of CPU (2.5 s under load), so even a
+/// 10 ms accounting resolution moves the ratio by about 2% at most.
 ///
 /// This catches catastrophic growth; it does not prove linearity. Under `/bin/bash` 3.2 (the
 /// macOS shell this test runs) the lane itself costs ~2.8x per doubling at these sizes: its
