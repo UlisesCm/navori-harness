@@ -501,6 +501,16 @@ mod unknown_keys {
     };
     const CODEX_PROFILE: Rule = rule(&["model", "effort"]);
     const PLUGIN: Rule = rule(&["enabled", "nativeHook"]);
+    const KNOWN_RED: Rule = rule(&["workflow", "job", "issue", "expires"]);
+    const KNOWN_REDS: Rule = Rule {
+        array_items: Some(&KNOWN_RED),
+        ..rule(&[])
+    };
+    /// The `autonomy` key (spec 0073): born after the pinned TS, which warns about it.
+    const AUTONOMY: Rule = Rule {
+        children: &[("knownReds", &KNOWN_REDS)],
+        ..rule(&["mode", "integrationBranches", "mergeMethod", "knownReds"])
+    };
     /// Open keys (plugin ids) with boolean values: nothing nested to check.
     const CLAUDE_PLUGIN_VALUE: Rule = rule(&[]);
     const ROOT: Rule = Rule {
@@ -583,6 +593,7 @@ mod unknown_keys {
                     ..rule(&[])
                 },
             ),
+            ("autonomy", &AUTONOMY),
             ("blocks", &rule(&["exclude"])),
             ("progress", &rule(&["dir", "currentFile", "historyFile"])),
             (
@@ -647,6 +658,7 @@ mod unknown_keys {
             "progress",
             "project",
             "monorepo",
+            "autonomy",
         ])
     };
 
