@@ -393,7 +393,9 @@ pub fn collect_cached<'a>(
 /// It is read from the hook's environment snapshot (`plan.environment()`, the very env the
 /// probes run under), not from `std::env`, so it is exactly what the invoking process passed. The
 /// verdict oracle sets it because the local gate saturates the machine itself and the oracle
-/// compares verdicts, not latency (latency is R17). `doctor` warns when it is set.
+/// compares verdicts, not latency (latency is R17). The facts_cache and hook_facts eligibility
+/// tests also set it, because they assert eligibility, not latency (#1910). `doctor` warns when
+/// it is set.
 pub const PROBE_EXTRA_MS_VAR: &str = "NAVORI_TEST_HOOK_PROBE_EXTRA_MS";
 /// Upper bound of [`PROBE_EXTRA_MS_VAR`], so the knob can never disable the probe deadline.
 pub const PROBE_EXTRA_MS_CAP: u64 = 5000;

@@ -1,6 +1,9 @@
 //! Real prepared profiles/oracles and bounded collection, without registry or CLI hook wiring.
 use navori_cli::hook::{Invocation, Recorder, Snapshot};
-use navori_cli::hook_facts::{collect, command_v, prepare_guard_destructive, shadow_failure};
+use navori_cli::hook_facts::{
+    PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR, collect, command_v, prepare_guard_destructive,
+    shadow_failure,
+};
 use navori_hooks::hooks::guard_destructive::pii_bash;
 use navori_hooks::hooks::subagent_no_background;
 use navori_hooks::hooks::subagent_no_background::prepare::{self, Limits, Request};
@@ -18,8 +21,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 type TestResult = Result<(), Box<dyn Error>>;
 /// Probes that must succeed get the largest budget `prepare::plan` accepts (500 ms, spec 0060
-/// T17): the 250 ms production default expired under load and made these tests flaky. Deadline
-/// expiry itself is covered by the tests that pass a tight `Limits` on purpose.
+/// T17) plus [`PROBE_EXTRA_MS_VAR`] in the request env (#1910): 7 serial probes still expired
+/// inside 500 ms on loaded runners, and `real_facts` asserts eligibility, not latency. Deadline
+/// expiry itself is covered by the tests that pass a tight `Limits` and no knob, on purpose.
 const PROBE_LIMITS: Limits = Limits {
     total: Duration::from_millis(500),
 };
@@ -125,12 +129,19 @@ fn real_facts_prepare_the_same_policy_capture_bytes_as_the_real_shell() -> TestR
             "NAVORI_AUDITS_ROOT".into(),
             temp.0.join("audit-off").into_os_string(),
         ));
+        // Probe-only env: the knob is not part of `facts_cache::key`, and the shell oracle below
+        // keeps the plain `env`.
+        let mut probe_env = env.clone();
+        probe_env.push((
+            PROBE_EXTRA_MS_VAR.into(),
+            PROBE_EXTRA_MS_CAP.to_string().into(),
+        ));
         let prepared = collect(
-            request(&env, &script, expanded.as_bytes()),
+            request(&probe_env, &script, expanded.as_bytes()),
             &temp.0,
             PROBE_LIMITS,
         )?;
-        let mut implicit_request = request(&env, &script, expanded.as_bytes());
+        let mut implicit_request = request(&probe_env, &script, expanded.as_bytes());
         implicit_request.engine = Engine::Pi;
         implicit_request.event = None;
         let implicit = collect(implicit_request, &temp.0, PROBE_LIMITS)?;
