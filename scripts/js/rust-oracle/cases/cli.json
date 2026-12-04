@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "cases": [
-    { "id": "delegation:ported-command-unported-flag", "fixture": "empty", "args": ["--version", "--bogus-flag"] }
+    { "id": "delegation:ported-command-unported-flag", "fixture": "empty", "args": ["--version", "--bogus-flag"] },
+    {"id": "cli:autonomy-root", "fixture": "empty", "args": ["autonomy", "--help"], "native": true, "note": "native-only root (0073): the pinned TS has no autonomy command"},
+    {"id": "cli:autonomy-status", "fixture": "empty", "args": ["autonomy", "status"], "native": true, "note": "native-only command (0073): the pinned TS has no autonomy command"}
   ]
 }
