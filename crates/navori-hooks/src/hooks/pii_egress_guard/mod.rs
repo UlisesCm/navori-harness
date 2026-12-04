@@ -80,8 +80,8 @@ fn check(captured: &[u8], profile: Profile, probe: &dyn Probe) -> (Code, usize) 
     let unreadable = fields
         .values
         .iter()
-        .zip(&fields.bytes)
-        .any(|(value, bytes)| *bytes != value.len() || value.contains('\0'));
+        .enumerate()
+        .any(|(index, value)| !fields.utf8(index) || value.contains('\0'));
     if unreadable {
         return (Code::Unverified, nul);
     }
