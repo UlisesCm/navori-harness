@@ -761,10 +761,25 @@ function runOnce(work, runner, testCase, opts) {
       repo: snapshotTree(repo, skipGitNoise),
       backups: snapshotTree(join(work, "backups")),
       audits: snapshotTree(join(work, "audits")),
-      // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`.
-      home: snapshotTree(join(work, "home"), (rel) => rel === ".codex/tmp"),
+      // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`
+      // (skipped) and, with it, an otherwise empty `~/.codex` that Rust never creates.
+      home: dropEmptyCodexDir(snapshotTree(join(work, "home"), (rel) => rel === ".codex/tmp")),
     },
   };
+}
+
+/**
+ * Removes the `.codex` entry from a HOME snapshot when nothing else remains under it.
+ * The `codex` CLI creates `~/.codex` as a side effect of `codex --version` (only the TS
+ * `doctor` runs it), so an empty one is noise; any other file under it is still compared.
+ *
+ * @param {Map<string, TreeEntry>} home snapshot taken with `.codex/tmp` already skipped (mutated)
+ * @returns {Map<string, TreeEntry>} the same map
+ */
+export function dropEmptyCodexDir(home) {
+  const hasContent = [...home.keys()].some((rel) => rel.startsWith(".codex/"));
+  if (!hasContent) home.delete(".codex");
+  return home;
 }
 
 /**
