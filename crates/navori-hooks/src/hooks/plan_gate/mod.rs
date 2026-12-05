@@ -231,7 +231,7 @@ pub fn evaluate(
     let captured = payload::capture(payload);
     let raw_nul = payload.contains(&0);
     if fast_allow(&captured, &context.rendered.roles, context.profile.locale) {
-        let stderr = capture::prepend(context.capture, raw_nul, 0, Vec::new());
+        let stderr = capture::prepend(context.capture, raw_nul, Vec::new());
         return Ok(Step::Done(finish(
             Vec::new(),
             stderr,
@@ -242,12 +242,7 @@ pub fn evaluate(
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |index: usize| fields.values.get(index).map_or("", String::as_str);
-    let stderr = capture::prepend(
-        context.capture,
-        raw_nul,
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, raw_nul, Vec::new());
     let jq = matches!(
         context.profile.extractor,
         Extractor::JqAndNode | Extractor::JqOnly

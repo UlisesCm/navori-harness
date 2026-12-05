@@ -133,7 +133,6 @@ fn context(codex: bool, budget: i64) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new(script),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered {
             base: "dev".to_owned(),

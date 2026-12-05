@@ -76,7 +76,6 @@ struct ShellOracle {
     output: std::process::Output,
     script: PathBuf,
     input_line: usize,
-    fallback_line: usize,
     shell: ShellDialect,
     _temp: Temp,
 }
@@ -110,13 +109,6 @@ fn shell_oracle(bytes: &[u8], profile: Profile) -> Result<ShellOracle, Box<dyn E
         .position(|line| line == "payload=${payload-\"$(cat)\"}")
         .ok_or("initial capture not found in expanded oracle")?
         + 1;
-    let fallback_line = source
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("printf -v") && line.contains("$(payload_field"))
-        .map(|(index, _)| index + 1)
-        .last()
-        .ok_or("individual fallback not found in expanded oracle")?;
     let shell = support::bash_dialect()?;
     fs::write(&script, source)?;
     let mut command = Command::new("/bin/bash");
@@ -161,7 +153,6 @@ fn shell_oracle(bytes: &[u8], profile: Profile) -> Result<ShellOracle, Box<dyn E
         output: child.wait_with_output()?,
         script,
         input_line,
-        fallback_line,
         shell,
         _temp: temp,
     })
@@ -175,19 +166,39 @@ fn shell_output(bytes: &[u8], profile: Profile) -> Result<std::process::Output, 
 fn compare_shell(bytes: &[u8], profile: Profile) -> TestResult {
     let oracle = shell_oracle(bytes, profile)?;
     let expected = &oracle.output;
-    let actual = evaluate_with_capture(
-        bytes,
-        Engine::Claude,
-        profile,
-        CaptureContext {
-            shell: oracle.shell,
-            script: &oracle.script,
-            input_line: oracle.input_line,
-            fallback_line: oracle.fallback_line,
-        },
-    )?;
+    let context = CaptureContext {
+        shell: oracle.shell,
+        script: &oracle.script,
+        input_line: oracle.input_line,
+    };
+    // A failure is what the runner turns into `safe_failure`, as in production.
+    let (status, stdout, stderr) =
+        match evaluate_with_capture(bytes, Engine::Claude, profile, context) {
+            Ok(actual) => (
+                i32::from(code(actual.verdict)),
+                actual.stdout,
+                actual.stderr,
+            ),
+            Err(failure) => {
+                let response = navori_hooks::runner::run(
+                    navori_hooks::runner::Context {
+                        engine: Engine::Claude,
+                        hook: "subagent-no-background",
+                        gating: true,
+                    },
+                    &mut std::io::empty(),
+                    || Ok(true),
+                    |_| Err(failure),
+                );
+                (
+                    i32::from(response.code()),
+                    response.stdout().to_vec(),
+                    response.stderr().to_vec(),
+                )
+            }
+        };
     assert_eq!(
-        i32::from(code(actual.verdict)),
+        status,
         expected.status.code().ok_or("shell signal")?,
         "profile {profile:?}, payload {}",
         String::from_utf8_lossy(bytes)
@@ -195,13 +206,8 @@ fn compare_shell(bytes: &[u8], profile: Profile) -> TestResult {
             .take(140)
             .collect::<String>()
     );
-    assert_eq!(actual.stdout, expected.stdout);
-    assert_eq!(
-        actual.stderr,
-        expected.stderr,
-        "payload bytes {}",
-        bytes.len()
-    );
+    assert_eq!(stdout, expected.stdout);
+    assert_eq!(stderr, expected.stderr, "payload bytes {}", bytes.len());
     Ok(())
 }
 
@@ -431,6 +437,9 @@ fn gnu_bsd_and_c_space_classes_remain_explicit_in_extraction_and_policy() -> Tes
                 (command.as_slice(), Extractor::JqAndNode),
             ] {
                 let actual = evaluate(bytes, Engine::Claude, Profile { extractor, locale })?;
+                // The sed fallback always runs under LC_ALL=C (#1895): its `[[:space:]]` is ASCII
+                // whatever the host locale, so only the policy's own matching follows the locale.
+                let is_space = is_space && !matches!(extractor, Extractor::JqOnly);
                 assert_eq!(
                     code(actual.verdict),
                     if is_space { 2 } else { 0 },
@@ -552,4 +561,83 @@ fn sed_c_locale_counts_original_invalid_utf8_bytes_at_the_limit() -> TestResult 
             locale: Locale::C,
         },
     )
+}
+
+// Covers: #1895. The sed lane without jq or node, in both locales: a command string that cannot be
+// decoded (`\u001b`) is not "no command" and fails safe by `permission_mode` (ask where the host
+// shows one, exit 2 elsewhere), and a raw 0xff in the command is refused as invalid UTF-8 before any
+// byte-sensitive tool sees it. The shell and the native hook answer the same bytes.
+#[test]
+fn the_sed_lane_fails_safe_on_an_unreadable_or_invalid_command() -> TestResult {
+    let mut cases: Vec<Vec<u8>> = ["", "default", "acceptEdits", "auto", "bypassPermissions", "dontAsk", "plan", "x"]
+        .into_iter()
+        .map(|mode| {
+            let mode = if mode.is_empty() {
+                String::new()
+            } else {
+                format!(r#""permission_mode":"{mode}","#)
+            };
+            format!(
+                r#"{{"agent_id":"x",{mode}"tool_name":"Bash","tool_input":{{"command":"sleep 1\u001b &"}}}}"#
+            )
+            .into_bytes()
+        })
+        .collect();
+    // Unchanged: an empty or absent command still falls through to allow.
+    cases.push(br#"{"agent_id":"x","tool_name":"Bash","tool_input":{"command":""}}"#.to_vec());
+    cases.push(br#"{"agent_id":"x","tool_name":"Bash","tool_input":{}}"#.to_vec());
+    // Decoded escapes now reach the rules (they emptied the command before).
+    cases.push(
+        br#"{"agent_id":"x","tool_name":"Bash","tool_input":{"command":"echo \"a\" &"}}"#.to_vec(),
+    );
+    cases.push(
+        br#"{"agent_id":"x","tool_name":"Bash","tool_input":{"command":"echo a\nnohup x"}}"#
+            .to_vec(),
+    );
+    let mut invalid =
+        br#"{"agent_id":"x","tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    invalid.extend_from_slice(b"\xff &\"}}");
+    cases.push(invalid);
+    let mut earlier = br#"{"agent_id":"x","description":""#.to_vec();
+    earlier.extend_from_slice(b"\xff\",\n");
+    earlier.extend_from_slice(br#""tool_name":"Bash","tool_input":{"command":"nohup x"}}"#);
+    cases.push(earlier);
+    for locale in [Locale::C, host_utf8_locale()] {
+        for bytes in &cases {
+            compare_shell(
+                bytes,
+                Profile {
+                    extractor: Extractor::Sed,
+                    locale,
+                },
+            )?;
+        }
+    }
+    Ok(())
+}
+
+// Covers: #1895. The expected verdicts themselves, so the differential above cannot agree on a
+// wrong answer: an undecodable command asks in `default`, exits 2 in `plan`.
+#[test]
+fn an_undecodable_command_asks_or_blocks_by_permission_mode() -> TestResult {
+    let profile = Profile {
+        extractor: Extractor::Sed,
+        locale: Locale::C,
+    };
+    let read = |mode: &str, engine: Engine| {
+        let bytes = format!(
+            r#"{{"agent_id":"x","permission_mode":"{mode}","tool_name":"Bash","tool_input":{{"command":"a\u001b"}}}}"#
+        );
+        evaluate(bytes.as_bytes(), engine, profile)
+    };
+    let asked = read("default", Engine::Claude)?;
+    assert_eq!(code(asked.verdict), 0);
+    assert!(String::from_utf8_lossy(&asked.stdout).contains(r#""permissionDecision":"ask""#));
+    for mode in ["bypassPermissions", "dontAsk", "plan", ""] {
+        let blocked = read(mode, Engine::Claude)?;
+        assert_eq!(code(blocked.verdict), 2, "{mode}");
+        assert!(blocked.stdout.is_empty());
+    }
+    assert_eq!(code(read("default", Engine::Pi)?.verdict), 2);
+    Ok(())
 }

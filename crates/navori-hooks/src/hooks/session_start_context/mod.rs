@@ -473,12 +473,7 @@ pub fn evaluate(
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |i: usize| fields.values.get(i).cloned().unwrap_or_default();
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
 
     let sections = session_sections(context, host)?;
     let notice = resolve_notice(&sections.notice, context.notice_reserve.1);

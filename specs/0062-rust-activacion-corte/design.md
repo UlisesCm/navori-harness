@@ -88,6 +88,11 @@ estáticos en Linux, sondas de `scripts/js/dist-probe.mjs` y `check:post-cutover
   aviso y no pone el gate en rojo, porque una máquina compartida casi nunca está en reposo (578 s con
   carga ~11 y todos los pasos en verde). Un paso rojo sigue siendo rojo en ambos hosts. `cutover:check`
   marca R18 solo para un registro `ci` por encima de 600 s; un registro local o sin `host` no lo marca.
+  **Enmienda del 2026-12-04 (#1928):** el presupuesto de CI pasa de 600 s a 900 s. En 22 corridas, el
+  mismo job tardó entre 388.8 y 621.6 s (`cargo test` entre 237.5 y 388.9 s), y dev 8ebc5858b quedó en
+  rojo con 621.6 s y todos los pasos en verde, después de que su PR pasara con 388.8 s. 600 s caía
+  dentro del ruido del runner compartido; 900 s es ~1.45× el peor tiempo medido y sigue detectando
+  una regresión grande.
 
 ### D53 — Ensayo del paquete sin tocar `packages/cli` (R21, R22, R84; enmienda D17 de 0057)
 
