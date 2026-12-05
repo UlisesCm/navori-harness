@@ -129,7 +129,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:45cc433c3926f5112934c39420b8d609b5338aaafe5aca4f92375a797154f4ed",
+        "guard-destructive-base": "sha256:5e9fea6cf327d8b54f1e7db0d802bbb2364f6cfabef519e10d533d49967d169f",
         "tgrep-search-lane": "sha256:40c5028ff66f79e674daa948e7ad0c5e5a21fe1001cdcd8054179b3a66d0d484"
       },
       "deps": {
@@ -232,7 +232,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pii-egress-guard-base": "sha256:a0233898c6447987d94615efccf5136c46f26f5632a300c2b1990c7910c65372"
+        "pii-egress-guard-base": "sha256:9e3c5454699f6b8db30c5117bc00b5d13402d6fdc6342c5088f7e8f311e5f5dc"
       },
       "impl": "sha256:c0a9b7d865844b3a33b6c782e1c7b0d025f2ca613140446f85477e8e07ad6029"
     }
