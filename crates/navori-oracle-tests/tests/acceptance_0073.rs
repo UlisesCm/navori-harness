@@ -718,34 +718,195 @@ fn the_native_hook_answers_like_the_shell_one() -> TestResult {
     Ok(())
 }
 
-// Step 9, the doctrine: rendering at a lower mode removes the block and the skill navori wrote,
-// and keeps a skill the user edited.
-#[test]
-fn step_9_rendering_at_a_lower_mode_removes_the_doctrine_it_wrote() -> TestResult {
-    let world = World::new("s9-render")?;
-    render(&world)?;
-    let skill = world.repo.join(".claude/skills/director/SKILL.md");
-    let context = world.repo.join(".claude/context/90-autonomia.md");
-    assert!(skill.is_file() && context.is_file());
+/// Every file of the checkout that is the director skill or carries the autonomia block.
+fn doctrine_files(repo: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, found: &mut Vec<String>) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let rel = path
+                .strip_prefix(root)
+                .map(|r| r.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if rel == ".git" || rel.starts_with(".navori") || rel == "node_modules" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(&path, root, found);
+            } else if rel.ends_with("director/SKILL.md")
+                || fs::read_to_string(&path).is_ok_and(|t| t.contains("## Orchestrated autonomy"))
+            {
+                found.push(rel);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(repo, repo, &mut found);
+    found.sort();
+    found
+}
 
-    world.set_mode("routine")?;
-    let out = world.run(&world.repo, &["render", "--apply"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(!skill.exists() && !context.exists());
+impl World {
+    /// Writes the project config with `engines` and the autonomy `mode`, and renders.
+    fn render_for(&self, engines: &str, mode: &str) -> Result<String, Box<dyn Error>> {
+        let config = CONFIG
+            .replace(
+                r#""engines":["claude"]"#,
+                &format!(r#""engines":{engines}"#),
+            )
+            .replace("MODE", mode);
+        fs::write(self.repo.join("navori.config.json"), config)?;
+        let out = self.run(&self.repo, &["render", "--apply"]);
+        assert!(
+            out.status.success(),
+            "render {engines} {mode}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+        Ok(format!("{}{}", text(&out.stdout), text(&out.stderr)))
+    }
+}
 
-    world.set_mode("orchestrated")?;
-    let out = world.run(&world.repo, &["render", "--apply"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    fs::write(
-        &skill,
-        format!("{}\nmy own rule\n", fs::read_to_string(&skill)?),
-    )?;
-    world.set_mode("off")?;
-    let out = world.run(&world.repo, &["render", "--apply"]);
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(skill.is_file(), "an edited skill stays");
-    assert!(!context.exists());
-    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
-    assert!(said.contains("director/SKILL.md"), "{said}");
+/// Step 9, the doctrine, on `engines`: rendering at a lower mode removes the block and the skill
+/// navori wrote; a skill the user edited stays, with a note.
+fn lowering_retires_the_doctrine(name: &str, engines: &str) -> TestResult {
+    let world = World::new(name)?;
+    world.render_for(engines, "orchestrated")?;
+    let written = doctrine_files(&world.repo);
+    let skills: Vec<&String> = written.iter().filter(|f| f.ends_with("SKILL.md")).collect();
+    assert!(
+        !skills.is_empty(),
+        "{engines}: no skill written: {written:?}"
+    );
+    assert!(
+        written.iter().any(|f| !f.ends_with("SKILL.md")),
+        "{engines}: no block written: {written:?}"
+    );
+
+    world.render_for(engines, "routine")?;
+    assert_eq!(
+        doctrine_files(&world.repo),
+        Vec::<String>::new(),
+        "{engines}"
+    );
+
+    // An edited skill stays and is reported; the block is still removed.
+    world.render_for(engines, "orchestrated")?;
+    for skill in &skills {
+        let path = world.repo.join(skill);
+        let edited = format!("{}\nmy own rule\n", fs::read_to_string(&path)?);
+        fs::write(&path, edited)?;
+    }
+    let said = world.render_for(engines, "off")?;
+    let left = doctrine_files(&world.repo);
+    assert_eq!(
+        left.iter().map(String::as_str).collect::<Vec<_>>(),
+        skills.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+        "{engines}: only the edited skills stay"
+    );
+    for skill in &skills {
+        assert!(
+            said.contains(skill.as_str()),
+            "{engines}: {skill} not reported: {said}"
+        );
+    }
     Ok(())
+}
+
+// Divergence: autonomia-block-and-director-skill
+#[test]
+fn step_9_lowering_the_mode_retires_the_doctrine_on_claude() -> TestResult {
+    lowering_retires_the_doctrine("s9-claude", r#"["claude"]"#)
+}
+
+// Divergence: autonomia-block-and-director-skill
+#[test]
+fn step_9_lowering_the_mode_retires_the_doctrine_on_codex() -> TestResult {
+    lowering_retires_the_doctrine("s9-codex", r#"["codex"]"#)
+}
+
+/// Pi's render is planned in-process here: the built binary hands the Pi render to the TS CLI,
+/// which the cleared `PATH` does not have.
+fn pi_render(root: &Path, mode: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    use navori_core::render::collect::DiskView;
+    use navori_core::render::native_hooks::embedded_native_hooks;
+    use navori_core::render::pi_engine::{PiEngineInput, pi_observed, pi_seal, plan_pi_engine};
+
+    let config = CONFIG
+        .replace(r#""engines":["claude"]"#, r#""engines":["pi"]"#)
+        .replace("MODE", mode);
+    fs::write(root.join("navori.config.json"), &config)?;
+    let read = navori_core::config::read(config.as_bytes()).map_err(|e| format!("{e:?}"))?;
+    let manifest = embedded_native_hooks();
+    let input = PiEngineInput {
+        config: &read.data,
+        repo_root: root,
+        ambient_floor: None,
+        native_manifest: &manifest,
+    };
+    let view = DiskView(root);
+    let (observed, excluded) = pi_observed(&view, &input).map_err(|_| "pi_observed")?;
+    let seal = pi_seal(&observed, &excluded).map_err(|_| "pi_seal")?;
+    let plan = plan_pi_engine(&view, &input, &seal).map_err(|_| "plan_pi_engine")?;
+    for write in &plan.pending {
+        let path = root.join(&write.rel_path);
+        fs::create_dir_all(path.parent().ok_or("parent")?)?;
+        fs::write(path, &write.content)?;
+    }
+    for removal in &plan.removals {
+        let path = root.join(&removal.rel_path);
+        if removal.recursive {
+            fs::remove_dir_all(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    Ok(plan.warnings)
+}
+
+// Divergence: autonomia-block-and-director-skill
+#[test]
+fn step_9_lowering_the_mode_retires_the_doctrine_on_pi() -> TestResult {
+    let root = fs::canonicalize(env!("CARGO_TARGET_TMPDIR"))?
+        .join(format!("accept-0073-s9-pi-{}", std::process::id()));
+    if root.exists() {
+        fs::remove_dir_all(&root)?;
+    }
+    fs::create_dir_all(&root)?;
+    let skill = root.join(".agents/skills/director/SKILL.md");
+
+    pi_render(&root, "orchestrated")?;
+    let written = doctrine_files(&root);
+    assert!(skill.is_file(), "{written:?}");
+    assert!(
+        written.iter().any(|f| !f.ends_with("SKILL.md")),
+        "no block written: {written:?}"
+    );
+
+    pi_render(&root, "routine")?;
+    assert_eq!(doctrine_files(&root), Vec::<String>::new());
+
+    pi_render(&root, "orchestrated")?;
+    let edited = format!("{}\nmy own rule\n", fs::read_to_string(&skill)?);
+    fs::write(&skill, edited)?;
+    let warnings = pi_render(&root, "off")?;
+    assert_eq!(
+        doctrine_files(&root),
+        vec![".agents/skills/director/SKILL.md"]
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains(".agents/skills/director/SKILL.md")),
+        "{warnings:?}"
+    );
+    fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn step_9_lowering_the_mode_retires_the_doctrine_on_claude_and_codex_at_once() -> TestResult {
+    lowering_retires_the_doctrine("s9-both", r#"["claude","codex"]"#)
 }

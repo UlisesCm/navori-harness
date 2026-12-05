@@ -24,7 +24,7 @@ The director is a session role, not an agent. It coordinates; it never edits cod
 | Pi channel: send / read | `navori director report --to <director\|name> --body-file <f>` → `Reported to <to>: <path>` · `navori director inbox [--for <name>]` (`No messages.` when empty) |
 | Merge | `navori merge` (bound to the PR head sha) |
 
-Every command takes `--cwd <dir>`. `verify --merged` fetches the base and checks the merge commit is reachable from `origin/<base>`. Another live director shows as `there is already a director (session Y)`.
+Every command takes `--cwd <dir>`. `verify --merged` fetches the base and checks the merge commit is reachable from `origin/<base>`. Another live director shows as `there is already a director (session Y); this session is not the director`.
 
 ## Startup
 

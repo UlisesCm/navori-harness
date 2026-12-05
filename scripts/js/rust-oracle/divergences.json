@@ -315,7 +315,10 @@
       "crates/navori-core/src/render/harness_plan.rs::director_skill_is_planned_on_every_engine_only_when_orchestrated",
       "crates/navori-core/src/render/retirements.rs::director_skill_is_removed_when_the_mode_drops_below_orchestrated",
       "crates/navori-core/src/render/retirements.rs::an_edited_director_skill_stays_with_a_note",
-      "crates/navori-core/src/render/claude_md.rs::autonomia_context_file_is_retired_when_the_mode_drops"
+      "crates/navori-core/src/render/claude_md.rs::autonomia_context_file_is_retired_when_the_mode_drops",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_claude",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_codex",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_pi"
     ]
   }
 ]

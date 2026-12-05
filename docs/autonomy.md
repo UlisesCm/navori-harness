@@ -322,9 +322,15 @@ every engine only when `autonomy.mode=orchestrated` (`AUTONOMIA_CONDITION` in
 (`crates/navori-core/src/render/doc_budget.rs`). Without the key, or with `off` or `routine`, the
 render output does not change.
 
-When the mode drops below `orchestrated`, the `autonomia` block's context file and the `director`
-skill are retired. A file is removed only if it is still navori's unchanged copy. If the user edited
-it, the file stays and `render` or `doctor` prints a warning naming it.
+When the mode drops below `orchestrated`, `render --apply` retires the doctrine on Claude Code, Codex
+and Pi:
+
+- Claude Code: the `autonomia` block's context file and the `director` skill are removed.
+- Codex and Pi: the `director` skill is removed by the engine's orphan-skill scan, and the
+  `autonomia` block disappears because the regenerated doctrine file no longer carries it.
+
+A skill file is removed only if it is still navori's unchanged copy. If the user edited it, the file
+stays and `render` prints a note naming it.
 
 The known divergence is `autonomia-block-and-director-skill` in `scripts/js/rust-oracle/divergences.json`:
 the pinned TS roster, asset table and ceilings have neither the block nor the skill.
