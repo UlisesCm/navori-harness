@@ -229,7 +229,9 @@ sustituidos por R81 y R82.
   el presupuesto vuelve a 400 s. **Enmienda del 2026-12-04 (#1920, decisión de Ulises):** el
   presupuesto lo hace cumplir CI (600 s). En la máquina de referencia, pasar de 400 s solo avisa:
   el tiempo de reloj de una máquina compartida mide su carga tanto como la suite. Una falla
-  funcional sigue poniendo el gate en rojo en ambos.
+  funcional sigue poniendo el gate en rojo en ambos. **Enmienda del 2026-12-04 (#1928):** el
+  presupuesto de CI sube a 900 s; 600 s caía dentro del ruido del runner (388.8-621.6 s en 22 corridas
+  del mismo job, con todos los pasos en verde).
 - **R20** — El corte SHALL ocurrir solo con `cutover:check` en verde (todo subcomando y flag de
   `cli.ts` en el manifiesto o en la lista de delegación permanente de `scripts/js/rust-areas.mjs`,
   todo hook o bloque de `core-assets` y de los plugins en el manifiesto, ningún hook en `shadow`,

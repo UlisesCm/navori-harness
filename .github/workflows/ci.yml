@@ -74,7 +74,7 @@ jobs:
       - run: rustup show active-toolchain
 
       # Compile what check:post-cutover runs, with its exact flags, before it starts timing: R18
-      # budgets the gate (600 s on CI), not a cold build (18 min uncached).
+      # budgets the gate (900 s on CI since #1928), not a cold build (18 min uncached).
       - name: Build the Rust gate outside the R18 window
         run: |
           cargo clippy --workspace --exclude navori-oracle-tests --all-targets --locked -- -D warnings
