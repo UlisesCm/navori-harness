@@ -133,8 +133,11 @@ This is a seatbelt against skipping a step by accident, not a boundary.
 - A process that forges `HOME`, `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or
   another repository.
 - The autonomy guard and the comment grant are seatbelts too. `npx`, `corepack`, `node -e` and a
-  script that publishes are out of their reach, and so is a command called by an absolute or escaped
-  path (`/usr/bin/git`, `\git`, `/opt/homebrew/bin/gh`). `guard-destructive` shares that limit.
+  script that publishes are out of their reach, and so is `git` or `gh` called by an absolute or
+  escaped path (`/usr/bin/git`, `\git`, `/opt/homebrew/bin/gh`). `guard-destructive` shares that
+  limit. `navori merge` and `navori director` are caught by path too; a variable program behind a
+  wrapper (`env $n merge`, `command $n`, `sudo $n`, `xargs`) still passes the guard, and the
+  permission prompt is what stops it.
 - Rulesets and credentials are the real boundary.
 
 ## Autonomy guard (E2, ships in shadow)
