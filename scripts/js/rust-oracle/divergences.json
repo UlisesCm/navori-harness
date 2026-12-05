@@ -135,10 +135,10 @@
       "gate:render-apply": "sha256:c00643cfb22996825c827e3be0c582d8e22e6d6e3ec0a973ee6cea8b85374142",
       "gate:sync-apply": "sha256:c00643cfb22996825c827e3be0c582d8e22e6d6e3ec0a973ee6cea8b85374142",
       "multi-engine-en:render-apply": "sha256:96639a65a4a0bd2f7ad49b3582609bfb04f3c06ada9375385e5b734ec4d0e9aa",
-      "multi-engine-pi:remove-yes": "sha256:fb25493b1469b4d8fdd5c76b0297cf54d644f3dd1e6e5080bfacf2030f83622a",
-      "multi-engine-pi:render-apply": "sha256:7b1dd1b0056f81652b1b52677aadbab99c51518cecba2b2a7f8e208fcbe5d3b9",
-      "multi-engine-pi:sync-after-adopt": "sha256:dd00feec643c53d8ee1c683e969d0c94dcc19d609eb634318ea93af1e23c514a",
-      "multi-engine-pi:sync-json-apply": "sha256:7b1dd1b0056f81652b1b52677aadbab99c51518cecba2b2a7f8e208fcbe5d3b9",
+      "multi-engine-pi:remove-yes": "sha256:103577eb58848aef7072a2b42b49dc65f918fe62038c9de3b720e2463e325ed1",
+      "multi-engine-pi:render-apply": "sha256:a069a74bed65e955700d08af93e0de2906018ef671727a19c05d319dd5b34361",
+      "multi-engine-pi:sync-after-adopt": "sha256:e2e1175b341854f4595216d3b8fd4a3bcf34f65694378b119e4323c118140b89",
+      "multi-engine-pi:sync-json-apply": "sha256:a069a74bed65e955700d08af93e0de2906018ef671727a19c05d319dd5b34361",
       "multi-engine:pi-foreign-writes-nothing": "sha256:7211a11e32d55439ee108d665aa5ed0dff3bb01d6fcd3ed11f3f963849ab85d4",
       "multi-engine:render-apply": "sha256:96639a65a4a0bd2f7ad49b3582609bfb04f3c06ada9375385e5b734ec4d0e9aa",
       "multi-engine:render-apply-json": "sha256:96639a65a4a0bd2f7ad49b3582609bfb04f3c06ada9375385e5b734ec4d0e9aa",
@@ -146,14 +146,14 @@
       "multi-engine:sync-apply": "sha256:96639a65a4a0bd2f7ad49b3582609bfb04f3c06ada9375385e5b734ec4d0e9aa",
       "multi-engine:sync-apply-twice": "sha256:340795ee62a20d9290501e3e9ab65b3e6ae4d1c5ea8774e04ff9dc0968c5f7dc",
       "multi-engine:sync-yes-keep-mine": "sha256:96639a65a4a0bd2f7ad49b3582609bfb04f3c06ada9375385e5b734ec4d0e9aa",
-      "pi-controls:remove-yes": "sha256:7af4b47e0817fe8eff7da092f2cebba9dfa643873ff9ea19e1c7cfd0f4f51eb7",
-      "pi-mcp:remove-yes": "sha256:6268c7c8aafb71aa6212b7774b93f0a002077fce001dd338600c66bce878727f",
-      "pi-mcp:render-apply-json": "sha256:01965a53c315d380a353bc90249c7b79a29d7f55c2a7509e55ce2fbc2407c74c",
-      "pi-mcp:sync-apply": "sha256:01965a53c315d380a353bc90249c7b79a29d7f55c2a7509e55ce2fbc2407c74c",
-      "pi:render-apply": "sha256:01965a53c315d380a353bc90249c7b79a29d7f55c2a7509e55ce2fbc2407c74c",
-      "pi:render-apply-twice": "sha256:e535ba1b36478c10830de60d881831c8fd0b027f9e4fc131fef75280061cae94",
-      "pi:sync-apply": "sha256:01965a53c315d380a353bc90249c7b79a29d7f55c2a7509e55ce2fbc2407c74c",
-      "pi:sync-apply-twice": "sha256:e21ea717ef4709d0e0950f0064dd9d87e340a8f5871c91a65468090fe6606fc7",
+      "pi-controls:remove-yes": "sha256:6957a31ed16e4335818c58e1871f55fe7899c6c20839cb3fefccb68b796cde76",
+      "pi-mcp:remove-yes": "sha256:fb6dd11366d7ef69c60306d9922939cdf092dd59fa799a85075fd78101839ad9",
+      "pi-mcp:render-apply-json": "sha256:55aa588acc20304ecd4b7236b7d62586c6328c3b1e530038581d70233bde121b",
+      "pi-mcp:sync-apply": "sha256:55aa588acc20304ecd4b7236b7d62586c6328c3b1e530038581d70233bde121b",
+      "pi:render-apply": "sha256:f6808eba889631f0e4fabb7823889beb968e9f4a606ac856f70f77909d2f2ecb",
+      "pi:render-apply-twice": "sha256:db28ea487c800bc5c17987ea90787f5fdf363dd6fd26eadfd43d2b5c5c869820",
+      "pi:sync-apply": "sha256:f6808eba889631f0e4fabb7823889beb968e9f4a606ac856f70f77909d2f2ecb",
+      "pi:sync-apply-twice": "sha256:60e20160923999899a3a56defcb2276248cd27f00326525cb5148c983babd4e4",
       "plan-gate:render-apply-json": "sha256:6cc86d422983da824a0b19c8e23377b9e2dbb782c7848af35f4d05efca93ee80",
       "remove-plugin:remove-unrendered": "sha256:ed0a1b9935f46c7ad91e3a92ecccf6f51365420917525b2cc4c07395163acbdc",
       "remove-plugin:remove-yes": "sha256:4635e9085d0d5633ac916ae7c045345aae9ed5472b1c644b18cbee23a1a34163",
@@ -282,6 +282,19 @@
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+    ]
+  },
+  {
+    "id": "pi-dispatch-outside-worktree",
+    "ref": "#1646",
+    "introducedBy": "bcd0219f1078b7a3264f614f05dc7381d2c28220",
+    "reason": "The native Pi extension refuses to dispatch a feature whose state lives in a linked worktree outside .claude/worktrees, which the session cannot resolve; the pinned TS renders the extension without that check, so .pi/extensions/navori.ts differs.",
+    "kind": "cli",
+    "cases": {
+      "pi-controls:render-apply-json": "sha256:76cd71e02734f819176698fc71349117a18fe0866c99f7ff9c8c39a63db90842"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/pi_extension.rs::feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees"
     ]
   }
 ]
