@@ -2939,6 +2939,32 @@ function linkedWorktrees(cwd: string): string[] {
   });
 }
 /**
+ * Linked worktrees OUTSIDE .claude/worktrees, read from the repository's own registry (<root>/.git/worktrees/<id>/gitdir)
+ * with the same two-way proof as linkedWorktrees (#1646). Pi never resolves their state, so a feature held there is
+ * refused before dispatch instead of failing after a whole review. No process spawned; any unreadable entry is skipped.
+ * Fails open, keeping the previous behaviour: a registry path that resolves through a symlink, and a session started
+ * inside a linked worktree (its .git is a file, so there is no registry to read), detect nothing.
+ */
+function outsideWorktrees(cwd: string): string[] {
+  const root = realPath(cwd);
+  if (!root) return [];
+  const registry = join(root, ".git", "worktrees");
+  let ids: string[];
+  try { ids = readdirSync(registry); } catch { return []; }
+  const inside = join(root, ".claude/worktrees") + "/";
+  return ids.flatMap((id) => {
+    try {
+      const admin = join(registry, id);
+      const dotGit = readFileSync(join(admin, "gitdir"), "utf8").trim();
+      if (!dotGit.startsWith("/") || !dotGit.endsWith("/.git")) return [];
+      const path = dirname(dotGit);
+      if (realPath(path) !== path || (path + "/").startsWith(inside)) return [];
+      const back = /^gitdir: (\/[^\n]+)\n?$/.exec(readFileSync(dotGit, "utf8"))?.[1];
+      return back === admin ? [path] : [];
+    } catch { return []; }
+  });
+}
+/**
  * Checkout whose state the gate and handoff checks read for a feature (#1575). Pi runs every tool from the session
  * root, so an orchestrator working in a linked worktree would otherwise be checked against the root's state. The
  * session checkout is used when only it holds the feature, and the one linked worktree when only that one does. The
@@ -2946,6 +2972,12 @@ function linkedWorktrees(cwd: string): string[] {
  * keeps its checkout-local resolution (spec 0036) inside the chosen checkout.
  */
 function featureCheckout(cwd: string, feature: string): string {
+  const outside = outsideWorktrees(cwd).filter((path) => holdsFeature(path, feature));
+  if (outside.length) {
+    throw new Error("Navori: feature " + feature + " has state in linked worktree " + outside.join(", ")
+      + ", outside .claude/worktrees, which this session does not resolve; move it there (git worktree move) "
+      + "or start the session in that worktree");
+  }
   const owners = linkedWorktrees(cwd).filter((path) => holdsFeature(path, feature));
   if (holdsFeature(cwd, feature)) {
     if (owners.length) {
@@ -7607,34 +7639,15 @@ navori_inert_skeleton
 _pii_nl=$'\n'
 # `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
 _pii_mb=$'\303\251'
-# Byte classes for `_pii_utf8` (bracket ranges are byte order under `LC_ALL=C`).
-_pii_hi=$'[\x80-\xff]'
-_pii_ascii=$'[!\x80-\xff]'
-_pii_c=$'[\x80-\xbf]'
-
 # 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
 # (2 + 4 × 1024: no line longer holds fewer than the 1024-character cap, valid or not); 1
-# otherwise. No fork, linear: a 4-byte window per sequence, never a suffix cut (those are
-# quadratic in bash). A function, so `local LC_ALL=C` makes `${#}` and `${:}` count bytes.
+# otherwise. The validity check is `nv_utf8_valid` (extract-cmd partial, included before this
+# one): literal patterns that zsh honours without `emulate sh`, a `sed` fork only for a line with
+# a byte >= 0x80, linear. A function, so `local LC_ALL=C` makes `${#}` count bytes.
 _pii_utf8() {
   local LC_ALL=C
-  local _s="$1" _n=${#1} _i=0 _w
-  [ "$_n" -le 4098 ] || return 1
-  case "$_s" in *$_pii_hi*) ;; *) return 0 ;; esac
-  while [ "$_i" -lt "$_n" ]; do
-    _w=${_s:_i:4}
-    case "$_w" in
-      $_pii_ascii*) _i=$((_i + 1)) ;;
-      [$'\xc2'-$'\xdf']$_pii_c*) _i=$((_i + 2)) ;;
-      $'\xe0'[$'\xa0'-$'\xbf']$_pii_c*) _i=$((_i + 3)) ;;
-      [$'\xe1'-$'\xec'$'\xee'$'\xef']$_pii_c$_pii_c*) _i=$((_i + 3)) ;;
-      $'\xed'[$'\x80'-$'\x9f']$_pii_c*) _i=$((_i + 3)) ;;
-      $'\xf0'[$'\x90'-$'\xbf']$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
-      [$'\xf1'-$'\xf3']$_pii_c$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
-      $'\xf4'[$'\x80'-$'\x8f']$_pii_c$_pii_c*) _i=$((_i + 4)) ;;
-      *) return 1 ;;
-    esac
-  done
+  [ "${#1}" -le 4098 ] || return 1
+  nv_utf8_valid "$1"
 }
 
 # 1 when the text holds identifier $1, 0 otherwise; a grep error leaves the

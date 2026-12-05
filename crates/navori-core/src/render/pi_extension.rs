@@ -29,3 +29,36 @@ pub fn render_pi_extension(mcp_plugin_ids: &[String], grants: &PiKnowledgeGrants
     }
     serialize_pi_source(&source)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::render_pi_extension;
+
+    // Divergence: pi-dispatch-outside-worktree
+    #[test]
+    fn feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees() -> Result<(), String>
+    {
+        let source = render_pi_extension(&[], &Vec::new());
+        let start = source
+            .find("function featureCheckout(cwd: string, feature: string): string {\n")
+            .ok_or("featureCheckout is rendered")?;
+        let body = &source[start..];
+        let body = &body[..body.find("\n}\n").ok_or("featureCheckout ends")?];
+        let refusal = body
+            .find(concat!(
+                "const outside = outsideWorktrees(cwd).filter((path) => holdsFeature(path, feature));\n",
+                "  if (outside.length) {\n    throw new Error(",
+            ))
+            .ok_or("featureCheckout refuses a feature held outside .claude/worktrees")?;
+        let first_resolution = body
+            .find("linkedWorktrees(cwd)")
+            .ok_or("linked worktrees resolve")?;
+        assert!(
+            refusal < first_resolution,
+            "the refusal runs before any checkout is resolved"
+        );
+        assert!(body.contains("outside .claude/worktrees, which this session does not resolve"));
+        assert!(source.contains("function outsideWorktrees(cwd: string): string[] {\n"));
+        Ok(())
+    }
+}
