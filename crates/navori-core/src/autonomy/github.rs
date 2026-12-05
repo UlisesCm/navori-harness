@@ -167,6 +167,115 @@ pub fn parse_pr(bytes: &[u8]) -> Result<Pr, GhError> {
     })
 }
 
+/// One open PR as `director status` lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrSummary {
+    /// PR number.
+    pub number: u64,
+    /// Title.
+    pub title: String,
+    /// Draft PR.
+    pub draft: bool,
+    /// Base branch.
+    pub base: String,
+    /// Head branch.
+    pub head_ref: String,
+    /// Head commit.
+    pub head_oid: String,
+    /// The check rollup.
+    pub checks: Vec<Check>,
+}
+
+/// What `director verify` reads of one PR, in any state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrState {
+    /// PR number.
+    pub number: u64,
+    /// `OPEN`, `CLOSED` or `MERGED`.
+    pub state: String,
+    /// Draft PR.
+    pub draft: bool,
+    /// Base branch.
+    pub base: String,
+    /// Head commit.
+    pub head_oid: String,
+    /// When GitHub merged it.
+    pub merged_at: Option<String>,
+    /// The merge commit.
+    pub merge_commit: Option<String>,
+}
+
+fn summary_of(value: &Value) -> Result<PrSummary, GhError> {
+    let number = value
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| GhError::Malformed("pr list: no number".to_owned()))?;
+    Ok(PrSummary {
+        number,
+        title: text(value, "title"),
+        draft: value
+            .get("isDraft")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        base: text(value, "baseRefName"),
+        head_ref: text(value, "headRefName"),
+        head_oid: text(value, "headRefOid"),
+        checks: value
+            .get("statusCheckRollup")
+            .and_then(Value::as_array)
+            .map(|rollup| rollup.iter().map(check_of).collect())
+            .unwrap_or_default(),
+    })
+}
+
+/// Parses the output of `gh pr list --json ...`.
+///
+/// # Errors
+/// [`GhError::Malformed`] when it is not a JSON array of PRs.
+pub fn parse_pr_list(bytes: &[u8]) -> Result<Vec<PrSummary>, GhError> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| GhError::Malformed(format!("pr list: {error}")))?;
+    value
+        .as_array()
+        .ok_or_else(|| GhError::Malformed("pr list: not an array".to_owned()))?
+        .iter()
+        .map(summary_of)
+        .collect()
+}
+
+/// Parses the output of `gh pr view --json number,state,...,mergedAt,mergeCommit`.
+///
+/// # Errors
+/// [`GhError::Malformed`] when it is not JSON or lacks the number or the state.
+pub fn parse_pr_state(bytes: &[u8]) -> Result<PrState, GhError> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| GhError::Malformed(format!("pr view: {error}")))?;
+    let number = value
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| GhError::Malformed("pr view: no number".to_owned()))?;
+    let state = text(&value, "state");
+    if state.is_empty() {
+        return Err(GhError::Malformed("pr view: no state".to_owned()));
+    }
+    let some = |raw: String| (!raw.is_empty()).then_some(raw);
+    Ok(PrState {
+        number,
+        state,
+        draft: value
+            .get("isDraft")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        base: text(&value, "baseRefName"),
+        head_oid: text(&value, "headRefOid"),
+        merged_at: some(text(&value, "mergedAt")),
+        merge_commit: value
+            .get("mergeCommit")
+            .map(|commit| text(commit, "oid"))
+            .and_then(some),
+    })
+}
+
 /// A `gh` in a directory, with the environment it runs under.
 #[derive(Clone, Copy)]
 pub struct Gh<'a> {
@@ -212,6 +321,40 @@ impl Gh<'_> {
             "number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,files,statusCheckRollup,mergeable",
         ])?;
         parse_pr(&bytes)
+    }
+
+    /// `gh pr list --state open --json ...`.
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn pr_list_open(&self) -> Result<Vec<PrSummary>, GhError> {
+        let bytes = self.run(&[
+            "pr",
+            "list",
+            "--state",
+            "open",
+            "--limit",
+            "100",
+            "--json",
+            "number,title,isDraft,baseRefName,headRefName,headRefOid,statusCheckRollup",
+        ])?;
+        parse_pr_list(&bytes)
+    }
+
+    /// `gh pr view <n> --json ...` for any state, with the merge facts.
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn pr_state(&self, number: u64) -> Result<PrState, GhError> {
+        let number = number.to_string();
+        let bytes = self.run(&[
+            "pr",
+            "view",
+            &number,
+            "--json",
+            "number,state,isDraft,baseRefName,headRefOid,mergedAt,mergeCommit",
+        ])?;
+        parse_pr_state(&bytes)
     }
 
     /// Whether issue `number` is open.
@@ -282,6 +425,31 @@ mod tests {
         );
         assert_eq!(pr.checks[1].workflow, "CI");
         assert_eq!(pr.checks[1].job, "e2e");
+    }
+
+    #[test]
+    fn autonomy_github_pr_list_and_state_parse_the_director_views() {
+        let list = parse_pr_list(
+            br#"[{"number":4,"title":"t","isDraft":false,"baseRefName":"dev","headRefName":"feat/x","headRefOid":"abc","statusCheckRollup":[]},{"number":5}]"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].head_ref, "feat/x");
+        assert!(list[1].draft, "a missing flag is not eligible");
+        assert!(parse_pr_list(b"{}").is_err());
+        assert!(parse_pr_list(br#"[{"title":"no number"}]"#).is_err());
+        let merged = parse_pr_state(
+            br#"{"number":4,"state":"MERGED","isDraft":false,"baseRefName":"dev","headRefOid":"abc","mergedAt":"2026-12-05T10:00:00Z","mergeCommit":{"oid":"def"}}"#,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(merged.merge_commit.as_deref(), Some("def"));
+        assert_eq!(merged.merged_at.as_deref(), Some("2026-12-05T10:00:00Z"));
+        let open =
+            parse_pr_state(br#"{"number":4,"state":"OPEN","mergedAt":null,"mergeCommit":null}"#)
+                .unwrap_or_else(|e| panic!("{e}"));
+        assert!(open.merged_at.is_none() && open.merge_commit.is_none());
+        assert!(parse_pr_state(br#"{"number":4}"#).is_err());
+        assert!(parse_pr_state(b"nope").is_err());
     }
 
     #[test]

@@ -136,8 +136,40 @@ pub const NATIVE: &[NativeCommand] = &[
         run: autonomy::run_group,
     },
     NativeCommand {
+        path: &["director", "status"],
+        run: director::run_status,
+    },
+    NativeCommand {
+        path: &["director", "verify"],
+        run: director::run_verify,
+    },
+    NativeCommand {
         path: &["director", "log"],
         run: director::run_log,
+    },
+    NativeCommand {
+        path: &["director", "queue", "add"],
+        run: director::run_queue_add,
+    },
+    NativeCommand {
+        path: &["director", "queue", "resolve"],
+        run: director::run_queue_resolve,
+    },
+    NativeCommand {
+        path: &["director", "queue"],
+        run: director::run_queue,
+    },
+    NativeCommand {
+        path: &["director", "report"],
+        run: director::run_report,
+    },
+    NativeCommand {
+        path: &["director", "inbox"],
+        run: director::run_inbox,
+    },
+    NativeCommand {
+        path: &["director", "release"],
+        run: director::run_release,
     },
     NativeCommand {
         path: &["director"],
