@@ -30,7 +30,7 @@ import { isMain } from "./is-main.mjs";
  *   - an open unport in `crates/ported-history.jsonl`, unless it retired a permanent shell hook;
  *   - R17: the last `bench:hooks --impl rust` report missing, not comparable or over its p95 budget,
  *     or `navori-rust --version` slower than 10 ms;
- *   - R18: the last `check:post-cutover` missing, red, or a CI run over the 600 s CI budget (a
+ *   - R18: the last `check:post-cutover` missing, red, or a CI run over the 900 s CI budget (a
  *     local run over 400 s only warns since #1920).
  *
  * What the transitional delegation of `rust-areas.mjs` covers (amendment of R20 and T10, 23 Nov)
@@ -120,8 +120,14 @@ export function validateR17Debt(list) {
  * with every step green), so the CI budget below is the one that turns the gate red.
  */
 export const POST_CUTOVER_BUDGET_S = 400;
-/** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces. */
-export const POST_CUTOVER_CI_BUDGET_S = 600;
+/**
+ * R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces.
+ * 900 since #1928 (600 before): over 22 runs the same job took 388.8-621.6 s (`cargo test`
+ * 237.5-388.9 s), and dev 8ebc5858b went red at 621.6 s with every step green after its PR passed
+ * in 388.8 s. 600 s sat inside the shared runner's noise; 900 s is ~1.45x the worst run measured,
+ * so it still catches a gross regression without failing on runner variance.
+ */
+export const POST_CUTOVER_CI_BUDGET_S = 900;
 
 /**
  * The R18 budget of the host that produced a `check:post-cutover` record.

@@ -21,7 +21,7 @@ import { frozenStepEnv } from "./frozen-ts.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 600 s R18 budget.
+ * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 900 s R18 CI budget (600 s until #1928).
  * Locally the 400 s budget only warns (#1920): on a shared developer machine wall-clock time
  * measures the machine's load as much as the suite, and CI enforces the budget on every PR.
  */
