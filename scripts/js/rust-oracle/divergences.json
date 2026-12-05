@@ -260,10 +260,10 @@
     "id": "autonomy-unknown-key",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown.",
+    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown. The native doctor also checks the integration branch ruleset through gh (spec 0073 R9), and gh writes its device id under the home.",
     "kind": "cli",
     "cases": {
-      "doctor:autonomy-key": "sha256:4bfa7d4e84f07a18360483905b4cf444b181596006c1f32e67f65ab50e9a3197"
+      "doctor:autonomy-key": "sha256:e43d7eabe1274394ab52a02f170183f8ea95e68bbb02a6089f05080716ae7eb3"
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns"
