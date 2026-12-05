@@ -315,6 +315,12 @@ fn the_guard_adapter_reads_ids_as_bytes_and_blocks_a_request_that_carries_one() 
         "NAVORI_PERSONAL_IDS".into(),
         OsString::from_vec(b"dev.fixture@example.test,\xff\xfe-zz".to_vec()),
     ));
+    // Asserts the verdict, not latency (R17): the knob keeps a loaded gate's probe deadline out
+    // of the snapshot this test builds by hand (#1901, #1920).
+    env.push((
+        PROBE_EXTRA_MS_VAR.into(),
+        PROBE_EXTRA_MS_CAP.to_string().into(),
+    ));
     let invocation = Invocation {
         engine: Engine::Claude,
         id: "guard-destructive".to_owned(),

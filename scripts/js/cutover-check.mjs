@@ -30,8 +30,8 @@ import { isMain } from "./is-main.mjs";
  *   - an open unport in `crates/ported-history.jsonl`, unless it retired a permanent shell hook;
  *   - R17: the last `bench:hooks --impl rust` report missing, not comparable or over its p95 budget,
  *     or `navori-rust --version` slower than 10 ms;
- *   - R18: the last `check:post-cutover` missing, red or over its host's budget (400 s on the
- *     reference machine, 600 s on CI).
+ *   - R18: the last `check:post-cutover` missing, red, or a CI run over the 600 s CI budget (a
+ *     local run over 400 s only warns since #1920).
  *
  * What the transitional delegation of `rust-areas.mjs` covers (amendment of R20 and T10, 23 Nov)
  * is reported apart as `transitional`, with its reason, and does not block: it is debt of 0.13.x.
@@ -115,10 +115,12 @@ export function validateR17Debt(list) {
 /**
  * R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest).
  * 400 since #1881. The temporary 500 of #1891 expired: with the #1901 probe fix and the oracle
- * shard cap in, the gate full on dev 6d9b40b93 measured 391.6 s (`cargo test` 267 s).
+ * shard cap in, the gate full on dev 6d9b40b93 measured 391.6 s (`cargo test` 267 s). Since #1920
+ * it only warns in `check:post-cutover`: a shared machine is rarely at rest (578 s at load ~11
+ * with every step green), so the CI budget below is the one that turns the gate red.
  */
 export const POST_CUTOVER_BUDGET_S = 400;
-/** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), kept as a regression guard. */
+/** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces. */
 export const POST_CUTOVER_CI_BUDGET_S = 600;
 
 /**
@@ -282,10 +284,11 @@ export function cutoverFindings(input) {
     findings.push({ check: "R18", detail: "no check:post-cutover report" });
   else if (!input.postCutover.ok)
     findings.push({ check: "R18", detail: "the last check:post-cutover failed" });
-  else if (input.postCutover.seconds > postCutoverBudget(input.postCutover.host))
+  // Off CI the budget only warns (#1920), the same rule check:post-cutover applies.
+  else if (input.postCutover.host === "ci" && input.postCutover.seconds > postCutoverBudget("ci"))
     findings.push({
       check: "R18",
-      detail: `check:post-cutover took ${input.postCutover.seconds.toFixed(0)} s > ${postCutoverBudget(input.postCutover.host)} s`,
+      detail: `check:post-cutover took ${input.postCutover.seconds.toFixed(0)} s > ${postCutoverBudget("ci")} s`,
     });
   return findings;
 }

@@ -11,6 +11,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use navori_cli::hook::{Mode, NATIVE_HOOKS, run_with};
+// The child asserts the verdict, not latency (R17): the knob keeps a loaded gate's probe deadline
+// out of it (#1901, #1920).
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
 use navori_core::integrity::script_hash;
 use navori_core::manifest::Manifest;
 
@@ -193,6 +196,7 @@ fn the_hook_yields_before_reading_stdin() -> TestResult {
         .current_dir(&project)
         .env_clear()
         .env("PATH", &bin)
+        .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
         .env("HOME", &project)
         .env("LC_ALL", "C.UTF-8")
         .env("CLAUDE_PROJECT_DIR", &project)
