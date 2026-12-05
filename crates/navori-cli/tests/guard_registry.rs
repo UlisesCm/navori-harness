@@ -13,6 +13,9 @@ use std::process::{Command, Stdio};
 mod codex_render;
 
 use navori_cli::hook::{Mode, run_with};
+// The child runs the real native hook to assert verdict parity, not latency (R17): the knob keeps
+// a loaded gate's probe deadline out of it (#1901, #1920), passed explicitly past `env_clear()`.
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
 use navori_core::integrity::script_hash;
 use navori_core::manifest::Manifest;
 
@@ -404,6 +407,7 @@ fn el_registro_de_produccion_responde_como_cada_copia_renderizada() -> TestResul
         .current_dir(&project)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
         .env("HOME", &root)
         .env("PWD", &project)
         .env("LC_ALL", "C")

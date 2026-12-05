@@ -69,7 +69,12 @@ interface PostCutover {
   TS_ORACLE_CRATE: string;
   ORACLE_SHARDS: number;
   ORACLE_MAX_SHARDS: number;
-  postCutoverOk: (steps: Array<{ status: number }>, seconds: number) => boolean;
+  postCutoverOk: (
+    steps: Array<{ status: number }>,
+    seconds: number,
+    budget?: number,
+    host?: "ci" | "reference",
+  ) => boolean;
 }
 interface Areas {
   PERMANENT_DELEGATION: Delegation[];
@@ -282,12 +287,12 @@ describe("cutover-check (spec 0062 T8)", () => {
       ],
     };
     over.versionMs = cutover.VERSION_BUDGET_MS + 1;
-    over.postCutover = { ok: true, seconds: cutover.POST_CUTOVER_BUDGET_S + 1 };
+    over.postCutover = { ok: true, seconds: cutover.POST_CUTOVER_CI_BUDGET_S + 1, host: "ci" };
     expect(cutover.cutoverFindings(over).map((f) => f.detail)).toEqual([
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 401 s > 400 s",
+      "check:post-cutover took 601 s > 600 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -433,8 +438,11 @@ describe("cutover-check (spec 0062 T8)", () => {
       "check:post-cutover took 601 s > 600 s",
     ]);
     const local = ready();
+    // off CI the budget only warns (#1920): a green local run over 400 s is no finding
     local.postCutover = { ok: true, seconds: 501, host: "reference" };
-    expect(cutover.cutoverFindings(local).map((f) => f.check)).toEqual(["R18"]);
+    expect(cutover.cutoverFindings(local)).toEqual([]);
+    local.postCutover = { ok: true, seconds: 501 };
+    expect(cutover.cutoverFindings(local)).toEqual([]);
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "true" })).toBe("ci");
     expect(post.postCutoverHost({})).toBe("reference");
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "false" })).toBe("reference");
@@ -492,9 +500,13 @@ describe("cutover-check (spec 0062 T8)", () => {
     const tsSuite = (s: { cmd: string; args: string[] }): boolean =>
       s.cmd === "bun" && (s.args.includes("test") || s.args.includes("test:coverage"));
     expect(post.STEPS.some(tsSuite)).toBe(false);
+    // CI enforces the budget; locally (#1920) it only warns, and a red step is red everywhere
+    expect(post.postCutoverOk([{ status: 0 }], 600, 600, "ci")).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 600.5, 600, "ci")).toBe(false);
     expect(post.postCutoverOk([{ status: 0 }], 400)).toBe(true);
-    expect(post.postCutoverOk([{ status: 0 }], 400.5)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }], 578, 400, "reference")).toBe(true);
     expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10, 600, "ci")).toBe(false);
   });
 
   // Covers: R20
