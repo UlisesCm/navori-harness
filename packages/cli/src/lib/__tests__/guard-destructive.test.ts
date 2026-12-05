@@ -2682,3 +2682,189 @@ printf 'END\\0'
     expect(blocked.stderr).toContain("BLOCKED");
   });
 });
+
+/**
+ * #1895: the sed fallback (no jq, no node) reads a JSON string through its escapes and in any locale.
+ * `\"`, `\n` and `\\` used to empty the command (the rules never saw it) and so did one invalid byte
+ * under BSD sed in UTF-8; both were read as "nothing to inspect, allow". The fallback now runs under
+ * LC_ALL=C and decodes the short escapes; what it cannot decode (`\u001b`) is "unreadable" and fails
+ * safe like `gate-ask.sh`: `ask` in default/acceptEdits/auto on Claude, exit 2 in any other mode and
+ * for Codex and Pi. Bash AND zsh must agree (`acrossShells`). The Rust oracles (`guard_payload.rs`
+ * and the per-hook tests) compare the same answers with the native hooks byte for byte.
+ */
+describe.runIf(runsBash)("sed fallback: JSON escapes, bytes and unreadable fields (#1895)", () => {
+  const TOOLS = [
+    "awk",
+    "cat",
+    "date",
+    "dirname",
+    "env",
+    "git",
+    "grep",
+    "head",
+    "id",
+    "locale",
+    "ls",
+    "mkdir",
+    "mv",
+    "rm",
+    "sed",
+    "touch",
+    "tr",
+    "uname",
+    "wc",
+  ];
+  const root = mkdtempSync(join(tmpdir(), "navori-sed-lane-"));
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  for (const tool of TOOLS) symlinkSync(resolveBin(tool), join(bin, tool));
+  const home = join(root, "home");
+  mkdirSync(home);
+  const sources = {
+    "guard-destructive": readFileSync(guardPath),
+    "master-accept-confirm": Buffer.from(
+      expandHookIncludes(
+        readFileSync(resolve(getCoreRoot(), "core-assets/hooks/master-accept-confirm.sh"), "utf-8"),
+      ),
+    ),
+  };
+  const ENGINES = [
+    { engine: "claude", dir: ".claude/hooks" },
+    { engine: "codex", dir: ".codex/hooks" },
+    { engine: "pi", dir: ".pi/navori/hooks" },
+  ] as const;
+
+  interface Answer {
+    status: number | null;
+    stdout: string;
+    stderr: string;
+  }
+
+  /** The hook as `engine`'s copy, with `payload` on stdin, in `lcAll`; bash and zsh must agree. */
+  function run(
+    hook: keyof typeof sources,
+    payload: string | Buffer,
+    lcAll = "C",
+    engine: (typeof ENGINES)[number] = ENGINES[0],
+  ): Answer {
+    const project = join(root, `project-${engine.engine}`);
+    const script = join(project, engine.dir, `${hook}.sh`);
+    mkdirSync(join(project, engine.dir), { recursive: true });
+    writeFileSync(script, sources[hook]);
+    return acrossShells((shell): Answer => {
+      const r = spawnSync(resolveBin(shell), [script], {
+        input: payload,
+        cwd: project,
+        encoding: "utf-8",
+        env: {
+          PATH: bin,
+          HOME: home,
+          LC_ALL: lcAll,
+          CLAUDE_PROJECT_DIR: project,
+          NAVORI_HOOK_IMPL: "shell",
+          NAVORI_AUDITS_ROOT: join(home, "no-audits"),
+        },
+      });
+      return { status: r.status, stdout: r.stdout, stderr: r.stderr };
+    });
+  }
+
+  const LOCALES = ["C", "en_US.UTF-8"];
+  const call = (command: string, mode = ""): string =>
+    `{${mode === "" ? "" : `"permission_mode":"${mode}",`}"tool_input":{"command":"${command}"}}`;
+  const reason = (hook: string, cause: string): string =>
+    `navori: ${hook} could not evaluate this call (${cause}); confirm it manually`;
+  const ask = (text: string): string =>
+    `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"${text}"}}\n`;
+
+  describe.each(LOCALES)("LC_ALL=%s", (lcAll) => {
+    it.each([
+      ['git push --no-verify \\"x\\"', "an escaped quote"],
+      ["echo a\\ngit push --no-verify", "an escaped newline"],
+      ["git push --no-verify \\\\ x", "an escaped backslash"],
+      ["git push --no-verify \\\\n \\/ \\t", "a backslash before n, a slash, a tab"],
+    ])("blocks %s (%s)", (command) => {
+      const r = run("guard-destructive", call(command), lcAll);
+      expect(r.status).toBe(2);
+      expect(r.stderr).toContain("BLOCKED");
+    });
+
+    it("keeps the verdict of an empty or absent command", () => {
+      for (const payload of [call(""), '{"tool_input":{}}', '{"tool_input":{"command":null}}']) {
+        const r = run("guard-destructive", payload, lcAll);
+        expect([r.status, r.stdout, r.stderr]).toEqual([0, "", ""]);
+      }
+    });
+
+    it("asks where the host shows a hook ask and exits 2 elsewhere on an undecodable command", () => {
+      const cause = "tool_input.command could not be read without jq or node";
+      const text = reason("guard-destructive", cause);
+      for (const mode of ["default", "acceptEdits", "auto"]) {
+        const r = run("guard-destructive", call("git push --no-verify\\u001b", mode), lcAll);
+        expect([r.status, r.stdout, r.stderr]).toEqual([0, ask(text), ""]);
+      }
+      for (const mode of ["", "bypassPermissions", "dontAsk", "plan", "x"]) {
+        const r = run("guard-destructive", call("git push --no-verify\\u001b", mode), lcAll);
+        expect([r.status, r.stdout, r.stderr]).toEqual([2, "", `${text}\n`]);
+      }
+      for (const engine of ENGINES.slice(1)) {
+        const r = run("guard-destructive", call("a\\u001b", "default"), lcAll, engine);
+        expect([r.status, r.stdout, r.stderr]).toEqual([2, "", `${text}\n`]);
+      }
+    });
+
+    it("refuses a raw 0xff on the command line as invalid UTF-8 and blocks one on an earlier line", () => {
+      const invalid = Buffer.concat([
+        Buffer.from('{"tool_input":{"command":"git push --no-verify '),
+        Buffer.from([0xff]),
+        Buffer.from('"}}'),
+      ]);
+      const text = reason("guard-destructive", "command is not valid UTF-8");
+      const r = run("guard-destructive", invalid, lcAll);
+      expect([r.status, r.stdout, r.stderr]).toEqual([0, ask(text), ""]);
+      const earlier = Buffer.concat([
+        Buffer.from('{"description":"'),
+        Buffer.from([0xff]),
+        Buffer.from('",\n"tool_input":{"command":"git push --no-verify"}}'),
+      ]);
+      const b = run("guard-destructive", earlier, lcAll);
+      expect(b.status).toBe(2);
+      expect(b.stderr).toContain("BLOCKED");
+    });
+
+    it("master-accept-confirm fails safe on an undecodable command, by permission_mode and engine", () => {
+      const text = reason(
+        "master-accept-confirm",
+        "tool_input.command could not be read without jq or node",
+      );
+      const accept = (mode: string): string => call("navori master accept\\u001b", mode);
+      const asked = run("master-accept-confirm", accept("default"), lcAll);
+      expect([asked.status, asked.stdout, asked.stderr]).toEqual([0, ask(text), ""]);
+      for (const mode of ["", "plan", "bypassPermissions", "dontAsk"]) {
+        const r = run("master-accept-confirm", accept(mode), lcAll);
+        expect([r.status, r.stdout, r.stderr]).toEqual([2, "", `${text}\n`]);
+      }
+      for (const engine of ENGINES.slice(1)) {
+        const r = run("master-accept-confirm", accept("default"), lcAll, engine);
+        expect([r.status, r.stdout]).toEqual([2, ""]);
+      }
+      // Unchanged: no command string stays quiet, and the raw byte is refused.
+      const quiet = run(
+        "master-accept-confirm",
+        '{"tool_input":{"command":""},"note":"navori master"}',
+        lcAll,
+      );
+      expect([quiet.status, quiet.stdout, quiet.stderr]).toEqual([0, "", ""]);
+      const raw = Buffer.concat([
+        Buffer.from('{"tool_input":{"command":"navori master accept '),
+        Buffer.from([0xff]),
+        Buffer.from('"}}'),
+      ]);
+      const invalid = run("master-accept-confirm", raw, lcAll);
+      expect([invalid.status, invalid.stdout]).toEqual([
+        0,
+        ask(reason("master-accept-confirm", "command is not valid UTF-8")),
+      ]);
+    });
+  });
+});

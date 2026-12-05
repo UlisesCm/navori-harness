@@ -136,7 +136,6 @@ pub struct Plan<'a> {
     request: Request<'a>,
     utf8: bool,
     input_line: usize,
-    fallback_line: usize,
     limits: Limits,
 }
 
@@ -308,15 +307,10 @@ pub fn plan(request: Request<'_>, limits: Limits) -> Result<Plan<'_>, Ineligible
         .find(|value| !value.is_empty());
     let utf8 = effective.is_some_and(|value| !matches!(value.to_str(), Some("C" | "POSIX")));
     let input_line = source_line(request.source, b"payload=${payload-\"$(cat)\"}")?;
-    let fallback_line = source_line(
-        request.source,
-        br#"    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")""#,
-    )?;
     Ok(Plan {
         request,
         utf8,
         input_line,
-        fallback_line,
         limits,
     })
 }
@@ -497,7 +491,6 @@ impl<'a> Plan<'a> {
                 shell: discovery.shell,
                 script: self.request.script,
                 input_line: self.input_line,
-                fallback_line: self.fallback_line,
             },
         })
     }

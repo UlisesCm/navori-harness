@@ -17,7 +17,7 @@
 
 set +e
 
-nv_payload_fields="agent_type cwd hook_event_name session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 # navori:include audit-repo
 
 payload=$(cat 2>/dev/null) || exit 0

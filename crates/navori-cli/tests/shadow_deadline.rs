@@ -425,7 +425,6 @@ fn a_hung_native_guard_leaves_the_shell_time_to_answer() -> TestResult {
             shell: ShellDialect::Bash3,
             script: Path::new("guard-destructive.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered::from_script(
             "base=x\nnv_pi_rules=-\nnv_owned_paths=-\nnavori_pg_lane=0\n",

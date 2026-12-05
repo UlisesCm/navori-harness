@@ -70,9 +70,11 @@ nv_tool() {
 # `apply_patch` has no such field — the whole patch is `tool_input.command`,
 # and the paths live in its `*** Add File:` / `*** Update File:` /
 # `*** Delete File:` / `*** Move to:` headers (codex-rs's apply_patch parser).
+# The header `sed` runs under LC_ALL=C (#1895): BSD sed in a UTF-8 locale prints nothing at all once a
+# line holds an invalid byte, which would read as "no paths touched"; C reads every byte.
 nv_edited_paths() {
   if [ "$nv_engine" = codex ]; then
-    payload_field tool_input.command | sed -nE \
+    payload_field tool_input.command | LC_ALL=C sed -nE \
       's/^\*\*\* (Add File|Update File|Delete File|Move to): (.*)$/\2/p'
   else
     local fp nb
