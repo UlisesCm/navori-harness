@@ -300,7 +300,7 @@
   {
     "id": "autonomia-block-and-director-skill",
     "ref": "spec 0073",
-    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
+    "introducedBy": "a62af1e2084a66cddb3a7860b2cce9b9fde65a4c",
     "reason": "With autonomy.mode orchestrated (spec 0073 E4) Rust renders the autonomia managed block (an equality condition in the core asset table, with its own doc-budget ceiling) and the director skill on every engine; the pinned TS roster, asset table and ceilings have neither. Without the key, or with off or routine, the plan and the output are unchanged.",
     "kind": "module",
     "tests": [
