@@ -62,4 +62,4 @@
 {"date":"2026-12-04","op":"port","id":"autonomy consent","reason":"autonomy consent nativo y sin equivalente en el TS: solo con terminal y en el checkout principal (0073 E1)","pr":1921}
 {"date":"2026-12-04","op":"port","id":"autonomy status","reason":"autonomy status nativo y sin equivalente en el TS: nivel efectivo y consentimiento caducado (0073 E1)","pr":1921}
 {"date":"2026-12-04","op":"port","id":"autonomy","reason":"grupo autonomy nativo y sin equivalente en el TS (0073 E1)","pr":1921}
-{"date":"2026-12-05","op":"port","id":"autonomy-guard","reason":"hook en sombra, solo con la clave autonomy en Claude Code y Pi: bloqueos y preguntas de R5 y R6 con la forma shell idéntica (0073 E2); la activación va en una entrega posterior","pr":1938}
+{"date":"2026-12-05","op":"port","id":"autonomy-guard","reason":"hook en sombra, solo con la clave autonomy en Claude Code y Pi: bloqueos y preguntas de R5 y R6 con la forma shell idéntica (0073 E2); la activación va en una entrega posterior","pr":1939}
