@@ -266,6 +266,32 @@ function linkedWorktrees(cwd: string): string[] {
   });
 }
 /**
+ * Linked worktrees OUTSIDE .claude/worktrees, read from the repository's own registry (<root>/.git/worktrees/<id>/gitdir)
+ * with the same two-way proof as linkedWorktrees (#1646). Pi never resolves their state, so a feature held there is
+ * refused before dispatch instead of failing after a whole review. No process spawned; any unreadable entry is skipped.
+ * Fails open, keeping the previous behaviour: a registry path that resolves through a symlink, and a session started
+ * inside a linked worktree (its .git is a file, so there is no registry to read), detect nothing.
+ */
+function outsideWorktrees(cwd: string): string[] {
+  const root = realPath(cwd);
+  if (!root) return [];
+  const registry = join(root, ".git", "worktrees");
+  let ids: string[];
+  try { ids = readdirSync(registry); } catch { return []; }
+  const inside = join(root, ".claude/worktrees") + "/";
+  return ids.flatMap((id) => {
+    try {
+      const admin = join(registry, id);
+      const dotGit = readFileSync(join(admin, "gitdir"), "utf8").trim();
+      if (!dotGit.startsWith("/") || !dotGit.endsWith("/.git")) return [];
+      const path = dirname(dotGit);
+      if (realPath(path) !== path || (path + "/").startsWith(inside)) return [];
+      const back = /^gitdir: (\/[^\n]+)\n?$/.exec(readFileSync(dotGit, "utf8"))?.[1];
+      return back === admin ? [path] : [];
+    } catch { return []; }
+  });
+}
+/**
  * Checkout whose state the gate and handoff checks read for a feature (#1575). Pi runs every tool from the session
  * root, so an orchestrator working in a linked worktree would otherwise be checked against the root's state. The
  * session checkout is used when only it holds the feature, and the one linked worktree when only that one does. The
@@ -273,6 +299,12 @@ function linkedWorktrees(cwd: string): string[] {
  * keeps its checkout-local resolution (spec 0036) inside the chosen checkout.
  */
 function featureCheckout(cwd: string, feature: string): string {
+  const outside = outsideWorktrees(cwd).filter((path) => holdsFeature(path, feature));
+  if (outside.length) {
+    throw new Error("Navori: feature " + feature + " has state in linked worktree " + outside.join(", ")
+      + ", outside .claude/worktrees, which this session does not resolve; move it there (git worktree move) "
+      + "or start the session in that worktree");
+  }
   const owners = linkedWorktrees(cwd).filter((path) => holdsFeature(path, feature));
   if (holdsFeature(cwd, feature)) {
     if (owners.length) {
