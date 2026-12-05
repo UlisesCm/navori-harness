@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readSync, closeSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, closeSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -48,13 +49,21 @@ export const MANAGERS = ["npm", "pnpm", "bun"];
 /**
  * How each manager installs the two tarballs, and whether its install leaves the native binary in
  * the bins (`linked`) or the JS launcher (pnpm's shims always run `node <bin>`, D53).
+ *
+ * `navori` pins its platform package to its own version as an optional dependency. When that
+ * version is already on the registry, pnpm and bun fetch it from there and nest it under `navori`,
+ * where the launcher finds it first, instead of reusing the local tarball as npm does (#1933). An
+ * override pins the platform package to the tarball under test: `overrides` in package.json for
+ * bun, and in `pnpm-workspace.yaml` (`files`) for pnpm, which does not read it from package.json.
  * @param {"npm" | "pnpm" | "bun"} manager
  * @param {boolean} scripts
- * @param {string[]} tarballs
- * @returns {{ argv: string[], manifest: Record<string, unknown>, linked: boolean, env?: Record<string, string> }}
+ * @param {string[]} tarballs the main package, then the platform package
+ * @param {string} [platformPackage] the platform package's name (`navori-<os>-<cpu>`)
+ * @returns {{ argv: string[], manifest: Record<string, unknown>, linked: boolean, env?: Record<string, string>, files?: Record<string, string> }}
  */
-export function installPlan(manager, scripts, tarballs) {
+export function installPlan(manager, scripts, tarballs, platformPackage) {
   const base = { name: "navori-dist-probe", version: "1.0.0", private: true };
+  const local = platformPackage === undefined ? undefined : `file:${tarballs.at(-1)}`;
   switch (manager) {
     case "npm":
       return {
@@ -70,12 +79,17 @@ export function installPlan(manager, scripts, tarballs) {
         manifest: base,
         linked: false,
         ...(scripts ? { env: { PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: "true" } } : {}),
+        ...(local === undefined ? {} : { files: { "pnpm-workspace.yaml": `overrides:\n  ${platformPackage}: ${JSON.stringify(local)}\n` } }),
       };
     case "bun":
       // bun blocks dependency scripts unless the project trusts the package.
       return {
         argv: ["bun", "add", ...(scripts ? [] : ["--ignore-scripts"]), ...tarballs],
-        manifest: scripts ? { ...base, trustedDependencies: ["navori"] } : base,
+        manifest: {
+          ...base,
+          ...(scripts ? { trustedDependencies: ["navori"] } : {}),
+          ...(local === undefined ? {} : { overrides: { [platformPackage]: local } }),
+        },
         linked: scripts,
       };
     default:
@@ -257,11 +271,33 @@ function onPath(name) {
 }
 
 /**
- * Checks one installed project. Returns the failures (empty when it answers as expected).
- * @param {{ project: string, version: string, legacyVersion: string, native: boolean, linked: boolean, hooks: string }} s
+ * The platform binary the launcher runs: `<pkg>/bin/navori` resolved from the real `navori`
+ * directory, as `packaging/npm/lib/launcher.js` does. Undefined when it does not resolve.
+ * @param {string} project
+ * @param {string} platformPackage
+ * @returns {string | undefined}
  */
-export function checkInstall({ project, version, legacyVersion, native, linked, hooks, timings = [] }) {
+export function resolvedBinary(project, platformPackage) {
+  try {
+    const root = realpathSync(join(project, "node_modules", "navori"));
+    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/navori`);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Checks one installed project. Returns the failures (empty when it answers as expected).
+ * @param {{ project: string, version: string, legacyVersion: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
+ */
+export function checkInstall({ project, version, legacyVersion, native, linked, hooks, binary, platformPackage, timings = [] }) {
   const failures = [];
+  if (native && binary !== undefined && platformPackage !== undefined) {
+    const found = resolvedBinary(project, platformPackage);
+    if (found === undefined || !readFileSync(found).equals(readFileSync(binary))) {
+      failures.push(`navori resolves ${platformPackage} to ${found ?? "nothing"}, not the binary under test (a registry copy?)`);
+    }
+  }
   const bins = join(project, "node_modules", ".bin");
   // The installed package alone decides where delegation goes.
   const env = { ...process.env };
@@ -471,24 +507,27 @@ function main(argv) {
     /** @type {Array<{ name: string, failures: string[] }>} */
     const results = [];
     const timingsBy = {};
-    const scenario = (name, argv, manifest, check, extraEnv = {}) => {
+    const scenario = (name, argv, manifest, check, extraEnv = {}, files = {}) => {
       const project = join(root, name);
       mkdirSync(project);
       writeFileSync(join(project, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
+      for (const [file, text] of Object.entries(files)) writeFileSync(join(project, file), text);
       const [cmd, ...args] = managerCommand(argv);
       const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv } });
       const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
+    const platformPackage = `navori-${platform}`;
     for (const manager of options.managers) {
       for (const scripts of [true, false]) {
-        const plan = installPlan(manager, scripts, [main, plat]);
+        const plan = installPlan(manager, scripts, [main, plat], platformPackage);
         scenario(
           `${manager}-${scripts ? "scripts" : "no-scripts"}`,
           plan.argv,
           plan.manifest,
-          (project) => checkInstall({ project, version, legacyVersion: pin.version, native: true, linked: plan.linked, hooks, timings: (timingsBy[`${manager}-${scripts ? "scripts" : "no-scripts"}`] ??= []) }),
+          (project) => checkInstall({ project, version, legacyVersion: pin.version, native: true, linked: plan.linked, hooks, binary: options.binary, platformPackage, timings: (timingsBy[`${manager}-${scripts ? "scripts" : "no-scripts"}`] ??= []) }),
           plan.env,
+          plan.files,
         );
       }
     }
