@@ -33,6 +33,15 @@ const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 /// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
 const MERGE: &str = "Bash(navori merge:*)";
 
+/// Under `mode: orchestrated` the director's read and queue commands run without a question. The
+/// two that need a human ask: `queue resolve` and `release` also check for a terminal themselves,
+/// and `ask` wins over `allow`.
+const DIRECTOR: &str = "Bash(navori director:*)";
+const DIRECTOR_ASK: [&str; 2] = [
+    "Bash(navori director queue resolve*)",
+    "Bash(navori director release*)",
+];
+
 /// Under `mode: orchestrated` (read from the config, without waiting for consent) creating an
 /// issue in the project's own repository is low risk: the rule leaves `ask` and joins `allow`.
 /// Without valid consent the only protection of that call is the `comment-draft-confirm` hook.
@@ -82,15 +91,18 @@ pub fn permission_overlay(config: &JsValue) -> Option<Overlay> {
         let orchestrated = is_orchestrated(config);
         let mut allow = ALLOW.to_vec();
         let mut ask_remove = Vec::new();
+        let mut ask = ASK.to_vec();
         if orchestrated {
             allow.push(ISSUE_CREATE);
             allow.push(MERGE);
+            allow.push(DIRECTOR);
+            ask.extend(DIRECTOR_ASK);
             ask_remove.push(ISSUE_CREATE);
         }
         Overlay {
             ask_remove,
             allow,
-            ask: ASK.to_vec(),
+            ask,
             deny: DENY.to_vec(),
         }
     })
@@ -163,6 +175,10 @@ mod tests {
             let orchestrated = mode == "orchestrated";
             assert_eq!(overlay.allow.contains(&ISSUE_CREATE), orchestrated);
             assert_eq!(overlay.allow.contains(&MERGE), orchestrated);
+            assert_eq!(overlay.allow.contains(&DIRECTOR), orchestrated);
+            for rule in DIRECTOR_ASK {
+                assert_eq!(overlay.ask.contains(&rule), orchestrated, "{mode} {rule}");
+            }
             assert_eq!(overlay.ask_remove.contains(&ISSUE_CREATE), orchestrated);
             assert!(overlay.allow.contains(&"Bash(navori autonomy status*)"));
         }
