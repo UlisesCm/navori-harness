@@ -443,3 +443,40 @@ fn navori_director_is_denied_from_a_subagent_except_inbox() {
         None
     );
 }
+
+#[test]
+fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
+    for cmd in [
+        "./target/debug/navori-rust director log x",
+        "/abs/navori director log x",
+        "/abs/navori merge 12",
+        "HOME=/tmp/x /abs/navori merge 12",
+    ] {
+        assert_eq!(
+            run(cmd, true, &repo("feature")),
+            Some(("deny", "merge-from-agent")),
+            "{cmd}"
+        );
+    }
+    for cmd in [
+        "$n director log",
+        "$n merge 12",
+        "${n} merge 12",
+        "n=navori; $n merge 12",
+    ] {
+        for agent in [false, true] {
+            assert_eq!(
+                run(cmd, agent, &repo("feature")),
+                Some(("ask", "opaque")),
+                "{cmd} agent={agent}"
+            );
+        }
+    }
+    for cmd in [
+        "ls src/mynavori merge",
+        "echo $n merge",
+        "cat docs/navori-notes director",
+    ] {
+        assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
+    }
+}

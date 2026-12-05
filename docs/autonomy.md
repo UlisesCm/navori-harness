@@ -318,7 +318,9 @@ The ones that write stay in `ask`: `log`, `queue add`, `report`, `queue resolve`
 
 `autonomy-guard` denies every `navori director` call from a subagent (a hook input with `agent_id`)
 except `inbox`, with the rule `merge-from-agent`. A subagent inherits the director's session id, so
-without this it could write the director's second review and `navori merge` would accept it.
+without this it could write the director's second review and `navori merge` would accept it. The
+program may be named with a path (`/abs/navori`, `./target/debug/navori-rust`); a program word that
+starts with `$` before `merge` or `director` asks, because the hook cannot read it.
 
 The render depends only on the mode. The `autonomia` managed block (orchestrator audience, in the
 context file) and the `director` skill (`packages/core/core-assets/skills/director.md`) render on

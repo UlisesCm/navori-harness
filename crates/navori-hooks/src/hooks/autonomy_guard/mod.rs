@@ -108,6 +108,7 @@ struct Rules {
     navori_director: Regex,
     navori_director_inbox: Regex,
     home_merge: Regex,
+    var_program: Regex,
     gh_api: Regex,
     gh_any: Regex,
     opaque: Regex,
@@ -139,13 +140,16 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         push_tags: r(r"[[:space:]]--(tags|follow-tags)([[:space:]]|$)")?,
         push_all: r(r"[[:space:]](--all|--mirror)([[:space:]]|$)")?,
         admin: r(r"[[:space:]]--admin([[:space:]]|$)")?,
-        navori_merge: r(r"(^|[[:space:]])navori(-rust)?[[:space:]]+merge([[:space:]]|$)")?,
-        navori_director: r(r"(^|[[:space:]])navori(-rust)?[[:space:]]+director([[:space:]]|$)")?,
+        navori_merge: r(r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+merge([[:space:]]|$)")?,
+        navori_director: r(r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)")?,
         navori_director_inbox: r(
-            r"(^|[[:space:]])navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)",
+            r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)",
         )?,
         home_merge: r(
-            r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
+            r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
+        )?,
+        var_program: r(
+            r"^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)",
         )?,
         gh_api: r(&format!("{GH}api([[:space:]]|$)"))?,
         gh_any: r(r"(^|[[:space:]])gh([[:space:]]|$)")?,
@@ -448,6 +452,12 @@ fn segment_decision(
         asks.push(Decision::Ask(
             "home-merge",
             "navori merge with HOME overridden needs confirmation",
+        ));
+    }
+    if m(&rules.var_program) {
+        asks.push(Decision::Ask(
+            "opaque",
+            "this command runs code the guard cannot read",
         ));
     }
     if m(&rules.protected) && m(&rules.write) {

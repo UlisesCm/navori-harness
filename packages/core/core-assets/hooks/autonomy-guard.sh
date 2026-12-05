@@ -351,11 +351,11 @@ while IFS= read -r seg; do
       nv_deny admin-merge "gh pr merge --admin is blocked"
     fi
   fi
-  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]])navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_deny merge-from-agent "navori merge is for the director only; ask the director to merge"
   fi
-  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]])navori(-rust)?[[:space:]]+director([[:space:]]|$)' \
-    && ! M '(^|[[:space:]])navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)'; then
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)' \
+    && ! M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)'; then
     nv_deny merge-from-agent "navori director is for the director only (only inbox is read-only); ask the director"
   fi
 
@@ -384,8 +384,11 @@ while IFS= read -r seg; do
       fi
     done < <(nv_named_repos)
   fi
-  if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
+  if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_ask home-merge "navori merge with HOME overridden needs confirmation"
+  fi
+  if M '^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
+    nv_ask opaque "this command runs code the guard cannot read"
   fi
   if M "$PROTECTED" && M "$WRITE"; then
     nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"
