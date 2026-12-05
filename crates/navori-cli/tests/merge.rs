@@ -149,6 +149,10 @@ impl World {
         git(&world.wt, &["add", "feature.txt"])?;
         git(&world.wt, &["commit", "-q", "-m", "feat: x"])?;
         world.head = git_out(&world.wt, &["rev-parse", "HEAD"])?;
+        git(
+            &world.wt,
+            &["push", "-q", "origin", "HEAD:refs/pull/9/head"],
+        )?;
         world.review_and_receipt()?;
         world.gh_ok(&PrFacts {
             state: "OPEN",

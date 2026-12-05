@@ -686,17 +686,35 @@ pub fn run(facts: &dyn Facts, request: &Request<'_>) -> Result<Merged, Refusal> 
         ),
         evidence,
     })?;
-    let again = facts.pr(pr.number)?;
+    // The row above says a merge was decided. If it then does not happen, a second row says so.
+    let not_merged = |refusal: Refusal| {
+        let _ = facts.record(&Record {
+            pr: pr.number,
+            sha: pr.head_oid.clone(),
+            decision: format!(
+                "merge of PR #{} at {} did not happen: {}",
+                pr.number, pr.head_oid, refusal.message
+            ),
+            evidence: vec![
+                "outcome:not-merged".to_owned(),
+                format!("condition:{}", refusal.condition.as_str()),
+            ],
+        });
+        refusal
+    };
+    let again = facts.pr(pr.number).map_err(not_merged)?;
     if again.head_oid != pr.head_oid || again.base != pr.base {
-        return Err(Refusal::new(
+        return Err(not_merged(Refusal::new(
             Condition::Changed,
             format!(
                 "PR #{} moved while merging (head {} then {}, base {} then {}): run it again",
                 pr.number, pr.head_oid, again.head_oid, pr.base, again.base
             ),
-        ));
+        )));
     }
-    facts.merge(&pr, autonomy.merge_method)?;
+    facts
+        .merge(&pr, autonomy.merge_method)
+        .map_err(not_merged)?;
     Ok(Merged {
         pr: pr.number,
         sha: pr.head_oid,
@@ -732,6 +750,8 @@ mod tests {
         offline_pr: bool,
         pr_after: Option<Pr>,
         journal_fails: bool,
+        merge_fails: bool,
+        policy_unreadable: bool,
         calls: RefCell<Vec<String>>,
     }
 
@@ -814,6 +834,8 @@ mod tests {
             offline_pr: false,
             pr_after: None,
             journal_fails: false,
+            merge_fails: false,
+            policy_unreadable: false,
             calls: RefCell::new(Vec::new()),
         }
     }
@@ -853,6 +875,12 @@ mod tests {
             Ok(self.second_review)
         }
         fn policy(&self, _: &Pr) -> Result<Policy, Refusal> {
+            if self.policy_unreadable {
+                return Err(Refusal::new(
+                    Condition::Policy,
+                    "the PR diff cannot be read",
+                ));
+            }
             Ok(self.policy)
         }
         fn base_reds(&self, _: &str) -> Result<Vec<KnownRed>, Refusal> {
@@ -864,14 +892,20 @@ mod tests {
         fn now(&self) -> jiff::Timestamp {
             "2026-12-05T12:00:00Z".parse().expect("timestamp")
         }
-        fn record(&self, _: &Record) -> Result<(), Refusal> {
+        fn record(&self, record: &Record) -> Result<(), Refusal> {
             if self.journal_fails {
                 return Err(Refusal::new(Condition::Journal, "cannot write the log"));
             }
             self.calls.borrow_mut().push("record".to_owned());
+            if record.evidence.iter().any(|e| e == "outcome:not-merged") {
+                self.calls.borrow_mut().push("not-merged".to_owned());
+            }
             Ok(())
         }
         fn merge(&self, _: &Pr, _: MergeMethod) -> Result<(), Refusal> {
+            if self.merge_fails {
+                return Err(Refusal::new(Condition::Merge, "gh pr merge failed"));
+            }
             self.calls.borrow_mut().push("merge".to_owned());
             Ok(())
         }
@@ -1155,6 +1189,43 @@ mod tests {
             after.base = "release".to_owned();
             f.pr_after = Some(after);
         });
+    }
+
+    #[test]
+    fn autonomy_merge_an_unreadable_diff_refuses_without_merging() {
+        refuses(eligible(), Condition::Policy, |f| {
+            f.policy_unreadable = true
+        });
+    }
+
+    #[test]
+    fn autonomy_merge_a_refusal_after_the_row_appends_a_not_merged_row() {
+        let request = Request {
+            pr: 9,
+            feature: "x",
+        };
+        let mut fake = eligible();
+        let mut after = fake.pr.clone();
+        after.head_oid = "9".repeat(40);
+        fake.pr_after = Some(after);
+        let refusal = run(&fake, &request).expect_err("refuses");
+        assert_eq!(refusal.condition, Condition::Changed);
+        let calls = fake.calls.borrow().clone();
+        assert_eq!(
+            calls.iter().filter(|c| *c == "record").count(),
+            2,
+            "{calls:?}"
+        );
+        assert!(calls.contains(&"not-merged".to_owned()));
+        let mut fake = eligible();
+        fake.merge_fails = true;
+        let refusal = run(&fake, &request).expect_err("refuses");
+        assert_eq!(refusal.condition, Condition::Merge);
+        assert!(fake.calls.borrow().contains(&"not-merged".to_owned()));
+        // A merge that happened leaves a single row.
+        let fake = eligible();
+        assert!(run(&fake, &request).is_ok());
+        assert!(!fake.calls.borrow().contains(&"not-merged".to_owned()));
     }
 
     #[test]

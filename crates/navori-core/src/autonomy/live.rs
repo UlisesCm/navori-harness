@@ -211,6 +211,43 @@ impl Live<'_> {
     }
 }
 
+/// The paths a PR changes, from git and not from `gh` (which caps `files` at 100): fetches
+/// `refs/pull/<n>/head`, checks it is the head commit that was reviewed, and lists
+/// `origin/<base>...<head>` without rename detection, so both sides of a rename count.
+fn pr_changed_paths(
+    checkout: &Path,
+    base: &str,
+    number: u64,
+    head_oid: &str,
+) -> Result<Vec<String>, Refusal> {
+    let fail = |why: String| Err(Refusal::new(Condition::Policy, why));
+    let reference = format!("refs/pull/{number}/head");
+    if !git_ok(checkout, &["fetch", "--quiet", "origin", &reference]) {
+        return fail(format!(
+            "cannot fetch {reference}: the files the PR changes cannot be listed"
+        ));
+    }
+    if super::git_text(checkout, &["rev-parse", "FETCH_HEAD"]).as_deref() != Some(head_oid) {
+        return fail(format!(
+            "{reference} is not the reviewed head {head_oid}: the PR moved"
+        ));
+    }
+    let range = format!("origin/{base}...{head_oid}");
+    let Some(bytes) = super::git_bytes(
+        checkout,
+        &["diff", "--name-only", "--no-renames", "-z", &range],
+    ) else {
+        return fail(format!(
+            "git diff {range} failed: the changed files cannot be listed"
+        ));
+    };
+    Ok(bytes
+        .split(|b| *b == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| String::from_utf8_lossy(path).into_owned())
+        .collect())
+}
+
 impl Live<'_> {
     /// The role facts. With `fetch`, the integration branches are fetched once the consent looks
     /// valid, so the `knownReds` hash is checked against a fresh base (`navori merge`); without
@@ -504,10 +541,14 @@ impl Facts for Live<'_> {
         let base = subtree(format!("origin/{}:{CONFIG_FILE}", pr.base))?;
         let head = subtree(format!("{}:{CONFIG_FILE}", pr.head_oid))?;
         Ok(Policy {
-            flight_rules_touched: pr
-                .files
-                .iter()
-                .any(|path| path == super::flight_rules::FLIGHT_RULES_FILE),
+            flight_rules_touched: pr_changed_paths(
+                self.checkout,
+                &pr.base,
+                pr.number,
+                &pr.head_oid,
+            )?
+            .iter()
+            .any(|path| path == super::flight_rules::FLIGHT_RULES_FILE),
             autonomy_changed: base != head,
         })
     }
@@ -566,8 +607,110 @@ impl Facts for Live<'_> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_WORK_TREE")
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A checkout on branch `feat` cut from a pushed `dev`.
+    fn world(name: &str) -> (PathBuf, PathBuf) {
+        let root = std::fs::canonicalize(std::env::temp_dir())
+            .expect("tmp")
+            .join(format!("navori-live-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).expect("repo");
+        git(&root, &["init", "--bare", "-q", "origin.git"]);
+        git(&repo, &["init", "-q", "-b", "dev"]);
+        let origin = root.join("origin.git");
+        git(
+            &repo,
+            &["remote", "add", "origin", origin.to_str().expect("utf8")],
+        );
+        std::fs::create_dir_all(repo.join(".navori")).expect("dir");
+        std::fs::write(repo.join(".navori/flight-rules.json"), "{}").expect("rules");
+        std::fs::write(repo.join("a.txt"), "a").expect("a");
+        git(&repo, &["add", "."]);
+        git(&repo, &["commit", "-q", "-m", "base"]);
+        git(&repo, &["push", "-q", "origin", "dev"]);
+        git(&repo, &["checkout", "-q", "-b", "feat"]);
+        (root, repo)
+    }
+
+    /// Commits what is staged and publishes it as `refs/pull/5/head`.
+    fn publish(repo: &Path) -> String {
+        git(repo, &["commit", "-q", "-m", "pr", "--allow-empty"]);
+        git(repo, &["push", "-q", "origin", "HEAD:refs/pull/5/head"]);
+        super::super::git_text(repo, &["rev-parse", "HEAD"]).expect("head")
+    }
+
+    #[test]
+    fn autonomy_live_changed_paths_see_a_flight_rules_change_beyond_100_files() {
+        let (root, repo) = world("many");
+        for n in 0..120 {
+            std::fs::write(repo.join(format!("-f{n:03}.txt")), "x").expect("file");
+        }
+        std::fs::write(repo.join(".navori/flight-rules.json"), "{\"v\":2}").expect("rules");
+        git(&repo, &["add", "."]);
+        let head = publish(&repo);
+        let paths = pr_changed_paths(&repo, "dev", 5, &head).expect("paths");
+        assert!(paths.len() > 100, "{}", paths.len());
+        // `-` sorts before `.`, so the flight rules are the last of the 121 paths: past the 100
+        // that `gh pr view --json files` returns.
+        assert_eq!(
+            paths.last().map(String::as_str),
+            Some(".navori/flight-rules.json")
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn autonomy_live_changed_paths_catch_flight_rules_renamed_away() {
+        let (root, repo) = world("rename");
+        git(&repo, &["mv", ".navori/flight-rules.json", "moved.json"]);
+        let head = publish(&repo);
+        let paths = pr_changed_paths(&repo, "dev", 5, &head).expect("paths");
+        assert!(
+            paths.iter().any(|p| p == ".navori/flight-rules.json"),
+            "{paths:?}"
+        );
+        assert!(paths.iter().any(|p| p == "moved.json"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn autonomy_live_changed_paths_refuse_when_the_head_cannot_be_fetched_or_differs() {
+        let (root, repo) = world("refuse");
+        let head = publish(&repo);
+        let other = "1".repeat(40);
+        let refusal = pr_changed_paths(&repo, "dev", 5, &other).expect_err("differs");
+        assert_eq!(refusal.condition, Condition::Policy);
+        assert!(refusal.message.contains("not the reviewed head"));
+        let refusal = pr_changed_paths(&repo, "dev", 6, &head).expect_err("no ref");
+        assert_eq!(refusal.condition, Condition::Policy);
+        assert!(refusal.message.contains("cannot fetch"));
+        let refusal = pr_changed_paths(&repo, "nope", 5, &head).expect_err("diff fails");
+        assert!(refusal.message.contains("git diff"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn autonomy_live_parses_worktrees_main_first_with_branches() {

@@ -222,7 +222,11 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    `review-target`, `review-content`).
 6. Receipt: covers the delivery and is ok and not stale (`receipt`).
 7. Second review: a `second-review` row for this PR and head sha (`second-review`).
-8. Policy: the PR touches neither the flight rules nor the autonomy key (`policy`).
+8. Policy: the PR touches neither the flight rules nor the autonomy key (`policy`). The changed
+   paths come from git, not from `gh pr view --json files` (capped at 100 files): `git fetch origin
+   refs/pull/<n>/head`, a check that the fetched commit is the head sha, then `git diff --name-only
+   --no-renames origin/<base>...<sha>`, so both sides of a rename count. A failed fetch, another
+   commit or a failed diff refuses.
 9. Checks: every red is an exact, unexpired `knownReds` entry of the base whose issue is open
    (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). Pending checks (`pending-checks`)
    and a PR with no checks (`no-checks`) refuse.
@@ -230,7 +234,9 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
 After the checks, the row is appended to the decision log under the store lock, before any merge.
 If the row cannot be written (`decision-log`), nothing merges. After the row, the PR is read again:
 a head or base that moved refuses (`changed`), and the run must be repeated. Last, `gh pr merge <n>
---<method> --match-head-commit <sha>` runs; if it fails, the refusal is `merge-failed`.
+--<method> --match-head-commit <sha>` runs; if it fails, the refusal is `merge-failed`. When the run
+refuses after the row was written, a second row with the evidence `outcome:not-merged` and the
+condition records it, so the log never claims a merge that did not happen.
 
 **In E3 no production command takes the director lease.** `director::take` exists in
 `crates/navori-core/src/autonomy/director.rs`, but nothing outside tests calls it. `merge` and
