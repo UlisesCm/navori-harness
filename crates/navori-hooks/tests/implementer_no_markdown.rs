@@ -206,7 +206,6 @@ fn reproduces_shard(shard: Shard) -> TestResult {
                 shell: ShellDialect::Bash5,
                 script: &script,
                 input_line: 0,
-                fallback_line: 0,
             },
             rendered: rendered.clone(),
             claude_project_dir: case["envDelta"]["CLAUDE_PROJECT_DIR"]
@@ -269,7 +268,6 @@ fn a_truncated_four_byte_field_is_refused_natively_in_the_c_locale() -> TestResu
             shell: ShellDialect::Bash5,
             script: &script,
             input_line: 0,
-            fallback_line: 0,
         },
         rendered: Rendered::from_script(&fs::read_to_string(&script)?)?,
         claude_project_dir: None,
@@ -278,7 +276,9 @@ fn a_truncated_four_byte_field_is_refused_natively_in_the_c_locale() -> TestResu
     let host = ToolHost {
         cwd: temp.0.clone(),
     };
-    let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    let mut raw =
+        br#"{"agent_type":"implementer","tool_name":"Bash","tool_input":{"command":"echo "#
+            .to_vec();
     raw.extend_from_slice(b"\xf0\x9f\x98");
     raw.extend_from_slice(br#""}}"#);
     let result = evaluate(&raw, &context, &host);
@@ -286,5 +286,270 @@ fn a_truncated_four_byte_field_is_refused_natively_in_the_c_locale() -> TestResu
         matches!(&result, Err(failure) if failure.0 == "a payload field is not valid UTF-8"),
         "not refused"
     );
+    Ok(())
+}
+
+/// A hook's observable answer: exit status, stdout and stderr.
+type Answer = (i32, Vec<u8>, Vec<u8>);
+
+/// What `runner::run` answers for `result`: a failure becomes `safe_failure`, as in production.
+fn answer(result: Result<navori_hooks::runner::Evaluation, Failure>, engine: Engine) -> Answer {
+    match result {
+        Ok(evaluation) => (
+            i32::try_from(code(evaluation.verdict)).unwrap_or(-1),
+            evaluation.stdout,
+            evaluation.stderr,
+        ),
+        Err(failure) => {
+            let response = navori_hooks::runner::run(
+                navori_hooks::runner::Context {
+                    engine,
+                    hook: "implementer-no-markdown",
+                    gating: true,
+                },
+                &mut std::io::empty(),
+                || Ok(true),
+                |_| Err(failure),
+            );
+            (
+                i32::from(response.code()),
+                response.stdout().to_vec(),
+                response.stderr().to_vec(),
+            )
+        }
+    }
+}
+
+/// The rendered copy of the hook under `hook_dir`, run without jq or node (the sed lane).
+fn shell_sed_lane(
+    hook_dir: &str,
+    payload: &[u8],
+    lc_all: &str,
+    project: &Path,
+) -> Result<Answer, Box<dyn Error>> {
+    let source = fs::read(repo().join(".claude/hooks/implementer-no-markdown.sh"))?;
+    let script = project.join(hook_dir).join("implementer-no-markdown.sh");
+    fs::create_dir_all(script.parent().ok_or("hooks dir")?)?;
+    fs::write(&script, source)?;
+    let bin = project.join("bin");
+    if !bin.exists() {
+        fs::create_dir_all(&bin)?;
+        for tool in [
+            "awk", "cat", "cut", "date", "dirname", "env", "git", "grep", "head", "id", "ls",
+            "mkdir", "mv", "rm", "sed", "tail", "touch", "tr", "uname", "wc",
+        ] {
+            let located = Command::new("/bin/sh")
+                .args(["-c", "command -v \"$1\"", "lookup", tool])
+                .output()?;
+            let path = String::from_utf8(located.stdout)?.trim().to_owned();
+            if !path.is_empty() {
+                std::os::unix::fs::symlink(path, bin.join(tool))?;
+            }
+        }
+    }
+    let mut child = Command::new("/bin/bash")
+        .arg(&script)
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("HOME", project)
+        .env("PWD", project)
+        .env("LC_ALL", lc_all)
+        .env("CLAUDE_PROJECT_DIR", project)
+        .env("NAVORI_AUDITS_ROOT", project.join("no-audits"))
+        .env("NAVORI_HOOK_IMPL", "shell")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().ok_or("stdin")?.write_all(payload)?;
+    let out = child.wait_with_output()?;
+    Ok((out.status.code().unwrap_or(-1), out.stdout, out.stderr))
+}
+
+/// Payloads the sed lane reads differently since #1895, all from the implementer.
+fn sed_lane_payloads() -> Vec<(Vec<u8>, &'static str)> {
+    let call = |tool: &str, input: &str, mode: &str| {
+        let mode = if mode.is_empty() {
+            String::new()
+        } else {
+            format!(r#""permission_mode":"{mode}","#)
+        };
+        format!(r#"{{"agent_type":"implementer",{mode}"tool_name":"{tool}","tool_input":{input}}}"#)
+            .into_bytes()
+    };
+    let mut cases = Vec::new();
+    for mode in [
+        "",
+        "default",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "dontAsk",
+        "plan",
+        "x",
+    ] {
+        for (tool, input) in [
+            ("Bash", r#"{"command":"echo x\u001b > a.md"}"#),
+            ("Write", r#"{"file_path":"a\u001b.md","content":"x"}"#),
+            ("Edit", r#"{"notebook_path":"a\u001b.md"}"#),
+            ("NotebookEdit", r#"{"notebook_path":"n\u001b.ipynb"}"#),
+            ("apply_patch", r#"{"command":"*** Add File: a\u001b.md"}"#),
+        ] {
+            cases.push((call(tool, input, mode), "unreadable"));
+        }
+    }
+    for (tool, input) in [
+        ("Bash", r#"{"command":"echo \"x\" > a.md"}"#),
+        ("Bash", r#"{"command":"echo a\necho b > a.md"}"#),
+        ("Bash", r#"{"command":"echo \\u0041 > a.md"}"#),
+        ("Bash", r#"{"command":""}"#),
+        ("Bash", r#"{}"#),
+        ("Write", r#"{"file_path":""}"#),
+        ("Write", r#"{"file_path":"docs/a\"b.md"}"#),
+        ("NotebookEdit", r#"{"notebook_path":""}"#),
+        (
+            "apply_patch",
+            r#"{"command":"*** Add File: docs/a.md\n*** Add File: b.txt"}"#,
+        ),
+    ] {
+        cases.push((call(tool, input, "default"), "decoded"));
+    }
+    // A raw 0xff: in the command, in a path, in a field the hook never reads, on an earlier line.
+    let raw = |before: &str, after: &str| {
+        let mut bytes = before.as_bytes().to_vec();
+        bytes.push(0xff);
+        bytes.extend_from_slice(after.as_bytes());
+        (bytes, "invalid")
+    };
+    cases.push(raw(
+        r#"{"agent_type":"implementer","tool_name":"Bash","tool_input":{"command":"echo x > a.md "#,
+        r#""}}"#,
+    ));
+    cases.push(raw(
+        r#"{"agent_type":"implementer","tool_name":"Write","tool_input":{"file_path":"a"#,
+        r#".md"}}"#,
+    ));
+    cases.push(raw(
+        r#"{"agent_type":"implementer","cwd":"/t"#,
+        r#"","tool_name":"Bash","tool_input":{"command":"ls"}}"#,
+    ));
+    cases.push(raw(r#"{"description":""#, "\",\n\"agent_type\":\"implementer\",\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"echo x > a.md\"}}"));
+    // The main thread never reaches the boundary: no `agent_type` key, skipped as before.
+    cases.push(raw(
+        r#"{"tool_name":"Bash","tool_input":{"command":"echo "#,
+        r#" > a.md"}}"#,
+    ));
+    cases
+}
+
+// Covers: #1895. The sed lane without jq or node, shell and native, in both locales and for each
+// engine's copy: an undecodable command or path fails safe by `permission_mode` (ask on Claude where
+// the host shows one, exit 2 elsewhere), decoded escapes reach the rules, a raw 0xff in a field the
+// hook declares is refused, and an absent value still falls through.
+#[test]
+fn the_sed_lane_fails_safe_like_the_native_hook() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/implementer-no-markdown.sh");
+    let rendered = Rendered::from_script(&fs::read_to_string(&script)?)?;
+    let utf8 = if cfg!(target_os = "macos") {
+        ("en_US.UTF-8", Locale::Utf8)
+    } else {
+        ("C.UTF-8", Locale::GnuUtf8)
+    };
+    let mut mismatches = Vec::new();
+    let mut kinds = std::collections::BTreeMap::<&str, usize>::new();
+    for (hook_dir, engine) in [
+        (".claude/hooks", Engine::Claude),
+        (".codex/hooks", Engine::Codex),
+        (".pi/navori/hooks", Engine::Pi),
+    ] {
+        for (lc_all, locale) in [utf8, ("C", Locale::C)] {
+            let temp = Temp::new()?;
+            for (payload, kind) in sed_lane_payloads() {
+                let context = Context {
+                    engine,
+                    profile: Profile {
+                        extractor: Extractor::Sed,
+                        locale,
+                    },
+                    capture: CaptureContext {
+                        shell: ShellDialect::Bash5,
+                        script: &script,
+                        input_line: 0,
+                    },
+                    rendered: rendered.clone(),
+                    claude_project_dir: Some(temp.0.to_string_lossy().into_owned()),
+                };
+                let host = ToolHost {
+                    cwd: temp.0.clone(),
+                };
+                let native = answer(evaluate(&payload, &context, &host), engine);
+                let shell = shell_sed_lane(hook_dir, &payload, lc_all, &temp.0)?;
+                *kinds.entry(kind).or_default() += 1;
+                if native != shell {
+                    mismatches.push(format!(
+                        "{engine:?} {lc_all} {}\n  shell:  {} {:?} {:?}\n  native: {} {:?} {:?}",
+                        String::from_utf8_lossy(&payload),
+                        shell.0,
+                        String::from_utf8_lossy(&shell.1),
+                        String::from_utf8_lossy(&shell.2),
+                        native.0,
+                        String::from_utf8_lossy(&native.1),
+                        String::from_utf8_lossy(&native.2),
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} differ ({kinds:?}):\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+    Ok(())
+}
+
+// Covers: #1895. The verdicts the differential above must not agree on wrongly.
+#[test]
+fn an_undecodable_path_asks_in_default_and_blocks_in_plan() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/implementer-no-markdown.sh");
+    let rendered = Rendered::from_script(&fs::read_to_string(&script)?)?;
+    let temp = Temp::new()?;
+    let host = ToolHost {
+        cwd: temp.0.clone(),
+    };
+    let run = |engine: Engine, mode: &str| -> Result<Answer, Failure> {
+        let context = Context {
+            engine,
+            profile: Profile {
+                extractor: Extractor::Sed,
+                locale: Locale::C,
+            },
+            capture: CaptureContext {
+                shell: ShellDialect::Bash5,
+                script: &script,
+                input_line: 0,
+            },
+            rendered: rendered.clone(),
+            claude_project_dir: None,
+        };
+        let payload = format!(
+            r#"{{"agent_type":"implementer","permission_mode":"{mode}","tool_name":"Write","tool_input":{{"file_path":"a\u001b.md"}}}}"#
+        );
+        Ok(answer(
+            evaluate(payload.as_bytes(), &context, &host),
+            engine,
+        ))
+    };
+    let asked = run(Engine::Claude, "default")?;
+    assert_eq!(asked.0, 0);
+    assert!(String::from_utf8_lossy(&asked.1).contains(r#""permissionDecision":"ask""#));
+    assert!(String::from_utf8_lossy(&asked.1).contains("tool_input.file_path could not be read"));
+    for mode in ["bypassPermissions", "dontAsk", "plan", ""] {
+        let blocked = run(Engine::Claude, mode)?;
+        assert_eq!((blocked.0, blocked.1.is_empty()), (2, true), "{mode}");
+    }
+    assert_eq!(run(Engine::Pi, "default")?.0, 2);
     Ok(())
 }
