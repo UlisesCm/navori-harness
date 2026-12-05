@@ -1,0 +1,294 @@
+//! What `navori merge` and `doctor` read from and ask of GitHub, through `gh`.
+//!
+//! Every call goes through a [`ProcessRunner`], so a test answers it with a recorded `gh`. A `gh`
+//! that cannot run, times out or exits non-zero is [`GhError`]: the caller refuses with "Sin
+//! conexion" and never merges on a guess.
+
+use std::fmt;
+use std::path::Path;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::MergeMethod;
+use crate::process::{Env, ProcessRunner, Request};
+
+const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// A `gh` call that did not give an answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GhError {
+    /// `gh` is missing, timed out or exited non-zero.
+    Failed,
+    /// `gh` answered something that is not the expected JSON.
+    Malformed(String),
+}
+
+impl fmt::Display for GhError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Failed => write!(f, "gh did not answer"),
+            Self::Malformed(what) => write!(f, "gh answered something unexpected ({what})"),
+        }
+    }
+}
+
+impl std::error::Error for GhError {}
+
+/// How one check of the rollup stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    /// Finished green (or neutral, or skipped).
+    Passed,
+    /// Not finished.
+    Pending,
+    /// Finished red.
+    Failed,
+}
+
+/// One entry of `statusCheckRollup`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    /// Workflow name; empty for a commit status.
+    pub workflow: String,
+    /// Job (check run name, or commit status context).
+    pub job: String,
+    /// Where it stands.
+    pub state: CheckState,
+}
+
+/// The facts of a PR `navori merge` reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pr {
+    /// PR number.
+    pub number: u64,
+    /// `state == OPEN`.
+    pub open: bool,
+    /// Draft PR.
+    pub draft: bool,
+    /// Head lives in another repo.
+    pub cross_repository: bool,
+    /// Base branch.
+    pub base: String,
+    /// Head branch.
+    pub head_ref: String,
+    /// Head commit.
+    pub head_oid: String,
+    /// Paths the PR touches.
+    pub files: Vec<String>,
+    /// The check rollup.
+    pub checks: Vec<Check>,
+}
+
+fn text(value: &Value, key: &str) -> String {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn check_of(entry: &Value) -> Check {
+    let kind = text(entry, "__typename");
+    if kind == "StatusContext" {
+        let state = match text(entry, "state").as_str() {
+            "SUCCESS" => CheckState::Passed,
+            "FAILURE" | "ERROR" => CheckState::Failed,
+            _ => CheckState::Pending,
+        };
+        return Check {
+            workflow: String::new(),
+            job: text(entry, "context"),
+            state,
+        };
+    }
+    let state = if text(entry, "status") == "COMPLETED" {
+        match text(entry, "conclusion").as_str() {
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => CheckState::Passed,
+            _ => CheckState::Failed,
+        }
+    } else {
+        CheckState::Pending
+    };
+    Check {
+        workflow: text(entry, "workflowName"),
+        job: text(entry, "name"),
+        state,
+    }
+}
+
+/// Parses the output of `gh pr view --json ...`.
+///
+/// # Errors
+/// [`GhError::Malformed`] when it is not JSON or lacks the head commit.
+pub fn parse_pr(bytes: &[u8]) -> Result<Pr, GhError> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|error| GhError::Malformed(format!("pr view: {error}")))?;
+    let number = value
+        .get("number")
+        .and_then(Value::as_u64)
+        .ok_or_else(|| GhError::Malformed("pr view: no number".to_owned()))?;
+    let head_oid = text(&value, "headRefOid");
+    if head_oid.is_empty() {
+        return Err(GhError::Malformed("pr view: no headRefOid".to_owned()));
+    }
+    let files = value
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|files| {
+            files
+                .iter()
+                .map(|file| text(file, "path"))
+                .filter(|path| !path.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let checks = value
+        .get("statusCheckRollup")
+        .and_then(Value::as_array)
+        .map(|rollup| rollup.iter().map(check_of).collect())
+        .unwrap_or_default();
+    Ok(Pr {
+        number,
+        open: text(&value, "state") == "OPEN",
+        draft: value
+            .get("isDraft")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        cross_repository: value
+            .get("isCrossRepository")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        base: text(&value, "baseRefName"),
+        head_ref: text(&value, "headRefName"),
+        head_oid,
+        files,
+        checks,
+    })
+}
+
+/// A `gh` in a directory, with the environment it runs under.
+#[derive(Clone, Copy)]
+pub struct Gh<'a> {
+    /// Runs the process.
+    pub runner: &'a dyn ProcessRunner,
+    /// The whole environment of the child.
+    pub env: &'a Env,
+    /// The repo the call is about.
+    pub cwd: &'a Path,
+}
+
+impl Gh<'_> {
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, GhError> {
+        let output = self
+            .runner
+            .run(&Request {
+                program: "gh",
+                args,
+                cwd: self.cwd,
+                env: self.env,
+                input: None,
+                timeout: TIMEOUT,
+            })
+            .map_err(|_| GhError::Failed)?;
+        output
+            .status
+            .success()
+            .then_some(output.stdout)
+            .ok_or(GhError::Failed)
+    }
+
+    /// `gh pr view <n> --json ...`.
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn pr_view(&self, number: u64) -> Result<Pr, GhError> {
+        let number = number.to_string();
+        let bytes = self.run(&[
+            "pr",
+            "view",
+            &number,
+            "--json",
+            "number,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,files,statusCheckRollup,mergeable",
+        ])?;
+        parse_pr(&bytes)
+    }
+
+    /// Whether issue `number` is open.
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn issue_is_open(&self, number: u64) -> Result<bool, GhError> {
+        let number = number.to_string();
+        let bytes = self.run(&["issue", "view", &number, "--json", "state"])?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| GhError::Malformed(format!("issue view: {error}")))?;
+        Ok(value.get("state").and_then(Value::as_str) == Some("OPEN"))
+    }
+
+    /// `gh pr merge <n> --<method> --match-head-commit <sha>`: GitHub refuses when the head moved.
+    ///
+    /// # Errors
+    /// [`GhError::Failed`] when the merge did not happen.
+    pub fn pr_merge(&self, number: u64, method: MergeMethod, sha: &str) -> Result<(), GhError> {
+        let number = number.to_string();
+        let flag = format!("--{}", method.as_str());
+        self.run(&["pr", "merge", &number, &flag, "--match-head-commit", sha])
+            .map(|_| ())
+    }
+
+    /// The rule types GitHub applies to `branch` (`gh api repos/{owner}/{repo}/rules/branches/<b>`).
+    ///
+    /// # Errors
+    /// [`GhError`].
+    pub fn branch_rule_types(&self, branch: &str) -> Result<Vec<String>, GhError> {
+        let path = format!("repos/{{owner}}/{{repo}}/rules/branches/{branch}");
+        let bytes = self.run(&["api", &path])?;
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|error| GhError::Malformed(format!("rules: {error}")))?;
+        let rules = value
+            .as_array()
+            .ok_or_else(|| GhError::Malformed("rules: not an array".to_owned()))?;
+        Ok(rules.iter().map(|rule| text(rule, "type")).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn autonomy_github_pr_view_maps_checks() {
+        let json = r#"{"number":4,"state":"OPEN","isDraft":false,"isCrossRepository":false,
+            "baseRefName":"dev","headRefName":"feat/x","headRefOid":"abc",
+            "files":[{"path":"a.rs"},{"path":"b.rs"}],
+            "statusCheckRollup":[
+              {"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},
+              {"__typename":"CheckRun","name":"e2e","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE"},
+              {"__typename":"CheckRun","name":"lint","workflowName":"CI","status":"IN_PROGRESS","conclusion":""},
+              {"__typename":"StatusContext","context":"ci/x","state":"PENDING"}]}"#;
+        let pr = parse_pr(json.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
+        assert!(pr.open && !pr.draft && !pr.cross_repository);
+        assert_eq!(pr.files, ["a.rs", "b.rs"]);
+        let states: Vec<CheckState> = pr.checks.iter().map(|c| c.state).collect();
+        assert_eq!(
+            states,
+            [
+                CheckState::Passed,
+                CheckState::Failed,
+                CheckState::Pending,
+                CheckState::Pending
+            ]
+        );
+        assert_eq!(pr.checks[1].workflow, "CI");
+        assert_eq!(pr.checks[1].job, "e2e");
+    }
+
+    #[test]
+    fn autonomy_github_missing_fields_are_not_eligible() {
+        let pr = parse_pr(br#"{"number":1,"headRefOid":"abc"}"#).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!pr.open && pr.draft && pr.cross_repository && pr.checks.is_empty());
+        assert!(parse_pr(b"not json").is_err());
+        assert!(parse_pr(br#"{"number":1}"#).is_err());
+    }
+}

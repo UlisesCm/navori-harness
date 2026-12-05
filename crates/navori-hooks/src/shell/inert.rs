@@ -361,9 +361,76 @@ pub fn segments(scan: &str, rules: &Rules) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// The wider normalization of `autonomy-guard` (spec 0073 R6), kept apart from [`segments`] so
+/// the verdicts of `guard-destructive` do not move. It peels what hides a command word and
+/// leaves the rest to patterns that look for a command anywhere in a segment, which also covers
+/// the wrappers (`env`, `sudo`, `nohup`, `time`, `timeout`, `xargs`, `exec`, `command`) without
+/// listing them: line continuations joined, `N>&M` dropped, quoted spans without blanks
+/// unquoted (`"main"` becomes `main`), the other quoted spans replaced by `_Q_` (data, never a
+/// command), stray quotes dropped, then one segment per separator (`; | &`) with parentheses
+/// and braces blanked. `autonomy-guard.sh` runs the same steps with sed and tr.
+///
+/// # Errors
+/// Returns the message of an invalid pattern (a build defect).
+pub fn guard_segments(cmd: &str, locale: Locale) -> Result<Vec<String>, String> {
+    let pattern = |text: &str| {
+        locale
+            .ere(text)
+            .map_err(|e| format!("autonomy-guard pattern: {e}"))
+    };
+    let redirect = pattern(r"[0-9]*>&[0-9-]")?;
+    let single_word = pattern(r"'([^' [:space:]]*)'")?;
+    let double_word = pattern(r#""([^" [:space:]]*)""#)?;
+    let single_span = pattern(r"'[^']*'")?;
+    let double_span = pattern(r#""[^"]*""#)?;
+    let stray = pattern(r#"['"]"#)?;
+    let joined = cmd.replace("\\\n", " ");
+    let cleaned: Vec<String> = joined
+        .split('\n')
+        .map(|line| {
+            let line = redirect.replace_all(line, "");
+            let line = single_word.replace_all(&line, "$1");
+            let line = double_word.replace_all(&line, "$1");
+            let line = single_span.replace_all(&line, "_Q_");
+            let line = double_span.replace_all(&line, "_Q_");
+            stray.replace_all(&line, "").into_owned()
+        })
+        .collect();
+    let split: String = cleaned
+        .join("\n")
+        .chars()
+        .map(|c| match c {
+            ';' | '|' | '&' => '\n',
+            '(' | ')' | '{' | '}' => ' ',
+            other => other,
+        })
+        .collect();
+    Ok(split
+        .split('\n')
+        .map(|segment| segment.trim_matches(|c| locale.whitespace(c)).to_owned())
+        .filter(|segment| !segment.is_empty())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn guard_segments_unquote_blank_spans_and_split() {
+        let got = guard_segments(
+            "env git push origin \"main\" 2>&1 && echo 'a b' ; git -C \"my dir\" push",
+            Locale::C,
+        );
+        assert_eq!(
+            got,
+            Ok(vec![
+                "env git push origin main".to_owned(),
+                "echo _Q_".to_owned(),
+                "git -C _Q_ push".to_owned()
+            ])
+        );
+    }
 
     /// Lazy compilation moves an invalid pattern from `Rules::get` to its first use; this keeps
     /// it a build defect by compiling every pattern of every locale.

@@ -87,7 +87,7 @@ fn pre_tool_use(_: &[OsString]) -> Option<&'static str> {
 
 /// Compiled implementations. Listing one here enables nothing: the embedded manifest must also
 /// select the hook (R7), and a missing build hash never matches a manifest entry.
-pub static NATIVE_HOOKS: LazyLock<[NativeHook; 12]> = LazyLock::new(|| {
+pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
     [
         NativeHook {
             id: "subagent-no-background",
@@ -176,6 +176,14 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 12]> = LazyLock::new(|| {
             handler: Handler::Prepared(crate::pii_egress_guard_hook::prepare),
             phase: pre_tool_use,
             tool: None,
+        },
+        NativeHook {
+            id: "autonomy-guard",
+            implementation: navori_hooks::compiled::implementation_hash("autonomy-guard")
+                .unwrap_or_default(),
+            handler: Handler::Prepared(crate::autonomy_guard_hook::prepare),
+            phase: pre_tool_use,
+            tool: Some("Bash"),
         },
         NativeHook {
             id: "model-advisor",

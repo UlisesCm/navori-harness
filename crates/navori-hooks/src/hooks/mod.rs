@@ -1,6 +1,7 @@
 //! Pure hook implementations; registration and process effects belong to the CLI, except the
 //! `navori` call a hook makes itself (`plan_gate::call`, over `shell::subcommand`).
 
+pub mod autonomy_guard;
 pub mod comment_draft_confirm;
 pub mod general_purpose_confirm;
 pub mod guard_destructive;

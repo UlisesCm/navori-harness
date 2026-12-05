@@ -134,6 +134,33 @@ fn prepared<'a>(
     Ok((prepared, source, pwd))
 }
 
+/// The consent the native comment-draft-confirm honors (spec 0073 R5): the project declares
+/// `autonomy.mode: orchestrated` and the stored consent is valid for this checkout. Read only:
+/// a hook never writes, so a stale consent simply grants nothing. Any missing fact is no grant.
+#[must_use]
+pub fn autonomy_grant(
+    env: &[(OsString, OsString)],
+    cwd: &Path,
+    exe: &Path,
+) -> Option<comment_draft_confirm::Grant> {
+    use navori_core::autonomy::{self, Mode, consent};
+    let identity = autonomy::identity(cwd).ok()?;
+    let declared = autonomy::read(&identity.toplevel).ok()??;
+    if declared.mode != Mode::Orchestrated {
+        return None;
+    }
+    let home = Path::new(prepare::env_value(env, "HOME")?);
+    if !home.is_absolute() {
+        return None;
+    }
+    let effective = consent::effective(&identity.toplevel, home, exe);
+    (effective.level == Mode::Orchestrated && effective.state == consent::State::Valid).then_some(
+        comment_draft_confirm::Grant {
+            remote: identity.remote,
+        },
+    )
+}
+
 /// Registry adapter for comment-draft-confirm.
 ///
 /// # Errors
@@ -150,6 +177,9 @@ pub fn prepare_comment_draft<'a>(
         rendered: comment_draft_confirm::Rendered::from_script(source)?,
     };
     let (env, cwd) = (snapshot.env, snapshot.cwd);
+    let grant = std::env::current_exe()
+        .ok()
+        .and_then(|exe| autonomy_grant(env, cwd, &exe));
     Ok(Box::new(
         move |payload: &[u8], recorder: &dyn Recorder| -> Result<Evaluation, Failure> {
             let host = SystemHost {
@@ -158,7 +188,7 @@ pub fn prepare_comment_draft<'a>(
                 pwd: &pwd,
                 shadow: recorder.shadow(),
             };
-            comment_draft_confirm::evaluate(payload, &context, &host)
+            comment_draft_confirm::evaluate_with_grant(payload, &context, &host, grant.as_ref())
         },
     ))
 }

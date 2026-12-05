@@ -17,8 +17,9 @@ const DENY: [&str; 2] = [
 /// Ask: consenting, and editing what the consent binds. `navori.config.json` asks as a whole: the
 /// permission rules cannot tell one key from another, so this is a conservative superset of
 /// "the autonomy key".
-const ASK: [&str; 5] = [
+const ASK: [&str; 6] = [
     "Bash(navori autonomy consent*)",
+    "Bash(gh pr merge*)",
     "Edit(/.navori/flight-rules.json)",
     "Write(/.navori/flight-rules.json)",
     "Edit(/navori.config.json)",
@@ -28,9 +29,34 @@ const ASK: [&str; 5] = [
 /// Allow: reading the effective level.
 const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 
+/// Under `mode: orchestrated`, `navori merge` is the only autonomous merge: it re-reads the
+/// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
+const MERGE: &str = "Bash(navori merge:*)";
+
+/// Under `mode: orchestrated` (read from the config, without waiting for consent) creating an
+/// issue in the project's own repository is low risk: the rule leaves `ask` and joins `allow`.
+/// Without valid consent the only protection of that call is the `comment-draft-confirm` hook.
+const ISSUE_CREATE: &str = "Bash(gh issue create:*)";
+
+/// Whether the raw config declares `autonomy.mode` as `orchestrated`.
+fn is_orchestrated(config: &JsValue) -> bool {
+    let JsValue::Object(root) = config else {
+        return false;
+    };
+    matches!(
+        root.get("autonomy"),
+        Some(JsValue::Object(autonomy)) if matches!(
+            autonomy.get("mode"),
+            Some(JsValue::String(text)) if text.to_rust().as_deref() == Some("orchestrated")
+        )
+    )
+}
+
 /// The rules the overlay adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overlay {
+    /// Rules removed from `ask`.
+    pub ask_remove: Vec<&'static str>,
     /// Rules added to `allow`.
     pub allow: Vec<&'static str>,
     /// Rules added to `ask`.
@@ -40,7 +66,7 @@ pub struct Overlay {
 }
 
 /// Whether the (raw, project) config declares the `autonomy` key.
-fn has_key(config: &JsValue) -> bool {
+pub(crate) fn has_key(config: &JsValue) -> bool {
     matches!(
         config,
         JsValue::Object(root) if root.get("autonomy").is_some_and(
@@ -52,10 +78,21 @@ fn has_key(config: &JsValue) -> bool {
 /// The overlay of `config`: `None` without the `autonomy` key.
 #[must_use]
 pub fn permission_overlay(config: &JsValue) -> Option<Overlay> {
-    has_key(config).then(|| Overlay {
-        allow: ALLOW.to_vec(),
-        ask: ASK.to_vec(),
-        deny: DENY.to_vec(),
+    has_key(config).then(|| {
+        let orchestrated = is_orchestrated(config);
+        let mut allow = ALLOW.to_vec();
+        let mut ask_remove = Vec::new();
+        if orchestrated {
+            allow.push(ISSUE_CREATE);
+            allow.push(MERGE);
+            ask_remove.push(ISSUE_CREATE);
+        }
+        Overlay {
+            ask_remove,
+            allow,
+            ask: ASK.to_vec(),
+            deny: DENY.to_vec(),
+        }
     })
 }
 
@@ -80,6 +117,10 @@ pub fn apply(
 ) {
     if let Some(overlay) = permission_overlay(config) {
         add(allow, &overlay.allow);
+        ask.retain(|item| {
+            !matches!(item, JsValue::String(text)
+                if overlay.ask_remove.iter().any(|rule| text.to_rust().as_deref() == Some(*rule)))
+        });
         add(ask, &overlay.ask);
         add(deny, &overlay.deny);
     }
@@ -111,13 +152,19 @@ mod tests {
                         allow: vec![],
                         ask: vec![],
                         deny: vec![],
+                        ask_remove: vec![],
                     });
             assert!(overlay.deny.contains(&"Edit(~/.navori/autonomy/**)"));
             assert!(overlay.deny.contains(&"Write(~/.navori/autonomy/**)"));
             assert!(overlay.ask.contains(&"Bash(navori autonomy consent*)"));
             assert!(overlay.ask.contains(&"Edit(/.navori/flight-rules.json)"));
             assert!(overlay.ask.contains(&"Write(/navori.config.json)"));
-            assert_eq!(overlay.allow, ["Bash(navori autonomy status*)"]);
+            assert!(overlay.ask.contains(&"Bash(gh pr merge*)"));
+            let orchestrated = mode == "orchestrated";
+            assert_eq!(overlay.allow.contains(&ISSUE_CREATE), orchestrated);
+            assert_eq!(overlay.allow.contains(&MERGE), orchestrated);
+            assert_eq!(overlay.ask_remove.contains(&ISSUE_CREATE), orchestrated);
+            assert!(overlay.allow.contains(&"Bash(navori autonomy status*)"));
         }
     }
 
@@ -137,6 +184,28 @@ mod tests {
         assert_eq!(ask.len(), ASK.len());
     }
 
+    #[test]
+    fn autonomy_overlay_moves_issue_create_from_ask_to_allow_only_when_orchestrated() {
+        let has = |list: &[JsValue]| {
+            list.iter().any(
+                |item| matches!(item, JsValue::String(t) if t.to_rust().as_deref() == Some(ISSUE_CREATE)),
+            )
+        };
+        for (mode, moved) in [("off", false), ("routine", false), ("orchestrated", true)] {
+            let (mut allow, mut deny) = (Vec::new(), Vec::new());
+            let mut ask = vec![JsValue::string(ISSUE_CREATE), JsValue::string("Bash(x)")];
+            let cfg = config(&format!(r#"{{"autonomy":{{"mode":"{mode}"}}}}"#));
+            apply(&cfg, &mut allow, &mut ask, &mut deny);
+            assert_eq!(has(&ask), !moved, "{mode}");
+            assert_eq!(has(&allow), moved, "{mode}");
+        }
+        let (mut allow, mut deny) = (Vec::new(), Vec::new());
+        let mut ask = vec![JsValue::string(ISSUE_CREATE)];
+        apply(&config("{}"), &mut allow, &mut ask, &mut deny);
+        assert_eq!(ask.len(), 1);
+        assert!(allow.is_empty());
+    }
+
     fn built(config_text: &str) -> String {
         use crate::render::claude_settings::build_claude_settings;
         use crate::render::harness_plan::HarnessPlan;
@@ -145,6 +214,33 @@ mod tests {
             .ok()
             .and_then(|settings| settings.stringify(None))
             .unwrap_or_default()
+    }
+
+    fn guard_registered(config_text: &str, engine: &str) -> (bool, bool) {
+        use crate::render::claude_settings::build_claude_settings;
+        use crate::render::harness_plan::resolve_harness_plan;
+        let cfg = config(config_text);
+        let plan = resolve_harness_plan(&cfg, None, true, Some(engine));
+        let in_plan = plan.hooks.iter().any(|h| h.id == "autonomy-guard");
+        let settings = build_claude_settings(&cfg, &plan, &[])
+            .ok()
+            .and_then(|settings| settings.stringify(None))
+            .unwrap_or_default();
+        (in_plan, settings.contains("autonomy-guard.sh"))
+    }
+
+    #[test]
+    fn autonomy_overlay_registers_autonomy_guard_only_with_the_key_and_never_on_codex() {
+        assert_eq!(guard_registered("{}", "claude"), (false, false));
+        let keyed = r#"{"autonomy":{"mode":"off"}}"#;
+        assert_eq!(guard_registered(keyed, "claude"), (true, true));
+        assert!(guard_registered(keyed, "pi").0);
+        assert!(!guard_registered(keyed, "codex").0);
+        assert!(!guard_registered(keyed, "cursor").0);
+        let bindings = crate::render::pi_projection::active_pi_hook_bindings(&config(keyed));
+        assert!(bindings.iter().any(|b| b.script == "autonomy-guard"));
+        let none = crate::render::pi_projection::active_pi_hook_bindings(&config("{}"));
+        assert!(!none.iter().any(|b| b.script == "autonomy-guard"));
     }
 
     #[test]

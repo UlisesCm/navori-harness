@@ -65,13 +65,15 @@ enum When {
     Publisher,
     ScribeOwnsMarkdown,
     VerifyOnStop,
+    /// The project declares the `autonomy` key (spec 0073).
+    AutonomyKey,
 }
 
 const BASH: Option<&[&str]> = Some(&["bash"]);
 const WRITES: Option<&[&str]> = Some(&["bash", "edit", "write"]);
 
 /// `PI_HOOK_BINDINGS`, in table order.
-const BINDINGS: [(PiHookBinding, When); 12] = [
+const BINDINGS: [(PiHookBinding, When); 13] = [
     (
         row(
             "guard-destructive",
@@ -84,6 +86,19 @@ const BINDINGS: [(PiHookBinding, When); 12] = [
             false,
         ),
         When::Always,
+    ),
+    (
+        row(
+            "autonomy-guard",
+            "tool_call",
+            BASH,
+            "all",
+            "enforced",
+            true,
+            10_000,
+            false,
+        ),
+        When::AutonomyKey,
     ),
     (
         row(
@@ -292,6 +307,7 @@ pub fn active_pi_hook_bindings(config: &JsValue) -> Vec<PiHookBinding> {
                 truthy(get(config, "harness").and_then(|h| get(h, "scribeOwnsMarkdown")))
             }
             When::VerifyOnStop => truthy(get(config, "hooks").and_then(|h| get(h, "verifyOnStop"))),
+            When::AutonomyKey => crate::autonomy::overlay::has_key(config),
         })
         .map(|(binding, _)| binding.clone())
         .collect()

@@ -30,6 +30,8 @@ use crate::render::removable::{Authorship, navori_authorship};
 use crate::render::retirements::{RETIRED_AGENTS, RETIRED_HOOKS, RETIRED_SKILLS};
 pub use crate::workspace::patterns::Unmodeled;
 
+pub mod autonomy;
+
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------------------------
