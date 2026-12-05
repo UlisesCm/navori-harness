@@ -28,6 +28,9 @@ pub const LEASE_FILE: &str = "director.lease";
 /// A lease not renewed for this long is expired.
 pub const LEASE_TTL_SECS: i64 = 30 * 60;
 
+/// How far past `now` a `renewedAt` may be (clock skew between sessions) and still count as live.
+pub const LEASE_FUTURE_SKEW_SECS: i64 = 5 * 60;
+
 /// The calling session, as the engine exports it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
@@ -84,12 +87,24 @@ impl Lease {
         })
     }
 
-    /// Whether it was renewed within the TTL of `now`. An unreadable time is not live.
+    /// Whether it was renewed within the TTL of `now`. An unreadable time is not live, and neither
+    /// is one more than [`LEASE_FUTURE_SKEW_SECS`] ahead of `now` (it would never expire).
     #[must_use]
     pub fn is_live(&self, now: jiff::Timestamp) -> bool {
         jiff::Timestamp::from_str(&self.renewed_at)
             .ok()
-            .is_some_and(|at| now.as_second() - at.as_second() < LEASE_TTL_SECS)
+            .is_some_and(|at| {
+                let age = now.as_second() - at.as_second();
+                (-LEASE_FUTURE_SKEW_SECS..LEASE_TTL_SECS).contains(&age)
+            })
+    }
+
+    /// Whether the time is readable but more than [`LEASE_FUTURE_SKEW_SECS`] ahead of `now`.
+    #[must_use]
+    pub fn is_future_dated(&self, now: jiff::Timestamp) -> bool {
+        jiff::Timestamp::from_str(&self.renewed_at)
+            .ok()
+            .is_some_and(|at| at.as_second() - now.as_second() > LEASE_FUTURE_SKEW_SECS)
     }
 }
 
@@ -109,6 +124,12 @@ pub enum LeaseState {
 pub fn read(dir: &Path) -> Option<Lease> {
     let bytes = std::fs::read(dir.join(LEASE_FILE)).ok()?;
     Lease::from_json(&serde_json::from_slice::<Value>(&bytes).ok()?)
+}
+
+/// The lease file when it is dated in the future beyond the skew, so [`state`] ignores it.
+#[must_use]
+pub fn read_future_dated(dir: &Path) -> Option<Lease> {
+    read(dir).filter(|lease| lease.is_future_dated(jiff::Timestamp::now()))
 }
 
 /// The state of the lease for `session` in `checkout` at `now`.
@@ -1238,6 +1259,8 @@ pub enum ChannelError {
     Corrupt(String, String),
     /// A filesystem failure.
     Io(String),
+    /// The repo store could not be locked.
+    Store(String),
 }
 
 impl fmt::Display for ChannelError {
@@ -1250,7 +1273,7 @@ impl fmt::Display for ChannelError {
             Self::EmptyBody => write!(f, "the body is empty"),
             Self::TooLong => write!(f, "the body is longer than {MAX_BODY} bytes"),
             Self::Corrupt(file, why) => write!(f, "message {file} cannot be read: {why}"),
-            Self::Io(why) => write!(f, "{why}"),
+            Self::Io(why) | Self::Store(why) => write!(f, "{why}"),
         }
     }
 }
@@ -1383,13 +1406,20 @@ fn read_message(path: &Path) -> Result<Message, ChannelError> {
 }
 
 /// Reads every message waiting for `name` (oldest first) and moves each into `read/`, so the next
-/// call returns only new ones. One damaged file fails the call before anything is moved.
+/// call returns only new ones. One damaged file fails the call before anything is moved. The
+/// read-and-move runs under the lock of the repo store `store` (the one the queue uses), so two
+/// readers never deliver the same message; a file already gone at the move is not delivered.
 ///
 /// # Errors
 /// [`ChannelError`].
-pub fn take_inbox(checkout: &Path, name: &str) -> Result<Vec<Message>, ChannelError> {
+pub fn take_inbox(store: &Path, checkout: &Path, name: &str) -> Result<Vec<Message>, ChannelError> {
     let dir = mailbox(checkout, name)?;
-    let entries = match std::fs::read_dir(&dir) {
+    locked(store, LockOptions::default(), || take_inbox_locked(&dir))
+        .map_err(|error| ChannelError::Store(error.to_string()))?
+}
+
+fn take_inbox_locked(dir: &Path) -> Result<Vec<Message>, ChannelError> {
+    let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ChannelError::Io(error.to_string())),
@@ -1407,17 +1437,23 @@ pub fn take_inbox(checkout: &Path, name: &str) -> Result<Vec<Message>, ChannelEr
         .iter()
         .map(|path| read_message(path))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut delivered = Vec::with_capacity(messages.len());
     if !paths.is_empty() {
         let archive = dir.join("read");
         std::fs::create_dir_all(&archive).map_err(|error| ChannelError::Io(error.to_string()))?;
-        for path in &paths {
-            if let Some(file) = path.file_name() {
-                std::fs::rename(path, archive.join(file))
-                    .map_err(|error| ChannelError::Io(error.to_string()))?;
+        for (path, message) in paths.iter().zip(messages) {
+            let Some(file) = path.file_name() else {
+                continue;
+            };
+            match std::fs::rename(path, archive.join(file)) {
+                Ok(()) => delivered.push(message),
+                // Someone else already moved it: they delivered it.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(ChannelError::Io(error.to_string())),
             }
         }
     }
-    Ok(messages)
+    Ok(delivered)
 }
 
 #[cfg(test)]
@@ -2151,10 +2187,55 @@ mod tests {
         }
     }
 
+    fn inbox_of(checkout: &Path, name: &str) -> Result<Vec<Message>, ChannelError> {
+        take_inbox(&checkout.join("store"), checkout, name)
+    }
+
     fn channel_checkout(name: &str) -> std::path::PathBuf {
         let dir = scratch(name);
         std::fs::create_dir_all(&dir).expect("dir");
         dir
+    }
+
+    #[test]
+    fn director_inbox_concurrent_readers_deliver_each_message_once() {
+        let checkout = channel_checkout("channel-race");
+        report(
+            &checkout,
+            DIRECTOR,
+            &signer(),
+            "only once",
+            at("2026-12-05T10:00:00Z"),
+        )
+        .expect("report");
+        let total: usize = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| inbox_of(&checkout, DIRECTOR).expect("inbox").len()))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("thread"))
+                .sum()
+        });
+        assert_eq!(total, 1);
+        let _ = std::fs::remove_dir_all(&checkout);
+    }
+
+    #[test]
+    fn director_lease_future_dated_beyond_skew_is_not_live() {
+        let now = at("2026-12-05T10:00:00Z");
+        let lease = |renewed_at: &str| Lease {
+            session: "s".to_owned(),
+            engine: "claude".to_owned(),
+            checkout: "/c".to_owned(),
+            renewed_at: renewed_at.to_owned(),
+        };
+        assert!(lease("2026-12-05T10:04:00Z").is_live(now));
+        assert!(!lease("2026-12-05T10:04:00Z").is_future_dated(now));
+        assert!(!lease("2026-12-05T11:00:00Z").is_live(now));
+        assert!(lease("2026-12-05T11:00:00Z").is_future_dated(now));
+        assert!(!lease("garbage").is_live(now));
+        assert!(!lease("garbage").is_future_dated(now));
     }
 
     #[test]
@@ -2165,19 +2246,19 @@ mod tests {
         report(&checkout, DIRECTOR, &signer(), "PR 9 ready", t1).expect("report");
         report(&checkout, DIRECTOR, &signer(), "blocked on CI", t2).expect("report");
         report(&checkout, "worker-1", &signer(), "take task 3", t1).expect("assign");
-        let inbox = take_inbox(&checkout, DIRECTOR).expect("inbox");
+        let inbox = inbox_of(&checkout, DIRECTOR).expect("inbox");
         assert_eq!(
             inbox.iter().map(|m| m.body.as_str()).collect::<Vec<_>>(),
             ["PR 9 ready", "blocked on CI"]
         );
         assert_eq!(inbox[0].from, signer());
         assert_eq!(inbox[0].to, "director");
-        assert!(take_inbox(&checkout, DIRECTOR).expect("again").is_empty());
+        assert!(inbox_of(&checkout, DIRECTOR).expect("again").is_empty());
         assert!(checkout.join(CHANNEL_DIR).join("inbox/read").is_dir());
-        let outbox = take_inbox(&checkout, "worker-1").expect("outbox");
+        let outbox = inbox_of(&checkout, "worker-1").expect("outbox");
         assert_eq!(outbox.len(), 1);
         assert!(checkout.join(CHANNEL_DIR).join("outbox/worker-1").is_dir());
-        assert!(take_inbox(&checkout, "nobody").expect("none").is_empty());
+        assert!(inbox_of(&checkout, "nobody").expect("none").is_empty());
         let _ = std::fs::remove_dir_all(&checkout);
     }
 
@@ -2188,7 +2269,7 @@ mod tests {
         for n in 0..3 {
             report(&checkout, DIRECTOR, &signer(), &format!("m{n}"), now).expect("report");
         }
-        assert_eq!(take_inbox(&checkout, DIRECTOR).expect("inbox").len(), 3);
+        assert_eq!(inbox_of(&checkout, DIRECTOR).expect("inbox").len(), 3);
         let _ = std::fs::remove_dir_all(&checkout);
     }
 
@@ -2202,7 +2283,7 @@ mod tests {
                 Err(ChannelError::BadName(name.to_owned()))
             );
             assert_eq!(
-                take_inbox(&checkout, name),
+                inbox_of(&checkout, name),
                 Err(ChannelError::BadName(name.to_owned()))
             );
         }
@@ -2225,7 +2306,7 @@ mod tests {
         let inbox_dir = checkout.join(CHANNEL_DIR).join("inbox");
         std::fs::write(inbox_dir.join("999-bad.json"), "garbage").expect("write");
         assert!(matches!(
-            take_inbox(&checkout, DIRECTOR),
+            inbox_of(&checkout, DIRECTOR),
             Err(ChannelError::Corrupt(..))
         ));
         assert!(

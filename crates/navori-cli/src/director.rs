@@ -529,10 +529,18 @@ fn take_or_renew(
             None,
         );
     };
+    let ignored = director::read_future_dated(&dir)
+        .map(|old| {
+            format!(
+                "; lease with a future date, ignored (session {})",
+                old.session
+            )
+        })
+        .unwrap_or_default();
     match director::take(&dir, session, &role.director_checkout) {
         Ok(lease) => (
             format!(
-                "held by this session ({} {}), renewed {}; expires after {} minutes without a director command",
+                "held by this session ({} {}), renewed {}; expires after {} minutes without a director command{ignored}",
                 lease.engine,
                 lease.session,
                 lease.renewed_at,
@@ -1104,7 +1112,11 @@ fn inbox(args: &[OsString]) -> Output {
         Err(output) => return output,
     };
     let name = flags.get("for").unwrap_or(director::DIRECTOR);
-    match director::take_inbox(&checkout, name) {
+    let store = match ctx.live().store() {
+        Ok(store) => store,
+        Err(refusal) => return fail(format!("navori director inbox: {refusal}\n")),
+    };
+    match director::take_inbox(&store, &checkout, name) {
         Ok(messages) if messages.is_empty() => said("No messages.\n".to_owned()),
         Ok(messages) => {
             let mut out = String::new();
