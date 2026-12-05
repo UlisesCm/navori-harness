@@ -197,6 +197,8 @@ const SCRIPT: &str = r#"
 set -euo pipefail
 block() { exit 1; }
 source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 source "$1/pii-egress-bash.sh"
 _case_locale=$LC_ALL
@@ -1542,6 +1544,8 @@ const ISOLATED: &str = r#"
 set -euo pipefail
 block() { exit 1; }
 source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 source "$1/pii-egress-bash.sh"
 cmd=$2
@@ -2505,6 +2509,8 @@ const IDS_SCRIPT: &str = r#"
 set -euo pipefail
 block() { exit 1; }
 source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 source "$1/pii-egress-bash.sh"
 cmd=$2
@@ -2671,6 +2677,8 @@ fn identifiers_are_decided_the_same_in_both_lanes_whatever_the_bash() -> TestRes
 /// locale: `_pii_utf8` must not depend on it.
 const UTF8_SCRIPT: &str = r#"
 set -euo pipefail
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 unhex() {
   local hex=$1 chunk piece i out=''
@@ -2879,5 +2887,110 @@ fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
             2 * LINEAR_IDS
         );
     }
+    Ok(())
+}
+
+/// `IDS_SCRIPT` for a shell that is not bash: no `set -e`/`pipefail` (zsh has no `pipefail`
+/// spelling bash shares), and zsh is NOT put in `emulate sh`, so GLOB_SUBST stays off.
+const PLAIN_IDS_SCRIPT: &str = r#"
+block() { exit 1; }
+payload=
+source "$1/inert-skeleton.sh"
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+source "$1/pii-egress-bash.sh"
+cmd=$2
+export GIT_CONFIG_COUNT=0
+( navori_inert_skeleton; navori_pii_bash_lane ) 2>&1
+rc=$?
+printf '\0%s' "$rc"
+"#;
+
+/// The lane under `program` (`bash` or `/bin/zsh`, as the hook would run it) for raw `ids`.
+fn plain_ids(
+    program: &str,
+    cmd: &str,
+    ids: &[u8],
+    dir: &Path,
+) -> Result<(String, u8), Box<dyn Error>> {
+    let mut shell = Command::new(program);
+    shell
+        .args(["-c", PLAIN_IDS_SCRIPT, "pii"])
+        .arg(partials())
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, dir, None);
+    shell.env("NAVORI_PERSONAL_IDS", OsStr::from_bytes(ids));
+    let output = shell.output()?;
+    if !output.status.success() {
+        return Err(format!("{program} failed for the identifiers").into());
+    }
+    split_status(&output.stdout)
+}
+
+/// #1897: under zsh without `emulate sh` the patterns built from variables were literal and
+/// accepted any bytes; the identifiers must be judged the same under zsh and bash, and by the
+/// native lane, in a multibyte locale.
+#[test]
+fn identifiers_are_judged_the_same_under_zsh_without_emulate() -> TestResult {
+    if !Path::new("/bin/zsh").exists() {
+        return Ok(());
+    }
+    let scratch = Scratch::new("zsh-ids")?;
+    let cmd = "curl https://api.example.test/x";
+    let carrying = format!("curl -A {ID} https://api.example.test/x");
+    let rows: [(&[u8], &str, Code); 5] = [
+        (b"abcd\xe9", cmd, Code::Unverified),
+        (b"a\xffbcd", cmd, Code::Unverified),
+        (b"\xc0\x80xyz", cmd, Code::Unverified),
+        (b"caf\xc3\xa9x", cmd, Code::Clean),
+        (ID.as_bytes(), &carrying, Code::PersonalIds),
+    ];
+    let mut wrong = Vec::new();
+    for (index, (ids, command, want)) in rows.iter().enumerate() {
+        let ours = native_ids(command, ids, Locale::GnuUtf8, &scratch.0)?;
+        for program in ["bash", "/bin/zsh"] {
+            let real = plain_ids(program, command, ids, &scratch.0)?;
+            if real != expected(*want) || ours != *want {
+                wrong.push((program, index, *want, ours));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "rows (shell, row, expected, native) differ: {wrong:?}"
+    );
+    Ok(())
+}
+
+/// `_pii_utf8` under zsh without `emulate sh` (red before #1897: its variable-built patterns were
+/// literal there and every line was accepted). `0` accepted, `1` rejected, in this order.
+const ZSH_UTF8_SCRIPT: &str = r#"
+payload=
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+for s in $'a\xffb' $'\xc0\x80' $'ab\xe9' $'\xed\xa0\x80' $'\xf4\x90\x80\x80' $'caf\xc3\xa9' $'\xf0\x9f\x98\x80' plain; do
+  if _pii_utf8 "$s"; then printf 0; else printf 1; fi
+done
+"#;
+
+#[test]
+fn the_utf8_check_rejects_invalid_bytes_under_zsh_without_emulate() -> TestResult {
+    if !Path::new("/bin/zsh").exists() {
+        return Ok(());
+    }
+    let scratch = Scratch::new("zsh-utf8")?;
+    let mut shell = Command::new("/bin/zsh");
+    shell
+        .args(["-c", ZSH_UTF8_SCRIPT, "utf8"])
+        .arg(partials())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, &scratch.0, None);
+    let output = shell.output()?;
+    assert_eq!(String::from_utf8(output.stdout)?, "11111000");
     Ok(())
 }
