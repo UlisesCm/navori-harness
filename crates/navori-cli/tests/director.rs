@@ -402,6 +402,33 @@ fn status_is_read_only_on_git_and_github() -> TestResult {
 }
 
 #[test]
+fn status_ignores_a_lease_with_a_future_date_and_takes_the_role() -> TestResult {
+    let w = World::new("future")?;
+    let id = identity(&w.repo).map_err(|e| format!("{e:?}"))?;
+    fs::create_dir_all(w.store_dir()?)?;
+    fs::write(
+        w.lease_file()?,
+        serde_json::json!({
+            "session": WORKER,
+            "engine": "claude",
+            "checkout": id.main_checkout.to_string_lossy(),
+            "renewedAt": "2999-01-01T00:00:00Z",
+        })
+        .to_string(),
+    )?;
+    let out = w.run(&w.repo, &["director", "status"], Some(DIRECTOR));
+    let screen = text(&out.stdout);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert!(
+        screen.contains("lease with a future date, ignored"),
+        "{screen}"
+    );
+    let lease: serde_json::Value = serde_json::from_slice(&fs::read(w.lease_file()?)?)?;
+    assert_eq!(lease["session"], DIRECTOR);
+    Ok(())
+}
+
+#[test]
 fn status_warns_when_another_session_holds_a_live_lease_and_does_not_take_it() -> TestResult {
     let w = World::new("foreign")?;
     w.take_lease(DIRECTOR)?;
