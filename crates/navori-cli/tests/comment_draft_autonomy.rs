@@ -138,7 +138,6 @@ fn asks(grant: Option<&Grant>, command: &str, agent: bool) -> Result<bool, Box<d
             shell: ShellDialect::Bash5,
             script: &script,
             input_line: 0,
-            fallback_line: 0,
         },
         rendered: comment_draft_confirm::Rendered::from_script(&expanded()?)?,
     };

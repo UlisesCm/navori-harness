@@ -170,6 +170,9 @@ Ask:
 - A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar) to the flight rules, the project
   config, Claude settings, hooks or the consent store.
 - `sh -c`, `eval`, `$(...)` or backticks in a command that also names a guarded command.
+- A command string the hook cannot read without `jq` or `node` (an escape such as `\u001b`), when the
+  payload names a guarded word. As in `guard-destructive` (#1895), it asks where the host shows a hook
+  ask and exits 2 elsewhere, instead of passing as "no command".
 
 Wrappers: each command is split on `;`, `|`, `&&`, `||` and `&`, and leading `VAR=value` prefixes are
 removed. The rules look for the command anywhere in a segment, so `env`, `sudo`, `nohup`, `time`,
