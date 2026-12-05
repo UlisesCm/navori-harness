@@ -223,7 +223,7 @@
       "blocks": {
         "autonomy-guard-base": "sha256:0495d6378e9745660c845b0e65129ae21567a423bd7738baba4f9a2f99359b95"
       },
-      "impl": "sha256:ba9f35f8a99eb45a2596a08fdd42afd2efba4e89b251e4d06541c7ead5256d8c"
+      "impl": "sha256:fafcc4937c396e83b21e1436f536ac47102d9b7a276b7bed82c84b98a04aedf8"
     },
     "pii-egress-guard": {
       "mode": "active",

@@ -214,9 +214,7 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     for token in &all[..at] {
         let low = token.to_ascii_lowercase();
         let config = |key: &str| key.starts_with("push.") || key.starts_with("remote.");
-        if (prev == "-c" && config(&low))
-            || low.strip_prefix("-c").is_some_and(config)
-        {
+        if (prev == "-c" && config(&low)) || low.strip_prefix("-c").is_some_and(config) {
             unknown = true;
         }
         prev = token;
@@ -272,15 +270,15 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
         return out;
     }
     out.extend(refs.iter().map(|reference| {
-            let reference = reference.strip_prefix('+').unwrap_or(reference);
-            let dst = reference.split_once(':').map_or(reference, |(_, d)| d);
-            let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
-            match dst {
-                "" => None,
-                "HEAD" | "@" => current(),
-                other => Some(other.to_owned()),
-            }
-        }));
+        let reference = reference.strip_prefix('+').unwrap_or(reference);
+        let dst = reference.split_once(':').map_or(reference, |(_, d)| d);
+        let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+        match dst {
+            "" => None,
+            "HEAD" | "@" => current(),
+            other => Some(other.to_owned()),
+        }
+    }));
     out
 }
 

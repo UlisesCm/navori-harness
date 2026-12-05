@@ -27,7 +27,9 @@ impl Host for Repo {
         self.push_default.map(str::to_owned)
     }
     fn remote_push(&self, remote: &str) -> Option<String> {
-        self.remote_push.filter(|_| remote == "origin").map(str::to_owned)
+        self.remote_push
+            .filter(|_| remote == "origin")
+            .map(str::to_owned)
     }
     fn config_text(&self) -> Option<String> {
         self.config.map(str::to_owned)
