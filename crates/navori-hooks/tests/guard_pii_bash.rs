@@ -2033,7 +2033,6 @@ fn wired(
             shell: ShellDialect::Bash5,
             script: Path::new("guard-destructive.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: rendered()?,
         host: Host {

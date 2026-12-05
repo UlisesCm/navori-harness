@@ -23,7 +23,7 @@
 set -euo pipefail
 
 # Payload → $payload (shared body); fields are read below, only past the gate.
-nv_payload_fields="tool_input.command tool_input.query tool_input.url tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.query tool_input.url tool_name"
 # navori:include extract-cmd
 
 navori_audit_name="pii-egress-guard"

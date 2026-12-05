@@ -1388,7 +1388,7 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 # PostToolUseFailure(Bash) advisory. The shared state helper also handles reset
 # from routing-watch on a successful PostToolUse(Bash).
 set -uo pipefail
-nv_payload_fields="agent_id agent_type cwd hook_event_name session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_id agent_type cwd hook_event_name permission_mode session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -1539,6 +1539,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -1585,7 +1587,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -1605,7 +1607,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -2541,10 +2543,14 @@ exit 0
 # failed and lets the tool call through), so the SAME script returns `deny`
 # there instead (R13) — decided by `$0`, since `placeHook` does not transform
 # Codex hooks (`engines/codex/index.ts:254-261`).
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -2695,6 +2701,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -2741,7 +2749,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -2761,7 +2769,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -3679,7 +3687,7 @@ exit 0
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.agent_type tool_input.command tool_input.subagent_type"
+nv_payload_fields="permission_mode tool_input.agent_type tool_input.command tool_input.subagent_type"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -3830,6 +3838,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -3876,7 +3886,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -3896,7 +3906,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -4250,7 +4260,7 @@ set -euo pipefail
 # Command extraction (payload → $cmd). Shared body, single source of truth.
 # A missing JSON parser used to make this guard wave every command through; the
 # shared extractor falls back to sed so it still inspects the command.
-nv_payload_fields="agent_type cwd hook_event_name tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -4401,6 +4411,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -4447,7 +4459,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -4467,7 +4479,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -7830,7 +7842,7 @@ COVERED_TOOLS='Bash Edit Write NotebookEdit'
 # PostToolUse delivers its payload on stdin; this hook never needed it and the
 # audit recorder does (session_id/cwd), so it is captured rather than ignored.
 payload=$(cat 2>/dev/null) || payload=""
-nv_payload_fields="agent_type cwd hook_event_name tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -7981,6 +7993,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -8027,7 +8041,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -8047,7 +8061,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -8680,7 +8694,7 @@ exit 2
 set -euo pipefail
 
 # Payload → $payload (shared body); fields are read below, only past the gate.
-nv_payload_fields="tool_input.command tool_input.query tool_input.url tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.query tool_input.url tool_name"
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
 # of truth for the sibling gate scripts; DO NOT copy this body back into a hook
@@ -8830,6 +8844,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -8876,7 +8892,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -8896,7 +8912,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -9410,10 +9426,14 @@ exit 0
 # and a hook that made PRs impossible there would be worse than the deviation it
 # corrects. `ask` keeps the decision with the human while removing the one thing
 # measured to fail — a layer that only suggests.
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="agent_id subagent_id tool_input.command"
+nv_payload_fields="agent_id permission_mode subagent_id tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -9564,6 +9584,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -9610,7 +9632,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -9630,7 +9652,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -10723,6 +10745,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -10769,7 +10793,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -10789,7 +10813,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -12470,7 +12494,7 @@ set -euo pipefail
 # recorder reads `session_id`/`cwd` out of it. Draining is still the point: an
 # undrained stdin can leave the host writing into a closed pipe.
 payload=$(cat 2>/dev/null) || payload=""
-nv_payload_fields="agent_type cwd hook_event_name session_id source tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode session_id source tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -12621,6 +12645,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -12667,7 +12693,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -12687,7 +12713,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -13761,7 +13787,7 @@ set -euo pipefail
 
 # Command/field extraction (payload → $cmd, $payload). Shared body, single
 # source of truth.
-nv_payload_fields="tool_input.command tool_input.run_in_background tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.run_in_background tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -13912,6 +13938,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -13958,7 +13986,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -13978,7 +14006,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -14800,7 +14828,7 @@ navori_audit_phase="PostToolUse"
 # Rendered includes replace these no-ops with the shared Spec 0035 adapter.
 payload_field() { :; }
 nv_subagent_type() { :; }
-nv_payload_fields="agent_id agent_transcript_path agent_type cwd hook_event_name session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name transcript_path"
+nv_payload_fields="agent_id agent_transcript_path agent_type cwd hook_event_name permission_mode session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name transcript_path"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -14951,6 +14979,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -14997,7 +15027,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -15017,7 +15047,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -15887,7 +15917,7 @@ exit 0
 set +e
 
 payload=$(cat 2>/dev/null)
-nv_payload_fields="agent_type cwd hook_event_name tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -16038,6 +16068,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -16084,7 +16116,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -16104,7 +16136,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }

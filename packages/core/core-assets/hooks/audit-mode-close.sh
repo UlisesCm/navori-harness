@@ -10,7 +10,7 @@
 
 set +e
 
-nv_payload_fields="cwd matcher reason session_id tool_input.command"
+nv_payload_fields="cwd matcher permission_mode reason session_id tool_input.command"
 # navori:include audit-repo
 
 payload=$(cat 2>/dev/null) || exit 0

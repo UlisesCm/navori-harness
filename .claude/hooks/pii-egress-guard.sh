@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:5b08c4a7614a0faa8e1666e754fb98b4dac88d086a36de0204be9327efb435d1 impl=sha256:09d705c6734167d23f02d471d4bd83072c9d172301155e7c6a365649ee442532
-# navori:managed start id="pii-egress-guard-base" hash="fa9318e2" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7b205a229c7da4bfd47e67ab336de13adc7e2be0856e4022e5db4107d8ceaea3 impl=sha256:ce467333314d28a60e2eeed237714dec321ca912cb5045b372aa1a5ac2141629
+# navori:managed start id="pii-egress-guard-base" hash="03ce270e" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -38,7 +38,7 @@ fi
 set -euo pipefail
 
 # Payload → $payload (shared body); fields are read below, only past the gate.
-nv_payload_fields="tool_input.command tool_input.query tool_input.url tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.query tool_input.url tool_name"
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
 # of truth for the sibling gate scripts; DO NOT copy this body back into a hook
@@ -188,6 +188,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -234,7 +236,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -254,7 +256,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }

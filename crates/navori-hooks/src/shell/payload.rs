@@ -44,8 +44,6 @@ pub(crate) struct Fields {
     /// Whether each value's raw bytes are valid UTF-8, judged before lossy decoding. Length alone
     /// cannot tell: a 3-byte truncated 4-byte sequence decodes to one 3-byte U+FFFD.
     pub valid: Vec<bool>,
-    /// Individual-field command substitutions that dropped a NUL (one Bash 5 warning each).
-    pub nul_substitutions: usize,
 }
 
 impl Fields {
@@ -705,7 +703,7 @@ pub(crate) fn extract(payload: &[u8], paths: &[&str], profile: Profile) -> Resul
                 Lookup::Unindexable => String::new(),
             })
             .collect();
-        let (values, valid, nul_substitutions) = if bulk.iter().any(|v| v.contains('\0')) {
+        let (values, valid) = if bulk.iter().any(|v| v.contains('\0')) {
             let mut individual = Vec::with_capacity(paths.len());
             let mut raw_valid = Vec::with_capacity(paths.len());
             for (lookup, path) in lookups.iter().zip(paths) {
@@ -723,21 +721,16 @@ pub(crate) fn extract(payload: &[u8], paths: &[&str], profile: Profile) -> Resul
                 individual.push(value);
                 raw_valid.push(valid);
             }
-            let count = individual
-                .iter()
-                .filter(|value| value.contains('\0'))
-                .count();
-            (individual, raw_valid, count)
+            (individual, raw_valid)
         } else {
             let all_valid = vec![true; bulk.len()];
-            (bulk, all_valid, 0)
+            (bulk, all_valid)
         };
         let values: Vec<String> = values.into_iter().map(shell_string).collect();
         return Ok(Fields {
             bytes: values.iter().map(String::len).collect(),
             valid,
             values,
-            nul_substitutions,
         });
     }
     if matches!(mode, Extractor::Sed | Extractor::JqOnly) {
@@ -754,14 +747,12 @@ pub(crate) fn extract(payload: &[u8], paths: &[&str], profile: Profile) -> Resul
             values,
             bytes,
             valid,
-            nul_substitutions: 0,
         });
     }
     Ok(Fields {
         values: vec![String::new(); paths.len()],
         bytes: vec![0; paths.len()],
         valid: vec![true; paths.len()],
-        nul_substitutions: 0,
     })
 }
 
@@ -1264,7 +1255,6 @@ mod utf8_tests {
             )
         };
         let bad = read(b"v\xf0\x9f\x98")?;
-        assert_eq!(bad.nul_substitutions, 1);
         assert!(bad.utf8(0));
         assert!(!bad.utf8(1));
         assert_eq!(bad.bytes.len(), 2);

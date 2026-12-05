@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:8ccabb8513e7081c4aaa33a98560b40ce29bf3a66497f6a18ed0a4e9523e9a7b impl=sha256:e4ecb4b1e69a424d1c09a455e27bee2fdba9763ea3605c3af1074a6d8842335f
-# navori:managed start id="subagent-stop-handoff-base" hash="efb52281" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:3a408bed7de2fbdc5f66749fbc16a2953eb169b6577cbddbb3b0ddd14f3cbc85 impl=sha256:0c2741954dbaee87fd2d98eb99e5b1c31f448b80e2dea8a78703a9ab63da151c
+# navori:managed start id="subagent-stop-handoff-base" hash="e44bd3ff" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -105,7 +105,7 @@ navori_audit_phase="PostToolUse"
 # Rendered includes replace these no-ops with the shared Spec 0035 adapter.
 payload_field() { :; }
 nv_subagent_type() { :; }
-nv_payload_fields="agent_id agent_transcript_path agent_type cwd hook_event_name session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name transcript_path"
+nv_payload_fields="agent_id agent_transcript_path agent_type cwd hook_event_name permission_mode session_id tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name transcript_path"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -256,6 +256,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -302,7 +304,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -322,7 +324,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }

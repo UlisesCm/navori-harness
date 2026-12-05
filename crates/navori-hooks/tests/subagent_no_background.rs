@@ -76,7 +76,6 @@ struct ShellOracle {
     output: std::process::Output,
     script: PathBuf,
     input_line: usize,
-    fallback_line: usize,
     shell: ShellDialect,
     _temp: Temp,
 }
@@ -110,13 +109,6 @@ fn shell_oracle(bytes: &[u8], profile: Profile) -> Result<ShellOracle, Box<dyn E
         .position(|line| line == "payload=${payload-\"$(cat)\"}")
         .ok_or("initial capture not found in expanded oracle")?
         + 1;
-    let fallback_line = source
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("printf -v") && line.contains("$(payload_field"))
-        .map(|(index, _)| index + 1)
-        .last()
-        .ok_or("individual fallback not found in expanded oracle")?;
     let shell = support::bash_dialect()?;
     fs::write(&script, source)?;
     let mut command = Command::new("/bin/bash");
@@ -161,7 +153,6 @@ fn shell_oracle(bytes: &[u8], profile: Profile) -> Result<ShellOracle, Box<dyn E
         output: child.wait_with_output()?,
         script,
         input_line,
-        fallback_line,
         shell,
         _temp: temp,
     })
@@ -179,7 +170,6 @@ fn compare_shell(bytes: &[u8], profile: Profile) -> TestResult {
         shell: oracle.shell,
         script: &oracle.script,
         input_line: oracle.input_line,
-        fallback_line: oracle.fallback_line,
     };
     // A failure is what the runner turns into `safe_failure`, as in production.
     let (status, stdout, stderr) =

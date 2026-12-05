@@ -19,10 +19,14 @@
 # failed and lets the tool call through), so the SAME script returns `deny`
 # there instead (R13) — decided by `$0`, since `placeHook` does not transform
 # Codex hooks (`engines/codex/index.ts:254-261`).
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 

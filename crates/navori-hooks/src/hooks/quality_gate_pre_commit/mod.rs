@@ -493,12 +493,7 @@ pub fn evaluate(
     }
     let mut host = context.host.clone();
     host.cwd = field(CWD);
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let mut run = Run {
         context,
         repo,

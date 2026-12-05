@@ -100,7 +100,6 @@ fn context(codex_engine: bool, mode: &str) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new(script),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered {
             threshold: 1000,

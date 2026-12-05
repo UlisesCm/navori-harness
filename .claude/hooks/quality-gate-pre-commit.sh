@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:575f027748ead14f421efe7da6da0c6e19a545c73a951a658498c63595bf122b impl=sha256:b15ea81771c7b2d196291d2a8f09f70155b7194e82372d5c7c963429d60f80bc
-# navori:managed start id="qg-pre-commit-base" hash="af626891" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:9ba9bada1151bcb43a9864587a945ce4cd3721e921f997add9bb62c2f7307de8 impl=sha256:fceb75be71e83dfb15328760b53519ef47bc5c7e4364257d7ad68dd1cdd7d830
+# navori:managed start id="qg-pre-commit-base" hash="b1c5e0a4" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -190,6 +190,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -236,7 +238,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -256,7 +258,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }

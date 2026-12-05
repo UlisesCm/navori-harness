@@ -20,26 +20,16 @@ pub struct CaptureContext<'a> {
     pub script: &'a Path,
     /// Expanded-source line of the initial payload command substitution.
     pub input_line: usize,
-    /// Expanded-source line of the individual payload_field fallback command substitution.
-    pub fallback_line: usize,
 }
 
 /// Prefix diagnostics in execution order; cached variables cannot contain or drop another NUL.
-pub(crate) fn prepend(
-    context: CaptureContext<'_>,
-    raw_nul: bool,
-    field_substitutions: usize,
-    stderr: Vec<u8>,
-) -> Vec<u8> {
-    if context.shell == ShellDialect::Bash3 || (!raw_nul && field_substitutions == 0) {
+pub(crate) fn prepend(context: CaptureContext<'_>, raw_nul: bool, stderr: Vec<u8>) -> Vec<u8> {
+    if context.shell == ShellDialect::Bash3 || !raw_nul {
         return stderr;
     }
     let mut output = Vec::new();
     if raw_nul {
         warning(&mut output, context, context.input_line);
-    }
-    for _ in 0..field_substitutions {
-        warning(&mut output, context, context.fallback_line);
     }
     output.extend_from_slice(&stderr);
     output

@@ -174,7 +174,6 @@ fn comment_draft_confirm_reproduces_the_recorded_verdicts() -> TestResult {
                 shell: ShellDialect::Bash5,
                 script: &script,
                 input_line: 0,
-                fallback_line: 0,
             },
             rendered: rendered.clone(),
         };
@@ -201,7 +200,6 @@ fn pr_publisher_confirm_reproduces_the_recorded_verdicts() -> TestResult {
                 shell: ShellDialect::Bash5,
                 script: &script,
                 input_line: 0,
-                fallback_line: 0,
             },
             rendered: rendered.clone(),
         };
@@ -239,7 +237,6 @@ fn comment_draft_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale()
             shell: ShellDialect::Bash5,
             script: &script,
             input_line: 0,
-            fallback_line: 0,
         },
         rendered,
     };
@@ -263,7 +260,6 @@ fn pr_publisher_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() 
             shell: ShellDialect::Bash5,
             script: &script,
             input_line: 0,
-            fallback_line: 0,
         },
         rendered,
     };
@@ -472,7 +468,6 @@ fn the_sed_lane_fails_safe_like_the_native_hooks() -> TestResult {
                                 shell: ShellDialect::Bash5,
                                 script: &comment,
                                 input_line: 0,
-                                fallback_line: 0,
                             },
                             rendered: comment_rendered.clone(),
                         };
@@ -485,7 +480,6 @@ fn the_sed_lane_fails_safe_like_the_native_hooks() -> TestResult {
                                 shell: ShellDialect::Bash5,
                                 script: &pr,
                                 input_line: 0,
-                                fallback_line: 0,
                             },
                             rendered: pr_rendered.clone(),
                         };
@@ -532,7 +526,6 @@ fn an_undecodable_command_asks_in_default_and_blocks_in_plan() -> TestResult {
         shell: ShellDialect::Bash5,
         script,
         input_line: 0,
-        fallback_line: 0,
     };
     for (hook, word) in [
         ("comment-draft-confirm", "gh pr comment"),

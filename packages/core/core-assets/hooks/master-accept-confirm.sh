@@ -10,10 +10,14 @@
 # validates the complete flag contract; this hook keeps the human in the loop.
 # The v1 write forms (`master part`, `close`, `delivery-*`) no longer write
 # (spec 0063 T6), so they no longer ask.
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 

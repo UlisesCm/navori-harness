@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:d78f896e67dee723b21d90f3292557d893155824ae485de41b64f7a397d3e28b impl=sha256:8c85e4e527b06b7e57aaf67f10d1759e845fa8339c14aeb77884692fe11c5a2a
-# navori:managed start id="pr-publisher-confirm-base" hash="39f33952" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:c5c255588f7fba5687a214f7cdb25968e4c903f93ca9594fe25305143cc4c8ac impl=sha256:23d62068e7f5795bad0053e3ba34a86490543a9f578a19a6829a77230f165e7a
+# navori:managed start id="pr-publisher-confirm-base" hash="30c8e32a" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -31,10 +31,14 @@ fi
 # and a hook that made PRs impossible there would be worse than the deviation it
 # corrects. `ask` keeps the decision with the human while removing the one thing
 # measured to fail — a layer that only suggests.
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="agent_id subagent_id tool_input.command"
+nv_payload_fields="agent_id permission_mode subagent_id tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -185,6 +189,8 @@ nv_payload_utf8() {
   case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
   [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
   for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
     nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
   done
   return 0
@@ -231,7 +237,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -251,7 +257,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }

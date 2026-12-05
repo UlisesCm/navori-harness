@@ -211,12 +211,7 @@ pub fn evaluate(
     if !fields.utf8(0) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |stdout: String, verdict: &'static str, reason: &str| Evaluation {
         verdict: Verdict::Permit,
         stdout: stdout.into_bytes(),
@@ -236,12 +231,7 @@ pub fn evaluate(
             "comment-draft-confirm",
             "tool_input.command",
         )?;
-        refused.stderr = capture::prepend(
-            context.capture,
-            payload.contains(&0),
-            fields.nul_substitutions,
-            refused.stderr,
-        );
+        refused.stderr = capture::prepend(context.capture, payload.contains(&0), refused.stderr);
         return Ok(refused);
     }
     if cmd.is_empty() {

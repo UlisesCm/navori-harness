@@ -137,12 +137,7 @@ pub fn evaluate(
     if (0..fields.values.len()).any(|index| !fields.utf8(index)) {
         return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |stdout: Vec<u8>, verdict: &'static str, reason: &str| Evaluation {
         verdict: Verdict::Permit,
         stdout,
@@ -164,12 +159,7 @@ pub fn evaluate(
             "pr-publisher-confirm",
             "tool_input.command",
         )?;
-        refused.stderr = capture::prepend(
-            context.capture,
-            payload.contains(&0),
-            fields.nul_substitutions,
-            refused.stderr,
-        );
+        refused.stderr = capture::prepend(context.capture, payload.contains(&0), refused.stderr);
         return Ok(refused);
     }
     if cmd.is_empty() || !scan(cmd, &TOKENS, trigger(locale)?, false, locale).map_err(Failure)? {

@@ -94,7 +94,6 @@ fn context<'a>() -> Context<'a> {
             shell: ShellDialect::Bash5,
             script: Path::new("pii-egress-guard.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
     }
 }

@@ -68,7 +68,7 @@ set -euo pipefail
 
 # Command/field extraction (payload → $cmd, $payload). Shared body, single
 # source of truth.
-nv_payload_fields="tool_input.command tool_input.run_in_background tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.run_in_background tool_name"
 payload_load() { :; }
 # navori:include extract-cmd
 

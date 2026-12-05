@@ -384,12 +384,7 @@ pub fn evaluate(
 ) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |verdict: Verdict, label: &'static str, reason: &str, extra: Vec<u8>| {
         let mut err = stderr.clone();
         err.extend(extra);
@@ -436,12 +431,8 @@ pub fn evaluate(
             "implementer-no-markdown",
             path,
         )?;
-        evaluation.stderr = capture::prepend(
-            context.capture,
-            payload.contains(&0),
-            fields.nul_substitutions,
-            evaluation.stderr,
-        );
+        evaluation.stderr =
+            capture::prepend(context.capture, payload.contains(&0), evaluation.stderr);
         Ok(Some(evaluation))
     };
     let call = Call {

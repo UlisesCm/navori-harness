@@ -309,10 +309,6 @@ fn cada_cascada_de_extraccion_llega_al_veredicto_del_shell() -> TestResult {
         shell: support::bash_dialect()?,
         script: &script,
         input_line: line_of(&source, "payload=${payload-\"$(cat)\"}")?,
-        fallback_line: line_of(
-            &source,
-            r#"    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")""#,
-        )?,
     };
     let utf8 = if cfg!(target_os = "macos") {
         ("en_US.UTF-8", Locale::Utf8)

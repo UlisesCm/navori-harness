@@ -16,10 +16,14 @@
 # and a hook that made PRs impossible there would be worse than the deviation it
 # corrects. `ask` keeps the decision with the human while removing the one thing
 # measured to fail — a layer that only suggests.
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="agent_id subagent_id tool_input.command"
+nv_payload_fields="agent_id permission_mode subagent_id tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 

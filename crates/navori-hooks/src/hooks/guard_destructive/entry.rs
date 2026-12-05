@@ -133,7 +133,6 @@ struct Owned {
     shell: capture::ShellDialect,
     script: PathBuf,
     input_line: usize,
-    fallback_line: usize,
     rendered: Rendered,
     host: Host,
     env: Vec<(OsString, OsString)>,
@@ -150,7 +149,6 @@ impl Owned {
             shell: context.capture.shell,
             script: context.capture.script.to_path_buf(),
             input_line: context.capture.input_line,
-            fallback_line: context.capture.fallback_line,
             rendered: context.rendered.clone(),
             host: context.host.clone(),
             env: context.pii.env.to_vec(),
@@ -173,7 +171,6 @@ impl Owned {
                 shell: self.shell,
                 script: &self.script,
                 input_line: self.input_line,
-                fallback_line: self.fallback_line,
             },
             rendered: self.rendered.clone(),
             host: self.host.clone(),
@@ -326,12 +323,7 @@ fn evaluate_with(
             Verdict::Permit
         },
         stdout: decision.stdout.into_bytes(),
-        stderr: capture::prepend(
-            context.capture,
-            payload.contains(&0),
-            fields.nul_substitutions,
-            decision.stderr,
-        ),
+        stderr: capture::prepend(context.capture, payload.contains(&0), decision.stderr),
         audit: Some(AuditLabel {
             verdict: decision.verdict,
             reason: decision.reason,

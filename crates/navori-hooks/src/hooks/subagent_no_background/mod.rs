@@ -38,7 +38,6 @@ struct Fields {
     command_bytes: usize,
     /// Whether every field is valid UTF-8 as the sed lane read it (`nv_payload_utf8`).
     valid: bool,
-    nul_substitutions: usize,
 }
 
 /// `payload_load` over this hook's fields.
@@ -57,7 +56,6 @@ fn extract(captured: &[u8], profile: Profile) -> Result<Fields, Failure> {
         command,
         command_bytes: extracted.bytes[2],
         valid,
-        nul_substitutions: extracted.nul_substitutions,
     })
 }
 
@@ -119,7 +117,7 @@ fn skip(reason: &str) -> Evaluation {
 /// # Errors
 /// Returns an internal extraction or policy-initialization failure.
 pub fn evaluate(payload: &[u8], engine: Engine, profile: Profile) -> Result<Evaluation, Failure> {
-    evaluate_captured(payload, engine, profile).map(|(evaluation, _)| evaluation)
+    evaluate_captured(payload, engine, profile)
 }
 
 /// Evaluate policy plus the original Bash command-substitution diagnostics without effects.
@@ -133,23 +131,23 @@ pub fn evaluate_with_capture(
     profile: Profile,
     context: CaptureContext<'_>,
 ) -> Result<Evaluation, Failure> {
-    let (mut evaluation, fields) = evaluate_captured(payload, engine, profile)?;
-    evaluation.stderr = capture::prepend(context, payload.contains(&0), fields, evaluation.stderr);
+    let mut evaluation = evaluate_captured(payload, engine, profile)?;
+    evaluation.stderr = capture::prepend(context, payload.contains(&0), evaluation.stderr);
     Ok(evaluation)
 }
 
-/// Capture once and retain only the count of individual substitutions that dropped a NUL.
+/// Capture once, then evaluate.
 fn evaluate_captured(
     payload: &[u8],
     engine: Engine,
     profile: Profile,
-) -> Result<(Evaluation, usize), Failure> {
+) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     if !captured
         .windows(b"\"agent_id\"".len())
         .any(|w| w == b"\"agent_id\"")
     {
-        return Ok((skip("sin agent_id (hilo principal)"), 0));
+        return Ok(skip("sin agent_id (hilo principal)"));
     }
     let fields = extract(&captured, profile)?;
     // The sed lane reads invalid bytes raw (LC_ALL=C), and `${#cmd}` and every grep/sed of the script
@@ -158,7 +156,7 @@ fn evaluate_captured(
         return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
     let evaluation = evaluate_fields(&fields, profile, &captured, engine)?;
-    Ok((evaluation, fields.nul_substitutions))
+    Ok(evaluation)
 }
 
 /// Preserve the pure policy after extraction, independently of runtime diagnostic formatting.
