@@ -229,7 +229,8 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
    commit or a failed diff refuses.
 9. Checks: every red is an exact, unexpired `knownReds` entry of the base whose issue is open
    (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). Pending checks (`pending-checks`)
-   and a PR with no checks (`no-checks`) refuse.
+   and a PR with no checks (`no-checks`) refuse. So does a list of 100 checks or more
+   (`checks-unreadable`): `gh pr view` pages `statusCheckRollup`, and a red could be past the page.
 
 After the checks, the row is appended to the decision log under the store lock, before any merge.
 If the row cannot be written (`decision-log`), nothing merges. After the row, the PR is read again:

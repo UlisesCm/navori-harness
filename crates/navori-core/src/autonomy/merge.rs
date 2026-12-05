@@ -64,6 +64,8 @@ pub enum Condition {
     Pending,
     /// The PR has no checks at all.
     NoChecks,
+    /// The check list may be truncated, so a red could be missing from it.
+    ChecksUnreadable,
     /// The PR head or base moved while merging.
     Changed,
     /// The decision row could not be written.
@@ -97,6 +99,7 @@ impl Condition {
             Self::RedClosed => "red-issue-closed",
             Self::Pending => "pending-checks",
             Self::NoChecks => "no-checks",
+            Self::ChecksUnreadable => "checks-unreadable",
             Self::Changed => "changed",
             Self::Journal => "decision-log",
             Self::Merge => "merge-failed",
@@ -569,6 +572,9 @@ fn is_expired(expires: &str, now: jiff::Timestamp) -> bool {
 /// Checks the rollup against the `knownReds` of the base: every red must be an exact entry that
 /// has not expired and whose issue is open; pending checks wait; no checks is no green. Returns the
 /// tolerated reds.
+/// The page size of `statusCheckRollup` in `gh pr view`: a list this long may be truncated.
+const MAX_READABLE_CHECKS: usize = 100;
+
 fn check_checks(
     pr: &Pr,
     reds: &[KnownRed],
@@ -581,6 +587,17 @@ fn check_checks(
             format!(
                 "PR #{} has no checks: without CI there is no green",
                 pr.number
+            ),
+        ));
+    }
+    // `gh pr view` pages `statusCheckRollup` (like `files`), so a full page may hide more checks,
+    // and a red among them would go unseen: refuse rather than judge a partial list.
+    if pr.checks.len() >= MAX_READABLE_CHECKS {
+        return Err(Refusal::new(
+            Condition::ChecksUnreadable,
+            format!(
+                "PR #{} reports {} checks or more: cannot read all checks",
+                pr.number, MAX_READABLE_CHECKS
             ),
         ));
     }
@@ -1164,6 +1181,15 @@ mod tests {
             f.pr.checks.push(check("CI", "slow", CheckState::Pending));
         });
         refuses(eligible(), Condition::NoChecks, |f| f.pr.checks.clear());
+    }
+
+    #[test]
+    fn autonomy_merge_refuses_a_check_list_that_may_be_truncated() {
+        refuses(eligible(), Condition::ChecksUnreadable, |f| {
+            f.pr.checks = (0..MAX_READABLE_CHECKS)
+                .map(|i| check("CI", &format!("job-{i}"), CheckState::Passed))
+                .collect();
+        });
     }
 
     #[test]
