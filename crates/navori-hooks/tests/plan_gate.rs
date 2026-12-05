@@ -144,7 +144,6 @@ fn context(codex: bool) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new(script),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered {
             roles: ROLES.to_owned(),

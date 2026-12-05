@@ -137,12 +137,7 @@ pub fn evaluate(
     if (0..fields.values.len()).any(|index| !fields.utf8(index)) {
         return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |stdout: Vec<u8>, verdict: &'static str, reason: &str| Evaluation {
         verdict: Verdict::Permit,
         stdout,
@@ -154,6 +149,19 @@ pub fn evaluate(
     };
     let cmd = fields.values[COMMAND].as_str();
     let locale = context.profile.locale;
+    // An empty command stays quiet unless the payload carries a command string the sed lane could
+    // not read: that fails safe, as the script's `nv_fail_safe` does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, "tool_input.command") {
+        let mut refused = payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "pr-publisher-confirm",
+            "tool_input.command",
+        )?;
+        refused.stderr = capture::prepend(context.capture, payload.contains(&0), refused.stderr);
+        return Ok(refused);
+    }
     if cmd.is_empty() || !scan(cmd, &TOKENS, trigger(locale)?, false, locale).map_err(Failure)? {
         return Ok(done(Vec::new(), "skip", SKIP));
     }

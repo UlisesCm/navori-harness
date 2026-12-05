@@ -94,7 +94,6 @@ fn context<'a>() -> Context<'a> {
             shell: ShellDialect::Bash5,
             script: Path::new("pii-egress-guard.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
     }
 }
@@ -603,5 +602,120 @@ fn a_truncated_four_byte_url_is_denied_in_the_c_locale() -> Result<(), Box<dyn E
         denied.audit.as_ref().map(|audit| audit.reason.as_str()),
         Some("pii-egress")
     );
+    Ok(())
+}
+
+/// A PATH directory with the tools the script runs and neither jq nor node (the sed lane).
+fn sed_lane_bin(root: &Path) -> Result<PathBuf, Box<dyn Error>> {
+    let bin = root.join("bin");
+    fs::create_dir_all(&bin)?;
+    for tool in [
+        "awk", "bash", "cat", "cut", "date", "dirname", "env", "git", "grep", "head", "id", "ls",
+        "mkdir", "mv", "rm", "sed", "tail", "touch", "tr", "uname", "wc",
+    ] {
+        let located = Command::new("/bin/sh")
+            .args(["-c", "command -v \"$1\"", "lookup", tool])
+            .output()?;
+        let path = String::from_utf8(located.stdout)?.trim().to_owned();
+        if !path.is_empty() {
+            std::os::unix::fs::symlink(path, bin.join(tool))?;
+        }
+    }
+    Ok(bin)
+}
+
+// Covers: #1895. Without jq or node, in both locales: a URL or query the sed fallback cannot
+// decode (`\u001b`) is "could not verify" (the Unverified block), not "nothing to check"; decoded
+// escapes reach the rule (an identifier behind `\"` is found); an empty or absent value still
+// passes; and the shell and the native hook decide the same.
+#[test]
+fn the_sed_lane_blocks_what_it_cannot_read_and_decodes_what_it_can() -> TestResult {
+    let temp = Temp::new()?;
+    let bin = sed_lane_bin(&temp.0)?;
+    let utf8 = if cfg!(target_os = "macos") {
+        ("en_US.UTF-8", Locale::Utf8)
+    } else {
+        ("C.UTF-8", Locale::GnuUtf8)
+    };
+    // A raw 0xff on an EARLIER line no longer empties the query under BSD sed in UTF-8. (A 0xff
+    // inside the URL or query itself is not compared here: native refuses it as `Unverified`, the
+    // script's `grep` does not look at the text's validity, the documented divergence above.)
+    let raw = |before: &str, after: &str| {
+        let mut bytes = before.as_bytes().to_vec();
+        bytes.push(0xff);
+        bytes.extend_from_slice(after.as_bytes());
+        bytes
+    };
+    // (payload, whether it must block)
+    let cases: Vec<(Vec<u8>, bool)> = vec![
+        (
+            br#"{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/a\u001b"}}"#
+                .to_vec(),
+            true,
+        ),
+        (
+            br#"{"tool_name":"WebSearch","tool_input":{"query":"q\u001b"}}"#.to_vec(),
+            true,
+        ),
+        (
+            br#"{"tool_name":"WebSearch","tool_input":{"query":"dev@example.test \"x\""}}"#
+                .to_vec(),
+            true,
+        ),
+        (
+            br#"{"tool_name":"WebFetch","tool_input":{"url":"https://example.com/a\"b"}}"#.to_vec(),
+            false,
+        ),
+        (
+            br#"{"tool_name":"WebSearch","tool_input":{"query":""}}"#.to_vec(),
+            false,
+        ),
+        (
+            br#"{"tool_name":"WebFetch","tool_input":{}}"#.to_vec(),
+            false,
+        ),
+        (
+            br#"{"tool_name":"WebFetch","tool_input":{"url":"http://localhost/a\u001b"}}"#.to_vec(),
+            true,
+        ),
+        (
+            raw(
+                r#"{"description":""#,
+                "\",\n\"tool_name\":\"WebSearch\",\"tool_input\":{\"query\":\"q\"}}",
+            ),
+            false,
+        ),
+    ];
+    for (lc_all, locale) in [utf8, ("C", Locale::C)] {
+        let env = environment(&[
+            ("PATH", &bin.to_string_lossy()),
+            ("LC_ALL", lc_all),
+            ("NAVORI_PERSONAL_IDS", ID),
+        ]);
+        let pii = Pii::from_env(&env, Some(PathBuf::from(GREP)), Some(PathBuf::from(GIT)));
+        let probe = HostProbe {
+            env: &env,
+            grep: pii.grep.as_deref(),
+            git: pii.git.as_deref(),
+            pwd: &temp.0,
+            ids: pii.ids.as_ref(),
+            until: None,
+        };
+        let mut sed = context();
+        sed.profile = Profile {
+            extractor: Extractor::Sed,
+            locale,
+        };
+        for (index, (payload, blocks)) in cases.iter().enumerate() {
+            let (status, stderr) = shell(payload, &env, &temp.0)?;
+            let actual = evaluate(payload, &sed, &probe);
+            assert_eq!(code(actual.verdict), status, "{lc_all} payload {index}");
+            assert_eq!(status == 2, *blocks, "{lc_all} payload {index}");
+            if *blocks {
+                // The same text, and never the identifier or the URL.
+                assert_eq!(actual.stderr, stderr, "{lc_all} payload {index}");
+            }
+        }
+    }
     Ok(())
 }

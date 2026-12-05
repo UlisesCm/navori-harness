@@ -63,6 +63,22 @@ navori_audit_on_exit() {
 }
 trap navori_audit_on_exit EXIT
 
+# UNREADABLE COMMAND (#1895) — same fail-safe as guard-destructive: a command string this lane
+# could not read must not pass as "no command". The native `payload::unreadable_evaluation`
+# answers byte for byte like this.
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_safe_failure_plan autonomy-guard "tool_input.command could not be read without jq or node" 1
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+fi
+
 [ -n "$cmd" ] || exit 0
 
 nv_agent=0

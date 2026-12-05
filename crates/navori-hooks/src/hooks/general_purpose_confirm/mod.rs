@@ -53,13 +53,8 @@ pub fn evaluate_with_capture(
     profile: Profile,
     context: CaptureContext<'_>,
 ) -> Result<Evaluation, Failure> {
-    let (mut evaluation, substitutions) = evaluate_captured(payload, engine, profile)?;
-    evaluation.stderr = capture::prepend(
-        context,
-        payload.contains(&0),
-        substitutions,
-        evaluation.stderr,
-    );
+    let mut evaluation = evaluate_captured(payload, engine, profile)?;
+    evaluation.stderr = capture::prepend(context, payload.contains(&0), evaluation.stderr);
     Ok(evaluation)
 }
 
@@ -68,20 +63,19 @@ pub fn evaluate_with_capture(
 /// # Errors
 /// Returns an internal extraction failure.
 pub fn evaluate(payload: &[u8], engine: Engine, profile: Profile) -> Result<Evaluation, Failure> {
-    evaluate_captured(payload, engine, profile).map(|(evaluation, _)| evaluation)
+    evaluate_captured(payload, engine, profile)
 }
 
 /// The script, in order: fast path on the raw capture, then the two fields, then the engine arm.
-/// Returns the evaluation and how many individual field substitutions dropped a NUL.
 fn evaluate_captured(
     payload: &[u8],
     engine: Engine,
     profile: Profile,
-) -> Result<(Evaluation, usize), Failure> {
+) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     // `case "${payload:-}" in *general-purpose*`: exits before `navori_audit_begin`, so no event.
     if !captured.windows(ROLE.len()).any(|w| w == ROLE.as_bytes()) {
-        return Ok((outcome(Verdict::Permit, "", None), 0));
+        return Ok(outcome(Verdict::Permit, "", None));
     }
     let extracted = payload::extract(&captured, &FIELDS, profile)?;
     let [agent_type, _command, subagent_type] = extracted.values.as_slice() else {
@@ -103,7 +97,7 @@ fn evaluate_captured(
     } else {
         outcome(Verdict::Permit, ASK, Some(("ask", REASON)))
     };
-    Ok((evaluation, extracted.nul_substitutions))
+    Ok(evaluation)
 }
 
 fn outcome(verdict: Verdict, stdout: &str, audit: Option<(&'static str, &str)>) -> Evaluation {

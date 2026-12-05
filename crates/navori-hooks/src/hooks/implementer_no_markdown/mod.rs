@@ -384,15 +384,7 @@ pub fn evaluate(
 ) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
-    if (0..fields.values.len()).any(|index| !fields.utf8(index)) {
-        return Err(Failure("a payload field is not valid UTF-8".to_owned()));
-    }
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |verdict: Verdict, label: &'static str, reason: &str, extra: Vec<u8>| {
         let mut err = stderr.clone();
         err.extend(extra);
@@ -421,6 +413,28 @@ pub fn evaluate(
     if values[AGENT_TYPE] != "implementer" {
         return Ok(skip("no es el implementer"));
     }
+    // The sed lane reads invalid bytes raw (LC_ALL=C), and the byte-sensitive tools misbehave on
+    // them: refuse, after the gate like the script's `nv_payload_utf8` (#1895).
+    if (0..fields.values.len()).any(|index| !fields.utf8(index)) {
+        return Err(Failure("a payload field is not valid UTF-8".to_owned()));
+    }
+    // A path or command extracted empty while the payload carries it as a non-empty string was
+    // unreadable, not absent: fail safe like the script's `nv_fail_safe` (#1895).
+    let unreadable = |path: &str, value: &str| -> Result<Option<Evaluation>, Failure> {
+        if !value.is_empty() || !payload::unreadable(&captured, path) {
+            return Ok(None);
+        }
+        let mut evaluation = payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "implementer-no-markdown",
+            path,
+        )?;
+        evaluation.stderr =
+            capture::prepend(context.capture, payload.contains(&0), evaluation.stderr);
+        Ok(Some(evaluation))
+    };
     let call = Call {
         context,
         host,
@@ -434,6 +448,19 @@ pub fn evaluate(
     };
     match tool {
         "Write" | "Edit" => {
+            let checks: &[(&str, usize)] = if context.engine == Engine::Codex {
+                &[("tool_input.command", COMMAND)]
+            } else {
+                &[
+                    ("tool_input.file_path", FILE_PATH),
+                    ("tool_input.notebook_path", NOTEBOOK_PATH),
+                ]
+            };
+            for (path, index) in checks {
+                if let Some(refused) = unreadable(path, &values[*index])? {
+                    return Ok(refused);
+                }
+            }
             for path in edited_paths(context.engine, values) {
                 if is_md_path(&path) && !call.is_doctrine_path(&path)? {
                     return Ok(block(format!("{tool} sobre '{path}'")));
@@ -443,6 +470,9 @@ pub fn evaluate(
         }
         "NotebookEdit" => {
             let path = &values[NOTEBOOK_PATH];
+            if let Some(refused) = unreadable("tool_input.notebook_path", path)? {
+                return Ok(refused);
+            }
             if is_md_path(path) && !call.is_doctrine_path(path)? {
                 return Ok(block(format!("NotebookEdit sobre '{path}'")));
             }
@@ -452,6 +482,9 @@ pub fn evaluate(
         _ => return Ok(skip("tool_name no cubierto")),
     }
     let cmd = values[COMMAND].as_str();
+    if let Some(refused) = unreadable("tool_input.command", cmd)? {
+        return Ok(refused);
+    }
     if cmd.is_empty() {
         return Ok(skip("sin comando que inspeccionar"));
     }

@@ -33,7 +33,8 @@ pub const ENGINES: &[Engine] = &[Engine::Claude, Engine::Pi];
 const MAIN: &str = "main";
 
 /// `nv_payload_fields` of autonomy-guard.sh.
-const FIELDS: [&str; 1] = ["tool_input.command"];
+const COMMAND_PATH: &str = "tool_input.command";
+const FIELDS: [&str; 1] = [COMMAND_PATH];
 
 /// The cheap gate: a payload mentioning none of these has nothing to classify.
 const GATE: [&str; 14] = [
@@ -526,6 +527,16 @@ pub fn evaluate_prepared(
     if !fields.utf8(0) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
+    // An unreadable command string fails safe instead of passing as "no command" (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, COMMAND_PATH) {
+        return payload::unreadable_evaluation(
+            &captured,
+            profile,
+            prepared.engine(),
+            "autonomy-guard",
+            COMMAND_PATH,
+        );
+    }
     let mut out = if cmd.is_empty() {
         Evaluation {
             audit: Some(AuditLabel {
@@ -542,11 +553,6 @@ pub fn evaluate_prepared(
             host,
         )?)
     };
-    out.stderr = capture::prepend(
-        prepared.capture(),
-        payload.contains(&0),
-        fields.nul_substitutions,
-        out.stderr,
-    );
+    out.stderr = capture::prepend(prepared.capture(), payload.contains(&0), out.stderr);
     Ok(out)
 }

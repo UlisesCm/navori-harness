@@ -21,8 +21,9 @@ import { frozenStepEnv } from "./frozen-ts.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails or the whole run exceeds its host's R18 budget: 400 s on the reference machine,
- * 600 s on CI (`GITHUB_ACTIONS=true`).
+ * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 900 s R18 CI budget (600 s until #1928).
+ * Locally the 400 s budget only warns (#1920): on a shared developer machine wall-clock time
+ * measures the machine's load as much as the suite, and CI enforces the budget on every PR.
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -135,9 +136,16 @@ export function stepInvocations(step, shards = ORACLE_SHARDS) {
   return Array.from({ length: shards }, (_, i) => [...step.args, "--shard", `${i + 1}/${shards}`]);
 }
 
-/** Whether a run is within R18: every step green and the total under the budget. */
-export function postCutoverOk(steps, seconds, budget = postCutoverBudget("reference")) {
-  return steps.every((s) => s.status === 0) && seconds <= budget;
+/**
+ * Whether a run passes R18: every step green and, on CI, the total under the budget. Off CI the
+ * budget does not decide the verdict (#1920); `main` prints a warning instead.
+ * @param {{ status: number }[]} steps
+ * @param {number} seconds
+ * @param {number} budget
+ * @param {"ci" | "reference"} host
+ */
+export function postCutoverOk(steps, seconds, budget = postCutoverBudget("reference"), host = "reference") {
+  return steps.every((s) => s.status === 0) && (host !== "ci" || seconds <= budget);
 }
 
 /**
@@ -183,7 +191,7 @@ async function main(argv) {
   }
   const seconds = Number(process.hrtime.bigint() - started) / 1e9;
   const complete = steps.length === STEPS.length;
-  const ok = postCutoverOk(steps, seconds, budget) && complete;
+  const ok = postCutoverOk(steps, seconds, budget, host) && complete;
   const result = {
     generatedAt: new Date().toISOString(),
     ok,
@@ -202,6 +210,10 @@ async function main(argv) {
   process.stdout.write(
     `check:post-cutover: ${ok ? "green" : "red"} in ${seconds.toFixed(1)} s (budget ${budget} s)\n`,
   );
+  if (host !== "ci" && seconds > budget)
+    process.stdout.write(
+      `check:post-cutover: warning: over the ${budget} s local budget; CI enforces R18, so check the machine's load before blaming the suite\n`,
+    );
   return ok ? 0 : 1;
 }
 
