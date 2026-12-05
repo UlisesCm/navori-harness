@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -73,6 +74,11 @@ interface Oracle {
   applyFixtureManifest: (fixtureDir: string, work: string, now: number) => void;
   relativeTime: (relative: string, now: number) => number;
   FIXTURE_MANIFEST: string;
+  snapshotTree: (
+    root: string,
+    skip?: (rel: string, type: "file" | "dir" | "symlink") => boolean,
+  ) => Map<string, unknown>;
+  dropEmptyCodexDir: (home: Map<string, unknown>) => Map<string, unknown>;
   antiRollbackCases: (cliVersion: string) => OracleCase[];
   ANTI_ROLLBACK_LEVELS: string[];
   ANTI_ROLLBACK_OPS: string[];
@@ -123,6 +129,25 @@ function stub(dir: string, name: string, body: string): Runner {
 }
 
 describe("rust oracle", () => {
+  const homeSnapshot = (home: string): string[] =>
+    [
+      ...oracle.dropEmptyCodexDir(oracle.snapshotTree(home, (rel) => rel === ".codex/tmp")).keys(),
+    ].sort();
+
+  it("un HOME con solo .codex/tmp no deja entrada .codex en el snapshot", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".codex", "tmp", "arg0-abc"), { recursive: true });
+    writeFileSync(join(home, ".codex", "tmp", "arg0-abc", "x"), "scratch");
+    expect(homeSnapshot(home)).toEqual([]);
+  });
+
+  it("un HOME con .codex/config.toml conserva .codex y el archivo", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".codex", "tmp"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), "model = 'x'\n");
+    expect(homeSnapshot(home)).toEqual([".codex", ".codex/config.toml"]);
+  });
+
   it("una falla de setup es una diferencia de ese caso y el siguiente caso corre", () => {
     const dir = tmp();
     const base = tmp();
