@@ -29,6 +29,10 @@ const ASK: [&str; 6] = [
 /// Allow: reading the effective level.
 const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 
+/// Under `mode: orchestrated`, `navori merge` is the only autonomous merge: it re-reads the
+/// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
+const MERGE: &str = "Bash(navori merge:*)";
+
 /// Under `mode: orchestrated` (read from the config, without waiting for consent) creating an
 /// issue in the project's own repository is low risk: the rule leaves `ask` and joins `allow`.
 /// Without valid consent the only protection of that call is the `comment-draft-confirm` hook.
@@ -80,6 +84,7 @@ pub fn permission_overlay(config: &JsValue) -> Option<Overlay> {
         let mut ask_remove = Vec::new();
         if orchestrated {
             allow.push(ISSUE_CREATE);
+            allow.push(MERGE);
             ask_remove.push(ISSUE_CREATE);
         }
         Overlay {
@@ -157,6 +162,7 @@ mod tests {
             assert!(overlay.ask.contains(&"Bash(gh pr merge*)"));
             let orchestrated = mode == "orchestrated";
             assert_eq!(overlay.allow.contains(&ISSUE_CREATE), orchestrated);
+            assert_eq!(overlay.allow.contains(&MERGE), orchestrated);
             assert_eq!(overlay.ask_remove.contains(&ISSUE_CREATE), orchestrated);
             assert!(overlay.allow.contains(&"Bash(navori autonomy status*)"));
         }

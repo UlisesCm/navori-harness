@@ -2,16 +2,16 @@
 
 Autonomy lets a project opt into orchestrated work: a director session merges what the flight
 rules cover, and everything else goes to a queue for the user. This page covers the E1 surface:
-the key, the consent, the flight rules, the permission overlay, the autonomy guard and the comment grant. Director, `navori merge` and
-the decision queue are not shipped yet.
+the key, the consent, the flight rules, the permission overlay, the autonomy guard and the comment grant. The E3 merge
+and director log are in their own section below.
 
 Read the decision in [DIRECTION.md](DIRECTION.md), invariant 9: autonomy is a seatbelt, not a boundary.
 
 ## The key
 
 Set it only in the project's own `navori.config.json`. The key is read from that checkout's file
-only (`crates/navori-core/src/autonomy/mod.rs:303`), never from an inherited layer. `doctor` does not
-check it.
+only (`crates/navori-core/src/autonomy/mod.rs:303`), never from an inherited layer. `doctor` warns
+about gaps in it (see "Merge and director log, E3").
 
 ```jsonc
 "autonomy": {
@@ -28,8 +28,8 @@ check it.
 - `off`: nothing is granted. Without the key, render and behaviour are unchanged.
 - `routine`: accepted and validated, but in E1 it grants nothing beyond `off`. Its Pi extension
   behaviour belongs to Spec 0065 and is not shipped here.
-- `orchestrated`: in E1 no code path acts on this level. The permission overlay depends only on the
-  key being present (see "Permission overlay").
+- `orchestrated`: the permission overlay (see "Permission overlay") and `navori merge` (E3, see
+  below) act on this level.
 - The effective level is the consented level while consent is `Valid`. Otherwise it is `off`
   (`crates/navori-core/src/autonomy/consent.rs:263-264` for the level check, `:290-297` for the valid result).
 
@@ -202,9 +202,80 @@ The grant is native only. The shell form never grants, so without `navori-rust` 
 These still ask: `gh pr review`, `gh api` (REST and GraphQL comments and issues), Jira through `acli`,
 any other repo, and every subagent.
 
+## Merge and director log, E3
+
+`navori merge <pr> --feature <slug> [--cwd <dir>]` (`crates/navori-cli/src/merge.rs`, native only) is
+the only autonomous merge. There is no `--force` and no retry. A refusal names the first condition
+that fails, as `[condition-id] message`, and nothing is merged. When `gh` or the fetch does not
+answer, the message starts with `Sin conexion` and nothing is merged.
+
+The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merge.rs`):
+
+1. Role: a valid consent at `orchestrated`, unchanged `knownReds` of the base (`known-reds-hash`),
+   run from the director checkout (`director-checkout`), and a live lease of this session
+   (`director-lease`). The lease is renewed, never taken.
+2. Config: a valid key (`config`).
+3. PR: open, not a draft, not from a fork (`pr-state`). Base is an integration branch
+   (`integration-base`).
+4. Worktree: exactly one clean linked worktree on the PR head branch, at the PR head (`worktree`).
+5. Review: `review_<feature>.json` is APPROVED and sealed against the PR base (`review`,
+   `review-target`, `review-content`).
+6. Receipt: covers the delivery and is ok and not stale (`receipt`).
+7. Second review: a `second-review` row for this PR and head sha (`second-review`).
+8. Policy: the PR touches neither the flight rules nor the autonomy key (`policy`).
+9. Checks: every red is an exact, unexpired `knownReds` entry of the base whose issue is open
+   (`red-outside-known-reds`, `red-expired`, `red-issue-closed`). Pending checks (`pending-checks`)
+   and a PR with no checks (`no-checks`) refuse.
+
+After the checks, the row is appended to the decision log under the store lock, before any merge.
+If the row cannot be written (`decision-log`), nothing merges. After the row, the PR is read again:
+a head or base that moved refuses (`changed`), and the run must be repeated. Last, `gh pr merge <n>
+--<method> --match-head-commit <sha>` runs; if it fails, the refusal is `merge-failed`.
+
+**In E3 no production command takes the director lease.** `director::take` exists in
+`crates/navori-core/src/autonomy/director.rs`, but nothing outside tests calls it. `merge` and
+`director log` only renew a lease that already exists. So in E3 a real `navori merge` refuses with
+`[director-lease]`. The taker ships in E4.
+
+The director role is the main checkout recorded at consent plus the lease at
+`~/.navori/autonomy/<repoId>/director.lease`, stored as `{session, engine, checkout, renewedAt}`.
+A lease not renewed for 30 minutes is expired. A second session in the main checkout is refused
+while the lease is live.
+
+Decision log: `~/.navori/autonomy/<repoId>/decisions.jsonl`, append-only, one JSON object per line:
+`{at, rule, decision, signer: {engine, session, checkout}, evidence: [...], pr?, sha?}`. A merge row
+has rule `merge-integration`, `pr` and `sha`, and evidence with the PR, sha, base, method, review and
+receipt hashes, `second-review:logged` and any `known-red:` entries.
+
+`navori director log --rule <id|second-review> --decision <text> --evidence <item> [--evidence ...]
+[--pr <n> --sha <sha>] [--cwd <dir>]` (`crates/navori-cli/src/director.rs`) requires the director
+checkout and a live lease of this session, which it renews. It refuses:
+
+- an unknown rule, and a class (c) rule (`owner`), which only the owner decides;
+- an empty decision, or evidence that is all blank;
+- `second-review` without `--pr` and a full `--sha`.
+
+`second-review` is a reserved id, not a flight rule. It is the director's independent review of a PR
+at a sha. The review seal proves integrity, not independence, so every autonomous merge needs it.
+
+The permission overlay allows `Bash(navori merge:*)` only under `mode: orchestrated`. The raw
+`gh pr merge` stays in `ask`.
+
+`doctor` warnings for the key (English only, `crates/navori-core/src/diagnose/doctor_local/autonomy.rs`):
+
+- the `autonomy` key is invalid;
+- an integration branch has no ruleset with `required_status_checks`, or its ruleset cannot be read;
+- a layer other than the project file (a preset) declares `autonomy`, which is ignored;
+- a user settings file keeps `gh issue create` in `permissions.ask`, so it keeps asking;
+- `crossSessionInbound` is `hold` or `refuse`, so the work sessions' reports do not reach the director;
+- the consent is stale, and grants nothing until `navori autonomy consent` runs again;
+- the flight rules are missing or invalid.
+
+These are warnings. `doctor` does not block anything.
+
 ## Codex
 
 The key gives Codex nothing. The overlay is not applied to it (`overlay.rs:7`), no autonomy guard is
 registered for it, and the native comment grant skips it.
 
-`navori merge` and the director arrive in E3 and E4.
+The director lease taker arrives in E4 (see "Merge and director log, E3").
