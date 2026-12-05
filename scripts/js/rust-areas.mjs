@@ -17,6 +17,7 @@ export const AREAS = {
     hooks: [
       "general-purpose-confirm",
       "comment-draft-confirm",
+      "autonomy-guard",
       "pr-publisher-confirm",
       "master-plan-context",
       "master-accept-confirm",

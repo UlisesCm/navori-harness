@@ -76,6 +76,8 @@ fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
         "master-plan-context" => Some(&["claude", "codex"]),
         "role-guard" | "engram-write-guard" => Some(&["codex"]),
         "pii-egress-guard" => Some(&["claude"]),
+        // Spec 0073 R6: only with the `autonomy` key, and never on Codex.
+        "autonomy-guard" => Some(&["claude", "pi"]),
         _ => None,
     }
 }
@@ -437,6 +439,9 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
+    if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
+        hooks.push("autonomy-guard");
+    }
     if is_agent_enabled(config, "publisher") {
         hooks.push("pr-publisher-confirm");
     }

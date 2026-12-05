@@ -2,8 +2,8 @@
 
 Autonomy lets a project opt into orchestrated work: a director session merges what the flight
 rules cover, and everything else goes to a queue for the user. This page covers the E1 surface:
-the key, the consent, the flight rules and the permission overlay. Director, `navori merge` and the
-decision queue are not shipped yet.
+the key, the consent, the flight rules, the permission overlay, the autonomy guard and the comment grant. Director, `navori merge` and
+the decision queue are not shipped yet.
 
 Read the decision in [DIRECTION.md](DIRECTION.md), invariant 9: autonomy is a seatbelt, not a boundary.
 
@@ -102,19 +102,22 @@ File: `.navori/flight-rules.json`, versioned in the repository.
   cannot be moved to class (a) without a code change.
 - `navori autonomy init` writes the file once and refuses to overwrite it.
 
-## Permission overlay (E1)
+## Permission overlay
 
 The overlay is added whenever the key is present, in any `mode` and with or without valid consent. It
 is added only to Claude Code and Pi (`claude_settings.rs:988`, `pi_engine.rs:320`). It adds deny and ask
-rules, and one allow rule for a read-only command. Without the key nothing is added.
+rules and read-only allow rules. Under `mode: orchestrated` it also moves `gh issue create` from ask to
+allow. Without the key nothing is added.
 
 | Rule | Effect |
 |---|---|
 | deny `Edit(~/.navori/autonomy/**)`, `Write(~/.navori/autonomy/**)` | agents cannot edit the consent store |
 | ask `Bash(navori autonomy consent*)` | consent always asks |
+| ask `Bash(gh pr merge*)` | every `gh pr merge`, including `--auto` and `-R`, asks |
 | ask `Edit(/.navori/flight-rules.json)`, `Write(/.navori/flight-rules.json)` | editing flight rules asks |
 | ask `Edit(/navori.config.json)`, `Write(/navori.config.json)` | editing the project config asks |
 | allow `Bash(navori autonomy status*)` | status is read-only |
+| allow `Bash(gh issue create:*)`, and removed from ask, only with `mode: orchestrated` | creating an issue does not ask at the permission level; the `comment-draft-confirm` hook still runs per call (see below) |
 
 The rules are copied as rendered (`overlay.rs:20-26`), with the leading `/`. Editing
 `.navori/flight-rules.json` invalidates consent through its hash. Editing the `autonomy` key does too.
@@ -129,16 +132,72 @@ This is a seatbelt against skipping a step by accident, not a boundary.
   the overlay does not see that.
 - A process that forges `HOME`, `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or
   another repository.
+- The autonomy guard and the comment grant are seatbelts too. `npx`, `corepack`, `node -e` and a
+  script that publishes are out of their reach.
 - Rulesets and credentials are the real boundary.
 
-## Planned for E2 (not shipped in E1)
+## Autonomy guard (E2, ships in shadow)
 
-- `gh pr merge` will ask in every form (`--auto`, `-R`).
-- With `mode: orchestrated` in the config, `gh issue create` will leave `ask` and join `allow`,
-  without waiting for consent. The reason is that creating an issue in the project's own repository
-  is low risk. Until E2 ships, `gh issue create` keeps its ask rule and the `comment-draft-confirm`
-  hook keeps asking.
-- An `autonomy-guard` hook will deny pushes to `main`, publishing, releases, tags and
-  `gh pr merge --admin`, and ask on other integration-branch and cross-repo writes.
+Registered only when the key is present, and only in Claude Code and Pi (`autonomy_guard::ENGINES`).
+Codex gets no hook. Shell form: `packages/core/core-assets/hooks/autonomy-guard.sh`. Native form:
+`crates/navori-hooks/src/hooks/autonomy_guard/mod.rs`.
+
+It ships in `shadow` (`crates/ported.json`, `autonomy-guard`). **The shell form decides in production.**
+The native port implements the same classification and both are compared on the same corpus
+(`packages/cli/src/__tests__/fixtures/hook-verdict-corpus/autonomy-guard.sh.jsonl`), but it does not
+decide yet. Activating the native port is a later delivery, in E3 or E4.
+
+Deny (exit 2, "do not retry"):
+
+- `npm`, `pnpm`, `bun` or `yarn publish`.
+- `gh release create`, `edit`, `upload` or `delete`.
+- `git tag <name>`, which creates, moves or deletes a tag. `git tag -l` and `--list` pass.
+- `git push --tags`.
+- A push to `main`: an explicit refspec, `--all`, `--mirror`, or an implicit destination that
+  resolves to `main`.
+- `gh pr merge --admin`.
+- `navori merge` from a subagent (the payload carries an `agent_id`).
+
+Ask:
+
+- Every `gh pr merge`.
+- A push to an integration branch, or to a destination that cannot be told.
+- A `gh api` write to `pulls/<n>/merge`, `git/refs` or `releases`. A write is a method other than
+  GET or HEAD, or data flags with no method.
+- A GraphQL `mergePullRequest` or `enablePullRequestAutoMerge` through `gh api`.
+- A `gh` call that names a repo other than origin (`-R`, `--repo`, `repos/<owner>/<name>`).
+- `HOME=... navori merge`.
+- A shell write (`>`, `tee`, `cp`, `mv`, `rm`, `sed -i` and similar) to the flight rules, the project
+  config, Claude settings, hooks or the consent store.
+- `sh -c`, `eval`, `$(...)` or backticks in a command that also names a guarded command.
+
+Wrappers: each command is split on `;`, `|`, `&&`, `||` and `&`, and leading `VAR=value` prefixes are
+removed. The rules look for the command anywhere in a segment, so `env`, `sudo`, `nohup`, `time`,
+`timeout`, `xargs`, `exec` and `command` do not hide it. A quoted span without blanks is unquoted
+(`"main"` is `main`). Other quoted spans are data.
+
+## Comment grant (E2, native only)
+
+`comment-draft-confirm` gives no verdict, instead of asking, for a call that meets all of these:
+
+- The project declares `autonomy.mode: orchestrated`, and consent is valid for this checkout
+  (`autonomy_grant` in `crates/navori-cli/src/publish_confirm_hook.rs`).
+- The main session: the payload has no `agent_id`. Subagents ask.
+- Not Codex.
+- One plain `gh issue create`, `gh issue comment` or `gh pr comment`, with `-F` or `--body-file`.
+  No inline body (`-b`, `--body`), and no `-e`, `--editor`, `-w` or `--web`.
+- The target is the granted origin repo. `-R` or `--repo` must name it, or be absent. URLs must not
+  appear.
+- No chaining, substitution or redirection: no newline and none of `; & | \` $ < > ( ) \`.
+
+The grant is native only. The shell form never grants, so without `navori-rust` the call still asks.
+
+These still ask: `gh pr review`, `gh api` (REST and GraphQL comments and issues), Jira through `acli`,
+any other repo, and every subagent.
+
+## Codex
+
+The key gives Codex nothing. The overlay is not applied to it (`overlay.rs:7`), no autonomy guard is
+registered for it, and the native comment grant skips it.
 
 `navori merge` and the director arrive in E3 and E4.

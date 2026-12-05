@@ -1,7 +1,7 @@
 {
   "guard-destructive.sh": {
-    "observed": 1246,
-    "included": 1246,
+    "observed": 1256,
+    "included": 1256,
     "excluded": {}
   },
   "audit-mode-close.sh": {
@@ -114,6 +114,11 @@
   "pii-egress-guard.sh": {
     "observed": 6,
     "included": 6,
+    "excluded": {}
+  },
+  "autonomy-guard.sh": {
+    "observed": 134,
+    "included": 134,
     "excluded": {}
   }
 }

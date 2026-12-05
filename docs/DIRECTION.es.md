@@ -178,7 +178,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    `.navori/flight-rules.json`; cada regla lleva un origen fechado y una clase: (a) para el director
    o (c) para el dueño del repositorio. El piso de clase (c) (`main`, `npm`, `tags`, `releases`, `accept-spec`,
    `change-invariant`, `level2-design`, `escalation-reset`, `irreversible-or-scope`) no se puede
-   quitar ni bajar. Editar las reglas de vuelo o la config del proyecto siempre pregunta. Es un
+   quitar ni bajar. Editar las reglas de vuelo o la config del proyecto siempre pregunta. El hook `autonomy-guard` se publica en `shadow`: decide la forma shell, y la activación del port nativo llega en E3/E4. Es un
    cinturón contra saltarse un paso por descuido, no un límite: el agente corre como el mismo
    usuario y puede falsificar una marca o publicar con un script; un proceso que falsifica `HOME`,
    `GIT_DIR` o `GIT_COMMON_DIR` puede leer otro almacén de consentimiento u otro repo. Los rulesets
