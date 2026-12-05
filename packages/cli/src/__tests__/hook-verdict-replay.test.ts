@@ -56,6 +56,7 @@ type CorpusCase = Case & {
   };
 };
 interface Replay {
+  digitTempDir: (prefix: string, parent?: string) => string;
   readCorpus: () => CorpusCase[];
   parseReplayArgs: (args: string[]) => {
     impl: "shell" | "rust";
@@ -272,6 +273,22 @@ describe("native hook replay transport", () => {
   });
 
   // Covers: R11
+  // #1892: mkdtemp's random letters could spell a guard-destructive filter token (rm, sed, tee...)
+  it("names the scratch root with digits only, so no run spells a rule token", () => {
+    const parent = mkdtempSync(join(tmpdir(), "replay-digits-"));
+    try {
+      const first = replay.digitTempDir("navori-replay-", parent);
+      const second = replay.digitTempDir("navori-replay-", parent);
+      expect(first).not.toBe(second);
+      for (const dir of [first, second]) {
+        expect(existsSync(dir)).toBe(true);
+        expect(basename(dir)).toMatch(/^navori-replay-[0-9-]+$/);
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
   it("selects the same 232 corpus cases for a bare hook id and its .sh filename", () => {
     const short = replay.parseReplayArgs([
       "--impl",
