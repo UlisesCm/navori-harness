@@ -12,7 +12,7 @@ interface E2e {
     tarballs: string[],
     prefix?: string,
     npm?: string,
-  ) => { argv: string[]; env: Record<string, string> };
+  ) => { argv: string[]; env: Record<string, string>; files?: Record<string, string> };
   unexpectedWarnings: (output: string, expected?: string[]) => string[];
   launcherNote: (output: string) => string | undefined;
   median: (values: number[]) => number;
@@ -77,6 +77,11 @@ describe("dist-e2e", () => {
     const pnpm = e2e.installPlan("pnpm", tgz);
     expect(pnpm.argv.slice(0, 2)).toEqual(["pnpm", "add"]);
     expect(pnpm.env.PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS).toBe("true");
+    // #1933: the platform package comes from its tarball, never the registry copy of the version
+    expect(pnpm.files).toEqual({
+      "pnpm-workspace.yaml": `overrides:\n  navori-linux-x64: "file:${tgz[1]}"\n`,
+    });
+    expect(e2e.installPlan("npm", tgz)).not.toHaveProperty("files");
     expect(() => e2e.installPlan("bun", tgz)).toThrow(/unknown scenario/);
   });
 
