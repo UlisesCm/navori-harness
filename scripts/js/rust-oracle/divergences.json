@@ -28,11 +28,7 @@
     "introducedBy": "e2ec8294f1d8501227ec156f8dbf5cbb4fa9a8a6",
     "reason": "With no plugin supplying the tgrep lane (tgrep off or removed), Rust removes the pristine optionalBlocks lane from the guard and signs it natively over its final bytes, without the routing script; the pinned TS has no optionalBlocks/activeDeps, so it leaves the guard unsigned and on the shell. A hand-edited or hash-less lane stays in both.",
     "kind": "module",
-    "tests": [
-      "codex_engine_parity",
-      "pi_engine_parity",
-      "render_claude"
-    ],
+    "tests": ["codex_engine_parity", "pi_engine_parity", "render_claude"],
     "rustTests": [
       "crates/navori-oracle-tests/tests/render_claude.rs::native_guard_signs_without_tgrep_and_across_transitions"
     ]
@@ -135,10 +131,10 @@
       "gate:render-apply": "sha256:912f58d0a14853392c00db3c9bebff866ac108bdbed8f579365fb7d6dbe7bd07",
       "gate:sync-apply": "sha256:912f58d0a14853392c00db3c9bebff866ac108bdbed8f579365fb7d6dbe7bd07",
       "multi-engine-en:render-apply": "sha256:b8ce425593462616343a06e427624b01e2d2d3b757cda346ab06db48b01e8297",
-      "multi-engine-pi:remove-yes": "sha256:6642078c2508d6ce895b13cf580db60645eb82605ed794133dd63927c7a0a7c8",
-      "multi-engine-pi:render-apply": "sha256:76194d8409b12c58ca0aad3de4403ae8d719486f7ee6bb5e56d3a5b48bce7204",
-      "multi-engine-pi:sync-after-adopt": "sha256:a77196c5a4b59a7945c0f4f33577fa0cb2087abd839a978dd923c1ff499dc26d",
-      "multi-engine-pi:sync-json-apply": "sha256:76194d8409b12c58ca0aad3de4403ae8d719486f7ee6bb5e56d3a5b48bce7204",
+      "multi-engine-pi:remove-yes": "sha256:fc6606760554b074c4e7e60abac76e4fd603136e8d1adc8625ed7686b889af7b",
+      "multi-engine-pi:render-apply": "sha256:dac4fbb328c42d39f7e9b19dd5b6363d9de1536a106f9ba05029b8e163c48493",
+      "multi-engine-pi:sync-after-adopt": "sha256:8267651e070be39d286b1f678499c90969c11c3203f945ee6817f3876c30eff6",
+      "multi-engine-pi:sync-json-apply": "sha256:dac4fbb328c42d39f7e9b19dd5b6363d9de1536a106f9ba05029b8e163c48493",
       "multi-engine:pi-foreign-writes-nothing": "sha256:6115019128409673be4b03fb4c0a8c035dac08746a61843df6a37688ebf9a4ba",
       "multi-engine:render-apply": "sha256:b8ce425593462616343a06e427624b01e2d2d3b757cda346ab06db48b01e8297",
       "multi-engine:render-apply-json": "sha256:b8ce425593462616343a06e427624b01e2d2d3b757cda346ab06db48b01e8297",
@@ -146,14 +142,14 @@
       "multi-engine:sync-apply": "sha256:b8ce425593462616343a06e427624b01e2d2d3b757cda346ab06db48b01e8297",
       "multi-engine:sync-apply-twice": "sha256:9aa77e9b3a4f175fc82d0080cdeeb09aa02d7d2ecaf9686a038ce44c57bf838c",
       "multi-engine:sync-yes-keep-mine": "sha256:b8ce425593462616343a06e427624b01e2d2d3b757cda346ab06db48b01e8297",
-      "pi-controls:remove-yes": "sha256:a7cba002937e183a024a66edb97cafe9486fa9614510ffc63a7952838a3ea2ad",
-      "pi-mcp:remove-yes": "sha256:a9673a26cbea951c13b6e8f3a8e95793f6a9e2b8c785b5a3e876e65487578540",
-      "pi-mcp:render-apply-json": "sha256:38044244b770c342e2c9ac28d01e3aca117bed7f28e1db7d0ce6d54efcc40959",
-      "pi-mcp:sync-apply": "sha256:38044244b770c342e2c9ac28d01e3aca117bed7f28e1db7d0ce6d54efcc40959",
-      "pi:render-apply": "sha256:38044244b770c342e2c9ac28d01e3aca117bed7f28e1db7d0ce6d54efcc40959",
-      "pi:render-apply-twice": "sha256:7ef9d295fb23198b0de683bce4769afde9a7fbfa823ed4a84eeed04704f33465",
-      "pi:sync-apply": "sha256:38044244b770c342e2c9ac28d01e3aca117bed7f28e1db7d0ce6d54efcc40959",
-      "pi:sync-apply-twice": "sha256:8377b790f03feb9ddfe3d4076ded4d9ae126fde5a917b39f64251e882e1b3178",
+      "pi-controls:remove-yes": "sha256:5dca8ef3c464eaa0f4ccedbf30b7a279336cf42269502de3ae273fe597d9a8e0",
+      "pi-mcp:remove-yes": "sha256:ae4a35c4afef105d1069f8e503f1f124ae189ef51c507da8e41ab79d7b384b59",
+      "pi-mcp:render-apply-json": "sha256:89a12248af084956ff0d9bf8c23c9f4429e521bb8e59b9eb81ae9284d837a7be",
+      "pi-mcp:sync-apply": "sha256:89a12248af084956ff0d9bf8c23c9f4429e521bb8e59b9eb81ae9284d837a7be",
+      "pi:render-apply": "sha256:f04a434474e57e59a02c8dff60ee6f3fdecfde6557d8f40d219eeeea1aad105e",
+      "pi:render-apply-twice": "sha256:91b774d40da9269168cf9b0810aa140a3011466727ad63b1eedbeb09492a12cd",
+      "pi:sync-apply": "sha256:f04a434474e57e59a02c8dff60ee6f3fdecfde6557d8f40d219eeeea1aad105e",
+      "pi:sync-apply-twice": "sha256:90b2cd24fbd40a2446c67e49d1dc9a1ac9e940a655dca0705e6229d8d9015ccd",
       "plan-gate:render-apply-json": "sha256:dc3c26b1bfc41137cf568117f2df27f6a84a72960de86c104ef00f750232003b",
       "remove-plugin:remove-unrendered": "sha256:46df83aff535c4819e23587c9cea439aeb2d902d5cca05f9dbef125bab30a7c8",
       "remove-plugin:remove-yes": "sha256:0cff609365010b7d5e5a782f60395044e95f743d76cc39b2c682ca0e45f80d34",
@@ -282,6 +278,19 @@
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+    ]
+  },
+  {
+    "id": "pi-dispatch-outside-worktree",
+    "ref": "#1646",
+    "introducedBy": "bcd0219f1078b7a3264f614f05dc7381d2c28220",
+    "reason": "The native Pi extension refuses to dispatch a feature whose state lives in a linked worktree outside .claude/worktrees, which the session cannot resolve; the pinned TS renders the extension without that check, so .pi/extensions/navori.ts differs.",
+    "kind": "cli",
+    "cases": {
+      "pi-controls:render-apply-json": "sha256:76cd71e02734f819176698fc71349117a18fe0866c99f7ff9c8c39a63db90842"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/pi_extension.rs::feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees"
     ]
   }
 ]
