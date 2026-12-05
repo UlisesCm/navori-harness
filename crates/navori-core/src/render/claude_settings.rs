@@ -628,6 +628,23 @@ pub fn build_claude_settings(
             )],
         ),
     );
+    // Spec 0073 R6: registered only in a project that declares the `autonomy` key.
+    if crate::autonomy::overlay::has_key(config) {
+        merge_into(
+            &mut s,
+            registration(
+                pre,
+                Some("Bash"),
+                vec![hook(
+                    pre,
+                    "autonomy-guard",
+                    None,
+                    10.0,
+                    "navori: autonomy-guard",
+                )],
+            ),
+        );
+    }
     merge_into(
         &mut s,
         registration(
