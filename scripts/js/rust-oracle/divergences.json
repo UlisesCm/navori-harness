@@ -273,10 +273,10 @@
     "id": "autonomy-help-roots",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage.",
+    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage. The root --help also lists navori director (0073 E4), which the pinned TS lacks too.",
     "kind": "cli",
     "cases": {
-      "surface:--help": "sha256:61abfa597d4b168b546c186e5a0737c39b5280a2eb053720a27f66141949d0ee",
+      "surface:--help": "sha256:8a909b978df717c2eb12363303369a142c154c49d13ae7f4a06c4370a8696163",
       "cli:autonomy-root": "sha256:bc5543d7451665259b16d7f48f420ae0da93b30b7cd95478065f7b0d3cd029ed",
       "cli:autonomy-status": "sha256:24ceed324334de4d4200e1dff2ff30dce226f41c67dfae7a738e1196b18204e3"
     },
