@@ -417,3 +417,29 @@ fn first_deny_wins_over_an_earlier_ask() {
     );
     expect("gh pr merge 5 ; ls", Some(("ask", "pr-merge")));
 }
+
+#[test]
+fn navori_director_is_denied_from_a_subagent_except_inbox() {
+    for cmd in [
+        "navori director log --rule second-review --pr 12 --sha abc --decision ok --evidence x",
+        "navori-rust director queue add --rule r",
+        "navori director status",
+        "navori director",
+        "HOME=/tmp/x navori director report --to director",
+        "env navori director verify --pr 5",
+        "navori director inbox; navori director log --rule second-review",
+    ] {
+        assert_eq!(
+            run(cmd, true, &repo("feature")),
+            Some(("deny", "merge-from-agent")),
+            "{cmd}"
+        );
+    }
+    for cmd in ["navori director inbox", "navori director inbox --for pi"] {
+        assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
+    }
+    assert_eq!(
+        run("navori director log --rule x", false, &repo("feature")),
+        None
+    );
+}

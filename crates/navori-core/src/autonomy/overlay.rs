@@ -33,11 +33,19 @@ const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 /// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
 const MERGE: &str = "Bash(navori merge:*)";
 
-/// Under `mode: orchestrated` the director's read and queue commands run without a question. The
-/// two that need a human ask: `queue resolve` and `release` also check for a terminal themselves,
-/// and `ask` wins over `allow`.
-const DIRECTOR: &str = "Bash(navori director:*)";
-const DIRECTOR_ASK: [&str; 2] = [
+/// Under `mode: orchestrated` only the director's read-only commands run without a question. The
+/// writers (`log`, `queue add`, `report`) ask: a subagent inherits the director's session id, so an
+/// auto-allowed writer could forge the second review. `queue resolve` and `release` also check for
+/// a terminal themselves, and `ask` wins over `allow`.
+const DIRECTOR_ALLOW: [&str; 3] = [
+    "Bash(navori director status*)",
+    "Bash(navori director inbox*)",
+    "Bash(navori director verify*)",
+];
+const DIRECTOR_ASK: [&str; 5] = [
+    "Bash(navori director log*)",
+    "Bash(navori director queue add*)",
+    "Bash(navori director report*)",
     "Bash(navori director queue resolve*)",
     "Bash(navori director release*)",
 ];
@@ -95,7 +103,7 @@ pub fn permission_overlay(config: &JsValue) -> Option<Overlay> {
         if orchestrated {
             allow.push(ISSUE_CREATE);
             allow.push(MERGE);
-            allow.push(DIRECTOR);
+            allow.extend(DIRECTOR_ALLOW);
             ask.extend(DIRECTOR_ASK);
             ask_remove.push(ISSUE_CREATE);
         }
@@ -175,7 +183,10 @@ mod tests {
             let orchestrated = mode == "orchestrated";
             assert_eq!(overlay.allow.contains(&ISSUE_CREATE), orchestrated);
             assert_eq!(overlay.allow.contains(&MERGE), orchestrated);
-            assert_eq!(overlay.allow.contains(&DIRECTOR), orchestrated);
+            for rule in DIRECTOR_ALLOW {
+                assert_eq!(overlay.allow.contains(&rule), orchestrated, "{mode} {rule}");
+            }
+            assert!(!overlay.allow.contains(&"Bash(navori director:*)"));
             for rule in DIRECTOR_ASK {
                 assert_eq!(overlay.ask.contains(&rule), orchestrated, "{mode} {rule}");
             }

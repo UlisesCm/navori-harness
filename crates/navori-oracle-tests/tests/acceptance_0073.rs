@@ -315,22 +315,36 @@ impl World {
     /// form (`NAVORI_HOOK_IMPL=shell`), which is what decides in production. Returns the exit
     /// code and stdout plus stderr.
     fn guard(&self, command: &str) -> Result<(i32, String), Box<dyn Error>> {
-        self.hook(command, false)
+        self.hook(command, false, false)
+    }
+
+    /// The shell hook fed the same call as a subagent makes it (`agent_id` in the input).
+    fn guard_as_agent(&self, command: &str) -> Result<(i32, String), Box<dyn Error>> {
+        self.hook(command, false, true)
     }
 
     /// The same call through the native evaluation (`navori-rust hook`, `NAVORI_HOOK_IMPL=rust`).
     fn guard_native(&self, command: &str) -> Result<(i32, String), Box<dyn Error>> {
-        self.hook(command, true)
+        self.hook(command, true, false)
     }
 
-    fn hook(&self, command: &str, native: bool) -> Result<(i32, String), Box<dyn Error>> {
+    fn hook(
+        &self,
+        command: &str,
+        native: bool,
+        agent: bool,
+    ) -> Result<(i32, String), Box<dyn Error>> {
         let script = self.repo.join(".claude/hooks/autonomy-guard.sh");
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "cwd": self.repo,
             "hook_event_name": "PreToolUse",
             "tool_name": "Bash",
             "tool_input": { "command": command },
         });
+        if agent {
+            payload["agent_id"] = "a1".into();
+            payload["agent_type"] = "reviewer".into();
+        }
         let mut cmd = if native {
             let mut cmd = self.command(&self.repo, Some(SESSION));
             cmd.env("NAVORI_HOOK_IMPL", "rust")
@@ -697,6 +711,27 @@ fn step_8_the_pi_channel_carries_a_report_to_the_director_inbox() -> TestResult 
         "{}",
         text(&inbox.stdout)
     );
+    Ok(())
+}
+
+// A subagent inherits the director session id, so it must not forge the second review.
+#[test]
+fn a_subagent_cannot_write_the_directors_second_review() -> TestResult {
+    let world = World::new("forge")?;
+    render(&world)?;
+    for command in [
+        "navori director log --rule second-review --pr 12 --sha abc --decision ok --evidence x",
+        "navori director queue add --rule r --title t --option a --option b --recommend a --why w",
+        "navori director status",
+    ] {
+        let (code, stdout) = world.guard_as_agent(command)?;
+        assert_eq!(code, 2, "{command}: {stdout}");
+        assert!(stdout.contains("merge-from-agent"), "{command}: {stdout}");
+    }
+    let (code, stdout) = world.guard_as_agent("navori director inbox")?;
+    assert_eq!(code, 0, "{stdout}");
+    let (code, stdout) = world.guard("navori director log --rule second-review")?;
+    assert_eq!(code, 0, "{stdout}");
     Ok(())
 }
 

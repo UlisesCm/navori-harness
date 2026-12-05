@@ -311,9 +311,14 @@ the director checkout and a live lease of this session.
 - `navori director release`: owner only, needs a terminal. It releases the lease after a y/n answer.
   It prints `Released the director lease.` or `There was no director lease.`
 
-The permission overlay, under `mode: orchestrated`, allows `Bash(navori director:*)`. Two forms stay
-in `ask`: `Bash(navori director queue resolve*)` and `Bash(navori director release*)`. The commands
-also check for a terminal themselves.
+The permission overlay, under `mode: orchestrated`, allows only the commands that read:
+`Bash(navori director status*)`, `Bash(navori director inbox*)` and `Bash(navori director verify*)`.
+The ones that write stay in `ask`: `log`, `queue add`, `report`, `queue resolve` and `release`.
+`queue resolve` and `release` also check for a terminal themselves.
+
+`autonomy-guard` denies every `navori director` call from a subagent (a hook input with `agent_id`)
+except `inbox`, with the rule `merge-from-agent`. A subagent inherits the director's session id, so
+without this it could write the director's second review and `navori merge` would accept it.
 
 The render depends only on the mode. The `autonomia` managed block (orchestrator audience, in the
 context file) and the `director` skill (`packages/core/core-assets/skills/director.md`) render on
