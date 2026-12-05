@@ -121,7 +121,15 @@
     { "path": ["autonomy", "status"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy"], "flags": ["h", "help"] },
     { "path": ["merge"], "flags": ["cwd", "feature", "h", "help"] },
+    { "path": ["director", "status"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "verify"], "flags": ["cwd", "feature", "h", "help", "merged", "pr"] },
     { "path": ["director", "log"], "flags": ["cwd", "decision", "evidence", "h", "help", "pr", "rule", "sha"] },
+    { "path": ["director", "queue", "add"], "flags": ["cwd", "h", "help", "option", "recommend", "rule", "title", "why"] },
+    { "path": ["director", "queue", "resolve"], "flags": ["choice", "cwd", "h", "help"] },
+    { "path": ["director", "queue"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "report"], "flags": ["body-file", "cwd", "h", "help", "to"] },
+    { "path": ["director", "inbox"], "flags": ["cwd", "for", "h", "help"] },
+    { "path": ["director", "release"], "flags": ["cwd", "h", "help"] },
     { "path": ["director"], "flags": ["h", "help"] }
   ],
   "hooks": {
