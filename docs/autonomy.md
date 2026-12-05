@@ -280,6 +280,55 @@ The permission overlay allows `Bash(navori merge:*)` only under `mode: orchestra
 
 These are warnings. `doctor` does not block anything.
 
+## E4: director and doctrine
+
+The director commands live in `crates/navori-cli/src/director.rs`, with the logic in
+`crates/navori-core/src/autonomy/director.rs`. All of them take `--cwd <dir>`. The writing ones need
+the director checkout and a live lease of this session.
+
+- `navori director status`: prints the sections `lease:`, `git:`, `github:`, `tasks:` and `queue:`.
+  It takes or renews the lease. It exits 0 even when GitHub does not answer; the `github:` section
+  then says `not available (<why>)`. If another live director exists, the lease line says
+  `held by another session (<session>)`. A lease with a future date is ignored and the line says
+  `; lease with a future date, ignored (session <session>)`.
+- `navori director verify --pr <n> [--merged] [--feature <slug>]`: checks a session's report against
+  GitHub and git. It prints `verificado` and exits 0, or `no verificado: <a; b>` and exits 1, where
+  `<a; b>` lists each mismatch. `--merged` checks that the report says the PR is merged and that the
+  merge commit is reachable from `origin/<base>`. `--feature` also checks the sealed review and the
+  receipt of the worktree.
+- `navori director log`: class (a) decisions, described in the previous section.
+- `navori director queue`: lists the pending class (c) decisions, or `No pending decisions.`
+- `navori director queue add --rule <id> --title <t> --option <a> --option <b> --recommend <a> --why <text>`:
+  queues an owner decision. It prints `Queued q0001: <title> (recommended: <option>). The owner
+  resolves it with ...`.
+- `navori director queue resolve <id> --choice <option>`: owner only. It needs a terminal on stdin and
+  stdout and a y/n answer. Without a terminal it exits 1 and writes nothing. `n` prints
+  `Aborted: nothing was written.`
+- `navori director report --to <director|name> --body-file <f>`: the Pi channel. It writes a file under
+  `<director checkout>/.navori/state/director/` and prints `Reported to <to>: <path>`.
+- `navori director inbox [--for <name>]`: reads and clears the messages for the director, or for
+  `<name>`. It prints `No messages.` when there are none. Pi sessions pull; nothing wakes them.
+- `navori director release`: owner only, needs a terminal. It releases the lease after a y/n answer.
+  It prints `Released the director lease.` or `There was no director lease.`
+
+The permission overlay, under `mode: orchestrated`, allows `Bash(navori director:*)`. Two forms stay
+in `ask`: `Bash(navori director queue resolve*)` and `Bash(navori director release*)`. The commands
+also check for a terminal themselves.
+
+The render depends only on the mode. The `autonomia` managed block (orchestrator audience, in the
+context file) and the `director` skill (`packages/core/core-assets/skills/director.md`) render on
+every engine only when `autonomy.mode=orchestrated` (`AUTONOMIA_CONDITION` in
+`crates/navori-core/src/render/plan.rs`). The `autonomia` block has a ceiling of 300 words
+(`crates/navori-core/src/render/doc_budget.rs`). Without the key, or with `off` or `routine`, the
+render output does not change.
+
+When the mode drops below `orchestrated`, the `autonomia` block's context file and the `director`
+skill are retired. A file is removed only if it is still navori's unchanged copy. If the user edited
+it, the file stays and `render` or `doctor` prints a warning naming it.
+
+The known divergence is `autonomia-block-and-director-skill` in `scripts/js/rust-oracle/divergences.json`:
+the pinned TS roster, asset table and ceilings have neither the block nor the skill.
+
 ## Codex
 
 The key gives Codex nothing. The overlay is not applied to it (`overlay.rs:7`), no autonomy guard is

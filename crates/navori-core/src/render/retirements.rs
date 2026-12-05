@@ -18,7 +18,9 @@ use crate::markers::CommentStyle;
 use crate::render::assets;
 use crate::render::collect::{PendingWrite, RepoView};
 use crate::render::context::Lang;
-use crate::render::harness_plan::{GATED_HOOK_IDS, GATED_WORKFLOW_SKILL_FLAGS, HarnessPlan};
+use crate::render::harness_plan::{
+    GATED_HOOK_IDS, GATED_WORKFLOW_SKILL_FLAGS, HarnessPlan, NATIVE_SKILLS,
+};
 use crate::render::library_skills::{LIBRARY_SKILLS, REMOVED_LIB_SKILLS};
 use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
 use crate::render::plan::CORE_SOURCE_ID;
@@ -518,6 +520,29 @@ impl Planner<'_> {
             self.report_kept(&[path], "scribe-base", &none("scribe"), Some(&pristine));
         }
 
+        // Native only (spec 0073 E4, divergence `autonomia-block-and-director-skill`): the
+        // `director` skill the plan no longer places (the mode dropped below `orchestrated`) goes
+        // under the same rule, and a hand-edited copy stays with a note. It has no TS twin, so
+        // without it on disk nothing is added; `queue` below keeps the inspected count.
+        for id in NATIVE_SKILLS {
+            if input.plan.skills.iter().any(|s| s.id == id) || local.iter().any(|s| s == id) {
+                continue;
+            }
+            let expected =
+                pristine_for(&config, &format!("skills/{id}.md"), id, CommentStyle::Html)?;
+            let pristine = Pristine {
+                expected: &expected,
+                normalize: None,
+            };
+            self.flat_skill(id, id, Some(&pristine))?;
+            self.dir_skill(id, id, Some(&pristine))?;
+            let paths = [
+                format!(".claude/skills/{id}.md"),
+                format!(".claude/skills/{id}/SKILL.md"),
+            ];
+            self.report_kept(&paths, id, &none(id), Some(&pristine));
+        }
+
         // `queue`: dedup by path against everything planned before, and no `inspected` bump.
         let added = self.out.removals.split_off(before.0);
         self.out.inspected = before.1;
@@ -773,6 +798,69 @@ mod tests {
         let out = run(files, &config);
         assert!(out.removals.is_empty());
         assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    const ROUTINE: &str = r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"autonomy":{"mode":"routine"}}"#;
+    const ORCHESTRATED: &str = r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn director_skill_is_removed_when_the_mode_drops_below_orchestrated() {
+        let config = config(ROUTINE);
+        let skill = pristine(
+            &config,
+            "skills/director.md",
+            "director",
+            CommentStyle::Html,
+        );
+        let files = BTreeMap::from([(".claude/skills/director/SKILL.md".to_owned(), skill)]);
+        let out = run(files, &config);
+        assert_eq!(
+            out.removals,
+            [PendingRemoval {
+                rel_path: ".claude/skills/director".to_owned(),
+                recursive: true,
+            }]
+        );
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn an_edited_director_skill_stays_with_a_note() {
+        let config = config(ROUTINE);
+        let mut skill = pristine(
+            &config,
+            "skills/director.md",
+            "director",
+            CommentStyle::Html,
+        );
+        skill.push_str("\nmy own rule\n");
+        let files = BTreeMap::from([(".claude/skills/director/SKILL.md".to_owned(), skill)]);
+        let out = run(files, &config);
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(
+            out.warnings
+                .iter()
+                .any(|w| w.contains(".claude/skills/director/SKILL.md")),
+            "{:?}",
+            out.warnings
+        );
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn director_skill_is_kept_while_orchestrated() {
+        let config = config(ORCHESTRATED);
+        let skill = pristine(
+            &config,
+            "skills/director.md",
+            "director",
+            CommentStyle::Html,
+        );
+        let files = BTreeMap::from([(".claude/skills/director/SKILL.md".to_owned(), skill)]);
+        let out = run(files, &config);
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
     }
 
     #[test]
