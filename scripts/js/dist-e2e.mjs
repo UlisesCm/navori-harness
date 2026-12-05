@@ -78,13 +78,15 @@ export const EXPECTED_DOCTOR_WARNINGS = [
 
 /**
  * How each scenario installs the tarballs (npm with and without scripts, pnpm with builds allowed,
- * as dist-probe does for a local tarball).
+ * as dist-probe does for a local tarball). pnpm gets the platform package pinned to its tarball in
+ * `pnpm-workspace.yaml` (`files`): otherwise it fetches the registry copy of the same version and
+ * the launcher runs that one, as dist-probe's `installPlan` explains (#1933).
  *
  * @param {string} scenario
- * @param {string[]} tarballs
+ * @param {string[]} tarballs the main package, the linux-x64 platform package, the legacy package
  * @param {string} [prefix] where `npm-allow-scripts-blocked` installs globally
  * @param {string} [npm] the npm that runs it (NAVORI_DIST_NPM, else `npm`)
- * @returns {{ argv: string[], env: Record<string, string> }}
+ * @returns {{ argv: string[], env: Record<string, string>, files?: Record<string, string> }}
  */
 export function installPlan(scenario, tarballs, prefix = BLOCKED_PREFIX, npm = process.env[BLOCKING_NPM_ENV] ?? "npm") {
   switch (scenario) {
@@ -97,7 +99,11 @@ export function installPlan(scenario, tarballs, prefix = BLOCKED_PREFIX, npm = p
     case "npm-ignore-scripts":
       return { argv: ["npm", "install", "--no-audit", "--no-fund", "--ignore-scripts", ...tarballs], env: {} };
     case "pnpm":
-      return { argv: ["pnpm", "add", ...tarballs], env: { PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: "true" } };
+      return {
+        argv: ["pnpm", "add", ...tarballs],
+        env: { PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: "true" },
+        files: { "pnpm-workspace.yaml": `overrides:\n  ${platformPackage("linux-x64")}: ${JSON.stringify(`file:${tarballs[1]}`)}\n` },
+      };
     default:
       throw new Error(`unknown scenario ${scenario}`);
   }
@@ -234,6 +240,7 @@ function inner(scenario, { version, alias }) {
   writeFileSync(join(project, "package.json"), `${JSON.stringify({ name, version: "1.0.0", private: true }, null, 2)}\n`);
   const tarballs = ["main", "platform", "legacy"].map((t) => `/e2e/pkg/${t}.tgz`);
   const plan = installPlan(scenario, tarballs, BLOCKED_PREFIX);
+  for (const [file, text] of Object.entries(plan.files ?? {})) writeFileSync(join(project, file), text);
   const install = run(plan.argv, plan.env);
   facts.manager = run([plan.argv[0], "--version"]).stdout.trim();
   facts.jq = run(["sh", "-c", "jq --version 2>/dev/null || echo absent"]).stdout.trim();

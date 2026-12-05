@@ -12,6 +12,7 @@ interface Plan {
   manifest: Record<string, unknown>;
   linked: boolean;
   env?: Record<string, string>;
+  files?: Record<string, string>;
 }
 interface Probe {
   MANAGERS: string[];
@@ -19,7 +20,13 @@ interface Probe {
   blockedScenarios: (managers: string[]) => string[];
   blockedInstallArgv: (npm: string, prefix: string, tarballs: string[]) => string[];
   blockingNpm: (flag: string | undefined, env: Record<string, string>) => string;
-  installPlan: (manager: string, scripts: boolean, tarballs: string[]) => Plan;
+  installPlan: (
+    manager: string,
+    scripts: boolean,
+    tarballs: string[],
+    platformPackage?: string,
+  ) => Plan;
+  resolvedBinary: (project: string, platformPackage: string) => string | undefined;
   delegationProbe: (list?: Array<{ path: string[] }>) => string[];
   blockingCase: () => { hook: string; engine: string; expected: { off: { status: number } } };
   isScript: (file: string) => boolean;
@@ -69,6 +76,25 @@ describe("dist-probe", () => {
       PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS: "true",
     });
     expect(() => probe.installPlan("yarn", true, tarballs)).toThrow("unknown manager");
+
+    // #1933: pnpm and bun take the platform package from the tarball under test, never the
+    // registry copy of the same version; npm already dedupes to the tarball
+    const pkg = "navori-linux-x64";
+    for (const scripts of [true, false]) {
+      expect(probe.installPlan("bun", scripts, tarballs, pkg).manifest).toMatchObject({
+        overrides: { [pkg]: "file:/d/plat.tgz" },
+      });
+      expect(probe.installPlan("pnpm", scripts, tarballs, pkg).files).toEqual({
+        "pnpm-workspace.yaml": `overrides:\n  ${pkg}: "file:/d/plat.tgz"\n`,
+      });
+      expect(probe.installPlan("npm", scripts, tarballs, pkg).manifest).not.toHaveProperty(
+        "overrides",
+      );
+    }
+    expect(probe.installPlan("bun", false, tarballs).manifest).not.toHaveProperty("overrides");
+    expect(probe.installPlan("pnpm", false, tarballs).files).toBeUndefined();
+    // the launcher's lookup, from navori's real directory: nothing installed resolves to nothing
+    expect(probe.resolvedBinary(tmpdir(), pkg)).toBeUndefined();
 
     // F45: a permanent delegation entry when there is one, else a subcommand nobody ports
     expect(probe.delegationProbe([])).toEqual(["__navori-dist-probe"]);
