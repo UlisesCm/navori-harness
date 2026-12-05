@@ -65,6 +65,11 @@ impl Host for GitHost<'_> {
         self.git(&["config", "--get", "push.default"])
     }
 
+    fn remote_push(&self, remote: &str) -> Option<String> {
+        let text = self.git(&["config", "--get-all", &format!("remote.{remote}.push")])?;
+        text.lines().next().map(str::to_owned)
+    }
+
     fn config_text(&self) -> Option<String> {
         let top = self.git(&["rev-parse", "--show-toplevel"])?;
         fs::read_to_string(Path::new(&top).join("navori.config.json")).ok()

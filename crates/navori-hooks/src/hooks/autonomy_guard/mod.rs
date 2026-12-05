@@ -73,6 +73,8 @@ pub trait Host {
     fn upstream(&self) -> Option<String>;
     /// `git config --get push.default`.
     fn push_default(&self) -> Option<String>;
+    /// The first `git config --get-all remote.<name>.push` of the remote, `None` when none is set.
+    fn remote_push(&self, remote: &str) -> Option<String>;
     /// The text of the project's `navori.config.json`, from the top of the checkout.
     fn config_text(&self) -> Option<String>;
     /// `git remote get-url origin`.
@@ -131,7 +133,7 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
             "{GIT}tag([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^-[:space:]]"
         ))?,
         tag_list: r(r"[[:space:]](-l|--list)([[:space:]]|$)")?,
-        push_tags: r(r"[[:space:]]--tags([[:space:]]|$)")?,
+        push_tags: r(r"[[:space:]]--(tags|follow-tags)([[:space:]]|$)")?,
         push_all: r(r"[[:space:]](--all|--mirror)([[:space:]]|$)")?,
         admin: r(r"[[:space:]]--admin([[:space:]]|$)")?,
         navori_merge: r(r"(^|[[:space:]])navori(-rust)?[[:space:]]+merge([[:space:]]|$)")?,
@@ -206,6 +208,19 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
     let Some(at) = all.iter().position(|t| *t == "push") else {
         return Vec::new();
     };
+    // A `-c push.*` or `-c remote.*` before the subcommand rewrites where the push goes.
+    let mut unknown = false;
+    let mut prev = "";
+    for token in &all[..at] {
+        let low = token.to_ascii_lowercase();
+        let config = |key: &str| key.starts_with("push.") || key.starts_with("remote.");
+        if (prev == "-c" && config(&low))
+            || low.strip_prefix("-c").is_some_and(config)
+        {
+            unknown = true;
+        }
+        prev = token;
+    }
     let mut positional = Vec::new();
     let mut skip = false;
     for token in &all[at + 1..] {
@@ -217,29 +232,46 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
         ) {
             skip = true;
         } else if !token.starts_with('-') {
+            // The shell would expand or unquote it: the real name is not on the page.
+            if token.contains(['$', '\\', '\'', '"']) {
+                unknown = true;
+            }
             positional.push(*token);
         }
     }
     let current = || host.current_branch().filter(|b| !b.is_empty());
     let implicit = || {
-        let by_upstream = matches!(
-            host.push_default().as_deref(),
-            Some("upstream" | "tracking")
-        );
-        if by_upstream {
-            host.upstream()
+        let remote = positional
+            .first()
+            .map(|r| (*r).to_owned())
+            .or_else(|| {
+                host.upstream()
+                    .and_then(|u| u.split_once('/').map(|(r, _)| r.to_owned()))
+            })
+            .filter(|r| !r.is_empty())
+            .unwrap_or_else(|| "origin".to_owned());
+        if host.remote_push(&remote).is_some_and(|p| !p.is_empty()) {
+            return None;
+        }
+        match host.push_default().as_deref() {
+            Some("upstream" | "tracking") => host
+                .upstream()
                 .and_then(|u| u.split_once('/').map(|(_, branch)| branch.to_owned()))
-                .filter(|b| !b.is_empty())
-        } else {
-            current()
+                .filter(|b| !b.is_empty()),
+            Some("simple" | "current") | None => current(),
+            Some(_) => None,
         }
     };
     let refs = positional.get(1..).unwrap_or_default();
-    if refs.is_empty() {
-        return vec![implicit()];
+    let mut out = Vec::new();
+    if unknown {
+        out.push(None);
     }
-    refs.iter()
-        .map(|reference| {
+    if refs.is_empty() {
+        out.push(implicit());
+        return out;
+    }
+    out.extend(refs.iter().map(|reference| {
             let reference = reference.strip_prefix('+').unwrap_or(reference);
             let dst = reference.split_once(':').map_or(reference, |(_, d)| d);
             let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
@@ -248,8 +280,8 @@ fn push_destinations(segment: &str, host: &dyn Host) -> Vec<Option<String>> {
                 "HEAD" | "@" => current(),
                 other => Some(other.to_owned()),
             }
-        })
-        .collect()
+        }));
+    out
 }
 
 /// The repos a `gh` segment names with `-R`/`--repo` or a `repos/<o>/<n>` API path.

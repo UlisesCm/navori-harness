@@ -43,6 +43,9 @@ impl Host for NoRepo {
     fn push_default(&self) -> Option<String> {
         None
     }
+    fn remote_push(&self, _: &str) -> Option<String> {
+        None
+    }
     fn config_text(&self) -> Option<String> {
         None
     }

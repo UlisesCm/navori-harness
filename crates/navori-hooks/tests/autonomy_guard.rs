@@ -11,6 +11,7 @@ struct Repo {
     branch: Option<&'static str>,
     upstream: Option<&'static str>,
     push_default: Option<&'static str>,
+    remote_push: Option<&'static str>,
     config: Option<&'static str>,
     origin: Option<&'static str>,
 }
@@ -24,6 +25,9 @@ impl Host for Repo {
     }
     fn push_default(&self) -> Option<String> {
         self.push_default.map(str::to_owned)
+    }
+    fn remote_push(&self, remote: &str) -> Option<String> {
+        self.remote_push.filter(|_| remote == "origin").map(str::to_owned)
     }
     fn config_text(&self) -> Option<String> {
         self.config.map(str::to_owned)
@@ -139,6 +143,70 @@ fn implicit_push_destinations_resolve_through_branch_upstream_and_push_default()
         run("git push", false, &detached),
         Some(("ask", "push-unknown-destination"))
     );
+}
+
+#[test]
+fn a_push_whose_destination_cannot_be_told_asks() {
+    for cmd in [
+        "B=main; git push origin $B",
+        "for b in main; do git push origin \"$b\"; done",
+        "git push origin ma\\in",
+        "git push origin $'main'",
+        "git push origin feature $B",
+        "git -c push.default=matching push origin",
+        "git -cpush.default=matching push origin",
+        "git -c Push.Default=matching push origin",
+        "git -c remote.origin.push=HEAD:main push origin",
+        "git -c push.default=current push origin feature",
+    ] {
+        expect(cmd, Some(("ask", "push-unknown-destination")));
+    }
+    // An explicit name in sight still denies, and a plain feature push is untouched.
+    expect("git push origin main", Some(("deny", "push-main")));
+    expect(
+        "git -c push.default=current push origin main",
+        Some(("deny", "push-main")),
+    );
+    expect("git push origin feature", None);
+}
+
+#[test]
+fn an_implicit_push_asks_under_a_push_default_or_remote_push_it_cannot_follow() {
+    let matching = Repo {
+        push_default: Some("matching"),
+        ..repo("feature")
+    };
+    let nothing = Repo {
+        push_default: Some("nothing"),
+        ..repo("feature")
+    };
+    let remote_push = Repo {
+        remote_push: Some("HEAD:main"),
+        ..repo("feature")
+    };
+    for host in [&matching, &nothing, &remote_push] {
+        for cmd in ["git push", "git push origin"] {
+            assert_eq!(
+                run(cmd, false, host),
+                Some(("ask", "push-unknown-destination")),
+                "{cmd}"
+            );
+        }
+        // An explicit refspec overrides both.
+        assert_eq!(run("git push origin feature", false, host), None);
+    }
+    let current = Repo {
+        push_default: Some("current"),
+        ..repo("feature")
+    };
+    assert_eq!(run("git push", false, &current), None);
+}
+
+#[test]
+fn follow_tags_is_denied_like_tags() {
+    for cmd in ["git push --follow-tags", "git push origin --follow-tags"] {
+        expect(cmd, Some(("deny", "push-tags")));
+    }
 }
 
 #[test]

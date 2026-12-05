@@ -133,7 +133,8 @@ This is a seatbelt against skipping a step by accident, not a boundary.
 - A process that forges `HOME`, `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or
   another repository.
 - The autonomy guard and the comment grant are seatbelts too. `npx`, `corepack`, `node -e` and a
-  script that publishes are out of their reach.
+  script that publishes are out of their reach, and so is a command called by an absolute or escaped
+  path (`/usr/bin/git`, `\git`, `/opt/homebrew/bin/gh`). `guard-destructive` shares that limit.
 - Rulesets and credentials are the real boundary.
 
 ## Autonomy guard (E2, ships in shadow)
@@ -152,7 +153,7 @@ Deny (exit 2, "do not retry"):
 - `npm`, `pnpm`, `bun` or `yarn publish`.
 - `gh release create`, `edit`, `upload` or `delete`.
 - `git tag <name>`, which creates, moves or deletes a tag. `git tag -l` and `--list` pass.
-- `git push --tags`.
+- `git push --tags` and `git push --follow-tags`.
 - A push to `main`: an explicit refspec, `--all`, `--mirror`, or an implicit destination that
   resolves to `main`.
 - `gh pr merge --admin`.
@@ -161,7 +162,10 @@ Deny (exit 2, "do not retry"):
 Ask:
 
 - Every `gh pr merge`.
-- A push to an integration branch, or to a destination that cannot be told.
+- A push to an integration branch, or to a destination that cannot be told: a branch that holds
+  `$`, a backslash or a quote; `-c push.*` or `-c remote.*` before `push`; an implicit push under a
+  `push.default` other than simple, current, upstream or tracking; or an implicit push to a remote
+  with `remote.<name>.push` configured.
 - A `gh api` write to `pulls/<n>/merge`, `git/refs` or `releases`. A write is a method other than
   GET or HEAD, or data flags with no method.
 - A GraphQL `mergePullRequest` or `enablePullRequestAutoMerge` through `gh api`.

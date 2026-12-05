@@ -7,9 +7,11 @@
 # It names what an autonomous session must never do alone:
 #   deny (exit 2, "do not retry"): a push to main (any refspec, --all, --mirror, or an implicit
 #     destination that resolves to main), a package publish, `gh release create|edit|upload|
-#     delete`, `git tag` with a name, `git push --tags`, `gh pr merge --admin`, and `navori merge`
+#     delete`, `git tag` with a name, `git push --tags` or `--follow-tags`, `gh pr merge --admin`, and `navori merge`
 #     from a subagent (it has an `agent_id`).
-#   ask: every `gh pr merge`, a push to an integration branch or to a destination it cannot tell,
+#   ask: every `gh pr merge`, a push to an integration branch or to a destination it cannot tell
+#     (a `$`, backslash or quote in it, a `push.default` that is not simple|current|upstream|
+#     tracking, a `remote.<name>.push`, `-c push.*` or `-c remote.*` before `push`),
 #     a `gh api` write to merges, refs or releases (also an inferred POST and a method that is not
 #     a literal GET), a GraphQL merge mutation, a `gh` call naming a repo other than origin,
 #     `HOME=... navori merge`, a shell write to the flight rules, the project config, Claude
@@ -137,10 +139,20 @@ nv_ask() {
   fi
 }
 
+# The first `remote.<name>.push` of the remote: a refspec the command line does not show.
+nv_remote_push() { git config --get-all "remote.$1.push" 2>/dev/null | head -n 1 || true; }
+
 # The destination of an implicit push (no refspec): the current branch, or the upstream's branch
-# under push.default upstream|tracking. Prints "?" when it cannot be told.
+# under push.default upstream|tracking. Prints "?" when it cannot be told: a push.default that is
+# not simple|current|upstream|tracking (or unset), or a `remote.<name>.push` for the remote.
 nv_implicit() {
-  local up cur
+  local up cur remote="$1"
+  [ -n "$remote" ] || remote=$(nv_upstream | sed -n 's#^\([^/]*\)/.*#\1#p')
+  [ -n "$remote" ] || remote=origin
+  if [ -n "$(nv_remote_push "$remote")" ]; then
+    printf '%s\n' '?'
+    return 0
+  fi
   case "$(nv_push_default)" in
     upstream | tracking)
       up=$(nv_upstream)
@@ -150,20 +162,32 @@ nv_implicit() {
       esac
       printf '%s\n' "${up:-?}"
       ;;
-    *)
+    simple | current | "")
       cur=$(nv_current)
       printf '%s\n' "${cur:-?}"
       ;;
+    *) printf '%s\n' '?' ;;
   esac
 }
 
-# One line per branch the current `git push` segment writes ("?" when unknown).
+# One line per branch the current `git push` segment writes ("?" when unknown): also a `?` for a
+# `-c push.*` or `-c remote.*` before the subcommand and for a positional the shell would expand
+# or unquote (`$`, a backslash or a leftover quote).
 nv_push_dests() {
-  local found=0 skip=0 n=0 refs="" t r dst cur
+  local found=0 skip=0 n=0 refs="" t r dst cur prev="" unk=0 remote="" low
   while IFS= read -r t; do
     [ -n "$t" ] || continue
     if [ "$found" = 0 ]; then
-      [ "$t" = push ] && found=1
+      if [ "$t" = push ]; then
+        found=1
+      else
+        low=$(printf '%s' "$t" | tr '[:upper:]' '[:lower:]')
+        if [ "$prev" = -c ]; then
+          case "$low" in push.* | remote.*) unk=1 ;; esac
+        fi
+        case "$low" in -cpush.* | -cremote.*) unk=1 ;; esac
+        prev=$t
+      fi
       continue
     fi
     if [ "$skip" = 1 ]; then
@@ -174,15 +198,18 @@ nv_push_dests() {
       -o | --push-option | --repo | --receive-pack | --exec) skip=1 ;;
       -*) ;;
       *)
+        case "$t" in *'$'* | *'\'* | *"'"* | *'"'*) unk=1 ;; esac
         n=$((n + 1))
+        if [ "$n" = 1 ]; then remote=$t; fi
         if [ "$n" -ge 2 ]; then refs="$refs$t"$'\n'; fi
         ;;
     esac
   done <<EOF
 $(nv_tokens)
 EOF
+  if [ "$unk" = 1 ]; then printf '%s\n' '?'; fi
   if [ -z "$refs" ]; then
-    nv_implicit
+    nv_implicit "$remote"
     return 0
   fi
   while IFS= read -r r; do
@@ -309,7 +336,7 @@ while IFS= read -r seg; do
   nv_dests=""
   if M "${GIT}push([[:space:]]|\$)"; then
     nv_push=1
-    if M '[[:space:]]--tags([[:space:]]|$)'; then
+    if M '[[:space:]]--(tags|follow-tags)([[:space:]]|$)'; then
       nv_deny push-tags "pushing tags is blocked"
     fi
     nv_dests=$(nv_push_dests)
