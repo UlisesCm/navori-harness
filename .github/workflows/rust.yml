@@ -87,7 +87,8 @@ jobs:
           NAVORI_RUST_TREE: "1"
       - run: node scripts/js/rust-oracle/plan-tables.mjs --check
       - run: node scripts/js/rust-oracle/tools-tables.mjs --check
-      - run: node scripts/js/gen-pi-extension-asset.mjs --check
+      # The Pi asset derives from the checkout's dist (built by ensure-dist above), not from the pin.
+      - run: NAVORI_TS_CLI= node scripts/js/gen-pi-extension-asset.mjs --check
 
   # R18 (spec 0062 T8): the post-cutover gate, timed on the CI runner, with its record kept.
   post-cutover:
