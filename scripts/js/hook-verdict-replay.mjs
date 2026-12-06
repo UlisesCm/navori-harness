@@ -269,9 +269,16 @@ export function digitTempDir(prefix, parent = tmpdir()) {
   }
 }
 
+/**
+ * Parent of every scratch root: fixed, never the inherited `TMPDIR`. The case cwd reaches the hook
+ * payload, and a random parent (vitest's `navori-test-file-XXXXXX`) can spell a word of
+ * autonomy-guard's cheap gate (`-R`, `api`, `tag`...), turning its `exit 0` into a logged `allow`.
+ */
+export const SCRATCH_PARENT = "/tmp";
+
 /** Scratch project, tmp, home, empty cwd and local `navori` bin shared by every replay run. */
 export function createScratch() {
-  const root = realpathSync(digitTempDir("navori-replay-"));
+  const root = realpathSync(digitTempDir("navori-replay-", SCRATCH_PARENT));
   const dirs = { root, project: join(root, "project"), tmp: join(root, "tmp"), home: join(root, "home"), none: join(root, "none"), bin: join(root, "bin"), nodeBin: join(root, "node-bin"), audits: join(root, "audits") };
   for (const dir of [dirs.project, dirs.tmp, dirs.home, dirs.none, dirs.bin, dirs.nodeBin]) mkdirSync(dir, { recursive: true });
   symlinkSync(process.execPath, join(dirs.nodeBin, "node"));

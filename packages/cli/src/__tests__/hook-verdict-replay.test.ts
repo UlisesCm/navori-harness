@@ -97,7 +97,8 @@ interface Replay {
   withActiveSession: (input: string) => string;
   nativeCaseEnv: (env: Record<string, string>, platform?: string) => Record<string, string>;
   signedAssets: () => Promise<string>;
-  createScratch: () => { cleanup: () => void };
+  createScratch: () => { root: string; cleanup: () => void };
+  SCRATCH_PARENT: string;
   runMode: (
     cases: Case[],
     mode: "off" | "active",
@@ -286,6 +287,27 @@ describe("native hook replay transport", () => {
       }
     } finally {
       rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  // Covers: R11
+  // The case cwd reaches the payload: an inherited TMPDIR holding "-R" passed autonomy-guard's cheap gate.
+  it("roots the scratch under a fixed parent, never under the inherited TMPDIR", () => {
+    const inherited = mkdtempSync(join(tmpdir(), "x-Rapi-"));
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = inherited;
+    try {
+      const scratch = replay.createScratch();
+      try {
+        expect(scratch.root.startsWith(`${realpathSync(replay.SCRATCH_PARENT)}/`)).toBe(true);
+        expect(scratch.root.startsWith(realpathSync(inherited))).toBe(false);
+      } finally {
+        scratch.cleanup();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      rmSync(inherited, { recursive: true, force: true });
     }
   });
 
