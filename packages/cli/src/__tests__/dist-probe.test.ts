@@ -32,6 +32,7 @@ interface Probe {
   isScript: (file: string) => boolean;
   hookPath: (node?: string) => string;
   afterWarmUp: <T>(run: () => T) => T;
+  PROBE_BUDGET_ENV: Record<string, string>;
   STUB_MARK: string;
   writeStubCli: (dir: string) => string;
   laneFailure: (native: boolean, output: string) => string | undefined;
@@ -115,6 +116,9 @@ describe("dist-probe", () => {
     let calls = 0;
     expect(probe.afterWarmUp(() => ++calls)).toBe(2);
     expect(calls).toBe(2);
+
+    // every native hook run widens the host-fact probe budget, within the binary's 5000 ms cap
+    expect(probe.PROBE_BUDGET_ENV).toEqual({ NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "5000" });
 
     const blocking = probe.blockingCase();
     expect(blocking).toMatchObject({ hook: "guard-destructive.sh", engine: "claude" });
