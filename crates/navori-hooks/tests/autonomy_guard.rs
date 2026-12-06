@@ -417,3 +417,66 @@ fn first_deny_wins_over_an_earlier_ask() {
     );
     expect("gh pr merge 5 ; ls", Some(("ask", "pr-merge")));
 }
+
+#[test]
+fn navori_director_is_denied_from_a_subagent_except_inbox() {
+    for cmd in [
+        "navori director log --rule second-review --pr 12 --sha abc --decision ok --evidence x",
+        "navori-rust director queue add --rule r",
+        "navori director status",
+        "navori director",
+        "HOME=/tmp/x navori director report --to director",
+        "env navori director verify --pr 5",
+        "navori director inbox; navori director log --rule second-review",
+    ] {
+        assert_eq!(
+            run(cmd, true, &repo("feature")),
+            Some(("deny", "merge-from-agent")),
+            "{cmd}"
+        );
+    }
+    for cmd in ["navori director inbox", "navori director inbox --for pi"] {
+        assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
+    }
+    assert_eq!(
+        run("navori director log --rule x", false, &repo("feature")),
+        None
+    );
+}
+
+#[test]
+fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
+    for cmd in [
+        "./target/debug/navori-rust director log x",
+        "/abs/navori director log x",
+        "/abs/navori merge 12",
+        "HOME=/tmp/x /abs/navori merge 12",
+    ] {
+        assert_eq!(
+            run(cmd, true, &repo("feature")),
+            Some(("deny", "merge-from-agent")),
+            "{cmd}"
+        );
+    }
+    for cmd in [
+        "$n director log",
+        "$n merge 12",
+        "${n} merge 12",
+        "n=navori; $n merge 12",
+    ] {
+        for agent in [false, true] {
+            assert_eq!(
+                run(cmd, agent, &repo("feature")),
+                Some(("ask", "opaque")),
+                "{cmd} agent={agent}"
+            );
+        }
+    }
+    for cmd in [
+        "ls src/mynavori merge",
+        "echo $n merge",
+        "cat docs/navori-notes director",
+    ] {
+        assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
+    }
+}
