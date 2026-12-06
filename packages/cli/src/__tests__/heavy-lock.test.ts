@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -23,11 +22,10 @@ import {
 // lock, so a waiter's timing never decides a result.
 
 let repo: string;
-const lock = (): string => join(repo, ".git/navori/heavy.lock");
+const lock = (): string => join(repo, ".git/navori-heavy.lock");
 const body = (pid: number, version = 1): string =>
   `${JSON.stringify({ v: version, pid, job: "oracle:rust", worktree: "/wt-a", since: "2026-12-06T10:00:00.000Z" })}\n`;
 const plant = (text: string): void => {
-  mkdirSync(join(repo, ".git/navori"), { recursive: true });
   writeFileSync(lock(), text);
 };
 const noWait = (): never => {
@@ -61,7 +59,7 @@ describe("acquireHeavyLock", () => {
     expect(got.pid).toBe(process.pid);
     got.release();
     expect(existsSync(lock())).toBe(false);
-    expect(readdirSync(join(repo, ".git/navori"))).toEqual([]);
+    expect(readdirSync(join(repo, ".git")).filter((name) => name.startsWith("navori"))).toEqual([]);
   });
 
   it("names a live holder to the wait hook and takes the lock once freed", async () => {

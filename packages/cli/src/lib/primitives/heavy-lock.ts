@@ -1,21 +1,14 @@
 import { execFileSync } from "node:child_process";
-import {
-  linkSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { linkSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
  * Machine-wide lock for heavy local jobs (#1944): `gate full`, `check:post-cutover`,
  * `oracle:rust` and the hook oracle of every worktree of one repo run one at a time.
  *
- * The lock is `<realpath(git common dir)>/navori/heavy.lock`, one JSON line
- * `{"v":1,"pid":N,"job":"…","worktree":"…","since":"<ISO>"}`. It is published atomically
+ * The lock is `<realpath(git common dir)>/navori-heavy.lock`, one JSON line
+ * `{"v":1,"pid":N,"job":"…","worktree":"…","since":"<ISO>"}`, with no directory of its own:
+ * a released lock leaves nothing behind in the repo. It is published atomically
  * (write a temp file, then `link` it: EEXIST means held), so a reader never sees a partial body.
  * A holder is stale when its pid is gone (`process.kill(pid, 0)` throws ESRCH; EPERM counts as
  * alive) or its body does not parse; staleness is by liveness, not age, so a multi-minute hold is
@@ -32,7 +25,7 @@ import { join } from "node:path";
 
 export const HEAVY_LOCK_BYPASS_VAR = "NAVORI_HEAVY_LOCK";
 export const HEAVY_LOCK_HOLDER_VAR = "NAVORI_HEAVY_LOCK_HOLDER";
-const LOCK_FILE = "heavy.lock";
+const LOCK_FILE = "navori-heavy.lock";
 const POLL_MS = 1_000;
 
 /** Who holds the lock, as the file says. */
@@ -156,9 +149,8 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   const where = locate(options.cwd);
   if (!where) return { kind: "unlocked" };
   const [worktree, common] = where;
-  const dir = join(common, "navori");
-  const lock = join(dir, LOCK_FILE);
-  const tmp = join(dir, `${LOCK_FILE}.${process.pid}.tmp`);
+  const lock = join(common, LOCK_FILE);
+  const tmp = join(common, `${LOCK_FILE}.${process.pid}.tmp`);
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const wait =
     options.wait ?? ((): Promise<void> => new Promise((done) => setTimeout(done, POLL_MS)));
@@ -170,7 +162,6 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
     since: new Date().toISOString(),
   })}\n`;
   try {
-    mkdirSync(dir, { recursive: true, mode: 0o755 });
     writeFileSync(tmp, body);
   } catch (err) {
     log(`navori heavy-lock: running unlocked (${(err as Error).message})`);

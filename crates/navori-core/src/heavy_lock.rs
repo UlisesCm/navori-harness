@@ -1,8 +1,9 @@
 //! Machine-wide lock for heavy local jobs (#1944): `gate full`, `check:post-cutover`,
 //! `oracle:rust` and the hook oracle of every worktree of one repo run one at a time.
 //!
-//! The lock is `<realpath(git common dir)>/navori/heavy.lock`, one JSON line
-//! `{"v":1,"pid":N,"job":"…","worktree":"…","since":"<ISO>"}`. It is published atomically
+//! The lock is `<realpath(git common dir)>/navori-heavy.lock`, one JSON line
+//! `{"v":1,"pid":N,"job":"…","worktree":"…","since":"<ISO>"}`, with no directory of its own:
+//! a released lock leaves nothing behind in the repo. It is published atomically
 //! (write a temp file, then `link` it: `EEXIST` means held), so a reader never sees a partial
 //! body. A holder is stale when its pid is gone (`ps -p`; a failure to ask counts as alive) or its
 //! body does not parse; staleness is by liveness, not age, so a multi-minute hold is never stolen.
@@ -16,10 +17,9 @@
 //! `packages/cli/src/lib/primitives/heavy-lock.ts`; both speak this format.
 
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -30,7 +30,7 @@ use crate::process::Env;
 pub const BYPASS_VAR: &str = "NAVORI_HEAVY_LOCK";
 /// Pid of the lock holder, exported to its children so they pass through.
 pub const HOLDER_VAR: &str = "NAVORI_HEAVY_LOCK_HOLDER";
-const LOCK_FILE: &str = "heavy.lock";
+const LOCK_FILE: &str = "navori-heavy.lock";
 const POLL: Duration = Duration::from_secs(1);
 
 /// Who holds the lock, as the file says.
@@ -120,17 +120,16 @@ pub fn acquire(cwd: &Path, job: &str, env: &Env, wait: &mut dyn FnMut(&Holder)) 
     let Some((worktree, common)) = locate(cwd) else {
         return Acquired::Unlocked;
     };
-    let dir = common.join("navori");
     let me = std::process::id();
-    let lock = dir.join(LOCK_FILE);
-    let tmp = dir.join(format!("{LOCK_FILE}.{me}.tmp"));
+    let lock = common.join(LOCK_FILE);
+    let tmp = common.join(format!("{LOCK_FILE}.{me}.tmp"));
     let body = format!(
         "{{\"v\":1,\"pid\":{me},\"job\":{},\"worktree\":{},\"since\":\"{}\"}}\n",
         serde_json::Value::from(job),
         serde_json::Value::from(worktree.as_str()),
         iso_millis(jiff::Timestamp::now().as_millisecond()),
     );
-    if let Err(err) = stage(&dir, &tmp, &body) {
+    if let Err(err) = stage(&tmp, &body) {
         eprintln!("navori heavy-lock: running unlocked ({err})");
         return Acquired::Unlocked;
     }
@@ -200,9 +199,8 @@ fn steal(lock: &Path, seen: &str, me: u32, n: u32) {
     let _ = fs::remove_file(&aside);
 }
 
-/// Creates the `navori/` directory and the staged body.
-fn stage(dir: &Path, tmp: &Path, body: &str) -> io::Result<()> {
-    DirBuilder::new().recursive(true).mode(0o755).create(dir)?;
+/// Writes the staged body beside the lock.
+fn stage(tmp: &Path, body: &str) -> io::Result<()> {
     let mut file = File::create(tmp)?;
     file.write_all(body.as_bytes())
 }

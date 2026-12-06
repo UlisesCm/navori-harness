@@ -658,7 +658,9 @@ fn gate_full_exports_its_pid_to_the_chain_and_releases_the_lock() {
     let (code, stdout) = gate(&world, &repo, GateKind::Full);
     assert_eq!(code, 0, "{stdout}");
     assert!(stdout.contains(&std::process::id().to_string()), "{stdout}");
-    assert!(!repo.join(".git/navori/heavy.lock").exists());
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
+    // The frozen TS the oracle compares with leaves nothing in `.git`; a released lock must not either.
+    assert!(!repo.join(".git/navori").exists());
 }
 
 #[test]
@@ -667,7 +669,7 @@ fn gate_fast_neither_takes_the_lock_nor_exports_the_holder() {
     // `printenv` of an unset variable exits 1.
     let (code, _stdout) = gate(&world, &repo, GateKind::Fast);
     assert_eq!(code, 1, "{_stdout}");
-    assert!(!repo.join(".git/navori").exists());
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
 }
 
 #[test]
@@ -675,9 +677,8 @@ fn a_cache_hit_never_touches_the_lock() {
     let (world, repo) = heavy_world("heavy-hit");
     assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
     // A stale lock is what a run would replace and then remove; a hit leaves it as it is.
-    let stale = repo.join(".git/navori/heavy.lock");
+    let stale = repo.join(".git/navori-heavy.lock");
     let body = "{\"v\":1,\"pid\":0,\"job\":\"x\",\"worktree\":\"/w\",\"since\":\"2026-12-06T10:00:00.000Z\"}\n";
-    fs::create_dir_all(stale.parent().expect("parent")).expect("dir");
     fs::write(&stale, body).expect("plant");
     let (code, stdout) = gate(&world, &repo, GateKind::Full);
     assert_eq!(code, 0, "{stdout}");

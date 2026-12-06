@@ -32,7 +32,7 @@ impl Repo {
     }
 
     fn lock(&self) -> PathBuf {
-        self.0.join(".git/navori/heavy.lock")
+        self.0.join(".git/navori-heavy.lock")
     }
 }
 
@@ -93,8 +93,11 @@ fn a_free_lock_is_held_with_a_json_body_and_released_on_drop() {
     assert_eq!(guard.pid(), std::process::id());
     drop(guard);
     assert!(!repo.lock().exists());
-    let leftovers: Vec<_> = fs::read_dir(repo.0.join(".git/navori"))
+    let leftovers: Vec<_> = fs::read_dir(repo.0.join(".git"))
         .expect("dir")
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name())
+        .filter(|name| name.to_string_lossy().starts_with("navori"))
         .collect();
     assert!(leftovers.is_empty(), "{leftovers:?}");
 }

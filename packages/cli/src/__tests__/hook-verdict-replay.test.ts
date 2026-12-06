@@ -423,7 +423,6 @@ describe("native hook replay transport", () => {
   // #1944: a rejected call must not wait for the heavy-job lock.
   it("rejects a zero selection promptly while a live holder owns the heavy lock", () => {
     const repo = repoTemplate.copy();
-    mkdirSync(join(repo, ".git/navori"));
     const holder = {
       v: 1,
       pid: process.pid,
@@ -431,7 +430,7 @@ describe("native hook replay transport", () => {
       worktree: "/wt",
       since: "2026-12-06T10:00:00.000Z",
     };
-    writeFileSync(join(repo, ".git/navori/heavy.lock"), `${JSON.stringify(holder)}\n`);
+    writeFileSync(join(repo, ".git/navori-heavy.lock"), `${JSON.stringify(holder)}\n`);
     // GIT_DIR points the script's git lookups at the temp repo, whose lock is held by this process.
     const output = spawnSync(process.execPath, [replayPath, "--only", "no-such-hook.sh"], {
       encoding: "utf8",

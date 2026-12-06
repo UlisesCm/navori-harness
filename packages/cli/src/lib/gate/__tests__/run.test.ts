@@ -101,7 +101,7 @@ describe("runGate", () => {
   });
 
   describe("heavy-job lock (#1944)", () => {
-    const lockPath = (): string => join(cwd, ".git/navori/heavy.lock");
+    const lockPath = (): string => join(cwd, ".git/navori-heavy.lock");
 
     it("full exports its pid to the chain and releases the lock", async () => {
       config("npm run holder");
@@ -115,7 +115,7 @@ describe("runGate", () => {
       config("npm run holder", "fast");
       const r = await runGate({ cwd, kind: "fast" });
       expect(r.stdout).toContain("HOLDER=undefined");
-      expect(existsSync(join(cwd, ".git/navori"))).toBe(false);
+      expect(existsSync(lockPath())).toBe(false);
     });
   });
 
