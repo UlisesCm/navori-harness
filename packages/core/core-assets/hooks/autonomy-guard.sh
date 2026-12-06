@@ -387,7 +387,7 @@ while IFS= read -r seg; do
   if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_ask home-merge "navori merge with HOME overridden needs confirmation"
   fi
-  if M '^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
+  if M '(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
     nv_ask opaque "this command runs code the guard cannot read"
   fi
   if M "$PROTECTED" && M "$WRITE"; then
