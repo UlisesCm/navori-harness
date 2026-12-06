@@ -209,10 +209,19 @@ export function hookPath(node = process.execPath) {
 }
 
 /**
+ * Extra host-fact probe budget for every native hook run of the probe: the binary's test knob
+ * (`PROBE_EXTRA_MS_VAR` in crates/navori-cli/src/hook_facts.rs), at its cap. On the slow
+ * macos-15-intel runner even a warm run can exhaust the fixed budget ("hook is ineligible: probe
+ * deadline expired", #1941). The probe checks that the package delivers a native verdict, not
+ * latency (latency is R17), the same reason the verdict oracle sets it.
+ */
+export const PROBE_BUDGET_ENV = { NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "5000" };
+
+/**
  * Runs `run` once, discards that result, and returns the second. On a cold macOS runner the first
  * runs of a freshly installed binary can exhaust its fixed host-fact probe budget twice in a row
  * ("probe deadline expired", darwin-x64). The probe checks that the package delivers a native
- * verdict, not cold-start latency, so the hook it counts runs warm.
+ * verdict, not cold-start latency, so the hook it counts runs warm, with {@link PROBE_BUDGET_ENV}.
  * @template T
  * @param {() => T} run
  * @returns {T}
@@ -237,7 +246,7 @@ export function hookPrologue({ bins, script, input }) {
         cwd,
         input,
         encoding: "utf8",
-        env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits") },
+        env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         timeout: 60_000,
       });
       return { result, ms: performance.now() - started };
@@ -345,7 +354,7 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
           script: join(hooks, ".claude", "hooks", c.hook),
           input: c.input,
           cwd,
-          env: { PATH: hookPath(), NAVORI_AUDITS_ROOT: join(cwd, "no-audits") },
+          env: { PATH: hookPath(), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         }),
       );
       if (!result.available || result.status !== 2) {
@@ -354,7 +363,7 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
           cwd,
           input: c.input,
           encoding: "utf8",
-          env: { ...process.env, PATH: hookPath(), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits") },
+          env: { ...process.env, PATH: hookPath(), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         });
         failures.push(
           `navori-native-hook did not block a destructive command: ${JSON.stringify(result.available ? { status: result.status } : result)}; stderr: ${again.stderr.trim().slice(0, 300)}`,
