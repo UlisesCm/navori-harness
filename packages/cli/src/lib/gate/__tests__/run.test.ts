@@ -45,6 +45,7 @@ beforeEach(() => {
         bad: "echo FAIL boom && exit 3",
         // Writes `started` before sleeping: the barrier tests poll for it (spec 0055 R20).
         slow: "node -e \"require('fs').writeFileSync('started','x')\" && sleep 30",
+        holder: "node -e \"console.log('HOLDER=' + process.env.NAVORI_HEAVY_LOCK_HOLDER)\"",
         mark: "node -e \"require('fs').writeFileSync('marker','x')\"",
       },
     }),
@@ -97,6 +98,25 @@ describe("runGate", () => {
     expect(r.exitCode).not.toBe(0);
     expect(r.stdout.startsWith(`navori gate full: exit ${r.exitCode} — log `)).toBe(true);
     expect(r.stdout).toContain("FAIL boom");
+  });
+
+  describe("heavy-job lock (#1944)", () => {
+    const lockPath = (): string => join(cwd, ".git/navori/heavy.lock");
+
+    it("full exports its pid to the chain and releases the lock", async () => {
+      config("npm run holder");
+      const r = await runGate({ cwd, kind: "full" });
+      expect(r.exitCode).toBe(0);
+      expect(r.stdout).toContain(`HOLDER=${process.pid}`);
+      expect(existsSync(lockPath())).toBe(false);
+    });
+
+    it("fast neither takes the lock nor exports the holder", async () => {
+      config("npm run holder", "fast");
+      const r = await runGate({ cwd, kind: "fast" });
+      expect(r.stdout).toContain("HOLDER=undefined");
+      expect(existsSync(join(cwd, ".git/navori"))).toBe(false);
+    });
   });
 
   it("honours the fast kind", async () => {

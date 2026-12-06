@@ -20,6 +20,7 @@ import { prepareRustReplay, runRustHook } from "./rust-hook-adapter.mjs";
 import { frozenRoot } from "./frozen-ts.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 
 /**
  * Spec 0055 R13 / D2 — hook verdict corpus: generation, replay and coverage.
@@ -758,7 +759,10 @@ export async function main(argv) {
         JSON.parse(readFileSync(join(REPO_ROOT, "crates", "ported.json"), "utf8")).hooks,
       ).map((hook) => `${hook}.sh`)
     : options.only;
-  const result = await replayCorpus({ ...options, only });
+  // #1944: only a replay is heavy; under `check:post-cutover` the shards nest under its lock.
+  const result = await withHeavyLock({ cwd: REPO_ROOT, job: "hook oracle" }, () =>
+    replayCorpus({ ...options, only }),
+  );
   if (!result.ok) {
     process.stderr.write(`hook-verdict-replay: ${result.failure}\n`);
     return 1;
