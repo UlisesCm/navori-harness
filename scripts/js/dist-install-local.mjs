@@ -24,6 +24,7 @@ import { isMain } from "./is-main.mjs";
 
 /** The bins the postinstall copies the binary over. */
 export const BIN_NAMES = ["navori", "navori-rust", "navori-native-hook"];
+const LOCKFILES = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"];
 
 /** @param {string} file */
 export function sha256(file) {
@@ -54,7 +55,7 @@ export function assertFreshTarget(dir) {
   if (!existsSync(dir)) return;
   const found = [];
   if (existsSync(join(dir, "node_modules"))) found.push("node_modules");
-  if (existsSync(join(dir, "package-lock.json"))) found.push("package-lock.json");
+  for (const lock of LOCKFILES) if (existsSync(join(dir, lock))) found.push(lock);
   const manifest = join(dir, "package.json");
   if (existsSync(manifest)) {
     const json = JSON.parse(readFileSync(manifest, "utf8"));
@@ -97,7 +98,10 @@ export function verifyInstall({ project, platformPackage, binary }) {
       lines.push(`skip ${"-".repeat(16)} ${file} (JS launcher)`);
     } else check(file);
   }
-  return { failures, lines, case: scripts === 0 ? "linked" : scripts === BIN_NAMES.length ? "js-launcher" : "mixed" };
+  const installCase = scripts === 0 ? "linked" : scripts === BIN_NAMES.length ? "js-launcher" : "mixed";
+  // The postinstall replaces all bins or none, so a mix of binary and launcher is a broken install.
+  if (installCase === "mixed") failures.push(`${join(project, "node_modules", "navori", "bin")} mixes the binary and JS launchers`);
+  return { failures, lines, case: installCase };
 }
 
 /**

@@ -79,6 +79,7 @@ describe("dist-install-local", () => {
     for (const setup of [
       (d: string) => mkdirSync(join(d, "node_modules"), { recursive: true }),
       (d: string) => writeFileSync(join(d, "package-lock.json"), "{}"),
+      (d: string) => writeFileSync(join(d, "yarn.lock"), ""),
       (d: string) =>
         writeFileSync(join(d, "package.json"), JSON.stringify({ dependencies: { navori: "1" } })),
     ]) {
@@ -143,5 +144,27 @@ describe("dist-install-local", () => {
       runNpm: fakeNpm({ platform: "REGISTRY-BINARY", bins: "#!/usr/bin/env node\n" }),
     });
     expect(stale.failures.some((m) => m.includes(`navori-${PLATFORM}`))).toBe(true);
+  });
+
+  it("fails when the bins mix the binary and JS launchers", () => {
+    const f = fixture();
+    const linked = fakeNpm({ platform: "LOCAL-BINARY", bins: "LOCAL-BINARY" });
+    const mixed: RunNpm = (npm, args, cwd) => {
+      const result = linked(npm, args, cwd);
+      writeFileSync(
+        join(cwd, "node_modules", "navori", "bin", "navori-native-hook"),
+        "#!/usr/bin/env node\n",
+      );
+      return result;
+    };
+    const { failures, report } = local.installLocal({
+      ...f,
+      platformName: PLATFORM,
+      runNpm: mixed,
+    });
+    expect(report.at(-1)).toBe("bins: mixed");
+    expect(failures).toEqual([
+      `${join(f.into, "node_modules", "navori", "bin")} mixes the binary and JS launchers`,
+    ]);
   });
 });
