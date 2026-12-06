@@ -88,7 +88,8 @@ fn a_free_lock_is_held_with_a_json_body_and_released_on_drop() {
     assert_eq!(value["pid"], std::process::id());
     assert_eq!(value["job"], "gate full");
     assert_eq!(value["worktree"], repo.0.to_str().expect("utf8"));
-    assert!(value["since"].as_str().is_some_and(|s| s.ends_with('Z')));
+    let since = value["since"].as_str().expect("since");
+    assert!(since.len() == 24 && since.ends_with('Z') && since.as_bytes()[19] == b'.');
     assert_eq!(guard.pid(), std::process::id());
     drop(guard);
     assert!(!repo.lock().exists());

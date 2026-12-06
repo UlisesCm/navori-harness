@@ -128,8 +128,7 @@ pub fn acquire(cwd: &Path, job: &str, env: &Env, wait: &mut dyn FnMut(&Holder)) 
         "{{\"v\":1,\"pid\":{me},\"job\":{},\"worktree\":{},\"since\":\"{}\"}}\n",
         serde_json::Value::from(job),
         serde_json::Value::from(worktree.as_str()),
-        jiff::Timestamp::from_millisecond(jiff::Timestamp::now().as_millisecond())
-            .unwrap_or(jiff::Timestamp::UNIX_EPOCH),
+        iso_millis(jiff::Timestamp::now().as_millisecond()),
     );
     if let Err(err) = stage(&dir, &tmp, &body) {
         eprintln!("navori heavy-lock: running unlocked ({err})");
@@ -235,15 +234,30 @@ fn locate(cwd: &Path) -> Option<(String, PathBuf)> {
 }
 
 /// Whether `pid` is a live process. Asking `ps` rather than `kill(2)` keeps the crate free of
-/// `unsafe`; a failure to ask counts as alive, the conservative answer.
+/// `unsafe`; a failure to ask counts as alive, the conservative answer. `/bin/ps` is tried first so
+/// a `PATH` without `ps` does not make every dead holder immortal.
 fn alive(pid: u32) -> bool {
-    Command::new("ps")
-        .args(["-p", &pid.to_string()])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_or(true, |status| status.success())
+    let ask = |program: &str| {
+        Command::new(program)
+            .args(["-p", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+    };
+    match ask("/bin/ps") {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => ask("ps"),
+        other => other,
+    }
+    .map_or(true, |status| status.success())
+}
+
+/// `toISOString()`: exactly three fractional digits and `Z`, as the TS twin writes `since`.
+fn iso_millis(millis: i64) -> String {
+    jiff::Timestamp::from_millisecond(millis)
+        .unwrap_or(jiff::Timestamp::UNIX_EPOCH)
+        .strftime("%Y-%m-%dT%H:%M:%S%.3fZ")
+        .to_string()
 }
 
 /// Parses a lock body; `None` for anything that is not a `v: 1` holder.
@@ -261,4 +275,15 @@ fn parse(body: &str) -> Option<Holder> {
         worktree: value.get("worktree")?.as_str()?.to_owned(),
         since: value.get("since")?.as_str()?.to_owned(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::iso_millis;
+
+    #[test]
+    fn since_has_three_fraction_digits_even_when_they_are_zero() {
+        assert_eq!(iso_millis(1_796_551_200_000), "2026-12-06T10:00:00.000Z");
+        assert_eq!(iso_millis(1_796_551_200_007), "2026-12-06T10:00:00.007Z");
+    }
 }
