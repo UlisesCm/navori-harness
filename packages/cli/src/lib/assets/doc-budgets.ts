@@ -109,7 +109,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // Spec 0052 E1 M15 (R41): Codex note names the denying gate and one-at-a-time dispatch
   // (1124 measured → ceil(1124 × 1.05) = 1181).
   // #1331: Codex dispatch sessionId + residuals (1169 measured → ceil(1169 × 1.05) = 1228).
-  "packages/core/core-assets/managed/orquestacion.md": 640, // 581 → ×1.10 (evidence rule for recommendations)
+  "packages/core/core-assets/managed/orquestacion.md": 737, // 670 → ×1.10 (#1945: wall-clock rules)
   "packages/core/core-assets/managed/plan-maestro.md": 87, // 82 → ×1.05 (#1520: markers no longer counted)
   // Spec 0032 (#1011): own small ceiling (design.md "Components" targets
   // ~250 words) — the level table and the gate rule only, condition
