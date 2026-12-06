@@ -90,6 +90,8 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
 
   // Core managed blocks — auto-discovered from `core-assets/managed/`.
   // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
+  // Rendered only by the native CLI (spec 0073 E4); same ceiling as `render/doc_budget.rs`.
+  "packages/core/core-assets/managed/autonomia.md": 300, // 234 words at introduction
   "packages/core/core-assets/managed/arranque-sesion.md": 200, // 190 → ×1.05 (#1520: markers no longer counted)
   // Spec 0064 PR 4a: what only Claude Code can act on, moved out of the shared blocks (139 measured → ×1.10).
   "packages/core/core-assets/managed/claude-apendice.md": 153,
