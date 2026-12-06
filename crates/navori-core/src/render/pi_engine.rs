@@ -23,7 +23,7 @@ use crate::render::collect::{
 };
 use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
-use crate::render::harness_plan::{HarnessPlan, resolve_harness_plan};
+use crate::render::harness_plan::{HarnessPlan, NATIVE_SKILLS, resolve_harness_plan};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::managed_file::{RenderManagedFileInput, parse_asset};
 use crate::render::native_hook::NativeEngine;
@@ -819,6 +819,14 @@ fn scan_files(
     }
 }
 
+/// A native-only skill (`director`, divergence `autonomia-block-and-director-skill`) that stays
+/// on disk because the user edited it is reported; the TS leaves every other kept orphan silent.
+fn keep_note(warnings: &mut Vec<String>, native: bool, rel: &str) {
+    if native {
+        warnings.push(format!("kept {rel} \u{2014} modified file"));
+    }
+}
+
 /// `preparePiEngine(...)` then `finalize()`, with `owned_paths` the sealed target inventory.
 ///
 /// # Errors
@@ -912,6 +920,7 @@ pub fn plan_pi_engine(
             if view.symlink(&dir) != Some(false) || desired.contains(&rel) || !view.exists(&rel) {
                 continue;
             }
+            let name_is_native = NATIVE_SKILLS.contains(&name.as_str());
             if crate::render::removable::is_removable_navori_file(view, &rel, None) {
                 match retire_decision_of(view, &rel, &p.config) {
                     RetireDecision::Remove => {
@@ -925,8 +934,10 @@ pub fn plan_pi_engine(
                     RetireDecision::Strip(content) => {
                         queue.strips.push(strip_write(&rel, content));
                     }
-                    RetireDecision::Keep => {}
+                    RetireDecision::Keep => keep_note(&mut p.warnings, name_is_native, &rel),
                 }
+            } else {
+                keep_note(&mut p.warnings, name_is_native, &rel);
             }
         }
     }

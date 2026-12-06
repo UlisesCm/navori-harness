@@ -19,8 +19,8 @@ use crate::render::collect::{PendingWrite, RepoView, SkippedFile, read_if_exists
 use crate::render::context::Lang;
 use crate::render::frontmatter::{get_frontmatter_field, split_frontmatter};
 use crate::render::harness_plan::{
-    CORE_SKILLS, WORKFLOW_SKILLS, effective_libraries, extra_condition_met, extras,
-    in_engine_scope, normalize_rel,
+    CORE_SKILLS, NATIVE_SKILLS, WORKFLOW_SKILLS, effective_libraries, extra_condition_met, extras,
+    in_engine_scope, is_native_skill_enabled, normalize_rel,
 };
 use crate::render::interpolate::sanitize_project_value;
 use crate::render::library_skills::library_skill_label;
@@ -330,6 +330,17 @@ fn skill_rows(
     }
     for id in WORKFLOW_SKILLS {
         if in_engine_scope(id, Some(engine)) {
+            push(
+                &mut rows,
+                &mut listed,
+                id,
+                "navori (workflow)",
+                core_trigger(&format!("skills/{id}.md")),
+            );
+        }
+    }
+    for id in NATIVE_SKILLS {
+        if is_native_skill_enabled(config, id) {
             push(
                 &mut rows,
                 &mut listed,

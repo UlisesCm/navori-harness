@@ -15,7 +15,12 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
 pub mod consent;
+pub mod decisions;
+pub mod director;
 pub mod flight_rules;
+pub mod github;
+pub mod live;
+pub mod merge;
 pub mod overlay;
 
 /// The project file the key lives in.
@@ -378,7 +383,7 @@ pub fn known_reds_of_base(checkout: &Path, branch: &str) -> Option<Vec<KnownRed>
 
 /// Runs `git -C dir args` with the variables that redirect git removed, so the answer is about
 /// `dir` and not about a repo the caller's environment points at.
-fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn git_bytes(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     let output = Command::new("git")
         .arg("-C")
         .arg(dir)

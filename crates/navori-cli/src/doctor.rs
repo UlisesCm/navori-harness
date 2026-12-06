@@ -1393,6 +1393,34 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             note(&mut clack, &lines(rows), td.foreign_harness_title())?;
         }
     }
+    // Only a project that declares the `autonomy` key sees this note (spec 0073 R9).
+    {
+        let home_dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|h| h.is_absolute());
+        let exe = std::env::current_exe().ok();
+        let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let found = navori_core::diagnose::doctor_local::autonomy::scan(
+            Path::new(cwd),
+            &config,
+            home_dir.as_deref(),
+            exe.as_deref(),
+            &RealRunner,
+            &env,
+        );
+        if let Some(found) = found.filter(|f| !f.is_empty()) {
+            let rows = found
+                .iter()
+                .map(|f| {
+                    format!(
+                        "  {update} {}",
+                        navori_core::diagnose::doctor_local::autonomy::row(f)
+                    )
+                })
+                .collect();
+            note(&mut clack, &lines(rows), "Autonomy")?;
+        }
+    }
     if let Some(settings) = &report.claude_settings {
         clack.log(
             Symbol::Warn,

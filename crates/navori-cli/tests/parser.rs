@@ -42,7 +42,7 @@ fn squash(text: &str) -> String {
 /// Roots that exist only in the native binary (spec 0073): the pinned TS lacks them, so the golden
 /// does not list them. The oracle declares the difference (`autonomy-help-roots`); here the actual
 /// help is compared without them.
-const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy"];
+const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director"];
 
 /// `text` without the native-only roots: their name in the USAGE line and their row.
 fn without_native_roots(text: &str) -> String {

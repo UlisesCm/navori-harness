@@ -41,7 +41,7 @@ payload_load() { :; }
 
 # THE CHEAP GATE: a payload mentioning none of these words has nothing to classify.
 case "$payload" in
-  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *--repo* | *-R* | *repos/*) ;;
+  *push* | *tag* | *publish* | *merge* | *release* | *api* | *flight-rules* | *navori.config* | *settings* | *hooks* | *autonomy* | *director* | *--repo* | *-R* | *repos/*) ;;
   *) exit 0 ;;
 esac
 
@@ -89,7 +89,7 @@ case "$payload" in *'"agent_id"'*) nv_agent=1 ;; esac
 GIT='(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 GH='(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+'
 OPAQUE='\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)'
-RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+merge|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
+RAW_TRIGGER='git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy'
 GRAPHQL_MERGE='mergePullRequest|enablePullRequestAutoMerge'
 PROTECTED='(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)'
 WRITE='(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)'
@@ -351,8 +351,12 @@ while IFS= read -r seg; do
       nv_deny admin-merge "gh pr merge --admin is blocked"
     fi
   fi
-  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]])navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_deny merge-from-agent "navori merge is for the director only; ask the director to merge"
+  fi
+  if [ "$nv_agent" = 1 ] && M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)' \
+    && ! M '(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)'; then
+    nv_deny merge-from-agent "navori director is for the director only (only inbox is read-only); ask the director"
   fi
 
   if [ "$nv_merge" = 1 ]; then
@@ -380,8 +384,11 @@ while IFS= read -r seg; do
       fi
     done < <(nv_named_repos)
   fi
-  if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
+  if M '(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)'; then
     nv_ask home-merge "navori merge with HOME overridden needs confirmation"
+  fi
+  if M '^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)'; then
+    nv_ask opaque "this command runs code the guard cannot read"
   fi
   if M "$PROTECTED" && M "$WRITE"; then
     nv_ask protected-write "a shell write to flight rules, project config, Claude settings, hooks or the consent store needs confirmation"

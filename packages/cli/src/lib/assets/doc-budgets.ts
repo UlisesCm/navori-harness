@@ -90,6 +90,8 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
 
   // Core managed blocks — auto-discovered from `core-assets/managed/`.
   // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
+  // Rendered only by the native CLI (spec 0073 E4); same ceiling as `render/doc_budget.rs`.
+  "packages/core/core-assets/managed/autonomia.md": 300, // 234 words at introduction
   "packages/core/core-assets/managed/arranque-sesion.md": 200, // 190 → ×1.05 (#1520: markers no longer counted)
   // Spec 0064 PR 4a: what only Claude Code can act on, moved out of the shared blocks (139 measured → ×1.10).
   "packages/core/core-assets/managed/claude-apendice.md": 153,
@@ -107,7 +109,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // Spec 0052 E1 M15 (R41): Codex note names the denying gate and one-at-a-time dispatch
   // (1124 measured → ceil(1124 × 1.05) = 1181).
   // #1331: Codex dispatch sessionId + residuals (1169 measured → ceil(1169 × 1.05) = 1228).
-  "packages/core/core-assets/managed/orquestacion.md": 640, // 581 → ×1.10 (evidence rule for recommendations)
+  "packages/core/core-assets/managed/orquestacion.md": 737, // 670 → ×1.10 (#1945: wall-clock rules)
   "packages/core/core-assets/managed/plan-maestro.md": 87, // 82 → ×1.05 (#1520: markers no longer counted)
   // Spec 0032 (#1011): own small ceiling (design.md "Components" targets
   // ~250 words) — the level table and the gate rule only, condition
