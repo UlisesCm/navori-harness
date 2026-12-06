@@ -323,6 +323,17 @@ fn build(repo: &Repo, c: &Case) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// The pinned TS warning, without the `; differs: ...` detail dev added after the pin (#1930).
+fn without_differs(error: &str) -> String {
+    match (
+        error.find("; differs: "),
+        error.find("); the review is uncorrelated"),
+    ) {
+        (Some(start), Some(end)) if start < end => format!("{}{}", &error[..start], &error[end..]),
+        _ => error.to_owned(),
+    }
+}
+
 fn compare(c: &Case) -> Result<(), TestCaseError> {
     let repo = checkout()?;
     build(&repo, c)?;
@@ -369,8 +380,14 @@ fn compare(c: &Case) -> Result<(), TestCaseError> {
         }
         None => Value::Null,
     };
-    let rust_result: Value =
+    let mut rust_result: Value =
         serde_json::from_str(&result.to_js().stringify(None).unwrap_or_default()).map_err(fail)?;
+    // Divergence: uncorrelated-names-differs
+    if support::declared("uncorrelated-names-differs") {
+        if let Some(Value::String(error)) = rust_result.get_mut("error") {
+            *error = without_differs(error);
+        }
+    }
     let rust = json!({ "exitCode": result.exit_code(), "result": rust_result, "correlation": correlation });
     prop_assert_eq!(reply, rust, "{:?}", c);
     Ok(())

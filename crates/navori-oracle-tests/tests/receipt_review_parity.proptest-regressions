@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 1ebef0503e4bfd79f76ada0af23548daaa8440b92aabc7f396bd64a6555c41ae # shrinks to c = Case { commit_on_feat: false, modify_a: false, add_c: false, delete_b: false, lock: false, gate: 0, check_gate: 1, review: Approved, edit_after_seal: false, receipt: false, consumed: false, include_consumed: false, version: 1, other_feature: false, header_gate: 0, header_inputs: false, records: [0, 0, 0, 0, 0, 0], malformed: false }
