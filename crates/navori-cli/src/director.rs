@@ -268,9 +268,18 @@ pub fn run_log(call: &NativeCall<'_>) -> Outcome {
     Outcome::Exit(log(call.args).emit())
 }
 
-/// `director queue` (the list).
+/// `director queue` (the list). Like [`run_group`], `add` or `resolve` reaches it only when
+/// their own manifest entry is missing, so they are handed on.
 #[must_use]
 pub fn run_queue(call: &NativeCall<'_>) -> Outcome {
+    let sub = call.args.get(2).and_then(|arg| arg.to_str());
+    if QUEUE
+        .sub_commands
+        .iter()
+        .any(|(name, _)| Some(*name) == sub)
+    {
+        return Outcome::Delegate;
+    }
     Outcome::Exit(queue_list(call.args).emit())
 }
 
