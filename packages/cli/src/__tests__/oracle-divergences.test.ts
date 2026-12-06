@@ -205,6 +205,27 @@ describe("applyCli", () => {
     rustTests: [],
   });
 
+  it("fingerprints a byte difference without its offset or stream sizes (#1938)", () => {
+    const at = (offset: number, ts: number, rust: number, excerpt: string): Diff[] => [
+      {
+        kind: "stdout",
+        detail: `first difference at byte ${offset} (ts ${ts} bytes, rust ${rust} bytes): ${excerpt}`,
+      },
+    ];
+    const same = 'ts "◇  Next steps" vs rust "▲  Render pending"';
+    // the same divergence after host-dependent text of another length
+    expect(mod.fingerprint(at(9457, 11608, 11749, same))).toBe(
+      mod.fingerprint(at(9012, 11163, 11304, same)),
+    );
+    // a different divergence is still CHANGED
+    expect(mod.fingerprint(at(9457, 11608, 11749, same))).not.toBe(
+      mod.fingerprint(at(9457, 11608, 11749, 'ts "◇  Next steps" vs rust "▲  Render failed"')),
+    );
+    // the stream is part of the fingerprint
+    const [only] = at(1, 2, 3, same);
+    expect(mod.fingerprint([only])).not.toBe(mod.fingerprint([{ ...only, kind: "stderr" }]));
+  });
+
   it("declares a case whose diff matches the fingerprint", () => {
     const out = mod.applyCli(
       [entry(mod.fingerprint(diffs))],
