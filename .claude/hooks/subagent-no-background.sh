@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:d1a43676ed05919275bd09a6758a5017752caec0f298df5eb7c536c476d11b9b impl=sha256:ca9605ef3b5f2e9443f6b16d1a276322599c289ca00b1a2d88ec9b48f2ab2043
-# navori:managed start id="subagent-no-background-base" hash="2a10869b" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:c32a320accaaaf6be8640a37d6b388424fbcf58f4f8404eb52e85e6ff5ad4a22 impl=sha256:1523927cb04cc8c99407d9c44caafc1c666a452be87c2c742346a57786c49bda
+# navori:managed start id="subagent-no-background-base" hash="e46a0f63" version="0.13.0" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -56,14 +56,15 @@ fi
 # sandbox: `sh -c 'x &'`, `eval`, and obfuscation are out of reach, exactly as
 # in `guard-destructive.sh`. Oversize input is blocked, never waved through.
 #
-# KNOWN, ACCEPTED LIMITATION — the fail-open gotcha. `payload_field`'s sed
-# fallback (`_partials/extract-cmd.sh`) only matches a QUOTED JSON STRING
-# value; `tool_input.run_in_background` is a JSON BOOLEAN (unquoted `true`),
-# so when neither `jq` nor `node` is on the host, the sed fallback returns
-# empty and this hook reads that as "not backgrounded" — it FAILS OPEN. Same
-# fail-open philosophy this repo already documents explicitly
-# (`implementer-no-markdown.sh`, `guard-destructive.sh`'s own header): an
-# accepted, precedented tradeoff, not an oversight.
+# THE BOOLEAN WITHOUT jq OR node (#1918). `payload_field`'s sed fallback
+# (`_partials/extract-cmd.sh`) only matches a QUOTED JSON STRING value, and
+# `tool_input.run_in_background` is a JSON BOOLEAN (unquoted `true`), so there
+# the extracted value is empty. When it is empty this hook reads the raw
+# payload for `"run_in_background"` `:` `true` (optional spaces, `true` ending
+# at a non-identifier byte or the line end) and blocks. Inside a JSON string
+# the quote before the key is `\"`, so a command that merely QUOTES the key
+# never matches; a crafted duplicate or nested key errs toward block. `false`,
+# `null`, absent and the string "true" are unchanged.
 #
 # CODEX. The script still renders to `.codex/hooks/` (generic asset copy,
 # `placeHook`), but it is NOT wired into Codex's `config.toml`
@@ -994,6 +995,18 @@ esac
 
 if [ "$navori_bg" = "true" ]; then
   block "Bash run_in_background dentro de un subagente"
+fi
+# The sed fallback cannot extract a JSON boolean (#1918), so `$navori_bg` is empty there: read the raw
+# payload. Fork-free presence test first, then one grep (the quote before the key is `"` here, never
+# the `\"` of a quoted mention inside a string; a crafted duplicate or nested key errs toward block).
+if [ -z "$navori_bg" ]; then
+  case "$payload" in
+    *'"run_in_background"'*)
+      if printf '%s' "$payload" | LC_ALL=C grep -qE '"run_in_background"[[:space:]]*:[[:space:]]*true([^[:alnum:]_]|$)'; then
+        block "Bash run_in_background dentro de un subagente"
+      fi
+      ;;
+  esac
 fi
 
 # SHELL LANE. `cmd` is read only here, past the cheap gates above: a payload with no command has
