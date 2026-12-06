@@ -222,8 +222,10 @@ describe("applyCli", () => {
       mod.fingerprint(at(9457, 11608, 11749, 'ts "◇  Next steps" vs rust "▲  Render failed"')),
     );
     // the stream is part of the fingerprint
-    const [only] = at(1, 2, 3, same);
-    expect(mod.fingerprint([only])).not.toBe(mod.fingerprint([{ ...only, kind: "stderr" }]));
+    const detail = `first difference at byte 1 (ts 2 bytes, rust 3 bytes): ${same}`;
+    expect(mod.fingerprint([{ kind: "stdout", detail }])).not.toBe(
+      mod.fingerprint([{ kind: "stderr", detail }]),
+    );
   });
 
   it("declares a case whose diff matches the fingerprint", () => {
