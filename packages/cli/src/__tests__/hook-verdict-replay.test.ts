@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   chmodSync,
   existsSync,
@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
 import { activeDeps } from "../lib/render/native-hook.ts";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { emptyRepo, type RepoTemplate } from "./helpers/repo-template.ts";
 import { runHookBatch, runHookIsolated } from "./helpers/hook-batch.ts";
 import {
   normalizeCorpusText,
@@ -161,6 +162,12 @@ const replayPath = resolve(
 
 const mkdirp = (path: string): void => void mkdirSync(path, { recursive: true });
 const dirs: string[] = [];
+let repoTemplate: RepoTemplate;
+beforeAll(() => {
+  repoTemplate = emptyRepo({ prefix: "navori-replay-repo-" });
+});
+afterAll(() => repoTemplate.dispose());
+
 const tmp = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "navori-replay-test-"));
   dirs.push(dir);
@@ -411,6 +418,30 @@ describe("native hook replay transport", () => {
     const sizes = slices.map((s) => s.length);
     expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
     expect(replay.shardCases(corpus, undefined)).toBe(corpus);
+  });
+
+  // #1944: a rejected call must not wait for the heavy-job lock.
+  it("rejects a zero selection promptly while a live holder owns the heavy lock", () => {
+    const repo = repoTemplate.copy();
+    mkdirSync(join(repo, ".git/navori"));
+    const holder = {
+      v: 1,
+      pid: process.pid,
+      job: "other",
+      worktree: "/wt",
+      since: "2026-12-06T10:00:00.000Z",
+    };
+    writeFileSync(join(repo, ".git/navori/heavy.lock"), `${JSON.stringify(holder)}\n`);
+    // GIT_DIR points the script's git lookups at the temp repo, whose lock is held by this process.
+    const output = spawnSync(process.execPath, [replayPath, "--only", "no-such-hook.sh"], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: { ...process.env, GIT_DIR: join(repo, ".git") },
+    });
+    expect(output.error).toBeUndefined();
+    expect(output.status).toBe(1);
+    expect(output.stderr).toContain("no corpus cases");
+    expect(output.stderr).not.toContain("waiting for");
   });
 
   // Covers: R11
