@@ -304,6 +304,7 @@
     "reason": "A changed-after-review warning names the identity fields that changed ('; differs: base'), so the cause is not deduced by hand; the pinned TS prints the correlation only.",
     "kind": "module",
     "tests": [
+      "plan_resume_parity",
       "receipt_review_parity"
     ],
     "rustTests": [
