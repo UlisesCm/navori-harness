@@ -248,9 +248,37 @@ export function coverageRows(cases, observed) {
 
 const sh = (text, token, value) => text.replaceAll(token, value);
 
+/**
+ * A fresh directory under `parent` whose name adds only digits to `prefix`. `mkdtemp`'s random
+ * letters can spell a token of guard-destructive's fast filter (`rm`, `sed`, `tee`, ...): a copy
+ * whose path then holds one takes the full analysis and its audit event changes from `skip` to
+ * `allow`, so the replay went red at random (#1892).
+ * @param {string} prefix
+ * @param {string} [parent]
+ * @returns {string}
+ */
+export function digitTempDir(prefix, parent = tmpdir()) {
+  for (let attempt = 0; ; attempt++) {
+    const dir = join(parent, `${prefix}${process.pid}-${Date.now()}-${attempt}`);
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      return dir;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/**
+ * Parent of every scratch root: fixed, never the inherited `TMPDIR`. The case cwd reaches the hook
+ * payload, and a random parent (vitest's `navori-test-file-XXXXXX`) can spell a word of
+ * autonomy-guard's cheap gate (`-R`, `api`, `tag`...), turning its `exit 0` into a logged `allow`.
+ */
+export const SCRATCH_PARENT = "/tmp";
+
 /** Scratch project, tmp, home, empty cwd and local `navori` bin shared by every replay run. */
 export function createScratch() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "navori-replay-")));
+  const root = realpathSync(digitTempDir("navori-replay-", SCRATCH_PARENT));
   const dirs = { root, project: join(root, "project"), tmp: join(root, "tmp"), home: join(root, "home"), none: join(root, "none"), bin: join(root, "bin"), nodeBin: join(root, "node-bin"), audits: join(root, "audits") };
   for (const dir of [dirs.project, dirs.tmp, dirs.home, dirs.none, dirs.bin, dirs.nodeBin]) mkdirSync(dir, { recursive: true });
   symlinkSync(process.execPath, join(dirs.nodeBin, "node"));
