@@ -320,5 +320,19 @@
       "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_codex",
       "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_pi"
     ]
+  },
+  {
+    "id": "uncorrelated-names-differs",
+    "ref": "#1930",
+    "introducedBy": "7b5a5fabfe92addc334f5bcccd638bde8f60ee69",
+    "reason": "A changed-after-review warning names the identity fields that changed ('; differs: base'), so the cause is not deduced by hand; the pinned TS prints the correlation only.",
+    "kind": "module",
+    "tests": [
+      "plan_resume_parity",
+      "receipt_review_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/handoff/review_evidence.rs::uncorrelated_message_names_the_fields_that_differ"
+    ]
   }
 ]

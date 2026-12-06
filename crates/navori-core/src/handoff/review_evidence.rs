@@ -816,23 +816,55 @@ pub fn review_evidence_warning(
     {
         return Ok(Some(format!("{name} does not approve this feature")));
     }
-    let (checked, ok) = match options {
-        Some(_) => (
-            correlate_review(root, &sidecar, options, env)?.correlation,
-            "correlated",
+    let (checked, ok, differs) = match options {
+        Some(_) => {
+            let found = correlate_review(root, &sidecar, options, env)?;
+            (found.correlation, "correlated", found.differs)
+        }
+        None => (
+            check_sealed_evidence(root, &sidecar)?.status(),
+            "sealed",
+            Vec::new(),
         ),
-        None => (check_sealed_evidence(root, &sidecar)?.status(), "sealed"),
     };
-    Ok((checked != ok).then(|| {
-        format!(
-            "{name} has no current independent evidence ({checked}); the review is uncorrelated"
-        )
-    }))
+    Ok((checked != ok).then(|| uncorrelated_message(&name, checked, &differs)))
+}
+
+/// The warning for a review that is not current. Names the identity fields that changed, so a
+/// `changed-after-review` says why without re-deriving it (#1930).
+fn uncorrelated_message(name: &str, checked: &str, differs: &[&str]) -> String {
+    let detail = if differs.is_empty() {
+        checked.to_owned()
+    } else {
+        format!("{checked}; differs: {}", differs.join(", "))
+    };
+    format!("{name} has no current independent evidence ({detail}); the review is uncorrelated")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Divergence: uncorrelated-names-differs
+    #[test]
+    fn uncorrelated_message_names_the_fields_that_differ() {
+        assert_eq!(
+            uncorrelated_message("review_f.json", "changed-after-review", &["base"]),
+            "review_f.json has no current independent evidence (changed-after-review; differs: base); the review is uncorrelated"
+        );
+        assert_eq!(
+            uncorrelated_message(
+                "review_f.json",
+                "changed-after-review",
+                &["fingerprint", "base"]
+            ),
+            "review_f.json has no current independent evidence (changed-after-review; differs: fingerprint, base); the review is uncorrelated"
+        );
+        assert_eq!(
+            uncorrelated_message("review_f.json", "missing", &[]),
+            "review_f.json has no current independent evidence (missing); the review is uncorrelated"
+        );
+    }
 
     #[test]
     fn iso_and_uuid_follow_the_ts_patterns() {
