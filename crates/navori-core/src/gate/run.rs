@@ -34,6 +34,7 @@ use crate::gate::cache::{
     pass_sentinel, record_green, toolchain,
 };
 use crate::gate::summary::{render_verdict, sentinel_line};
+use crate::heavy_lock::{self, Acquired};
 use crate::integrity::is_js_whitespace;
 use crate::js_json::JsValue;
 use crate::lockfile::LockOptions;
@@ -985,6 +986,27 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
             }
         }
     }
+    // #1944: only a full run that missed the cache is heavy; it waits its turn before it names its
+    // log, and holds the lock through the record. `gate fast` and cache hits never get here.
+    let heavy = (kind == GateKind::Full)
+        .then(|| heavy_lock::acquire(&repo, "gate full", req.env, &mut heavy_lock::sleep_wait));
+    let chain_env: Vec<(OsString, OsString)>;
+    let chain_env: &Env = match &heavy {
+        Some(Acquired::Held(guard)) => {
+            chain_env = req
+                .env
+                .iter()
+                .filter(|(key, _)| key != heavy_lock::HOLDER_VAR)
+                .cloned()
+                .chain([(
+                    OsString::from(heavy_lock::HOLDER_VAR),
+                    OsString::from(guard.pid().to_string()),
+                )])
+                .collect();
+            &chain_env
+        }
+        _ => req.env,
+    };
     let now = req.instant();
     let name = format!("{}-{}.log", kind.name(), timestamp(now));
     let log_path = dir.join(&name);
@@ -1000,7 +1022,7 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
         // `ensureStateDirectory` and `openSync` throw uncaught.
         return crash(plan.warnings, "cannot create the gate log");
     };
-    let result = run_chain(&plan.gate, repo_text, &log, req.env);
+    let result = run_chain(&plan.gate, repo_text, &log, chain_env);
     drop(log);
     let ran = Ran {
         repo: &repo,

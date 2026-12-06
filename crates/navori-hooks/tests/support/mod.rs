@@ -1,6 +1,11 @@
 //! Helpers shared by the hook test targets that compare against the live shell.
 
+#![allow(dead_code, reason = "each test binary uses a part of it")]
+
 use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
@@ -33,4 +38,22 @@ pub fn bash_dialect() -> Result<ShellDialect, Box<dyn Error>> {
         .as_ref()
         .copied()
         .map_err(|error| error.clone().into())
+}
+
+/// Install `body` at `path` as an executable that this process never held open for writing.
+/// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
+/// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY
+/// ("Text file busy"). `/bin/cp` writes the file in its own process, which never forks.
+pub fn install_executable(path: &Path, body: &str, mode: u32) -> Result<(), Box<dyn Error>> {
+    let mut staged = path.as_os_str().to_owned();
+    staged.push(".staged");
+    let staged = PathBuf::from(staged);
+    fs::write(&staged, body)?;
+    let status = Command::new("/bin/cp").arg(&staged).arg(path).status()?;
+    fs::remove_file(&staged)?;
+    if !status.success() {
+        return Err(format!("cp exited with {status}").into());
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    Ok(())
 }

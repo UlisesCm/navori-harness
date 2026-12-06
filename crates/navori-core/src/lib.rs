@@ -26,6 +26,7 @@ pub mod diff;
 pub mod fs;
 pub mod gate;
 pub mod handoff;
+pub mod heavy_lock;
 pub mod http;
 pub mod i18n;
 pub mod integrity;

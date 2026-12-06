@@ -188,6 +188,52 @@ fn rust_plan(root: &Path, text: &str, orchestrator: bool, engine: Option<&str>) 
     }))
 }
 
+/// Divergence `autonomia-block-and-director-skill`: with `autonomy.mode: orchestrated` Rust plans
+/// the `director` skill on every engine and the pinned TS roster has none, so the plans agree once
+/// that one skill is taken out; without the key (or off, routine) they agree as they are.
+#[test]
+fn director_skill_is_the_only_native_addition() -> Result<(), String> {
+    assert!(support::declared("autonomia-block-and-director-skill"));
+    let root = std::env::temp_dir().join(format!("navori-harness-plan-dir-{}", std::process::id()));
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    let base = r#"{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es""#;
+    std::fs::write(root.join("navori.config.json"), format!("{base}}}"))
+        .map_err(|e| e.to_string())?;
+    for engine in [None, Some("claude"), Some("codex"), Some("pi")] {
+        let ts = NODE.ask(
+            &json!({ "root": root.to_string_lossy(), "orchestrator": true, "engine": engine }),
+        )?;
+        for (mode, director) in [
+            (
+                r#","autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}"#,
+                true,
+            ),
+            (r#","autonomy":{"mode":"routine"}"#, false),
+            (r#","autonomy":{"mode":"off"}"#, false),
+            ("", false),
+        ] {
+            let text = format!("{base}{mode}}}");
+            let mut rust = rust_plan(&root, &text, true, engine)
+                .ok_or_else(|| format!("rust declined {text}"))?;
+            let skills = rust["skills"].as_array_mut().ok_or("skills")?;
+            let at = skills.iter().position(|s| s[0] == "director");
+            assert_eq!(at.is_some(), director, "{text} {engine:?}");
+            if let Some(at) = at {
+                skills.remove(at);
+            }
+            // The hook list differs only by the key-gated `autonomy-guard`, a separate native row.
+            let mut ts = ts.clone();
+            for plan in [&mut rust, &mut ts] {
+                if let Some(hooks) = plan["hooks"].as_array_mut() {
+                    hooks.retain(|h| h[0] != "autonomy-guard");
+                }
+            }
+            assert_eq!(ts, rust, "{text} {engine:?}");
+        }
+    }
+    Ok(())
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(800))]
 

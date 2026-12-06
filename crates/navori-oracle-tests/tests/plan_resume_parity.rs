@@ -337,10 +337,33 @@ fn compare(c: &Case) -> Result<Value, TestCaseError> {
         config: &config_facts,
     })
     .ok_or_else(|| fail(format!("delegated: {c:?}")))?;
-    let rust: Value =
+    let mut rust: Value =
         serde_json::from_str(&rust.stringify(None).unwrap_or_default()).map_err(fail)?;
+    // Divergence: uncorrelated-names-differs
+    if support::declared("uncorrelated-names-differs") {
+        strip_differs(&mut rust);
+    }
     prop_assert_eq!(&reply, &rust, "{:?}", c);
     Ok(rust)
+}
+
+/// Drops the `; differs: ...` detail dev added after the pin (#1930) from every string, so the
+/// pinned TS reason compares equal.
+fn strip_differs(value: &mut Value) {
+    match value {
+        Value::String(text) => {
+            if let (Some(start), Some(end)) = (
+                text.find("; differs: "),
+                text.find("); the review is uncorrelated"),
+            ) && start < end
+            {
+                *text = format!("{}{}", &text[..start], &text[end..]);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(strip_differs),
+        Value::Object(map) => map.values_mut().for_each(strip_differs),
+        _ => {}
+    }
 }
 
 proptest! {

@@ -66,6 +66,17 @@ pub const WORKFLOW_SKILLS: [&str; 11] = [
     "context-intake",
 ];
 
+/// Skills the native renderer adds and the frozen roster lacks (spec 0073 E4, divergence
+/// `autonomia-block-and-director-skill`): `director`, only with `autonomy.mode == "orchestrated"`,
+/// on every engine (the doctrine; only Claude and Pi get the effect).
+pub const NATIVE_SKILLS: [&str; 1] = ["director"];
+
+/// Whether a [`NATIVE_SKILLS`] skill is rendered for `config`.
+#[must_use]
+pub fn is_native_skill_enabled(config: &JsValue, id: &str) -> bool {
+    id != "director" || resolve_condition(config, crate::render::plan::AUTONOMIA_CONDITION)
+}
+
 /// `WORKFLOW_SKILL_ENGINES` and `HOOK_ENGINES`: units that ship only to the engines listed.
 fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
     match id {
@@ -76,6 +87,8 @@ fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
         "master-plan-context" => Some(&["claude", "codex"]),
         "role-guard" | "engram-write-guard" => Some(&["codex"]),
         "pii-egress-guard" => Some(&["claude"]),
+        // Spec 0073 R6: only with the `autonomy` key, and never on Codex.
+        "autonomy-guard" => Some(&["claude", "pi"]),
         _ => None,
     }
 }
@@ -385,6 +398,12 @@ pub fn resolve_harness_plan(
             .filter(|id| in_engine_scope(id, engine) && is_workflow_skill_enabled(config, id))
             .map(|id| unit(id, format!("skills/{id}.md"), (*id).to_owned())),
     );
+    plan.skills.extend(
+        NATIVE_SKILLS
+            .iter()
+            .filter(|id| is_native_skill_enabled(config, id))
+            .map(|id| unit(id, format!("skills/{id}.md"), (*id).to_owned())),
+    );
     let mut seen: BTreeSet<String> = plan.skills.iter().map(|s| s.id.clone()).collect();
     for extra in extras(preset, "skills") {
         let (Some(preset), Some(id), Some(rel)) =
@@ -437,6 +456,9 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
+    if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
+        hooks.push("autonomy-guard");
+    }
     if is_agent_enabled(config, "publisher") {
         hooks.push("pr-publisher-confirm");
     }
@@ -477,7 +499,7 @@ pub fn resolve_harness_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::{GATED_HOOK_IDS, is_hook_enabled};
+    use super::{GATED_HOOK_IDS, is_hook_enabled, resolve_harness_plan};
     use crate::js_json::{JsValue, parse};
     use crate::render::assets;
 
@@ -509,6 +531,24 @@ mod tests {
                 is_hook_enabled(&on, id, None),
                 "{id} is off with every opt-in"
             );
+        }
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn director_skill_is_planned_on_every_engine_only_when_orchestrated() {
+        let on = config(r#"{"autonomy":{"mode":"orchestrated"}}"#);
+        for engine in [None, Some("claude"), Some("codex"), Some("pi")] {
+            let skills = resolve_harness_plan(&on, None, true, engine).skills;
+            assert!(skills.iter().any(|s| s.id == "director"), "{engine:?}");
+        }
+        for off in [
+            "{}",
+            r#"{"autonomy":{"mode":"off"}}"#,
+            r#"{"autonomy":{"mode":"routine"}}"#,
+        ] {
+            let skills = resolve_harness_plan(&config(off), None, true, Some("claude")).skills;
+            assert!(!skills.iter().any(|s| s.id == "director"), "{off}");
         }
     }
 }

@@ -9,9 +9,11 @@ use crate::integrity::is_js_whitespace;
 use crate::markers::{CommentStyle, locate_managed_blocks};
 
 /// `managedBlockCeilings()`: rendered block id → word ceiling, markers included.
-pub const CEILINGS: [(&str, usize); 30] = [
+pub const CEILINGS: [(&str, usize); 31] = [
     ("navori-agents", 3142),
     ("arranque-sesion", 200),
+    // Native only (spec 0073 E4, divergence `autonomia-block-and-director-skill`): not in the TS.
+    ("autonomia", 300),
     ("claude-apendice", 153),
     ("code-discovery-routing", 159),
     ("codex-cross-review", 146),
