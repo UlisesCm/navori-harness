@@ -56,6 +56,7 @@ type CorpusCase = Case & {
   };
 };
 interface Replay {
+  digitTempDir: (prefix: string, parent?: string) => string;
   readCorpus: () => CorpusCase[];
   parseReplayArgs: (args: string[]) => {
     impl: "shell" | "rust";
@@ -96,7 +97,8 @@ interface Replay {
   withActiveSession: (input: string) => string;
   nativeCaseEnv: (env: Record<string, string>, platform?: string) => Record<string, string>;
   signedAssets: () => Promise<string>;
-  createScratch: () => { cleanup: () => void };
+  createScratch: () => { root: string; cleanup: () => void };
+  SCRATCH_PARENT: string;
   runMode: (
     cases: Case[],
     mode: "off" | "active",
@@ -272,6 +274,43 @@ describe("native hook replay transport", () => {
   });
 
   // Covers: R11
+  // #1892: mkdtemp's random letters could spell a guard-destructive filter token (rm, sed, tee...)
+  it("names the scratch root with digits only, so no run spells a rule token", () => {
+    const parent = mkdtempSync(join(tmpdir(), "replay-digits-"));
+    try {
+      const first = replay.digitTempDir("navori-replay-", parent);
+      const second = replay.digitTempDir("navori-replay-", parent);
+      expect(first).not.toBe(second);
+      for (const dir of [first, second]) {
+        expect(existsSync(dir)).toBe(true);
+        expect(basename(dir)).toMatch(/^navori-replay-[0-9-]+$/);
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  // Covers: R11
+  // The case cwd reaches the payload: an inherited TMPDIR holding "-R" passed autonomy-guard's cheap gate.
+  it("roots the scratch under a fixed parent, never under the inherited TMPDIR", () => {
+    const inherited = mkdtempSync(join(tmpdir(), "x-Rapi-"));
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = inherited;
+    try {
+      const scratch = replay.createScratch();
+      try {
+        expect(scratch.root.startsWith(`${realpathSync(replay.SCRATCH_PARENT)}/`)).toBe(true);
+        expect(scratch.root.startsWith(realpathSync(inherited))).toBe(false);
+      } finally {
+        scratch.cleanup();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      rmSync(inherited, { recursive: true, force: true });
+    }
+  });
+
   it("selects the same 232 corpus cases for a bare hook id and its .sh filename", () => {
     const short = replay.parseReplayArgs([
       "--impl",
