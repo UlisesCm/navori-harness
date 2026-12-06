@@ -183,7 +183,7 @@ plane" no longer applies. These rules hold after the cutover:
    rule carries a dated origin and a class: (a) for the director or (c) for the repository owner. The class (c)
    floor (`main`, `npm`, `tags`, `releases`, `accept-spec`, `change-invariant`, `level2-design`,
    `escalation-reset`, `irreversible-or-scope`) cannot be removed or downgraded. Editing the flight
-   rules or the project config always asks.
+   rules or the project config always asks. The `autonomy-guard` hook ships in `shadow`: the shell form decides, and the native port's activation comes in E3/E4.
    This is a seatbelt against skipping a step by accident, not a boundary: the agent runs as the
    same user and can forge a marker or publish through a script; a process that forges `HOME`,
    `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or another repository. Rulesets
