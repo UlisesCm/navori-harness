@@ -9,6 +9,7 @@ pub mod backup;
 pub(crate) mod clack;
 pub mod commands;
 pub mod delegate;
+pub mod director;
 pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
@@ -24,6 +25,7 @@ pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
 pub mod journal;
 pub(crate) mod js_path;
+pub mod merge;
 pub mod migrations;
 pub mod model_advisor;
 pub(crate) mod native_io;
@@ -132,6 +134,50 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["autonomy"],
         run: autonomy::run_group,
+    },
+    NativeCommand {
+        path: &["director", "status"],
+        run: director::run_status,
+    },
+    NativeCommand {
+        path: &["director", "verify"],
+        run: director::run_verify,
+    },
+    NativeCommand {
+        path: &["director", "log"],
+        run: director::run_log,
+    },
+    NativeCommand {
+        path: &["director", "queue", "add"],
+        run: director::run_queue_add,
+    },
+    NativeCommand {
+        path: &["director", "queue", "resolve"],
+        run: director::run_queue_resolve,
+    },
+    NativeCommand {
+        path: &["director", "queue"],
+        run: director::run_queue,
+    },
+    NativeCommand {
+        path: &["director", "report"],
+        run: director::run_report,
+    },
+    NativeCommand {
+        path: &["director", "inbox"],
+        run: director::run_inbox,
+    },
+    NativeCommand {
+        path: &["director", "release"],
+        run: director::run_release,
+    },
+    NativeCommand {
+        path: &["director"],
+        run: director::run_group,
+    },
+    NativeCommand {
+        path: &["merge"],
+        run: merge::run_merge,
     },
     NativeCommand {
         path: &["gate"],

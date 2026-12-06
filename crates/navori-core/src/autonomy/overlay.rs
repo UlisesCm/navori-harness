@@ -29,6 +29,27 @@ const ASK: [&str; 6] = [
 /// Allow: reading the effective level.
 const ALLOW: [&str; 1] = ["Bash(navori autonomy status*)"];
 
+/// Under `mode: orchestrated`, `navori merge` is the only autonomous merge: it re-reads the
+/// conditions of R4 itself, so running it needs no question. The raw `gh pr merge` stays in `ask`.
+const MERGE: &str = "Bash(navori merge:*)";
+
+/// Under `mode: orchestrated` only the director's read-only commands run without a question. The
+/// writers (`log`, `queue add`, `report`) ask: a subagent inherits the director's session id, so an
+/// auto-allowed writer could forge the second review. `queue resolve` and `release` also check for
+/// a terminal themselves, and `ask` wins over `allow`.
+const DIRECTOR_ALLOW: [&str; 3] = [
+    "Bash(navori director status*)",
+    "Bash(navori director inbox*)",
+    "Bash(navori director verify*)",
+];
+const DIRECTOR_ASK: [&str; 5] = [
+    "Bash(navori director log*)",
+    "Bash(navori director queue add*)",
+    "Bash(navori director report*)",
+    "Bash(navori director queue resolve*)",
+    "Bash(navori director release*)",
+];
+
 /// Under `mode: orchestrated` (read from the config, without waiting for consent) creating an
 /// issue in the project's own repository is low risk: the rule leaves `ask` and joins `allow`.
 /// Without valid consent the only protection of that call is the `comment-draft-confirm` hook.
@@ -78,14 +99,18 @@ pub fn permission_overlay(config: &JsValue) -> Option<Overlay> {
         let orchestrated = is_orchestrated(config);
         let mut allow = ALLOW.to_vec();
         let mut ask_remove = Vec::new();
+        let mut ask = ASK.to_vec();
         if orchestrated {
             allow.push(ISSUE_CREATE);
+            allow.push(MERGE);
+            allow.extend(DIRECTOR_ALLOW);
+            ask.extend(DIRECTOR_ASK);
             ask_remove.push(ISSUE_CREATE);
         }
         Overlay {
             ask_remove,
             allow,
-            ask: ASK.to_vec(),
+            ask,
             deny: DENY.to_vec(),
         }
     })
@@ -157,6 +182,14 @@ mod tests {
             assert!(overlay.ask.contains(&"Bash(gh pr merge*)"));
             let orchestrated = mode == "orchestrated";
             assert_eq!(overlay.allow.contains(&ISSUE_CREATE), orchestrated);
+            assert_eq!(overlay.allow.contains(&MERGE), orchestrated);
+            for rule in DIRECTOR_ALLOW {
+                assert_eq!(overlay.allow.contains(&rule), orchestrated, "{mode} {rule}");
+            }
+            assert!(!overlay.allow.contains(&"Bash(navori director:*)"));
+            for rule in DIRECTOR_ASK {
+                assert_eq!(overlay.ask.contains(&rule), orchestrated, "{mode} {rule}");
+            }
             assert_eq!(overlay.ask_remove.contains(&ISSUE_CREATE), orchestrated);
             assert!(overlay.allow.contains(&"Bash(navori autonomy status*)"));
         }

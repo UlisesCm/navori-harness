@@ -282,17 +282,31 @@ pub(crate) fn truthy(value: &JsValue) -> bool {
 }
 
 /// `resolveCondition` (`marker.ts`): walks a dotted path; anything but an object stops at false.
+///
+/// Native extension (spec 0073, divergence `autonomia-block-and-director-skill`): `path=value` is
+/// true only when the value at `path` is the string `value`. The TS conditions never contain `=`.
 pub(crate) fn resolve_condition(config: &JsValue, path: &str) -> bool {
+    if let Some((path, expected)) = path.split_once('=') {
+        return matches!(
+            lookup(config, path),
+            JsValue::String(text) if text.to_rust().as_deref() == Some(expected)
+        );
+    }
+    truthy(&lookup(config, path))
+}
+
+/// The value at a dotted path, `Undefined` when any segment is missing or not an object.
+fn lookup(config: &JsValue, path: &str) -> JsValue {
     let mut cursor = config.clone();
     for segment in path.split('.') {
         cursor = match &cursor {
             JsValue::Object(object) => object.get(segment).cloned().unwrap_or(JsValue::Undefined),
             // No `CORE_MANAGED_ASSETS` condition names an index or `length`.
             JsValue::Array(_) => JsValue::Undefined,
-            _ => return false,
+            _ => return JsValue::Undefined,
         };
     }
-    truthy(&cursor)
+    cursor
 }
 
 /// `.` and `//` collapse as `path.resolve` does; `..` never appears (`safeRelPath`).
@@ -477,7 +491,23 @@ impl Planner<'_> {
                     .condition
                     .is_some_and(|condition| !resolve_condition(&self.config, condition));
             if gated_off {
-                self.removal_entry(PlanAsset::Core(*asset), "core");
+                // A native-only asset (an equality condition) the TS roster lacks leaves no entry
+                // when nothing is rendered, so a repo without the key plans byte for byte as before.
+                let native_only = asset.condition.is_some_and(|c| c.contains('='));
+                if native_only && !self.remove(asset.id) {
+                    continue;
+                }
+                if native_only {
+                    self.push(
+                        PlanAsset::Core(*asset),
+                        "core",
+                        AssetStatus::RemovedConditionFalse,
+                        None,
+                        None,
+                    );
+                } else {
+                    self.removal_entry(PlanAsset::Core(*asset), "core");
+                }
                 continue;
             }
             let (path, fallback) = resolve_asset_path(asset, &language);

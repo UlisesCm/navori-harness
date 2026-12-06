@@ -119,7 +119,18 @@
     { "path": ["autonomy", "init"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "consent"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "status"], "flags": ["cwd", "h", "help"] },
-    { "path": ["autonomy"], "flags": ["h", "help"] }
+    { "path": ["autonomy"], "flags": ["h", "help"] },
+    { "path": ["merge"], "flags": ["cwd", "feature", "h", "help"] },
+    { "path": ["director", "status"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "verify"], "flags": ["cwd", "feature", "h", "help", "merged", "pr"] },
+    { "path": ["director", "log"], "flags": ["cwd", "decision", "evidence", "h", "help", "pr", "rule", "sha"] },
+    { "path": ["director", "queue", "add"], "flags": ["cwd", "h", "help", "option", "recommend", "rule", "title", "why"] },
+    { "path": ["director", "queue", "resolve"], "flags": ["choice", "cwd", "h", "help"] },
+    { "path": ["director", "queue"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "report"], "flags": ["body-file", "cwd", "h", "help", "to"] },
+    { "path": ["director", "inbox"], "flags": ["cwd", "for", "h", "help"] },
+    { "path": ["director", "release"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director"], "flags": ["h", "help"] }
   ],
   "hooks": {
     "guard-destructive": {
@@ -221,9 +232,9 @@
       "mode": "shadow",
       "gating": true,
       "blocks": {
-        "autonomy-guard-base": "sha256:0495d6378e9745660c845b0e65129ae21567a423bd7738baba4f9a2f99359b95"
+        "autonomy-guard-base": "sha256:73ce90099e8035c02b7a6e6ebe5e61ab2b180e050f73e2c443751e4a9f75a71e"
       },
-      "impl": "sha256:fafcc4937c396e83b21e1436f536ac47102d9b7a276b7bed82c84b98a04aedf8"
+      "impl": "sha256:cccebbe63f95f49441f6b3f6fe360b71f7bc19f0c162c093c0d59bc0f79a85a0"
     },
     "pii-egress-guard": {
       "mode": "active",

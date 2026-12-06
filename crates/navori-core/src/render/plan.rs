@@ -51,6 +51,9 @@ pub struct CoreManagedAsset {
     pub layer: Option<Layer>,
 }
 
+/// Equality condition (`path=value`) that gates the `autonomia` block and the `director` skill.
+pub const AUTONOMIA_CONDITION: &str = "autonomy.mode=orchestrated";
+
 /// `CORE_MANAGED_ASSETS`, in emission order.
 pub static CORE_MANAGED_ASSETS: LazyLock<Vec<CoreManagedAsset>> = LazyLock::new(|| {
     use Audience::{Everyone, Orchestrator};
@@ -84,6 +87,16 @@ pub static CORE_MANAGED_ASSETS: LazyLock<Vec<CoreManagedAsset>> = LazyLock::new(
         ),
         ("operaciones-seguras", "en", true, None, Everyone, None),
         ("arranque-sesion", "en", true, None, Orchestrator, None),
+        // Spec 0073 E4 (divergence `autonomia-block-and-director-skill`): doctrine for the
+        // director role, rendered to every engine only with `autonomy.mode == "orchestrated"`.
+        (
+            "autonomia",
+            "en",
+            true,
+            Some(AUTONOMIA_CONDITION),
+            Orchestrator,
+            None,
+        ),
         ("sdd", "en", true, Some("sdd.enabled"), Everyone, None),
         ("intake-tickets", "en", true, None, Everyone, None),
         ("code-discovery-routing", "en", true, None, Everyone, None),
@@ -328,4 +341,87 @@ pub fn resolve_asset_path(asset: &CoreManagedAsset, language: &str) -> (String, 
         return (translated, false);
     }
     (asset.rel_path.to_owned(), base == "es")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::{AUTONOMIA_CONDITION, CORE_MANAGED_ASSETS};
+    use crate::js_json::{JsValue, parse};
+    use crate::render::block_plan::{PlanOptions, compute_render_plan, resolve_condition};
+    use crate::render::doc_budget::{CEILINGS, count_words};
+
+    fn config(text: &str) -> JsValue {
+        parse(text).unwrap_or(JsValue::Null)
+    }
+
+    fn autonomia_body(cfg: &str, engine: &str) -> Option<String> {
+        let options = PlanOptions {
+            engine: Some(engine.to_owned()),
+            ..PlanOptions::default()
+        };
+        let plan = compute_render_plan("", &config(cfg), Path::new("."), &options).ok()?;
+        plan.entries
+            .iter()
+            .find(|e| e.asset.id() == "autonomia")
+            .map(|e| e.new_content.clone().unwrap_or_default())
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn equality_condition_matches_only_the_exact_string() {
+        let on = config(r#"{"autonomy":{"mode":"orchestrated"}}"#);
+        assert!(resolve_condition(&on, AUTONOMIA_CONDITION));
+        for text in [
+            r#"{"autonomy":{"mode":"routine"}}"#,
+            r#"{"autonomy":{"mode":"off"}}"#,
+            r#"{"autonomy":{"mode":true}}"#,
+            r#"{"autonomy":"orchestrated"}"#,
+            r#"{}"#,
+        ] {
+            assert!(
+                !resolve_condition(&config(text), AUTONOMIA_CONDITION),
+                "{text}"
+            );
+        }
+        // The truthy walk is unchanged.
+        assert!(resolve_condition(&on, "autonomy.mode"));
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_renders_to_every_engine_only_when_orchestrated() {
+        let on = r#"{"name":"d","engines":["claude"],"autonomy":{"mode":"orchestrated"}}"#;
+        for engine in ["claude", "codex", "pi", "agents-md", "cursor", "copilot"] {
+            let body = autonomia_body(on, engine);
+            assert!(
+                body.is_some_and(|b| b.contains("Orchestrated autonomy")),
+                "{engine}"
+            );
+        }
+        for off in [
+            r#"{"name":"d","engines":["claude"]}"#,
+            r#"{"name":"d","engines":["claude"],"autonomy":{"mode":"off"}}"#,
+            r#"{"name":"d","engines":["claude"],"autonomy":{"mode":"routine"}}"#,
+        ] {
+            assert_eq!(autonomia_body(off, "claude"), None, "{off}");
+        }
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_block_stays_within_its_ceiling() {
+        let on = r#"{"name":"d","engines":["claude"],"autonomy":{"mode":"orchestrated"}}"#;
+        let ceiling = CEILINGS
+            .iter()
+            .find(|(id, _)| *id == "autonomia")
+            .map(|(_, c)| *c);
+        let words = autonomia_body(on, "claude").map(|b| count_words(&b));
+        assert!(
+            matches!((words, ceiling), (Some(w), Some(c)) if w <= c),
+            "{words:?} vs {ceiling:?}"
+        );
+        assert!(CORE_MANAGED_ASSETS.iter().any(|a| a.id == "autonomia"));
+    }
 }
