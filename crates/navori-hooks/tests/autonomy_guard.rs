@@ -463,6 +463,14 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
         "$n merge 12",
         "${n} merge 12",
         "n=navori; $n merge 12",
+        "env $n merge 12",
+        "env FOO=1 $n merge 12",
+        "command $n merge 12",
+        "sudo $n director log x",
+        "echo 12 | xargs $n merge",
+        "nohup $n merge 12",
+        "timeout 5 $n merge 12",
+        "echo $n merge",
     ] {
         for agent in [false, true] {
             assert_eq!(
@@ -474,7 +482,8 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
     }
     for cmd in [
         "ls src/mynavori merge",
-        "echo $n merge",
+        "git merge $branch",
+        "git merge $n",
         "cat docs/navori-notes director",
     ] {
         assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");

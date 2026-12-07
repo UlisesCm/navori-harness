@@ -374,7 +374,17 @@ impl Planner<'_> {
                     continue;
                 }
                 match navori_authorship(self.view, &rel, None, true) {
-                    Authorship::Ours | Authorship::Foreign => self.remove(rel, false),
+                    Authorship::Foreign => self.remove(rel, false),
+                    Authorship::Ours => {
+                        // #1929: user text outside the blocks is cut around, not deleted. The
+                        // note goes among the script notes, which render before `warnings`.
+                        let seen = self.out.warnings.len();
+                        if !self.kept_or_stripped(&rel, None) {
+                            self.remove(rel, false);
+                        }
+                        let notes = self.out.warnings.split_off(seen);
+                        self.out.script_warnings.extend(notes);
+                    }
                     kept => {
                         self.out.inspected += 1;
                         self.out
@@ -1002,6 +1012,104 @@ mod tests {
                 .any(|w| w == "kept .claude/agents/leader.md \u{2014} modified file"),
             "{:?}",
             out.warnings
+        );
+    }
+
+    /// A managed shell script with a verifying hash, followed by `tail`.
+    fn script_with(tail: &str) -> String {
+        let build = |hash: &str| {
+            format!(
+                "#!/usr/bin/env bash\n# navori:managed start id=\"g\" source=\"s\" version=\"{STAMP_VERSION}\" hash=\"{hash}\"\necho hi\n# navori:managed end id=\"g\"\n{tail}"
+            )
+        };
+        let draft = build("x");
+        let body = crate::markers::extract_managed_content(&draft, "g", CommentStyle::Shell);
+        build(&crate::markers::compute_managed_hash(
+            &body.unwrap_or_default(),
+        ))
+    }
+
+    /// Retirements of the disabled plugin whose only script is `.claude/scripts/g.sh`.
+    fn run_disabled_script(content: Option<String>) -> Retirements {
+        let config = config(OFF);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        let plugin = LoadedPlugin {
+            dir: "p".to_owned(),
+            manifest: JsValue::Undefined,
+            native_hook_omitted: false,
+            managed_assets: Vec::new(),
+            script_assets: vec![crate::render::plugins::PluginScript {
+                src: "g.sh".to_owned(),
+                dest: "g.sh".to_owned(),
+                exec: true,
+            }],
+            hook_extension_assets: Vec::new(),
+            skill_assets: Vec::new(),
+        };
+        let input = RetirementInput {
+            config: &config,
+            lang: Lang::Es,
+            plan: &plan,
+            preset_loaded: true,
+            disabled: std::slice::from_ref(&plugin),
+            skipped_settings: None,
+        };
+        let files: BTreeMap<String, String> = content
+            .into_iter()
+            .map(|c| (".claude/scripts/g.sh".to_owned(), c))
+            .collect();
+        plan_retirements(&Files(files), &input).unwrap_or_default()
+    }
+
+    #[test]
+    fn disabled_script_pristine_is_removed() {
+        let out = run_disabled_script(Some(script_with("")));
+        assert_eq!(out.removals.len(), 1, "{:?}", out.removals);
+        assert!(out.strips.is_empty() && out.script_warnings.is_empty());
+    }
+
+    // Divergence: retire-strip-user-text
+    #[test]
+    fn disabled_script_with_user_text_is_stripped_not_removed() {
+        let out = run_disabled_script(Some(script_with("# my own line\n")));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert_eq!(out.strips.len(), 1);
+        assert_eq!(
+            out.strips[0].content,
+            "#!/usr/bin/env bash\n# my own line\n"
+        );
+        assert_eq!(
+            out.script_warnings,
+            [stripped_warning(".claude/scripts/g.sh")]
+        );
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+    }
+
+    #[test]
+    fn disabled_script_foreign_is_still_purged() {
+        let out = run_disabled_script(Some("#!/usr/bin/env bash\necho mine\n".to_owned()));
+        assert_eq!(out.removals.len(), 1, "{:?}", out.removals);
+        assert!(out.strips.is_empty() && out.script_warnings.is_empty());
+    }
+
+    #[test]
+    fn disabled_script_modified_or_newer_is_kept() {
+        let modified = script_with("").replace("echo hi", "echo edited");
+        let out = run_disabled_script(Some(modified));
+        assert!(out.removals.is_empty() && out.strips.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            ["kept .claude/scripts/g.sh \u{2014} modified file"]
+        );
+        let newer = script_with("").replace(
+            &format!("version=\"{STAMP_VERSION}\""),
+            "version=\"999.0.0\"",
+        );
+        let out = run_disabled_script(Some(newer));
+        assert!(out.removals.is_empty() && out.strips.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            ["kept .claude/scripts/g.sh \u{2014} newer file"]
         );
     }
 }

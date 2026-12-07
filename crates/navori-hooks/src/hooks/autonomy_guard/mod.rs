@@ -149,7 +149,7 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
             r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
         )?,
         var_program: r(
-            r"^([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)",
+            r"(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)",
         )?,
         gh_api: r(&format!("{GH}api([[:space:]]|$)"))?,
         gh_any: r(r"(^|[[:space:]])gh([[:space:]]|$)")?,
