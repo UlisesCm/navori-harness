@@ -249,6 +249,25 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
 
+## Probar un paquete construido localmente
+
+Empaqueta con `node scripts/js/dist-assemble.mjs ... --pack` y luego instala los paquetes en un directorio vacío:
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` y `--platform` reciben los dos tarballs directamente. El script instala ambos tarballs en un solo
+`npm install` y luego falla, nombrando cada ruta, salvo que el binario del paquete de plataforma y las tres copias en
+`node_modules/navori/bin` (`navori`, `navori-rust`, `navori-native-hook`) sean idénticas byte a byte a `--binary`.
+Los bins que pnpm deja como lanzadores JS se omiten. El destino no debe tener `node_modules`, lockfile ni
+dependencias declaradas.
+
+Dos trampas (#1950):
+
+- Instalar solo el tarball principal trae el paquete de plataforma del registro cuando esa versión ya está publicada, así que el binario local nunca entra.
+- Reinstalar sobre un `node_modules` existente deja las copias obsoletas: el postinstall de `navori` copia el binario una sola vez, npm no reinstala un tarball sin cambios y `navori --version` no lo detecta, porque un binario del registro de la misma versión pasa.
+
 ## Rama de migración a Rust (`navori-rust` local)
 
 Estas notas vienen de la convivencia en `migration/rust` ([spec 0057](specs/0057-migracion-rust/requirements.md)).

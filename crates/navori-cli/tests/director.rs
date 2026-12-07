@@ -1053,3 +1053,17 @@ fn director_group_lists_the_subcommands_and_rejects_unknown_ones() -> TestResult
     assert_eq!(extra.status.code(), Some(1));
     Ok(())
 }
+
+#[test]
+fn queue_subcommand_help_names_the_queue_level() -> TestResult {
+    let w = World::new("queue-help")?;
+    for (sub, usage) in [
+        ("add", "director queue add"),
+        ("resolve", "director queue resolve"),
+    ] {
+        let help = w.run(&w.repo, &["director", "queue", sub, "--help"], None);
+        let screen = text(&help.stdout);
+        assert!(screen.contains(usage), "{sub}:\n{screen}");
+    }
+    Ok(())
+}
