@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { packEntries } from "./dist-assemble.mjs";
 import { isMain } from "./is-main.mjs";
 
 /** Spec 0057 R4: npm stays TS-only throughout the migration. */
@@ -57,7 +58,7 @@ if (isMain(import.meta.url)) {
     });
     if (run.error || run.status !== 0) throw new Error(run.error?.message ?? run.stderr);
     const count = checkTarball(
-      JSON.parse(run.stdout),
+      packEntries(JSON.parse(run.stdout)),
       JSON.parse(readFileSync(resolve(cwd, "package.json"), "utf8")),
       cwd,
     );
