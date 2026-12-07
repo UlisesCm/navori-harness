@@ -159,6 +159,21 @@ fn evaluate_captured(
     Ok(evaluation)
 }
 
+/// The script's `grep -qE` over the raw payload (#1918): the sed lane extracts only JSON strings, so
+/// the boolean `run_in_background` arrives empty. Per line, C-locale `[[:space:]]`, then `true` must
+/// end at a non-identifier byte or the line end. Inside a JSON string the key's quote is `\"`, so a
+/// quoted mention never matches; a crafted duplicate or nested key errs toward block.
+fn backgrounded_boolean(captured: &[u8]) -> Result<bool, Failure> {
+    let pattern = regex::bytes::RegexBuilder::new(
+        r#"(?-u)"run_in_background"[ \t\x0b\x0c\r]*:[ \t\x0b\x0c\r]*true([^A-Za-z0-9_]|$)"#,
+    )
+    .build()
+    .map_err(|error| Failure(format!("run_in_background pattern: {error}")))?;
+    Ok(captured
+        .split(|byte| *byte == b'\n')
+        .any(|line| pattern.is_match(line)))
+}
+
 /// Preserve the pure policy after extraction, independently of runtime diagnostic formatting.
 fn evaluate_fields(
     fields: &Fields,
@@ -173,6 +188,11 @@ fn evaluate_fields(
         return Ok(skip("tool_name no cubierto"));
     }
     if fields.background == "true" {
+        return Ok(result(Some(
+            "Bash run_in_background dentro de un subagente",
+        )));
+    }
+    if fields.background.is_empty() && backgrounded_boolean(captured)? {
         return Ok(result(Some(
             "Bash run_in_background dentro de un subagente",
         )));

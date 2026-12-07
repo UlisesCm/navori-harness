@@ -152,9 +152,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "subagent-no-background-base": "sha256:7a93be8ca0ca0059daac0394aa9fa5588f9109bddc602e2424e6b01c16e6e2c7"
+        "subagent-no-background-base": "sha256:513c30a8a7930ba06b85c7600f683a445f0679ece0ca47becaa4d862838bad5d"
       },
-      "impl": "sha256:15a47afb5c9dff2c6a4b851c02b0e1bc0de18f7aa839e0b6d5901f9afbd368e6"
+      "impl": "sha256:1025e3d247028525e8bdd2fecb49d30732675ff4084dbfaf06dc015e6ed77a52"
     },
     "quality-gate-pre-commit": {
       "mode": "active",

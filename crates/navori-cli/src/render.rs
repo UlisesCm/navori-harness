@@ -12,9 +12,17 @@
 //! An apply is planned in preview first, so a step that delegates does so before any write. It
 //! also delegates when `refreshRepoName` would rewrite `~/.navori/registry.json` (the TS sorts it
 //! with `localeCompare`) or when `HOME` is not usable, both before any output or effect.
+//!
+//! Presentation never decides the route: a terminal, `FORCE_COLOR` or `CI` do not delegate
+//! (the pinned TS would write a harness older than the native one for the same repo, e.g. #1610).
+//! The human report is the plain text of the core with the clack glyph painted when stdout is a
+//! terminal that takes colour ([`crate::clack::stdout_colors`]); the TS also coloured the status
+//! symbols, and with `FORCE_COLOR` or `CI` but no terminal it coloured everything, while this
+//! prints plain text. The tree, the exit code and the text do not change. Other paths still
+//! delegate (see above); only presentation does not.
 
 use std::ffi::OsString;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -189,8 +197,8 @@ pub fn gate(call: &NativeCall<'_>, base: &Path) -> Option<Admitted> {
 
 /// Whether the TS human report would print without any escape: picocolors (`isColorSupported`)
 /// and `util.styleText` (clack) both off. Only a non-TTY stdout without `FORCE_COLOR` and without
-/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies; a terminal always delegates, so
-/// the colored report stays the TS's.
+/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies. `render` no longer asks (see the
+/// module doc); `adopt` still does, and `sync` and `remove` call it with `stdout_tty = false`.
 #[must_use]
 pub fn colorless(var: impl Fn(&str) -> Option<OsString>, stdout_tty: bool) -> bool {
     let set = |name: &str| var(name).is_some_and(|value| !value.is_empty());
@@ -371,14 +379,6 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     if !conflicts.is_empty() {
         return refuse_conflicts("render", &admitted.config, admitted.args.json, &conflicts);
     }
-    if !json
-        && !colorless(
-            |name| std::env::var_os(name),
-            std::io::stdout().is_terminal(),
-        )
-    {
-        return Outcome::Delegate;
-    }
     let preview_only = admitted.args.preview();
     let cwd = admitted.args.cwd;
     let Some(cwd_text) = cwd.to_str() else {
@@ -418,8 +418,10 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
                 // The TS printed its intro before failing; the error itself escapes citty as an
                 // uncaught exception with a stack trace, which Rust does not reproduce.
                 if !json {
-                    let _ = std::io::stdout()
-                        .write_all(Clack::from_env().intro("navori render").as_bytes());
+                    let intro = Clack::from_env().intro("navori render");
+                    let _ = std::io::stdout().write_all(
+                        crate::clack::paint(&intro, crate::clack::stdout_colors()).as_bytes(),
+                    );
                 }
                 let _ = writeln!(std::io::stderr(), "{message}");
                 return Outcome::Exit(ExitCode::FAILURE);
@@ -432,7 +434,8 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         };
         format!("{text}\n")
     } else {
-        human_report(Clack::from_env(), cwd_text, &plan)
+        let report = human_report(Clack::from_env(), cwd_text, &plan);
+        crate::clack::paint(&report, crate::clack::stdout_colors())
     };
     let _ = std::io::stderr().write_all(stderr.as_bytes());
     let _ = std::io::stdout().write_all(stdout.as_bytes());
