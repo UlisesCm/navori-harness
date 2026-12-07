@@ -101,13 +101,13 @@
       "claude-plugins-en:empty-object-apply": "sha256:022a6bbfe664acb06c1c2a5cb93583a0bf42a943aa1428ad759ca61368842581",
       "claude-plugins-en:render-apply": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
       "claude-plugins-en:render-apply-json": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
-      "claude-plugins-en:resync-apply": "sha256:92e9e3f96932bac66ed34ef69cca1ab5ca1f72998b27189a18e244339a9569b6",
+      "claude-plugins-en:resync-apply": "sha256:02951ca4bce1602126a7a774154d9db822daff6e45957299aa0c2d588b5b3263",
       "claude-plugins-en:sync-apply": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
       "claude-plugins-es:coexist-apply": "sha256:0ee5e3be3f31704808137b68b3807eeb9d24744615fb7f5801bc026f8cd2dfad",
       "claude-plugins-es:empty-object-apply": "sha256:022a6bbfe664acb06c1c2a5cb93583a0bf42a943aa1428ad759ca61368842581",
       "claude-plugins-es:render-apply": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
       "claude-plugins-es:render-apply-json": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
-      "claude-plugins-es:resync-apply": "sha256:a70df8ee9c19f4e9d55207e2862ac4d79b6024b9e76e894db612bb91544102ee",
+      "claude-plugins-es:resync-apply": "sha256:02951ca4bce1602126a7a774154d9db822daff6e45957299aa0c2d588b5b3263",
       "claude-plugins-es:sync-apply": "sha256:94fed4b303d3bac0bb0bd2936a1efeb2503157dec881c84d5f957b74f3281ba8",
       "codex-codexmap:render-apply-json": "sha256:907f0bfb39f019deed8a77fbe28bcfc53d2d3459bc6075dded3d95f57ee0091d",
       "codex-trusted:render-apply": "sha256:1a61e4e12a96f7649dab24dcfc759d5d77f6a6f1c3a7d1c39647a0f759542964",
@@ -116,14 +116,14 @@
       "codex-untrusted:sync-json-apply": "sha256:17373ad70328b506f9971e95dd66510beef0729bebf025af5435934683f343c8",
       "codex:remove-unrendered": "sha256:61fbab12061dffc4e5a33ac77d6209dc6c5baba3845a01aa4d4ed65714de2d9f",
       "codex:remove-yes": "sha256:456b7e441dc2c6d5020d331cb9f00a01307f1b4a5c7c703c3f2409727924a775",
-      "doctor:gitignore-drift-en": "sha256:25c19365c27cde6bc53133732d3f3e2017481c83d8415c048785358e137150df",
-      "doctor:gitignore-drift-es": "sha256:6a99cf0acc7451ac3742aebfcb8f6717eebb4ea2c163aa6204de3869cb9affa1",
-      "doctor:hygiene-nested-state-en": "sha256:0b46a0502abea2206581bb02b14949c10b011d06fea6cd464f18c1742684a516",
-      "doctor:hygiene-nested-state-es": "sha256:8f3f7834508af9e207cc75acd43aebb9afac37d870673ff0a357737a0ba7b5c2",
-      "doctor:prettierignore-drift-en": "sha256:1d492052573ad11c246989bb3d03669e04235b6de5c29bfe8511b3c9ed55b941",
-      "doctor:prettierignore-drift-es": "sha256:8476d8fa6b1e7d370585a341ce65f1892f3bfa17333972040eb0a54d56eca935",
-      "doctor:rendered-en": "sha256:eb6df4c33012347f419693e45d02fd00704aa36f5cd7ff2ba6379893df25bf16",
-      "doctor:rendered-es": "sha256:85d20f8aa2860bd4128d7d376cbfc74073bd7b450cebaff3aade24f4ab224bd2",
+      "doctor:gitignore-drift-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
+      "doctor:gitignore-drift-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
+      "doctor:hygiene-nested-state-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
+      "doctor:hygiene-nested-state-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
+      "doctor:prettierignore-drift-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
+      "doctor:prettierignore-drift-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
+      "doctor:rendered-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
+      "doctor:rendered-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
       "drifted-block:render-apply": "sha256:301560d3919e7002a28690e8c9c7364b4aa62c8b38c4054aa9f8facf2e552739",
       "drifted-block:render-force-apply": "sha256:301560d3919e7002a28690e8c9c7364b4aa62c8b38c4054aa9f8facf2e552739",
       "foreign-blocks:render-apply": "sha256:301560d3919e7002a28690e8c9c7364b4aa62c8b38c4054aa9f8facf2e552739",
@@ -138,32 +138,32 @@
       "multi-engine-en:render-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
       "multi-engine-pi:remove-yes": "sha256:f47457410022ed199f8b632417613c2956c08ad3ef4d09b32a4fdcdfa7c29283",
       "multi-engine-pi:render-apply": "sha256:d170a9e45deeb2aec882adf0d27e4100deece4fbb99dfb5ff99d9e35c20d7fd4",
-      "multi-engine-pi:sync-after-adopt": "sha256:a276ea3bc6dfa4ab0bef4469753f62dc6071ed14f9477943c97c5654b8db98cc",
+      "multi-engine-pi:sync-after-adopt": "sha256:927a22b585f4dd439329937fbdcb02690aca80a4ade4eb9cf60068425623a3c6",
       "multi-engine-pi:sync-json-apply": "sha256:d170a9e45deeb2aec882adf0d27e4100deece4fbb99dfb5ff99d9e35c20d7fd4",
       "multi-engine:pi-foreign-writes-nothing": "sha256:7a408d768e2bc958ebdbd72751d1649d7aac910e703d769db3004fd7780b935d",
       "multi-engine:render-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
       "multi-engine:render-apply-json": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
-      "multi-engine:render-apply-twice": "sha256:62dab0fc1ed0a1122b78ed239ba12ad4f6def4153c55cf6fbe882a7831b52a75",
+      "multi-engine:render-apply-twice": "sha256:71dc3abe875b80994c625d16eb9c8da6ffd1b09d6308a553bb05117c54ec9e79",
       "multi-engine:sync-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
-      "multi-engine:sync-apply-twice": "sha256:8a3180c7edc5da8fe3f7bf0e7a7c649e01422c7e878058b528973b1e77fa94ca",
+      "multi-engine:sync-apply-twice": "sha256:2550b96699212bfe6b0372fe25f73e51bf569235d8df9d0d68b1cd8f3f3ad534",
       "multi-engine:sync-yes-keep-mine": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
       "pi-controls:remove-yes": "sha256:9a091d0f5b238a5122c456447c19e23889dd469d819401c6c8314ed7aa00b330",
       "pi-mcp:remove-yes": "sha256:3927992749adbad55b731e719b557daffec819915b30d0e5ec3d92db9aef0629",
       "pi-mcp:render-apply-json": "sha256:7d9af44020397335f45341b7f60ade652016c9260770a93262d98bcbd03db8b4",
       "pi-mcp:sync-apply": "sha256:7d9af44020397335f45341b7f60ade652016c9260770a93262d98bcbd03db8b4",
       "pi:render-apply": "sha256:b4d9b3e07d3742e6a15e203ddcba18233fce64951f19cfbedb88139ae4ba75e7",
-      "pi:render-apply-twice": "sha256:97c256e4bc34ae959d8cf1b51db610fac78562aba33bd27169c9362c027b5ea0",
+      "pi:render-apply-twice": "sha256:5ae2f8be05cd566d798cd7ddd9ab1ea502bc2b80f8f79cb82cc42461a6ad5bff",
       "pi:sync-apply": "sha256:b4d9b3e07d3742e6a15e203ddcba18233fce64951f19cfbedb88139ae4ba75e7",
-      "pi:sync-apply-twice": "sha256:6183cb88a08f980598c90096b753031deb3d148cf041cb1dc6c0af184c8fb7f5",
+      "pi:sync-apply-twice": "sha256:b90efba8da6808d7eccab56d8538423322d0c8d4bc1a83ea2bdde27ec104bbd8",
       "plan-gate:render-apply-json": "sha256:65eeccf08e249e1a5c9e066e75abbc656cab75e79ad2d18fc87f50fef1340ea6",
       "remove-plugin:remove-unrendered": "sha256:205170d1aa8e3c22009d8c9c116325ea1bd916c536bbfd8dbccd293282a1f9ee",
       "remove-plugin:remove-yes": "sha256:29db0ae69c52cacaa7634b54069259ce60f440a0c97a3946ac56c0a69e0d252e",
-      "retired-context:render-apply": "sha256:d69cb660aefe85072989f43d9c3ff6dcaa616147edfdeece6cbeb51b9a9f90b3",
-      "retired-context:render-json": "sha256:f321b6bb4d22ece34d3bb279bd6f637323b7e258ef20d52e112e186279cd1334",
-      "status:distribution-unpushed-en": "sha256:68e3103de56de311127cace3463a6d09e88d186d27f8dd2f47561b1f58443772",
-      "status:distribution-unpushed-json": "sha256:4e203241cc92b03130de8c82f4a42dd0b20e30cb6f54dc34e46fceb1013c7cdc",
-      "status:rendered-uncommitted": "sha256:e9504e213d4d3efe7159c8ed3c7bcd028fccdbd92574a19e3bbb0fcdb619b926",
-      "status:rendered-uncommitted-json": "sha256:a6a11ca1de0bc791ceb21b9d5cd6e51e52eca8314d2ac845c594512095310c39",
+      "retired-context:render-apply": "sha256:726f467f2028692bf3b97ca819fd82885b1f4c25b2983ab90fd16757d2c72c3b",
+      "retired-context:render-json": "sha256:9664fa56bbbb2d80830c3bdbefce077db895385e7fabd9008df5365c7c506d34",
+      "status:distribution-unpushed-en": "sha256:ed0143390b5552c639db30671e0ccc5362e3ffbac63d749534b73f7da962d639",
+      "status:distribution-unpushed-json": "sha256:8b0ccefc43e0d99a475e605d5095e4bff6ddb28f48fec878de9d134e3773704e",
+      "status:rendered-uncommitted": "sha256:9177f67020a65a406940691d3078f5dc95a8382f8ec4f9aa16ac938ef79dea64",
+      "status:rendered-uncommitted-json": "sha256:8b0ccefc43e0d99a475e605d5095e4bff6ddb28f48fec878de9d134e3773704e",
       "sync-conflicts:apply": "sha256:457ee71bc216a18b307fb67f338843285b3c58277a136ccf65b57b77baac991b",
       "sync-conflicts:apply-accept-new": "sha256:457ee71bc216a18b307fb67f338843285b3c58277a136ccf65b57b77baac991b",
       "sync-conflicts:apply-accept-new-files": "sha256:457ee71bc216a18b307fb67f338843285b3c58277a136ccf65b57b77baac991b",
@@ -193,8 +193,8 @@
     "reason": "Without a terminal on stdin, backup restore and migrations restore no longer take the answer from the pipe (the pinned TS reads it, exits 13 on EOF or hangs): Rust does not ask, does not read, writes nothing and exits 1 naming --yes. Decision of Ulises, 24 Nov (spec 0067 R4).",
     "kind": "cli",
     "cases": {
-      "backup:restore-r4-no-terminal": "sha256:6fdcdb9d967cdc8448e8d6caf63b8ecfb235638f7bcb3396a85057af28544985",
-      "migrations:restore-r4-no-terminal": "sha256:f9f046a63980709d625be0666db28db8dbd14d547f636024200a1fc88635e4a7"
+      "backup:restore-r4-no-terminal": "sha256:78ba04d44ec5eb2a2233a8a05af9b26003f398e89b2aed53d0e7c283bb5b00a0",
+      "migrations:restore-r4-no-terminal": "sha256:78ba04d44ec5eb2a2233a8a05af9b26003f398e89b2aed53d0e7c283bb5b00a0"
     },
     "rustTests": [
       "crates/navori-cli/src/backup.rs::restore_without_a_terminal_names_yes_and_writes_nothing",
@@ -208,7 +208,7 @@
     "reason": "Without a terminal on stdin, remove no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input with exit 0): Rust does not ask, does not read, writes nothing and exits 1 naming --yes, in the config language. Decision of Ulises, 24 Nov (spec 0067 R4).",
     "kind": "cli",
     "cases": {
-      "remove-plugin:remove-r4-no-terminal": "sha256:d2c4ee7a7a6fcd9e968bf48fcb123c6fd1ad52c84fbd1013eb1262181a2ce7b7"
+      "remove-plugin:remove-r4-no-terminal": "sha256:fa49e551dd8fc379864559291d2e3a8ce6c89c2cdf65071d476d91ba5ff41d81"
     },
     "rustTests": [
       "crates/navori-cli/src/remove.rs::without_a_terminal_it_names_yes_and_writes_nothing"
@@ -221,7 +221,7 @@
     "reason": "Enter on the remove confirmation takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps the plugin. Decision of Ulises, 24 Nov (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4, the only place where Rust and the pinned TS answer the same question differently; the PTY test pins the Enter itself.",
     "kind": "cli",
     "cases": {
-      "remove-plugin:remove-r4-no-terminal": "sha256:d2c4ee7a7a6fcd9e968bf48fcb123c6fd1ad52c84fbd1013eb1262181a2ce7b7"
+      "remove-plugin:remove-r4-no-terminal": "sha256:fa49e551dd8fc379864559291d2e3a8ce6c89c2cdf65071d476d91ba5ff41d81"
     },
     "rustTests": [
       "crates/navori-oracle-tests/tests/prompts_pty.rs::remove_enter_takes_the_default_no"
@@ -234,10 +234,10 @@
     "reason": "Without a terminal on stdin, a sync that has to ask (the conflict gate, the apply-changes gate or the --interactive resolver) no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input): Rust does not ask, does not read, writes nothing and exits 1 naming --apply/--yes and the bulk flags, in the config language, after printing the report like the TS. Decision of Ulises, 24 Nov (spec 0067 R4).",
     "kind": "cli",
     "cases": {
-      "sync-conflicts:sync-r4-no-terminal": "sha256:abe449d783bc933edd7fbae562cec133485cb94f0da56972ab328da41d9fa31c",
-      "sync-conflicts:sync-interactive-r4-no-terminal": "sha256:01f796b60a3afe5fd7420f39eceac66f7a896acf88db6688e6357e5d024ebcf5",
-      "fresh-init:sync-r4-no-terminal": "sha256:0194791a2a29cac7a48cf50e279390c79a1174ba12147d73d3137ef7eb297b41",
-      "user-content:sync-r4-no-terminal": "sha256:98d1403004cf8e3acdbeb40fd0af13e61ab204142167df97e81dbbeb363d64f0"
+      "sync-conflicts:sync-r4-no-terminal": "sha256:fdaddbc0dbcaef2ff38316b49174320e205e5745596a8f5ca9df6ae17b903aca",
+      "sync-conflicts:sync-interactive-r4-no-terminal": "sha256:6c7f010e94dcfeb0175c8b2c936ebb96420b87ce2372c9e11a6dfa4a32852d67",
+      "fresh-init:sync-r4-no-terminal": "sha256:dfa5769232b7d0397960a228120c01d1f5de3b42de193b25a4ce90f9befdf7ce",
+      "user-content:sync-r4-no-terminal": "sha256:26ba7e4b44b685178adfe48017e1e3f3e15c3a15e4671dfb22a230aebf62318e"
     },
     "rustTests": [
       "crates/navori-cli/src/sync.rs::without_a_terminal_the_first_question_is_the_guard_and_nothing_is_written",
@@ -251,7 +251,7 @@
     "reason": "Enter on the apply-changes confirmation of sync (no conflicts, pending writes) takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps everything pending. Decision of Ulises, 1 Dec (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4 that reaches that gate; the PTY test pins the Enter itself.",
     "kind": "cli",
     "cases": {
-      "fresh-init:sync-r4-no-terminal": "sha256:0194791a2a29cac7a48cf50e279390c79a1174ba12147d73d3137ef7eb297b41"
+      "fresh-init:sync-r4-no-terminal": "sha256:dfa5769232b7d0397960a228120c01d1f5de3b42de193b25a4ce90f9befdf7ce"
     },
     "rustTests": [
       "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_gate_enter_takes_the_default_no"
@@ -264,7 +264,7 @@
     "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown. The native doctor also checks the integration branch ruleset through gh (spec 0073 R9), and gh writes its device id under the home.",
     "kind": "cli",
     "cases": {
-      "doctor:autonomy-key": "sha256:c185d1a86d9b6dcd4c0884dbb8552e9f2f9fedba946e37d7767f28638b4264ce"
+      "doctor:autonomy-key": "sha256:37627f7fd0ff8ff1fe1ede76a325aa693243dae9b19e7260d7f1a19c6ea066c5"
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns"
@@ -277,9 +277,9 @@
     "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage. The root --help also lists navori merge and navori director (0073 E3), which the pinned TS lacks too.",
     "kind": "cli",
     "cases": {
-      "surface:--help": "sha256:8a909b978df717c2eb12363303369a142c154c49d13ae7f4a06c4370a8696163",
-      "cli:autonomy-root": "sha256:bc5543d7451665259b16d7f48f420ae0da93b30b7cd95478065f7b0d3cd029ed",
-      "cli:autonomy-status": "sha256:24ceed324334de4d4200e1dff2ff30dce226f41c67dfae7a738e1196b18204e3"
+      "surface:--help": "sha256:3f7ef3b5d79a4aa2fe3e3cb7932be92235678f932f26fd3923febea7f01a5909",
+      "cli:autonomy-root": "sha256:0f5be19d867c5c42a1753d7d9e55d6f8a028889954a415e5b9843aab50c9e1db",
+      "cli:autonomy-status": "sha256:45148b1688f5f33713d7c149faac1736361472866717fac9f5eafa88adf1fec4"
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
