@@ -641,3 +641,77 @@ fn an_undecodable_command_asks_or_blocks_by_permission_mode() -> TestResult {
     assert_eq!(code(read("default", Engine::Pi)?.verdict), 2);
     Ok(())
 }
+
+fn background_payload(input: &str) -> Vec<u8> {
+    format!(r#"{{"agent_id":"x","tool_name":"Bash","tool_input":{input}}}"#).into_bytes()
+}
+
+/// Every extractor x locale pair, the shell oracle's full matrix.
+fn every_profile() -> Vec<Profile> {
+    let mut profiles = Vec::new();
+    for extractor in [
+        Extractor::JqAndNode,
+        Extractor::JqOnly,
+        Extractor::Node,
+        Extractor::Sed,
+    ] {
+        for locale in [Locale::C, host_utf8_locale()] {
+            profiles.push(Profile { extractor, locale });
+        }
+    }
+    profiles
+}
+
+// Covers: #1918. The sed lane cannot extract the boolean, so the raw payload is read: `true` blocks
+// with or without spaces around ':' in every extractor and locale, shell and native agreeing.
+#[test]
+fn a_backgrounded_bash_blocks_in_every_extractor_and_locale() -> TestResult {
+    for input in [
+        r#"{"command":"echo hi","run_in_background":true}"#,
+        r#"{"run_in_background":true,"command":"echo hi"}"#,
+        r#"{"command":"echo hi","run_in_background" : true}"#,
+        "{\"command\":\"echo hi\",\"run_in_background\"\t:\ttrue}",
+        // Today's behavior, unchanged: the string "true" is extracted as `true` by every lane.
+        r#"{"command":"echo hi","run_in_background":"true"}"#,
+        r#"{"command":"echo hi","run_in_background":true }"#,
+        r#"{"command":"echo hi","run_in_background":true,"x":1}"#,
+        // A command the sed lane cannot decode: the boolean still blocks before the fail-safe.
+        r#"{"command":"a\u001b","run_in_background":true}"#,
+        r#"{"description":"caf\u00e9","command":"echo hi","run_in_background":true}"#,
+    ] {
+        let bytes = background_payload(input);
+        for profile in every_profile() {
+            let actual = evaluate(&bytes, Engine::Claude, profile)?;
+            assert_eq!(code(actual.verdict), 2, "{profile:?} {input}");
+            assert!(
+                String::from_utf8_lossy(&actual.stderr)
+                    .contains("Bash run_in_background dentro de un subagente")
+            );
+            compare_shell(&bytes, profile)?;
+        }
+    }
+    Ok(())
+}
+
+// Covers: #1918. Everything else keeps today's behavior: false, null, absent,
+// `true` glued to an identifier, and a command that only QUOTES the key (`\"` inside a string).
+#[test]
+fn only_a_real_boolean_true_is_a_background_request() -> TestResult {
+    for input in [
+        r#"{"command":"echo hi","run_in_background":false}"#,
+        r#"{"command":"echo hi","run_in_background":null}"#,
+        r#"{"command":"echo hi"}"#,
+        r#"{"command":"echo hi","run_in_background":trueish}"#,
+        r#"{"command":"echo hi","run_in_background":true_x}"#,
+        r#"{"command":"echo \"run_in_background\":true"}"#,
+        r#"{"command":"echo \"run_in_background\" : true"}"#,
+    ] {
+        let bytes = background_payload(input);
+        for profile in every_profile() {
+            let actual = evaluate(&bytes, Engine::Claude, profile)?;
+            assert_eq!(code(actual.verdict), 0, "{profile:?} {input}");
+            compare_shell(&bytes, profile)?;
+        }
+    }
+    Ok(())
+}
