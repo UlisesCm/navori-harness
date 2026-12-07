@@ -204,7 +204,7 @@ fn render_is_dispatched_only_when_an_entry_lists_it() -> TestResult {
 
 // Covers: R39
 #[test]
-fn only_a_colorless_human_report_is_native() {
+fn colorless_adopts_only_a_pipe_without_color_variables() {
     let env = |pairs: &'static [(&'static str, &'static str)]| {
         move |name: &str| {
             pairs
@@ -735,5 +735,99 @@ fn conflict_markers_json() -> TestResult {
         );
         fixture.assert_refused(&["render", "--apply", "--force"], &[("NO_COLOR", "1")])?;
     }
+    Ok(())
+}
+
+/// Presentation does not decide the route: `FORCE_COLOR` and a non-empty `CI` (stdout a pipe)
+/// used to hand `render` to the TS. Now the decoy never runs, the exit is 0 and the report and
+/// the tree are those of the plain pipe (#1960).
+#[test]
+fn force_color_and_ci_do_not_delegate_render() -> TestResult {
+    let plain = Fixture::rendered("presentation-plain")?;
+    let plain_out = plain.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(plain_out.status.code(), Some(0));
+    let report = |out: &std::process::Output, repo: &Path| {
+        String::from_utf8_lossy(&out.stdout).replace(&*repo.to_string_lossy(), "<repo>")
+    };
+    let canonical = |repo: &Path| fs::canonicalize(repo);
+    let expected = report(&plain_out, &canonical(&plain.repo)?);
+    for (label, env) in [
+        ("FORCE_COLOR", ("FORCE_COLOR", "1")),
+        ("CI", ("CI", "true")),
+    ] {
+        let fixture = Fixture::rendered(&format!("presentation-{label}"))?;
+        let out = fixture.run(&["render", "--apply"], &[env])?;
+        assert_eq!(out.status.code(), Some(0), "{label}");
+        assert!(!fixture.marker.exists(), "{label} handed the run to the TS");
+        assert_eq!(
+            report(&out, &canonical(&fixture.repo)?),
+            expected,
+            "{label}: report changed"
+        );
+        assert!(!out.stdout.contains(&0x1b), "{label}: a pipe stays plain");
+        let contents = |repo: &Path| -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn Error>> {
+            Ok(snapshot(repo)?
+                .into_iter()
+                .map(|(path, (_, _, content))| (path, content))
+                .collect())
+        };
+        assert_eq!(
+            contents(&fixture.repo)?,
+            contents(&plain.repo)?,
+            "{label}: tree changed"
+        );
+    }
+    Ok(())
+}
+
+/// `status` shares the rule: `FORCE_COLOR` and `CI` on a pipe no longer delegate it.
+#[test]
+fn status_does_not_delegate_for_presentation() -> TestResult {
+    let fixture = Fixture::rendered("status-presentation")?;
+    for env in [("FORCE_COLOR", "1"), ("CI", "true")] {
+        let out = fixture.run(&["status"], &[env])?;
+        assert!(!fixture.marker.exists(), "{env:?} handed status to the TS");
+        assert_ne!(out.status.code(), Some(97), "{env:?}");
+        assert!(!out.stdout.contains(&0x1b), "{env:?}");
+    }
+    Ok(())
+}
+
+/// `TERM=linux` makes the TS draw clack's ASCII glyphs, which `status`'s own `Clack` lacks, so a
+/// human `status` delegates; `--json` and any other `TERM` stay native.
+#[test]
+fn status_with_term_linux_delegates_unless_json() -> TestResult {
+    let fixture = Fixture::rendered("status-term-linux")?;
+    let out = fixture.run(&["status"], &[("TERM", "linux")])?;
+    assert!(fixture.marker.exists(), "TERM=linux did not delegate");
+    assert_eq!(out.status.code(), Some(97));
+    fs::remove_file(&fixture.marker)?;
+
+    let out = fixture.run(&["status"], &[("TERM", "xterm")])?;
+    assert!(!fixture.marker.exists(), "TERM=xterm delegated");
+    assert_ne!(out.status.code(), Some(97));
+
+    let out = fixture.run(&["status", "--json"], &[("TERM", "linux")])?;
+    assert!(!fixture.marker.exists(), "--json delegated");
+    assert_ne!(out.status.code(), Some(97));
+    Ok(())
+}
+
+/// `render` resolves `TERM=linux` itself: native, with the ASCII glyphs and no Unicode ones.
+#[test]
+fn render_with_term_linux_stays_native_with_ascii_glyphs() -> TestResult {
+    let fixture = Fixture::rendered("render-term-linux")?;
+    let out = fixture.run(&["render", "--apply"], &[("TERM", "linux")])?;
+    assert_eq!(out.status.code(), Some(0));
+    assert!(
+        !fixture.marker.exists(),
+        "TERM=linux handed render to the TS"
+    );
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(text.contains("navori render"), "{text}");
+    assert!(
+        !text.contains(['\u{2502}', '\u{25c7}', '\u{250c}', '\u{2514}']),
+        "Unicode glyphs under TERM=linux: {text}"
+    );
     Ok(())
 }

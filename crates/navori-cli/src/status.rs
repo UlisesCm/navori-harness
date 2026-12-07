@@ -6,7 +6,10 @@
 //! byte-identical to the TS.
 //!
 //! Delegation triggers, each decided before any output or effect:
-//! - an argv shape citty could read differently, a positional, or colored human output;
+//! - an argv shape citty could read differently or a positional (presentation does not
+//!   delegate: a terminal gets the clack glyph painted, as in `render`);
+//! - `TERM=linux` without `--json`: the TS draws clack's ASCII glyphs there and this module's
+//!   [`Clack`] only has the Unicode ones (`status` is read-only, so delegating is safe);
 //! - a config `readConfig` rejects or Rust does not model;
 //! - every branch [`compute_health_verdict`] delegates (workspaces, Codex health,
 //!   unreadable settings, presets the loader declines) and plugins the loader declines;
@@ -34,7 +37,7 @@ use navori_core::render::context::Lang;
 use navori_core::render::plugins::load_enabled_plugins;
 
 use crate::backup::parse_leaf;
-use crate::clack::{Clack, plain_output, width};
+use crate::clack::{Clack, paint, stdout_colors, width};
 use crate::native_io::{Output, json_line, member, number, object, read_config, string};
 use crate::render::pending_changes;
 use crate::{NativeCall, Outcome};
@@ -42,7 +45,8 @@ use crate::{NativeCall, Outcome};
 /// Columns clack wraps a note's message at (`getColumns()` of a non-TTY minus 6).
 const NOTE_COLUMNS: usize = 74;
 
-/// `navori status`.
+/// `navori status`. On a terminal the notes wrap at the fixed [`NOTE_COLUMNS`] (74), not at the
+/// terminal width.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
@@ -56,12 +60,19 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     }
     let options = parse_leaf(rest, &["cwd"], &["json"])?;
     let json = options.flag("json");
-    if !options.positionals.is_empty() || (!json && !plain_output()) {
+    if !options.positionals.is_empty() {
+        return None;
+    }
+    if !json && std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         return None;
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    Some(status(&cwd, json)?.emit())
+    let mut out = status(&cwd, json)?;
+    if !json {
+        out.stdout = paint(&out.stdout, stdout_colors());
+    }
+    Some(out.emit())
 }
 
 /// `wrapAnsi(text, columns, { hard: true, trim: false })` for plain text: words split on spaces,

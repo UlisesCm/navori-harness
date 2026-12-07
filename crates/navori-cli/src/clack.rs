@@ -63,7 +63,8 @@ pub(crate) fn paint(text: &str, on: bool) -> String {
 }
 
 /// Whether stdout takes colour as picocolors decides it: a terminal, no `NO_COLOR`, `TERM` not
-/// `dumb`. `FORCE_COLOR` and `CI` keep a run on the TS, so they never get here.
+/// `dumb`. `FORCE_COLOR` and `CI` are not read: on a terminal they paint like any other run, and
+/// without one the output stays plain. (`sync` and `remove` still delegate for them before this.)
 #[must_use]
 pub(crate) fn stdout_colors() -> bool {
     let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
