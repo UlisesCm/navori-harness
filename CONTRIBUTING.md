@@ -198,6 +198,8 @@ cd .claude/worktrees/<name> && bun install && claude   # or: pi
 - `worktree-reclaim` removes a worktree once it is clean, pushed and its PR is merged; the next task starts
   in a new one. Pi specifics: [docs/pi.md](docs/pi.md#parallel-sessions).
 
+Heavy local jobs share one lock per repo, across all its worktrees: `gate full` on a cache miss, `check:post-cutover`, `oracle:rust` and the hook oracle's replay. The lock is `<git common dir>/navori-heavy.lock`. A second job waits and prints `navori heavy-lock: waiting for "<job>" (pid, worktree, since)` on stderr, then starts when the holder ends. A holder whose pid is gone is taken over at once, regardless of age, but a live holder that hangs blocks its waiters. The holder exports `NAVORI_HEAVY_LOCK_HOLDER=<pid>` so its children pass through, and only while that pid matches the lock file. `gate fast`, `gate foreign` and cache hits never take the lock. To skip it, set `NAVORI_HEAVY_LOCK=off`; `GITHUB_ACTIONS=true` bypasses it automatically.
+
 ## Prose budget: what is capped and what is only reported
 
 All prose navori sends lives in each session's resident context, so it grows cumulatively: each session that learns something adds it, and nothing prunes it. There are **two startup surfaces**, deliberately treated differently.
