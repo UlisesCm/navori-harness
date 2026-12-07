@@ -134,6 +134,8 @@ permissions (`pi_file_rules` in `crates/navori-core/src/render/pi_engine.rs`).
 
 - It runs on every `edit` and `write` call. It expands the path the way Pi does (`@`, `~`, `file://`),
   resolves it against the session cwd and follows symlinks before it compares.
+- `..` is resolved textually before links are followed, as Pi does. NFC and case folding apply only
+  to the compared strings.
 - A deny rule blocks the call with "Do not retry". An ask rule goes to the operator approval: a typed
   phrase in an interactive session. A headless child or a session without UI is refused.
 - It fails closed. A missing path, malformed rules, an unknown rule shape or an unset `HOME` block the
