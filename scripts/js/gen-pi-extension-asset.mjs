@@ -9,7 +9,9 @@
  *   - `const MCP_PLUGIN_IDS: readonly string[] = [];` → `… = {{json:mcpPluginIds}};`
  *   - each `  <role>: new Set(<base tools>),` of `ROLE_TOOLS` → `  <role>: new Set({{json:roleTools.<role>}}),`
  *     (the knowledge grants of `knowledge-tools.ts` extend a role's tools; amendment to D29).
- * Each replaced line must appear exactly once, and `{{json:` must not appear before replacing.
+ *   - an inline prefix `{{lane:autonomyFiles}}` before the `bodyFiles = bridged.bodyFiles;` line, right
+ *     after `asks = bridged.asks;` (so the lane's asks are not overwritten); Rust replaces it with "" (byte-identical) or the autonomy file lane.
+ * Each replaced line must appear exactly once, and `{{json:` / `{{lane:` must not appear before replacing.
  *
  *   node scripts/js/gen-pi-extension-asset.mjs           write the asset
  *   node scripts/js/gen-pi-extension-asset.mjs --check   exit 1 when the asset is stale
@@ -76,7 +78,9 @@ export function deriveAsset() {
     }
     const source = readFileSync(join(repo, ".pi", "extensions", "navori.ts"), "utf8");
     if (source.includes("{{json:")) throw new Error("gen-pi-extension-asset: source already has {{json:");
+    if (source.includes("{{lane:")) throw new Error("gen-pi-extension-asset: source already has {{lane:");
     let text = source.slice(source.indexOf("\n") + 1);
+    text = replaceOnce(text, "      bodyFiles = bridged.bodyFiles;", "      {{lane:autonomyFiles}}bodyFiles = bridged.bodyFiles;");
     text = replaceOnce(
       text,
       "const MCP_PLUGIN_IDS: readonly string[] = [];",

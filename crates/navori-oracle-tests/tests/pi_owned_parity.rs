@@ -100,7 +100,7 @@ proptest! {
         prop_assert_eq!(reply, json!(tools));
         // The extension itself is compared against `dist` by the oracle's Pi cases: rendered from
         // the sources, `serializeAnonymousFunction` gives other bytes than the bundle (D29).
-        let rust = render_pi_extension(&ids.into_iter().map(str::to_owned).collect::<Vec<_>>(), &grants);
+        let rust = render_pi_extension(&ids.into_iter().map(str::to_owned).collect::<Vec<_>>(), &grants, None);
         prop_assert!(owns_pi_source(&rust));
     }
 }
@@ -293,7 +293,7 @@ proptest! {
 // Covers: R67, R68
 #[test]
 fn pi_source_ownership_matches_ts() -> Result<(), String> {
-    let source = render_pi_extension(&[], &Vec::new());
+    let source = render_pi_extension(&[], &Vec::new(), None);
     for text in [
         source.clone(),
         source.replacen("const ", "const  ", 1),
