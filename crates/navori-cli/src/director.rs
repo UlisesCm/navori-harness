@@ -235,6 +235,20 @@ const DIRECTOR_PARENT: Parent<'static> = Parent {
     version: None,
 };
 
+const QUEUE_PARENT: Parent<'static> = Parent {
+    name: "director queue",
+    version: None,
+};
+
+/// The usage line's parent: `queue add` and `queue resolve` sit one level below the others.
+fn parent_of(def: &CommandDef) -> Parent<'static> {
+    if def.name == QUEUE_ADD.name || def.name == QUEUE_RESOLVE.name {
+        QUEUE_PARENT
+    } else {
+        DIRECTOR_PARENT
+    }
+}
+
 /// `director` alone. A subcommand reaches the group only when its own manifest entry is missing,
 /// so it is handed on like any unlisted implementation.
 #[must_use]
@@ -488,14 +502,14 @@ fn parse(
     let argv = strings(args);
     let rest: Vec<&str> = argv.iter().skip(skip).map(String::as_str).collect();
     if rest.iter().any(|a| *a == "--help" || *a == "-h") {
-        return Err(Output::usage(def, DIRECTOR_PARENT, None));
+        return Err(Output::usage(def, parent_of(def), None));
     }
     parse_flags(&rest, spec.0, spec.1, spec.2, spec.3)
-        .ok_or_else(|| Output::usage(def, DIRECTOR_PARENT, Some("Invalid arguments.".to_owned())))
+        .ok_or_else(|| Output::usage(def, parent_of(def), Some("Invalid arguments.".to_owned())))
 }
 
 fn usage(def: &CommandDef, message: &str) -> Output {
-    Output::usage(def, DIRECTOR_PARENT, Some(message.to_owned()))
+    Output::usage(def, parent_of(def), Some(message.to_owned()))
 }
 
 /// The role every writing command needs (director checkout and a live lease of this session),
