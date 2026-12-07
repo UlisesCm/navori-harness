@@ -45,6 +45,8 @@ pub struct Facts {
     pub stale_consent: Option<&'static str>,
     /// The flight rules file is missing or invalid: why.
     pub flight_rules: Option<String>,
+    /// Pi is an engine and its render lacks the autonomy guard or the file lane: why.
+    pub pi_lane: Option<String>,
 }
 
 /// One warning.
@@ -66,6 +68,8 @@ pub enum Finding {
     StaleConsent(&'static str),
     /// The flight rules are missing or invalid.
     FlightRules(String),
+    /// Pi's render lacks the autonomy guard or the Edit/Write lane.
+    PiLane(String),
 }
 
 /// The warnings of `facts`, in a fixed order.
@@ -102,7 +106,62 @@ pub fn findings(facts: &Facts) -> Vec<Finding> {
     );
     out.extend(facts.stale_consent.map(Finding::StaleConsent));
     out.extend(facts.flight_rules.clone().map(Finding::FlightRules));
+    out.extend(facts.pi_lane.clone().map(Finding::PiLane));
     out
+}
+
+/// A token that exists only in the lane block `autonomy-file-lane.ts.in` injects.
+const LANE_SENTINEL: &str = "malformed autonomy file rules";
+
+/// Why Pi's render does not enforce the overlay (read-only), or `None` when it does.
+fn pi_lane_problem(cwd: &Path) -> Option<String> {
+    let pending = |what: &str| {
+        Some(format!(
+            "Pi {what}: render pending, run `navori render --apply` (Pi would not enforce the autonomy file rules)"
+        ))
+    };
+    let Some(manifest) = read_json(&cwd.join(".pi/navori.json")) else {
+        return pending("manifest .pi/navori.json is missing or unreadable");
+    };
+    let guard_rows = manifest
+        .get("hooks")
+        .and_then(Value::as_array)
+        .map_or(0, |hooks| {
+            hooks
+                .iter()
+                .filter(|hook| {
+                    hook.get("script").and_then(Value::as_str) == Some("autonomy-guard")
+                        && hook.get("on").and_then(Value::as_str) == Some("tool_call")
+                        && hook
+                            .get("tools")
+                            .and_then(Value::as_array)
+                            .is_some_and(|t| t.iter().any(|v| v.as_str() == Some("bash")))
+                })
+                .count()
+        });
+    if guard_rows != 1 {
+        return pending("manifest has no single autonomy-guard row on tool_call/bash");
+    }
+    let lane = std::fs::read_to_string(cwd.join(".pi/extensions/navori.ts"))
+        .is_ok_and(|text| text.contains(LANE_SENTINEL));
+    if !lane {
+        return pending("extension .pi/extensions/navori.ts lacks the autonomy file lane");
+    }
+    None
+}
+
+/// Whether the project file lists `pi` in `engines`.
+fn engines_include_pi(data: &crate::js_json::JsValue) -> bool {
+    use crate::js_json::JsValue;
+    let JsValue::Object(root) = data else {
+        return false;
+    };
+    let Some(JsValue::Array(items)) = root.get("engines") else {
+        return false;
+    };
+    items
+        .iter()
+        .any(|item| matches!(item, JsValue::String(s) if s.to_rust().as_deref() == Some("pi")))
 }
 
 /// The text of one warning.
@@ -129,6 +188,7 @@ pub fn row(finding: &Finding) -> String {
             "the autonomy consent is stale ({component}) and grants nothing: run `navori autonomy consent`"
         ),
         Finding::FlightRules(why) => format!("flight rules: {why}"),
+        Finding::PiLane(why) => why.clone(),
     }
 }
 
@@ -190,7 +250,11 @@ pub fn scan(
         cross_session_inbound: Vec::new(),
         stale_consent: None,
         flight_rules: None,
+        pi_lane: None,
     };
+    if engines_include_pi(&config.data) {
+        facts.pi_lane = pi_lane_problem(cwd);
+    }
     match crate::autonomy::read(cwd) {
         Err(error) => facts.invalid_key = Some(error.to_string()),
         Ok(None) => {}
@@ -263,7 +327,78 @@ mod tests {
             cross_session_inbound: Vec::new(),
             stale_consent: None,
             flight_rules: None,
+            pi_lane: None,
         }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "navori-doctor-autonomy-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".pi/extensions")).expect("scratch");
+        dir
+    }
+
+    const HEALTHY_MANIFEST: &str =
+        r#"{"hooks":[{"script":"autonomy-guard","on":"tool_call","tools":["bash"]}]}"#;
+
+    #[test]
+    fn doctor_autonomy_pi_lane_sentinel_lives_in_the_lane_asset() {
+        let asset = include_str!("../../../assets/pi/autonomy-file-lane.ts.in");
+        assert!(asset.contains(LANE_SENTINEL));
+        let template = include_str!("../../../assets/pi/extension.ts.in");
+        assert!(!template.contains(LANE_SENTINEL));
+    }
+
+    #[test]
+    fn doctor_autonomy_pi_engine_is_required_to_look_at_the_pi_files() {
+        let value = |text: &str| crate::js_json::parse(text).expect("json");
+        assert!(engines_include_pi(&value(r#"{"engines":["claude","pi"]}"#)));
+        assert!(!engines_include_pi(&value(r#"{"engines":["claude"]}"#)));
+        assert!(!engines_include_pi(&value(r#"{}"#)));
+    }
+
+    #[test]
+    fn doctor_autonomy_pi_lane_missing_manifest_or_sentinel_or_row_is_a_finding() {
+        let dir = scratch("bad");
+        let missing = pi_lane_problem(&dir).expect("no manifest");
+        assert!(missing.contains("navori render --apply"));
+        std::fs::write(dir.join(".pi/navori.json"), r#"{"hooks":[]}"#).expect("write");
+        assert!(
+            pi_lane_problem(&dir)
+                .expect("no row")
+                .contains("autonomy-guard")
+        );
+        std::fs::write(dir.join(".pi/navori.json"), HEALTHY_MANIFEST).expect("write");
+        std::fs::write(dir.join(".pi/extensions/navori.ts"), "export {}").expect("write");
+        assert!(pi_lane_problem(&dir).expect("no lane").contains("lane"));
+        let row = r#"{"script":"autonomy-guard","on":"tool_call","tools":["bash"]}"#;
+        std::fs::write(
+            dir.join(".pi/navori.json"),
+            format!(r#"{{"hooks":[{row},{row}]}}"#),
+        )
+        .expect("write");
+        assert!(
+            pi_lane_problem(&dir)
+                .expect("two rows")
+                .contains("autonomy-guard")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn doctor_autonomy_pi_lane_healthy_render_has_no_finding() {
+        let dir = scratch("ok");
+        std::fs::write(dir.join(".pi/navori.json"), HEALTHY_MANIFEST).expect("write");
+        std::fs::write(
+            dir.join(".pi/extensions/navori.ts"),
+            format!("x \"{LANE_SENTINEL}\""),
+        )
+        .expect("write");
+        assert_eq!(pi_lane_problem(&dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
