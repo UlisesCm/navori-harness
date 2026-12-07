@@ -103,6 +103,23 @@
 - **历史：** `crates/ported-history.jsonl` 只能追加（`rust-manifest-check.mjs`）：错误的行不会被修改，
   更正记录在后续的行或 spec 中。
 
+## 测试本地构建的包
+
+用 `node scripts/js/dist-assemble.mjs ... --pack` 打包，然后把包安装到一个空目录：
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` 和 `--platform` 直接接收两个 tarball。脚本用一次 `npm install` 安装两个 tarball，然后校验：平台包的二进制和
+`node_modules/navori/bin` 下的三个副本（`navori`、`navori-rust`、`navori-native-hook`）必须与 `--binary` 逐字节一致，
+否则失败并列出每个路径。pnpm 保留为 JS 启动器的 bin 会被跳过。目标目录不能有 `node_modules`、锁文件或已声明的依赖。
+
+两个陷阱（#1950）：
+
+- 只安装主 tarball 时，如果该版本已发布，npm 会从 registry 拉取平台包，本地二进制根本不会被装入。
+- 在已有的 `node_modules` 上重新安装会留下过期副本：`navori` 的 postinstall 只复制一次二进制，npm 不会重新安装未改变的 tarball，而 `navori --version` 无法察觉，因为同版本的 registry 二进制也能通过。
+
 ## Rust 迁移分支（`navori-rust` 本地）
 
 这些说明来自 `migration/rust` 上的共存阶段（[spec 0057](specs/0057-migracion-rust/requirements.md)）。

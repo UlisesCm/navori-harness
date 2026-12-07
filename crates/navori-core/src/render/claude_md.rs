@@ -27,7 +27,7 @@ use crate::render::context::Lang;
 use crate::render::harness_plan::{ROSTER_AGENTS, is_agent_enabled};
 use crate::render::interpolate::sanitize_project_value;
 use crate::render::managed_file::RenderManagedFileInput;
-use crate::render::plan::{Audience, CORE_SOURCE_ID, resolve_asset_path};
+use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, resolve_asset_path};
 use crate::render::removable::{
     RetireDecision, is_removable_navori_file, retire_decision_of, strip_write, stripped_warning,
 };
@@ -369,6 +369,31 @@ pub fn plan_claude_md(
         pending.extend(collected.write);
         skipped.extend(collected.skip);
     }
+    // A native-only block (equality condition) that is gated off leaves no plan entry, so its
+    // context file is retired here when consent or the mode went away.
+    for asset in CORE_MANAGED_ASSETS.iter() {
+        let native_only = asset.condition.is_some_and(|c| c.contains('='));
+        if !native_only
+            || asset.audience != Audience::Orchestrator
+            || plan.entries.iter().any(|e| e.asset.id() == asset.id)
+        {
+            continue;
+        }
+        for dest in [
+            format!("{CONTEXT_DIR}/{}", context_file_name(asset.id)),
+            format!("{CONTEXT_DIR}/{}.md", asset.id),
+        ] {
+            retire_context(
+                view,
+                &config,
+                dest,
+                asset.id,
+                &mut removals,
+                &mut pending,
+                &mut warnings,
+            );
+        }
+    }
     for (id, names) in RETIRED_CONTEXT_FILES {
         for name in names {
             let path = format!("{CONTEXT_DIR}/{name}");
@@ -564,15 +589,20 @@ mod tests {
     }
 
     fn plan_for(files: &[(&str, String)]) -> ClaudeMdPlan {
+        plan_with(
+            r#"{"name":"demo","preset":"custom","engines":["claude"]}"#,
+            files,
+        )
+    }
+
+    fn plan_with(config: &str, files: &[(&str, String)]) -> ClaudeMdPlan {
         let view = Files(
             files
                 .iter()
                 .map(|(rel, content)| ((*rel).to_owned(), content.clone()))
                 .collect(),
         );
-        let config =
-            crate::js_json::parse(r#"{"name":"demo","preset":"custom","engines":["claude"]}"#)
-                .unwrap_or(JsValue::Null);
+        let config = crate::js_json::parse(config).unwrap_or(JsValue::Null);
         plan_claude_md(
             &view,
             &config,
@@ -586,6 +616,47 @@ mod tests {
         ".claude/context/40-cierre-sesion.md",
         ".claude/context/cierre-sesion.md",
     ];
+
+    const AUTONOMIA_FILE: &str = ".claude/context/90-autonomia.md";
+    const ROUTINE: &str =
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"autonomy":{"mode":"routine"}}"#;
+    const ORCHESTRATED: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_is_retired_when_the_mode_drops() {
+        let file = (AUTONOMIA_FILE, managed("autonomia", Some(STAMP_VERSION)));
+        let down = plan_with(ROUTINE, std::slice::from_ref(&file));
+        assert!(down.removals.iter().any(|r| r == AUTONOMIA_FILE));
+        let keyless = plan_with(
+            r#"{"name":"demo","preset":"custom","engines":["claude"]}"#,
+            &[file],
+        );
+        assert!(keyless.removals.iter().any(|r| r == AUTONOMIA_FILE));
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_with_the_users_text_is_cut_around_and_reported() {
+        let edited = format!("{}# mine\n", managed("autonomia", Some(STAMP_VERSION)));
+        let plan = plan_with(ROUTINE, &[(AUTONOMIA_FILE, edited)]);
+        assert!(!plan.removals.iter().any(|r| r == AUTONOMIA_FILE));
+        let strip = plan.pending.iter().find(|w| w.rel_path == AUTONOMIA_FILE);
+        assert_eq!(strip.map(|w| w.content.as_str()), Some("# mine\n"));
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w == &stripped_warning(AUTONOMIA_FILE))
+        );
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_is_kept_while_orchestrated() {
+        let file = (AUTONOMIA_FILE, managed("autonomia", Some(STAMP_VERSION)));
+        let plan = plan_with(ORCHESTRATED, &[file]);
+        assert!(!plan.removals.iter().any(|r| r == AUTONOMIA_FILE));
+    }
 
     #[test]
     fn plan_has_no_cierre_sesion_asset() {

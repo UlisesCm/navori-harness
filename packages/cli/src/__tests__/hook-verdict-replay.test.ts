@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   chmodSync,
   existsSync,
@@ -19,6 +19,7 @@ import { createHash } from "node:crypto";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
 import { activeDeps } from "../lib/render/native-hook.ts";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { emptyRepo, type RepoTemplate } from "./helpers/repo-template.ts";
 import { runHookBatch, runHookIsolated } from "./helpers/hook-batch.ts";
 import {
   normalizeCorpusText,
@@ -56,6 +57,7 @@ type CorpusCase = Case & {
   };
 };
 interface Replay {
+  digitTempDir: (prefix: string, parent?: string) => string;
   readCorpus: () => CorpusCase[];
   parseReplayArgs: (args: string[]) => {
     impl: "shell" | "rust";
@@ -96,7 +98,8 @@ interface Replay {
   withActiveSession: (input: string) => string;
   nativeCaseEnv: (env: Record<string, string>, platform?: string) => Record<string, string>;
   signedAssets: () => Promise<string>;
-  createScratch: () => { cleanup: () => void };
+  createScratch: () => { root: string; cleanup: () => void };
+  SCRATCH_PARENT: string;
   runMode: (
     cases: Case[],
     mode: "off" | "active",
@@ -159,6 +162,12 @@ const replayPath = resolve(
 
 const mkdirp = (path: string): void => void mkdirSync(path, { recursive: true });
 const dirs: string[] = [];
+let repoTemplate: RepoTemplate;
+beforeAll(() => {
+  repoTemplate = emptyRepo({ prefix: "navori-replay-repo-" });
+});
+afterAll(() => repoTemplate.dispose());
+
 const tmp = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "navori-replay-test-"));
   dirs.push(dir);
@@ -272,6 +281,43 @@ describe("native hook replay transport", () => {
   });
 
   // Covers: R11
+  // #1892: mkdtemp's random letters could spell a guard-destructive filter token (rm, sed, tee...)
+  it("names the scratch root with digits only, so no run spells a rule token", () => {
+    const parent = mkdtempSync(join(tmpdir(), "replay-digits-"));
+    try {
+      const first = replay.digitTempDir("navori-replay-", parent);
+      const second = replay.digitTempDir("navori-replay-", parent);
+      expect(first).not.toBe(second);
+      for (const dir of [first, second]) {
+        expect(existsSync(dir)).toBe(true);
+        expect(basename(dir)).toMatch(/^navori-replay-[0-9-]+$/);
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  // Covers: R11
+  // The case cwd reaches the payload: an inherited TMPDIR holding "-R" passed autonomy-guard's cheap gate.
+  it("roots the scratch under a fixed parent, never under the inherited TMPDIR", () => {
+    const inherited = mkdtempSync(join(tmpdir(), "x-Rapi-"));
+    const saved = process.env.TMPDIR;
+    process.env.TMPDIR = inherited;
+    try {
+      const scratch = replay.createScratch();
+      try {
+        expect(scratch.root.startsWith(`${realpathSync(replay.SCRATCH_PARENT)}/`)).toBe(true);
+        expect(scratch.root.startsWith(realpathSync(inherited))).toBe(false);
+      } finally {
+        scratch.cleanup();
+      }
+    } finally {
+      if (saved === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = saved;
+      rmSync(inherited, { recursive: true, force: true });
+    }
+  });
+
   it("selects the same 232 corpus cases for a bare hook id and its .sh filename", () => {
     const short = replay.parseReplayArgs([
       "--impl",
@@ -372,6 +418,29 @@ describe("native hook replay transport", () => {
     const sizes = slices.map((s) => s.length);
     expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
     expect(replay.shardCases(corpus, undefined)).toBe(corpus);
+  });
+
+  // #1944: a rejected call must not wait for the heavy-job lock.
+  it("rejects a zero selection promptly while a live holder owns the heavy lock", () => {
+    const repo = repoTemplate.copy();
+    const holder = {
+      v: 1,
+      pid: process.pid,
+      job: "other",
+      worktree: "/wt",
+      since: "2026-12-06T10:00:00.000Z",
+    };
+    writeFileSync(join(repo, ".git/navori-heavy.lock"), `${JSON.stringify(holder)}\n`);
+    // GIT_DIR points the script's git lookups at the temp repo, whose lock is held by this process.
+    const output = spawnSync(process.execPath, [replayPath, "--only", "no-such-hook.sh"], {
+      encoding: "utf8",
+      timeout: 10_000,
+      env: { ...process.env, GIT_DIR: join(repo, ".git") },
+    });
+    expect(output.error).toBeUndefined();
+    expect(output.status).toBe(1);
+    expect(output.stderr).toContain("no corpus cases");
+    expect(output.stderr).not.toContain("waiting for");
   });
 
   // Covers: R11

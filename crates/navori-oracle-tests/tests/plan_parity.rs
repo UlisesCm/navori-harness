@@ -40,8 +40,12 @@ static NODE: Shared = Shared::new(
 #[test]
 fn core_asset_table_and_language_paths_match() -> Result<(), String> {
     let ts = NODE.ask(&json!({ "op": "assets" }))?;
+    // Divergence `autonomia-block-and-director-skill`: the `autonomia` block is native only, so the
+    // pinned TS table is compared against Rust's without it.
+    let native = support::declared("autonomia-block-and-director-skill");
     let rust: Vec<Value> = CORE_MANAGED_ASSETS
         .iter()
+        .filter(|a| !(native && a.id == "autonomia"))
         .map(|a| {
             json!([
                 a.id,
@@ -64,7 +68,10 @@ fn core_asset_table_and_language_paths_match() -> Result<(), String> {
             Value::Array(rust)
         ));
     }
-    for asset in CORE_MANAGED_ASSETS.iter() {
+    for asset in CORE_MANAGED_ASSETS
+        .iter()
+        .filter(|a| !(native && a.id == "autonomia"))
+    {
         for lang in ["es", "en", "fr"] {
             let ts = NODE.ask(&json!({ "op": "path", "id": asset.id, "lang": lang }))?;
             let (path, fallback) = resolve_asset_path(asset, lang);

@@ -22,6 +22,7 @@ import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 
@@ -1180,5 +1181,8 @@ const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--r
 
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
-  process.exitCode = main(process.argv.slice(2));
+  // #1944: heavy local job; its cargo and oracle children nest under this lock.
+  process.exitCode = await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, () =>
+    main(process.argv.slice(2)),
+  );
 }

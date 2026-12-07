@@ -37,7 +37,7 @@ const COMMAND_PATH: &str = "tool_input.command";
 const FIELDS: [&str; 1] = [COMMAND_PATH];
 
 /// The cheap gate: a payload mentioning none of these has nothing to classify.
-const GATE: [&str; 14] = [
+const GATE: [&str; 15] = [
     "push",
     "tag",
     "publish",
@@ -49,6 +49,7 @@ const GATE: [&str; 14] = [
     "settings",
     "hooks",
     "autonomy",
+    "director",
     "--repo",
     "-R",
     "repos/",
@@ -57,7 +58,7 @@ const GATE: [&str; 14] = [
 const GIT: &str = r"(^|[[:space:]])git([[:space:]]+(-C|-c|--git-dir|--work-tree|--namespace|--exec-path)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
 const GH: &str = r"(^|[[:space:]])gh([[:space:]]+(-R|--repo)[[:space:]]+[^[:space:]]+|[[:space:]]+-[^[:space:]]+)*[[:space:]]+";
 const OPAQUE: &str = r"\$\(|`|(^|[;&|(]|[[:space:]])(sh|bash|zsh|dash|ksh)[[:space:]]+-[a-z]*c|(^|[;&|(]|[[:space:]])eval([[:space:]]|$)";
-const RAW_TRIGGER: &str = r"git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+merge|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy";
+const RAW_TRIGGER: &str = r"git[[:space:]]+(push|tag)|gh[[:space:]]+(pr[[:space:]]+merge|api|release)|(npm|pnpm|yarn|bun)[[:space:]]+publish|navori(-rust)?[[:space:]]+(merge|director)|flight-rules|navori\.config|\.claude/settings|\.claude/hooks|\.navori/autonomy";
 const GRAPHQL_MERGE: &str = r"mergePullRequest|enablePullRequestAutoMerge";
 const PROTECTED: &str = r"(flight-rules\.json|navori\.config\.json|\.claude/settings[^[:space:]]*\.json|\.claude/hooks|\.navori/autonomy)";
 const WRITE: &str = r"(>|(^|[[:space:]])(tee|cp|mv|rm|ln|install|truncate|dd|chmod|chown)([[:space:]]|$)|(^|[[:space:]])(sed|perl)[[:space:]]+(-[^[:space:]]+[[:space:]]+)*-[^[:space:]]*i)";
@@ -104,7 +105,10 @@ struct Rules {
     push_all: Regex,
     admin: Regex,
     navori_merge: Regex,
+    navori_director: Regex,
+    navori_director_inbox: Regex,
     home_merge: Regex,
+    var_program: Regex,
     gh_api: Regex,
     gh_any: Regex,
     opaque: Regex,
@@ -136,9 +140,16 @@ fn rules(locale: Locale) -> Result<Rules, regex::Error> {
         push_tags: r(r"[[:space:]]--(tags|follow-tags)([[:space:]]|$)")?,
         push_all: r(r"[[:space:]](--all|--mirror)([[:space:]]|$)")?,
         admin: r(r"[[:space:]]--admin([[:space:]]|$)")?,
-        navori_merge: r(r"(^|[[:space:]])navori(-rust)?[[:space:]]+merge([[:space:]]|$)")?,
+        navori_merge: r(r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+merge([[:space:]]|$)")?,
+        navori_director: r(r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director([[:space:]]|$)")?,
+        navori_director_inbox: r(
+            r"(^|[[:space:]]|/)navori(-rust)?[[:space:]]+director[[:space:]]+inbox([[:space:]]|$)",
+        )?,
         home_merge: r(
-            r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
+            r"(^|[[:space:]])HOME=[^[:space:]]*[[:space:]]+([^[:space:]]+[[:space:]]+)*([^[:space:]]*/)?navori(-rust)?[[:space:]]+merge([[:space:]]|$)",
+        )?,
+        var_program: r(
+            r"(^|[[:space:]])\$([[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[^[:space:]]*)[[:space:]]+(merge|director)([[:space:]]|$)",
         )?,
         gh_api: r(&format!("{GH}api([[:space:]]|$)"))?,
         gh_any: r(r"(^|[[:space:]])gh([[:space:]]|$)")?,
@@ -388,6 +399,15 @@ fn segment_decision(
             asks,
         );
     }
+    if agent && m(&rules.navori_director) && !m(&rules.navori_director_inbox) {
+        return (
+            deny(
+                "merge-from-agent",
+                "navori director is for the director only (only inbox is read-only); ask the director",
+            ),
+            asks,
+        );
+    }
     if m(&rules.merge) {
         asks.push(Decision::Ask(
             "pr-merge",
@@ -432,6 +452,12 @@ fn segment_decision(
         asks.push(Decision::Ask(
             "home-merge",
             "navori merge with HOME overridden needs confirmation",
+        ));
+    }
+    if m(&rules.var_program) {
+        asks.push(Decision::Ask(
+            "opaque",
+            "this command runs code the guard cannot read",
         ));
     }
     if m(&rules.protected) && m(&rules.write) {

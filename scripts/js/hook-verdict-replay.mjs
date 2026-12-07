@@ -20,6 +20,7 @@ import { prepareRustReplay, runRustHook } from "./rust-hook-adapter.mjs";
 import { frozenRoot } from "./frozen-ts.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 
 /**
  * Spec 0055 R13 / D2 — hook verdict corpus: generation, replay and coverage.
@@ -248,9 +249,37 @@ export function coverageRows(cases, observed) {
 
 const sh = (text, token, value) => text.replaceAll(token, value);
 
+/**
+ * A fresh directory under `parent` whose name adds only digits to `prefix`. `mkdtemp`'s random
+ * letters can spell a token of guard-destructive's fast filter (`rm`, `sed`, `tee`, ...): a copy
+ * whose path then holds one takes the full analysis and its audit event changes from `skip` to
+ * `allow`, so the replay went red at random (#1892).
+ * @param {string} prefix
+ * @param {string} [parent]
+ * @returns {string}
+ */
+export function digitTempDir(prefix, parent = tmpdir()) {
+  for (let attempt = 0; ; attempt++) {
+    const dir = join(parent, `${prefix}${process.pid}-${Date.now()}-${attempt}`);
+    try {
+      mkdirSync(dir, { mode: 0o700 });
+      return dir;
+    } catch (error) {
+      if (/** @type {NodeJS.ErrnoException} */ (error).code !== "EEXIST") throw error;
+    }
+  }
+}
+
+/**
+ * Parent of every scratch root: fixed, never the inherited `TMPDIR`. The case cwd reaches the hook
+ * payload, and a random parent (vitest's `navori-test-file-XXXXXX`) can spell a word of
+ * autonomy-guard's cheap gate (`-R`, `api`, `tag`...), turning its `exit 0` into a logged `allow`.
+ */
+export const SCRATCH_PARENT = "/tmp";
+
 /** Scratch project, tmp, home, empty cwd and local `navori` bin shared by every replay run. */
 export function createScratch() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "navori-replay-")));
+  const root = realpathSync(digitTempDir("navori-replay-", SCRATCH_PARENT));
   const dirs = { root, project: join(root, "project"), tmp: join(root, "tmp"), home: join(root, "home"), none: join(root, "none"), bin: join(root, "bin"), nodeBin: join(root, "node-bin"), audits: join(root, "audits") };
   for (const dir of [dirs.project, dirs.tmp, dirs.home, dirs.none, dirs.bin, dirs.nodeBin]) mkdirSync(dir, { recursive: true });
   symlinkSync(process.execPath, join(dirs.nodeBin, "node"));
@@ -544,6 +573,17 @@ export async function generateCorpus(rawDir, outDir = CORPUS_DIR, only, stable =
 }
 
 /**
+ * The corpus cases a replay selects (hook filter, shard, shell override).
+ * @param {{ corpus?: CorpusCase[], only?: string[], shell?: string, shard?: Shard }} [options]
+ * @returns {CorpusCase[]}
+ */
+function selectCases({ corpus, only, shell, shard } = {}) {
+  return shardCases((corpus ?? readCorpus()).filter((c) => only === undefined || only.includes(c.hook)), shard)
+    .filter((c) => shell === undefined || shell === c.shell || !hasPlaceholderCommand(c.hook))
+    .map((c) => (shell === undefined ? c : { ...c, shell, capturedShell: c.shell }));
+}
+
+/**
  * Replays the corpus; stops at the first case that differs.
  *
  * `shell` replays every case under that shell instead of the one it was captured with, against the
@@ -560,9 +600,7 @@ export async function generateCorpus(rawDir, outDir = CORPUS_DIR, only, stable =
  * @returns {Promise<{ ok: boolean, cases: number, deferred?: number, toolDeferred?: number, failure?: string }>}
  */
 export async function replayCorpus({ corpus, modes = MODES, deps, only, shell, all = false, impl = "shell", shard } = {}) {
-  const cases = shardCases((corpus ?? readCorpus()).filter((c) => only === undefined || only.includes(c.hook)), shard)
-    .filter((c) => shell === undefined || shell === c.shell || !hasPlaceholderCommand(c.hook))
-    .map((c) => (shell === undefined ? c : { ...c, shell, capturedShell: c.shell }));
+  const cases = selectCases({ corpus, only, shell, shard });
   if (!["shell", "rust"].includes(impl) || modes.length === 0 || modes.some((mode) => !MODES.includes(mode))) {
     return { ok: false, cases: cases.length, failure: "invalid implementation or audit mode" };
   }
@@ -758,7 +796,15 @@ export async function main(argv) {
         JSON.parse(readFileSync(join(REPO_ROOT, "crates", "ported.json"), "utf8")).hooks,
       ).map((hook) => `${hook}.sh`)
     : options.only;
-  const result = await replayCorpus({ ...options, only });
+  // A rejected call never waits for the lock: validate the selection first.
+  if (selectCases({ only, shell: options.shell, shard: options.shard }).length === 0) {
+    process.stderr.write("hook-verdict-replay: selection contains no corpus cases\n");
+    return 1;
+  }
+  // #1944: only a replay is heavy; under `check:post-cutover` the shards nest under its lock.
+  const result = await withHeavyLock({ cwd: REPO_ROOT, job: "hook oracle" }, () =>
+    replayCorpus({ ...options, only }),
+  );
   if (!result.ok) {
     process.stderr.write(`hook-verdict-replay: ${result.failure}\n`);
     return 1;

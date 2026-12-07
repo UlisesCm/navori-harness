@@ -26,12 +26,23 @@ static NODE: Shared = Shared::new(
      return [m.managedWords, m.unbudgetedWords, m.ceiling, m.overBy];",
 );
 
+/// The native ceiling of `autonomia` is the one row Rust adds to the TS table.
+#[test]
+fn the_native_autonomia_ceiling_is_the_only_extra_row() {
+    assert!(support::declared("autonomia-block-and-director-skill"));
+    assert!(CEILINGS.iter().any(|(id, _)| *id == "autonomia"));
+}
+
 /// The Rust tables equal `managedBlockCeilings()` and `COMPUTED_BLOCK_FORMULAS`.
 #[test]
 fn ceiling_tables_match_the_ts() -> Result<(), String> {
     let ts = NODE.ask(&json!({ "op": "tables" }))?;
+    // Divergence `autonomia-block-and-director-skill`: `autonomia` has a native ceiling the pinned
+    // TS table lacks.
+    let native = support::declared("autonomia-block-and-director-skill");
     let ceilings: serde_json::Map<String, Value> = CEILINGS
         .iter()
+        .filter(|(id, _)| !(native && *id == "autonomia"))
         .map(|(id, c)| ((*id).to_owned(), json!(c)))
         .collect();
     let computed: serde_json::Map<String, Value> = COMPUTED

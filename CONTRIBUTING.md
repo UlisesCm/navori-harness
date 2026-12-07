@@ -111,6 +111,24 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
 
+## Testing a locally built package
+
+Pack with `node scripts/js/dist-assemble.mjs ... --pack`, then install the packs into an empty directory:
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` and `--platform` take the two tarballs directly. The script installs both tarballs in one `npm install`,
+then fails, naming each path, unless the platform package binary and the three copies under
+`node_modules/navori/bin` (`navori`, `navori-rust`, `navori-native-hook`) are byte for byte `--binary`. Bins that
+pnpm keeps as JS launchers are skipped. The target must not have `node_modules`, a lockfile or declared dependencies.
+
+Two traps (#1950):
+
+- Installing only the main tarball pulls the registry's platform package when that version is already published, so the local binary never gets in.
+- Reinstalling over an existing `node_modules` leaves the copies stale: `navori`'s postinstall copies the binary once, npm does not reinstall an unchanged tarball, and `navori --version` cannot tell, since a registry binary of the same version passes.
+
 ## Rust migration branch (`navori-rust` local)
 
 These notes come from the coexistence on `migration/rust` ([spec 0057](specs/0057-migracion-rust/requirements.md)).
@@ -179,6 +197,8 @@ cd .claude/worktrees/<name> && bun install && claude   # or: pi
   `node packages/cli/dist/index.js <command>`.
 - `worktree-reclaim` removes a worktree once it is clean, pushed and its PR is merged; the next task starts
   in a new one. Pi specifics: [docs/pi.md](docs/pi.md#parallel-sessions).
+
+Heavy local jobs share one lock per repo, across all its worktrees: `gate full` on a cache miss, `check:post-cutover`, `oracle:rust` and the hook oracle's replay. The lock is `<git common dir>/navori-heavy.lock`. A second job waits and prints `navori heavy-lock: waiting for "<job>" (pid, worktree, since)` on stderr, then starts when the holder ends. A holder whose pid is gone is taken over at once, regardless of age, but a live holder that hangs blocks its waiters. The holder exports `NAVORI_HEAVY_LOCK_HOLDER=<pid>` so its children pass through, and only while that pid matches the lock file. `gate fast`, `gate foreign` and cache hits never take the lock. To skip it, set `NAVORI_HEAVY_LOCK=off`; `GITHUB_ACTIONS=true` bypasses it automatically.
 
 ## Prose budget: what is capped and what is only reported
 

@@ -7,6 +7,7 @@
  * Everything streams to one log file and the result is a compact verdict whose
  * first line is a stable sentinel.
  */
+import { acquireHeavyLock, heavyChildEnv, type HeavyAcquired } from "../primitives/heavy-lock.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,
@@ -126,6 +127,7 @@ async function runChain(
   repoCwd: string,
   logFd: number,
   platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<{ code: number; signal: string | null }> {
   const posix = platform !== "win32";
   let received: string | null = null;
@@ -154,6 +156,7 @@ async function runChain(
       const child = spawn(spec.file, spec.args, {
         ...spec.options,
         shell: false,
+        env,
         cwd,
         stdio: ["ignore", logFd, logFd],
         detached: posix,
@@ -250,44 +253,55 @@ export async function runGate(options: {
     if (hit) return { exitCode: 0, stdout: cachedVerdict(kind, hit), stderr: "" };
   }
 
-  ensureStateDirectory(root);
-  const logPath = stateArtifactPath(root, `${kind}-${timestamp(options.now ?? new Date())}.log`);
-  const shown = relative(repo, logPath).split("\\").join("/");
-  const fd = openSync(logPath, "wx", 0o644);
-  let result: { code: number; signal: string | null };
+  // #1944: only a full run that missed the cache is heavy; it waits its turn before it names its
+  // log, and holds the lock through the record. `gate fast` and cache hits never get here.
+  const heavy: HeavyAcquired =
+    kind === "full"
+      ? await acquireHeavyLock({ cwd: repo, job: "gate full" })
+      : { kind: "unlocked" };
+  const childEnv = heavyChildEnv(heavy);
   try {
-    result = await runChain(gate, repo, fd);
-  } finally {
-    closeSync(fd);
-  }
-
-  if (result.signal !== null) {
-    const exitCode = 128 + (SIGNAL_NUMBER[result.signal as (typeof SIGNALS)[number]] ?? 1);
-    const note = `killed by ${result.signal}`;
-    appendFileSync(logPath, `\n[navori gate] ${note}\n`);
-    return { exitCode, stdout: `${sentinelLine(kind, exitCode, shown)}\n${note}`, stderr: "" };
-  }
-  if (result.code === 0 && before.ok) {
-    const after = contentIdentity(repo);
-    // An edit during the run means the green was earned on other bytes: do not record it.
-    if (after.ok && after.fingerprint === before.fingerprint) {
-      appendFileSync(logPath, `${passSentinel(kind, before.fingerprint)}\n`);
-      const key = gateCacheKey({
-        repo,
-        kind,
-        command: gate,
-        fingerprint: before.fingerprint,
-        tools,
-      });
-      recordGreen(root, key, logPath, options.now);
+    ensureStateDirectory(root);
+    const logPath = stateArtifactPath(root, `${kind}-${timestamp(options.now ?? new Date())}.log`);
+    const shown = relative(repo, logPath).split("\\").join("/");
+    const fd = openSync(logPath, "wx", 0o644);
+    let result: { code: number; signal: string | null };
+    try {
+      result = await runChain(gate, repo, fd, process.platform, childEnv);
+    } finally {
+      closeSync(fd);
     }
+
+    if (result.signal !== null) {
+      const exitCode = 128 + (SIGNAL_NUMBER[result.signal as (typeof SIGNALS)[number]] ?? 1);
+      const note = `killed by ${result.signal}`;
+      appendFileSync(logPath, `\n[navori gate] ${note}\n`);
+      return { exitCode, stdout: `${sentinelLine(kind, exitCode, shown)}\n${note}`, stderr: "" };
+    }
+    if (result.code === 0 && before.ok) {
+      const after = contentIdentity(repo);
+      // An edit during the run means the green was earned on other bytes: do not record it.
+      if (after.ok && after.fingerprint === before.fingerprint) {
+        appendFileSync(logPath, `${passSentinel(kind, before.fingerprint)}\n`);
+        const key = gateCacheKey({
+          repo,
+          kind,
+          command: gate,
+          fingerprint: before.fingerprint,
+          tools,
+        });
+        recordGreen(root, key, logPath, options.now);
+      }
+    }
+    const log = readFileSync(logPath, "utf8");
+    return {
+      exitCode: result.code,
+      stdout: renderVerdict(kind, result.code, shown, log),
+      stderr: "",
+    };
+  } finally {
+    if (heavy.kind === "held") heavy.release();
   }
-  const log = readFileSync(logPath, "utf8");
-  return {
-    exitCode: result.code,
-    stdout: renderVerdict(kind, result.code, shown, log),
-    stderr: "",
-  };
 }
 
 /** Keeps the newest `keep` own-prefix log dirs under `root`; never follows symlinks. */

@@ -11,9 +11,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    ChainOp, ChainResult, FOREIGN_LOG_PREFIX, Prepared, parse_chain, prepare_foreign, private_log,
-    prune_foreign_logs, run_chain, run_foreign, signal_name, timestamp, tmpdir,
+    ChainOp, ChainResult, FOREIGN_LOG_PREFIX, GateKind, GateOutcome, GateRun, Prepared,
+    parse_chain, prepare_foreign, private_log, prune_foreign_logs, run_chain, run_foreign,
+    run_gate, signal_name, timestamp, tmpdir,
 };
+use crate::lockfile::LockOptions;
 use crate::process::RealRunner;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -613,4 +615,73 @@ fn a_worktree_of_a_registered_repo_is_ready() {
         panic!("not ready: {prepared:?}");
     };
     assert_eq!(top, world.temp.text("wt"));
+}
+
+// ---- run_gate and the heavy-job lock (#1944) ----
+
+/// A world whose `npm` prints the holder variable and exits 1 when it is unset.
+fn heavy_world(label: &str) -> (World, PathBuf) {
+    let world = World::new(label);
+    stub(
+        &world.temp.path("bin"),
+        "npm",
+        "printenv NAVORI_HEAVY_LOCK_HOLDER",
+    );
+    let repo = world.temp.path("repo");
+    init_repo(&repo, &config(OK));
+    (world, repo)
+}
+
+/// Runs `kind` in `repo` and returns `(exit code, stdout)`.
+fn gate(world: &World, repo: &Path, kind: GateKind) -> (i32, String) {
+    let req = GateRun {
+        kind,
+        force: false,
+        cwd: repo,
+        process_cwd: &world.temp.path(""),
+        env: &world.env,
+        now_millis: None,
+        lock: LockOptions::default(),
+    };
+    match run_gate(&req) {
+        GateOutcome::Done(done) => (
+            done.exit_code,
+            format!("{}{}{:?}", done.stdout, done.stderr, done.warnings),
+        ),
+        GateOutcome::Delegate(why) => panic!("delegated: {why}"),
+    }
+}
+
+#[test]
+fn gate_full_exports_its_pid_to_the_chain_and_releases_the_lock() {
+    let (world, repo) = heavy_world("heavy-full");
+    let (code, stdout) = gate(&world, &repo, GateKind::Full);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.contains(&std::process::id().to_string()), "{stdout}");
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
+    // The frozen TS the oracle compares with leaves nothing in `.git`; a released lock must not either.
+    assert!(!repo.join(".git/navori").exists());
+}
+
+#[test]
+fn gate_fast_neither_takes_the_lock_nor_exports_the_holder() {
+    let (world, repo) = heavy_world("heavy-fast");
+    // `printenv` of an unset variable exits 1.
+    let (code, _stdout) = gate(&world, &repo, GateKind::Fast);
+    assert_eq!(code, 1, "{_stdout}");
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
+}
+
+#[test]
+fn a_cache_hit_never_touches_the_lock() {
+    let (world, repo) = heavy_world("heavy-hit");
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    // A stale lock is what a run would replace and then remove; a hit leaves it as it is.
+    let stale = repo.join(".git/navori-heavy.lock");
+    let body = "{\"v\":1,\"pid\":0,\"job\":\"x\",\"worktree\":\"/w\",\"since\":\"2026-12-06T10:00:00.000Z\"}\n";
+    fs::write(&stale, body).expect("plant");
+    let (code, stdout) = gate(&world, &repo, GateKind::Full);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.contains("cached"), "{stdout}");
+    assert_eq!(fs::read_to_string(&stale).expect("body"), body);
 }

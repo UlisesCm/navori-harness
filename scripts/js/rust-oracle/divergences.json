@@ -3,7 +3,7 @@
     "id": "retire-strip-user-text",
     "ref": "#1610",
     "introducedBy": "f1d3cc9ece3b75edcd8ea8eaab0716c22e56d51a",
-    "reason": "A retired or orphaned managed file with the user's text next to its block is cut around (stripped) instead of deleted, and an open block is kept; the pinned TS deletes the file. retireDecision, the shared criterion, was born after the pin.",
+    "reason": "A retired or orphaned managed file with the user's text next to its block is cut around (stripped) instead of deleted, and an open block is kept; the pinned TS deletes the file. A disabled plugin script (8.5, #1929) follows the same route. retireDecision, the shared criterion, was born after the pin.",
     "kind": "module",
     "tests": [
       "claude_md_parity",
@@ -17,6 +17,7 @@
       "crates/navori-core/src/render/removable.rs::removable_user_line_strips_and_keeps_the_text",
       "crates/navori-core/src/render/removable.rs::removable_malformed_marker_keeps_the_file",
       "crates/navori-core/src/render/retirements.rs::retired_files_with_the_users_text_are_stripped",
+      "crates/navori-core/src/render/retirements.rs::disabled_script_with_user_text_is_stripped_not_removed",
       "crates/navori-core/src/render/claude_md.rs::cierre_sesion_context_file_with_a_user_line_is_stripped",
       "crates/navori-core/src/render/codex_orphans.rs::codex_orphans_agent_toml_with_a_user_line_is_stripped",
       "crates/navori-core/src/render/pi_engine.rs::pi_engine_orphan_hook_with_a_user_line_is_stripped"
@@ -260,10 +261,10 @@
     "id": "autonomy-unknown-key",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown.",
+    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown. The native doctor also checks the integration branch ruleset through gh (spec 0073 R9), and gh writes its device id under the home.",
     "kind": "cli",
     "cases": {
-      "doctor:autonomy-key": "sha256:78d84c3b3b9ff0255a39f33e572f5b05d0b76a9a076a31361ad2e429fee6eda7"
+      "doctor:autonomy-key": "sha256:c185d1a86d9b6dcd4c0884dbb8552e9f2f9fedba946e37d7767f28638b4264ce"
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns"
@@ -273,10 +274,10 @@
     "id": "autonomy-help-roots",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage.",
+    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage. The root --help also lists navori merge and navori director (0073 E3), which the pinned TS lacks too.",
     "kind": "cli",
     "cases": {
-      "surface:--help": "sha256:61abfa597d4b168b546c186e5a0737c39b5280a2eb053720a27f66141949d0ee",
+      "surface:--help": "sha256:8a909b978df717c2eb12363303369a142c154c49d13ae7f4a06c4370a8696163",
       "cli:autonomy-root": "sha256:bc5543d7451665259b16d7f48f420ae0da93b30b7cd95478065f7b0d3cd029ed",
       "cli:autonomy-status": "sha256:24ceed324334de4d4200e1dff2ff30dce226f41c67dfae7a738e1196b18204e3"
     },
@@ -298,12 +299,37 @@
     ]
   },
   {
+    "id": "autonomia-block-and-director-skill",
+    "ref": "spec 0073",
+    "introducedBy": "a62af1e2084a66cddb3a7860b2cce9b9fde65a4c",
+    "reason": "With autonomy.mode orchestrated (spec 0073 E4) Rust renders the autonomia managed block (an equality condition in the core asset table, with its own doc-budget ceiling) and the director skill on every engine; the pinned TS roster, asset table and ceilings have neither. Without the key, or with off or routine, the plan and the output are unchanged.",
+    "kind": "module",
+    "tests": [
+      "plan_parity",
+      "doc_budget_parity",
+      "harness_plan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/plan.rs::equality_condition_matches_only_the_exact_string",
+      "crates/navori-core/src/render/plan.rs::autonomia_renders_to_every_engine_only_when_orchestrated",
+      "crates/navori-core/src/render/plan.rs::autonomia_block_stays_within_its_ceiling",
+      "crates/navori-core/src/render/harness_plan.rs::director_skill_is_planned_on_every_engine_only_when_orchestrated",
+      "crates/navori-core/src/render/retirements.rs::director_skill_is_removed_when_the_mode_drops_below_orchestrated",
+      "crates/navori-core/src/render/retirements.rs::an_edited_director_skill_stays_with_a_note",
+      "crates/navori-core/src/render/claude_md.rs::autonomia_context_file_is_retired_when_the_mode_drops",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_claude",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_codex",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_pi"
+    ]
+  },
+  {
     "id": "uncorrelated-names-differs",
     "ref": "#1930",
     "introducedBy": "7b5a5fabfe92addc334f5bcccd638bde8f60ee69",
     "reason": "A changed-after-review warning names the identity fields that changed ('; differs: base'), so the cause is not deduced by hand; the pinned TS prints the correlation only.",
     "kind": "module",
     "tests": [
+      "plan_resume_parity",
       "receipt_review_parity"
     ],
     "rustTests": [

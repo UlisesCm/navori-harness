@@ -119,7 +119,18 @@
     { "path": ["autonomy", "init"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "consent"], "flags": ["cwd", "h", "help"] },
     { "path": ["autonomy", "status"], "flags": ["cwd", "h", "help"] },
-    { "path": ["autonomy"], "flags": ["h", "help"] }
+    { "path": ["autonomy"], "flags": ["h", "help"] },
+    { "path": ["merge"], "flags": ["cwd", "feature", "h", "help"] },
+    { "path": ["director", "status"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "verify"], "flags": ["cwd", "feature", "h", "help", "merged", "pr"] },
+    { "path": ["director", "log"], "flags": ["cwd", "decision", "evidence", "h", "help", "pr", "rule", "sha"] },
+    { "path": ["director", "queue", "add"], "flags": ["cwd", "h", "help", "option", "recommend", "rule", "title", "why"] },
+    { "path": ["director", "queue", "resolve"], "flags": ["choice", "cwd", "h", "help"] },
+    { "path": ["director", "queue"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director", "report"], "flags": ["body-file", "cwd", "h", "help", "to"] },
+    { "path": ["director", "inbox"], "flags": ["cwd", "for", "h", "help"] },
+    { "path": ["director", "release"], "flags": ["cwd", "h", "help"] },
+    { "path": ["director"], "flags": ["h", "help"] }
   ],
   "hooks": {
     "guard-destructive": {
@@ -141,9 +152,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "subagent-no-background-base": "sha256:7a93be8ca0ca0059daac0394aa9fa5588f9109bddc602e2424e6b01c16e6e2c7"
+        "subagent-no-background-base": "sha256:513c30a8a7930ba06b85c7600f683a445f0679ece0ca47becaa4d862838bad5d"
       },
-      "impl": "sha256:15a47afb5c9dff2c6a4b851c02b0e1bc0de18f7aa839e0b6d5901f9afbd368e6"
+      "impl": "sha256:1025e3d247028525e8bdd2fecb49d30732675ff4084dbfaf06dc015e6ed77a52"
     },
     "quality-gate-pre-commit": {
       "mode": "active",
@@ -221,9 +232,9 @@
       "mode": "shadow",
       "gating": true,
       "blocks": {
-        "autonomy-guard-base": "sha256:0495d6378e9745660c845b0e65129ae21567a423bd7738baba4f9a2f99359b95"
+        "autonomy-guard-base": "sha256:7ae6cd839dca225de1be11271a21d8c982e0b2633e590f08b6fae29a8416a9d1"
       },
-      "impl": "sha256:fafcc4937c396e83b21e1436f536ac47102d9b7a276b7bed82c84b98a04aedf8"
+      "impl": "sha256:0a2570aab999b3e9dfd3041e25b15645314bec17acbaab286d0a28823322daca"
     },
     "pii-egress-guard": {
       "mode": "active",
