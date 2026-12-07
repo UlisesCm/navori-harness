@@ -105,8 +105,9 @@ File: `.navori/flight-rules.json`, versioned in the repository.
 ## Permission overlay
 
 The overlay is added whenever the key is present, in any `mode` and with or without valid consent. It
-is added only to Claude Code and Pi (`claude_settings.rs:988`, `pi_engine.rs:320`). It adds deny and ask
-rules and read-only allow rules. Under `mode: orchestrated` it also moves `gh issue create` from ask to
+is added only to Claude Code and Pi (`claude_settings.rs:1005`, `pi_engine.rs:337`). Claude Code applies
+it through its settings. Pi applies the `Edit` and `Write` rules through the extension's file lane (see
+"Pi file lane" below). It adds deny and ask rules and read-only allow rules. Under `mode: orchestrated` it also moves `gh issue create` from ask to
 allow. Without the key nothing is added.
 
 | Rule | Effect |
@@ -123,6 +124,32 @@ The rules are copied as rendered (`overlay.rs:20-26`), with the leading `/`. Edi
 `.navori/flight-rules.json` invalidates consent through its hash. Editing the `autonomy` key does too.
 Editing other keys of `navori.config.json` does not. The local `knownReds` does not count: the hash
 uses the list on `origin`.
+
+### Pi file lane
+
+With the key, the render injects a lane into `.pi/extensions/navori.ts`
+(`crates/navori-core/assets/pi/autonomy-file-lane.ts.in`). Without the key the extension does not
+change. The lane carries only the overlay's `Edit(` and `Write(` rules, never the user's own
+permissions (`pi_file_rules` in `crates/navori-core/src/render/pi_engine.rs`).
+
+- It runs on every `edit` and `write` call. It expands the path the way Pi does (`@`, `~`, `file://`),
+  resolves it against the session cwd and follows symlinks before it compares.
+- A deny rule blocks the call with "Do not retry". An ask rule goes to the operator approval: a typed
+  phrase in an interactive session. A headless child or a session without UI is refused.
+- It fails closed. A missing path, malformed rules, an unknown rule shape or an unset `HOME` block the
+  call.
+- `/` rules (`/navori.config.json`, `/.navori/flight-rules.json`) resolve against the session cwd. In a
+  child worktree they name that worktree's copy, not the main checkout's.
+
+Residual risks:
+
+- A hard link to a guarded file is a different path, so the lane does not see it.
+- Symlinks are resolved when the call is checked. A link changed between the check and the write is
+  not seen (TOCTOU).
+- An extension rendered before this lane does not enforce the rules until `navori render --apply`
+  runs again. When `engines` lists `pi`, `doctor` warns if `.pi/navori.json` lacks its single
+  `autonomy-guard` row or `.pi/extensions/navori.ts` lacks the lane (`pi_lane_problem` in
+  `crates/navori-core/src/diagnose/doctor_local/autonomy.rs`).
 
 ## Seatbelt limits
 
@@ -279,7 +306,9 @@ The permission overlay allows `Bash(navori merge:*)` only under `mode: orchestra
 - a user settings file keeps `gh issue create` in `permissions.ask`, so it keeps asking;
 - `crossSessionInbound` is `hold` or `refuse`, so the work sessions' reports do not reach the director;
 - the consent is stale, and grants nothing until `navori autonomy consent` runs again;
-- the flight rules are missing or invalid.
+- the flight rules are missing or invalid;
+- Pi's render is pending: the manifest or the extension lacks the autonomy file lane (only when
+  `engines` lists `pi`).
 
 These are warnings. `doctor` does not block anything.
 
