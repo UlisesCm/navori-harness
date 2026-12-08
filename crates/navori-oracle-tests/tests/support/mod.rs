@@ -80,64 +80,6 @@ pub fn declared(id: &str) -> bool {
     true
 }
 
-/// The config with `plugins.tgrep.enabled` forced on (unchanged when the text is not a JSON
-/// object).
-///
-/// Divergence `guard-without-tgrep`: with no plugin supplying the tgrep lane Rust signs the guard
-/// natively and the pinned TS leaves it unsigned, so a parity test that cannot compare that render
-/// renders the tgrep-on twin instead and keeps everything else compared.
-#[must_use]
-#[allow(
-    dead_code,
-    reason = "shared module: only some test binaries guard a divergence"
-)]
-pub fn tgrep_on_twin(config: &str) -> String {
-    let Ok(mut value) = serde_json::from_str::<Value>(config) else {
-        return config.to_owned();
-    };
-    if let Some(root) = value.as_object_mut()
-        && let Some(plugins) = root
-            .entry("plugins")
-            .or_insert_with(|| serde_json::json!({}))
-            .as_object_mut()
-    {
-        plugins.insert("tgrep".to_owned(), serde_json::json!({ "enabled": true }));
-    }
-    value.to_string()
-}
-
-/// Whether some `(path, content)` of a render's pending writes is a `guard-destructive.sh` that
-/// Rust signed natively (the `# navori:native-hook` header) without the tgrep lane block.
-#[must_use]
-#[allow(
-    dead_code,
-    reason = "shared module: only some test binaries guard a divergence"
-)]
-pub fn signs_guard_without_lane(pending: &[(String, String)]) -> bool {
-    pending.iter().any(|(rel, content)| {
-        rel.ends_with("/hooks/guard-destructive.sh")
-            && content.starts_with("# navori:native-hook ")
-            && !navori_core::manifest::script_has_block(content.as_bytes(), "tgrep-search-lane")
-    })
-}
-
-/// `config`, or its tgrep-on twin when `probe` (the engine's Rust plan on a fresh repo, as pending
-/// `(path, content)` writes) signs the guard without the lane, so only the configs that hit the
-/// divergence `guard-without-tgrep` stop being compared against the pinned TS. The caller gates
-/// it on `declared("guard-without-tgrep")`.
-#[must_use]
-#[allow(
-    dead_code,
-    reason = "shared module: only some test binaries guard a divergence"
-)]
-pub fn guard_twin(config: &str, probe: impl Fn(&str) -> Vec<(String, String)>) -> String {
-    if signs_guard_without_lane(&probe(config)) {
-        tgrep_on_twin(config)
-    } else {
-        config.to_owned()
-    }
-}
-
 /// Running bridge. `handler` is the body of `async (request) => reply` in the generated script.
 pub struct Bridge {
     // Held so the child lives as long as the bridge; closing stdin makes it exit.

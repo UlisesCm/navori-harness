@@ -8,6 +8,7 @@
     "tests": [
       "claude_md_parity",
       "codex_orphans_parity",
+      "harness_files_parity",
       "pi_engine_parity",
       "render_claude",
       "retirements_parity"
@@ -21,292 +22,17 @@
       "crates/navori-core/src/render/claude_md.rs::cierre_sesion_context_file_with_a_user_line_is_stripped",
       "crates/navori-core/src/render/codex_orphans.rs::codex_orphans_agent_toml_with_a_user_line_is_stripped",
       "crates/navori-core/src/render/pi_engine.rs::pi_engine_orphan_hook_with_a_user_line_is_stripped"
-    ]
-  },
-  {
-    "id": "guard-without-tgrep",
-    "ref": "#1880",
-    "introducedBy": "e2ec8294f1d8501227ec156f8dbf5cbb4fa9a8a6",
-    "reason": "With no plugin supplying the tgrep lane (tgrep off or removed), Rust removes the pristine optionalBlocks lane from the guard and signs it natively over its final bytes, without the routing script; the pinned TS has no optionalBlocks/activeDeps, so it leaves the guard unsigned and on the shell. A hand-edited or hash-less lane stays in both.",
-    "kind": "module",
-    "tests": [
-      "codex_engine_parity",
-      "pi_engine_parity",
-      "render_claude"
     ],
-    "rustTests": [
-      "crates/navori-oracle-tests/tests/render_claude.rs::native_guard_signs_without_tgrep_and_across_transitions"
-    ]
-  },
-  {
-    "id": "guard-without-tgrep-cli",
-    "ref": "#1880",
-    "introducedBy": "e2ec8294f1d8501227ec156f8dbf5cbb4fa9a8a6",
-    "reason": "Same change as guard-without-tgrep, seen through the CLI: with no tgrep plugin Rust signs the guard natively (the `# navori:native-hook` header on guard-destructive.sh and the `# navori:native-runtime` wrapper in the settings.json / hook command) where the pinned TS leaves it unsigned on the shell, so the tree differs in those files, the backups hold them, a second render or sync reports them as updated, and doctor and status count them as 'Render pending'.",
-    "kind": "cli",
-    "cases": {
-      "adopt:render-apply-json": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "aged-backups:render-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "aged-backups:sync-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-absent:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-absent:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-absent:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-absent:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-equal:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-equal:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-equal:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-equal:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-lower:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-lower:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-lower:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:hook:floor-lower:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-absent:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:inject:floor-absent:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-absent:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-absent:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-equal:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:inject:floor-equal:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-equal:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-equal:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-lower:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:inject:floor-lower:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-lower:marker-higher": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:inject:floor-lower:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:remove:floor-absent:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-absent:marker-equal": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-absent:marker-higher": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-absent:marker-lower": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-equal:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-equal:marker-equal": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-equal:marker-higher": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-equal:marker-lower": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-lower:marker-absent": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-lower:marker-equal": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-lower:marker-higher": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:remove:floor-lower:marker-lower": "sha256:64a0a5ec339dba723cf9053fad75a6f38cf1c258b2631c21c3569ad09afff559",
-      "anti-rollback:settings:floor-absent:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-absent:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-absent:marker-higher": "sha256:1de35386ec9e675d435949b3ab4a61b98443c1dfcea9d4562d870870b7272cb1",
-      "anti-rollback:settings:floor-absent:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-equal:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-equal:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-equal:marker-higher": "sha256:1de35386ec9e675d435949b3ab4a61b98443c1dfcea9d4562d870870b7272cb1",
-      "anti-rollback:settings:floor-equal:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-lower:marker-absent": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-lower:marker-equal": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "anti-rollback:settings:floor-lower:marker-higher": "sha256:1de35386ec9e675d435949b3ab4a61b98443c1dfcea9d4562d870870b7272cb1",
-      "anti-rollback:settings:floor-lower:marker-lower": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "claude-en:remove-yes": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "claude-plugins-en:coexist-apply": "sha256:ca2a81138b7f472a29e421102ec82a151f57d5c4f8509e42168a0d594ac1efa7",
-      "claude-plugins-en:empty-object-apply": "sha256:9c09749cf809b3e9ace8c736fdf0de3fd1ab606caa6c558e656392f06a17f4ea",
-      "claude-plugins-en:render-apply": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "claude-plugins-en:render-apply-json": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "claude-plugins-en:resync-apply": "sha256:6629b67a306c92892bde01ae2628c18e35b004932dde8b5ea6fb102b259cb536",
-      "claude-plugins-en:sync-apply": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "claude-plugins-es:coexist-apply": "sha256:ca2a81138b7f472a29e421102ec82a151f57d5c4f8509e42168a0d594ac1efa7",
-      "claude-plugins-es:empty-object-apply": "sha256:9c09749cf809b3e9ace8c736fdf0de3fd1ab606caa6c558e656392f06a17f4ea",
-      "claude-plugins-es:render-apply": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "claude-plugins-es:render-apply-json": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "claude-plugins-es:resync-apply": "sha256:6629b67a306c92892bde01ae2628c18e35b004932dde8b5ea6fb102b259cb536",
-      "claude-plugins-es:sync-apply": "sha256:05b50610ad3e783035d3d97e5505cc4f9938c145782c2f5d5bfc331ee33647da",
-      "codex-codexmap:render-apply-json": "sha256:6a4c90fcf2db139febdafe3af1a8e20ace76476668444487db4d9ad61f1e253f",
-      "codex-trusted:render-apply": "sha256:20a39f731c2b6822e44e2d9a2c23978801c537f9479e75b14966f080c8f50580",
-      "codex-untrusted:remove-yes": "sha256:9500e7207e8e85eb18fdf5f7c96c8c94c0dd565a62b513d2a5d293221281fe38",
-      "codex-untrusted:render-apply-json": "sha256:ba61534f2c89f1fb40631c10d19cf21f16c53a314108940fabaff8ec5289e4d9",
-      "codex-untrusted:sync-json-apply": "sha256:ba61534f2c89f1fb40631c10d19cf21f16c53a314108940fabaff8ec5289e4d9",
-      "codex:remove-unrendered": "sha256:9c019b14207ec2890e815176ce254ade79e8137d3dc3d9c3c4f3ffc024f4e88f",
-      "codex:remove-yes": "sha256:74cd0306e42becced84720902926752a9d8604488148e8da66d70b4d31b56aff",
-      "doctor:gitignore-drift-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
-      "doctor:gitignore-drift-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
-      "doctor:hygiene-nested-state-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
-      "doctor:hygiene-nested-state-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
-      "doctor:prettierignore-drift-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
-      "doctor:prettierignore-drift-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
-      "doctor:rendered-en": "sha256:6ca6f7a4af0b1d3f3e1a5e06e1386d2d5ac2841583f9c9282490cc6b8fbbc5aa",
-      "doctor:rendered-es": "sha256:f16a6f7b33a84c06914d97eb079a1670472be4f7f23a140777135c608f7a129b",
-      "drifted-block:render-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "drifted-block:render-force-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "foreign-blocks:render-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "foreign-blocks:render-force-json": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "foreign-blocks:sync-json-accept-new": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "foreign-blocks:sync-yes-keep-mine": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "fresh-init:render-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "fresh-init:render-apply-json": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "fresh-init:sync-apply": "sha256:5046f2d4b9209aa978deb10bf7930b497d10b002db53c4ea0f75537bf99e2f03",
-      "gate:render-apply": "sha256:99656ef0d0e2bdede7e61210c5f96f7f8711ecc374512facb3fb415b6d11b4f1",
-      "gate:sync-apply": "sha256:99656ef0d0e2bdede7e61210c5f96f7f8711ecc374512facb3fb415b6d11b4f1",
-      "multi-engine-en:render-apply": "sha256:4057e964725c4081c912f514d19e17d20c172dc8c0c7ea0f3081d913da81c660",
-      "multi-engine-pi:remove-yes": "sha256:dddc0fb722e342c7e5de5988401b924d967417dcd92aca21d89a51a07a76593f",
-      "multi-engine-pi:render-apply": "sha256:d44fb2595ea579f1f51df79149789dc4a9b6c2beb8e1e8b081faa58b6c3efa79",
-      "multi-engine-pi:sync-after-adopt": "sha256:d79926e1551dd031c523f2c7a32b3d84bc449d2df94c7db56c911cd330fca333",
-      "multi-engine-pi:sync-json-apply": "sha256:d44fb2595ea579f1f51df79149789dc4a9b6c2beb8e1e8b081faa58b6c3efa79",
-      "multi-engine:pi-foreign-writes-nothing": "sha256:5cb150deddc6dd329777b6d9485f6c9fff303f79a755947c9db4770a0e4cc107",
-      "multi-engine:render-apply": "sha256:4057e964725c4081c912f514d19e17d20c172dc8c0c7ea0f3081d913da81c660",
-      "multi-engine:render-apply-json": "sha256:4057e964725c4081c912f514d19e17d20c172dc8c0c7ea0f3081d913da81c660",
-      "multi-engine:render-apply-twice": "sha256:3c2e3e2428bcca3513786728644636b6dae35855b3bfa8cd2974aa1f500e93c1",
-      "multi-engine:sync-apply": "sha256:4057e964725c4081c912f514d19e17d20c172dc8c0c7ea0f3081d913da81c660",
-      "multi-engine:sync-apply-twice": "sha256:a650fe3c9c634fa8faacd0f87fdc87efeaa4c97ae0781e962d40ed043e491423",
-      "multi-engine:sync-yes-keep-mine": "sha256:4057e964725c4081c912f514d19e17d20c172dc8c0c7ea0f3081d913da81c660",
-      "pi-controls:remove-yes": "sha256:a08527fb4d73bfc1c0659442d9da743943380dc58242ec0a4c7ebe7d75b21b35",
-      "pi-mcp:remove-yes": "sha256:f4273e0c936f7fd0681b194256b0eb5e46b6175ea80274121c6e3231e6c53356",
-      "pi-mcp:render-apply-json": "sha256:5b5eada8172beb26b396e362ddcf2be8ec16e66af31f3c82c9a8b11e13f3ada8",
-      "pi-mcp:sync-apply": "sha256:5b5eada8172beb26b396e362ddcf2be8ec16e66af31f3c82c9a8b11e13f3ada8",
-      "pi:render-apply": "sha256:1b16da6f4b64cba5e5c34c10cfc4f9ad51e5f446a0021ce29b5c3153aee3c990",
-      "pi:render-apply-twice": "sha256:6107f4ffde355afcfe012d7992ed5631792bf22ba68cee92d12a6679a1b9f0d2",
-      "pi:sync-apply": "sha256:1b16da6f4b64cba5e5c34c10cfc4f9ad51e5f446a0021ce29b5c3153aee3c990",
-      "pi:sync-apply-twice": "sha256:4ba52d20a41a01793bed89f63ad82aa87bbe5391246df07b0924a57dd01dc650",
-      "plan-gate:render-apply-json": "sha256:a9f469849a7c1d078f6a778c54ffc6978a5b9dec69f97467c8804d22c82b719e",
-      "remove-plugin:remove-unrendered": "sha256:a037c7fbdc75e1e91b6f19fe2d147995aec0fde53ea821c6165bc36bd3de5387",
-      "remove-plugin:remove-yes": "sha256:3ba36ac1fe97a6b9136e0918876ef267c64184cc597578c8f280a056dc73f97c",
-      "retired-context:render-apply": "sha256:a3e46963c317d869fd1113f278349065e5832d1b619080cd4bf432d0fdfa0ea3",
-      "retired-context:render-json": "sha256:9664fa56bbbb2d80830c3bdbefce077db895385e7fabd9008df5365c7c506d34",
-      "status:distribution-unpushed-en": "sha256:ed0143390b5552c639db30671e0ccc5362e3ffbac63d749534b73f7da962d639",
-      "status:distribution-unpushed-json": "sha256:8b0ccefc43e0d99a475e605d5095e4bff6ddb28f48fec878de9d134e3773704e",
-      "status:rendered-uncommitted": "sha256:9177f67020a65a406940691d3078f5dc95a8382f8ec4f9aa16ac938ef79dea64",
-      "status:rendered-uncommitted-json": "sha256:8b0ccefc43e0d99a475e605d5095e4bff6ddb28f48fec878de9d134e3773704e",
-      "sync-conflicts:apply": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:apply-accept-new": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:apply-accept-new-files": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:json-apply-accept-new": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:json-apply-accept-new-files": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:yes-accept-both": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "sync-conflicts:yes-keep-mine": "sha256:15ebd4b4b28e2ef2f47dca55f6315a0204668089b2477b79284a5d34bbbbaadd",
-      "tools:render-apply": "sha256:9ff3e34404c8b1e5c0466b77eb951f1b7ebc104f2999d79a1e234ae408490cfc",
-      "tools:sync-apply": "sha256:9ff3e34404c8b1e5c0466b77eb951f1b7ebc104f2999d79a1e234ae408490cfc",
-      "user-content-outside-markers": "sha256:7d5a32e418b2035db35085f83326c6815c3f10dfe841628d3cf9018bdb93a846",
-      "user-content:render-apply-json": "sha256:7d5a32e418b2035db35085f83326c6815c3f10dfe841628d3cf9018bdb93a846",
-      "user-content:sync-json-apply": "sha256:7d5a32e418b2035db35085f83326c6815c3f10dfe841628d3cf9018bdb93a846",
-      "write-failure:remove-yes": "sha256:127c4b6af0f68b935532916d226e0308a46194a4b9dfd6e458b1286b2c9c92bd",
-      "write-failure:render-apply": "sha256:c9f407fc37f080504e7e4c9b0fa776c8a1e4fe74c3ebdd7dcc98fe5160c5cbee",
-      "write-failure:render-apply-json": "sha256:c9f407fc37f080504e7e4c9b0fa776c8a1e4fe74c3ebdd7dcc98fe5160c5cbee",
-      "write-failure:sync-apply": "sha256:c9f407fc37f080504e7e4c9b0fa776c8a1e4fe74c3ebdd7dcc98fe5160c5cbee",
-      "write-failure:sync-apply-json": "sha256:c9f407fc37f080504e7e4c9b0fa776c8a1e4fe74c3ebdd7dcc98fe5160c5cbee"
-    },
-    "rustTests": [
-      "crates/navori-oracle-tests/tests/render_claude.rs::native_guard_signs_without_tgrep_and_across_transitions"
-    ]
-  },
-  {
-    "id": "restore-r4-no-terminal",
-    "ref": "spec 0067 R4",
-    "introducedBy": "379ff58ef793ed7d57c8a42237dbe88b78175c4a",
-    "reason": "Without a terminal on stdin, backup restore and migrations restore no longer take the answer from the pipe (the pinned TS reads it, exits 13 on EOF or hangs): Rust does not ask, does not read, writes nothing and exits 1 naming --yes. Decision of Ulises, 24 Nov (spec 0067 R4).",
-    "kind": "cli",
-    "cases": {
-      "backup:restore-r4-no-terminal": "sha256:78ba04d44ec5eb2a2233a8a05af9b26003f398e89b2aed53d0e7c283bb5b00a0",
-      "migrations:restore-r4-no-terminal": "sha256:78ba04d44ec5eb2a2233a8a05af9b26003f398e89b2aed53d0e7c283bb5b00a0"
-    },
-    "rustTests": [
-      "crates/navori-cli/src/backup.rs::restore_without_a_terminal_names_yes_and_writes_nothing",
-      "crates/navori-cli/src/migrations.rs::restore_without_a_terminal_names_yes_and_writes_nothing"
-    ]
-  },
-  {
-    "id": "remove-r4-no-terminal",
-    "ref": "spec 0067 R4",
-    "introducedBy": "bd36212b7c88167ec4ca6d1fa86b298fb977cf22",
-    "reason": "Without a terminal on stdin, remove no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input with exit 0): Rust does not ask, does not read, writes nothing and exits 1 naming --yes, in the config language. Decision of Ulises, 24 Nov (spec 0067 R4).",
-    "kind": "cli",
-    "cases": {
-      "remove-plugin:remove-r4-no-terminal": "sha256:fa49e551dd8fc379864559291d2e3a8ce6c89c2cdf65071d476d91ba5ff41d81"
-    },
-    "rustTests": [
-      "crates/navori-cli/src/remove.rs::without_a_terminal_it_names_yes_and_writes_nothing"
-    ]
-  },
-  {
-    "id": "remove-r8-default-no",
-    "ref": "spec 0067 R8",
-    "introducedBy": "bd36212b7c88167ec4ca6d1fa86b298fb977cf22",
-    "reason": "Enter on the remove confirmation takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps the plugin. Decision of Ulises, 24 Nov (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4, the only place where Rust and the pinned TS answer the same question differently; the PTY test pins the Enter itself.",
-    "kind": "cli",
-    "cases": {
-      "remove-plugin:remove-r4-no-terminal": "sha256:fa49e551dd8fc379864559291d2e3a8ce6c89c2cdf65071d476d91ba5ff41d81"
-    },
-    "rustTests": [
-      "crates/navori-oracle-tests/tests/prompts_pty.rs::remove_enter_takes_the_default_no"
-    ]
-  },
-  {
-    "id": "sync-r4-no-terminal",
-    "ref": "spec 0067 R4",
-    "introducedBy": "671abd4000559025e9958d2a27825b6a126fa354",
-    "reason": "Without a terminal on stdin, a sync that has to ask (the conflict gate, the apply-changes gate or the --interactive resolver) no longer takes the answer from the pipe (the pinned TS asks anyway and ends on the closed input): Rust does not ask, does not read, writes nothing and exits 1 naming --apply/--yes and the bulk flags, in the config language, after printing the report like the TS. Decision of Ulises, 24 Nov (spec 0067 R4).",
-    "kind": "cli",
-    "cases": {
-      "sync-conflicts:sync-r4-no-terminal": "sha256:fdaddbc0dbcaef2ff38316b49174320e205e5745596a8f5ca9df6ae17b903aca",
-      "sync-conflicts:sync-interactive-r4-no-terminal": "sha256:6c7f010e94dcfeb0175c8b2c936ebb96420b87ce2372c9e11a6dfa4a32852d67",
-      "fresh-init:sync-r4-no-terminal": "sha256:dfa5769232b7d0397960a228120c01d1f5de3b42de193b25a4ce90f9befdf7ce",
-      "user-content:sync-r4-no-terminal": "sha256:26ba7e4b44b685178adfe48017e1e3f3e15c3a15e4671dfb22a230aebf62318e"
-    },
-    "rustTests": [
-      "crates/navori-cli/src/sync.rs::without_a_terminal_the_first_question_is_the_guard_and_nothing_is_written",
-      "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_without_a_terminal_names_the_flags"
-    ]
-  },
-  {
-    "id": "sync-r8-default-no",
-    "ref": "spec 0067 R8",
-    "introducedBy": "671abd4000559025e9958d2a27825b6a126fa354",
-    "reason": "Enter on the apply-changes confirmation of sync (no conflicts, pending writes) takes no (the pinned TS takes yes, initialValue true): a user who presses Enter by habit keeps everything pending. Decision of Ulises, 1 Dec (spec 0067 R8). The pipe oracle cannot press keys, so it shares the case of R4 that reaches that gate; the PTY test pins the Enter itself.",
-    "kind": "cli",
-    "cases": {
-      "fresh-init:sync-r4-no-terminal": "sha256:dfa5769232b7d0397960a228120c01d1f5de3b42de193b25a4ce90f9befdf7ce"
-    },
-    "rustTests": [
-      "crates/navori-oracle-tests/tests/prompts_pty.rs::sync_gate_enter_takes_the_default_no"
-    ]
-  },
-  {
-    "id": "autonomy-unknown-key",
-    "ref": "spec 0073",
-    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The autonomy key of the project config (spec 0073) is a known key of the native config reader, so Rust prints no unknown-key warning for it or its children; the pinned TS predates the key and warns that autonomy is unknown. The native doctor also checks the integration branch ruleset through gh (spec 0073 R9), and gh writes its device id under the home.",
-    "kind": "cli",
-    "cases": {
-      "doctor:autonomy-key": "sha256:37627f7fd0ff8ff1fe1ede76a325aa693243dae9b19e7260d7f1a19c6ea066c5"
-    },
-    "rustTests": [
-      "crates/navori-cli/tests/autonomy.rs::autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns"
-    ]
-  },
-  {
-    "id": "autonomy-help-roots",
-    "ref": "spec 0073",
-    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "navori autonomy (spec 0073) is a native-only root: it appears in the root --help and runs natively, while the pinned TS has no such command and answers with its unknown-command usage. The root --help also lists navori merge and navori director (0073 E3), which the pinned TS lacks too.",
-    "kind": "cli",
-    "cases": {
-      "surface:--help": "sha256:3f7ef3b5d79a4aa2fe3e3cb7932be92235678f932f26fd3923febea7f01a5909",
-      "cli:autonomy-root": "sha256:0f5be19d867c5c42a1753d7d9e55d6f8a028889954a415e5b9843aab50c9e1db",
-      "cli:autonomy-status": "sha256:45148b1688f5f33713d7c149faac1736361472866717fac9f5eafa88adf1fec4"
-    },
-    "rustTests": [
-      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
-    ]
-  },
-  {
-    "id": "pi-dispatch-outside-worktree",
-    "ref": "#1646",
-    "introducedBy": "bcd0219f1078b7a3264f614f05dc7381d2c28220",
-    "reason": "The native Pi extension refuses to dispatch a feature whose state lives in a linked worktree outside .claude/worktrees, which the session cannot resolve; the pinned TS renders the extension without that check, so .pi/extensions/navori.ts differs.",
-    "kind": "cli",
-    "cases": {
-      "pi-controls:render-apply-json": "sha256:7710e0f1c044d607d9d7554db3d6c9bf0435ac74dc63596595687013ff511fc4"
-    },
-    "rustTests": [
-      "crates/navori-core/src/render/pi_extension.rs::feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees"
-    ]
+    "rustOnly": true
   },
   {
     "id": "autonomia-block-and-director-skill",
     "ref": "spec 0073",
     "introducedBy": "a62af1e2084a66cddb3a7860b2cce9b9fde65a4c",
-    "reason": "With autonomy.mode orchestrated (spec 0073 E4) Rust renders the autonomia managed block (an equality condition in the core asset table, with its own doc-budget ceiling) and the director skill on every engine; the pinned TS roster, asset table and ceilings have neither. Without the key, or with off or routine, the plan and the output are unchanged.",
+    "reason": "With autonomy.mode orchestrated (spec 0073 E4) Rust renders the autonomia managed block (an equality condition in the core asset table, with its own doc-budget ceiling) and the director skill on every engine; the pinned TS roster and asset table have neither (its doc-budget table already carries the autonomia ceiling). Without the key, or with off or routine, the plan and the output are unchanged.",
     "kind": "module",
     "tests": [
       "plan_parity",
-      "doc_budget_parity",
       "harness_plan_parity"
     ],
     "rustTests": [
@@ -320,7 +46,8 @@
       "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_claude",
       "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_codex",
       "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_pi"
-    ]
+    ],
+    "rustOnly": true
   },
   {
     "id": "uncorrelated-names-differs",
@@ -334,29 +61,22 @@
     ],
     "rustTests": [
       "crates/navori-core/src/handoff/review_evidence.rs::uncorrelated_message_names_the_fields_that_differ"
-    ]
+    ],
+    "rustOnly": true
   },
   {
-    "id": "pi-extension-hardening",
-    "ref": "#1973",
-    "introducedBy": "8954e98a5dc7f8a2535fdf779bb2cb58e06153b1",
-    "reason": "The Pi extension hardening (#1973) changes the rendered .pi/extensions/navori.ts: bridge stdout head+tail with the verdict read from the tail, file:// and textual .. in the managed lane, quoted --approved-by claims, hardened git in approvalState, audit seal before worktree-reclaim, a unique fingerprint index, an undefined-signal default, a flat role enum, CRLF role files and the kept-worktrees notice. The pinned TS renders the extension without them.",
+    "id": "autonomy-help-roots",
+    "ref": "spec 0073",
+    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
+    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have.",
     "kind": "cli",
     "cases": {
-      "pi-controls:render-apply-json": "sha256:7710e0f1c044d607d9d7554db3d6c9bf0435ac74dc63596595687013ff511fc4"
+      "surface:--help": "sha256:3f7ef3b5d79a4aa2fe3e3cb7932be92235678f932f26fd3923febea7f01a5909"
     },
     "rustTests": [
-      "crates/navori-core/src/render/pi_extension.rs::lane_expand_resolves_file_urls_with_file_url_to_path",
-      "crates/navori-core/src/render/pi_extension.rs::bridge_reads_the_verdict_from_the_stdout_tail",
-      "crates/navori-core/src/render/pi_extension.rs::approval_claim_requires_the_navori_token",
-      "crates/navori-core/src/render/pi_extension.rs::approval_state_runs_git_with_hardening_flags",
-      "crates/navori-core/src/render/pi_extension.rs::close_session_seals_the_audit_before_reclaiming",
-      "crates/navori-core/src/render/pi_extension.rs::fingerprint_scratch_index_is_unique_per_call_and_removed",
-      "crates/navori-core/src/render/pi_extension.rs::tools_default_an_undefined_signal",
-      "crates/navori-core/src/render/pi_extension.rs::role_schema_is_a_flat_string_enum",
-      "crates/navori-core/src/render/pi_extension.rs::role_spec_normalizes_crlf",
-      "crates/navori-core/src/render/pi_extension.rs::kept_notice_is_shown_then_emptied_without_following_symlinks"
-    ]
+      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+    ],
+    "rustOnly": true
   },
   {
     "id": "pi-version-floor",

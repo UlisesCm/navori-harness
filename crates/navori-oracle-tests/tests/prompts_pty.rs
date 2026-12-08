@@ -464,7 +464,7 @@ fn restore_ctrl_c_after_the_last_answer_ends_the_run() {
 
 /// The plugin every `remove` case removes. Not `tgrep`: removing it leaves no plugin supplying the
 /// guard's tgrep lane, so Rust signs the guard natively while the pinned TS does not (divergence
-/// `guard-without-tgrep`) and the two trees could not be compared whole. `tgrep` stays declared.
+/// `guard-without-tgrep`) and the two trees could not be compared whole.
 /// Not `engram` either: it is refused before any question (it still delegates), so it cannot
 /// exercise the native prompt.
 const REMOVED: &str = "codegraph";
@@ -516,7 +516,6 @@ fn remove_parity(keys: &[u8]) -> (i32, Vec<String>) {
 }
 
 /// R8: Enter takes "no" on Rust (the intended divergence from the TS's "yes"): everything stays.
-// Divergence: remove-r8-default-no
 #[test]
 fn remove_enter_takes_the_default_no() {
     let (code, tree, seen) = remove_with(Side::Rust, "es", "¿Quitar 'codegraph'?", b"\r");
@@ -816,7 +815,6 @@ fn sync_ctrl_c_after_the_first_block_writes_nothing() {
 
 /// R8: with no conflicts, the "apply changes?" gate takes "no" on Enter (the intended divergence
 /// from the TS's "yes"): the pending write stays pending.
-// Divergence: sync-r8-default-no
 #[test]
 fn sync_gate_enter_takes_the_default_no() {
     let question = "Apply changes?";
@@ -841,7 +839,6 @@ fn sync_gate_enter_takes_the_default_no() {
 
 /// Spec step 8 (R4): without a terminal on stdin Rust neither reads nor waits at the question:
 /// exit non-zero naming `--apply`/`--yes` and the bulk flags, nothing written.
-// Divergence: sync-r4-no-terminal
 #[test]
 fn sync_without_a_terminal_names_the_flags() {
     for args in [&["sync"][..], &["sync", "--interactive"]] {

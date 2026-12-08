@@ -270,20 +270,6 @@ fn rust_engine(root: &Path, text: &str) -> Option<Value> {
     }))
 }
 
-/// The `(path, content)` writes Rust plans for `text` on the never-created `root`.
-fn pending_of(root: &Path, text: &str) -> Vec<(String, String)> {
-    rust_engine(root, text)
-        .and_then(|plan| {
-            plan["pending"].as_array().map(|writes| {
-                writes
-                    .iter()
-                    .filter_map(|w| Some((w[0].as_str()?.to_owned(), w[1].as_str()?.to_owned())))
-                    .collect()
-            })
-        })
-        .unwrap_or_default()
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(40))]
 
@@ -293,17 +279,6 @@ proptest! {
         text in config(), first in config(), rendered in any::<bool>(),
         edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink, Edit::OrphanHookLine, Edit::OrphanHookPristine, Edit::OrphanScriptOpen, Edit::OrphanSkillLine]),
     ) {
-        // Divergence guard-without-tgrep: Rust signs the guard natively when no plugin supplies
-        // the tgrep lane and the pinned TS does not; a config that hits it renders its twin.
-        let (text, first) = if support::declared("guard-without-tgrep") {
-            let probe = |config: &str| pending_of(&ROOT.join("guard-twin-probe"), config);
-            (
-                support::guard_twin(&text, probe),
-                support::guard_twin(&first, probe),
-            )
-        } else {
-            (text, first)
-        };
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).map_err(fail)?;

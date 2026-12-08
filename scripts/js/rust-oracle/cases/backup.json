@@ -24,6 +24,6 @@
     {"id": "backup:restore-cwd", "fixture": "aged-backups", "args": ["backup", "restore", "x-2026-01-01T00-00-00-000-p1-0", "--yes", "--cwd", "sub"], "native": true},
     {"id": "backup:restore-not-a-backup-name", "fixture": "aged-backups", "args": ["backup", "restore", "my-project", "--yes"], "native": true},
     {"id": "backup:restore-missing", "fixture": "aged-backups", "args": ["backup", "restore", "nope", "--yes"], "native": true},
-    {"id": "backup:restore-r4-no-terminal", "fixture": "aged-backups", "args": ["backup", "restore", "x-2026-01-01T00-00-00-000-p1-2"], "native": true}
+    {"id": "backup:restore-r4-no-terminal", "fixture": "aged-backups", "args": ["backup", "restore", "x-2026-01-01T00-00-00-000-p1-2"], "native": true, "known": {"issue": "spec 0067 R4", "kinds": ["exit", "stdout"], "why": "Without a terminal on stdin Rust does not ask and does not read the pipe: it writes nothing and exits 1 naming --yes; the TS (frozen) asks anyway and ends on the closed input with exit 0 (or 13 / a hang). Decision of Ulises, 24 Nov (spec 0067 R4); Rust is right."}}
   ]
 }

@@ -19,6 +19,7 @@ interface Entry {
   cases?: Record<string, string>;
   tests?: string[];
   rustTests?: string[];
+  rustOnly?: boolean;
 }
 interface Diff {
   kind: string;
@@ -120,6 +121,24 @@ describe("validate", () => {
   it("rejects an introducedBy that is already in the pin", () => {
     const f = fixture();
     expect(check(f, valid(f, { introducedBy: f.pin })).join("\n")).toMatch(/already in the pin/);
+  });
+
+  it("accepts a rustOnly entry whose introducedBy is already in the pin", () => {
+    const f = fixture();
+    expect(check(f, valid(f, { introducedBy: f.pin, rustOnly: true }))).toEqual([]);
+  });
+
+  it("keeps the other rules for a rustOnly entry", () => {
+    const f = fixture();
+    const errors = check(
+      f,
+      valid(f, { introducedBy: f.sideBranch, rustOnly: true, rustTests: [] }),
+    ).join("\n");
+    expect(errors).toMatch(/not an ancestor of HEAD/);
+    expect(errors).toMatch(/rustTests is empty/);
+    expect(check(f, valid(f, { rustOnly: "yes" as unknown as boolean })).join("\n")).toMatch(
+      /rustOnly must be a boolean/,
+    );
   });
 
   it("rejects an introducedBy that is not an ancestor of HEAD", () => {
