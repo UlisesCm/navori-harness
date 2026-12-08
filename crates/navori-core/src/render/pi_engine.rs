@@ -30,7 +30,7 @@ use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
 use crate::render::owned_paths::OwnedPaths;
 use crate::render::pi_compat::adapt_harness_text_for_pi;
-use crate::render::pi_extension::render_pi_extension;
+use crate::render::pi_extension::{PiFileRules, render_pi_extension};
 use crate::render::pi_owned::{
     PI_MANIFEST_SCHEMA, PiControls, PiManifest, PiManifestHook, owns_pi_agent, owns_pi_manifest,
     owns_pi_orchestrator, owns_pi_source, pi_manifest_schema_version, serialize_pi_agent,
@@ -212,6 +212,23 @@ fn skipped(rel: &str, reason: &str, status: InjectStatus) -> SkippedFile {
         markerless_resolution: None,
         chmod_exec: false,
     }
+}
+
+/// The `Edit(`/`Write(` rules of the `autonomy` overlay (never the user's own permissions), for
+/// the extension's file lane. `None` without the key, so the render stays byte-identical.
+fn pi_file_rules(config: &JsValue) -> Option<PiFileRules> {
+    let overlay = crate::autonomy::overlay::permission_overlay(config)?;
+    let keep = |rules: &[&str]| -> Vec<String> {
+        rules
+            .iter()
+            .filter(|rule| rule.starts_with("Edit(") || rule.starts_with("Write("))
+            .map(|rule| (*rule).to_owned())
+            .collect()
+    };
+    Some(PiFileRules {
+        deny: keep(&overlay.deny),
+        ask: keep(&overlay.ask),
+    })
 }
 
 /// `ORCHESTRATOR_LAYER_IDS`: the core assets that declare the orchestrator audience.
@@ -490,7 +507,8 @@ fn prepare<'a>(
         ask: rule_strings(&permissions.ask),
         deny: rule_strings(&permissions.deny),
     });
-    let extension = render_pi_extension(&mcp_plugin_ids(&enabled), &grants);
+    let file_rules = pi_file_rules(&config);
+    let extension = render_pi_extension(&mcp_plugin_ids(&enabled), &grants, file_rules.as_ref());
     let mut resources: Vec<(String, String)> = vec![
         (MANIFEST.to_owned(), manifest),
         (EXTENSION.to_owned(), extension),
@@ -1148,6 +1166,36 @@ mod orphan_tests {
         assert!(queue.removals.is_empty());
         assert_eq!(queue.strips.len(), 1);
         assert_eq!(queue.strips[0].content, "# mine\n");
+    }
+
+    #[test]
+    fn pi_file_rules_match_the_overlay_edit_write_set_for_every_mode() {
+        let none = js_json::parse("{}").unwrap_or(JsValue::Null);
+        assert_eq!(pi_file_rules(&none), None);
+        for mode in ["off", "routine", "orchestrated"] {
+            let config = js_json::parse(&format!(r#"{{"autonomy":{{"mode":"{mode}"}}}}"#))
+                .unwrap_or(JsValue::Null);
+            let rules = pi_file_rules(&config).unwrap_or_default();
+            assert_eq!(
+                rules.deny,
+                [
+                    "Edit(~/.navori/autonomy/**)",
+                    "Write(~/.navori/autonomy/**)"
+                ]
+            );
+            assert_eq!(
+                rules.ask,
+                [
+                    "Edit(/.navori/flight-rules.json)",
+                    "Write(/.navori/flight-rules.json)",
+                    "Edit(/navori.config.json)",
+                    "Write(/navori.config.json)",
+                ]
+            );
+            let json = rules.to_json();
+            assert!(json.starts_with(r#"{"deny":["Edit(~/.navori/autonomy/**)""#));
+            assert!(!json.contains("Bash("));
+        }
     }
 
     #[test]

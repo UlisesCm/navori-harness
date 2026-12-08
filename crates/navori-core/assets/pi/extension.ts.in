@@ -1863,7 +1863,7 @@ export default function (pi: ExtensionAPI): void {
         hasUI: ctx.hasUI === true }, ctx.signal);
       if (bridged.block !== undefined) return { block: true, reason: bridged.block };
       asks = bridged.asks;
-      bodyFiles = bridged.bodyFiles;
+      {{lane:autonomyFiles}}bodyFiles = bridged.bodyFiles;
     }
     if (claim || asks.length) {
       // One confirmation for the --approved-by claim and every ask, bound to the exact call the user saw.
