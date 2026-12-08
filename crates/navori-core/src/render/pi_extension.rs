@@ -141,20 +141,27 @@ mod tests {
     fn approval_state_runs_git_with_hardening_flags() {
         let source = rendered();
         assert!(source.contains("const GIT_HARDENING = [\"-c\", \"core.fsmonitor=false\", \"-c\", \"core.hooksPath=/dev/null\"];"));
-        assert!(source.contains("await exec(\"git\", [...GIT_HARDENING, ...args], { cwd, timeout: 10_000 })"));
+        assert!(source.contains(
+            "await exec(\"git\", [...GIT_HARDENING, ...args], { cwd, timeout: 10_000 })"
+        ));
     }
 
     // Divergence: pi-extension-hardening
     #[test]
     fn close_session_seals_the_audit_before_reclaiming() {
-        assert!(rendered().contains("for (const script of [\"audit-mode-close\", \"worktree-reclaim\"]) {"));
+        assert!(
+            rendered()
+                .contains("for (const script of [\"audit-mode-close\", \"worktree-reclaim\"]) {")
+        );
     }
 
     // Divergence: pi-extension-hardening
     #[test]
     fn fingerprint_scratch_index_is_unique_per_call_and_removed() {
         let source = rendered();
-        assert!(source.contains("\"navori-fp-index-\" + process.pid + \"-\" + (++fingerprintCounter)"));
+        assert!(
+            source.contains("\"navori-fp-index-\" + process.pid + \"-\" + (++fingerprintCounter)")
+        );
         assert!(source.contains("try { unlinkSync(scratch); } catch"));
         assert!(!source.contains("existsSync(scratch + \".lock\")"));
     }
