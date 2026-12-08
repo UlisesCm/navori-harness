@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::Project;
 use crate::shell::Locale;
 use crate::shell::hook_input::Host;
 use crate::shell::repo::Repo;
@@ -285,6 +286,20 @@ fn block(message: &str, host: &Host, repo: &dyn Repo) -> Search {
 /// # Errors
 /// Returns a description of a pattern that failed to compile.
 pub fn evaluate(cmd: &str, host: &Host, repo: &dyn Repo, locale: Locale) -> Result<Search, String> {
+    evaluate_in(cmd, host, &Project::fixed(&host.project_dir), repo, locale)
+}
+
+/// [`evaluate`] with the project directory resolved only when a segment needs it as the root.
+///
+/// # Errors
+/// Returns a description of a pattern that failed to compile.
+pub(super) fn evaluate_in(
+    cmd: &str,
+    host: &Host,
+    project: &Project<'_>,
+    repo: &dyn Repo,
+    locale: Locale,
+) -> Result<Search, String> {
     if !cmd.contains("grep") && !cmd.contains("rg") {
         return Ok(Search::Pass);
     }
@@ -292,10 +307,13 @@ pub fn evaluate(cmd: &str, host: &Host, repo: &dyn Repo, locale: Locale) -> Resu
     let assignment = ASSIGNMENT
         .as_ref()
         .map_err(|e| format!("search lane pattern: {e}"))?;
-    let root = if host.project_dir.is_empty() {
-        host.pwd.as_str()
-    } else {
-        host.project_dir.as_str()
+    let root = || {
+        let dir = project.get();
+        if dir.is_empty() {
+            host.pwd.as_str()
+        } else {
+            dir
+        }
     };
     if cmd.is_empty() || cmd.contains("<<") {
         return Ok(Search::Pass);
@@ -327,7 +345,7 @@ pub fn evaluate(cmd: &str, host: &Host, repo: &dyn Repo, locale: Locale) -> Resu
         }
         if patterns.grep.is_match(seg)
             && patterns.recursive.is_match(seg)
-            && !names_a_file(seg, root, host, repo)
+            && !names_a_file(seg, root(), host, repo)
         {
             return Ok(block(
                 "recursive content search through the shell",
@@ -337,7 +355,7 @@ pub fn evaluate(cmd: &str, host: &Host, repo: &dyn Repo, locale: Locale) -> Resu
         }
         if patterns.rg.is_match(seg)
             && !patterns.no_content.is_match(seg)
-            && !names_a_file(seg, root, host, repo)
+            && !names_a_file(seg, root(), host, repo)
         {
             return Ok(block(
                 "content search through the shell (rg is recursive by default)",

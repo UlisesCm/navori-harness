@@ -10,10 +10,10 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Rendered, decide};
+use super::{Project, Rendered, decide_in};
 use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
-use crate::shell::hook_input::{self, Host};
+use crate::shell::hook_input::Host;
 use crate::shell::payload::{self, Profile};
 use crate::shell::pii_egress::HostProbe;
 pub use crate::shell::pii_egress::Pii;
@@ -291,13 +291,14 @@ fn evaluate_with(
         );
     }
     let mut host = context.host.clone();
-    host.project_dir = hook_input::project_dir(
+    // Resolved by the first rule that reads it: under Codex and Pi it runs `git rev-parse`.
+    let project = Project::lazy(
         context.engine,
-        host.claude_project_dir.as_deref(),
+        context.host.claude_project_dir.as_deref(),
         &cwd,
         repo,
     );
-    host.cwd = cwd;
+    host.cwd.clone_from(&cwd);
     let probe = HostProbe {
         env: context.pii.env,
         grep: context.pii.grep.as_deref(),
@@ -306,11 +307,12 @@ fn evaluate_with(
         ids: context.pii.ids.as_ref(),
         until,
     };
-    let decision = decide(
+    let decision = decide_in(
         &cmd,
         &context.rendered,
         context.engine,
         &host,
+        &project,
         repo,
         context.profile.locale,
         &probe,

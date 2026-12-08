@@ -9,7 +9,7 @@ use super::copy_dest::{self, CopyDest, Inputs};
 use super::discard;
 use super::pi;
 use super::pii_bash::{self, Lane, Probe};
-use super::{Outcome, Rendered, length};
+use super::{Outcome, Project, Rendered, length};
 use crate::runner::Engine;
 use crate::shell::Locale;
 use crate::shell::hook_input::Host;
@@ -42,31 +42,56 @@ fn managed_path(pi: bool) -> String {
 }
 
 /// Rule 6: `>`/`>|` redirects over `scan`, `sed -i` and `tee` over segments, case-insensitive.
+/// Each pattern compiles on its own first use: a command that cannot match one never pays for it.
 struct Managed {
-    redirect: Regex,
-    sed: Regex,
-    tee: Regex,
+    locale: Locale,
+    path: String,
+    redirect: Lazy<Regex>,
+    sed: Lazy<Regex>,
+    tee: Lazy<Regex>,
 }
 
 impl Managed {
-    fn new(locale: Locale, pi: bool) -> Result<Self, regex::Error> {
-        let path = managed_path(pi);
-        Ok(Self {
-            redirect: locale.ere(&format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*(\./)?{path}([[:space:]]|$)"
-            ))?,
-            sed: locale.ere(&format!(
-                r"(?i)(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*{path}"
-            ))?,
-            tee: locale.ere(&format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{path}([[:space:]]|$)"
-            ))?,
+    fn new(locale: Locale, pi: bool) -> Self {
+        Self {
+            locale,
+            path: managed_path(pi),
+            redirect: OnceLock::new(),
+            sed: OnceLock::new(),
+            tee: OnceLock::new(),
+        }
+    }
+
+    fn redirect(&self) -> Result<&Regex, String> {
+        lazy(&self.redirect, || {
+            self.locale.ere(&format!(
+                r"(?i)(^|[^>])>\|?[[:space:]]*(\./)?{}([[:space:]]|$)",
+                self.path
+            ))
+        })
+    }
+
+    fn sed(&self) -> Result<&Regex, String> {
+        lazy(&self.sed, || {
+            self.locale.ere(&format!(
+                r"(?i)(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*{}",
+                self.path
+            ))
+        })
+    }
+
+    fn tee(&self) -> Result<&Regex, String> {
+        lazy(&self.tee, || {
+            self.locale.ere(&format!(
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{}([[:space:]]|$)",
+                self.path
+            ))
         })
     }
 }
 
 /// One lazily compiled pattern: built on first use, the outcome kept for the process.
-type Lazy<T> = OnceLock<Result<T, String>>;
+pub(super) type Lazy<T> = OnceLock<Result<T, String>>;
 
 /// Compile-on-demand cells. Each regex is built only when a rule evaluates it, so a command
 /// never pays for patterns its engine or state cannot reach.
@@ -87,9 +112,6 @@ struct Cells {
     no_preserve_root: Lazy<Regex>,
     fork_bomb: Lazy<Regex>,
     block_device: Lazy<Regex>,
-    managed: Lazy<Managed>,
-    managed_pi: Lazy<Managed>,
-    pi: Lazy<pi::Patterns>,
     discard: Lazy<Regex>,
     trigger: Lazy<Regex>,
 }
@@ -99,10 +121,16 @@ struct Cells {
 struct Patterns {
     locale: Locale,
     cells: Cells,
+    managed: Managed,
+    managed_pi: Managed,
+    pi: pi::Patterns,
 }
 
 /// Fill `cell` once with `build`; an invalid pattern keeps the `guard-destructive pattern` error.
-fn lazy<T>(cell: &Lazy<T>, build: impl FnOnce() -> Result<T, regex::Error>) -> Result<&T, String> {
+pub(super) fn lazy<T>(
+    cell: &Lazy<T>,
+    build: impl FnOnce() -> Result<T, regex::Error>,
+) -> Result<&T, String> {
     cell.get_or_init(|| build().map_err(|e| format!("guard-destructive pattern: {e}")))
         .as_ref()
         .map_err(Clone::clone)
@@ -128,6 +156,9 @@ impl Patterns {
         Self {
             locale,
             cells: Cells::default(),
+            managed: Managed::new(locale, false),
+            managed_pi: Managed::new(locale, true),
+            pi: pi::Patterns::new(locale),
         }
     }
 
@@ -256,16 +287,12 @@ impl Patterns {
         })
     }
 
-    fn managed(&self) -> Result<&Managed, String> {
-        lazy(&self.cells.managed, || Managed::new(self.locale, false))
-    }
-
-    fn managed_pi(&self) -> Result<&Managed, String> {
-        lazy(&self.cells.managed_pi, || Managed::new(self.locale, true))
-    }
-
-    fn pi(&self) -> Result<&pi::Patterns, String> {
-        lazy(&self.cells.pi, || pi::Patterns::new(self.locale))
+    fn managed(&self, engine: Engine) -> &Managed {
+        if engine == Engine::Pi {
+            &self.managed_pi
+        } else {
+            &self.managed
+        }
     }
 
     fn discard(&self) -> Result<&Regex, String> {
@@ -284,6 +311,99 @@ impl Patterns {
 
 fn any(lines: &[String], re: &Regex) -> bool {
     lines.iter().any(|line| re.is_match(line))
+}
+
+/// Whether any line of `text` matches `re`.
+fn any_line(text: &str, re: &Regex) -> bool {
+    text.split('\n').any(|line| re.is_match(line))
+}
+
+/// Whether any of `lines` contains `literal`, byte for byte.
+pub(super) fn any_contains(lines: &[String], literal: &str) -> bool {
+    lines.iter().any(|line| line.contains(literal))
+}
+
+fn any_contains_any(lines: &[String], chars: &[char]) -> bool {
+    lines.iter().any(|line| line.contains(chars))
+}
+
+/// Whether `text` may contain `literal` under a `(?i)` pattern. `literal` is lowercase ASCII.
+/// Unicode simple case folding adds exactly two non-ASCII matches for ASCII letters, U+017F for
+/// `s` and U+212A for `k` (`every_folded_letter_is_found` checks the letters used here against
+/// the regex engine), so those are read as their ASCII letter before an ASCII search.
+pub(super) fn may_contain_ci(text: &str, literal: &str) -> bool {
+    fn search(hay: &[u8], needle: &[u8]) -> bool {
+        let first = needle[0];
+        hay.iter().enumerate().any(|(at, &byte)| {
+            byte.to_ascii_lowercase() == first
+                && hay
+                    .get(at..at + needle.len())
+                    .is_some_and(|window| window.eq_ignore_ascii_case(needle))
+        })
+    }
+    if text.is_ascii() {
+        return search(text.as_bytes(), literal.as_bytes());
+    }
+    let folded: String = text
+        .chars()
+        .map(|c| match c {
+            '\u{17f}' => 's',
+            '\u{212a}' => 'k',
+            c => c,
+        })
+        .collect();
+    search(folded.as_bytes(), literal.as_bytes())
+}
+
+/// [`may_contain_ci`] over several lines.
+fn any_contains_ci(lines: &[String], literal: &str) -> bool {
+    lines.iter().any(|line| may_contain_ci(line, literal))
+}
+
+/// Rule 6d can only answer other than `Safe` when `live` holds a copy verb (`cp`, `mv`,
+/// `install`, `ln`, also behind `git`), a wrapper that reports on its own (`env -u`, `sudo -u`
+/// at the end of a segment), or text that can leave a quote open (`qbad`). The walk joins
+/// quoted pieces into one word (`c'p'` reads as `cp`), so the words are looked for with `'` and
+/// `"` dropped. It reads quotes only as toggles unless the text has `\`, `$` (`"$(` frames),
+/// `<` or `>` (heredocs, redirect operands) or `#` (a comment skips the rest of its line):
+/// without those, and with every `'` and `"` closed, it can set neither `bad` nor `qbad`.
+fn copy_dest_possible(live: &str) -> bool {
+    if live.contains(['\\', '$', '<', '>', '#']) {
+        return true;
+    }
+    let joined: String = live.chars().filter(|c| !matches!(c, '\'' | '"')).collect();
+    if ["cp", "mv", "install", "ln", "env", "sudo", "git"]
+        .iter()
+        .any(|word| joined.contains(word))
+    {
+        return true;
+    }
+    let mut open = None;
+    for c in live.chars() {
+        match (open, c) {
+            (None, '\'' | '"') => open = Some(c),
+            (Some(q), _) if q == c => open = None,
+            _ => {}
+        }
+    }
+    open.is_some()
+}
+
+/// Rule 7 needs `reset`, `checkout`, `restore` or `clean` in a segment once `'`, `"` and `)`
+/// are removed, as its walk does.
+fn discard_possible(scan: &str) -> bool {
+    let words = ["reset", "checkout", "restore", "clean"];
+    if words.iter().any(|word| scan.contains(word)) {
+        return true;
+    }
+    // A word split by quotes or `)` only shows once they are dropped.
+    scan.contains(['\'', '"', ')']) && {
+        let dropped: String = scan
+            .chars()
+            .filter(|c| !matches!(c, '\'' | '"' | ')'))
+            .collect();
+        words.iter().any(|word| dropped.contains(word))
+    }
 }
 
 fn block(message: impl Into<String>, reason: &'static str, route: Option<&'static str>) -> Outcome {
@@ -334,11 +454,16 @@ fn verb_then_space(text: &str, verb: &str, locale: Locale) -> bool {
     })
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the script's inputs, one per fact"
+)]
 pub(super) fn evaluate(
     cmd: &str,
     rendered: &Rendered,
     engine: Engine,
     host: &Host,
+    project: &Project<'_>,
     repo: &dyn Repo,
     rules: &Rules,
     probe: &dyn Probe,
@@ -407,9 +532,19 @@ pub(super) fn evaluate(
         .iter()
         .map(|s| rules.remove_quotes(s))
         .collect::<Result<Vec<String>, String>>()?;
+    // Literal prefilters. Each one below names the literal EVERY pattern of its rule needs in the
+    // very text that rule reads, so a text without it cannot match and the rule is skipped with
+    // the answer the full evaluation gives (no match). Patterns are case-sensitive unless the
+    // helper is `*_ci`; there a non-ASCII text is never skipped (Unicode folds such as U+017F
+    // for `s`).
+    let scan_has_redirect = scan.contains('>');
 
-    // 1. Skipping hooks/gates.
-    if any(&segments, patterns.no_verify()?) || any(&unquoted, patterns.no_verify_short()?) {
+    // 1. Skipping hooks/gates. `--no-verify` is literal in `no_verify`; `no_verify_short` needs
+    // `commit` or `push` after `git`.
+    if (any_contains(&segments, "--no-verify") && any(&segments, patterns.no_verify()?))
+        || ((any_contains(&unquoted, "commit") || any_contains(&unquoted, "push"))
+            && any(&unquoted, patterns.no_verify_short()?))
+    {
         return Ok(block(
             "git commit/push with --no-verify (skipping hooks/gates)",
             "no-verify",
@@ -417,12 +552,15 @@ pub(super) fn evaluate(
         ));
     }
     // 1b. The progress ratchet on a commit that does not provably land in another repository,
-    // measured from the tree being committed.
-    if rendered.progress_lane == "1" && any(&segments, patterns.commit()?) {
+    // measured from the tree being committed. `commit` is literal in the pattern.
+    if rendered.progress_lane == "1"
+        && any_contains(&segments, "commit")
+        && any(&segments, patterns.commit()?)
+    {
         let facts = Facts::new(host, repo, locale, patterns.trigger()?);
         if !facts.foreign(cmd)? {
             let root = facts.worktree(cmd);
-            let dir = match (root.as_str(), host.project_dir.as_str()) {
+            let dir = match (root.as_str(), project.get()) {
                 ("", "") => ".",
                 ("", project) => project,
                 (root, _) => root,
@@ -440,12 +578,17 @@ pub(super) fn evaluate(
         }
     }
     // 2. Force-push to the base branch; the three checks read the push segments as one text.
-    let push_segment = patterns.push_segment()?;
-    let pushes: Vec<String> = segments
-        .iter()
-        .filter(|s| push_segment.is_match(s))
-        .cloned()
-        .collect();
+    // `push` is literal in `push_segment`.
+    let pushes: Vec<String> = if any_contains(&segments, "push") {
+        let push_segment = patterns.push_segment()?;
+        segments
+            .iter()
+            .filter(|s| push_segment.is_match(s))
+            .cloned()
+            .collect()
+    } else {
+        Vec::new()
+    };
     if !pushes.is_empty()
         && any(&pushes, patterns.push_force()?)
         && !pushes.iter().any(|s| s.contains("force-with-lease"))
@@ -464,31 +607,48 @@ pub(super) fn evaluate(
             ));
         }
     }
-    // 3. Recursive rm, flags normalized and `git rm --cached` exempted.
+    // 3. Recursive rm, flags normalized and `git rm --cached` exempted. Every rm pattern (rules
+    // 3, 3b) needs the literal `rm` in its segment, and none of the rewrites can add one to a
+    // segment that lacks it (`--recursive`, `--force` and `--dir` become `-r`, `-f`, `-d`; the
+    // `git rm` rewrite already needs `rm`), so segments without `rm` are never read.
     let rm_segments: Vec<String> = segments
         .iter()
+        .filter(|segment| segment.contains("rm"))
         .map(|segment| {
-            let s = patterns.recursive()?.replace_all(segment, "${1}-r${2}");
-            let s = patterns.force()?.replace_all(&s, "${1}-f${2}");
-            let s = patterns.dir()?.replace_all(&s, "${1}-d${2}");
-            Ok(if s.contains("--cached") {
-                patterns
+            let mut s = segment.clone();
+            if s.contains("--recursive") {
+                s = patterns
+                    .recursive()?
+                    .replace_all(&s, "${1}-r${2}")
+                    .into_owned();
+            }
+            if s.contains("--force") {
+                s = patterns.force()?.replace_all(&s, "${1}-f${2}").into_owned();
+            }
+            if s.contains("--dir") {
+                s = patterns.dir()?.replace_all(&s, "${1}-d${2}").into_owned();
+            }
+            if s.contains("--cached") {
+                s = patterns
                     .git_rm_cached()?
                     .replace_all(&s, "${1}git${2}git-rm${4}")
-                    .into_owned()
-            } else {
-                s.into_owned()
-            })
+                    .into_owned();
+            }
+            Ok(s)
         })
         .collect::<Result<_, String>>()?;
-    if any(&rm_segments, patterns.rm_root()?) {
+    // `rm_root` needs `/` or `~` (every alternative starts with one); `rm_var` and
+    // `rm_var_post` need `$`.
+    if any_contains_any(&rm_segments, &['/', '~']) && any(&rm_segments, patterns.rm_root()?) {
         return Ok(block(
             "recursive rm over root / home / system / scratch root",
             "rm-root",
             None,
         ));
     }
-    if any(&rm_segments, patterns.rm_var()?) || any(&rm_segments, patterns.rm_var_post()?) {
+    if any_contains(&rm_segments, "$")
+        && (any(&rm_segments, patterns.rm_var()?) || any(&rm_segments, patterns.rm_var_post()?))
+    {
         return Ok(block(
             "recursive rm over a variable",
             "rm-var",
@@ -497,20 +657,21 @@ pub(super) fn evaluate(
             ),
         ));
     }
-    // 3b. `--no-preserve-root` in an rm segment.
-    if any(&segments, patterns.no_preserve_root()?) {
+    // 3b. `--no-preserve-root` in an rm segment: the literal is in the pattern, and `rm` too.
+    if any_contains(&segments, "--no-preserve-root") && any(&segments, patterns.no_preserve_root()?)
+    {
         return Ok(block(
             "rm --no-preserve-root (disarms rm's own root protection)",
             "no-preserve-root",
             None,
         ));
     }
-    // 4-5. Fork bomb and raw block-device writes read `live`.
-    let live_lines: Vec<String> = live.split('\n').map(str::to_owned).collect();
-    if any(&live_lines, patterns.fork_bomb()?) {
+    // 4-5. Fork bomb and raw block-device writes read `live`. The fork bomb needs `:()` whole
+    // (the whitespace classes sit after it); both block-device forms end in `/dev/`.
+    if live.contains(":()") && any_line(&live, patterns.fork_bomb()?) {
         return Ok(block("fork bomb", "fork-bomb", None));
     }
-    if any(&live_lines, patterns.block_device()?) {
+    if live.contains("/dev/") && any_line(&live, patterns.block_device()?) {
         return Ok(block(
             "direct write to a block device",
             "block-device",
@@ -518,24 +679,21 @@ pub(super) fn evaluate(
         ));
     }
     // 6. Shell rewrites of a bare or `./`-relative managed path. `scan` keeps `>|` whole.
-    let scan_lines: Vec<String> = scan.split('\n').map(str::to_owned).collect();
-    let managed = if engine == Engine::Pi {
-        patterns.managed_pi()?
-    } else {
-        patterns.managed()?
-    };
-    if any(&scan_lines, &managed.redirect)
-        || any(&segments, &managed.sed)
-        || any(&segments, &managed.tee)
+    // The redirect needs `>`; the sed and tee patterns start with their (case-insensitive) word.
+    let managed = patterns.managed(engine);
+    let has_sed = any_contains_ci(&segments, "sed");
+    let has_tee = any_contains_ci(&segments, "tee");
+    if (scan_has_redirect && any_line(&scan, managed.redirect()?))
+        || (has_sed && any(&segments, managed.sed()?))
+        || (has_tee && any(&segments, managed.tee()?))
     {
         return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
     }
-    // 6b. The same targets spelled with this project's absolute prefix, literal or unresolved.
-    if !host.project_dir.is_empty() {
-        let project = host
-            .project_dir
-            .strip_suffix('/')
-            .unwrap_or(&host.project_dir);
+    // 6b. The same targets spelled with this project's absolute prefix, literal or unresolved:
+    // the same `>` and `tee` literals, so the project directory is read only when one is there.
+    if (scan_has_redirect || has_tee) && !project.get().is_empty() {
+        let project = project.get();
+        let project = project.strip_suffix('/').unwrap_or(project);
         let unresolved = if engine == Engine::Codex {
             r"\$\(git rev-parse --show-toplevel\)"
         } else {
@@ -551,24 +709,31 @@ pub(super) fn evaluate(
                 .ere(&pattern)
                 .map_err(|e| format!("guard-destructive pattern: {e}"))
         };
-        let redirect = compile(format!(
-            r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}([[:space:]]|$)"
-        ))?;
-        let tee = compile(format!(
-            r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}([[:space:]]|$)"
-        ))?;
-        if any(&scan_lines, &redirect) || any(&segments, &tee) {
-            return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
+        if scan_has_redirect {
+            let redirect = compile(format!(
+                r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}([[:space:]]|$)"
+            ))?;
+            if any_line(&scan, &redirect) {
+                return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
+            }
+        }
+        if has_tee {
+            let tee = compile(format!(
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}([[:space:]]|$)"
+            ))?;
+            if any(&segments, &tee) {
+                return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
+            }
         }
     }
     // 6d. Copy/move/install/link onto exact render-owned paths.
-    let inputs = Inputs {
-        root: &host.project_dir,
-        cwd: &host.cwd,
-        pwd: &host.pwd,
-        owned: &rendered.owned_paths,
-    };
-    if rendered.owned_paths != "-" {
+    if rendered.owned_paths != "-" && copy_dest_possible(&live) {
+        let inputs = Inputs {
+            root: project.get(),
+            cwd: &host.cwd,
+            pwd: &host.pwd,
+            owned: &rendered.owned_paths,
+        };
         match copy_dest::verdict(&live, &inputs) {
             CopyDest::Safe => {}
             // Same verdict and reason, honest message and route: the quoting was unreadable.
@@ -591,7 +756,7 @@ pub(super) fn evaluate(
     // 6c. The Pi arm.
     let mut ask = None;
     if engine == Engine::Pi {
-        match pi::evaluate(&segments, &scan_lines, &rendered.pi_rules, patterns.pi()?) {
+        match pi::evaluate(&segments, &scan, &rendered.pi_rules, &patterns.pi)? {
             pi::Verdict::Block {
                 message,
                 reason,
@@ -600,10 +765,14 @@ pub(super) fn evaluate(
             pi::Verdict::Pass(found) => ask = found,
         }
     }
-    // 7. Whole-tree discards, decided by the target repository's state.
-    let split = inert::split(&scan);
-    if let Some(found) = discard::evaluate(&split, patterns.discard()?, host, repo, locale) {
-        return Ok(block(found.message, found.reason, Some(found.route)));
+    // 7. Whole-tree discards, decided by the target repository's state. A candidate matches
+    // `reset|checkout|restore|clean` in a segment once quotes and `)` are dropped (the walk only
+    // peels or trims that text), so without one of the words no segment is a candidate.
+    if discard_possible(&scan) {
+        let split = inert::split(&scan);
+        if let Some(found) = discard::evaluate(&split, patterns.discard()?, host, repo, locale) {
+            return Ok(block(found.message, found.reason, Some(found.route)));
+        }
     }
     Ok(Outcome::Allow { copy_only, ask })
 }
@@ -643,10 +812,33 @@ mod tests {
                     regex.as_ref().err()
                 );
             }
-            assert!(p.managed().is_ok(), "{locale:?} managed");
-            assert!(p.managed_pi().is_ok(), "{locale:?} managed_pi");
-            assert!(p.pi().is_ok(), "{locale:?} pi");
+            for managed in [&p.managed, &p.managed_pi] {
+                for regex in [managed.redirect(), managed.sed(), managed.tee()] {
+                    assert!(regex.is_ok(), "{locale:?} managed: {:?}", regex.err());
+                }
+            }
+            assert_eq!(p.pi.compile_all(), Ok(()), "{locale:?} pi");
         }
+    }
+
+    /// The case-insensitive prefilter finds every character the engine folds onto a letter of its
+    /// literals: no character of Unicode may match `(?i)` letter yet be missed by the search.
+    #[test]
+    fn every_folded_letter_is_found() -> Result<(), regex::Error> {
+        for letter in ['s', 'e', 'd', 't', 'p', 'i', 'k'] {
+            let re = Regex::new(&format!("(?i)^{letter}$"))?;
+            for c in (0..=0x10_FFFF).filter_map(char::from_u32) {
+                let text = c.to_string();
+                if re.is_match(&text) {
+                    assert!(
+                        may_contain_ci(&text, &letter.to_string()),
+                        "U+{:04X} folds onto {letter}",
+                        u32::from(c)
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     /// A broken inert pattern must block, never allow: the seam carries the broken rules in.
@@ -668,6 +860,7 @@ mod tests {
                 &rendered,
                 Engine::Claude,
                 &Host::default(),
+                &Project::fixed(""),
                 &crate::shell::repo::System,
                 &rules,
                 &crate::shell::pii_egress::NullProbe,
