@@ -434,7 +434,6 @@ fn status_without_the_key_is_off() -> TestResult {
     Ok(())
 }
 
-// Divergence: autonomy-unknown-key
 #[test]
 fn autonomy_key_is_known_to_native_config_where_the_pinned_ts_warns() -> TestResult {
     let config = br#"{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{"mode":"routine","integrationBranches":["dev"],"knownReds":[{"workflow":"CI","job":"j","issue":1,"expires":"2026-12-31"}]}}"#;

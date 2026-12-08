@@ -469,7 +469,6 @@ mod tests {
         }
     }
 
-    // Divergence: restore-r4-no-terminal
     // Covers: R4
     #[test]
     fn restore_without_a_terminal_names_yes_and_writes_nothing() {

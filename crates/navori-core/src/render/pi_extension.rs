@@ -112,7 +112,6 @@ mod tests {
         render_pi_extension(&[], &Vec::new(), None)
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn lane_expand_resolves_file_urls_with_file_url_to_path() {
         let source = rendered();
@@ -120,7 +119,6 @@ mod tests {
         assert!(source.contains("if (/^file:\\/\\//.test(text)) return fileURLToPath(text);"));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn bridge_reads_the_verdict_from_the_stdout_tail() {
         let source = rendered();
@@ -128,7 +126,6 @@ mod tests {
         assert!(source.contains("if (outTail.length > BRIDGE_STDOUT_HALF) outTail = outTail.subarray(outTail.length - BRIDGE_STDOUT_HALF);"));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn approval_claim_requires_the_navori_token() {
         assert!(rendered().contains(
@@ -136,7 +133,6 @@ mod tests {
         ));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn approval_state_runs_git_with_hardening_flags() {
         let source = rendered();
@@ -146,7 +142,6 @@ mod tests {
         ));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn close_session_seals_the_audit_before_reclaiming() {
         assert!(
@@ -155,7 +150,6 @@ mod tests {
         );
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn fingerprint_scratch_index_is_unique_per_call_and_removed() {
         let source = rendered();
@@ -166,7 +160,6 @@ mod tests {
         assert!(!source.contains("existsSync(scratch + \".lock\")"));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn tools_default_an_undefined_signal() {
         let source = rendered();
@@ -174,7 +167,6 @@ mod tests {
         assert!(source.contains("signal ?? new AbortController().signal"));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn role_schema_is_a_flat_string_enum() {
         let source = rendered();
@@ -182,13 +174,11 @@ mod tests {
         assert!(source.contains("{ type: \"string\", enum: [\"scout\", \"implementer\""));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn role_spec_normalizes_crlf() {
         assert!(rendered().contains("\"utf8\").replace(/\\r\\n?/g, \"\\n\");"));
     }
 
-    // Divergence: pi-extension-hardening
     #[test]
     fn kept_notice_is_shown_then_emptied_without_following_symlinks() {
         let source = rendered();
@@ -200,7 +190,6 @@ mod tests {
         );
     }
 
-    // Divergence: pi-dispatch-outside-worktree
     #[test]
     fn feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees() -> Result<(), String>
     {

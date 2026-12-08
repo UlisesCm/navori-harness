@@ -6,6 +6,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -237,7 +238,9 @@ fn rust_files(root: &Path, text: &str, floor: Option<&str>) -> Option<Value> {
     }))
 }
 
-fn build_repo(root: &Path, recipe: &Recipe) {
+/// `target` is the config the run renders: a baseline file it no longer plans is retired, and the
+/// pinned TS strips a user tail there where Rust leaves it to the retirement pass.
+fn build_repo(root: &Path, recipe: &Recipe, target: &str) {
     let _ = std::fs::remove_dir_all(root);
     local_preset(root);
     let Some(baseline) = recipe.baseline.as_deref() else {
@@ -259,11 +262,26 @@ fn build_repo(root: &Path, recipe: &Recipe) {
             );
         }
     }
+    let live: BTreeSet<String> = rust_files(root, target, None)
+        .and_then(|plan| {
+            plan["pending"].as_array().map(|w| {
+                w.iter()
+                    .filter_map(|f| Some(f[0].as_str()?.to_owned()))
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
     let count = files.len().max(1);
     for (kind, index) in &recipe.edits {
         let Some((rel, text)) = files.get_mut(usize::from(*index) % count) else {
             continue;
         };
+        // Divergence retire-strip-user-text: a user tail on a file the target retires is cut
+        // around by Rust (retirement pass) and by the pinned TS inside this plan; not applied.
+        if *kind == 3 && !live.contains(rel.as_str()) && support::declared("retire-strip-user-text")
+        {
+            continue;
+        }
         match kind {
             0 => *text = text.replacen("-->\n", "-->\nHand edit.\n", 1),
             1 => *text = text.replacen("---\n", "---\nowner: me\n", 1),
@@ -317,7 +335,7 @@ proptest! {
     ) {
         let root = BASE.join("repo");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         let ts = NODE
             .ask(&json!({
