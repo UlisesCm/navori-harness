@@ -35,6 +35,18 @@ export interface ReleaseEntry {
 export const RELEASES: readonly ReleaseEntry[] = [
   {
     minor: "0.13",
+    patches: [
+      {
+        version: "0.13.1",
+        date: "2026-12-08",
+        note: {
+          es: "gate fast y full, receipt y las preguntas de sync, remove, backup restore y migrations restore corren en nativo, sin delegar al TS. Autonomía por proyecto: navori merge y director, reglas de vuelo y consentimiento, con autonomy-guard en sombra en Claude Code y Pi. session-start-context responde en unos 7 ms en vez de 76, y guard-destructive evalúa más rápido los comandos largos. Los hooks fallan cerrado ante payloads ilegibles, UTF-8 inválido y Bash 5.2, y escalation-reset pide confirmación siempre. La extensión de Pi resiste salidas truncadas y rutas evasivas, y rechaza despachos en worktrees externos. Un candado de máquina ordena los trabajos pesados entre worktrees.",
+          en: "gate fast and full, receipt and the prompts of sync, remove, backup restore and migrations restore run natively, without delegating to the TS. Per-project autonomy: navori merge and director, flight rules and consent, with autonomy-guard in shadow mode on Claude Code and Pi. session-start-context answers in about 7 ms instead of 76, and guard-destructive evaluates long commands faster. Hooks fail closed on unreadable payloads, invalid UTF-8 and Bash 5.2, and escalation-reset always asks for confirmation. The Pi extension withstands truncated output and evasive paths, and refuses dispatches into external worktrees. A machine-wide lock orders heavy jobs across worktrees.",
+          "zh-CN":
+            "gate fast 与 full、receipt，以及 sync、remove、backup restore 和 migrations restore 的交互提问均以原生方式运行，不再委托给 TS。按项目设置的自主性：navori merge 与 director、飞行规则与授权，autonomy-guard 在 Claude Code 与 Pi 中以影子模式运行。session-start-context 的响应时间约 7 ms（原为 76 ms），guard-destructive 评估长命令更快。钩子在遇到无法读取的 payload、无效 UTF-8 和 Bash 5.2 时会以失败关闭处理，escalation-reset 始终要求确认。Pi 扩展可抵御截断的输出和规避性路径，并拒绝向外部 worktree 派发任务。机器级锁会在多个 worktree 之间排队执行重型任务。",
+        },
+      },
+    ],
     date: "2026-11-26",
     headline: {
       es: "navori es un binario nativo",

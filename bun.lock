@@ -26,7 +26,7 @@
     },
     "packages/cli": {
       "name": "navori",
-      "version": "0.13.0",
+      "version": "0.13.1",
       "bin": {
         "navori": "dist/index.js",
       },
