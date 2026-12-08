@@ -433,12 +433,15 @@ describe("navori_tree_fingerprint parity with fingerprintTree (#1794)", () => {
     const before = { sha: sha256(index), mtime: statSync(index).mtimeMs };
     const plain = hookFingerprint(shell, dir);
     expect(plain.status).toBe(0);
-    expect(plain.stdout).toBe((fingerprintTree(dir) as { tree: string }).tree);
+    const expected = fingerprintTree(dir);
+    expect(expected.ok).toBe(true);
+    expect(plain.stdout).toBe(expected.ok ? expected.tree : "");
     // A foreign/bogus index, and an explicit GIT_DIR, must give the same tree or fail closed.
-    for (const env of [
+    const envs: Record<string, string>[] = [
       { GIT_INDEX_FILE: join(dir, "does-not-exist") },
       { GIT_DIR: join(dir, ".git") },
-    ]) {
+    ];
+    for (const env of envs) {
       const result = hookFingerprint(shell, dir, env);
       expect([0, 1]).toContain(result.status);
       if (result.status === 0) expect(result.stdout).toBe(plain.stdout);
