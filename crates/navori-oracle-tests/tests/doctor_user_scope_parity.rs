@@ -1014,10 +1014,10 @@ fn pi_health_follows_the_ts() -> Result<(), String> {
     run_all(&[
         // Not a Pi project: `null` on both sides.
         case("pi-off", json!({})).pi_version("0.1.0"),
-        case("pi-clean", pi.clone()).pi_version("1.1.0"),
+        case("pi-clean", pi.clone()).pi_version("1.4.0"),
         case("pi-absent", pi.clone()),
         case("pi-old-version", pi.clone())
-            .pi_version("1.0.99")
+            .pi_version("1.3.99")
             .hits(&["piHealth"]),
         case("pi-prerelease", pi.clone())
             .pi_version("1.2.0-beta.1")

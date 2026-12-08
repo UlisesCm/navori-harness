@@ -4,7 +4,7 @@ import { ENGINE_CAPABILITIES } from "../shared/engine-capabilities.ts";
  * Spec 0048 D10: the verified floor. A Pi older than this, a prerelease or an unparseable version is
  * NOT verified: the extension then registers only the write block (see `PI_UNVERIFIED_SOURCE`).
  */
-export const MIN_PI_VERSION = "1.1.0";
+export const MIN_PI_VERSION = "1.4.0";
 export const MIN_NODE_VERSION = "22.19.0";
 
 type Version = readonly [major: number, minor: number, patch: number];

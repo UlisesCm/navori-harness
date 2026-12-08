@@ -692,9 +692,9 @@ pub fn scan_foreign_harness(
 // ---------------------------------------------------------------------------------------------
 
 /// `MIN_PI_VERSION`: the verified floor of the Pi runtime.
-pub const MIN_PI_VERSION: &str = "1.1.0";
+pub const MIN_PI_VERSION: &str = "1.4.0";
 /// [`MIN_PI_VERSION`] as numbers.
-const MIN_PI: [u64; 3] = [1, 1, 0];
+const MIN_PI: [u64; 3] = [1, 4, 0];
 /// `Number.MAX_SAFE_INTEGER`: a version part beyond it is unparseable to the TS.
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 /// `probePiVersion`'s limit (#268).
@@ -1188,12 +1188,12 @@ mod pi_health_tests {
     #[test]
     fn the_version_floor_and_prereleases_are_judged_like_the_ts() {
         for (stdout, unverified) in [
-            ("pi 1.1.0\n", None),
-            ("1.2.3+build.5", None),
+            ("pi 1.4.0\n", None),
+            ("1.5.3+build.5", None),
             ("v2.0.0", None),
             ("0.9.9", Some("0.9.9")),
-            ("1.0.99", Some("1.0.99")),
-            ("1.2.0-beta.1", Some("1.2.0-beta.1")),
+            ("1.3.99", Some("1.3.99")),
+            ("1.5.0-beta.1", Some("1.5.0-beta.1")),
             ("no version here", None),
         ] {
             let (project, agent) = (Temp::new(), Temp::new());
@@ -1213,7 +1213,7 @@ mod pi_health_tests {
             failing.map(|h| h.and_then(|h| h.version_unverified)),
             Ok(None)
         );
-        assert!(is_verified_pi("1.1.0") && !is_verified_pi("1.1.0+") && !is_verified_pi("1.1"));
+        assert!(is_verified_pi("1.4.0") && !is_verified_pi("1.4.0+") && !is_verified_pi("1.4"));
     }
 
     #[test]

@@ -79,6 +79,13 @@ pub fn render_pi_extension(
 mod tests {
     use super::{EXTENSION_TEMPLATE, LANE_MARKER, PiFileRules, render_pi_extension};
 
+    // Divergence: pi-version-floor
+    #[test]
+    fn the_embedded_runtime_check_pins_the_1_4_0_floor() {
+        assert!(EXTENSION_TEMPLATE.contains("const PI_MIN_VERSION = \"1.4.0\";"));
+        assert!(!EXTENSION_TEMPLATE.contains("const PI_MIN_VERSION = \"1.1.0\";"));
+    }
+
     #[test]
     fn lane_marker_appears_once_and_none_removes_it() {
         assert_eq!(EXTENSION_TEMPLATE.matches(LANE_MARKER).count(), 1);
