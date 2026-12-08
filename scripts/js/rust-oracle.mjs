@@ -247,7 +247,7 @@ function replaceVersion(text, version) {
 export function workDirRule(dirs) {
   const literals = [...new Set(dirs)].sort((a, b) => b.length - a.length);
   const escaped = literals.map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const pattern = new RegExp(`(?<![A-Za-z0-9._/-])(?:${escaped.join("|")})(?![A-Za-z0-9])`, "g");
+  const pattern = new RegExp(`(?<![A-Za-z0-9._/-])(?:${escaped.join("|")})(?![A-Za-z0-9])`, "g"); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- alternation of this run's own work dir literals, every metachar escaped, fixed lookarounds
   return {
     name: "WORKDIR",
     token: "@WORK@",
