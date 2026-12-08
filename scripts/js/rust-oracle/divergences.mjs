@@ -38,14 +38,22 @@ const MARKER = /\/\/ Divergence: ([a-z0-9][a-z0-9-]*)/g;
  *   cases?: Record<string, string>, tests?: string[], rustTests: string[] }} Divergence
  */
 
+/** The absolute position and stream sizes `compareBytes` puts in a byte difference's detail. */
+const BYTE_POSITION = /^first difference at byte \d+ \(ts \d+ bytes, rust \d+ bytes\): /;
+
 /**
  * sha256 of a case's normalised diff: the `kind` and `detail` of each difference, in order.
+ * A byte difference keeps its excerpts but drops its offset and stream sizes: they move with any
+ * host-dependent text before the divergence (the tools `doctor` lists from the inherited `PATH`),
+ * so one divergence fingerprints the same on every machine (#1938).
  * @param {ReadonlyArray<{ kind: string, detail: string }>} differences
  * @returns {string} `sha256:<hex>`
  */
 export function fingerprint(differences) {
   const h = createHash("sha256");
-  for (const d of differences) h.update(`${d.kind}\n${d.detail}\n`);
+  for (const d of differences) {
+    h.update(`${d.kind}\n${d.detail.replace(BYTE_POSITION, "first difference: ")}\n`);
+  }
   return `sha256:${h.digest("hex")}`;
 }
 
