@@ -85,6 +85,10 @@ impl pr_publisher_confirm::Host for ToolHost {
             .is_ok_and(|status| status.success())
     }
 
+    fn full_green(&self) -> bool {
+        false
+    }
+
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match Self::run("node", &["-e", program], payload) {
             Some((0, out)) => Some(out),
@@ -213,6 +217,94 @@ fn pr_publisher_confirm_reproduces_the_recorded_verdicts() -> TestResult {
 
 /// #1896: in the C locale the sed lane reads raw bytes; `\xf0\x9f\x98` keeps its length through
 /// lossy decoding, so a command that ends in it is refused only by validity on the raw bytes.
+/// `ToolHost` with a fixed answer for the full-gate probe.
+struct GateHost(bool);
+
+impl DraftHost for GateHost {
+    fn read_head(&self, path: &str) -> Option<Vec<u8>> {
+        ToolHost.read_head(path)
+    }
+
+    fn output(&self, program: &str, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        ToolHost.output(program, args)
+    }
+}
+
+impl pr_publisher_confirm::Host for GateHost {
+    fn on_path(&self, name: &str) -> bool {
+        ToolHost.on_path(name)
+    }
+
+    fn full_green(&self) -> bool {
+        self.0
+    }
+
+    fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        ToolHost.request_approval(program, payload)
+    }
+}
+
+// Covers: spec 0075 R10. Claude arm: a main session passes on a green full gate; a miss asks where
+// the host shows a prompt and refuses where it does not; a subagent always asks.
+#[test]
+fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let payload = |mode: &str, agent: bool| {
+        let mode = if mode.is_empty() {
+            String::new()
+        } else {
+            format!(r#""permission_mode":"{mode}","#)
+        };
+        let agent = if agent { r#""agent_id":"a1","# } else { "" };
+        format!(
+            r#"{{{mode}{agent}"tool_name":"Bash","tool_input":{{"command":"gh pr create --title x"}}}}"#
+        )
+    };
+    let run = |green: bool, mode: &str, agent: bool| {
+        pr_publisher_confirm::evaluate(payload(mode, agent).as_bytes(), &context, &GateHost(green))
+    };
+    // Main session + green: no output, allowed.
+    let hit = run(true, "default", false)?;
+    assert!(hit.stdout.is_empty() && hit.stderr.is_empty());
+    assert_eq!(hit.verdict, Verdict::Permit);
+    assert_eq!(hit.audit.as_ref().map(|a| a.verdict), Some("allow"));
+    // Miss, and a subagent even with a green: ask, naming the gate and the command.
+    for (green, agent) in [(false, false), (true, true), (false, true)] {
+        for mode in ["default", "acceptEdits", "auto"] {
+            let out = run(green, mode, agent)?;
+            let text = String::from_utf8(out.stdout)?;
+            assert_eq!(out.verdict, Verdict::Permit, "{mode}");
+            assert!(text.contains(r#""permissionDecision":"ask""#), "{text}");
+            assert!(text.contains("navori gate full"), "{text}");
+            assert!(!text.contains("publisher"), "{text}");
+        }
+    }
+    // A mode that cannot show the prompt never lets a missing green through.
+    for mode in ["", "bypassPermissions", "dontAsk", "plan", "x"] {
+        for (green, agent) in [(false, false), (true, true)] {
+            let out = run(green, mode, agent)?;
+            assert_eq!(out.verdict, Verdict::Block, "{mode:?}");
+            assert!(out.stdout.is_empty());
+            assert!(String::from_utf8(out.stderr)?.contains("navori gate full"));
+        }
+    }
+    // A green still passes in those modes (the main session never needed a prompt).
+    assert_eq!(run(true, "plan", false)?.verdict, Verdict::Permit);
+    Ok(())
+}
+
 fn truncated_command() -> Vec<u8> {
     let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"gh pr create --title "#.to_vec();
     raw.extend_from_slice(b"\xf0\x9f\x98");

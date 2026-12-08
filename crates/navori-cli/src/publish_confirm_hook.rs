@@ -91,6 +91,12 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
         on_path(self.env, name, self.pwd)
     }
 
+    fn full_green(&self) -> bool {
+        use navori_core::gate::cache;
+        let env = cache::probe_env(self.env.iter().cloned());
+        cache::probe_full_clean(self.cwd, self.cwd, &env).is_some()
+    }
+
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         if self.shadow {
             return Err(runner::unobserved());

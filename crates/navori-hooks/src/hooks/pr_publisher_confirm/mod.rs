@@ -1,9 +1,10 @@
 //! The `gh pr create` confirmation (spec 0060 T14, R70, R72).
 //!
-//! `pr-publisher-confirm.sh` routes a `gh pr create` that does not come from a subagent to the
-//! user: `ask` under Claude (only when jq can build the reason), a draft-bound `ask` under Pi,
-//! and under Codex the deny-as-confirmation that `navori codex approval request` builds, or a
-//! fixed one. That request records an approval, so a shadow call answers "unobserved" there;
+//! `pr-publisher-confirm.sh` routes a `gh pr create` to the user: under Claude (spec 0075 R10) a
+//! main session passes when a green `full` gate exists for the clean tree, and asks (or, where the
+//! host cannot show a prompt, refuses) otherwise; a subagent always asks. A draft-bound `ask`
+//! under Pi, and under Codex the deny-as-confirmation that `navori codex approval request`
+//! builds, or a fixed one. That request records an approval, so a shadow call answers "unobserved" there;
 //! every other branch only reads.
 
 use std::sync::LazyLock;
@@ -30,7 +31,7 @@ const BLOCK_END: &str = "# navori:managed end id=\"pr-publisher-confirm-base\"";
 
 const CODEX_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[navori] this `gh pr create` opens a PR and Codex hooks cannot prompt. Show the user the title and body, and let them confirm and run the command themselves.\"}}\n";
 const PI_FALLBACK: &str = "[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming.";
-const CLAUDE_REASON: &str = "[navori] this `gh pr create` does not come from the publisher.\n\nThe publisher is the single owner of commit+PR: it applies the title/body format\nthis repo uses and runs the git/gh pre-flight before opening anything.\n\nDelegate it with the Agent tool (subagent_type: publisher), or confirm to\nopen this PR by hand — a rollout PR, a revert, or a session where subagents are\nunavailable are all legitimate reasons to do so.";
+const CLAUDE_REASON: &str = "[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.";
 
 /// What the script carries besides its rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,6 +76,9 @@ impl Rendered {
 pub trait Host: DraftHost {
     /// `command -v name`.
     fn on_path(&self, name: &str) -> bool;
+    /// `navori gate probe --full`: a green `full` gate is recorded for the clean tree. Read only;
+    /// any failure to compute it is `false`.
+    fn full_green(&self) -> bool;
     /// `printf '%s' "$payload" | node -e "$program" 2>/dev/null`: stdout when it exits 0,
     /// `None` otherwise.
     ///
@@ -214,14 +218,34 @@ pub fn evaluate(
             ))
         }
         _ => {
-            if !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty() {
-                return Ok(done(Vec::new(), "allow", "el PR viene de un subagente"));
+            let subagent =
+                !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
+            if !subagent && host.full_green() {
+                return Ok(done(
+                    Vec::new(),
+                    "allow",
+                    "gate completo verde para estos bytes",
+                ));
             }
-            let reason = "PR abierto fuera del publisher";
-            // No jq: silent rather than malformed JSON.
-            if !have_jq {
-                return Ok(done(Vec::new(), "ask", reason));
+            let reason = "PR sin verde del gate completo";
+            let mode = payload::extract(&captured, &["permission_mode"], context.profile)?
+                .values
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            // Where the host shows no hook prompt a missing green must not pass silently.
+            if !matches!(mode.as_str(), "default" | "acceptEdits" | "auto") {
+                return Ok(Evaluation {
+                    verdict: Verdict::Block,
+                    stdout: Vec::new(),
+                    stderr: [stderr, format!("{CLAUDE_REASON}\n").into_bytes()].concat(),
+                    audit: Some(AuditLabel {
+                        verdict: "block",
+                        reason: reason.to_owned(),
+                    }),
+                });
             }
+            // The reason is one plain line, so the output is the same with or without jq/node.
             Ok(done(
                 decision_json("ask", CLAUDE_REASON, None, true).into_bytes(),
                 "ask",
