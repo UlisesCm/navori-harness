@@ -150,12 +150,12 @@ export const PERMANENT_SHELL_HOOKS = [
   {
     hook: "routing-watch",
     reason:
-      "diferido después de 0.13; routing-watch corre en cada Bash/Edit/Write/Agent (~76 ms) y portarlo exige paridad byte a byte con lib/plan/evidence.ts; revisar con los datos de R17 (#1701)",
+      "shell permanente (#1701): mide 13,5-22,9 ms por llamada (docs/research/routing-watch-costo.md), es consultivo y portarlo exige paridad byte a byte con lib/plan/evidence.ts en un área crítica; no hay ganancia que justifique el riesgo",
   },
   {
     hook: "bash-outcome-watch",
     reason:
-      "diferido después de 0.13; comparte con routing-watch el parcial bash-outcome, que exige paridad byte a byte con lib/plan/evidence.ts; revisar con los datos de R17 (#1701)",
+      "shell permanente (#1701): comparte con routing-watch el parcial bash-outcome (13,5-22,9 ms por llamada, docs/research/routing-watch-costo.md), que exige paridad byte a byte con lib/plan/evidence.ts; portarlo es riesgo sin ganancia",
   },
 ];
 
@@ -183,7 +183,7 @@ export const TRANSITIONAL_DELEGATION = {
     {
       path: ["tools", "rust-shadow"],
       subtree: true,
-      reason: "journal de la sombra; se borra en 0.14 después de activar routing-watch y bash-outcome-watch (orden post-0.13)",
+      reason: "journal de la sombra; se borra cuando ningún hook quede en sombra (hoy autonomy-guard). routing-watch y bash-outcome-watch quedan en shell (#1701)",
     },
     {
       path: ["audit"],
