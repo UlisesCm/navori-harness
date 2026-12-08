@@ -21,13 +21,12 @@ pub struct RosterAgent {
 }
 
 /// `ROSTER_AGENTS` (`CORE_AGENTS`), in order.
-pub const ROSTER_AGENTS: [RosterAgent; 8] = [
+pub const ROSTER_AGENTS: [RosterAgent; 7] = [
     roster("orchestrator", None),
     roster("implementer", None),
     roster("reviewer", Some("workspace-write")),
     roster("scout", Some("workspace-write")),
     roster("auditor", Some("workspace-write")),
-    roster("publisher", None),
     roster("scribe", Some("workspace-write")),
     roster("architect", Some("workspace-write")),
 ];
@@ -41,7 +40,8 @@ const fn roster(id: &'static str, sandbox: Option<&'static str>) -> RosterAgent 
 }
 
 /// `ROSTER_CORE_SKILLS`.
-pub const CORE_SKILLS: [&str; 7] = [
+pub const CORE_SKILLS: [&str; 8] = [
+    "publish",
     "verify-before-done",
     "debug-failure",
     "review-diff",
@@ -459,9 +459,8 @@ pub fn resolve_harness_plan(
     if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
         hooks.push("autonomy-guard");
     }
-    if is_agent_enabled(config, "publisher") {
-        hooks.push("pr-publisher-confirm");
-    }
+    // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+    hooks.push("pr-publisher-confirm");
     if is_agent_enabled(config, "scout") {
         hooks.push("general-purpose-confirm");
     }

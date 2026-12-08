@@ -32,6 +32,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
+use navori_core::diagnose::critical_coverage::{CriticalCoverage, scan_critical_coverage};
 use navori_core::diagnose::distribution::{DistributionReport, scan_distribution};
 use navori_core::diagnose::doctor_assets::{
     ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState,
@@ -44,6 +45,9 @@ use navori_core::diagnose::doctor_assets::{
     scan_missing_model_profile, scan_nested_worktrees, scan_prettier_ignore, scan_progress_size,
     scan_quality_gate_readiness, scan_stale_harness, scan_triggerless_local_skills,
     scan_workspace_full_harness,
+};
+use navori_core::diagnose::doctor_assets::{
+    scan_heavy_fast_segments, scan_obsolete_publisher_keys,
 };
 use navori_core::diagnose::doctor_local::LocalSkills;
 use navori_core::diagnose::doctor_local::{
@@ -76,7 +80,9 @@ use navori_core::diagnose::health::{
     configured_engines, known_drift_sources, list_markers, read_text, scan_managed_drift,
     scan_orphaned_engine_outputs, suggest_doctor_next_steps,
 };
-use navori_core::diagnose::native_hooks::{FindingCode, FindingLevel, NativeHookFinding};
+use navori_core::diagnose::native_hooks::{
+    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding, scan_gate_repeated,
+};
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
@@ -350,6 +356,14 @@ struct Machine {
     optional_tools: Vec<MissingOptionalTool>,
     audit_root: Option<AuditRootOpen>,
     gate: Vec<GateReadinessIssue>,
+    /// Native-only (spec 0075 R4): repo hooks that repeat the quality gate.
+    gate_repeated: Vec<GateRepeated>,
+    /// Native-only (spec 0075 R5): `qualityGate.fast` segments that are browser tests or builds.
+    heavy_fast: Vec<String>,
+    /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
+    obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
+    critical_coverage: Option<CriticalCoverage>,
     empty_sections: Vec<EmptyUserSection>,
     triggerless: Vec<TriggerlessSkill>,
     interpolation: Vec<InterpolationArtifact>,
@@ -498,6 +512,22 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         has_binary(&env, process_cwd, binary)
     })
     .ok()?;
+    // Native-only warnings (spec 0075 R4, R5, R13); a text clack cannot reproduce delegates.
+    let gate_repeated = match &verdict.native_hooks {
+        Some(hooks) => scan_gate_repeated(config, &hooks.detection).ok()?,
+        None => Vec::new(),
+    };
+    let heavy_fast = scan_heavy_fast_segments(config).ok()?;
+    let obsolete_publisher_keys = scan_obsolete_publisher_keys(config);
+    let critical_coverage = scan_critical_coverage(root, config, &RealRunner, &env).ok()?;
+    if gate_repeated.iter().any(|g| !g.path.is_ascii())
+        || heavy_fast.iter().any(|s| !s.is_ascii())
+        || critical_coverage
+            .as_ref()
+            .is_some_and(|c| c.top.iter().any(|(entry, _)| !entry.is_ascii()))
+    {
+        return None;
+    }
     let skill_dirs = doctor_skill_dirs(config).ok()?;
     let empty_sections = scan_empty_user_sections(root, &skill_dirs, &env).ok()?;
     let triggerless = scan_triggerless_local_skills(root, config, &env).ok()?;
@@ -526,6 +556,10 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         optional_tools,
         audit_root,
         gate,
+        gate_repeated,
+        heavy_fast,
+        obsolete_publisher_keys,
+        critical_coverage,
         empty_sections,
         triggerless,
         interpolation,
@@ -1275,9 +1309,16 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     }
     // Spec 0045 D3: errors flip the verdict (counted in `compute_health_verdict`).
     if let Some(hooks) = &verdict.native_hooks {
+        // The repeated-gate warning replaces `Duplicate` for the same event.
+        let commit_repeated = report
+            .machine
+            .gate_repeated
+            .iter()
+            .any(|g| g.event == NativeHookEvent::PreCommit);
         let rows = hooks
             .findings
             .iter()
+            .filter(|f| !(commit_repeated && matches!(f.code, FindingCode::Duplicate(_))))
             .map(|f| {
                 let mark = match f.level {
                     FindingLevel::Error => fail,
@@ -1781,6 +1822,37 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
         out.push((
             Symbol::Warn,
             td.gate_not_runnable(&rows.len().to_string(), &lines(rows)),
+        ));
+    }
+    for repeated in &m.gate_repeated {
+        out.push((
+            Symbol::Warn,
+            td.native_hooks_gate_repeated(
+                repeated.event.as_str(),
+                Some(&repeated.path),
+                repeated.event == NativeHookEvent::PreCommit,
+            ),
+        ));
+    }
+    for segment in &m.heavy_fast {
+        out.push((Symbol::Warn, td.gate_fast_heavy(segment)));
+    }
+    if !m.obsolete_publisher_keys.is_empty() {
+        out.push((
+            Symbol::Warn,
+            td.obsolete_publisher_keys(&m.obsolete_publisher_keys.join(", ")),
+        ));
+    }
+    if let Some(coverage) = &m.critical_coverage {
+        let top = coverage
+            .top
+            .iter()
+            .map(|(entry, count)| format!("{entry} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push((
+            Symbol::Warn,
+            td.critical_coverage(&coverage.percent.to_string(), &top),
         ));
     }
     if !m.empty_sections.is_empty() {
@@ -2447,6 +2519,10 @@ mod tests {
             optional_tools: Vec::new(),
             audit_root: None,
             gate: Vec::new(),
+            gate_repeated: Vec::new(),
+            heavy_fast: Vec::new(),
+            obsolete_publisher_keys: Vec::new(),
+            critical_coverage: None,
             empty_sections: Vec::new(),
             triggerless: Vec::new(),
             interpolation: Vec::new(),

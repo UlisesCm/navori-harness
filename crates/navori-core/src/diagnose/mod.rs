@@ -1,5 +1,6 @@
 //! Ports of `lib/diagnose/`.
 
+pub mod critical_coverage;
 pub mod detect;
 pub mod distribution;
 pub mod doctor_assets;

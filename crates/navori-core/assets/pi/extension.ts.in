@@ -38,7 +38,7 @@ const unverifiedPiCapabilities = piRuntimeChecks.unverified;
 
 type Role = "scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect";
 const ROLE_SCHEMA = Type.Unsafe<"scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect">({ type: "string", enum: ["scout", "implementer", "reviewer", "scribe", "auditor", "architect"] });
-const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.";
+const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.";
 type RoleSpec = { name: Role; description: string; model?: string; tools: string[]; instructions: string };
 type Controls = { planTiers: boolean; masterPlan: boolean; scribeOwnsMarkdown: boolean };
 const ROLES = new Set<Role>(["scout","implementer","reviewer","scribe","auditor","architect"]);

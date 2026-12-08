@@ -22,7 +22,7 @@ const DEFAULT_COMPACT_ADVICE_TOKENS: f64 = 175_000.0;
 const PROGRESS_SOFT_CAP_BYTES: &str = "4000";
 const PROGRESS_HARD_CAP_BYTES: &str = "8000";
 /// `NON_IMPLEMENTER_ROLES` (`engines/shared/roster.ts`).
-const NON_IMPLEMENTER_ROLES: &str = "scout architect auditor reviewer scribe publisher explorer";
+const NON_IMPLEMENTER_ROLES: &str = "scout architect auditor reviewer scribe explorer";
 
 static PLACEHOLDER: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(&format!(

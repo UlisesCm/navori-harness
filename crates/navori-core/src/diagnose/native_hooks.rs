@@ -12,6 +12,7 @@ use std::time::Duration;
 use regex::Regex;
 
 use crate::config::Config;
+use crate::diagnose::doctor_assets::{gate_command, normalized_segments};
 use crate::diagnose::health::Unmodeled;
 use crate::js_json::JsValue;
 use crate::posix::{self, js_trim};
@@ -616,9 +617,175 @@ pub fn scan_native_hooks(
     }))
 }
 
+/// Native-only (spec 0075 R4): a repo-owned git hook that runs the same chain as
+/// `qualityGate.fast` or `full`, so the gate runs twice for one event.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GateRepeated {
+    /// The event whose hook repeats the gate.
+    pub event: NativeHookEvent,
+    /// The script that does it (husky: the user's script, not the stub).
+    pub path: String,
+}
+
+/// The script the user wrote for `state`: a plain hook is the file itself, husky v9's lives one
+/// level above its `_` stub directory. Other managers keep their commands in a config file.
+fn user_script(detection: &NativeHooksDetection, state: &NativeHookState) -> Option<String> {
+    if !state.active {
+        return None;
+    }
+    match state.manager? {
+        NativeHookManager::Plain => state.path.clone(),
+        NativeHookManager::Husky => Some(posix::join(&[
+            dirname(detection.hooks_dir.as_deref()?),
+            state.event.as_str(),
+        ])),
+        NativeHookManager::Lefthook | NativeHookManager::PreCommit => None,
+    }
+}
+
+/// Whether `hook` runs every segment of `gate` (compared normalized, so `pnpm lint` equals
+/// `pnpm run lint`).
+fn repeats(hook: &[String], gate: &str) -> bool {
+    let gate = normalized_segments(gate);
+    !gate.is_empty() && gate.iter().all(|segment| hook.contains(segment))
+}
+
+/// Native-only (spec 0075 R4): the events whose own hook repeats `qualityGate.fast` or `full`.
+/// With `qualityGate.nativeHooks: true` the commit hook IS the gate, so only `pre-push` is
+/// checked. Read-only: the hook is read, never edited.
+///
+/// # Errors
+/// A non-string gate command.
+pub fn scan_gate_repeated(
+    config: &Config,
+    detection: &NativeHooksDetection,
+) -> Result<Vec<GateRepeated>, Unmodeled> {
+    let gates = [gate_command(config, "fast")?, gate_command(config, "full")?];
+    let declared = gate_native_hooks_declared(config);
+    let mut out = Vec::new();
+    for state in [&detection.pre_commit, &detection.pre_push] {
+        if declared && state.event == NativeHookEvent::PreCommit {
+            continue;
+        }
+        let Some(path) = user_script(detection, state) else {
+            continue;
+        };
+        let hook = normalized_segments(&read_safe(&path));
+        if gates.iter().flatten().any(|gate| repeats(&hook, gate)) {
+            out.push(GateRepeated {
+                event: state.event,
+                path,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `qualityGate.nativeHooks` is `true`.
+fn gate_native_hooks_declared(config: &Config) -> bool {
+    match &config.data {
+        JsValue::Object(root) => match root.get("qualityGate") {
+            Some(JsValue::Object(gate)) => gate.get("nativeHooks") == Some(&JsValue::Bool(true)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::js_json;
+
+    fn config(json: &str) -> Config {
+        Config {
+            data: js_json::parse(json).unwrap_or(JsValue::Null),
+            warnings: Vec::new(),
+        }
+    }
+
+    fn state(event: NativeHookEvent, manager: NativeHookManager, path: &str) -> NativeHookState {
+        NativeHookState {
+            event,
+            active: true,
+            manager: Some(manager),
+            path: Some(path.to_owned()),
+            absence: None,
+        }
+    }
+
+    fn detection(hooks_dir: &str, commit: NativeHookState) -> NativeHooksDetection {
+        NativeHooksDetection {
+            top: Some("/".to_owned()),
+            hooks_dir: Some(hooks_dir.to_owned()),
+            git_version: None,
+            pre_commit: commit,
+            pre_push: absent(
+                NativeHookEvent::PrePush,
+                None,
+                NativeHookAbsence::Missing,
+                None,
+            ),
+        }
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("navori-native-hooks-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).ok();
+        dir
+    }
+
+    // Covers: R4
+    #[test]
+    fn husky_v9_user_script_repeating_the_gate_warns() -> Result<(), Unmodeled> {
+        let root = temp("husky");
+        std::fs::create_dir_all(root.join(".husky/_")).ok();
+        std::fs::write(root.join(".husky/pre-commit"), "pnpm run lint\npnpm test\n").ok();
+        let dir = root.join(".husky/_");
+        let dir = dir.to_string_lossy();
+        let stub = state(
+            NativeHookEvent::PreCommit,
+            NativeHookManager::Husky,
+            &format!("{dir}/pre-commit"),
+        );
+        let det = detection(&dir, stub);
+        let cfg = config(r#"{"qualityGate":{"fast":"pnpm lint && pnpm run test"}}"#);
+        let found = scan_gate_repeated(&cfg, &det)?;
+        assert_eq!(found.len(), 1);
+        let first = found.first();
+        assert_eq!(first.map(|f| f.event), Some(NativeHookEvent::PreCommit));
+        assert!(first.is_some_and(|f| f.path.ends_with(".husky/pre-commit")));
+        // A hook running only part of the gate does not repeat it.
+        std::fs::write(root.join(".husky/pre-commit"), "pnpm lint\n").ok();
+        assert!(scan_gate_repeated(&cfg, &det)?.is_empty());
+        Ok(())
+    }
+
+    // Covers: R4
+    #[test]
+    fn core_hooks_path_plain_hook_repeating_full_warns_unless_native_hooks_declared()
+    -> Result<(), Unmodeled> {
+        let root = temp("plain");
+        let hook = root.join("pre-commit");
+        std::fs::write(&hook, "#!/bin/sh\nbun run lint && bun run test\n").ok();
+        let path = hook.to_string_lossy().into_owned();
+        let det = detection(
+            &root.to_string_lossy(),
+            state(NativeHookEvent::PreCommit, NativeHookManager::Plain, &path),
+        );
+        let cfg = config(r#"{"qualityGate":{"fast":"echo x","full":"bun lint && bun test"}}"#);
+        assert_eq!(scan_gate_repeated(&cfg, &det)?.len(), 1);
+        // nativeHooks: true makes the commit hook the gate itself.
+        let declared =
+            config(r#"{"qualityGate":{"nativeHooks":true,"full":"bun lint && bun test"}}"#);
+        assert!(scan_gate_repeated(&declared, &det)?.is_empty());
+        // A hook that runs something else repeats nothing.
+        let other = config(r#"{"qualityGate":{"fast":"cargo test"}}"#);
+        assert!(scan_gate_repeated(&other, &det)?.is_empty());
+        Ok(())
+    }
 
     // Covers: R73
     #[test]

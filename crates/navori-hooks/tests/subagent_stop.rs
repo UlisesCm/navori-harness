@@ -304,10 +304,10 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             stderr: "",
         },
         Case {
-            name: "consejo de compactación tras el publisher y sello que falla",
+            name: "consejo de compactación tras el reviewer y sello que falla",
             codex: false,
             mode: "",
-            payload: r#"{"tool_input":{"subagent_type":"publisher"},"transcript_path":"/tr.jsonl"}"#,
+            payload: r#"{"tool_input":{"subagent_type":"reviewer"},"transcript_path":"/tr.jsonl"}"#,
             stub: stub(|s| {
                 put(s, "/tr.jsonl", &usage(5000));
                 s.write_error = Some("No such file or directory");
@@ -324,7 +324,7 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             name: "compactación ya avisada o bajo el umbral",
             codex: false,
             mode: "",
-            payload: r#"{"tool_input":{"subagent_type":"publisher"},"transcript_path":"/tr.jsonl"}"#,
+            payload: r#"{"tool_input":{"subagent_type":"reviewer"},"transcript_path":"/tr.jsonl"}"#,
             stub: stub(|s| {
                 put(s, "/tr.jsonl", &usage(5000));
                 put(s, MARK, "1\n");

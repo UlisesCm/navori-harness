@@ -1,5 +1,5 @@
 //! `navori receipt ci --feature <f> --pr <n> [--wait <s>]`, native (spec 0070 T5): verifies the
-//! full-suite CI run on HEAD so the publisher may mark the PR ready. The verdict lives in
+//! full-suite CI run on HEAD so the main session may mark the PR ready. The verdict lives in
 //! [`navori_core::diagnose::receipt_ci`]; this file is argv and the process. Anything citty
 //! might read differently or that Rust does not model returns `None` before any output or write,
 //! and the invocation goes to the TS.

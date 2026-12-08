@@ -780,22 +780,20 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    if get(config, "harness").and_then(|h| get(h, "publisher")) != Some(&JsValue::Bool(false)) {
-        merge_into(
-            &mut s,
-            registration(
+    merge_into(
+        &mut s,
+        registration(
+            pre,
+            Some("Bash"),
+            vec![hook(
                 pre,
-                Some("Bash"),
-                vec![hook(
-                    pre,
-                    "pr-publisher-confirm",
-                    None,
-                    10.0,
-                    "navori: pr-publisher-confirm",
-                )],
-            ),
-        );
-    }
+                "pr-publisher-confirm",
+                None,
+                10.0,
+                "navori: pr-publisher-confirm",
+            )],
+        ),
+    );
     if is_agent_enabled(config, "scout") {
         merge_into(
             &mut s,

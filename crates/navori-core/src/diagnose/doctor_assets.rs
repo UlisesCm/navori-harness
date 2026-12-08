@@ -373,7 +373,7 @@ fn read_scripts(dir: &Path) -> Result<Option<Scripts>, Unmodeled> {
 }
 
 /// `config.qualityGate?.<gate>` when it names a command.
-fn gate_command(config: &Config, gate: &str) -> Result<Option<String>, Unmodeled> {
+pub(crate) fn gate_command(config: &Config, gate: &str) -> Result<Option<String>, Unmodeled> {
     match get(&config.data, "qualityGate").and_then(|q| get(q, gate)) {
         None | Some(JsValue::Undefined | JsValue::Null) => Ok(None),
         Some(JsValue::String(text)) => {
@@ -460,6 +460,87 @@ pub fn scan_quality_gate_readiness(
         }
     }
     Ok(out)
+}
+
+/// Native-only (spec 0075 R4): one gate segment in a comparable shape. Leading `VAR=value`
+/// words and the package manager's `run` are dropped, so `pnpm lint` equals `pnpm run lint`.
+pub(crate) fn normalize_gate_segment(segment: &str) -> String {
+    let words = command_words(segment);
+    let skip = usize::from(
+        words.first().is_some_and(|w| PACKAGE_MANAGERS.contains(w))
+            && matches!(words.get(1), Some(&("run" | "run-script"))),
+    );
+    let mut out: Vec<&str> = words.iter().copied().take(1).collect();
+    out.extend(words.iter().skip(1 + skip));
+    out.join(" ")
+}
+
+/// Native-only (spec 0075 R4): the normalized segments of every line of a hook script or gate
+/// command; comment and blank lines carry none.
+pub(crate) fn normalized_segments(text: &str) -> Vec<String> {
+    text.split('\n')
+        .map(js_trim)
+        .filter(|line| !line.starts_with('#'))
+        .flat_map(gate_segments)
+        .map(normalize_gate_segment)
+        .collect()
+}
+
+/// Native-only (spec 0075 R5): whether a `qualityGate.fast` segment runs browser tests or a
+/// production build, which belong in `full` or CI.
+fn is_heavy_segment(segment: &str) -> bool {
+    let lowered = segment.to_lowercase();
+    if lowered.contains("cypress") || lowered.contains("playwright") {
+        return true;
+    }
+    let words = command_words(segment);
+    let is_build = |w: &str| w == "build" || w.starts_with("build:");
+    let production = segment
+        .split(is_js_whitespace)
+        .any(|w| w == "NODE_ENV=production");
+    let Some(&bin) = words.first() else {
+        return false;
+    };
+    if production && words.iter().skip(1).any(|w| is_build(w)) {
+        return true;
+    }
+    let args = words.get(1..).unwrap_or_default();
+    if PACKAGE_MANAGERS.contains(&bin) {
+        let args = args.strip_prefix(&["run"]).unwrap_or(args);
+        return args.first().is_some_and(|w| is_build(w));
+    }
+    matches!(bin, "vite" | "next" | "nuxt" | "astro") && args.first().is_some_and(|w| is_build(w))
+}
+
+/// Native-only (spec 0075 R5): the segments of `qualityGate.fast` that run browser tests
+/// (cypress, playwright) or a production build.
+///
+/// # Errors
+/// A non-string `qualityGate.fast`.
+pub fn scan_heavy_fast_segments(config: &Config) -> Result<Vec<String>, Unmodeled> {
+    let Some(command) = gate_command(config, "fast")? else {
+        return Ok(Vec::new());
+    };
+    Ok(gate_segments(&command)
+        .into_iter()
+        .filter(|s| is_heavy_segment(s))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Native-only (spec 0075 R9): the `publisher` keys still in the config, as `section.key`.
+/// The schema keeps accepting them (ignored), so only this note asks to remove them.
+#[must_use]
+pub fn scan_obsolete_publisher_keys(config: &Config) -> Vec<String> {
+    ["harness", "models", "effort"]
+        .into_iter()
+        .filter(|section| {
+            get(&config.data, section)
+                .and_then(|s| get(s, "publisher"))
+                .is_some_and(|v| !matches!(v, JsValue::Undefined))
+        })
+        .map(|section| format!("{section}.publisher"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -915,7 +996,7 @@ const CLAUDE_GAPS: &[(&str, ControlState, &str)] = &[
     (
         "compact-advice",
         Advisory,
-        "subagent-stop-handoff.sh adds a once-per-session note after a publisher dispatch when the main thread's last transcript usage passes harness.compactAdviceTokens (spec 0039 R44); it advises, never blocks.",
+        "subagent-stop-handoff.sh adds a once-per-session note after a reviewer dispatch when the main thread's last transcript usage passes harness.compactAdviceTokens (spec 0039 R44); it advises, never blocks.",
     ),
 ];
 
@@ -988,7 +1069,7 @@ const PI_GAPS: &[(&str, ControlState, &str)] = &[
     (
         "compact-advice",
         Unsupported,
-        "No Pi binding runs compact-advice, so no context-size advice is injected after a publisher dispatch.",
+        "No Pi binding runs compact-advice, so no context-size advice is injected after a reviewer dispatch.",
     ),
     (
         "general-purpose-confirm",
@@ -2228,6 +2309,60 @@ mod tests {
         assert_eq!(js_resolve("/r", "/abs"), "/abs");
     }
 
+    // Covers: R4
+    #[test]
+    fn run_and_env_prefixes_do_not_change_a_segment() {
+        assert_eq!(normalize_gate_segment("pnpm run lint"), "pnpm lint");
+        assert_eq!(normalize_gate_segment("pnpm lint"), "pnpm lint");
+        assert_eq!(
+            normalize_gate_segment("CI=1 bun run test:unit"),
+            "bun test:unit"
+        );
+        assert_eq!(
+            normalized_segments("#!/bin/sh\n# c\npnpm lint && pnpm run test\n"),
+            ["pnpm lint", "pnpm test"]
+        );
+    }
+
+    // Covers: R9
+    #[test]
+    fn the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent() {
+        let cfg = config(
+            r#"{"harness":{"publisher":false},"models":{"publisher":"haiku","reviewer":"opus"}}"#,
+        );
+        assert_eq!(
+            scan_obsolete_publisher_keys(&cfg),
+            ["harness.publisher", "models.publisher"]
+        );
+        assert!(
+            scan_obsolete_publisher_keys(&config(r#"{"models":{"reviewer":"opus"}}"#)).is_empty()
+        );
+    }
+
+    // Covers: R5
+    #[test]
+    fn fast_gate_flags_browser_tests_and_production_builds_only() -> Result<(), Unmodeled> {
+        let heavy = |fast: &str| -> Result<Vec<String>, Unmodeled> {
+            let cfg = config(&format!(r#"{{"qualityGate":{{"fast":"{fast}"}}}}"#));
+            scan_heavy_fast_segments(&cfg)
+        };
+        assert_eq!(heavy("pnpm lint && cypress run")?, ["cypress run"]);
+        assert_eq!(heavy("npx playwright test")?, ["npx playwright test"]);
+        assert_eq!(heavy("pnpm run build")?, ["pnpm run build"]);
+        assert_eq!(heavy("vite build")?, ["vite build"]);
+        assert_eq!(heavy("next build")?, ["next build"]);
+        assert_eq!(
+            heavy("NODE_ENV=production node scripts/x.js build")?,
+            ["NODE_ENV=production node scripts/x.js build"]
+        );
+        assert!(heavy("pnpm lint && pnpm test && tsc --noEmit")?.is_empty());
+        // `build` only in `full` is fine.
+        let full =
+            config(r#"{"qualityGate":{"fast":"pnpm lint","full":"pnpm build && cypress run"}}"#);
+        assert!(scan_heavy_fast_segments(&full)?.is_empty());
+        Ok(())
+    }
+
     // Covers: R73
     #[test]
     fn gate_readiness_reports_binaries_deps_and_scripts() -> Result<(), Unmodeled> {
@@ -2381,7 +2516,7 @@ mod tests {
         assert_eq!(rows[1].agent, "implementer");
         assert_eq!(rows[1].missing, [MissingTier::Effort]);
         assert!(rows.iter().all(|r| r.agent != "reviewer"));
-        assert_eq!(rows.len(), 6); // scribe is off unless harness.scribeOwnsMarkdown
+        assert_eq!(rows.len(), 5); // scribe is off unless harness.scribeOwnsMarkdown
         assert!(scan_missing_model_profile(&config(r#"{"engines":["cursor"]}"#))?.is_empty());
         Ok(())
     }

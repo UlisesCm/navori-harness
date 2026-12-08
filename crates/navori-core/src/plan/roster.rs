@@ -8,6 +8,5 @@ pub const NON_IMPLEMENTER_ROLES: &[&str] = &[
     "auditor",
     "reviewer",
     "scribe",
-    "publisher",
     "explorer",
 ];

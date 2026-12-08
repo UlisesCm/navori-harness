@@ -1,5 +1,5 @@
 //! `verifyReceiptCi` and `formatCi` (`lib/diagnose/receipt-ci.ts`, spec 0070 T5, #1492): verifies
-//! that the full-suite CI run on the exact HEAD SHA is green, so the publisher may mark the PR
+//! that the full-suite CI run on the exact HEAD SHA is green, so the main session may mark the PR
 //! ready. Every check must hold or there is no evidence. Nothing here writes a file (the receipt
 //! check it calls stores git blobs, like the TS).
 //!
@@ -37,7 +37,7 @@ const PROGRESS_DIRS: [&str; 4] = [
     "progress/",
 ];
 
-/// What `qualityGate.ci` declares (`QualityGateCiSchema`; `label` is the publisher's).
+/// What `qualityGate.ci` declares (`QualityGateCiSchema`; `label` is the publish skill's).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CiGateConfig {
     pub workflow: String,

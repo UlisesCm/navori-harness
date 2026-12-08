@@ -1048,10 +1048,10 @@ pub fn agent_when(lang: Lang, id: &str) -> Option<&'static str> {
             "Writes code and tests for ONE well-scoped task. Use proactively when a change touches 4+ files or 2+ non-trivial ones."
         }
         "reviewer" if es => {
-            "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo tras cada implementer y antes de cualquier commit, push o PR con código."
+            "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo en áreas críticas o nivel 2+, tras el implementer."
         }
         "reviewer" => {
-            "Validates a diff (APPROVED / CHANGES_REQUESTED). Use after every implementer run and before any commit, push or PR."
+            "Validates a diff (APPROVED / CHANGES_REQUESTED). Use for critical areas or level 2+, after the implementer."
         }
         "scout" if es => {
             "Reconocimiento de solo lectura: mapea un área o responde una pregunta acotada, con evidencia citada. Úsalo cuando una sub-pregunta convenga correr en paralelo, o una lectura convenga aislar del contexto de quien coordina."
@@ -1064,12 +1064,6 @@ pub fn agent_when(lang: Lang, id: &str) -> Option<&'static str> {
         }
         "auditor" => {
             "Read-only audit with a verdict: an area (security, performance, SOLID), a complex ticket, or a challenge of a proposed solution, no verdict on a challenge. Use when auditing an area or a critical ticket, or before refactoring one with no ticket."
-        }
-        "publisher" if es => {
-            "Escribe commits Conventional y abre el PR. Úsalo tras la aprobación del reviewer."
-        }
-        "publisher" => {
-            "Writes Conventional commits and opens the PR. Use after the reviewer approves."
         }
         "scribe" if es => {
             "Serializa evidencia estructurada en artefactos Markdown de handoff. Úsalo después de que un productor termine y antes de que su consumidor lea el artefacto."
@@ -3075,11 +3069,11 @@ impl Doctor {
     pub fn doc_budget_subagents(self, a: &str) -> String {
         if self.es() {
             format!(
-                "en Claude, cada subagente recarga CLAUDE.md entero ({a} palabras): un ciclo implementer→reviewer→publisher lo paga una vez por agente, además de la sesión principal (no hay multiplicador fijo: los agentes los pone el ticket). No aplica a Codex, cuyos subagentes llevan sus propias 'developer_instructions'"
+                "en Claude, cada subagente recarga CLAUDE.md entero ({a} palabras): un ciclo implementer→reviewer lo paga una vez por agente, además de la sesión principal (no hay multiplicador fijo: los agentes los pone el ticket). No aplica a Codex, cuyos subagentes llevan sus propias 'developer_instructions'"
             )
         } else {
             format!(
-                "on Claude, every subagent reloads the whole CLAUDE.md ({a} words): an implementer→reviewer→publisher cycle pays it once per agent, on top of the main session (no fixed multiplier: the ticket decides how many agents run). Not true of Codex, whose subagents carry their own 'developer_instructions'"
+                "on Claude, every subagent reloads the whole CLAUDE.md ({a} words): an implementer→reviewer cycle pays it once per agent, on top of the main session (no fixed multiplier: the ticket decides how many agents run). Not true of Codex, whose subagents carry their own 'developer_instructions'"
             )
         }
     }
@@ -4063,6 +4057,80 @@ impl Doctor {
         } else {
             format!(
                 "a native pre-commit is active{manager}{path} and qualityGate.nativeHooks is not declared: mechanical checks run twice; declare \"qualityGate\": {{ \"nativeHooks\": true }} if the hook runs qualityGate.fast"
+            )
+        }
+    }
+
+    /// Native-only (spec 0075 R4): a repo hook repeats the quality gate chain. `commit` is true
+    /// for `pre-commit`, the only event `qualityGate.nativeHooks` stands in for.
+    #[must_use]
+    pub fn native_hooks_gate_repeated(
+        self,
+        event: &str,
+        path: Option<&str>,
+        commit: bool,
+    ) -> String {
+        let path = non_empty(path).map_or_else(String::new, |p| {
+            if self.es() {
+                format!(" en {p}")
+            } else {
+                format!(" at {p}")
+            }
+        });
+        match (self.es(), commit) {
+            (true, true) => format!(
+                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n: declara \"qualityGate\": {{ \"nativeHooks\": true }} o haz que el hook llame al gate una vez (navori nunca edita el hook)"
+            ),
+            (true, false) => format!(
+                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n haciendo que el hook llame al gate una vez (navori nunca edita el hook)"
+            ),
+            (false, true) => format!(
+                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution: declare \"qualityGate\": {{ \"nativeHooks\": true }} or have the hook call the gate once (navori never edits the hook)"
+            ),
+            (false, false) => format!(
+                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution by having the hook call the gate once (navori never edits the hook)"
+            ),
+        }
+    }
+
+    /// Native-only (spec 0075 R5): `qualityGate.fast` runs browser tests or a production build.
+    #[must_use]
+    pub fn gate_fast_heavy(self, segment: &str) -> String {
+        if self.es() {
+            format!(
+                "qualityGate.fast corre '{segment}' (pruebas de navegador o build de producci\u{f3}n), que frena cada commit; m\u{fa}evelo a qualityGate.full o a CI"
+            )
+        } else {
+            format!(
+                "qualityGate.fast runs '{segment}' (browser tests or a production build), which slows every commit; move it to qualityGate.full or CI"
+            )
+        }
+    }
+
+    /// Native-only (spec 0075 R9): the `publisher` config keys no longer do anything.
+    #[must_use]
+    pub fn obsolete_publisher_keys(self, keys: &str) -> String {
+        if self.es() {
+            format!(
+                "claves obsoletas sin efecto en navori.config.json: {keys} (el rol publisher se retir\u{f3}; publicar es la skill publish); b\u{f3}rralas"
+            )
+        } else {
+            format!(
+                "obsolete keys with no effect in navori.config.json: {keys} (the publisher role was retired; publishing is the publish skill); remove them"
+            )
+        }
+    }
+
+    /// Native-only (spec 0075 R13): critical paths cover too much of the tracked files.
+    #[must_use]
+    pub fn critical_coverage(self, percent: &str, top: &str) -> String {
+        if self.es() {
+            format!(
+                "las \u{e1}reas cr\u{ed}ticas cubren el {percent}% de los archivos versionados (m\u{e1}s del 25%), sobre todo {top}; acota project.criticalPaths para que la revisi\u{f3}n extra conserve sentido"
+            )
+        } else {
+            format!(
+                "critical areas cover {percent}% of tracked files (more than 25%), mostly {top}; narrow project.criticalPaths so the extra review keeps its meaning"
             )
         }
     }

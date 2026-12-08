@@ -35,8 +35,7 @@
     {
       "id": "acli-comment-channel-publisher",
       "file": "skills/acli-comment-channel.md",
-      "recommendedAgent": "publisher",
-      "injectInto": ".claude/agents/publisher.md"
+      "injectInto": ".claude/skills/publish/SKILL.md"
     }
   ]
 }
