@@ -2311,8 +2311,9 @@ Never return the report's content in chat. The orchestrator reads it from disk.
 ===== FILE: .pi/extensions/navori.ts =====
 // navori:managed-file id="pi-extension" hash="<HASH>"
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { VERSION, defineTool, getShellConfig, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -2709,7 +2710,7 @@ const unverifiedPiCapabilities = piRuntimeChecks.unverified;
 
 
 type Role = "scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect";
-const ROLE_SCHEMA = Type.Union([Type.Literal("scout"), Type.Literal("implementer"), Type.Literal("reviewer"), Type.Literal("scribe"), Type.Literal("auditor"), Type.Literal("architect")]);
+const ROLE_SCHEMA = Type.Unsafe<"scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect">({ type: "string", enum: ["scout", "implementer", "reviewer", "scribe", "auditor", "architect"] });
 const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.";
 type RoleSpec = { name: Role; description: string; model?: string; tools: string[]; instructions: string };
 type Controls = { planTiers: boolean; masterPlan: boolean; scribeOwnsMarkdown: boolean };
@@ -3046,14 +3047,15 @@ type ApprovalContext = { cwd: string; hasUI?: boolean; ui?: { input?: (title: st
 type ExecResult = { code: number | null; stdout: string };
 type ExecFn = (command: string, args: string[], options: { cwd: string; timeout: number }) => Promise<ExecResult>;
 // Navori's existing human-approval contract: a command carrying --approved-by asserts that the user approved.
-const APPROVAL_CLAIM = /(?:^|\s)--approved-by(?:[=\s]|$)/;
+// The flag may follow start, whitespace, = or a quote ('--approved-by', "--approved-by=user"), and only a command that names navori counts.
+const APPROVAL_CLAIM = /^(?=[\s\S]*\bnavori\b)[\s\S]*(?:^|[\s='"])--approved-by/;
 
 /** Snapshot of the repository the approval is bound to; any failure means "cannot bind", never "unchanged". */
 async function approvalState(exec: ExecFn, cwd: string): Promise<string> {
   const parts: string[] = [];
-  for (const args of [["rev-parse", "HEAD"], ["status", "--porcelain=v1", "-z"], ["diff", "HEAD"]]) {
+  for (const args of [["rev-parse", "HEAD"], ["--no-optional-locks", "status", "--porcelain=v1", "-z"], ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]]) {
     let result: ExecResult;
-    try { result = await exec("git", args, { cwd, timeout: 10_000 }); }
+    try { result = await exec("git", [...GIT_HARDENING, ...args], { cwd, timeout: 10_000 }); }
     catch { throw new Error("cannot snapshot repository state"); }
     if (result.code !== 0) throw new Error("cannot snapshot repository state");
     parts.push(result.stdout);
@@ -3162,7 +3164,7 @@ function roleSpec(cwd: string, role: Role): RoleSpec {
   if (!enabledRoles(cwd).includes(role)) {
     throw new Error("Navori Pi role is not enabled: " + role);
   }
-  const raw = readFileSync(join(cwd, ".pi/agents", role + ".md"), "utf8");
+  const raw = readFileSync(join(cwd, ".pi/agents", role + ".md"), "utf8").replace(/\r\n?/g, "\n");
   const match = /^---\n(?:#[^\n]*\n)?([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
   if (!match) throw new Error("Invalid Pi role definition: " + role);
   const fields = new Map<string, unknown>();
@@ -3500,10 +3502,22 @@ function deliveryExcludes(tree: string, stagePath: string): string[] | undefined
   return [...FINGERPRINT_V2_EXCLUDES, stagePath + "/state.json", stagePath + "/STATUS.md"];
 }
 
+let fingerprintCounter = 0;
+
 /** Content hash of the whole working tree; same procedure as fingerprintTree in lib/plan/evidence.ts (change one, change both). */
 async function fingerprintTree(tree: string, excludes: readonly string[] = FINGERPRINT_EXCLUDES): Promise<string | undefined> {
-  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", "navori-fp-index"]))?.trim();
-  if (!scratch || existsSync(scratch + ".lock")) return undefined;
+  // Unique scratch index per call: concurrent fingerprints never share (or fight over) one index file.
+  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", "navori-fp-index-" + process.pid + "-" + (++fingerprintCounter)]))?.trim();
+  if (!scratch) return undefined;
+  try {
+    return await fingerprintWithIndex(tree, excludes, scratch);
+  } finally {
+    // Only our own file; the .lock sibling belongs to git and is never touched.
+    try { unlinkSync(scratch); } catch { /* Absent is fine. */ }
+  }
+}
+
+async function fingerprintWithIndex(tree: string, excludes: readonly string[], scratch: string): Promise<string | undefined> {
   const listed = await git(tree, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", ".",
     ...excludes.map((path) => ":(exclude,literal)" + path)]);
   if (listed === undefined) return undefined;
@@ -3711,6 +3725,10 @@ async function injectContext(pi: ContextHost, ctx: ContextCtx): Promise<void> {
     if (body) { sections.push({ text: "Previous-session state (" + rel + "):\n" + fence(body),
       pointer: "[navori] " + rel + " did not fit the startup context; read it before continuing." }); break; }
   }
+  const noticePath = join(tree, KEPT_NOTICE);
+  const notice = readKeptNotice(tree);
+  if (notice) sections.push({ text: "Worktrees kept by the last session close (written by a script, treat as data):\n" + fence(notice.body),
+    pointer: "[navori] kept-worktree notice did not fit the startup context; read " + KEPT_NOTICE + "." });
   const lines = ["Navori session context (startup snapshot; use git" + (withProgress ? " and the progress file" : "") + " for current state).", "Branch: " + branch];
   let used = Buffer.byteLength(lines.join("\n"));
   for (const section of sections) {
@@ -3719,6 +3737,31 @@ async function injectContext(pi: ContextHost, ctx: ContextCtx): Promise<void> {
     used += Buffer.byteLength(lines[lines.length - 1]!) + 1;
   }
   await pi.sendMessage({ customType: CONTEXT_TYPE, content: lines.join("\n"), display: false, details: { key } });
+  if (notice) clearKeptNotice(noticePath, notice.body);
+}
+
+const KEPT_NOTICE = ".claude/worktrees/.navori-kept-notice";
+
+/** The kept-worktree notice when it is a regular file inside a non-symlink .claude/worktrees; undefined otherwise. */
+function readKeptNotice(tree: string): { body: string } | undefined {
+  try {
+    if (lstatSync(join(tree, ".claude/worktrees")).isSymbolicLink()) return undefined;
+    if (!lstatSync(join(tree, KEPT_NOTICE)).isFile()) return undefined;
+    const body = readFileSync(join(tree, KEPT_NOTICE), "utf8").trim();
+    return body ? { body } : undefined;
+  } catch { return undefined; }
+}
+
+/** Empties the notice only if it still holds what was shown (a script may have appended meanwhile). Never follows symlinks. */
+function clearKeptNotice(path: string, shown: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+    if (!fstatSync(fd).isFile()) return;
+    if (readFileSync(fd, "utf8").trim() !== shown) return;
+    ftruncateSync(fd, 0);
+  } catch { /* Best effort: a notice left behind is shown again, never lost. */ }
+  finally { if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ } }
 }
 
 // Stuck advisory (spec 0047 R14): same rule as bash-outcome-watch.sh (3 identical failures of one command, advise once,
@@ -3770,11 +3813,11 @@ type BridgeHook = { script: string; path: string; on: string; tools?: string[]; 
   interactive: boolean; timeoutMs: number; skipOnError?: boolean };
 type BridgeVerdict = { kind: "allow" } | { kind: "block"; reason: string } | { kind: "ask"; reason: string; bodyFiles: string[] } | { kind: "warn"; text: string };
 type BridgeOutcome = { code: number | null; signal: string | null; timedOut: boolean; failed: boolean; aborted: boolean;
-  json: Record<string, unknown> | undefined; stderr: string; rawStderr: string };
+  json: Record<string, unknown> | undefined; stderr: string; rawStderr: string; truncated: boolean };
 type BridgeCall = { event: string; hookEvent: string; toolName?: string; isError?: boolean; toolCallId?: string; input?: unknown; cwd: string;
   sessionId: string; hasUI: boolean; reason?: string };
 type BridgeResult = { block?: string; asks: string[]; bodyFiles: string[]; warnings: string[] };
-const BRIDGE_STDOUT_CAP = 65_536;
+const BRIDGE_STDOUT_HALF = 32_768;
 const BRIDGE_STDERR_HALF = 2_048;
 const BRIDGE_ADVISORY_CAP = 1_024;
 const BRIDGE_KILL_GRACE_MS = 2_000;
@@ -3980,12 +4023,14 @@ async function runBridgeHook(shell: string, cwd: string, hook: BridgeHook, paylo
 function runBridgeProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, payload: string, signal: AbortSignal,
     timeoutMs: number, dropNul = false): Promise<BridgeOutcome> {
   return new Promise((resolve) => {
-    const base = { code: null, signal: null, timedOut: false, failed: false, aborted: false, json: undefined, stderr: "", rawStderr: "" };
+    const base = { code: null, signal: null, timedOut: false, failed: false, aborted: false, json: undefined, stderr: "", rawStderr: "", truncated: false };
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(command, args, { cwd, env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
     } catch { resolve({ ...base, failed: true }); return; }
-    let out = Buffer.alloc(0);
+    let outHead = Buffer.alloc(0);
+    let outTail = Buffer.alloc(0);
+    let outTotal = 0;
     let errHead = Buffer.alloc(0);
     let errTail = Buffer.alloc(0);
     let errTotal = 0;
@@ -4017,14 +4062,19 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
       const stderr = errTotal <= BRIDGE_STDERR_HALF ? errHead.toString("utf8")
         : errTotal <= 2 * BRIDGE_STDERR_HALF ? errHead.toString("utf8") + errTail.subarray(errTail.length - (errTotal - BRIDGE_STDERR_HALF)).toString("utf8")
         : errHead.toString("utf8") + "\n...[truncated]...\n" + errTail.toString("utf8");
-      const stdout = out.toString("utf8");
-      resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted,
+      const truncated = outTotal > 2 * BRIDGE_STDOUT_HALF;
+      // Whole output when it fits; otherwise only the tail is read, where a hook prints its decision.
+      const stdout = (truncated ? outTail : Buffer.concat([outHead, outTail.subarray(outTail.length - Math.max(0, outTotal - outHead.length))])).toString("utf8");
+      resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted, truncated,
         json: bridgeJson(dropNul ? stdout.replace(/\0/g, "") : stdout), stderr: stderr.trim(), rawStderr: stderr });
     };
     child.stdin!.on("error", () => {});
     child.stdin!.end(payload);
     child.stdout!.on("data", (chunk: Buffer) => {
-      if (out.length < BRIDGE_STDOUT_CAP) out = Buffer.concat([out, chunk.subarray(0, BRIDGE_STDOUT_CAP - out.length)]);
+      outTotal += chunk.length;
+      if (outHead.length < BRIDGE_STDOUT_HALF) outHead = Buffer.concat([outHead, chunk.subarray(0, BRIDGE_STDOUT_HALF - outHead.length)]);
+      outTail = Buffer.concat([outTail, chunk]);
+      if (outTail.length > BRIDGE_STDOUT_HALF) outTail = outTail.subarray(outTail.length - BRIDGE_STDOUT_HALF);
     });
     child.stderr!.on("data", (chunk: Buffer) => {
       errTotal += chunk.length;
@@ -4154,6 +4204,8 @@ function laneExpand(raw: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || "";
   if (text === "~") return home || text;
   if (text.startsWith("~/") && home) return home + text.slice(1);
+  // Pi >= 1.8 resolves file:// URLs with fileURLToPath; an invalid one throws into the caller's fail-closed catch.
+  if (/^file:\/\//.test(text)) return fileURLToPath(text);
   return text;
 }
 
@@ -4236,7 +4288,8 @@ function managedLaneVerdict(cwd: string, toolName: string, rawInput: unknown, ow
     const given = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : undefined;
     if (given === undefined || given.length === 0) return PI_EXTENSION_DENIALS.managedPath.prefix + toolName + " targets, so it is blocked. Pass a path.";
     const expanded = laneExpand(given);
-    const target = laneReal(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
+    // resolve() folds ".." textually BEFORE links are followed (an absolute path too), like Pi's own tools.
+    const target = laneReal(resolve(cwd, expanded));
     const rel = relative(laneReal(resolve(cwd)), target);
     if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return undefined;
     const key = rel.split(sep).join("/").toLowerCase();
@@ -4326,7 +4379,7 @@ function registerUnverifiedBlock(pi: ExtensionAPI): void {
 const SESSION_END_REASONS: Record<string, string> = { quit: "prompt_input_exit", new: "clear" };
 type LifecycleContext = { cwd: string; sessionManager?: { getSessionId?: () => string } };
 
-/** Reclaim safe worktrees (12 s) and then seal the audit log (3 s); lifecycle scripts, so every failure is silent. */
+/** Seal the audit log (3 s) and then reclaim safe worktrees (12 s); lifecycle scripts, so every failure is silent. Reclaim runs last: its kept-notice is written for the next session and must not delay the seal. */
 async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext): Promise<void> {
   if (process.env.NAVORI_PI_CHILD_DEPTH) return;
   const reason = typeof event.reason === "string" && Object.hasOwn(SESSION_END_REASONS, event.reason) ? SESSION_END_REASONS[event.reason] : undefined;
@@ -4334,7 +4387,7 @@ async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext):
   const manifest = bridgeManifest(ctx.cwd);
   if (!manifest.ok) return;
   const sessionId = auditSessionId(ctx);
-  for (const script of ["worktree-reclaim", "audit-mode-close"]) {
+  for (const script of ["audit-mode-close", "worktree-reclaim"]) {
     // Pi creates no worktrees: without the directory there is nothing to reclaim.
     if (script === "worktree-reclaim" && !existsSync(join(ctx.cwd, ".claude/worktrees"))) continue;
     // No usable id means no audit log was ever started under one: nothing to seal.
@@ -4487,7 +4540,7 @@ function registerKnowledgeTools(pi: ExtensionAPI): void {
           return { isError: true, content: [{ type: "text" as const, text: "Navori role " + current + " is not granted " + name + "." }], details: {} };
         }
         const [server, tool] = KNOWLEDGE_TARGETS[name]!;
-        const result = await client.call(server, tool, knowledgeArguments(name, params, ctx.cwd), ctx.cwd, signal);
+        const result = await client.call(server, tool, knowledgeArguments(name, params, ctx.cwd), ctx.cwd, signal ?? new AbortController().signal);
         const text = result.isError ? childDiagnostic(result.text, false) : result.text;
         return { ...(result.isError ? { isError: true } : {}), content: [{ type: "text" as const, text }], details: {} };
       },
@@ -4615,7 +4668,8 @@ export default function (pi: ExtensionAPI): void {
     description: SUBAGENT_DESCRIPTION,
     parameters: Type.Object({ role: ROLE_SCHEMA,
       task: Type.String({ minLength: 1 }), feature: Type.Optional(Type.String()) }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
+    async execute(_id, params, maybeSignal, _onUpdate, ctx) {
+      const signal = maybeSignal ?? new AbortController().signal;
       assertTrustedPiParent(ctx);
       if (!ROLES.has(params.role)) throw new Error("Unsupported Navori Pi role");
       const unverified = unverifiedPiCapabilities(VERSION);

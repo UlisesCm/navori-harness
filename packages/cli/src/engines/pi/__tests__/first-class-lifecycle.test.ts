@@ -64,10 +64,14 @@ function load(pid: number | null = GROUP): {
   const modules: Record<string, unknown> = {
     "node:child_process": { spawn },
     "node:fs": { existsSync, readFileSync, statSync },
+    "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
     "node:path": { join },
     "@earendil-works/pi-ai": {
       Type: Object.fromEntries(
-        ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, () => ({})]),
+        ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+          name,
+          () => ({}),
+        ]),
       ),
     },
     "@earendil-works/pi-coding-agent": {
@@ -447,6 +451,26 @@ describe("Pi session close and settle reminder", () => {
     expect(sealed).toContain("--host pi");
     expect(sealed).toContain('"event":"session-end"');
     expect(sealed).toContain('"reason":"prompt_input_exit"');
+  });
+
+  // Divergence: pi-extension-hardening (close order)
+  it("shutdown seals the audit log before reclaiming worktrees", async () => {
+    const { cwd } = gitProject();
+    addWorktree(cwd, "safe", true);
+    const auditsRoot = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-audits-"));
+    dirs.push(auditsRoot);
+    const order = join(auditsRoot, "order.txt");
+    writeFileSync(order, "");
+    writeFileSync(join(cwd, ".pi/navori/hooks/audit-mode-close.sh"), `echo audit >> '${order}'\n`);
+    writeFileSync(
+      join(cwd, ".pi/navori/hooks/worktree-reclaim.sh"),
+      `echo reclaim >> '${order}'\n`,
+    );
+    await loadReal({ NAVORI_AUDITS_ROOT: auditsRoot }).get("session_shutdown")!(
+      { type: "session_shutdown", reason: "quit" },
+      lifecycleCtx(cwd),
+    );
+    expect(readFileSync(order, "utf8").trim().split("\n")).toEqual(["audit", "reclaim"]);
   });
 
   // Covers: R10

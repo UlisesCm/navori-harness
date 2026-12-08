@@ -108,6 +108,89 @@ mod tests {
         assert!(some.contains("\n      bodyFiles = bridged.bodyFiles;"));
     }
 
+    fn rendered() -> String {
+        render_pi_extension(&[], &Vec::new(), None)
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn lane_expand_resolves_file_urls_with_file_url_to_path() {
+        let source = rendered();
+        assert!(source.contains("import { fileURLToPath } from \"node:url\";"));
+        assert!(source.contains("if (/^file:\\/\\//.test(text)) return fileURLToPath(text);"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn bridge_reads_the_verdict_from_the_stdout_tail() {
+        let source = rendered();
+        assert!(source.contains("Whole output when it fits; otherwise only the tail is read, where a hook prints its decision."));
+        assert!(source.contains("if (outTail.length > BRIDGE_STDOUT_HALF) outTail = outTail.subarray(outTail.length - BRIDGE_STDOUT_HALF);"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn approval_claim_requires_the_navori_token() {
+        assert!(rendered().contains(
+            "const APPROVAL_CLAIM = /^(?=[\\s\\S]*\\bnavori\\b)[\\s\\S]*(?:^|[\\s='\"])--approved-by/;"
+        ));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn approval_state_runs_git_with_hardening_flags() {
+        let source = rendered();
+        assert!(source.contains("const GIT_HARDENING = [\"-c\", \"core.fsmonitor=false\", \"-c\", \"core.hooksPath=/dev/null\"];"));
+        assert!(source.contains("await exec(\"git\", [...GIT_HARDENING, ...args], { cwd, timeout: 10_000 })"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn close_session_seals_the_audit_before_reclaiming() {
+        assert!(rendered().contains("for (const script of [\"audit-mode-close\", \"worktree-reclaim\"]) {"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn fingerprint_scratch_index_is_unique_per_call_and_removed() {
+        let source = rendered();
+        assert!(source.contains("\"navori-fp-index-\" + process.pid + \"-\" + (++fingerprintCounter)"));
+        assert!(source.contains("try { unlinkSync(scratch); } catch"));
+        assert!(!source.contains("existsSync(scratch + \".lock\")"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn tools_default_an_undefined_signal() {
+        let source = rendered();
+        assert!(source.contains("const signal = maybeSignal ?? new AbortController().signal;"));
+        assert!(source.contains("signal ?? new AbortController().signal"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn role_schema_is_a_flat_string_enum() {
+        let source = rendered();
+        assert!(source.contains("const ROLE_SCHEMA = Type.Unsafe<"));
+        assert!(source.contains("{ type: \"string\", enum: [\"scout\", \"implementer\""));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn role_spec_normalizes_crlf() {
+        assert!(rendered().contains("\"utf8\").replace(/\\r\\n?/g, \"\\n\");"));
+    }
+
+    // Divergence: pi-extension-hardening
+    #[test]
+    fn kept_notice_is_shown_then_emptied_without_following_symlinks() {
+        let source = rendered();
+        assert!(source.contains("const KEPT_NOTICE = \".claude/worktrees/.navori-kept-notice\";"));
+        assert!(source.contains("function readKeptNotice(tree: string)"));
+        assert!(source.contains("constants.O_RDWR | (constants.O_NOFOLLOW ?? 0)"));
+        assert!(source.contains("if (notice) clearKeptNotice(noticePath, notice.body);"));
+    }
+
     // Divergence: pi-dispatch-outside-worktree
     #[test]
     fn feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees() -> Result<(), String>

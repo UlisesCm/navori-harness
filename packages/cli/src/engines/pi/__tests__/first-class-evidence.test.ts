@@ -12,12 +12,13 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
@@ -67,9 +68,11 @@ function load(
         readFileSync,
         readlinkSync,
         realpathSync,
+        unlinkSync,
       },
     ],
     ["node:path", { dirname, join, sep }],
+    ["node:url", { fileURLToPath }],
     ["@earendil-works/pi-ai", { Type: new Proxy({}, { get: () => () => ({}) }) }],
     [
       "@earendil-works/pi-coding-agent",
@@ -248,6 +251,26 @@ describe("fingerprint parity with lib/plan/evidence.ts", () => {
     expect(expected.ok).toBe(true);
     expect(recorded?.worktreeTree).toBeTruthy();
     expect(recorded?.worktreeTree).toBe(expected.ok ? expected.tree : undefined);
+  });
+
+  // Divergence: pi-extension-hardening (unique scratch index per call)
+  it("concurrent fingerprints agree and leave no navori-fp-index* behind", async () => {
+    const cwd = project();
+    const first = load(BUILTIN);
+    const second = load(BUILTIN);
+    await Promise.all([
+      first.result?.(ok({ toolCallId: "c1" }), ctx(cwd)),
+      second.result?.(ok({ toolCallId: "c2" }), ctx(cwd)),
+    ]);
+    const trees = (lines(cwd) as Array<{ worktreeTree?: string }>).map((l) => l.worktreeTree);
+    expect(trees.length).toBeGreaterThan(0);
+    expect(new Set(trees).size).toBe(1);
+    expect(trees[0]).toBeTruthy();
+    const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], {
+      cwd,
+      encoding: "utf8",
+    }).trim();
+    expect(readdirSync(gitDir).filter((n) => n.startsWith("navori-fp-index"))).toEqual([]);
   });
 });
 

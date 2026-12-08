@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
+import * as nodeUrl from "node:url";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
@@ -141,7 +142,10 @@ function loadRuntime(
   const exec = vi.fn(async () => ({ code: 0, stdout: "Plan maestro — etapa activa", stderr: "" }));
   const schemaType = (): object => ({});
   const Type = Object.fromEntries(
-    ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, schemaType]),
+    ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+      name,
+      schemaType,
+    ]),
   );
   const exports: Record<string, unknown> = {};
   const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
@@ -157,6 +161,7 @@ function loadRuntime(
       // The edit/write lane (spec 0048 T5) resolves real paths, so fs and path are the real ones.
       if (id === "node:fs") return nodeFs;
       if (id === "node:path") return nodePath;
+      if (id === "node:url") return nodeUrl;
       if (id === "@earendil-works/pi-ai") return { Type };
       if (id === "@earendil-works/pi-coding-agent")
         return { VERSION: version, defineTool: (value: unknown): unknown => value };
@@ -169,6 +174,7 @@ function loadRuntime(
       stderr: { write: () => true },
     },
     Buffer,
+    AbortController,
     setTimeout,
     clearTimeout,
   });
@@ -231,6 +237,22 @@ describe("Pi control mappings", () => {
       expect(child.kill).not.toHaveBeenCalled();
     },
   );
+
+  // Pi may call execute without a signal: the default must not crash the plan gate.
+  it("runs with an undefined signal", async () => {
+    const runtime = loadRuntime();
+    const pending = (runtime.tool!.execute as unknown as (...args: unknown[]) => Promise<unknown>)(
+      "call-1",
+      { role: "implementer", task: "nivel-0: README.md demo", feature: "demo" },
+      undefined,
+      () => {},
+      { cwd: fixture({ planTiers: true }), isProjectTrusted: () => true, model: PARENT_MODEL },
+    );
+    const launch = runtime.launches[0]!;
+    launch.child.stderr.write(workplanReason());
+    launch.child.emit("close", 2);
+    await expect(pending).rejects.toThrow(/workplan/);
+  });
 
   it.each(["demo", undefined, "other"])(
     "shows only a bound workplan identifier (%s)",
