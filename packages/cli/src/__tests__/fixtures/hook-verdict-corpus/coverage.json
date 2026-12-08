@@ -67,8 +67,8 @@
     "excluded": {}
   },
   "pr-publisher-confirm.sh": {
-    "observed": 40,
-    "included": 40,
+    "observed": 44,
+    "included": 44,
     "excluded": {}
   },
   "quality-gate-pre-commit.sh": {

@@ -1,5 +1,19 @@
-# navori:managed start id="subagent-stop-handoff-base" hash="a1835fa6" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7a48900a5439c34e2b984154f32850f1d08c09dd8afe8e63d3f1a315a5e1d2b9 impl=sha256:7c2b0ba3d27738b78c5c4ede840030bf6c00a628b53cd6d5a2ba56c283d3dfc0
+# navori:managed start id="subagent-stop-handoff-base" hash="f232f11c" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
+# navori:native-runtime start
+if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
+  if nv_native=$(command -v navori-rust 2>/dev/null); then
+    nv_out=$(if "$nv_native" hook --via-script "$0" "$@"; then nv_status=0; else nv_status=$?; fi; printf '.%s' "$nv_status")
+    nv_rc=${nv_out##*.}; nv_out=${nv_out%.*}
+    case "$nv_rc" in
+      0|1|2) printf '%s' "$nv_out" >&1 || exit 1; exit "$nv_rc" ;;
+      3|126|127) if [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: subagent-stop-handoff native runtime unavailable or deferred' >&2; exit 1; fi ;;
+      *) printf '%s\n' 'navori: subagent-stop-handoff could not evaluate this call (native runtime failed); confirm it manually' >&2 || :; exit 1 ;;
+    esac
+  elif [ "${NAVORI_HOOK_IMPL:-}" = rust ]; then printf '%s\n' 'navori: subagent-stop-handoff native runtime unavailable or deferred' >&2; exit 1; fi
+fi
+# navori:native-runtime end
 #
 # PostToolUse(`Agent`|`Task`) lifecycle hook — handoff validator.
 # Fires in the PARENT session the moment a subagent returns. The harness contract

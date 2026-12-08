@@ -7,7 +7,7 @@ effort: low
 maxWords: 2925
 ---
 
-<!-- navori:managed id="reviewer-base" hash="44fd2ffd" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
+<!-- navori:managed id="reviewer-base" hash="abf97a65" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
 # Reviewer Agent
 
 Review; **approve or reject**, never edit code.
@@ -40,7 +40,7 @@ Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `
 
 3. **Re-review** (a previous `review_<feature>.md` exists): From round 2 on read the prior `review_<feature>.md` (are its issues resolved?) and the delta in `impl_<feature>.md`; re-open `solution_<scope>.md` only on a prior `SPEC_MISS` or design finding, or when the delta touches files outside the prior diff. Don't re-review unchanged code; the Coverage table stays required on the signing round. A previous `APPROVED` whose diff only moved through a later edit is the **delta re-sign** below.
 4. Apply `.claude/skills/verify-before-done/SKILL.md` to every `[x]` that depends on evidence: verify it yourself, never from the implementer's report; a gate result may come from `navori gate probe --full` or the review gate, which reuse a cached green for the same bytes and mark it cached. Still review the diff yourself. The gate runs **in Pass 2**, never on a diff Pass 1 rejects.
-5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff "origin/dev"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `"ok":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the publisher's reusable verdict.
+5. **Closing cycle** (spec deliveries only): when the encargo reads `spec: <spec> E<n> M<n>` and this is a delivery's closing milestone, read the whole delivery diff (`git diff "origin/dev"`; the Setup 3 narrowing does not apply), run `navori spec check <spec> --json` (must be `"ok":true`) and the full gate (Pass 2) over those bytes, even with `qualityGate.ci`. The receipt is then the main session's reusable verdict (via the `publish` skill).
 
 ### Pass 1 — Spec compliance
 

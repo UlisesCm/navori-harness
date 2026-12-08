@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:10aae7385f788e055ffcc2be1a500ed7a3a1cade53fe6021e2939ddeeb3a9e29 impl=sha256:2e86ef757503fb0a1004b738cba3acd0807dbb23499f3a7e24a4ff6a747a6a82
-# navori:managed start id="pr-publisher-confirm-base" hash="d2befb6e" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:cf87f50998e2bbe00b7ebee94fbed54c743eec74aa7908645f3c4b9f33b1869a impl=sha256:83b6c148cef542dd591123909190be2175ee3142571a7c035fc35f152aa4d44f
+# navori:managed start id="pr-publisher-confirm-base" hash="b2662f95" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1141,7 +1141,12 @@ navori_pr_full_green() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     navori gate probe --full >/dev/null 2>&1
 }
-if [ -z "$navori_pr_agent" ] && navori_pr_full_green; then
+# `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
+# bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
+navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
+navori_pr_names_head=0
+[[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="gate completo verde para estos bytes"
   exit 0
