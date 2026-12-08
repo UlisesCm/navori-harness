@@ -389,6 +389,29 @@ describe("Pi kept-worktree notice on session_start", () => {
     expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe("");
   });
 
+  it("keeps the file untouched when the notice does not fit the budget", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    const big = "kept: wt-big ".repeat(1000) + "\n";
+    writeFileSync(join(cwd, NOTICE), big);
+    const { sent, run } = start(cwd);
+    await run();
+    expect(sent[0]!.content).toContain("unsaved work were kept");
+    expect(sent[0]!.content).not.toContain("wt-big");
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe(big);
+  });
+
+  it("gives only a pointer and keeps the file when it exceeds the size cap", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    const huge = "x".repeat(70 * 1024);
+    writeFileSync(join(cwd, NOTICE), huge);
+    const { sent, run } = start(cwd);
+    await run();
+    expect(sent[0]!.content).toContain("unsaved work were kept");
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe(huge);
+  });
+
   it("ignores a symlinked notice and a symlinked worktrees dir", async () => {
     const cwd = repo();
     const target = join(cwd, "secret.txt");

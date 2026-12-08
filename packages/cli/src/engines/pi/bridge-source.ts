@@ -37,7 +37,7 @@ type BridgeHook = { script: string; path: string; on: string; tools?: string[]; 
   interactive: boolean; timeoutMs: number; skipOnError?: boolean };
 type BridgeVerdict = { kind: "allow" } | { kind: "block"; reason: string } | { kind: "ask"; reason: string; bodyFiles: string[] } | { kind: "warn"; text: string };
 type BridgeOutcome = { code: number | null; signal: string | null; timedOut: boolean; failed: boolean; aborted: boolean;
-  json: Record<string, unknown> | undefined; stderr: string; rawStderr: string; truncated: boolean };
+  json: Record<string, unknown> | undefined; stderr: string; rawStderr: string };
 type BridgeCall = { event: string; hookEvent: string; toolName?: string; isError?: boolean; toolCallId?: string; input?: unknown; cwd: string;
   sessionId: string; hasUI: boolean; reason?: string };
 type BridgeResult = { block?: string; asks: string[]; bodyFiles: string[]; warnings: string[] };
@@ -247,7 +247,7 @@ async function runBridgeHook(shell: string, cwd: string, hook: BridgeHook, paylo
 function runBridgeProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, payload: string, signal: AbortSignal,
     timeoutMs: number, dropNul = false): Promise<BridgeOutcome> {
   return new Promise((resolve) => {
-    const base = { code: null, signal: null, timedOut: false, failed: false, aborted: false, json: undefined, stderr: "", rawStderr: "", truncated: false };
+    const base = { code: null, signal: null, timedOut: false, failed: false, aborted: false, json: undefined, stderr: "", rawStderr: "" };
     let child: ReturnType<typeof spawn>;
     try {
       child = spawn(command, args, { cwd, env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
@@ -289,7 +289,7 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
       const truncated = outTotal > 2 * BRIDGE_STDOUT_HALF;
       // Whole output when it fits; otherwise only the tail is read, where a hook prints its decision.
       const stdout = (truncated ? outTail : Buffer.concat([outHead, outTail.subarray(outTail.length - Math.max(0, outTotal - outHead.length))])).toString("utf8");
-      resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted, truncated,
+      resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted,
         json: bridgeJson(dropNul ? stdout.replace(/\0/g, "") : stdout), stderr: stderr.trim(), rawStderr: stderr });
     };
     child.stdin!.on("error", () => {});

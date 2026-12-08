@@ -195,7 +195,9 @@ mod tests {
         assert!(source.contains("const KEPT_NOTICE = \".claude/worktrees/.navori-kept-notice\";"));
         assert!(source.contains("function readKeptNotice(tree: string)"));
         assert!(source.contains("constants.O_RDWR | (constants.O_NOFOLLOW ?? 0)"));
-        assert!(source.contains("if (notice) clearKeptNotice(noticePath, notice.body);"));
+        assert!(
+            source.contains("if (notice && noticeShown) clearKeptNotice(noticePath, notice.body);")
+        );
     }
 
     // Divergence: pi-dispatch-outside-worktree
