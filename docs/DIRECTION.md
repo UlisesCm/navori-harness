@@ -165,8 +165,9 @@ plane" no longer applies. These rules hold after the cutover:
    Prefer existing supported host ownership when it meets the guarantees. Any new parent client
    must enforce the same immutable scope and human-entry limit
    ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
-   `autonomy.mode: "routine"` (it applies in the Pi extension, [Spec 0065](../specs/0065-autonomia/spec.md)): with the
-   user's standing consent, the Pi extension answers the confirmation itself for four operations in
+   `autonomy.mode: "routine"`, designed for the Pi extension in [Spec 0065](../specs/0065-autonomia/spec.md) and not
+   shipped yet: today it is validated and grants nothing beyond `off`. As designed, with the
+   user's standing consent, the Pi extension will answer the confirmation itself for four operations in
    the project's own repository (opening a PR into a declared integration branch, commenting,
    reviewing without approving, creating an issue), only in the interactive session, only with a
    body file it read, and recording the session before the command runs. Consent lapses when the

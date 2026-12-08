@@ -167,6 +167,8 @@ Per bash call through the bridge, with all bound scripts running concurrently: p
 
 ## Plugins
 
+`claudePlugins` is Claude Code only: Pi ignores it.
+
 An enabled plugin reaches Pi through `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) and
 `plugin-projection.ts`. A plugin the overlap matrix marks native on Pi is skipped. What an enabled plugin
 projects:
@@ -335,6 +337,17 @@ prefixes, the same ceiling as the hook; no per-delivery grant exists before revi
 ambient process writes have different boundaries: recognizable Bash Markdown write forms are blocked,
 including doctrine paths; dynamic destinations, external scripts and ambient writes remain outside the
 textual guard. Read-only Bash and writes to non-Markdown files retain their existing policy.
+
+## Autonomy
+
+With the `autonomy` key in `navori.config.json` (see [Autonomy](autonomy.md)), Pi receives:
+
+- **`autonomy-guard`** on `bash` (`tool_call`, enforced, interactive, 10 s), registered only with the key. It ships in shadow: the shell form decides.
+- **The file rules of the permission overlay** (#1970). A lane injected into the extension only with the key blocks `write`/`edit` to `~/.navori/autonomy/**` and asks the operator's typed confirmation for `.navori/flight-rules.json` and `navori.config.json`; the confirmation is refused in a child and without UI. The lane resolves the path as Pi does (`@`, `~`, `file://`, `..` before links). Without the key the extension is byte-identical.
+- **With `mode: "orchestrated"`**, the `autonomia` block in `.pi/navori/orchestrator.md` and the `director` skill. The director channel is file-based: `navori director report` writes, `navori director inbox` reads; it is pull-only, so an idle Pi session is not woken.
+- **`mode: "routine"`** is validated and grants nothing beyond `off`: the Pi behaviour of Spec 0065 is not shipped.
+
+`doctor` warns when the key and `pi` are configured but `.pi/navori.json` lacks the `autonomy-guard` row or the extension lacks the lane; run `navori render --apply`. These are seatbelts: hard links into the store and a symlink swapped between the check and the write are out of reach of the lane.
 
 ## Doctor findings
 

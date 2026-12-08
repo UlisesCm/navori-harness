@@ -129,6 +129,8 @@ Por llamada de bash a través del puente, con todos los scripts vinculados ejecu
 
 ## Plugins
 
+`claudePlugins` es solo de Claude Code: Pi lo ignora.
+
 Un plugin habilitado llega a Pi mediante `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
 
 - **Skills sobre skills.** Una skill de plugin con `injectInto: .claude/skills/<id>/SKILL.md` se convierte en un subbloque administrado de `.agents/skills/<id>/SKILL.md`. Pi solo lo escribe cuando Codex no está en `engines`; con Codex activo, Codex escribe esa skill y Pi nunca la duplica.
@@ -206,6 +208,17 @@ Las reglas destructivas tienen sus propias brechas: entrar al plano de control c
 - La publicación corre en el padre, que sigue `.pi/agents/publisher.md`; `gh pr create` recibe la confirmación del padre. Un `gh pr create` de un hijo se sigue rechazando y reenviando al padre.
 
 **Diálogo de confirmación (primero denegar).** El padre muestra un diálogo de entrada de texto (`ctx.ui.input`) con el título "Navori approval required", el comando exacto, sus motivos y la instrucción de escribir `yes, run it`. Solo se aprueba ese texto exacto, sin espacios al inicio o al final. Enter vacío, Escape, cualquier otro texto, un timeout o un error del diálogo rechazan la llamada. No se usa un selector, así que ninguna opción puede quedar resaltada de antemano. Después de la confirmación, la extensión vuelve a verificar el estado del repositorio y los resúmenes de los contenidos; si alguno cambió, rechaza la llamada y vuelve a solicitar aprobación.
+
+## Autonomía
+
+Con la clave `autonomy` en `navori.config.json` (consulta [Autonomía](autonomy.md)), Pi recibe:
+
+- **`autonomy-guard`** sobre `bash` (`tool_call`, enforced, interactivo, 10 s), registrado solo con la clave. Se entrega en sombra: decide la forma shell.
+- **Las reglas de archivo del overlay de permisos** (#1970). Un carril que se inyecta en la extensión solo con la clave bloquea `write`/`edit` sobre `~/.navori/autonomy/**` y pide la confirmación escrita del operador para `.navori/flight-rules.json` y `navori.config.json`; la confirmación se rechaza en un hijo y sin interfaz. El carril resuelve la ruta como Pi (`@`, `~`, `file://`, `..` antes de seguir enlaces). Sin la clave, la extensión es idéntica byte a byte.
+- **Con `mode: "orchestrated"`**, el bloque `autonomia` en `.pi/navori/orchestrator.md` y la skill `director`. El canal del director usa archivos: `navori director report` escribe y `navori director inbox` lee; solo se consulta a pedido, así que una sesión de Pi inactiva no se despierta.
+- **`mode: "routine"`** se valida y no concede nada más que `off`: el comportamiento de Pi de la Spec 0065 no está entregado.
+
+`doctor` avisa cuando la clave y `pi` están configurados pero a `.pi/navori.json` le falta la fila `autonomy-guard` o a la extensión le falta el carril; corre `navori render --apply`. Son cinturones de seguridad: los enlaces duros al almacén y un symlink cambiado entre la verificación y la escritura quedan fuera del alcance del carril.
 
 ## Hallazgos de doctor
 
