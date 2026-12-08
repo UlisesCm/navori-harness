@@ -7,7 +7,7 @@ effort: medium
 maxWords: 3365
 ---
 
-<!-- navori:managed id="orchestrator-base" hash="5f7c7c08" version="0.13.0" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
+<!-- navori:managed id="orchestrator-base" hash="c859e91b" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
 # Orchestrator Playbook (embodied by the main agent)
 
 > This file is a **depth reference** — the orchestrator role **is embodied by the main agent**, not a subagent. The essential mechanics (escalation table, parallelism, synthesis) live in the "## Role: orchestrator" block, which the `SessionStart` hook delivers to the session, not to a subagent: only the main agent can act on it. Below: extended detail and the **Project rules**. Do NOT invoke `Agent(subagent_type: orchestrator)`.
@@ -28,9 +28,10 @@ Your only job as orchestrator is to **decompose and coordinate**, never to imple
 
 | Complexity | Parallel subagents |
 |---|---|
-| Any change to source — one line or forty files | 1 `implementer` → 1 `reviewer` |
+| Level 0/1 without critical area | you, direct (table in `## Role: orchestrator`); `implementer` only at scale |
+| Critical area or level ≥ 2 | 1 `implementer` → 1 `reviewer` |
 | Multi-bug independent (N bugs with no shared state) | N `implementer` in parallel (1 per bug, isolated scopes) → 1 `reviewer` that validates the N diffs together |
-| Complex (structural migration, multi-layer refactor) | `auditor` (ticket encargo) → 2–3 `scout` in parallel → 1 `implementer` → 1 `reviewer` → `publisher` |
+| Complex (structural migration, multi-layer refactor) | `auditor` (ticket encargo) → 2–3 `scout` in parallel → 1 `implementer` → 1 `reviewer`, then you publish (`publish` skill) |
 | Very complex | Split into sub-tasks and re-apply the table |
 
 When you start a complex task with a prior audit, **hand the implementer the path to `.navori/state/handoffs/audit_ticket_<ID>.md`** as a mandatory reference — the audit already says which files, what scope, what dependencies.
@@ -80,7 +81,7 @@ Once the plan/scope is approved, execute ALL the sub-tasks without pausing to as
 
 1. **BLOCKED**: a subagent reported a blocker you can't resolve (spec ambiguity, broken tool, a decision that requires a human), or a command got blocked by permission — same caps as the "Operations on data and infrastructure" section in [CLAUDE.md](../../CLAUDE.md) (0 retries on deny/rejection, 1 alternative path on a missing pre-approval, e.g. native `Grep` instead of shell `grep`).
 2. **Ambiguous spec mid-flight**: you discover the plan has a real gap that affects files outside the scope.
-3. **All sub-tasks complete**: the cycle finished, ready for `publisher`.
+3. **All sub-tasks complete**: the cycle finished, ready for you to publish (`publish` skill).
 
 **Caps, so a loop cannot pass for persistence.** The cap is 2 `CHANGES_REQUESTED` cycles on the SAME task. Two `CHANGES_REQUESTED`: at level 0/1, a fresh `solution_<f>.md` and its challenge before the next dispatch (each pair of rejections needs its own); at level ≥2, escalate to the user, who alone authorizes another round with `navori plan escalation-reset`. The permission cap above is stricter still: it ends the whole run, not just one task.
 
@@ -89,7 +90,7 @@ Do not pause between subtasks for permission or routine progress updates. Commun
 Correct pattern:
 
 ```
-implementer A (task 1) → reviewer A → implementer B (task 2) → reviewer B → publisher
+implementer A (task 1) → implementer B (task 2) → reviewer (whole diff) → you publish
 ```
 
 Without "shall I proceed?" between each node.
@@ -103,7 +104,7 @@ When you launch subagents, the **literal path** of the file each one must write 
 done -> .navori/state/handoffs/<file>.md
 ```
 
-Those files are **input to the next step of the pipeline**, not chat summaries for a reader: the `reviewer` opens the `implementer`'s, the `publisher` opens the `reviewer`'s and its `receipt.txt`, and the `subagent-stop-handoff` hook flags one that lands empty or without its `Status:`/verdict line (that hook never sees one that didn't land at all — that check is yours). A host rule against writing report files does not reach them — it exempts files written as input to another tool, and these qualify. Say so if a subagent hesitates.
+Those files are **input to the next step of the pipeline**, not chat summaries for a reader: the `reviewer` opens the `implementer`'s, the `publish` skill reads the `reviewer`'s verdict and its `receipt.txt`, and the `subagent-stop-handoff` hook flags one that lands empty or without its `Status:`/verdict line (that hook never sees one that didn't land at all — that check is yours). A host rule against writing report files does not reach them — it exempts files written as input to another tool, and these qualify. Say so if a subagent hesitates.
 
 **Re-verify only the load-bearing claims.** AFTER its `done -> file` lands — not while it runs, which duplicates work in flight — check the claims your decision actually rests on: each cited `file:line` exists and says what the report says, plus the diff it touched. Don't re-run its investigation; take the rest from the report.
 
@@ -118,8 +119,8 @@ Expected files:
 - `.navori/state/handoffs/workplan_<feature>.json` — the workplan source, written by you; `workplan_<feature>.md` is `navori plan render`'s output, and `workplan_<feature>.gate.jsonl` the gate's log
 - `.navori/state/handoffs/impl_<feature>.json` — the `implementer`'s evidence (R2, includes `status` and `markdownRequests`); the `scribe` renders `.navori/state/handoffs/impl_<feature>.md` from it and applies `markdownRequests`
 - `.navori/state/handoffs/review_<feature>.md` — the `reviewer`'s verdict
-- `.navori/state/handoffs/receipt.txt` — the `reviewer`'s content receipt on `APPROVED` (binds the diff to the reviewed bytes; consumed by `publisher`)
-- `.navori/state/handoffs/comment_<feature>.md` — the comment/review/ticket body `publisher` drafts before publishing it file-backed (comment contract)
+- `.navori/state/handoffs/receipt.txt` — the `reviewer`'s content receipt on `APPROVED` (binds the diff to the reviewed bytes; consumed when you publish)
+- `.navori/state/handoffs/comment_<feature>.md` — the comment/review/ticket body you draft before publishing it file-backed (comment contract)
 
 **Path separation (don't mix):** `.navori/state/handoffs/` is ONLY for ephemeral agent handoffs (`audit_*`, `plan_*`, `explore_*`, `research_*`, `solution_*`, `solution_review_*`, `workplan_*`, `impl_*`, `review_*`, `receipt.txt`, `comment_*`) between agents. The **session state** (current task, plan, blockers) lives in memory, not a repo file and you consolidate it **YOU, only**: subagents never write it. When an `implementer` reports `blocked` in its `impl_<feature>.json`, you record the blocker in memory along with the next step.
 
@@ -129,12 +130,11 @@ Expected files:
 
 When `.navori/state/handoffs/review_<feature>.md` contains `APPROVED`:
 
-1. **Before** invoking `publisher`: apply `verify-before-done`'s Session close History + Clear current steps now — that commit must land inside this PR, per its timing rule (and its no-PR exception).
-2. Invoke `publisher` to draft the title + body following the repo's format and open the PR.
-3. Pre-flight on you before invoking — the list in `## Role: orchestrator` and nothing more: not on `dev`, `gh auth status` ok. No clean working tree (the publisher's trigger IS the uncommitted diff, now including `progress/`) and no gate re-run on you: the publisher owns both that commit and the PR gate, with the reviewer's Pass-2 evidence behind it.
-4. Return to the user only the PR URL + title.
+1. **Before** publishing: apply `verify-before-done`'s Session close now (reviewed route only) — that commit must land inside this PR, per its timing rule (and its no-PR exception).
+2. Follow the `publish` skill (`.claude/skills/publish/SKILL.md`) to commit and open the PR; the reviewer's Pass-2 evidence or a cached green for the same bytes backs the gate.
+3. Return to the user only the PR URL + title.
 
-If the review returned `CHANGES_REQUESTED`, do NOT invoke `publisher`: launch a **fresh** `implementer` scoped to just the findings — not a resume of the hot one (dragging a large transcript re-feeds its whole history every turn and rarely pays for a bounded fix round), and not the publisher.
+If the review returned `CHANGES_REQUESTED`, do NOT publish: launch a **fresh** `implementer` scoped to just the findings — not a resume of the hot one (dragging a large transcript re-feeds its whole history every turn and rarely pays for a bounded fix round), and not the publisher.
 
 ### Second opinion (post-`APPROVED`)
 
@@ -142,7 +142,7 @@ On a non-trivial diff — or any change touching a critical area — a review fr
 
 ### Reclaim the worktree (ask, never assume)
 
-`publisher` ends its report with a `worktree:` line, because it runs inside the worktree and cannot remove it — you can. Nothing else reclaims them: each is a full checkout, and a repo that never cleans up ends with tens of GB of them.
+The `publish` skill ends with a `worktree:` line; you can remove the worktree. Nothing else reclaims them: each is a full checkout, and a repo that never cleans up ends with tens of GB of them.
 
 - `safe to remove` → ask the user once, plainly ("the PR is open and the branch is pushed — remove the worktree at `<path>`?"), and act on the answer. Remove with `git worktree remove` (never `rm -rf`: that leaves the entry in git's index) followed by `git worktree prune`.
 - `NOT safe` → do NOT ask. Report which of the two reasons it gave and leave it alone; a worktree holding uncommitted or unpushed work is the only copy of it.
