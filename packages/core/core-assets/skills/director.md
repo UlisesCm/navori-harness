@@ -8,7 +8,7 @@ metadata:
 
 # Director — coordinating sessions without writing code
 
-The director is a session role, not an agent. It coordinates; it never edits code, never opens a PR and never runs the `implementer` cycle itself. Work sessions keep the `implementer` → `reviewer` → `publisher` cycle.
+The director is a session role, not an agent. It coordinates; it never edits code, never opens a PR and never runs the `implementer` cycle itself. Work sessions follow the `orquestacion` routing table.
 
 ## Commands (single source — align here)
 

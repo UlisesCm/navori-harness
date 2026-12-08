@@ -1,6 +1,6 @@
 ---
 name: gh-comment-channel
-description: Use when publisher posts a PR/issue comment, a review or a GraphQL comment mutation through gh.
+description: Use when the main session posts a PR/issue comment, a review or a GraphQL comment mutation through gh.
 metadata:
   type: tool
   maxWords: 150

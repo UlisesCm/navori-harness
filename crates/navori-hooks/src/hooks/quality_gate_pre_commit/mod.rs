@@ -569,7 +569,7 @@ pub fn after_gate(
     );
     line(
         &mut err,
-        "[navori] Stop and report the failure. The fix goes back through implementer -> reviewer. Do not edit files to make the gate pass, and do not use --no-verify.",
+        "[navori] Stop and report the failure. The fix follows the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
     );
     finish(out, err, 2, trap)
 }
@@ -667,7 +667,7 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
             echo(&mut err);
             line(
                 &mut err,
-                "[navori] Stop and report the failure. Fix it in that repository through implementer -> reviewer. Do not edit files to make the gate pass, and do not use --no-verify.",
+                "[navori] Stop and report the failure. Fix it in that repository following the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
             );
             finish(out, err, 2, trap)
         }
