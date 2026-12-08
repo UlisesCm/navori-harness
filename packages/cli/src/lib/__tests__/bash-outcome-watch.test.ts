@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -6,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -337,5 +339,110 @@ describe("producer-bound delivery success lane", () => {
     });
     expect(codex.status).toBe(0);
     expect(existsSync(evidence)).toBe(false);
+  });
+});
+
+describe("navori_tree_fingerprint parity with fingerprintTree (#1794)", () => {
+  const partial = resolve(getCoreRoot(), "core-assets/hooks/_partials/bash-outcome.sh");
+  const git = (dir: string, ...args: string[]): void => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+  };
+  const hookFingerprint = (
+    shell: string,
+    dir: string,
+    env: Record<string, string> = {},
+  ): { status: number | null; stdout: string } => {
+    const result = spawnSync(
+      shell,
+      ["-uc", 'source "$1"; navori_tree_fingerprint "$2"', "fixture", partial, dir],
+      { encoding: "utf8", env: { ...process.env, ...env } },
+    );
+    return { status: result.status, stdout: result.stdout.trim() };
+  };
+  const sha256 = (path: string): string =>
+    createHash("sha256").update(readFileSync(path)).digest("hex");
+
+  const shells = ["bash", ...(existsSync("/bin/bash") ? ["/bin/bash"] : [])];
+  it.each(shells)("agrees with the TypeScript tree on every file kind under %s", (shell) => {
+    const dir = mkdtempSync(join(tmpdir(), "navori-fp-parity-"));
+    dirs.push(dir);
+    gitTemplate.copyInto(dir);
+    const parity = (label: string): void => {
+      const expected = fingerprintTree(dir);
+      expect(expected.ok, label).toBe(true);
+      const actual = hookFingerprint(shell, dir);
+      expect(actual.status, label).toBe(0);
+      expect(actual.stdout, label).toBe(expected.ok ? expected.tree : "");
+    };
+    parity("clean empty repo");
+    writeFileSync(join(dir, "tracked.txt"), "one\n");
+    writeFileSync(join(dir, "gone.txt"), "bye\n");
+    writeFileSync(join(dir, "run.sh"), "#!/bin/sh\n");
+    chmodSync(join(dir, "run.sh"), 0o755);
+    symlinkSync("tracked.txt", join(dir, "link"));
+    symlinkSync("target with\\backslash", join(dir, "dangling"));
+    git(dir, "add", ".");
+    git(dir, "-c", "user.email=a@b.c", "-c", "user.name=n", "commit", "-qm", "base");
+    parity("clean");
+    writeFileSync(join(dir, "tracked.txt"), "two\n");
+    parity("dirty");
+    rmSync(join(dir, "gone.txt"));
+    parity("deleted");
+    writeFileSync(join(dir, "untracked.txt"), "new\n");
+    parity("untracked");
+    for (const name of [
+      "with space.txt",
+      " lead and trail ",
+      "tab\tname.txt",
+      "ünï-çødé.txt",
+      "-dash",
+      "(paren)",
+      "!bang",
+    ])
+      writeFileSync(join(dir, name), `content of ${name}\n`);
+    parity("odd names");
+    // gitlink: a nested repo registered as a submodule entry
+    const sub = join(dir, "sub");
+    mkdirSync(sub);
+    gitTemplate.copyInto(sub);
+    writeFileSync(join(sub, "f"), "f");
+    git(sub, "add", ".");
+    git(sub, "-c", "user.email=a@b.c", "-c", "user.name=n", "commit", "-qm", "s");
+    git(dir, "add", "sub");
+    parity("gitlink");
+    symlinkSync("-leading", join(dir, "-link"));
+    parity("symlink with leading dash");
+    // Known, documented divergence (bash-outcome.sh header): `[ -x ]` vs `mode & 0o111` differ for
+    // a file executable by group/other but not by its owner. It fails safe: plan update asks again.
+    writeFileSync(join(dir, "group-only.sh"), "x\n");
+    chmodSync(join(dir, "group-only.sh"), 0o610);
+    const groupOnly = fingerprintTree(dir);
+    expect(groupOnly.ok).toBe(true);
+    expect(hookFingerprint(shell, dir).stdout).not.toBe(groupOnly.ok ? groupOnly.tree : "");
+  });
+
+  it.each(shells)("tolerates inherited git env and never touches the real index in %s", (shell) => {
+    const dir = mkdtempSync(join(tmpdir(), "navori-fp-env-"));
+    dirs.push(dir);
+    gitTemplate.copyInto(dir);
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", "a.txt");
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    const index = join(dir, ".git/index");
+    const before = { sha: sha256(index), mtime: statSync(index).mtimeMs };
+    const plain = hookFingerprint(shell, dir);
+    expect(plain.status).toBe(0);
+    expect(plain.stdout).toBe((fingerprintTree(dir) as { tree: string }).tree);
+    // A foreign/bogus index, and an explicit GIT_DIR, must give the same tree or fail closed.
+    for (const env of [
+      { GIT_INDEX_FILE: join(dir, "does-not-exist") },
+      { GIT_DIR: join(dir, ".git") },
+    ]) {
+      const result = hookFingerprint(shell, dir, env);
+      expect([0, 1]).toContain(result.status);
+      if (result.status === 0) expect(result.stdout).toBe(plain.stdout);
+    }
+    expect({ sha: sha256(index), mtime: statSync(index).mtimeMs }).toEqual(before);
   });
 });
