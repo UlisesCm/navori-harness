@@ -159,9 +159,10 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    ya estén implementados o aceptados. Se prefiere ownership soportado existente del host cuando
    satisface las garantías; cualquier cliente parent nuevo debe imponer el mismo alcance inmutable
    y límite de entrada humana ([regla](../specs/0050-codex-resultados-equivalentes/design.md)).
-   Un proyecto también puede activar `autonomy.mode: "routine"` (aplica en la extensión de Pi,
-   [Spec 0065](../specs/0065-autonomia/spec.md)): con el consentimiento vigente del usuario, la
-   extensión de Pi responde ella misma la confirmación de cuatro operaciones en el repo propio
+   Un proyecto también puede activar `autonomy.mode: "routine"`, diseñado para la extensión de Pi
+   en la [Spec 0065](../specs/0065-autonomia/spec.md) y todavía no entregado: hoy se valida y no
+   concede nada más que `off`. Según el diseño, con el consentimiento vigente del usuario, la
+   extensión de Pi responderá ella misma la confirmación de cuatro operaciones en el repo propio
    (abrir un PR hacia una rama de integración declarada, comentar, revisar sin aprobar, crear un
    issue), solo en la sesión interactiva, solo con un archivo de cuerpo que leyó, y registrando la
    sesión antes de ejecutar. El consentimiento caduca si cambian la política, el harness de Pi
