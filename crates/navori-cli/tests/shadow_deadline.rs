@@ -400,7 +400,8 @@ impl navori_hooks::shell::repo::Repo for HungGit {
 }
 
 /// Shadow, native lane hung inside a rule: it spends only its own 3 s budget, reports not
-/// observed, and the shell answers with at least 5 s left of the 8.5 s shadow deadline.
+/// observed, and the shell answers with at least 5 s left of the 8.5 s shadow deadline. The
+/// command carries a `>` so rule 6b resolves the project directory, which is the hung call.
 #[test]
 fn a_hung_native_guard_leaves_the_shell_time_to_answer() -> TestResult {
     use navori_cli::hook_facts::{evaluate_native, native_deadline};
@@ -433,7 +434,8 @@ fn a_hung_native_guard_leaves_the_shell_time_to_answer() -> TestResult {
         host: Host::default(),
         pii: Pii::default(),
     };
-    let payload = br#"{"tool_name":"Bash","cwd":"/tmp/x","tool_input":{"command":"echo hi"}}"#;
+    let payload =
+        br#"{"tool_name":"Bash","cwd":"/tmp/x","tool_input":{"command":"echo hi > out.txt"}}"#;
     let started = Instant::now();
     let expiry = deadline_for("guard-destructive", started).ok_or("shadow deadline")?;
     let (hold, release) = std::sync::mpsc::channel::<()>();
