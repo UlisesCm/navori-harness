@@ -16,6 +16,7 @@ use crate::config::effective_config;
 use crate::js_json::JsValue;
 use crate::manifest::Hook;
 use crate::markers::{CommentStyle, InjectStatus};
+use crate::render::claude_files::session_state_on;
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents_md::{agents_index_block, compact_agent_description};
 use crate::render::collect::{
@@ -499,8 +500,7 @@ fn prepare<'a>(
             scribe_owns_markdown: scribe,
             audit_always: text(get(&config, "audit").and_then(|a| get(a, "mode"))).as_deref()
                 == Some("always"),
-            session_state_off: get(&config, "harness").and_then(|h| get(h, "sessionState"))
-                == Some(&JsValue::Bool(false)),
+            session_state_off: !session_state_on(&config),
         }),
         hooks,
         owned_paths,

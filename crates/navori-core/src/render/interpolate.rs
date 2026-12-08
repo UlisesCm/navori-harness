@@ -10,6 +10,7 @@ use regex::{Captures, Regex};
 use crate::config::is_safe_gate_chain;
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{JsValue, number_to_js};
+use crate::render::claude_files::session_state_on;
 use crate::render::context::Lang;
 
 /// JS `\s` as a regex class body.
@@ -213,9 +214,7 @@ fn built_in_vars(
         .is_some_and(|value| *value == JsValue::Bool(true));
     // `harness.sessionState === false` (#1579): off leaves the file list an empty quoted word and
     // the post-compaction sentence without the progress file. Never blank, like the TS.
-    let session_state_off = get(config, "harness")
-        .and_then(|harness| get(harness, "sessionState"))
-        .is_some_and(|value| *value == JsValue::Bool(false));
+    let session_state_off = !session_state_on(config);
     let (progress_files, compact_summary_tail) = if session_state_off {
         (
             r#""""#,
