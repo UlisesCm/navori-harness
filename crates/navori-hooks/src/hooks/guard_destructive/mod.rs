@@ -34,9 +34,11 @@ mod tr;
 pub use pi::ask_answer;
 pub use rendered::Rendered;
 
+use std::cell::OnceCell;
+
 use crate::runner::Engine;
 use crate::shell::Locale;
-use crate::shell::hook_input::Host;
+use crate::shell::hook_input::{self, Host};
 use crate::shell::inert::Rules;
 use crate::shell::pii_egress::{self, Code};
 use crate::shell::repo::Repo;
@@ -105,7 +107,105 @@ pub fn evaluate(
     locale: Locale,
     probe: &dyn pii_bash::Probe,
 ) -> Result<Outcome, String> {
-    rules::evaluate(cmd, rendered, engine, host, repo, Rules::get(locale), probe)
+    evaluate_in(
+        cmd,
+        rendered,
+        engine,
+        host,
+        &Project::fixed(&host.project_dir),
+        repo,
+        locale,
+        probe,
+    )
+}
+
+/// [`evaluate`] with a [`Project`] the rules read only when they need it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the script's inputs, one per fact"
+)]
+fn evaluate_in(
+    cmd: &str,
+    rendered: &Rendered,
+    engine: Engine,
+    host: &Host,
+    project: &Project<'_>,
+    repo: &dyn Repo,
+    locale: Locale,
+    probe: &dyn pii_bash::Probe,
+) -> Result<Outcome, String> {
+    rules::evaluate(
+        cmd,
+        rendered,
+        engine,
+        host,
+        project,
+        repo,
+        Rules::get(locale),
+        probe,
+    )
+}
+
+/// `nv_project_dir`, read when a rule needs it. Under Codex and Pi it costs a `git rev-parse`,
+/// so a command that ends in the fast path, or that no rule reads it for, never pays for it.
+pub(crate) struct Project<'a> {
+    source: Source<'a>,
+    cell: OnceCell<String>,
+}
+
+enum Source<'a> {
+    /// Already known (`Host::project_dir`).
+    Fixed(&'a str),
+    /// `hook_input::project_dir`, on first read.
+    Resolve {
+        engine: Engine,
+        claude_project_dir: Option<&'a str>,
+        cwd: &'a str,
+        repo: &'a dyn Repo,
+    },
+}
+
+impl<'a> Project<'a> {
+    /// A directory that is already known.
+    pub(crate) fn fixed(dir: &'a str) -> Self {
+        Self {
+            source: Source::Fixed(dir),
+            cell: OnceCell::new(),
+        }
+    }
+
+    /// The directory `hook_input::project_dir` names, resolved on first read.
+    pub(crate) fn lazy(
+        engine: Engine,
+        claude_project_dir: Option<&'a str>,
+        cwd: &'a str,
+        repo: &'a dyn Repo,
+    ) -> Self {
+        Self {
+            source: Source::Resolve {
+                engine,
+                claude_project_dir,
+                cwd,
+                repo,
+            },
+            cell: OnceCell::new(),
+        }
+    }
+
+    /// The project directory; the first call resolves it, the rest reuse that answer.
+    pub(crate) fn get(&self) -> &str {
+        match self.source {
+            Source::Fixed(dir) => dir,
+            Source::Resolve {
+                engine,
+                claude_project_dir,
+                cwd,
+                repo,
+            } => self
+                .cell
+                .get_or_init(|| hook_input::project_dir(engine, claude_project_dir, cwd, repo)),
+        }
+    }
 }
 
 /// The whole script's answer: what the host sees and what the exit trap records.
@@ -138,6 +238,33 @@ pub fn decide(
     locale: Locale,
     probe: &dyn pii_bash::Probe,
 ) -> Result<Decision, String> {
+    decide_in(
+        cmd,
+        rendered,
+        engine,
+        host,
+        &Project::fixed(&host.project_dir),
+        repo,
+        locale,
+        probe,
+    )
+}
+
+/// [`decide`] with a [`Project`] the rules and the search lane read only when they need it.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the script's inputs, one per fact"
+)]
+pub(crate) fn decide_in(
+    cmd: &str,
+    rendered: &Rendered,
+    engine: Engine,
+    host: &Host,
+    project: &Project<'_>,
+    repo: &dyn Repo,
+    locale: Locale,
+    probe: &dyn pii_bash::Probe,
+) -> Result<Decision, String> {
     let blocked = |stderr: Vec<u8>, reason: &str| Decision {
         status: 2,
         stdout: String::new(),
@@ -145,41 +272,42 @@ pub fn decide(
         verdict: "block",
         reason: reason.to_owned(),
     };
-    let (copy_only, ask) = match evaluate(cmd, rendered, engine, host, repo, locale, probe)? {
-        // Its own stderr: the lane never prints the command, so it skips `block_stderr`.
-        Outcome::PiiEgress { code } => {
-            return Ok(Decision {
-                status: 2,
-                stdout: String::new(),
-                stderr: pii_egress::stderr(code).as_bytes().to_vec(),
-                verdict: "block",
-                reason: "pii-egress".to_owned(),
-            });
-        }
-        Outcome::Block {
-            message,
-            reason,
-            route,
-        } => return Ok(blocked(block_stderr(cmd, &message, route, locale), reason)),
-        Outcome::Ratchet { stderr } => return Ok(blocked(stderr.into_bytes(), "unspecified")),
-        Outcome::Skip { reason } => {
-            return Ok(Decision {
-                status: 0,
-                stdout: String::new(),
-                stderr: Vec::new(),
-                verdict: "skip",
-                reason: reason.to_owned(),
-            });
-        }
-        Outcome::Allow { copy_only, ask } => (copy_only, ask),
-    };
+    let (copy_only, ask) =
+        match evaluate_in(cmd, rendered, engine, host, project, repo, locale, probe)? {
+            // Its own stderr: the lane never prints the command, so it skips `block_stderr`.
+            Outcome::PiiEgress { code } => {
+                return Ok(Decision {
+                    status: 2,
+                    stdout: String::new(),
+                    stderr: pii_egress::stderr(code).as_bytes().to_vec(),
+                    verdict: "block",
+                    reason: "pii-egress".to_owned(),
+                });
+            }
+            Outcome::Block {
+                message,
+                reason,
+                route,
+            } => return Ok(blocked(block_stderr(cmd, &message, route, locale), reason)),
+            Outcome::Ratchet { stderr } => return Ok(blocked(stderr.into_bytes(), "unspecified")),
+            Outcome::Skip { reason } => {
+                return Ok(Decision {
+                    status: 0,
+                    stdout: String::new(),
+                    stderr: Vec::new(),
+                    verdict: "skip",
+                    reason: reason.to_owned(),
+                });
+            }
+            Outcome::Allow { copy_only, ask } => (copy_only, ask),
+        };
     let (mut verdict, mut reason) = if copy_only && ask.is_none() {
         ("skip", "no rule token in the command".to_owned())
     } else {
         ("allow", String::new())
     };
     let search = if rendered.search_lane {
-        search::evaluate(cmd, host, repo, locale)?
+        search::evaluate_in(cmd, host, project, repo, locale)?
     } else {
         search::Search::Pass
     };

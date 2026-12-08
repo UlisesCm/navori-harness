@@ -372,6 +372,8 @@ pub enum HistoryOp {
     Unport,
     /// A hook moved from `shadow` to `active`.
     Activate,
+    /// A ported entry's implementation changed and its hash was re-signed.
+    Resign,
 }
 
 /// One line of `ported-history.jsonl`.

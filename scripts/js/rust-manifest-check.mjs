@@ -23,8 +23,9 @@ function ids(manifest) {
 }
 
 const SCHEMA = 2;
-const LEDGER_OPS = ["port", "unport", "activate", "deactivate"];
-/** Lifecycle events do not decide whether an id is ported (only `port`/`unport` do). */
+const LEDGER_OPS = ["port", "unport", "activate", "deactivate", "resign"];
+/** Lifecycle events (and `resign`, an `impl`-only change) do not decide whether an id is ported
+ * (only `port`/`unport` do). */
 const PORTING_OPS = new Set(["port", "unport"]);
 const sameSet = (a, b) => a.size === b.size && [...a].every((item) => b.has(item));
 
@@ -88,9 +89,15 @@ export function checkCommands(manifest) {
 /**
  * R79/R80: a hook leaves `shadow` only with a new `activate` line and only if the merge-base
  * already had it in `shadow`; it returns to `shadow` only with a new `deactivate` line.
+ * Spec 0072 R3: a new `resign` line names a hook of the merge-base whose `impl` changed.
  */
 function checkTransitions(before, after, added) {
   const has = (op, id) => added.some((event) => event.op === op && event.id === id);
+  for (const event of added.filter((added) => added.op === "resign")) {
+    const was = before.hooks[event.id]?.impl;
+    if (was === undefined || after.hooks[event.id]?.impl === undefined || was === after.hooks[event.id].impl)
+      throw new Error(`resign record for ${event.id} without an impl change`);
+  }
   for (const [id, hook] of Object.entries(after.hooks)) {
     const was = before.hooks[id]?.mode;
     if (hook.mode === "active" && was !== "active") {

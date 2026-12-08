@@ -3,8 +3,8 @@
 # PreToolUse(Bash): `navori master accept|reject` records the user's QA verdict
 # in the acceptance log (branch navori/acceptance), whoever invokes the CLI
 # (navori, npx, `node …/index.js`); any mention of that branch (a push, an
-# update-ref) and `navori plan escalation-reset --approved-by` ask too, so the
-# person whose approval it records confirms it (spec 0063, spec 0039 R58).
+# update-ref) and any `navori plan escalation-reset` ask too (flag literal or in a
+# variable), so the person whose approval it records confirms it (spec 0063, spec 0039 R58).
 #
 # This is deliberately an interruption, not a parser for the command. The CLI
 # validates the complete flag contract; this hook keeps the human in the loop.
@@ -79,15 +79,13 @@ fi
 [ -n "$cmd" ] || exit 0
 
 # Same boundary as D6/R43: a command after `&&`, `;`, `|`, in a subshell or a
-# command substitution is still visible. `is_scan_trigger` keeps the flag in
-# the same compound-command segment, so an unrelated later `--approved-by`
-# cannot turn an earlier command into a confirmation prompt. `navori` may be
-# bare, run via npx/bunx/pnpm exec|dlx, or a path ending in `/navori`.
-# `--approved-by` takes `=` or a space.
+# command substitution is still visible. Any `navori plan escalation-reset`
+# asks, whatever its flags (#1981). `navori` may be bare, run via
+# npx/bunx/pnpm exec|dlx, or a path ending in `/navori`.
 BOUND='(^|[;&|(`]|[[:space:]])'
 RUNNER='((npx|bunx|pnpm[[:space:]]+(exec|dlx))[[:space:]]+(-[^[:space:]]+[[:space:]]+)*)?'
 NAVORI="${RUNNER}([^[:space:];&|(\`]*/)?navori(@[^[:space:]]+)?"
-RESET_RE="${NAVORI}[[:space:]]+plan[[:space:]]+escalation-reset([[:space:]]|\$).*--approved-by([[:space:]=]|\$)"
+RESET_RE="${NAVORI}[[:space:]]+plan[[:space:]]+escalation-reset([[:space:]]|\$)"
 # Any invoker: `master` just needs the boundary before it (`echo masterpiece` does not match).
 ACCEPT_RE="master[[:space:]]+(accept|reject)([[:space:];&|)<>]|\$)"
 LOG_RE='[^[:space:]]*navori/acceptance'
