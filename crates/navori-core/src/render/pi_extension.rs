@@ -159,9 +159,9 @@ mod tests {
     #[test]
     fn fingerprint_scratch_index_is_unique_per_call_and_removed() {
         let source = rendered();
-        assert!(
-            source.contains("\"navori-fp-index-\" + process.pid + \"-\" + (++fingerprintCounter)")
-        );
+        assert!(source.contains("\"--git-path\", scratchIndexName()]"));
+        assert!(source.contains("load(\"node:crypto\") as { randomUUID?: () => string }"));
+        assert!(!source.contains("fingerprintCounter"));
         assert!(source.contains("try { unlinkSync(scratch); } catch"));
         assert!(!source.contains("existsSync(scratch + \".lock\")"));
     }

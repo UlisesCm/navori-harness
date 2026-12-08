@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="ee84c0788a2b152b26678ac4364ba54f3a7750951b8995d61374acb90f9b260b"
+// navori:managed-file id="pi-extension" hash="7750fb20c4b588829fa162f93b33b1ca5058b793d201e25fca4b323a812b18c3"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -830,12 +830,17 @@ function deliveryExcludes(tree: string, stagePath: string): string[] | undefined
   return [...FINGERPRINT_V2_EXCLUDES, stagePath + "/state.json", stagePath + "/STATUS.md"];
 }
 
-let fingerprintCounter = 0;
+/** Unique per call and per extension load: Pi loads extensions without a module cache, so a module counter restarts at 0. */
+function scratchIndexName(): string {
+  const load = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
+  const crypto = typeof load === "function" ? load("node:crypto") as { randomUUID?: () => string } | undefined : undefined;
+  return "navori-fp-index-" + (crypto?.randomUUID?.() ?? Date.now() + "-" + Math.random().toString(36).slice(2));
+}
 
 /** Content hash of the whole working tree; same procedure as fingerprintTree in lib/plan/evidence.ts (change one, change both). */
 async function fingerprintTree(tree: string, excludes: readonly string[] = FINGERPRINT_EXCLUDES): Promise<string | undefined> {
   // Unique scratch index per call: concurrent fingerprints never share (or fight over) one index file.
-  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", "navori-fp-index-" + process.pid + "-" + (++fingerprintCounter)]))?.trim();
+  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", scratchIndexName()]))?.trim();
   if (!scratch) return undefined;
   try {
     return await fingerprintWithIndex(tree, excludes, scratch);

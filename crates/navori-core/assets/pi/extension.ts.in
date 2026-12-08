@@ -829,12 +829,17 @@ function deliveryExcludes(tree: string, stagePath: string): string[] | undefined
   return [...FINGERPRINT_V2_EXCLUDES, stagePath + "/state.json", stagePath + "/STATUS.md"];
 }
 
-let fingerprintCounter = 0;
+/** Unique per call and per extension load: Pi loads extensions without a module cache, so a module counter restarts at 0. */
+function scratchIndexName(): string {
+  const load = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
+  const crypto = typeof load === "function" ? load("node:crypto") as { randomUUID?: () => string } | undefined : undefined;
+  return "navori-fp-index-" + (crypto?.randomUUID?.() ?? Date.now() + "-" + Math.random().toString(36).slice(2));
+}
 
 /** Content hash of the whole working tree; same procedure as fingerprintTree in lib/plan/evidence.ts (change one, change both). */
 async function fingerprintTree(tree: string, excludes: readonly string[] = FINGERPRINT_EXCLUDES): Promise<string | undefined> {
   // Unique scratch index per call: concurrent fingerprints never share (or fight over) one index file.
-  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", "navori-fp-index-" + process.pid + "-" + (++fingerprintCounter)]))?.trim();
+  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", scratchIndexName()]))?.trim();
   if (!scratch) return undefined;
   try {
     return await fingerprintWithIndex(tree, excludes, scratch);

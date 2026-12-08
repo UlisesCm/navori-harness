@@ -136,10 +136,10 @@
       "gate:render-apply": "sha256:ccb0081623fac39d07a45fa1898f99ff783ecf3949542d2df1b6290d7954b352",
       "gate:sync-apply": "sha256:ccb0081623fac39d07a45fa1898f99ff783ecf3949542d2df1b6290d7954b352",
       "multi-engine-en:render-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
-      "multi-engine-pi:remove-yes": "sha256:906ba28be0139e1df6e9b835627bfdec3014c1ac9eb64510b4bb76bd730d067d",
-      "multi-engine-pi:render-apply": "sha256:84f0cab62a0ff7230bab0dc624a6839c4d97b70576074157cbc5f0146060c0ae",
-      "multi-engine-pi:sync-after-adopt": "sha256:20e386dcb45a9e76437f92ade4646c409e8b44bdb920f5ae7adfa8a92d64e17e",
-      "multi-engine-pi:sync-json-apply": "sha256:84f0cab62a0ff7230bab0dc624a6839c4d97b70576074157cbc5f0146060c0ae",
+      "multi-engine-pi:remove-yes": "sha256:209734c0577527af9e5058ce4cec497d6f65aeb135aae36fb874482dff6e7a47",
+      "multi-engine-pi:render-apply": "sha256:efe8e43916ec5a464ed93af45c2c40216e9bd545b8e717e8c43c21e34eed8a46",
+      "multi-engine-pi:sync-after-adopt": "sha256:47e344772ecf28b51aa9925b168c78dd14997ecbfd0f9edba38898212e4e5567",
+      "multi-engine-pi:sync-json-apply": "sha256:efe8e43916ec5a464ed93af45c2c40216e9bd545b8e717e8c43c21e34eed8a46",
       "multi-engine:pi-foreign-writes-nothing": "sha256:7a408d768e2bc958ebdbd72751d1649d7aac910e703d769db3004fd7780b935d",
       "multi-engine:render-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
       "multi-engine:render-apply-json": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
@@ -147,14 +147,14 @@
       "multi-engine:sync-apply": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
       "multi-engine:sync-apply-twice": "sha256:2550b96699212bfe6b0372fe25f73e51bf569235d8df9d0d68b1cd8f3f3ad534",
       "multi-engine:sync-yes-keep-mine": "sha256:0b5578fbd4a77c29378898b4f37b507c93b967206610cf8f9cbd3137aac459ef",
-      "pi-controls:remove-yes": "sha256:b93e45bdd54734eda4bc8cae162608125b43ac204bbd19d18e8a6c783f3ddd9f",
-      "pi-mcp:remove-yes": "sha256:8bc7314e12c579073623cf9c7f6a591a5d48a5c65485be66cf25da6d3d81e47b",
-      "pi-mcp:render-apply-json": "sha256:992f8ff6b68094b5e2b66fdcb0b081a54c29dc73d410bb756685e8092972a249",
-      "pi-mcp:sync-apply": "sha256:992f8ff6b68094b5e2b66fdcb0b081a54c29dc73d410bb756685e8092972a249",
-      "pi:render-apply": "sha256:7277ee83656f19331e3f932e6ca9e6bdfb6a50b5515b80572f3c5d8499bf706d",
-      "pi:render-apply-twice": "sha256:95667ef33d650358abe615ebf3ad562b711047a56c479380fd7190952b0b0b89",
-      "pi:sync-apply": "sha256:7277ee83656f19331e3f932e6ca9e6bdfb6a50b5515b80572f3c5d8499bf706d",
-      "pi:sync-apply-twice": "sha256:18229c99a5f19b2d98d9ed8ae8f41404fc1397ffc90c4c71fe16cde15c3752db",
+      "pi-controls:remove-yes": "sha256:3b773ce138f3ba5375f29fd8740e87d056cdc9395ea8ab98f1807c3838de606d",
+      "pi-mcp:remove-yes": "sha256:d5da9737b6ac9cddb1712ffaf038a093b4986ddb55f47913e375740fb13fbbe9",
+      "pi-mcp:render-apply-json": "sha256:a0f3a7c6cf5289d8bf34debd7a0a1d7f6e38ac24b13bc8127e7793c534b86abf",
+      "pi-mcp:sync-apply": "sha256:a0f3a7c6cf5289d8bf34debd7a0a1d7f6e38ac24b13bc8127e7793c534b86abf",
+      "pi:render-apply": "sha256:d91d22baaf6cc92ae380c94e879046af7d7207c563999bd4125462186da68a30",
+      "pi:render-apply-twice": "sha256:e8fc298dd38d09089e09d7f5f73909121706dea9c7ec0d30b35cbc406bebcf1d",
+      "pi:sync-apply": "sha256:d91d22baaf6cc92ae380c94e879046af7d7207c563999bd4125462186da68a30",
+      "pi:sync-apply-twice": "sha256:d9203866d8ecd629ce580fdeb9c92109adec528289e56670958ff978162b9942",
       "plan-gate:render-apply-json": "sha256:65eeccf08e249e1a5c9e066e75abbc656cab75e79ad2d18fc87f50fef1340ea6",
       "remove-plugin:remove-unrendered": "sha256:205170d1aa8e3c22009d8c9c116325ea1bd916c536bbfd8dbccd293282a1f9ee",
       "remove-plugin:remove-yes": "sha256:29db0ae69c52cacaa7634b54069259ce60f440a0c97a3946ac56c0a69e0d252e",
@@ -292,7 +292,7 @@
     "reason": "The native Pi extension refuses to dispatch a feature whose state lives in a linked worktree outside .claude/worktrees, which the session cannot resolve; the pinned TS renders the extension without that check, so .pi/extensions/navori.ts differs.",
     "kind": "cli",
     "cases": {
-      "pi-controls:render-apply-json": "sha256:68dadd7f4c8dbf553b9745388deb932507fe593072a24c15569ab59dacd963c6"
+      "pi-controls:render-apply-json": "sha256:d592b8afcad63d3d0fda96883e1159549d964167d1f678a8be1f9bc0705675ae"
     },
     "rustTests": [
       "crates/navori-core/src/render/pi_extension.rs::feature_checkout_refuses_state_in_a_worktree_outside_claude_worktrees"
@@ -343,7 +343,7 @@
     "reason": "The Pi extension hardening (#1973) changes the rendered .pi/extensions/navori.ts: bridge stdout head+tail with the verdict read from the tail, file:// and textual .. in the managed lane, quoted --approved-by claims, hardened git in approvalState, audit seal before worktree-reclaim, a unique fingerprint index, an undefined-signal default, a flat role enum, CRLF role files and the kept-worktrees notice. The pinned TS renders the extension without them.",
     "kind": "cli",
     "cases": {
-      "pi-controls:render-apply-json": "sha256:68dadd7f4c8dbf553b9745388deb932507fe593072a24c15569ab59dacd963c6"
+      "pi-controls:render-apply-json": "sha256:d592b8afcad63d3d0fda96883e1159549d964167d1f678a8be1f9bc0705675ae"
     },
     "rustTests": [
       "crates/navori-core/src/render/pi_extension.rs::lane_expand_resolves_file_urls_with_file_url_to_path",

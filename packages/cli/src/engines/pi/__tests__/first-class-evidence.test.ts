@@ -51,13 +51,25 @@ interface ResultEvent {
 }
 type ResultHandler = (event: ResultEvent, ctx: unknown) => Promise<unknown>;
 
+/** Every `--git-path` name the loaded extensions asked git for (the scratch index names). */
+const scratchNames: string[] = [];
+
 /** Loads the rendered extension with real fs/git/spawn and a stubbed Pi API. */
 function load(
   tools: unknown[],
   env: Record<string, string> = {},
 ): { result: ResultHandler | undefined } {
   const modules = new Map<string, unknown>([
-    ["node:child_process", { spawn }],
+    [
+      "node:child_process",
+      {
+        spawn: ((cmd: string, args: string[], ...rest: unknown[]) => {
+          const at = args?.indexOf("--git-path") ?? -1;
+          if (at >= 0) scratchNames.push(String(args[at + 1]));
+          return (spawn as (...a: unknown[]) => unknown)(cmd, args, ...rest);
+        }) as typeof spawn,
+      },
+    ],
     [
       "node:fs",
       {
@@ -95,8 +107,10 @@ function load(
         NAVORI_PI_PARENT_SESSION: "",
         ...env,
       },
+
       platform: process.platform,
       versions: { node: "22.19.0" },
+      getBuiltinModule: (id: string): unknown => process.getBuiltinModule(id as "node:crypto"),
       stderr: { write: () => true },
     },
     Buffer,
@@ -256,12 +270,16 @@ describe("fingerprint parity with lib/plan/evidence.ts", () => {
   // Divergence: pi-extension-hardening (unique scratch index per call)
   it("concurrent fingerprints agree and leave no navori-fp-index* behind", async () => {
     const cwd = project();
+    scratchNames.length = 0;
     const first = load(BUILTIN);
     const second = load(BUILTIN);
     await Promise.all([
       first.result?.(ok({ toolCallId: "c1" }), ctx(cwd)),
       second.result?.(ok({ toolCallId: "c2" }), ctx(cwd)),
     ]);
+    // Two loads in one process (fresh module counters) must never pick the same scratch index.
+    expect(scratchNames.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(scratchNames).size).toBe(scratchNames.length);
     const trees = (lines(cwd) as Array<{ worktreeTree?: string }>).map((l) => l.worktreeTree);
     expect(trees.length).toBeGreaterThan(0);
     expect(new Set(trees).size).toBe(1);
