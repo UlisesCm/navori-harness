@@ -7,6 +7,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire, stripTypeScriptTypes } from "node:module";
@@ -163,7 +164,11 @@ type Sent = { customType: string; content: string; display: boolean; details: un
 const BUILTIN_BASH = [{ name: "bash", sourceInfo: { path: "builtin:bash", source: "builtin" } }];
 
 /** Loads the rendered extension; `sent` records sendMessage calls, `tools` is what getAllTools reports. */
-function loadExtension(env: Record<string, string> = {}, tools: unknown[] = BUILTIN_BASH) {
+function loadExtension(
+  env: Record<string, string> = {},
+  tools: unknown[] = BUILTIN_BASH,
+  failSend = false,
+) {
   const nodeRequire = createRequire(import.meta.url);
   const piModules: Record<string, unknown> = {
     "@earendil-works/pi-ai": { Type: new Proxy({}, { get: () => () => ({}) }) },
@@ -205,6 +210,7 @@ function loadExtension(env: Record<string, string> = {}, tools: unknown[] = BUIL
     on: (name: string, handler: Handler) => handlers.set(name, handler),
     registerTool: () => {},
     sendMessage: async (message: Sent) => {
+      if (failSend) throw new Error("send failed");
       sent.push(message);
     },
   });
@@ -355,6 +361,86 @@ describe("Pi operational context on session_start", () => {
     await expect(
       handlers.get("session_start")!({ reason: "startup" }, hostile),
     ).resolves.toBeUndefined();
+  });
+});
+
+describe("Pi kept-worktree notice on session_start", () => {
+  const NOTICE = ".claude/worktrees/.navori-kept-notice";
+  const start = (cwd: string, failSend = false) => {
+    const loaded = loadExtension({}, BUILTIN_BASH, failSend);
+    return {
+      sent: loaded.sent,
+      run: () =>
+        loaded.handlers.get("session_start")!(
+          { type: "session_start", reason: "startup" },
+          sessionCtx(cwd, []),
+        ),
+    };
+  };
+
+  it("shows the notice fenced and empties it after sending", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    writeFileSync(join(cwd, NOTICE), "kept: wt-a (unpublished)\n");
+    const { sent, run } = start(cwd);
+    await run();
+    expect(sent[0]!.content).toContain("kept: wt-a (unpublished)");
+    expect(sent[0]!.content).toContain("BEGIN UNTRUSTED REPOSITORY DATA");
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe("");
+  });
+
+  it("keeps the file untouched when the notice does not fit the budget", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    const big = "kept: wt-big ".repeat(1000) + "\n";
+    writeFileSync(join(cwd, NOTICE), big);
+    const { sent, run } = start(cwd);
+    await run();
+    expect(sent[0]!.content).toContain("unsaved work were kept");
+    expect(sent[0]!.content).not.toContain("wt-big");
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe(big);
+  });
+
+  it("gives only a pointer and keeps the file when it exceeds the size cap", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    const huge = "x".repeat(70 * 1024);
+    writeFileSync(join(cwd, NOTICE), huge);
+    const { sent, run } = start(cwd);
+    await run();
+    expect(sent[0]!.content).toContain("unsaved work were kept");
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe(huge);
+  });
+
+  it("ignores a symlinked notice and a symlinked worktrees dir", async () => {
+    const cwd = repo();
+    const target = join(cwd, "secret.txt");
+    writeFileSync(target, "top secret\n");
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    symlinkSync(target, join(cwd, NOTICE));
+    const first = start(cwd);
+    await first.run();
+    expect(first.sent[0]!.content).not.toContain("top secret");
+    expect(readFileSync(target, "utf8")).toBe("top secret\n");
+
+    const other = repo();
+    const real = join(other, "elsewhere");
+    mkdirSync(real);
+    writeFileSync(join(real, ".navori-kept-notice"), "leaked\n");
+    mkdirSync(join(other, ".claude"));
+    symlinkSync(real, join(other, ".claude/worktrees"));
+    const second = start(other);
+    await second.run();
+    expect(second.sent[0]!.content).not.toContain("leaked");
+    expect(readFileSync(join(real, ".navori-kept-notice"), "utf8")).toBe("leaked\n");
+  });
+
+  it("leaves the notice intact when sendMessage throws", async () => {
+    const cwd = repo();
+    mkdirSync(join(cwd, ".claude/worktrees"), { recursive: true });
+    writeFileSync(join(cwd, NOTICE), "kept: wt-b\n");
+    await start(cwd, true).run();
+    expect(readFileSync(join(cwd, NOTICE), "utf8")).toBe("kept: wt-b\n");
   });
 });
 

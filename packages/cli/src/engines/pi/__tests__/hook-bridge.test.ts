@@ -163,8 +163,15 @@ describe("hook bridge verdict contract", () => {
     expect(await decide("echo 'running tests...'\necho 'all green'\nexit 0\n")).toBeUndefined();
     // Brace-looking noise that is not a verdict object is still noise.
     expect(await decide(`echo '{ not json'\necho '{"unrelated":1}'\nexit 0\n`)).toBeUndefined();
-    // More than 64 KiB of noise neither hangs nor blocks.
-    expect(await decide("head -c 300000 /dev/zero | tr '\\0' x\necho\nexit 0\n")).toBeUndefined();
+    // More than 64 KiB of noise and no decision: exit 0 keeps its meaning (a green gate prints its run on stdout), so it is allowed.
+    const flood = "head -c 300000 /dev/zero | tr '\\0' x\necho\nexit 0\n";
+    expect(await decide(flood)).toBeUndefined();
+    expect(await decide(flood, { class: "advisory", on: "tool_result" })).toBeUndefined();
+    // A large output followed by its decision still decides by that decision, in both directions.
+    const verdict = (decision: string): string =>
+      `head -c 300000 /dev/zero | tr '\\0' x\necho\nprintf '%s\\n' '{"hookSpecificOutput":{"permissionDecision":"${decision}","permissionDecisionReason":"tail says ${decision}"}}'\n`;
+    expect(reasonOf(await decide(verdict("deny")))).toBe("tail says deny");
+    expect(await decide(verdict("allow"))).toBeUndefined();
     // A verdict after noise is still read (last JSON line), and exit 2 wins over any stdout.
     const asked = await decide(
       `echo 'noise'\nprintf '%s\\n' '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"after noise"}}'\n`,

@@ -10,7 +10,7 @@ import { MARKER_PREFIXES } from "../../lib/render/marker.ts";
  *
  * What the lane blocks, in order, for a Pi `edit` or `write` (the path is normalized EXACTLY like
  * Pi's own tools do at execution, because Pi 1.1.0 hands `tool_call` the raw argument, with `@`, `~`
- * and unicode spaces still in it):
+ * and unicode spaces, `file://` URLs still in it):
  *
  *   1. the control plane (`.pi/navori/**`, `.pi/extensions/**`, `.pi/settings.json`,
  *      `.pi/navori.json`), always;
@@ -43,6 +43,8 @@ function laneExpand(raw: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || "";
   if (text === "~") return home || text;
   if (text.startsWith("~/") && home) return home + text.slice(1);
+  // Pi >= 1.8 resolves file:// URLs with fileURLToPath; an invalid one throws into the caller's fail-closed catch.
+  if (/^file:\/\//.test(text)) return fileURLToPath(text);
   return text;
 }
 
@@ -125,7 +127,8 @@ function managedLaneVerdict(cwd: string, toolName: string, rawInput: unknown, ow
     const given = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : undefined;
     if (given === undefined || given.length === 0) return PI_EXTENSION_DENIALS.managedPath.prefix + toolName + " targets, so it is blocked. Pass a path.";
     const expanded = laneExpand(given);
-    const target = laneReal(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
+    // resolve() folds ".." textually BEFORE links are followed (an absolute path too), like Pi's own tools.
+    const target = laneReal(resolve(cwd, expanded));
     const rel = relative(laneReal(resolve(cwd)), target);
     if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return undefined;
     const key = rel.split(sep).join("/").toLowerCase();
