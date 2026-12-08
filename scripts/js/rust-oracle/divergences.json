@@ -104,5 +104,18 @@
     "rustTests": [
       "crates/navori-core/src/render/pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor"
     ]
+  },
+  {
+    "id": "pi-version-floor-health",
+    "ref": "#1983",
+    "introducedBy": "5f242b1d0529c7d2a0f84303dd2741b7bba1a1e9",
+    "reason": "doctor's Pi health names the minimum Pi version in its unverified-version finding: 1.4.0 in Rust, 1.1.0 in the pinned TS. The parity test leaves out the cases that produce that finding.",
+    "kind": "module",
+    "tests": [
+      "doctor_user_scope_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/diagnose/doctor_user_scope.rs::the_version_floor_and_prereleases_are_judged_like_the_ts"
+    ]
   }
 ]
