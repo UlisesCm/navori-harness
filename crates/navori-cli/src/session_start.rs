@@ -179,6 +179,19 @@ impl Host for SystemHost<'_> {
             .map(|finished| (finished.status, finished.stdout))
     }
 
+    fn git_all(&self, calls: &[&[&str]]) -> Vec<Option<(i32, Vec<u8>)>> {
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = calls
+                .iter()
+                .map(|args| scope.spawn(|| self.git(args)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap_or(None))
+                .collect()
+        })
+    }
+
     fn navori_version(&self) -> Vec<u8> {
         self.navori_stdout(&["--version"])
     }
