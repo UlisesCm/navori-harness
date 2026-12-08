@@ -51,22 +51,23 @@ export const HOOK_P95_BUDGET_MS = 5;
 
 /** Reason of the `session-start-context` cell: it runs once per session, not per tool call. */
 const ONCE_PER_SESSION =
-  "corre una vez por sesión, no por herramienta; bajar su latencia va en la spec de 0.13.x";
+  "corre una vez por sesión; tras 0072 quedan tres git en paralelo y el arranque del proceso (~2,5 ms)";
 /** Reason of the long-command cells of `guard-destructive`. */
 const GUARD_LONG_COMMANDS =
-  "deuda R17 conocida con comandos largos (0059 T8); re-firma de latencia en 0.13.1 (decisión del 19 nov)";
+  "comandos largos: tras los prefiltros de 0072 quedan el arranque (~2,5 ms) y el texto inerte compartido de shell/ (1-2 ms)";
 
 /**
- * R17 debt declared for the 0.13.0 cutover (decision of Ulises through S2, 24 Nov): the measured
- * cells the comparable run on H (997128b9, run 45535565662, initial load 1.50) left over
- * `HOOK_P95_BUDGET_MS`. One entry is one cell (engine, scenario and hook, exactly); `cutover:check`
- * reports a covered cell apart as `r17-debt` and does not block. Everything else of R17 still
- * blocks: no report, a report that is not comparable, `--version`, any uncovered cell, and a
- * declared cell over its own ceiling `maxMs`, so the debt cannot grow unnoticed.
+ * R17 debt, cell by cell (decision of Ulises through S2, 24 Nov; own budgets of spec 0072 R1, 7
+ * Dec). One entry is one cell (engine, scenario and hook, exactly); `cutover:check` reports a
+ * covered cell apart as `r17-debt` and does not block. Everything else of R17 still blocks: no
+ * report, a report that is not comparable, `--version`, any uncovered cell, and a declared cell
+ * over its own ceiling `maxMs`, so the debt cannot grow unnoticed.
  *
- * `maxMs` is the measured p95 × 1.5, rounded up, taking the slower scenario of each pair (Grep and
- * NoGrep of one command size share a ceiling): session-start-context 75.7 → 114; guard in claude
- * 6k 9.5 → 15 and 40k 12.7 → 19; in pi 6k 11.7 → 18 and 40k 15.1 → 23.
+ * `maxMs` is the worst p95 of six comparable CI runs after 0072 (runs 47982066028 and
+ * 47985394260, two runners, three runs each) × 1.5, rounded up, on the slower scenario of each pair
+ * (Grep and NoGrep of one command size share a ceiling): session-start-context 7.6 → 12 (75.7 on
+ * H); guard in claude 6k 8.7 → 14 and 40k 11.9 → 18; in pi 6k 8.0 → 13 and 40k 12.3 → 19. No cell
+ * measured within 5 ms in three consecutive runs (R6), so none left the list.
  * @type {ReadonlyArray<{ engine: string, scenario: string, hook: string, maxMs: number, reason: string }>}
  */
 export const R17_DEBT = [
@@ -74,14 +75,14 @@ export const R17_DEBT = [
     engine: "claude",
     scenario: "SessionStart",
     hook: "session-start-context.sh",
-    maxMs: 114,
+    maxMs: 12,
     reason: ONCE_PER_SESSION,
   },
   ...[
-    ["claude", "6k", 15],
-    ["claude", "40k", 19],
-    ["pi", "6k", 18],
-    ["pi", "40k", 23],
+    ["claude", "6k", 14],
+    ["claude", "40k", 18],
+    ["pi", "6k", 13],
+    ["pi", "40k", 19],
   ].flatMap(([engine, size, maxMs]) =>
     ["Grep", "NoGrep"].map((grep) => ({
       engine,

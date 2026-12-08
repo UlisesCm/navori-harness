@@ -395,13 +395,14 @@ describe("cutover-check (spec 0062 T8)", () => {
     const ceilings = Object.fromEntries(
       cutover.R17_DEBT.map((d) => [`${d.engine}/${d.scenario}/${d.hook}`, d.maxMs]),
     );
-    // measured p95 x 1.5, rounded up, on the slower scenario of each pair (comparable run on H)
-    expect(ceilings["claude/SessionStart/session-start-context.sh"]).toBe(114);
+    // spec 0072 R1: worst p95 of six comparable CI runs x 1.5, rounded up, slower scenario of
+    // each pair
+    expect(ceilings["claude/SessionStart/session-start-context.sh"]).toBe(12);
     for (const grep of ["Grep", "NoGrep"]) {
-      expect(ceilings[`claude/BashLong6k${grep}/guard-destructive.sh`]).toBe(15);
-      expect(ceilings[`claude/BashLong40k${grep}/guard-destructive.sh`]).toBe(19);
-      expect(ceilings[`pi/BashLong6k${grep}/guard-destructive.sh`]).toBe(18);
-      expect(ceilings[`pi/BashLong40k${grep}/guard-destructive.sh`]).toBe(23);
+      expect(ceilings[`claude/BashLong6k${grep}/guard-destructive.sh`]).toBe(14);
+      expect(ceilings[`claude/BashLong40k${grep}/guard-destructive.sh`]).toBe(18);
+      expect(ceilings[`pi/BashLong6k${grep}/guard-destructive.sh`]).toBe(13);
+      expect(ceilings[`pi/BashLong40k${grep}/guard-destructive.sh`]).toBe(19);
     }
     const cell = {
       engine: "pi",

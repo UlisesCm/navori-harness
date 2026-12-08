@@ -231,6 +231,19 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             effects: &["session-context 300"],
         },
         Case {
+            name: "marco con salto de linea final (como lo entrega el host): se acepta igual que con $()",
+            codex: false,
+            budget: 8000,
+            payload: "{}",
+            stub: with(|s| {
+                let mut called = frame(true, FRAME_NOTICE, "## Dominio\n");
+                called.stdout.extend_from_slice(b"\n\n");
+                s.session = Some(called);
+            }),
+            context: Some("\n## Dominio\n\nA newer engram is available.\n"),
+            effects: &["session-context 300"],
+        },
+        Case {
             name: "marco v1 sin reserva: ack heredado tras emitir",
             codex: false,
             budget: 8000,

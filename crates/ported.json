@@ -146,7 +146,7 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:b6bb135c920fc7ead29d9b99556a416cc7c23c89ee1beb2632a449e6ce7f9842"
+      "impl": "sha256:56315564ba4115a75d67e27cf30acfae5bffac9f2811b25ef8907d42d16ad96b"
     },
     "subagent-no-background": {
       "mode": "active",
@@ -178,7 +178,7 @@
       "blocks": {
         "session-start-context-base": "sha256:4eb9a4766eaac2124adbf070eb4dc6c3bdf89c060a7d48ea078ae393ef6204da"
       },
-      "impl": "sha256:796d08c9183ae76721bebed0507feb053364e332a3389e5756974fd895f03852"
+      "impl": "sha256:4ebb9ab2c666b4f20dc6132490d89ecd14e05aae9864d297c76473a4ac5189e6"
     },
     "subagent-stop-handoff": {
       "mode": "active",

@@ -74,3 +74,5 @@
 {"date":"2026-12-05","op":"port","id":"director report","reason":"director report nativo y sin equivalente en el TS: canal de archivos de Pi hacia el director (0073 E4)","pr":1936}
 {"date":"2026-12-05","op":"port","id":"director inbox","reason":"director inbox nativo y sin equivalente en el TS: lee y archiva los mensajes del canal de archivos (0073 E4)","pr":1936}
 {"date":"2026-12-05","op":"port","id":"director release","reason":"director release nativo y sin equivalente en el TS: el dueño libera el lease, exige TTY (0073 E4)","pr":1936}
+{"date":"2026-12-07","op":"resign","id":"session-start-context","reason":"latencia R17: acepta el marco de tools session-context sin el salto final (como $()) y lee los tres git en paralelo (0072)","pr":1979}
+{"date":"2026-12-07","op":"resign","id":"guard-destructive","reason":"latencia R17: prefiltros literales por regla y project_dir solo cuando una regla lo lee (0072)","pr":1979}
