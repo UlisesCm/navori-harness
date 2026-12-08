@@ -135,6 +135,8 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 ## 插件
 
+`claudePlugins` 仅适用于 Claude Code：Pi 会忽略它。
+
 启用的插件通过 `renderPiEngine`（`packages/cli/src/engines/pi/index.ts`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
 
 - **技能写入技能目录。** 插件技能的 `injectInto: .claude/skills/<id>/SKILL.md` 会成为 `.agents/skills/<id>/SKILL.md` 中由 Navori 管理的子区块。仅当 `engines` 中没有 Codex 时，Pi 才会写入它；启用 Codex 后，由 Codex 写入该技能，Pi 不会重复写入。
@@ -211,6 +213,17 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 - 发布在父会话中运行，父会话遵循 `.pi/agents/publisher.md`；`gh pr create` 使用父会话的确认。子会话的 `gh pr create` 仍会被拒绝并中继给父会话。
 
 **确认对话框（先拒绝）。** 父会话会显示一个文本输入对话框（`ctx.ui.input`），标题为 "Navori approval required"，其中包含确切命令、原因以及输入 `yes, run it` 的提示。只有输入完全匹配的文本（去掉前后空白后）才会批准。空 Enter、Escape、任何其他文本、超时或对话框故障都会拒绝调用。这里不使用选择器，因此不会有预先高亮的选项。确认之后，扩展会重新检查代码仓库状态和正文摘要；其中任何一项发生变化，都会拒绝调用并重新请求批准。
+
+## 自主模式
+
+当 `navori.config.json` 中有 `autonomy` 键时（见[自主模式](autonomy.md)），Pi 会获得：
+
+- **`autonomy-guard`**：作用于 `bash`（`tool_call`、enforced、交互式、10 秒），仅在存在该键时注册。它以 shadow 模式发布：由 shell 形式决定。
+- **权限覆盖层的文件规则**（#1970）。仅在存在该键时注入扩展的通道会阻止对 `~/.navori/autonomy/**` 的 `write`/`edit`，并对 `.navori/flight-rules.json` 和 `navori.config.json` 要求操作者输入确认；子会话和无 UI 时确认会被拒绝。该通道按 Pi 的方式解析路径（`@`、`~`、`file://`、先处理 `..` 再跟随链接）。没有该键时，扩展逐字节不变。
+- **`mode: "orchestrated"` 时**，`.pi/navori/orchestrator.md` 中的 `autonomia` 块和 `director` 技能。导演通道基于文件：`navori director report` 写入，`navori director inbox` 读取；仅拉取，因此空闲的 Pi 会话不会被唤醒。
+- **`mode: "routine"`** 会被校验，但不授予超出 `off` 的任何权限：Spec 0065 中 Pi 的行为尚未交付。
+
+当配置了该键和 `pi`，但 `.pi/navori.json` 缺少 `autonomy-guard` 行或扩展缺少该通道时，`doctor` 会发出警告；请运行 `navori render --apply`。这些只是安全带：指向存储的硬链接，以及在检查与写入之间被替换的符号链接，都不在该通道的覆盖范围内。
 
 ## Doctor 检查结果
 
