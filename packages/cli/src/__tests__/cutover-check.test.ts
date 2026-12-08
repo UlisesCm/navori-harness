@@ -258,14 +258,13 @@ describe("cutover-check (spec 0062 T8)", () => {
       "worktree-reclaim",
     ]);
     const inventory = areas.hookInventory();
-    const deferred = ["bash-outcome-watch", "routing-watch"];
+    const decidedIn1701 = ["bash-outcome-watch", "routing-watch"];
     for (const entry of areas.PERMANENT_SHELL_HOOKS) {
       expect(inventory).toContain(entry.hook);
       expect(entry.reason).not.toBe("");
-      // A deferred entry says so and points at the issue that revisits it.
-      if (deferred.includes(entry.hook)) {
-        expect(entry.reason).toMatch(/^diferido después de 0\.13;/);
-        expect(entry.reason).toContain("#1701");
+      // #1701 settled these two as permanent shell: the reason says so and cites the decision.
+      if (decidedIn1701.includes(entry.hook)) {
+        expect(entry.reason).toMatch(/^shell permanente \(#1701\):/);
       }
     }
     expect(areas.permanentShellHook("guard-destructive")).toBe(false);
