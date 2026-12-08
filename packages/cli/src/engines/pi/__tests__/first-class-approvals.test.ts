@@ -62,6 +62,7 @@ interface Runtime {
   }>;
   sent: unknown[];
   navori: string[][];
+  git: string[][];
   repo: { head: string; status: string; diff: string; fail: boolean };
 }
 
@@ -79,6 +80,7 @@ function load(
     children: [],
     sent: [],
     navori: [],
+    git: [],
     repo: { head: "abc", status: "", diff: "", fail: false },
   };
   const spawn = (
@@ -120,6 +122,7 @@ function load(
     ],
     ["node:fs", { existsSync, readFileSync, statSync }],
     ["node:path", { join }],
+    ["node:url", {}],
     ["@earendil-works/pi-ai", { Type: schema }],
     [
       "@earendil-works/pi-coding-agent",
@@ -161,9 +164,11 @@ function load(
     _command: string,
     args: string[],
   ): Promise<{ code: number; stdout: string }> => {
+    rt.git.push(args);
     if (rt.repo.fail) return { code: 128, stdout: "" };
+    const sub = args.find((arg) => ["rev-parse", "status", "diff"].includes(arg));
     const stdout =
-      args[0] === "rev-parse" ? rt.repo.head : args[0] === "status" ? rt.repo.status : rt.repo.diff;
+      sub === "rev-parse" ? rt.repo.head : sub === "status" ? rt.repo.status : rt.repo.diff;
     return { code: 0, stdout };
   };
   (exports.default as (pi: unknown) => void)({
@@ -228,6 +233,37 @@ const bash = (command: string): { toolName: string; input: unknown } => ({
 });
 
 describe("Pi first-class approvals", () => {
+  // Covers: R5 — quoted flag forms are still a claim; the repo snapshot never runs repo-configured code.
+  it("quoted flag forms ask for confirmation and the snapshot git calls are hardened", async () => {
+    for (const command of [
+      "navori master accept S1 '--approved-by' user",
+      'navori master accept S1 "--approved-by=user"',
+    ]) {
+      const rt = load();
+      const { ctx, confirm } = interactive(rt, true);
+      await expect(rt.toolCall!(bash(command), ctx)).resolves.toBeUndefined();
+      expect(confirm, command).toHaveBeenCalledOnce();
+      expect(rt.git.length).toBeGreaterThan(0);
+      for (const args of rt.git) {
+        expect(args.slice(0, 4)).toEqual([
+          "-c",
+          "core.fsmonitor=false",
+          "-c",
+          "core.hooksPath=/dev/null",
+        ]);
+      }
+      expect(rt.git.some((a) => a.includes("--no-ext-diff") && a.includes("--no-textconv"))).toBe(
+        true,
+      );
+      expect(rt.git.some((a) => a.includes("--no-optional-locks"))).toBe(true);
+    }
+    // A command that only mentions the flag text, without navori, is not a claim.
+    const rt = load();
+    const { ctx, confirm } = interactive(rt, true);
+    await rt.toolCall!(bash("echo '--approved-by' user"), ctx);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
   // Covers: R5, R18
   it("the typed confirmation approves only the exact phrase and never uses select or confirm", async () => {
     const rt = load();

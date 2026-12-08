@@ -83,7 +83,7 @@ const A2 = "exit 3";
 const A3 = "echo e2e-a3";
 // Rejected evidence writes emit a real CLI event and leave the plan unchanged.
 const CHILD_AUDIT_PROBE = "navori plan update demo --progress A2=cumplido";
-const CLAIM = "echo operator-approved --approved-by tester";
+const CLAIM = "echo navori operator-approved --approved-by tester";
 const PR = "gh pr create --title T --body-file pr-body.txt";
 const PR_BODY = "Reviewed body of the e2e pull request\n";
 const BIG = 300 * 1024;

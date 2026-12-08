@@ -112,6 +112,7 @@ function load(reply: (args: string[]) => NavoriReply) {
   const modules: Record<string, unknown> = {
     "node:child_process": { spawn },
     "node:fs": { existsSync, readFileSync, statSync, readdirSync },
+    "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
     "node:path": { join },
     "@earendil-works/pi-ai": { Type: new Proxy({}, { get: () => () => ({}) }) },
     "@earendil-works/pi-coding-agent": {

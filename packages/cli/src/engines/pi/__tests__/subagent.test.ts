@@ -67,12 +67,16 @@ function loadRuntime(depth?: string): {
   });
   const schemaType = (): object => ({});
   const Type = Object.fromEntries(
-    ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, schemaType]),
+    ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+      name,
+      schemaType,
+    ]),
   );
   const modules: Record<string, unknown> = {
     "node:child_process": { spawn },
     "node:fs": { existsSync, readFileSync, statSync },
     "node:path": { join },
+    "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
     "@earendil-works/pi-ai": { Type },
     "@earendil-works/pi-coding-agent": {
       VERSION: PINNED_PI_VERSION,

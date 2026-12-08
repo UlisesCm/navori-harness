@@ -162,7 +162,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     skipOnError: true,
     when: (config) => isHookEnabled(config, "routing-watch"),
   },
-  // Spec 0048 R10 (D8): parent session close, 15 s in total (reclaim 12 s, then the audit seal 3 s).
+  // Spec 0048 R10 (D8): parent session close, 15 s in total. Runtime order is fixed in closeSession: audit seal (3 s) first, then reclaim (12 s).
   {
     script: "worktree-reclaim",
     on: "session_shutdown",

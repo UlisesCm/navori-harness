@@ -688,6 +688,7 @@ describe("Pi session audit (spec 0047 R12)", () => {
         "node:child_process": { spawn },
         "node:fs": { existsSync, readFileSync, statSync },
         "node:path": { join },
+        "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
         "@earendil-works/pi-ai": { Type: new Proxy({}, { get: () => () => ({}) }) },
         "@earendil-works/pi-coding-agent": {
           VERSION: PINNED_PI_VERSION,
