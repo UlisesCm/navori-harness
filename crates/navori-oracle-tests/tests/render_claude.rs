@@ -421,39 +421,6 @@ fn recipe() -> BoxedStrategy<Recipe> {
         .boxed()
 }
 
-/// The tgrep-on twin of a config that hits the `guard-without-tgrep` divergence, else the config.
-///
-/// The pinned TS leaves the guard unsigned when no plugin supplies the tgrep lane and Rust signs
-/// it natively (#1880), so a parity test cannot compare that render. The twin keeps everything
-/// else compared; the Rust-side `native_guard_signs_without_tgrep_and_across_transitions` pins the
-/// real behaviour.
-fn guard_twin(config: &str) -> String {
-    if !support::declared("guard-without-tgrep") {
-        return config.to_owned();
-    }
-    support::guard_twin(config, |text| {
-        plan(&BASE.join("guard-twin-probe"), text, None)
-            .map(|rendered| {
-                rendered
-                    .pending
-                    .into_iter()
-                    .map(|w| (w.rel_path, w.content))
-                    .collect()
-            })
-            .unwrap_or_default()
-    })
-}
-
-/// `config` and `recipe` with each config that hits the guard divergence swapped for its twin
-/// (the baseline too: Rust renders it).
-fn twin_inputs(config: &str, recipe: Recipe) -> (String, Recipe) {
-    let recipe = Recipe {
-        baseline: recipe.baseline.as_deref().map(guard_twin),
-        ..recipe
-    };
-    (guard_twin(config), recipe)
-}
-
 /// Writes the baseline render plus the recipe's edits; `target` is the config the run will render,
 /// whose plan decides which baseline files stay live (the rest are retired or orphaned).
 fn build_repo(root: &Path, recipe: &Recipe, target: &str) {
@@ -1373,9 +1340,9 @@ fn render_report_matches_after_restamps() -> Result<(), String> {
     let root = BASE.join("report-restamp");
     for language in ["es", "en"] {
         for version in ["999.0.0", "0.1.0"] {
-            let config = guard_twin(&format!(
+            let config = format!(
                 r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{language}","plugins":{{"engram":{{"enabled":true}}}}}}"#
-            ));
+            );
             build_repo(
                 &root,
                 &Recipe {
@@ -1446,7 +1413,6 @@ proptest! {
         force in prop::bool::weighted(0.3),
     ) {
         prop_assume!(!config.contains("codex"));
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("report");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
         build_repo(&root, &recipe, &config);
@@ -1479,7 +1445,6 @@ proptest! {
         prop_assume!(!config.contains("codex"));
         // `--keep-mine` with `--accept-new-files` is the TS's contradiction error.
         prop_assume!(!(files && bulk == Some("keep-mine")));
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("sync-apply");
         let recipe = Recipe { baseline: Some(config.clone()), ..recipe };
         let setup = || {
@@ -1513,7 +1478,6 @@ proptest! {
         bulk in prop::sample::select(vec![None, Some("accept-new"), Some("keep-mine")]),
     ) {
         prop_assume!(!config.contains("codex"));
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("sync");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
         build_repo(&root, &recipe, &config);
@@ -1543,7 +1507,6 @@ proptest! {
         force in prop::bool::weighted(0.3),
     ) {
         prop_assume!(!config.contains("codex"));
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("apply");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
         let mut text = extras.apply(&root, &config);
@@ -1581,7 +1544,6 @@ proptest! {
         // `runRender` seals every engine's owned paths into the guard; the native subset is
         // Claude-only and re-delegates with another engine (Q8).
         prop_assume!(!config.contains("codex"));
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("result");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
         build_repo(&root, &recipe, &config);
@@ -1609,7 +1571,6 @@ proptest! {
         floor in prop::sample::select(vec![None, Some("0.1.0"), Some("999.0.0")]),
         same_config in prop::bool::weighted(0.4),
     ) {
-        let (config, recipe) = twin_inputs(&config, recipe);
         let root = BASE.join("repo");
         let recipe = if same_config { Recipe { baseline: Some(config.clone()), ..recipe } } else { recipe };
         build_repo(&root, &recipe, &config);
@@ -1671,8 +1632,6 @@ fn guard_state(root: &Path, deps: &[&str]) -> Result<(bool, bool), String> {
 /// #1880: a repo without the tgrep plugin signs the guard natively, without the routing script,
 /// and TS and Rust agree byte for byte; flipping tgrep on -> off -> on re-signs each time.
 // Covers: R42
-// Divergence: guard-without-tgrep
-// Divergence: guard-without-tgrep-cli
 #[test]
 fn native_guard_signs_without_tgrep_and_across_transitions() -> Result<(), String> {
     const ON: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"plugins":{"tgrep":{"enabled":true}}}"#;
@@ -1684,18 +1643,13 @@ fn native_guard_signs_without_tgrep_and_across_transitions() -> Result<(), Strin
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::create_dir_all(&root);
     write(&root, "navori.config.json", OFF);
-    // Divergence guard-without-tgrep: the pinned TS leaves the guard unsigned; the asserts below pin Rust.
-    if !support::declared("guard-without-tgrep") {
-        compare_engine(&root, OFF, "fresh tgrep off")?;
-    }
+    compare_engine(&root, OFF, "fresh tgrep off")?;
     let fresh = plan(&root, OFF, None).ok_or("fresh off delegated")?;
     apply_plan(&root, &fresh);
     assert_eq!(guard_state(&root, &[])?, (true, false), "fresh tgrep off");
     let fresh_guard = std::fs::read(root.join(".claude/hooks/guard-destructive.sh")).ok();
     assert!(!root.join(".claude").join(ROUTING).exists());
-    if !support::declared("guard-without-tgrep") {
-        compare_engine(&root, OFF, "fresh tgrep off, second pass")?;
-    }
+    compare_engine(&root, OFF, "fresh tgrep off, second pass")?;
 
     // off -> on: the lane and its script arrive, the signature covers the script.
     write(&root, "navori.config.json", ON);
@@ -1714,9 +1668,7 @@ fn native_guard_signs_without_tgrep_and_across_transitions() -> Result<(), Strin
         apply_plan(&root, &on);
         assert_eq!(guard_state(&root, &[ROUTING])?, (true, true), "{label}: on");
         write(&root, "navori.config.json", off_config);
-        if !support::declared("guard-without-tgrep") {
-            compare_engine(&root, off_config, &format!("on -> off ({label})"))?;
-        }
+        compare_engine(&root, off_config, &format!("on -> off ({label})"))?;
         let off = plan(&root, off_config, None).ok_or("off delegated")?;
         apply_plan(&root, &off);
         assert_eq!(

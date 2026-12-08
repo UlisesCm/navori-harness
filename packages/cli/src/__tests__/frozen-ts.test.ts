@@ -283,6 +283,25 @@ describe("prepare", () => {
     expect(existsSync(join(root, "packages", "core", "core-assets", "a.txt"))).toBe(true);
   });
 
+  it("gives the tree the version of the pin, as the shipped legacy package has", () => {
+    const repo = fakeRepo();
+    const commit = commitAll(repo);
+    write(join(repo, "packaging", "legacy.json"), JSON.stringify({ version: "9.9.10", commit }));
+    const dir = tmp();
+    const root = join(dir, commit);
+    write(join(root, ".ready"), stamp(commit));
+    write(join(root, "packages", "cli", "scripts", "copy-assets.mjs"), "");
+    write(
+      join(root, "packages", "cli", "package.json"),
+      JSON.stringify({ name: "navori", version: "9.9.9" }),
+    );
+
+    expect(frozen.prepare({ commit, dir, repo }).version).toBe("9.9.10");
+    expect(
+      JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version,
+    ).toBe("9.9.10");
+  });
+
   it("refuses a commit without packages/cli/src/index.ts, also when the stamp differs", () => {
     const { repo, commit } = repoWithoutTs();
     const dir = tmp();

@@ -13,6 +13,9 @@ import { exitOnHelp } from "../script-help.mjs";
  *
  * - `introducedBy` is a commit of dev history that is NOT in the pin, so a pre-pin bug cannot be
  *   declared, and a re-pin that swallows the commit turns the entry invalid (remove it then).
+ *   Exception, `rustOnly: true`: a product decision taken after the cutover that the frozen TS
+ *   will never receive, so a re-pin cannot absorb it. Only the "already in the pin" check is
+ *   skipped; every other rule (ancestor of HEAD, ref, rustTests, markers, STALE/CHANGED) holds.
  * - `ref` cites the issue / PR / spec, `rustTests` name the Rust tests that pin the new behaviour
  *   (each carries a `// Divergence: <id>` comment: an entry without one, or a comment without an
  *   entry, is red).
@@ -35,7 +38,7 @@ const MARKER = /\/\/ Divergence: ([a-z0-9][a-z0-9-]*)/g;
 
 /**
  * @typedef {{ id: string, ref: string, introducedBy: string, reason: string, kind: "cli" | "module",
- *   cases?: Record<string, string>, tests?: string[], rustTests: string[] }} Divergence
+ *   cases?: Record<string, string>, tests?: string[], rustTests: string[], rustOnly?: boolean }} Divergence
  */
 
 /** The absolute position and stream sizes `compareBytes` puts in a byte difference's detail. */
@@ -132,12 +135,13 @@ export function validate(entries, ctx) {
     ids.add(e.id);
     if (!REF.test(e.ref ?? "")) errors.push(`${at}: ref must be #<n> or spec <4 digits>[ R<n>]`);
     if (typeof e.reason !== "string" || e.reason.trim() === "") errors.push(`${at}: reason is empty`);
+    if (e.rustOnly !== undefined && typeof e.rustOnly !== "boolean") errors.push(`${at}: rustOnly must be a boolean`);
     if (!KINDS.includes(e.kind)) errors.push(`${at}: kind must be one of ${KINDS.join(", ")}`);
     if (!SHA.test(e.introducedBy ?? "")) {
       errors.push(`${at}: introducedBy must be a 40-hex commit`);
     } else if (gitStatus(["merge-base", "--is-ancestor", e.introducedBy, "HEAD"], repo) !== 0) {
       errors.push(`${at}: introducedBy ${e.introducedBy} is not an ancestor of HEAD (shallow clone?)`);
-    } else if (gitStatus(["merge-base", "--is-ancestor", e.introducedBy, ctx.pin], repo) === 0) {
+    } else if (e.rustOnly !== true && gitStatus(["merge-base", "--is-ancestor", e.introducedBy, ctx.pin], repo) === 0) {
       errors.push(`${at}: introducedBy ${e.introducedBy} is already in the pin ${ctx.pin}; a pre-pin change cannot be declared (remove the entry after a re-pin)`);
     }
     if (e.kind === "cli") {

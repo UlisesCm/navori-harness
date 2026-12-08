@@ -199,6 +199,26 @@ function currentStamp(commit) {
 }
 
 /**
+ * Gives the frozen tree the version of the pin, as `dist-assemble legacy --version` does for the
+ * shipped `navori-legacy`: a release pins the dev tip BEFORE its version bump, so the extracted
+ * `packages/cli/package.json` still says the previous version while the real legacy (and the Rust
+ * binary) stamp the release one. A repo without a pin file (tests) keeps the tree as extracted.
+ * @param {string} root frozen tree
+ * @param {string} repo repo holding `packaging/legacy.json`
+ */
+function stampPinVersion(root, repo) {
+  const pinFile = join(repo, "packaging", "legacy.json");
+  if (!existsSync(pinFile)) return;
+  const { version } = JSON.parse(readFileSync(pinFile, "utf8"));
+  if (typeof version !== "string") return;
+  const manifest = join(root, "packages", "cli", "package.json");
+  const parsed = JSON.parse(readFileSync(manifest, "utf8"));
+  if (parsed.version === version) return;
+  parsed.version = version;
+  writeFileSync(manifest, `${JSON.stringify(parsed, null, 2)}\n`);
+}
+
+/**
  * Prepares `target/frozen-ts/<commit>/`: extract, install, build (only when the `.ready` stamp is
  * missing or different), then overlay the current data.
  * @param {{ commit?: string, dir?: string, repo?: string }} [opts] `dir` and `repo` override the cache
@@ -230,6 +250,7 @@ export function prepare(opts = {}) {
     built = true;
   }
   overlay(root, repo, commit);
+  stampPinVersion(root, repo);
   const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
   return {
     root,

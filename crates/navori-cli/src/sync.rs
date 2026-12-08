@@ -567,7 +567,6 @@ mod tests {
         assert!(parse(&["sync", "--interactive", "--interactive"]).is_none());
     }
 
-    // Divergence: sync-r4-no-terminal
     // Covers: R4
     #[test]
     fn without_a_terminal_the_first_question_is_the_guard_and_nothing_is_written() {
