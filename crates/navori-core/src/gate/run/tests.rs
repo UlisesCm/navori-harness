@@ -725,6 +725,30 @@ fn probe_full_misses_on_a_dirty_tree() {
 }
 
 #[test]
+fn probe_full_misses_on_a_staged_change_and_hits_once_committed() {
+    let (world, repo) = clean_world("pf-staged", OK);
+    fs::write(repo.join("staged.txt"), "x").expect("change");
+    git(&repo, &["add", "staged.txt"]);
+    // Working tree == index == record, yet HEAD was never gated.
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none(), "staged only");
+    git(&repo, &["commit", "-q", "-m", "staged"]);
+    assert!(probe_full(&world, &repo).is_some(), "committed tree");
+}
+
+#[test]
+fn probe_full_misses_on_an_unborn_head() {
+    let world = World::new("pf-unborn");
+    let repo = world.temp.path("repo");
+    fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("navori.config.json"), config(OK)).expect("config");
+    git(&repo, &["add", "-A"]);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
 fn probe_full_never_answers_from_a_fast_green() {
     let (world, repo) = clean_world("pf-fast", OK);
     assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);

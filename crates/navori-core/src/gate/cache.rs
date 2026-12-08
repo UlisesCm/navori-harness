@@ -590,6 +590,10 @@ pub fn probe_full_clean(cwd: &Path, process_cwd: &Path, env: &Env) -> Option<Hit
         env,
     };
     let fingerprint = probe_fingerprint(ProbeMode::Clean, &ctx)?;
+    // A PR publishes HEAD: the gated bytes must be the committed ones, not just the staged ones.
+    if !content_identity::index_equals_head(&repo, env) {
+        return None;
+    }
     match lookup_satisfying("full", &fingerprint, &commands, &ctx, None) {
         Lookup::Hit(hit) => Some(hit),
         Lookup::Miss | Lookup::Delegate => None,

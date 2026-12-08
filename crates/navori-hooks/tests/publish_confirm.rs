@@ -305,6 +305,48 @@ fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
     Ok(())
 }
 
+// Covers: spec 0075 R10. An explicit `--head`/`-H` publishes bytes the local tree does not describe:
+// a green never covers it, however it is spelled.
+#[test]
+fn claude_asks_on_an_explicit_head_even_with_a_green() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let run = |command: &str| {
+        let payload = format!(
+            r#"{{"permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+        );
+        pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &GateHost(true))
+    };
+    for command in [
+        "gh pr create --head other --title x",
+        "gh pr create --head=other",
+        "gh pr create -H other",
+        "gh pr create -Hother",
+        "gh pr create -dH other",
+        "gh pr create --title x --head",
+    ] {
+        let out = run(command)?;
+        let text = String::from_utf8(out.stdout)?;
+        assert!(text.contains(r#""permissionDecision":"ask""#), "{command}: {text}");
+    }
+    for command in ["gh pr create --title x", "gh pr create --headers-ok --title x"] {
+        let out = run(command)?;
+        assert!(out.stdout.is_empty(), "{command}");
+    }
+    Ok(())
+}
+
 fn truncated_command() -> Vec<u8> {
     let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"gh pr create --title "#.to_vec();
     raw.extend_from_slice(b"\xf0\x9f\x98");

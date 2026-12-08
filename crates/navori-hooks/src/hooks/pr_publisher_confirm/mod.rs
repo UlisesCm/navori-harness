@@ -117,6 +117,14 @@ fn trigger(locale: Locale) -> Result<&'static Regex, Failure> {
         .map_err(|error| Failure(format!("trigger pattern: {error}")))
 }
 
+/// Whether the command carries a `--head`/`-H` flag in any spelling (`--head x`, `--head=x`, `-Hx`,
+/// a short cluster ending in `H`). Deliberately loose: a false positive only asks.
+fn names_head(cmd: &str) -> bool {
+    static HEAD: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)"));
+    HEAD.as_ref().map_or(true, |re| re.is_match(cmd))
+}
+
 /// Evaluate one call.
 ///
 /// # Errors
@@ -220,7 +228,8 @@ pub fn evaluate(
         _ => {
             let subagent =
                 !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
-            if !subagent && host.full_green() {
+            // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
+            if !subagent && !names_head(cmd) && host.full_green() {
                 return Ok(done(
                     Vec::new(),
                     "allow",

@@ -223,7 +223,12 @@ navori_pr_full_green() {
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
     navori gate probe --full >/dev/null 2>&1
 }
-if [ -z "$navori_pr_agent" ] && navori_pr_full_green; then
+# `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
+# bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
+navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
+navori_pr_names_head=0
+[[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="gate completo verde para estos bytes"
   exit 0
