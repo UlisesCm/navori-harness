@@ -12,7 +12,7 @@ use crate::markers::{CommentStyle, locate_managed_blocks};
 pub const CEILINGS: [(&str, usize); 31] = [
     ("navori-agents", 3142),
     ("arranque-sesion", 200),
-    // Native only (spec 0073 E4, divergence `autonomia-block-and-director-skill`): not in the TS.
+    // Spec 0073 E4: the TS table has it too (`doc-budgets.ts`, 300).
     ("autonomia", 300),
     ("claude-apendice", 153),
     ("code-discovery-routing", 159),
@@ -21,7 +21,8 @@ pub const CEILINGS: [(&str, usize); 31] = [
     ("idioma-rol", 134),
     ("intake-tickets", 272),
     ("operaciones-seguras", 304),
-    ("orquestacion", 640),
+    // 670 words measured → ×1.10 (#1945: wall-clock rules), as in the TS table.
+    ("orquestacion", 737),
     ("plan-maestro", 87),
     ("planificacion", 424),
     ("sdd", 208),
