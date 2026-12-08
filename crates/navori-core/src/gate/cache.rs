@@ -23,7 +23,7 @@ use crate::js_json::{self, JsObject, JsString, JsValue};
 use crate::lockfile::{LockOptions, with_file_lock};
 use crate::posix::{self, js_trim};
 use crate::process::{self, Env};
-use crate::state_root::has_symlink_ancestor;
+use crate::state_root::{checkout_root, has_symlink_ancestor};
 
 /// State directory of the gate, relative to the checkout.
 pub const GATE_DIR: &str = ".navori/state/gate";
@@ -548,6 +548,51 @@ pub fn probe_green(mode: ProbeMode, commands: &Commands, ctx: &Context<'_>) -> P
         Lookup::Hit(_) => Probe::Hit,
         Lookup::Miss => Probe::Miss,
         Lookup::Delegate => Probe::Delegate,
+    }
+}
+
+/// `qualityGate.<kind>` of a parsed config, `None` unless it is a string Rust reads exactly.
+fn config_command(data: &JsValue, kind: &str) -> Option<String> {
+    let JsValue::Object(root) = data else {
+        return None;
+    };
+    let Some(JsValue::Object(gate)) = root.get("qualityGate") else {
+        return None;
+    };
+    match gate.get(kind) {
+        Some(JsValue::String(text)) => text.to_rust(),
+        _ => None,
+    }
+}
+
+/// `gate probe --full` (spec 0075 R1): the green `full` record for the clean tree of the checkout
+/// holding `cwd` (index, working tree and record agree; never a `fast` record). Reads
+/// `navori.config.json` itself. `None` on any miss: no record, dirty tree, unreadable config or
+/// record, or `qualityGate.reuseGreen: false`. Writes nothing.
+///
+/// `env` should be [`probe_env`] of the process environment.
+#[must_use]
+pub fn probe_full_clean(cwd: &Path, process_cwd: &Path, env: &Env) -> Option<Hit> {
+    let repo = checkout_root(cwd, process_cwd, env).ok()?;
+    crate::state_root::contained_dir(&repo, GATE_DIR).ok()?;
+    let bytes = fs::read(repo.join("navori.config.json")).ok()?;
+    let config = crate::config::read(&bytes).ok()?;
+    if !crate::config::reuse_green(&config.data) {
+        return None;
+    }
+    let commands = Commands {
+        fast: config_command(&config.data, "fast"),
+        full: config_command(&config.data, "full"),
+    };
+    let ctx = Context {
+        repo: &repo,
+        process_cwd,
+        env,
+    };
+    let fingerprint = probe_fingerprint(ProbeMode::Clean, &ctx)?;
+    match lookup_satisfying("full", &fingerprint, &commands, &ctx, None) {
+        Lookup::Hit(hit) => Some(hit),
+        Lookup::Miss | Lookup::Delegate => None,
     }
 }
 

@@ -509,7 +509,10 @@ fn gate_run(value: &JsValue) -> Option<GateRun> {
         "log",
         "logHash",
     ];
-    if !only_keys(o, &required, &["executorSession"])
+    // `cached` and `cachedAt` (spec 0075) mark a run answered by a recorded green.
+    if !only_keys(o, &required, &["executorSession", "cached", "cachedAt"])
+        || !matches!(o.get("cached"), None | Some(JsValue::Bool(true)))
+        || o.has("cached") != o.has("cachedAt")
         || !number_is(o.get("v"), 1.0)
         || !number_is(o.get("exitCode"), 0.0)
     {
@@ -520,6 +523,7 @@ fn gate_run(value: &JsValue) -> Option<GateRun> {
         _ => return None,
     }
     opt(o, "executorSession", |v| str_where(v, |_| true))?;
+    opt(o, "cachedAt", |v| str_where(v, iso_utc))?;
     let any = |key: &str| str_where(o.get(key)?, |_| true);
     let base = match o.get("base")? {
         JsValue::Null => None,
@@ -864,6 +868,27 @@ mod tests {
             uncorrelated_message("review_f.json", "missing", &[]),
             "review_f.json has no current independent evidence (missing); the review is uncorrelated"
         );
+    }
+
+    #[allow(clippy::expect_used, reason = "test fixture")]
+    /// A gate file as `run_review_gate` writes it, with `extra` appended (spec 0075).
+    fn gate_file(extra: &str) -> JsValue {
+        let h = "a".repeat(64);
+        let text = format!(
+            r#"{{"v":1,"feature":"f","nonce":"01234567-89ab-cdef-0123-456789abcdef","cwd":"/r","target":"main","fingerprint":"{h}","base":null,"gate":"{h}","inputs":"{h}","startedAt":"2026-11-01T00:00:00.000Z","finishedAt":"2026-11-01T00:00:01.000Z","executorPid":1,"exitCode":0,"log":".navori/state/gate/full-1.log","logHash":"{h}"{extra}}}"#
+        );
+        crate::js_json::parse(&text).expect("json")
+    }
+
+    #[test]
+    fn a_cached_gate_file_needs_both_marks_and_only_true() {
+        assert!(gate_run(&gate_file("")).is_some());
+        let ok = r#","cached":true,"cachedAt":"2026-10-31T00:00:00.000Z""#;
+        assert!(gate_run(&gate_file(ok)).is_some());
+        assert!(gate_run(&gate_file(r#","cached":true"#)).is_none());
+        assert!(gate_run(&gate_file(r#","cachedAt":"2026-10-31T00:00:00.000Z""#)).is_none());
+        let off = r#","cached":false,"cachedAt":"2026-10-31T00:00:00.000Z""#;
+        assert!(gate_run(&gate_file(off)).is_none());
     }
 
     #[test]

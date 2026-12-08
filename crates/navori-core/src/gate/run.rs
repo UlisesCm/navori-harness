@@ -756,6 +756,8 @@ pub struct GateDone {
     pub stdout: String,
     /// stderr without the final newline; empty prints nothing.
     pub stderr: String,
+    /// The recorded green that answered instead of a run (spec 0075), `None` for a real run.
+    pub cached: Option<Box<cache::Hit>>,
 }
 
 /// Answer of [`run_gate`].
@@ -773,6 +775,7 @@ fn done(warnings: Vec<String>, exit_code: i32, stdout: String) -> GateOutcome {
         exit_code,
         stdout,
         stderr: String::new(),
+        cached: None,
     })
 }
 
@@ -784,6 +787,7 @@ fn crash(warnings: Vec<String>, message: &str) -> GateOutcome {
         exit_code: 1,
         stdout: String::new(),
         stderr: format!("navori-rust: {message}"),
+        cached: None,
     })
 }
 
@@ -814,6 +818,7 @@ fn refuse_gate(warnings: Vec<String>, kind: GateKind, reason: &str) -> GateOutco
         exit_code: 2,
         stdout: String::new(),
         stderr: format!("navori gate {}: refused — {reason}", kind.name()),
+        cached: None,
     })
 }
 
@@ -857,6 +862,8 @@ struct Plan {
     warnings: Vec<String>,
     gate: String,
     commands: Commands,
+    /// `qualityGate.reuseGreen`: false skips every cached green.
+    reuse: bool,
 }
 
 /// The decision half of `runGate` up to the chain: config, `qualityGate.<kind>` set, safe chain.
@@ -922,6 +929,7 @@ fn plan_gate(repo: &Path, kind: GateKind) -> Result<Plan, GateOutcome> {
         return Err(refuse_gate(config.warnings, kind, &reason));
     }
     Ok(Plan {
+        reuse: config::reuse_green(&config.data),
         warnings: config.warnings,
         gate,
         commands,
@@ -966,10 +974,11 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
         None => None,
     };
     if let Some(identity) = &before {
-        if req.force && cache::record_is_unreadable(&repo) {
+        let force = req.force || !plan.reuse;
+        if force && cache::record_is_unreadable(&repo) {
             return GateOutcome::Delegate("results.json is outside what Rust reads");
         }
-        if !req.force {
+        if !force {
             let found = lookup_satisfying(
                 kind.name(),
                 &identity.fingerprint,
@@ -978,7 +987,17 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
                 tools.clone(),
             );
             match found {
-                Lookup::Hit(hit) => return done(plan.warnings, 0, cached_verdict(kind, &hit)),
+                Lookup::Hit(hit) => {
+                    let verdict = cached_verdict(kind, &hit);
+                    let outcome = done(plan.warnings, 0, verdict);
+                    return match outcome {
+                        GateOutcome::Done(done) => GateOutcome::Done(GateDone {
+                            cached: Some(Box::new(hit)),
+                            ..done
+                        }),
+                        other => other,
+                    };
+                }
                 Lookup::Delegate => {
                     return GateOutcome::Delegate("results.json is outside what Rust reads");
                 }

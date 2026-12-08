@@ -296,6 +296,20 @@ pub fn is_safe_gate_chain(gate: &str) -> bool {
     schema::is_safe_gate_chain(gate)
 }
 
+/// `qualityGate.reuseGreen` (spec 0075): `false` only when explicitly set so; every cached green
+/// is then ignored (gate runs, probes and the review gate). Rust-only key: the frozen TS schema
+/// strips it.
+#[must_use]
+pub fn reuse_green(data: &JsValue) -> bool {
+    let JsValue::Object(root) = data else {
+        return true;
+    };
+    let Some(JsValue::Object(gate)) = root.get("qualityGate") else {
+        return true;
+    };
+    gate.get("reuseGreen") != Some(&JsValue::Bool(false))
+}
+
 /// `RETIRED_CONFIG_KEYS`: `(key, sections)`, where `None` means harness, models and effort.
 const RETIRED: &[(&str, Option<&str>)] = &[
     ("leader", None),
@@ -455,6 +469,7 @@ mod unknown_keys {
             "affected",
             "docs",
             "nativeHooks",
+            "reuseGreen",
             "ci",
         ])
     };
@@ -848,6 +863,7 @@ mod schema {
             .optional("affected", safe_gate_chain)?
             .optional("docs", safe_gate_chain)?
             .optional("nativeHooks", boolean)?
+            .optional("reuseGreen", boolean)?
             .optional("ci", quality_gate_ci)?
             .strip())
     }
