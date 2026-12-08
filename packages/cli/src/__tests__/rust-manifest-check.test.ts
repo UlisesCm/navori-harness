@@ -107,6 +107,26 @@ it("activar sin línea activate o sin sombra previa falla", (): void => {
   expect(run(active, active, [])).toEqual([]);
 });
 
+// Covers: R3 (spec 0072)
+it("una línea resign exige que el impl del hook haya cambiado", (): void => {
+  const port = event("port", "example");
+  const resign = event("resign", "example");
+  const signed = (impl: string): Manifest => ({
+    commands: [],
+    hooks: { example: { mode: "active", blocks: {}, impl } },
+  });
+  const run = (before: Manifest, after: Manifest, added: string[]): string[] =>
+    checks.checkHistory(before, after, port, [port, ...added].join("\n"));
+  expect(run(signed("sha256:0"), signed("sha256:1"), [resign])).toEqual([]);
+  expect(run(signed("sha256:0"), signed("sha256:1"), [])).toEqual([]);
+  expect((): string[] => run(signed("sha256:0"), signed("sha256:0"), [resign])).toThrow(
+    "resign record for example without an impl change",
+  );
+  expect((): string[] => run(withMode(undefined), signed("sha256:1"), [resign])).toThrow(
+    "without an impl change",
+  );
+});
+
 // Covers: R79, R80, R24
 it("una base sin manifiesto (el corte a dev) valida cada modo contra su propio historial", (): void => {
   const port = event("port", "example");
