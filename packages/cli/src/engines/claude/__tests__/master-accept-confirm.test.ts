@@ -293,8 +293,13 @@ describe.runIf(runsBash)("master-accept-confirm.sh", () => {
       description,
     );
 
-    // Without --approved-by the CLI itself refuses; the hook stays silent.
-    expect(run(payload("navori plan escalation-reset demo --reason x")).stdout.trim()).toBe("");
+    // The flag need not be literal (a variable hides it) nor present: any reset asks.
+    expectAsk(
+      payload("F=--approved-by; navori plan escalation-reset demo $F user"),
+      undefined,
+      description,
+    );
+    expectAsk(payload("navori plan escalation-reset demo --reason x"), undefined, description);
     expect(run(payload("navori plan check demo --approved-by user")).stdout.trim()).toBe("");
 
     const dir = join(mkdtempSync(join(tmpdir(), "navori-reset-codex-")), ".codex/hooks");
