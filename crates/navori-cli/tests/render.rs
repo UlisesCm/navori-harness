@@ -1280,9 +1280,9 @@ fn render_all_apply_shares_one_backup_store_across_the_batch() -> TestResult {
     Ok(())
 }
 
-/// A single-repo `--verbose` is not `--all`'s: still the TS's (`--prune` is native now).
+/// A single-repo `--verbose` is ignored as in the TS (it reads it only under `--all`): native.
 #[test]
-fn single_repo_verbose_stays_delegated() -> TestResult {
+fn single_repo_verbose_is_ignored_natively() -> TestResult {
     let world = All::new("single")?;
     let good = world.repo("good", Some(CONFIG))?;
     {
@@ -1297,9 +1297,8 @@ fn single_repo_verbose_stays_delegated() -> TestResult {
             .env("MARKER", &world.marker)
             .stdin(Stdio::null())
             .output()?;
-        assert_eq!(out.status.code(), Some(97), "{args:?}");
-        assert!(world.marker.exists(), "{args:?}");
-        fs::remove_file(&world.marker)?;
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(!world.marker.exists(), "{args:?}");
     }
     Ok(())
 }
