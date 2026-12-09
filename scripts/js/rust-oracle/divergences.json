@@ -123,6 +123,8 @@
         "pi-local-skills:render-apply-json": "sha256:704d282e91377e82b8983d95fc3f020d040251493f004f77734d79a05c8b3d6c",
         "pi-local-skills:render-foreign-pointer": "sha256:6feca7728b66ea2b9c54c93bc13a1fd896f3982dfa7d107a01008a0fa5f044dd",
       "progress:ignored-apply-json": "sha256:b844a1042c76b47273ff27e19c60c83ed5758aeba1c7f08295fa4f014fce9bb0",
+      "prune:sync-apply": "sha256:2739a797a205e1932d76e3c4dbdd40c12946140239cdc0a5b131ee2e056c453c",
+      "prune:sync-json": "sha256:5ef7b2949c8693dfa5aec2f96a7faf78bbee689025837cceb4a1a5efaa6f1b15",
       "progress:ignored-json": "sha256:707fc07ae4533e801ebb087cda1ccb7975c6dc36763b8eae4744c2d5361ec4d8",
       "progress:tracked-apply-json": "sha256:b844a1042c76b47273ff27e19c60c83ed5758aeba1c7f08295fa4f014fce9bb0",
       "progress:tracked-json": "sha256:707fc07ae4533e801ebb087cda1ccb7975c6dc36763b8eae4744c2d5361ec4d8",

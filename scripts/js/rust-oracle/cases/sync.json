@@ -13,6 +13,8 @@
     { "id": "sync-conflicts:json-dry-run-keep-mine", "fixture": "sync-conflicts", "args": ["sync", "--json", "--dry-run", "--keep-mine", "--cwd", "."] },
     { "id": "fresh-init:sync-apply", "fixture": "fresh-init", "args": ["sync", "--apply"] },
     { "id": "fresh-init:sync-json", "fixture": "fresh-init", "args": ["sync", "--json"] },
+    { "id": "prune:sync-apply", "fixture": "prune", "args": ["sync", "--apply"] },
+    { "id": "prune:sync-json", "fixture": "prune", "args": ["sync", "--json"] },
     { "id": "drifted-block:sync-dry-run", "fixture": "drifted-block", "args": ["sync", "--dry-run"] },
     { "id": "drifted-block:sync-json-yes", "fixture": "drifted-block", "args": ["sync", "--json", "--yes"] },
     { "id": "claude-en:sync-apply", "fixture": "claude-en", "args": ["sync", "--apply"] },
