@@ -58,6 +58,46 @@ impl Mode {
     }
 }
 
+/// How far the main session delivers on its own (spec 0076 R1). Unlike [`Mode`] it needs no consent:
+/// it only removes questions the host would ask, never a guard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// Commit locally; push and PR stay with the user.
+    Commit,
+    /// Push the work branch and open a draft PR into the PR target (the default).
+    Pr,
+    /// As `pr`, and merge through the director. Without `mode: orchestrated` and a valid
+    /// consent it behaves as `pr` at runtime; the parse accepts it.
+    Merge,
+}
+
+impl Delivery {
+    /// The value as written in the config.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Commit => "commit",
+            Self::Pr => "pr",
+            Self::Merge => "merge",
+        }
+    }
+
+    /// Whether the session may publish a draft PR without asking: `pr` and `merge`.
+    #[must_use]
+    pub const fn publishes_pr(self) -> bool {
+        matches!(self, Self::Pr | Self::Merge)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "commit" => Some(Self::Commit),
+            "pr" => Some(Self::Pr),
+            "merge" => Some(Self::Merge),
+            _ => None,
+        }
+    }
+}
+
 /// How `navori merge` asks GitHub to merge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeMethod {
@@ -99,6 +139,10 @@ pub struct KnownRed {
 pub struct Autonomy {
     /// The level the project declares.
     pub mode: Mode,
+    /// How far the session delivers; `pr` when not declared.
+    pub delivery: Delivery,
+    /// Whether `delivery` was written in the config (it only enters the consent hash then).
+    pub delivery_declared: bool,
     /// Exact branch names `navori merge` may target; never `main`.
     pub integration_branches: Vec<String>,
     /// The merge method.
@@ -131,7 +175,13 @@ fn invalid(path: impl Into<String>, message: impl Into<String>) -> AutonomyError
     }
 }
 
-const KEYS: [&str; 4] = ["mode", "integrationBranches", "mergeMethod", "knownReds"];
+const KEYS: [&str; 5] = [
+    "mode",
+    "delivery",
+    "integrationBranches",
+    "mergeMethod",
+    "knownReds",
+];
 const RED_KEYS: [&str; 4] = ["workflow", "job", "issue", "expires"];
 
 fn string_field<'a>(
@@ -246,6 +296,21 @@ pub fn parse(value: &Value) -> Result<Autonomy, AutonomyError> {
             ));
         }
     };
+    let delivery = match object.get("delivery") {
+        None => Delivery::Pr,
+        Some(Value::String(text)) => Delivery::parse(text).ok_or_else(|| {
+            invalid(
+                "autonomy.delivery",
+                "must be \"commit\", \"pr\" or \"merge\"",
+            )
+        })?,
+        Some(_) => {
+            return Err(invalid(
+                "autonomy.delivery",
+                "must be \"commit\", \"pr\" or \"merge\"",
+            ));
+        }
+    };
     let integration_branches = match object.get("integrationBranches") {
         None => Vec::new(),
         Some(value) => parse_branches(value, "autonomy.integrationBranches")?,
@@ -281,6 +346,8 @@ pub fn parse(value: &Value) -> Result<Autonomy, AutonomyError> {
     };
     Ok(Autonomy {
         mode,
+        delivery,
+        delivery_declared: object.contains_key("delivery"),
         integration_branches,
         merge_method,
         known_reds,
@@ -298,6 +365,21 @@ pub fn read_bytes(bytes: &[u8]) -> Result<Option<Autonomy>, AutonomyError> {
         None => Ok(None),
         Some(value) => parse(value).map(Some),
     }
+}
+
+/// The effective delivery of a read `autonomy` key: no key means `pr` (spec 0076 R1).
+#[must_use]
+pub fn effective_delivery(declared: Option<&Autonomy>) -> Delivery {
+    declared.map_or(Delivery::Pr, |autonomy| autonomy.delivery)
+}
+
+/// The effective delivery of the project file of `checkout`. No file or no key is `pr`; an
+/// unreadable or invalid key is `commit`, the side that asks, so a broken config never grants.
+#[must_use]
+pub fn delivery_of(checkout: &Path) -> Delivery {
+    read(checkout).map_or(Delivery::Commit, |declared| {
+        effective_delivery(declared.as_ref())
+    })
 }
 
 /// Reads the key from the project file of `checkout` (never from an inherited layer): `Ok(None)`
@@ -341,11 +423,17 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// Hash of the subtree without `knownReds`, over canonical JSON (sorted keys, defaults applied).
 #[must_use]
 pub fn hash_autonomy(autonomy: &Autonomy) -> String {
-    let value = json!({
+    let mut value = json!({
         "mode": autonomy.mode.as_str(),
         "integrationBranches": autonomy.integration_branches,
         "mergeMethod": autonomy.merge_method.as_str(),
     });
+    // Only when declared: consents given before `delivery` existed keep their hash.
+    if autonomy.delivery_declared
+        && let Value::Object(map) = &mut value
+    {
+        map.insert("delivery".to_owned(), json!(autonomy.delivery.as_str()));
+    }
     sha256_hex(value.to_string().as_bytes())
 }
 
@@ -545,8 +633,64 @@ mod tests {
         let parsed = read_value(r#"{"autonomy":{}}"#).ok().flatten();
         let parsed = parsed.expect("key present");
         assert_eq!(parsed.mode, Mode::Off);
+        assert_eq!(parsed.delivery, Delivery::Pr);
+        assert!(!parsed.delivery_declared);
         assert_eq!(parsed.merge_method, MergeMethod::Merge);
         assert!(parsed.integration_branches.is_empty());
+    }
+
+    #[test]
+    fn autonomy_delivery_defaults_to_pr_with_or_without_the_key() {
+        assert_eq!(effective_delivery(None), Delivery::Pr);
+        let declared = read_value(r#"{"autonomy":{"mode":"off"}}"#).ok().flatten();
+        assert_eq!(effective_delivery(declared.as_ref()), Delivery::Pr);
+        assert!(Delivery::Pr.publishes_pr() && Delivery::Merge.publishes_pr());
+        assert!(!Delivery::Commit.publishes_pr());
+    }
+
+    #[test]
+    fn autonomy_delivery_accepts_each_value_and_rejects_others() {
+        for (text, want) in [
+            ("commit", Delivery::Commit),
+            ("pr", Delivery::Pr),
+            ("merge", Delivery::Merge),
+        ] {
+            let json = format!(r#"{{"autonomy":{{"delivery":"{text}"}}}}"#);
+            let parsed = read_value(&json).ok().flatten().expect("valid");
+            assert_eq!(parsed.delivery, want);
+            assert!(parsed.delivery_declared);
+        }
+        assert_eq!(
+            err_path(r#"{"autonomy":{"delivery":"push"}}"#),
+            "autonomy.delivery"
+        );
+        assert_eq!(
+            err_path(r#"{"autonomy":{"delivery":true}}"#),
+            "autonomy.delivery"
+        );
+    }
+
+    #[test]
+    fn autonomy_delivery_enters_the_hash_only_when_declared() {
+        let plain = read_value(r#"{"autonomy":{"mode":"orchestrated"}}"#)
+            .ok()
+            .flatten()
+            .expect("valid");
+        // The hash of a key without `delivery` is the pre-0076 one: its three fields, nothing else.
+        let legacy = json!({
+            "mode": "orchestrated",
+            "integrationBranches": Vec::<String>::new(),
+            "mergeMethod": "merge",
+        });
+        assert_eq!(
+            hash_autonomy(&plain),
+            sha256_hex(legacy.to_string().as_bytes())
+        );
+        let declared = read_value(r#"{"autonomy":{"mode":"orchestrated","delivery":"pr"}}"#)
+            .ok()
+            .flatten()
+            .expect("valid");
+        assert_ne!(hash_autonomy(&plain), hash_autonomy(&declared));
     }
 
     #[test]
