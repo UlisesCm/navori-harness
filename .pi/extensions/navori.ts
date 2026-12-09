@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="648c7f1a1422e075a3cddbde31cb4986a71ee7b009b5aeae07f45b8563f0e131"
+// navori:managed-file id="pi-extension" hash="f941e41f25e66077c7d014669857e04cdc2ae0bdccd8336c9dd988a0b2b0056a"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -39,7 +39,7 @@ const unverifiedPiCapabilities = piRuntimeChecks.unverified;
 
 type Role = "scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect";
 const ROLE_SCHEMA = Type.Unsafe<"scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect">({ type: "string", enum: ["scout", "implementer", "reviewer", "scribe", "auditor", "architect"] });
-const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.";
+const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.";
 type RoleSpec = { name: Role; description: string; model?: string; tools: string[]; instructions: string };
 type Controls = { planTiers: boolean; masterPlan: boolean; scribeOwnsMarkdown: boolean };
 const ROLES = new Set<Role>(["scout","implementer","reviewer","scribe","auditor","architect"]);

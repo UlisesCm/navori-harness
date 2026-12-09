@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="c7fcfc7ec57352085a3c4d236301b51ede00d8548640d50c46ba349985607617" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="f453216a4427ae4c5a834e1a0d80434c1973ffc9daf8a492d42d01fc1a6d6acc" -->
 ## Planning tiers — classified, never chosen
 
 Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -77,7 +77,6 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
-- `publisher` — Use when the cycle ends in a commit
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7875ff1106efa24ae9e5f27acb412836c0b4d1911c883fa1dd5e887865ed3e63 impl=sha256:94526c40e653b0a606c579f42c1f781fd959b3a612f7483f501af04102593b68
-# navori:managed start id="plan-gate-base" hash="98a0246e" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:4e3e5b768952daaac589e717ac7097fe8bb737a4561a6f7d82a9e1e671b6ccb4 impl=sha256:94526c40e653b0a606c579f42c1f781fd959b3a612f7483f501af04102593b68
+# navori:managed start id="plan-gate-base" hash="530f8a0d" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -620,7 +620,7 @@ trap navori_audit_on_exit EXIT
 # role the CLI would normalize and allow just takes the CLI path. The `role` key is
 # not read — the CLI does not read it either. An unrendered placeholder never
 # matches, so a raw copy of this asset always defers to the CLI.
-navori_plan_gate_roles=" scout architect auditor reviewer scribe publisher explorer "
+navori_plan_gate_roles=" scout architect auditor reviewer scribe explorer "
 plan_gate_fast_allow() {
   case "$payload" in *'\u'*) return 1 ;; esac
   pg_after=${payload#*agent_type}
