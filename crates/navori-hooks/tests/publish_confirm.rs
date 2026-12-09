@@ -810,7 +810,7 @@ const FAST: Greens = Greens {
     fast: true,
 };
 
-// Divergence: delivery-draft-pr-hook
+// Divergence: autonomy-guard-without-the-key
 // Covers: spec 0076 R3. At delivery pr or merge (or unset, which is pr) a main-session draft into
 // the PR target passes on the fast green; the base may be absent or spelled `dev`, `"dev"`, `-B dev`.
 #[test]
@@ -838,7 +838,7 @@ fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
     Ok(())
 }
 
-// Divergence: delivery-draft-pr-hook
+// Divergence: autonomy-guard-without-the-key
 // Covers: spec 0076 R3, R8. Everything else keeps today's rule: another base, a repo or head flag, a
 // non-draft, delivery commit, a subagent, a missing fast green, or anything the parse cannot read.
 #[test]
@@ -906,7 +906,7 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
     Ok(())
 }
 
-// Divergence: delivery-draft-pr-hook
+// Divergence: autonomy-guard-without-the-key
 // Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
 // base still passes. The facts are read from the rendered script.
 #[test]

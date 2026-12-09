@@ -97,12 +97,13 @@
     "id": "autonomy-guard-without-the-key",
     "ref": "spec 0076 R8",
     "introducedBy": "1c5d8e4ad7f1db0a62c7ca4acc3dfc57ab373819",
-    "reason": "The effective delivery defaults to pr (spec 0076 R1), so the Claude render registers autonomy-guard and allows gh pr ready and gh pr edit even without the autonomy key (nothing at delivery commit); the pinned TS registers the guard only with the key and has no delivery rules.",
+    "reason": "The effective delivery defaults to pr (spec 0076 R1), so the Claude render registers autonomy-guard and allows gh pr ready and gh pr edit even without the autonomy key (nothing at delivery commit); the pinned TS registers the guard only with the key and has no delivery rules. The same default delivery lets pr-publisher-confirm pass a main-session draft PR on the fast green (spec 0076 R3), which the TS hook asks about.",
     "kind": "module",
     "tests": [
       "claude_settings_parity",
       "harness_plan_parity",
-      "owned_paths_parity"
+      "owned_paths_parity",
+      "render_claude"
     ],
     "rustTests": [
       "crates/navori-core/src/autonomy/overlay.rs::autonomy_delivery_allow_is_conditional_and_idempotent",

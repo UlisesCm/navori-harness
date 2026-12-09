@@ -91,7 +91,99 @@ fn plan_with(
         native_hooks,
         ..PlanOptions::default()
     };
-    plan_claude_engine(&DiskView(root), &read.data, root, &options).ok()
+    let mut plan = plan_claude_engine(&DiskView(root), &read.data, root, &options).ok()?;
+    // Divergence `autonomy-guard-without-the-key`: Rust registers the guard at delivery pr.
+    if support::declared("autonomy-guard-without-the-key") {
+        strip_keyless_guard(&mut plan, root);
+    }
+    Some(plan)
+}
+
+/// `guard-destructive.sh` without the guard in the owned paths it embeds: the path line goes,
+/// then the base block's hash and the native signature (if any) are computed again.
+fn without_guard_path(content: &str, deps: &BTreeMap<String, String>) -> String {
+    let (header, script) = match content.split_once('\n') {
+        Some((first, rest))
+            if first.starts_with(navori_core::render::native_hook::INTEGRITY_PREFIX) =>
+        {
+            (Some(first), rest)
+        }
+        _ => (None, content),
+    };
+    let mut script = script.replace("\n.claude/hooks/autonomy-guard.sh", "");
+    let open = "# navori:managed start id=\"guard-destructive-base\"";
+    let close = "# navori:managed end id=\"guard-destructive-base\"";
+    if let (Some(start), Some(end)) = (script.find(open), script.find(close))
+        && let Some(eol) = script[start..].find('\n').map(|i| start + i)
+    {
+        let body = script[eol + 1..end].trim_end_matches('\n').to_owned();
+        let marker = &script[start..eol];
+        if let Some(at) = marker.find(" hash=\"") {
+            let from = at + " hash=\"".len();
+            if let Some(len) = marker[from..].find('"') {
+                let hash = navori_core::integrity::marker_hash(&body);
+                script.replace_range(start + from..start + from + len, &hash);
+            }
+        }
+    }
+    let Some(header) = header else {
+        return script;
+    };
+    let implementation = header.rsplit_once(" impl=").map_or("", |(_, i)| i);
+    let dep_paths: Vec<String> = navori_core::manifest::Manifest::embedded()
+        .ok()
+        .and_then(|m| {
+            m.hooks.get("guard-destructive").map(|h| {
+                h.active_deps(script.as_bytes())
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+        })
+        .unwrap_or_default();
+    let bytes: Vec<&[u8]> = dep_paths
+        .iter()
+        .filter_map(|d| deps.get(&format!(".claude/{d}")).map(String::as_bytes))
+        .collect();
+    navori_core::render::native_hook::sign_native_script(&script, implementation, &bytes)
+}
+
+/// Takes out what Rust adds at delivery `pr` without the `autonomy` key (spec 0076): the guard
+/// script, its settings registration and allow rules, and the file's count.
+fn strip_keyless_guard(plan: &mut ClaudeEnginePlan, root: &Path) {
+    let before = plan.pending.len();
+    plan.pending
+        .retain(|w| w.rel_path != ".claude/hooks/autonomy-guard.sh");
+    if plan.pending.len() < before {
+        plan.inspected = plan.inspected.saturating_sub(1);
+    }
+    let deps: BTreeMap<String, String> = plan
+        .pending
+        .iter()
+        .map(|w| (w.rel_path.clone(), w.content.clone()))
+        .collect();
+    for w in &mut plan.pending {
+        if w.rel_path == ".claude/hooks/guard-destructive.sh" {
+            w.content = without_guard_path(&w.content, &deps);
+            continue;
+        }
+        if w.rel_path != ".claude/settings.json" {
+            continue;
+        }
+        if let Some(mut settings) = js_json::parse(&w.content) {
+            support::strip_keyless_delivery(&mut settings);
+            if let Some(out) = settings.stringify(Some(2)) {
+                w.content = format!("{out}\n");
+            }
+        }
+    }
+    // What the stripped plan would write over bytes already on disk is not a pending write.
+    plan.pending.retain(|w| {
+        std::fs::read_to_string(root.join(&w.rel_path))
+            .ok()
+            .as_deref()
+            != Some(&w.content)
+    });
 }
 
 /// Claude renders natively at every entry point: the engine plan, `render` and `sync
@@ -253,6 +345,13 @@ fn claude_tree_matches_the_golden_snap() -> Result<(), String> {
     }
     for (file, expected) in &golden {
         let actual = &rendered[file];
+        // Divergence `autonomy-guard-without-the-key`: the snap predates the draft-PR rule
+        // (spec 0076 R3) of `pr-publisher-confirm`, whose text is Rust-owned now.
+        let reworded = file == ".claude/hooks/pr-publisher-confirm.sh"
+            && support::declared("autonomy-guard-without-the-key");
+        if reworded && actual.0 == expected.0 {
+            continue;
+        }
         if actual != expected {
             let at = expected
                 .1

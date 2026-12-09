@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 
+use navori_core::js_json::JsValue;
 use serde_json::Value;
 
 /// Root of the frozen TS tree the parity tests import: `$NAVORI_FROZEN_TS`, else
@@ -227,4 +228,40 @@ pub fn first_difference(ts: &Value, rust: &Value) -> String {
         }
     }
     walk("$", ts, rust).unwrap_or_default()
+}
+
+#[allow(
+    dead_code,
+    reason = "shared module: only some test binaries strip the keyless delivery"
+)]
+/// Takes out what Rust adds at delivery `pr` without the `autonomy` key (spec 0076): the
+/// `autonomy-guard` registration and the `gh pr ready`/`gh pr edit` allow rules.
+pub fn strip_keyless_delivery(settings: &mut JsValue) {
+    let JsValue::Object(root) = settings else {
+        return;
+    };
+    if let Some(JsValue::Object(hooks)) = root.get_mut("hooks") {
+        if let Some(JsValue::Array(groups)) = hooks.get_mut("PreToolUse") {
+            for group in groups.iter_mut() {
+                if let JsValue::Object(group) = group {
+                    if let Some(JsValue::Array(list)) = group.get_mut("hooks") {
+                        list.retain(|h| {
+                            !matches!(h, JsValue::Object(o) if matches!(o.get("command"),
+                                Some(JsValue::String(c)) if c.to_rust().is_some_and(|c| c.contains("autonomy-guard"))))
+                        });
+                    }
+                }
+            }
+            groups.retain(|g| {
+                !matches!(g, JsValue::Object(o) if matches!(o.get("hooks"), Some(JsValue::Array(l)) if l.is_empty()))
+            });
+        }
+    }
+    if let Some(JsValue::Object(permissions)) = root.get_mut("permissions") {
+        if let Some(JsValue::Array(allow)) = permissions.get_mut("allow") {
+            allow.retain(|r| {
+                !matches!(r, JsValue::String(s) if s.is("Bash(gh pr ready*)") || s.is("Bash(gh pr edit*)"))
+            });
+        }
+    }
 }
