@@ -2,8 +2,7 @@
 //!
 //! Native inside the manifest entry: one positional plugin id, `--yes` and `--cwd`; a config
 //! `readConfig` accepts before and after the plugin is disabled, both within `when.engines` and
-//! without workspaces; a colorless report (`FORCE_COLOR`, `CI` and `TERM=linux` decide, not the
-//! TTY: Q3); and a render that plans natively over the disabled config. The `engram` refusal, a
+//! without workspaces; and a render that plans natively over the disabled config. The `engram` refusal, a
 //! missing config and everything else are handed to the TS before any output, question or
 //! effect (B1). Without `--yes` the run asks natively, with default no (R8, an intended
 //! divergence from the TS's yes), and R4 refuses without a terminal.
@@ -25,12 +24,11 @@ use navori_core::render::collect::DiskView;
 use navori_core::render::command::{Apply, RenderOptions, plan_render, run_render};
 use navori_core::render::report::Clack;
 
+use crate::clack::{paint, stdout_colors};
 use crate::native_io::Output;
 use crate::prompt::{self, Ask, Decision, Terminal};
 use crate::render::refuse_conflicts;
-use crate::render::{
-    colorless, config_name, configured_engines, home, registry_needs_refresh, resolve,
-};
+use crate::render::{config_name, configured_engines, home, registry_needs_refresh, resolve};
 use crate::{NativeCall, Outcome};
 
 /// The arguments of a native `remove`.
@@ -115,8 +113,8 @@ struct Host {
     home: Option<PathBuf>,
     /// The backup root, or why it does not resolve.
     root: Result<PathBuf, String>,
-    /// `FORCE_COLOR`, `CI` and `TERM=linux` leave the report colorless (Q3: no TTY condition).
-    plain: bool,
+    /// Stdout is a terminal that takes colour: the clack glyphs are painted.
+    colors: bool,
 }
 
 impl Host {
@@ -124,7 +122,7 @@ impl Host {
         Self {
             home: home(),
             root: backup_root(),
-            plain: colorless(|name| std::env::var_os(name), false),
+            colors: stdout_colors(),
         }
     }
 }
@@ -135,20 +133,19 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
         return Outcome::Delegate;
     };
-    match execute(
-        call.args,
-        call.entry,
-        &base,
-        &Host::from_env(),
-        &mut Terminal,
-    ) {
-        Ok(out) => Outcome::Exit(out.emit()),
+    let host = Host::from_env();
+    match execute(call.args, call.entry, &base, &host, &mut Terminal) {
+        Ok(mut out) => {
+            out.stdout = paint(&out.stdout, host.colors);
+            Outcome::Exit(out.emit())
+        }
         Err(outcome) => outcome,
     }
 }
 
 /// Prints what the run holds so far, so a question comes after its preamble and the warnings.
-fn flush_all(out: &mut Output) {
+fn flush_all(out: &mut Output, colors: bool) {
+    out.stdout = paint(&out.stdout, colors);
     let _ = std::io::stderr().write_all(out.stderr.as_bytes());
     out.stderr.clear();
     prompt::flush(out);
@@ -189,9 +186,6 @@ fn execute(
     if !conflicts.is_empty() {
         return Err(refuse_conflicts("remove", &config, false, &conflicts));
     }
-    if !host.plain {
-        return delegate();
-    }
     let lang = config.lang();
     let clack = Clack::from_env();
     let mut o = Output {
@@ -228,7 +222,7 @@ fn execute(
     }
 
     if !args.yes {
-        flush_all(&mut o);
+        flush_all(&mut o, host.colors);
         match prompt::decide(ask, &i18n::remove_confirm(lang, id)) {
             Decision::Go => {}
             Decision::Stop => {
@@ -345,7 +339,7 @@ mod tests {
         let host = Host {
             home: Some(base.join("home")),
             root: Ok(base.join("backups")),
-            plain: true,
+            colors: false,
         };
         World { base, repo, host }
     }
@@ -444,9 +438,6 @@ mod tests {
         let world = world("delegate", "es");
         assert!(world.run("engram", &[], &mut ask).is_none());
         let mut host_off = world;
-        host_off.host.plain = false;
-        assert!(host_off.run("tgrep", &[], &mut ask).is_none());
-        host_off.host.plain = true;
         host_off.host.home = None;
         assert!(host_off.run("tgrep", &[], &mut ask).is_none());
         host_off.host.home = Some(host_off.base.join("home"));
