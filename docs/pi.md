@@ -11,14 +11,13 @@ runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-cl
 
 ## Requirements and setup
 
-- Minimum supported Pi version: **1.1.0**
-- Tested Pi version: **1.4.0**
+- Minimum supported Pi version: **1.4.0**
+- Tested Pi version: **1.8.0**
 
 The floor is `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). The tested version is
 the pinned `@earendil-works/pi-coding-agent` devDependency of `packages/cli`. The floor also covers
 acceptance evidence, which reads Pi's built-in bash `structuredContent.exit_code`, and the admitted child
-runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified only on 1.4.0. Pi 1.1–1.3 loads the full extension, but `navori_subagent` refuses
-children with an "upgrade Pi" message.
+runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified from 1.4.0.
 
 A Pi is **unverified** when it is below the floor, is a prerelease (for example `1.2.0-rc.1`), or reports a
 version that cannot be parsed. An unverified Pi loads the extension in write-block mode only: `bash`,
@@ -65,7 +64,7 @@ permission boundary; `unsupported` means Navori does not provide the control on 
 | `handoff-consumer` | enforced | Reviewer `navori_subagent` calls with an explicit feature are checked. Direct shell and tool calls bypass it. |
 | `analytic-write-tools` | advisory | Role tool allowlists are model-visible capabilities, not OS, filesystem, or network sandboxes. Scout and reviewer retain `write`. |
 | `local-skill-discovery` | enforced | `project.localSkills` are projected as pointers under `.agents/skills/<id>`, written only when Codex is not enabled. |
-| `acceptance-evidence` | enforced | The extension records host-observed exits of Pi's built-in bash (parent, child, and nested calls, Pi 1.1.0+) as workplan evidence. `plan update` refuses `cumplido` without it when `PI_SESSION_ID` is set. Fails closed: a replaced bash tool, a missing `exit_code` or an uncontained stage records nothing. |
+| `acceptance-evidence` | enforced | The extension records host-observed exits of Pi's built-in bash (parent, child, and nested calls, Pi 1.4.0+) as workplan evidence. `plan update` refuses `cumplido` without it when `PI_SESSION_ID` is set. Fails closed: a replaced bash tool, a missing `exit_code` or an uncontained stage records nothing. |
 | `repeat-failure-advice` | advisory | After three identical built-in bash failures, one advisory is appended. It never blocks, never alters the result, and is silent when `exit_code` is absent. |
 | `compact-advice` | unsupported | No Pi binding runs compact-advice, so no context-size advice is injected; Pi publishes in the parent, with no publisher dispatch. |
 | `general-purpose-confirm` | unsupported | Pi's `navori_subagent` roster has six fixed roles and no general-purpose role to confirm. |
@@ -758,7 +757,7 @@ The verified cycle, in order:
 ## Credential-free e2e result
 
 Executed by automation with `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`
-on the pinned Pi 1.4.0 runtime. The test runs the compiled CLI (render, approved plan, `plan update`), the
+on the pinned Pi 1.8.0 runtime. The test runs the compiled CLI (render, approved plan, `plan update`), the
 real Pi SDK agent loop and tool pipeline in process, real `pi` child processes spawned by the rendered
 extension, Pi's built-in bash and write tools, git, and the filesystem. It covers install, approval
 without UI, denial, a >256 KiB child stream, implementer/scribe/reviewer dispatch on the parent's model,
@@ -853,7 +852,7 @@ record each step in [evals.md](../specs/0048-pi-paridad/evals.md).
 11. Close the criterion: `navori plan update <feature> --progress A<n>=cumplido`. It succeeds only with
     recorded evidence.
 
-Current status: the live smoke ran on 2026-10-12 with Pi 1.1.0 (run 4, GREEN; runs 1–3 were RED and fixed by #1301/#1302). It has not yet been repeated on the tested Pi 1.4.0. Evidence is in [evals.md](../specs/0048-pi-paridad/evals.md).
+Current status: the live smoke ran on 2026-10-12 with Pi 1.1.0 (run 4, GREEN; runs 1–3 were RED and fixed by #1301/#1302). It has not yet been repeated on the tested Pi 1.8.0. Evidence is in [evals.md](../specs/0048-pi-paridad/evals.md).
 
 See the [Pi engine specification](../specs/0040-pi-engine/requirements.md) and the
 [Pi first specification](../specs/0047-pi-first/requirements.md) for requirements and
