@@ -46,7 +46,7 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 
 - `gh` con escritura, un ticket de prueba en Jira y un ruleset con CI obligatorio en `dev`.
 - Este repo declara sus áreas críticas como `criticalPaths`.
-- Línea base: Bonum con 0.12.5, 2.8 paradas y 42 minutos activos por PR; los scripts de medición se versionan junto a esta spec. Meta de cierre, con 0075 y esta spec: 1.5 paradas por PR o menos.
+- Línea base: Bonum con 0.12.5, 2.8 paradas y 42 minutos activos por PR; sus scripts acompañan a esta spec. Meta de cierre, con 0075 y esta spec: 1.5 paradas por PR o menos.
 
 ## Fuera de alcance
 
