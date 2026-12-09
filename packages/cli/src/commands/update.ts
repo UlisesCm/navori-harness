@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { refreshCommand } from "./refresh.ts";
-import { fetchLatestVersion, installPlan } from "../lib/primitives/update-notice.ts";
+import { fetchLatestVersion, globalPrefix, installPlan } from "../lib/primitives/update-notice.ts";
 import { compareSemver } from "../lib/primitives/semver.ts";
 import { readCliVersion } from "../lib/render/bundled-assets.ts";
 import { brand, dim } from "../lib/primitives/style.ts";
@@ -44,13 +44,9 @@ function run(argv: string[], cwd?: string, env?: NodeJS.ProcessEnv): number {
  */
 function globalBin(): string | undefined {
   if (process.platform === "win32") return undefined;
-  let prefix = process.env.npm_config_prefix;
-  if (!prefix) {
-    const r = spawnSync("npm", ["prefix", "-g"], { encoding: "utf8", shell: false });
-    if (r.status === 0 && typeof r.stdout === "string") prefix = r.stdout.trim();
-  }
+  const prefix = globalPrefix();
   if (!prefix) return undefined;
-  const bin = join(resolve(prefix), "bin", "navori");
+  const bin = join(prefix, "bin", "navori");
   return existsSync(bin) ? bin : undefined;
 }
 

@@ -1,10 +1,24 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { runUpdateNotice, runUpdateNoticeWorker } from "../update-notice.ts";
+import {
+  globalPrefix,
+  installPlan,
+  isGlobalEntry,
+  runUpdateNotice,
+  runUpdateNoticeWorker,
+} from "../update-notice.ts";
 
 const originalHome = process.env.HOME;
 const originalCI = process.env.CI;
@@ -313,4 +327,98 @@ describe("daily update notice", () => {
       expect(state("attempt.json")).toMatchObject({ token: null });
     }, 15_000);
   }
+});
+
+describe("install plan", () => {
+  const savedCommand = process.env.npm_command;
+  const savedPrefix = process.env.npm_config_prefix;
+  const savedCwd = process.cwd();
+  afterEach(() => {
+    process.chdir(savedCwd);
+    for (const [key, value] of [
+      ["npm_command", savedCommand],
+      ["npm_config_prefix", savedPrefix],
+    ] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  /** A global npm layout: `<prefix>/bin/navori` links to the package entry, like `npm i -g`. */
+  function globalLayout(): { prefix: string; bin: string; pkg: string } {
+    const prefix = join(home, "prefix");
+    const pkg = join(prefix, "lib", "node_modules", "navori");
+    mkdirSync(join(pkg, "dist"), { recursive: true });
+    mkdirSync(join(pkg, "legacy", "dist"), { recursive: true });
+    writeFileSync(join(pkg, "dist", "index.js"), "");
+    writeFileSync(join(pkg, "legacy", "dist", "index.js"), "");
+    mkdirSync(join(prefix, "bin"), { recursive: true });
+    const bin = join(prefix, "bin", "navori");
+    symlinkSync(join("..", "lib", "node_modules", "navori", "dist", "index.js"), bin);
+    return { prefix, bin, pkg };
+  }
+
+  it("detects a global install through the bin link, without npm_config_prefix", () => {
+    delete process.env.npm_command;
+    delete process.env.npm_config_prefix;
+    const { prefix, bin } = globalLayout();
+    process.argv[1] = bin;
+    const plan = installPlan(() => prefix);
+    expect(plan.kind).toBe("global");
+    expect(plan.install).toEqual(["npm", "i", "-g", "navori@latest"]);
+  });
+
+  it("counts the frozen TS the native binary delegates to as the global package", () => {
+    delete process.env.npm_command;
+    const { prefix, pkg } = globalLayout();
+    process.argv[1] = join(pkg, "legacy", "dist", "index.js");
+    expect(installPlan(() => prefix).kind).toBe("global");
+  });
+
+  it("a project install is not global even when npm's prefix is known", () => {
+    delete process.env.npm_command;
+    const { prefix } = globalLayout();
+    const project = join(home, "project");
+    mkdirSync(join(project, "node_modules", "navori", "dist"), { recursive: true });
+    writeFileSync(join(project, "node_modules", "navori", "dist", "index.js"), "");
+    writeFileSync(
+      join(project, "package.json"),
+      JSON.stringify({ devDependencies: { navori: "^1.0.0" } }),
+    );
+    writeFileSync(join(project, "package-lock.json"), "{}");
+    process.argv[1] = join(project, "node_modules", "navori", "dist", "index.js");
+    process.chdir(project);
+    const plan = installPlan(() => prefix);
+    expect(plan.kind).toBe("devDependency");
+    expect(plan.install).toEqual(["npm", "install", "--save-dev", "navori@latest"]);
+  });
+
+  it("does not ask npm for its prefix when the entry is outside any navori package", () => {
+    delete process.env.npm_command;
+    process.argv[1] = join(home, "checkout", "packages", "cli", "dist", "index.js");
+    process.chdir(home);
+    const prefix = vi.fn(() => join(home, "prefix"));
+    expect(installPlan(prefix).kind).toBe("npx");
+    expect(prefix).not.toHaveBeenCalled();
+  });
+
+  it("npm exec / npx always runs through npx", () => {
+    process.env.npm_command = "exec";
+    const { prefix, bin } = globalLayout();
+    process.argv[1] = bin;
+    expect(installPlan(() => prefix).kind).toBe("npx");
+  });
+
+  it("globalPrefix prefers npm_config_prefix when npm exported it", () => {
+    process.env.npm_config_prefix = join(home, "from-env");
+    expect(globalPrefix()).toBe(join(home, "from-env"));
+  });
+
+  it("isGlobalEntry rejects a sibling package whose name starts with navori", () => {
+    const { prefix } = globalLayout();
+    const sibling = join(prefix, "lib", "node_modules", "navori-legacy", "dist", "index.js");
+    mkdirSync(join(sibling, ".."), { recursive: true });
+    writeFileSync(sibling, "");
+    expect(isGlobalEntry(sibling, prefix)).toBe(false);
+  });
 });
