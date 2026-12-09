@@ -2405,7 +2405,7 @@ mod tests {
         assert_eq!(en.len(), 4);
         assert_eq!(
             en[0],
-            "  \u{21e1} pi 0.9.0 is not verified (needs a stable 1.1.0 or later): the extension blocks bash, edit, write and powershell \u{2014} run 'pi --version' and upgrade Pi"
+            "  \u{21e1} pi 0.9.0 is not verified (needs a stable 1.4.0 or later): the extension blocks bash, edit, write and powershell \u{2014} run 'pi --version' and upgrade Pi"
         );
         assert!(en[1].starts_with("  \u{21e1} Pi defaultTools includes powershell:"));
         assert_eq!(
@@ -2414,7 +2414,7 @@ mod tests {
         );
         assert!(en[3].ends_with("or {} to keep inheriting and silence this warning"));
         let es = pi_rows(&pi, Doctor(Lang::Es), "\u{21e1}").unwrap_or_default();
-        assert!(es[0].contains("pi 0.9.0 no est\u{e1} verificado (se requiere una versi\u{f3}n estable 1.1.0 o posterior)"));
+        assert!(es[0].contains("pi 0.9.0 no est\u{e1} verificado (se requiere una versi\u{f3}n estable 1.4.0 o posterior)"));
         assert!(es[2].contains(
             "extensiones de proyecto de Pi ajenas a Navori (.pi/extensions/a.ts, npm:b)"
         ));

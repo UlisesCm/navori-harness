@@ -599,13 +599,9 @@ describe("Pi control mappings", () => {
   });
 
   // Covers: R4
-  it("refuses navori_subagent children on Pi 1.3.0 with the upgrade message", async () => {
-    const cwd = fixture();
+  it("registers no navori_subagent on Pi 1.3.0, below the 1.4.0 floor", () => {
     const runtime = loadRuntime({}, "1.3.0");
-    expect(runtime.tool).toBeDefined();
-    await expect(invoke(runtime.tool!, cwd, "scout")).rejects.toThrow(
-      /Pi 1\.3\.0 is not verified for Navori children: .*verified from Pi 1\.4\.0.*; upgrade Pi/,
-    );
+    expect(runtime.tool).toBeUndefined();
     expect(runtime.launches).toEqual([]);
   });
 

@@ -1011,10 +1011,13 @@ fn ts_only_scans_follow_the_ts_conditions() -> Result<(), String> {
 #[test]
 fn pi_health_follows_the_ts() -> Result<(), String> {
     let pi = json!({ "engines": ["claude", "pi"] });
-    run_all(&[
+    // The unverified-version finding names the floor: 1.4.0 in Rust, 1.1.0 in the pinned TS
+    // (pi-version-floor-health). Those cases leave the parity run; doctor_user_scope.rs pins the floor.
+    let floor_differs = support::declared("pi-version-floor-health");
+    let cases = [
         // Not a Pi project: `null` on both sides.
         case("pi-off", json!({})).pi_version("0.1.0"),
-        case("pi-clean", pi.clone()).pi_version("1.1.0"),
+        case("pi-clean", pi.clone()).pi_version("1.4.0"),
         case("pi-absent", pi.clone()),
         case("pi-old-version", pi.clone())
             .pi_version("1.0.99")
@@ -1073,5 +1076,10 @@ fn pi_health_follows_the_ts() -> Result<(), String> {
             "pi-map-defined",
             json!({ "engines": ["pi"], "models": { "codexMap": { "opus": "gpt-5" }, "piMap": {} } }),
         ),
-    ])
+    ];
+    let kept: Vec<Case> = cases
+        .into_iter()
+        .filter(|c| !(floor_differs && matches!(c.name, "pi-old-version" | "pi-prerelease")))
+        .collect();
+    run_all(&kept)
 }

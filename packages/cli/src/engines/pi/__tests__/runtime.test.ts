@@ -115,7 +115,9 @@ describe("Pi credential-free runtime", () => {
         'import { writeFileSync } from "node:fs";',
         'import { VERSION } from "@earendil-works/pi-coding-agent";',
         'import navori from "./navori.ts";',
-        "export default function(pi) { navori(pi); writeFileSync(process.env.NAVORI_PI_SMOKE_MARKER, VERSION); }",
+        // Pi >= 1.8 rejects a second registration of the same tool name, and navori.ts is also
+        // auto-discovered: the observer runs the factory against a pi whose registerTool is a no-op.
+        "export default function(pi) { navori(new Proxy(pi, { get: (t, k) => k === 'registerTool' ? () => {} : typeof t[k] === 'function' ? t[k].bind(t) : t[k] })); writeFileSync(process.env.NAVORI_PI_SMOKE_MARKER, VERSION); }",
         "",
       ].join("\n"),
     );

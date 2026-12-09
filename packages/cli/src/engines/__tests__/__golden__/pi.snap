@@ -2684,8 +2684,8 @@ const piRuntimeChecks = (function(minPiVersion, minNodeVersion, admissions) {
 		verified,
 		unverified
 	};
-})("1.1.0", "22.19.0", [{"capability":"child-mcp-off","verifiedFrom":"1.4.0"},{"capability":"child-model-selection","verifiedFrom":"1.4.0"},{"capability":"child-tool-allowlist","verifiedFrom":"1.4.0"},{"capability":"child-ipc-relay","verifiedFrom":"1.4.0"},{"capability":"session-end-event","verifiedFrom":"1.4.0"},{"capability":"settle-boundary-entries","verifiedFrom":"1.4.0"}]);
-const PI_MIN_VERSION = "1.1.0";
+})("1.4.0", "22.19.0", [{"capability":"child-mcp-off","verifiedFrom":"1.4.0"},{"capability":"child-model-selection","verifiedFrom":"1.4.0"},{"capability":"child-tool-allowlist","verifiedFrom":"1.4.0"},{"capability":"child-ipc-relay","verifiedFrom":"1.4.0"},{"capability":"session-end-event","verifiedFrom":"1.4.0"},{"capability":"settle-boundary-entries","verifiedFrom":"1.4.0"}]);
+const PI_MIN_VERSION = "1.4.0";
 const assertSupportedPiRuntime = piRuntimeChecks.assert;
 const assertSupportedNode = piRuntimeChecks.assertNode;
 const isVerifiedPiRuntime = piRuntimeChecks.verified;

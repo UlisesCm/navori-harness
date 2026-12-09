@@ -558,5 +558,45 @@
       "crates/navori-core/src/diagnose/doctor_local.rs::the_retired_publisher_agent_is_listed_on_disk"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "pi-version-floor",
+    "ref": "#1983",
+    "introducedBy": "5f242b1d0529c7d2a0f84303dd2741b7bba1a1e9",
+    "reason": "The Pi extension's minimum Pi version rises from 1.1.0 to 1.4.0 (the child admissions are verified from 1.4.0) and doctor follows it; the pinned TS renders the extension and reports Pi health with the 1.1.0 floor.",
+    "kind": "cli",
+    "cases": {
+      "pi-controls:render-apply-json": "sha256:9af5c72a5fdf2c6a5f4b6a8c0b3ae337dd94ad955e92ba4cdfb8170a3b908bcd",
+      "doctor:pi-health-es": "sha256:37f59cd5f3cc7c6e8cbc324d5ca0655cdff6131cefef7d483de458c593f44aed",
+      "doctor:pi-health-en-strict": "sha256:b30ff10e936fa905c0fd1ea8b6921113cb8d187304c4c5cedbb769f246ba6166",
+      "pi-controls:remove-yes": "sha256:abc8fea73c508eca9e3bd50fe41b465280a0ad68ccfb0021996fe430d43157a2",
+      "pi-mcp:remove-yes": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
+      "multi-engine-pi:remove-yes": "sha256:4dbff926f5d061e9d61b61d03f7038ac5f9517ccc1c6d72967ad64650264446b",
+      "pi:render-apply-twice": "sha256:5611f3f7689adfb4942a027ee4cc6e5463b5eb7db900dbcd6fa0e5c5a94b32a0",
+      "pi-mcp:render-apply-json": "sha256:035d260c0a5ce045e4c5ff0933a21c5d6b06f404a8e67f361d095a028d1ce04a",
+      "pi:render-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
+      "multi-engine-pi:render-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
+      "multi-engine-pi:sync-json-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
+      "pi:sync-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
+      "pi:sync-apply-twice": "sha256:7b843c70bc8c474306854e6d46f777459480962164d6e58eb444808051a2c7ba",
+      "pi-mcp:sync-apply": "sha256:035d260c0a5ce045e4c5ff0933a21c5d6b06f404a8e67f361d095a028d1ce04a",
+      "multi-engine-pi:sync-after-adopt": "sha256:38554b9dd496ab0c573af042b97ac3208700a4dfc99a7410185e2eefaba767f7"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor"
+    ]
+  },
+  {
+    "id": "pi-version-floor-health",
+    "ref": "#1983",
+    "introducedBy": "5f242b1d0529c7d2a0f84303dd2741b7bba1a1e9",
+    "reason": "doctor's Pi health names the minimum Pi version in its unverified-version finding: 1.4.0 in Rust, 1.1.0 in the pinned TS. The parity test leaves out the cases that produce that finding.",
+    "kind": "module",
+    "tests": [
+      "doctor_user_scope_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/diagnose/doctor_user_scope.rs::the_version_floor_and_prereleases_are_judged_like_the_ts"
+    ]
   }
 ]
