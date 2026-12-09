@@ -45,7 +45,8 @@ use crate::render::pi_projection::{
     role_plugin_prose,
 };
 use crate::render::pi_roles::{
-    is_pi_child_role, is_pi_rendered_role, pi_knowledge_grants, pi_role_tools,
+    PI_RETIRED_PARENT_ROLES, is_pi_child_role, is_pi_rendered_role, pi_knowledge_grants,
+    pi_role_tools,
 };
 use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, condition_orchestration};
 use crate::render::plugin_scripts::{
@@ -674,7 +675,9 @@ fn prepare<'a>(
             let Some(role) = name.strip_suffix(".md") else {
                 continue;
             };
-            if roles.iter().any(|r| r == role) || !is_pi_rendered_role(role) {
+            if roles.iter().any(|r| r == role)
+                || !(is_pi_rendered_role(role) || PI_RETIRED_PARENT_ROLES.contains(&role))
+            {
                 continue;
             }
             let rel = format!(".pi/agents/{name}");

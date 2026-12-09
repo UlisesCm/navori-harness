@@ -72,7 +72,7 @@ function run(opts: {
   const payload = {
     session_id: "s1",
     transcript_path: transcript,
-    tool_input: { subagent_type: opts.subagentType ?? "publisher" },
+    tool_input: { subagent_type: opts.subagentType ?? "reviewer" },
     ...(opts.agentId ? { agent_id: opts.agentId } : {}),
     ...opts.payload,
   };
@@ -116,7 +116,7 @@ const UNDER = `${usageLine(1, 400, 500)}\n`; // 901
 
 describe("subagent-stop-handoff compaction lane", () => {
   // Covers: R44, R70
-  it("advises once per session when the last usage is over the threshold after a publisher", () => {
+  it("advises once per session when the last usage is over the threshold after a reviewer (spec 0075 retargeted it from the publisher)", () => {
     const r = run({ transcript: OVER, threshold: THRESHOLD });
     expect(r.text).toContain("/compact");
     expect(r.text).toContain("1101");
@@ -140,9 +140,12 @@ describe("subagent-stop-handoff compaction lane", () => {
   });
 
   // Covers: R44
-  it("fires for the publisher only, and never inside a subagent", () => {
+  it("fires for the reviewer only, and never inside a subagent", () => {
     expect(
-      run({ transcript: OVER, threshold: THRESHOLD, subagentType: "reviewer" }).text,
+      run({ transcript: OVER, threshold: THRESHOLD, subagentType: "implementer" }).text,
+    ).toBeUndefined();
+    expect(
+      run({ transcript: OVER, threshold: THRESHOLD, subagentType: "publisher" }).text,
     ).toBeUndefined();
     expect(run({ transcript: OVER, threshold: THRESHOLD, agentId: "a1" }).text).toBeUndefined();
   });

@@ -80,9 +80,15 @@ describe.skipIf(!ready && !REQUIRED)("árbol de navori-rust", () => {
     expect(existsSync(RUST_BIN), `${RUST_BIN}: run bun run oracle:rust`).toBe(true);
     const rust = render("pi", { cmd: RUST_BIN, args: [] });
     const ts = render("pi", { cmd: process.execPath, args: [TS_CLI] });
-    expect(readFileSync(join(rust, ".pi/extensions/navori.ts"), "utf8")).toBe(
-      readFileSync(join(ts, ".pi/extensions/navori.ts"), "utf8"),
+    // Spec 0075 R9: the frozen TS still renders the publisher; Rust points at the publish skill.
+    // The only differences are that sentence and the managed-file hash it changes.
+    const strip = (text: string): string =>
+      text.replace(/^(\/\/ navori:managed-file .*) hash=".*"/, "$1");
+    const tsText = readFileSync(join(ts, ".pi/extensions/navori.ts"), "utf8").replace(
+      "following .pi/agents/publisher.md.",
+      "following the publish skill.",
     );
+    expect(strip(readFileSync(join(rust, ".pi/extensions/navori.ts"), "utf8"))).toBe(strip(tsText));
     const loaded = await load(rust);
     expect(loaded.errors).toEqual([]);
     const navori = loaded.extensions.find((e) => e.path.endsWith(".pi/extensions/navori.ts"));

@@ -86,7 +86,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // repo's AGENTS.md shrank to the shared layer (1445 measured → ceil(1445 × 1.10) = 1590).
   "AGENTS.md": 1590,
   // Spec 0064 PR 2: the orchestrator layer Pi injects into the parent only (1251 measured → ×1.10).
-  ".pi/navori/orchestrator.md": 1377,
+  ".pi/navori/orchestrator.md": 1472, // spec 0075: routing table rewrite, 1402 measured → ceil(1402 × 1.05)
 
   // Core managed blocks — auto-discovered from `core-assets/managed/`.
   // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
@@ -141,7 +141,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
 
   // Preset `stack.md` blocks (#917). One renders per consumer, picked by preset.
   "packages/core/core-assets/presets/astro/managed/stack.md": 56, // 53 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/background-worker/managed/stack.md": 269, // 256 → ×1.05 (#1520: markers no longer counted)
+  "packages/core/core-assets/presets/background-worker/managed/stack.md": 270, // 257 → ×1.05 (spec 0075: names the `publish` skill)
   "packages/core/core-assets/presets/bun-keystone/managed/stack.md": 241, // 229 → ×1.05 (#1520: markers no longer counted)
   "packages/core/core-assets/presets/express/managed/stack.md": 153, // 145 → ×1.05 (#1520: markers no longer counted)
   "packages/core/core-assets/presets/express-mongoose/managed/stack.md": 163, // 155 → ×1.05 (#1520: markers no longer counted)

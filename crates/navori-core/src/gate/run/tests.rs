@@ -685,3 +685,91 @@ fn a_cache_hit_never_touches_the_lock() {
     assert!(stdout.contains("cached"), "{stdout}");
     assert_eq!(fs::read_to_string(&stale).expect("body"), body);
 }
+
+// ---- gate probe --full and reuseGreen (spec 0075) ----
+
+fn commit_all(repo: &Path) {
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "all"]);
+}
+
+fn probe_full(world: &World, repo: &Path) -> Option<crate::gate::cache::Hit> {
+    let env = crate::gate::cache::probe_env(world.env.clone());
+    crate::gate::cache::probe_full_clean(repo, &world.temp.path(""), &env)
+}
+
+/// A committed repo (clean tree) whose config carries `quality`.
+fn clean_world(label: &str, quality: &str) -> (World, PathBuf) {
+    let world = World::new(label);
+    let repo = world.temp.path("repo");
+    init_repo(&repo, &config(quality));
+    commit_all(&repo);
+    (world, repo)
+}
+
+#[test]
+fn probe_full_hits_after_a_green_full_on_a_clean_tree() {
+    let (world, repo) = clean_world("pf-hit", OK);
+    assert!(probe_full(&world, &repo).is_none(), "no record yet");
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    let hit = probe_full(&world, &repo).expect("hit");
+    assert_eq!(hit.kind, "full");
+}
+
+#[test]
+fn probe_full_misses_on_a_dirty_tree() {
+    let (world, repo) = clean_world("pf-dirty", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    fs::write(repo.join("new.txt"), "x").expect("dirty");
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn probe_full_misses_on_a_staged_change_and_hits_once_committed() {
+    let (world, repo) = clean_world("pf-staged", OK);
+    fs::write(repo.join("staged.txt"), "x").expect("change");
+    git(&repo, &["add", "staged.txt"]);
+    // Working tree == index == record, yet HEAD was never gated.
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none(), "staged only");
+    git(&repo, &["commit", "-q", "-m", "staged"]);
+    assert!(probe_full(&world, &repo).is_some(), "committed tree");
+}
+
+#[test]
+fn probe_full_misses_on_an_unborn_head() {
+    let world = World::new("pf-unborn");
+    let repo = world.temp.path("repo");
+    fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("navori.config.json"), config(OK)).expect("config");
+    git(&repo, &["add", "-A"]);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn probe_full_never_answers_from_a_fast_green() {
+    let (world, repo) = clean_world("pf-fast", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn reuse_green_false_runs_every_time_and_probes_miss() {
+    let quality = format!("{OK},\"reuseGreen\":false");
+    let (world, repo) = clean_world("pf-off", &quality);
+    for _ in 0..2 {
+        let (code, stdout) = gate(&world, &repo, GateKind::Full);
+        assert_eq!(code, 0, "{stdout}");
+        assert!(!stdout.contains("cached"), "{stdout}");
+    }
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn reuse_green_defaults_to_true() {
+    let (world, repo) = clean_world("pf-on", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(gate(&world, &repo, GateKind::Full).1.contains("cached"));
+}

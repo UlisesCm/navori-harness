@@ -15,7 +15,7 @@ import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
 import { renderNonClaudeEngines, runRender } from "../../../commands/render.ts";
 import { commitWrites } from "../../shared/execute-plan.ts";
 import { renderPiEngine } from "../index.ts";
-import { ownsPiManifest, serializePiManifest } from "../owned-file.ts";
+import { ownsPiManifest, serializePiAgent, serializePiManifest } from "../owned-file.ts";
 
 const dirs: string[] = [];
 function freshDir(): string {
@@ -53,32 +53,34 @@ describe("Pi render base", () => {
       ).toHaveLength(3);
       expect(reviewer).toContain(`--target ${target} --dir .navori/state/handoffs --json`);
       expect(implementer).toContain(`git diff --stat origin/${target}...HEAD`);
-      expect(existsSync(join(cwd, ".pi/agents/publisher.md"))).toBe(true);
+      // Spec 0075 R9: publishing is the publish skill, not a Pi role.
+      expect(existsSync(join(cwd, ".pi/agents/publisher.md"))).toBe(false);
     },
   );
 
-  // #1496: publisher is a parent role; a generated copy is navori's to prune, a user's is kept.
+  // Spec 0075 R9: the retired publisher role file follows the authorship test on render.
   it.each([true, false])(
-    "render --prune with Pi off deletes a generated publisher.md, keeps a user one: generated=%s",
+    "render removes a generated publisher.md left by an older render, keeps a user one: generated=%s",
     (generated: boolean): void => {
       const cwd = freshDir();
       writeFileSync(join(cwd, "navori.config.json"), JSON.stringify(config, null, 2));
       renderPiEngine(cwd, config);
       const path = join(cwd, ".pi/agents/publisher.md");
-      expect(readFileSync(path, "utf-8")).toContain("\ntools: []\n");
-      if (!generated) writeFileSync(path, "# my own publisher\n");
+      mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
       writeFileSync(
-        join(cwd, "navori.config.json"),
-        JSON.stringify({ ...config, engines: ["cursor"] }, null, 2),
+        path,
+        generated
+          ? serializePiAgent({
+              name: "publisher",
+              description: "Drafts commits.",
+              tools: [],
+              instructions: "# Publisher Agent",
+            })
+          : "# my own publisher\n",
       );
-      const result = runRender(cwd, { dryRun: false, prune: true });
+      const result = runRender(cwd, { dryRun: false });
       expect(result.ok).toBe(true);
       expect(existsSync(path)).toBe(!generated);
-      expect(result.prunedEngineOutputs ?? []).toEqual(
-        generated
-          ? expect.arrayContaining([".pi/agents/publisher.md"])
-          : expect.not.arrayContaining([".pi/agents/publisher.md"]),
-      );
       if (!generated) expect(readFileSync(path, "utf-8")).toBe("# my own publisher\n");
     },
   );

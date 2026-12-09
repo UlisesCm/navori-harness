@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="b0f6bc2917bd685a30c85eac678527b4e65a03be58e9782df3874eed0003b91c" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="f453216a4427ae4c5a834e1a0d80434c1973ffc9daf8a492d42d01fc1a6d6acc" -->
 ## Planning tiers — classified, never chosen
 
 Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -33,9 +33,9 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: inspect the diff, run the focused check |
-| level 1, no critical area | direct, or `implementer` at scale (4+ files, parallel work); review the whole diff once before the PR |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` before integrating |
+| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
+| level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
+| critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
@@ -44,10 +44,10 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 - **Wall clock:** while PRs wait in series, freeze the target to them, announce it, and keep side work off it; one heavy local job (gate, oracle, workspace tests) runs at a time, and a local gate the receipt requires runs alone.
 - At close: `verify-before-done`'s Session close.
 - Subagent ban: work directly, say so.
-- **Reviewer preflight:** `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
+- **Reviewer preflight** (reviewed route only): `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
 - Same check before dispatching `scribe`.
-- On Pi, you publish, following `.pi/agents/publisher.md`.
-- **Spec with deliveries:** one cycle per milestone `M<n>`, encargo `spec: <spec> E<n> M<n>`; verify with `bun run check:fast` plus its `A<n>` commands, in the foreground main thread; `navori receipt gate` decides the gate; publisher commits until the closing milestone.
+- You publish, following the `publish` skill.
+- **Spec with deliveries:** one cycle per milestone `M<n>`, encargo `spec: <spec> E<n> M<n>`; verify with `bun run check:fast` plus its `A<n>` commands, in the foreground main thread; `navori receipt gate` decides the gate; you commit until the closing milestone.
 - Parallel implementers or deliveries need disjoint files (the deliveries of one spec land together once approved; their own PR only when one ships value alone). No `implementer` dispatch without plan approval (`planificacion`).
 - Independent sub-tasks: ALL `navori_subagent` calls in ONE turn; you synthesize.
 - Without nested dispatch, run `scout` before `architect`.
@@ -73,11 +73,10 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 ## Agentes disponibles
 
-- `implementer` — Use proactively when a change touches 4+ files or 2+ non-trivial files
-- `reviewer` — Use after every implementer run
+- `implementer` — Use when a change touches a critical area
+- `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
-- `publisher` — Use when the cycle ends in a commit
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 

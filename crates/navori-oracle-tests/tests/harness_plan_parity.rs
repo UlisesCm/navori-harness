@@ -188,6 +188,25 @@ fn rust_plan(root: &Path, text: &str, orchestrator: bool, engine: Option<&str>) 
     }))
 }
 
+/// Divergence `publisher-retired-render`: the pinned plan still carries the `publisher` agent and
+/// has no `publish` skill, and its `pr-publisher-confirm` hook follows `harness.publisher`, which
+/// Rust no longer reads. Those three rows are taken out of both plans, so everything else still
+/// has to agree.
+fn without_publisher_rows(plan: &mut Value) {
+    if !support::declared("publisher-retired-render") {
+        return;
+    }
+    for (list, id) in [
+        ("agents", "publisher"),
+        ("skills", "publish"),
+        ("hooks", "pr-publisher-confirm"),
+    ] {
+        if let Some(rows) = plan[list].as_array_mut() {
+            rows.retain(|row| row[0] != id);
+        }
+    }
+}
+
 /// Divergence `autonomia-block-and-director-skill`: with `autonomy.mode: orchestrated` Rust plans
 /// the `director` skill on every engine and the pinned TS roster has none, so the plans agree once
 /// that one skill is taken out; without the key (or off, routine) they agree as they are.
@@ -228,6 +247,8 @@ fn director_skill_is_the_only_native_addition() -> Result<(), String> {
                     hooks.retain(|h| h[0] != "autonomy-guard");
                 }
             }
+            without_publisher_rows(&mut ts);
+            without_publisher_rows(&mut rust);
             assert_eq!(ts, rust, "{text} {engine:?}");
         }
     }
@@ -249,8 +270,13 @@ proptest! {
         let ts = NODE
             .ask(&json!({ "root": root.to_string_lossy(), "orchestrator": orchestrator, "engine": engine }))
             .map_err(TestCaseError::fail)?;
+        let mut ts = ts;
+        without_publisher_rows(&mut ts);
         match rust_plan(&root, &config, orchestrator, engine) {
-            Some(rust) => prop_assert_eq!(ts, rust, "{}", config),
+            Some(mut rust) => {
+                without_publisher_rows(&mut rust);
+                prop_assert_eq!(ts, rust, "{}", config)
+            }
             None => prop_assert!(ts.get("threw").is_some(), "rust declined, ts: {} for {}", ts, config),
         }
     }

@@ -780,22 +780,20 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    if get(config, "harness").and_then(|h| get(h, "publisher")) != Some(&JsValue::Bool(false)) {
-        merge_into(
-            &mut s,
-            registration(
+    merge_into(
+        &mut s,
+        registration(
+            pre,
+            Some("Bash"),
+            vec![hook(
                 pre,
-                Some("Bash"),
-                vec![hook(
-                    pre,
-                    "pr-publisher-confirm",
-                    None,
-                    10.0,
-                    "navori: pr-publisher-confirm",
-                )],
-            ),
-        );
-    }
+                "pr-publisher-confirm",
+                None,
+                10.0,
+                "navori: pr-publisher-confirm",
+            )],
+        ),
+    );
     if is_agent_enabled(config, "scout") {
         merge_into(
             &mut s,
@@ -1030,4 +1028,28 @@ pub fn build_claude_settings(
         s.insert("enabledPlugins", JsValue::Object(enabled));
     }
     Ok(JsValue::Object(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_claude_settings;
+    use crate::config::effective_config;
+    use crate::js_json::{JsValue, parse};
+    use crate::render::harness_files::filter_inventory;
+    use crate::render::harness_plan::resolve_harness_plan;
+
+    // Divergence: publisher-retired-render-cli
+    // Divergence: publisher-retired-render
+    #[test]
+    fn the_pr_hook_is_registered_whatever_the_obsolete_publisher_key_says() {
+        for text in [r#"{"name":"demo"}"#, r#"{"harness":{"publisher":false}}"#] {
+            let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+            let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+            let settings = build_claude_settings(&config, &plan, &[])
+                .ok()
+                .and_then(|s| s.stringify(Some(2)))
+                .unwrap_or_default();
+            assert!(settings.contains("pr-publisher-confirm"), "{text}");
+        }
+    }
 }

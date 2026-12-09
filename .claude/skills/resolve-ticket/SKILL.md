@@ -11,7 +11,7 @@ metadata:
   maxWordsComposed: 1049
 ---
 
-<!-- navori:managed id="resolve-ticket" hash="c826b7d2" version="0.12.3" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="resolve-ticket" hash="a5122ed0" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # resolve-ticket — 6-phase pipeline
 
 ## Pipeline
@@ -25,7 +25,7 @@ Agents and skills chained by objective gates: what one phase pays for in tokens 
 | 3 · Design | `solution-design` skill + ONE fresh-context `auditor` challenge | Only on an architectural signal (orchestration table), a `proceed-differently` verdict, or level 2 → skill `plan-advanced`. Produces `solution_<scope>.md` + `solution_review_<scope>.md`. **Gate: your verdict READY / CONCERNS / BLOCKED** — `CONCERNS` records the risk and moves on, only `BLOCKED` stops. No signal → straight to 4. |
 | 4 · Implementation | ONE `implementer` agent, `verify-before-done` inside it, then `scribe` when `markdownRequests` is non-empty | Reads audit (if 2 ran) → solution (if 3 ran) → applicable skill; the encargo opens with `workplan: <feature>`. Produces `impl_<feature>.json` with fresh evidence (R2); scribe renders `impl_<feature>.md` and applies `markdownRequests` (R5, R7). Accepted level-3 work may opt into the parallel lifecycle only under the currently supported native Codex 0.162.1 contract; serial is default. Both producers finish before serial render/checks and independent review. Corrections and accepted next milestones need fresh claims and an explicit successor run after both predecessor terminal records; see the canonical guide at https://github.com/UlisesCm/navori-harness/blob/main/docs/scribe-parallel.md. **Gate: `bun run check:fast` green in the turn.** No evidence → back here. |
 | 5 · Review | `reviewer` agent + `review-diff` skill | `review_<feature>.md` — the complete diff, including the `scribe`'s commit when it ran. Two-pass; Pass 1 fails → `CHANGES_REQUESTED`, back to 4. `APPROVED` → continue. |
-| 6 · Publish | `publisher` agent | PR created and its URL to the user; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
+| 6 · Publish | you, following the `publish` skill | PR created and its URL to the user; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
 
 ## Phase 2 fan-out
 
@@ -47,11 +47,11 @@ A ticket (bug or feature, from any board) describes a SYMPTOM and often ships a 
 - **Phase 2 fires only on its disparadores** — never skipped because you "already understood the ticket" when it does fire, and never invented when it doesn't: the audit is for the implementer, and for you in 3 days.
 - **No PR without `APPROVED`.**
 - **A verdict that opens no work doesn't wait for approval:** report it with its evidence, stop — asking permission to do nothing turns a finished pipeline into a stalled one. Only `proceed` / `proceed-differently` hold for the user, right before code gets written.
-- **A tracker comment is opt-in, per cycle, on request** — `publisher` drafts and posts it only when the user asks; the pipeline never assumes one is wanted.
+- **A tracker comment is opt-in, per cycle, on request** — the `publish` skill drafts and posts it only when the user asks; the pipeline never assumes one is wanted.
 
 ## Before declaring done
 
-- A cycle that proceeded ends with a PR via `publisher` and its URL to the user.
+- A cycle that proceeded ends with a PR via the `publish` skill and its URL to the user.
 - A cycle closed at phase 2 ends with its verdict + evidence and no PR.
 - Either way, the outcome saved to memory.
 <!-- /navori:managed id="resolve-ticket" -->

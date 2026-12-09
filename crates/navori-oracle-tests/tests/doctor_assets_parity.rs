@@ -311,6 +311,33 @@ fn strip(value: Value) -> Value {
     }
 }
 
+/// The pinned TS still knows the `publisher` role; dev retired it (spec 0075 R4), so the TS answer
+/// of the two scans that name it is rewritten to the roster Rust renders: no `publisher` row in
+/// `modelProfile`, and the compact-advice note naming the reviewer dispatch.
+fn without_publisher(scan: &str, value: Value) -> Value {
+    match (scan, value) {
+        ("modelProfile", Value::Array(rows)) => Value::Array(
+            rows.into_iter()
+                .filter(|row| row["agent"] != "publisher")
+                .collect(),
+        ),
+        ("controlGaps", Value::Array(rows)) => Value::Array(
+            rows.into_iter()
+                .map(|mut row| {
+                    if let Some(reason) = row["reason"].as_str() {
+                        row["reason"] = Value::from(
+                            reason
+                                .replace("after a publisher dispatch", "after a reviewer dispatch"),
+                        );
+                    }
+                    row
+                })
+                .collect(),
+        ),
+        (_, other) => other,
+    }
+}
+
 fn opt<T: Into<Value>>(value: Option<T>) -> Value {
     value.map_or(Value::Null, Into::into)
 }
@@ -614,7 +641,13 @@ fn check_in(case: &Case, layout: &Layout) -> Result<(), String> {
                     failures.push(format!("{scan}: ts threw {reply}; rust answered {rust}"));
                     continue;
                 };
-                let (ts_v, rust_v) = (strip(ok.clone()), strip(rust));
+                let ts_v = strip(ok.clone());
+                let ts_v = if support::declared("publisher-retired-doctor") {
+                    without_publisher(scan, ts_v)
+                } else {
+                    ts_v
+                };
+                let rust_v = strip(rust);
                 if is_trivial(&ts_v) && case.hits.contains(&scan) {
                     failures.push(format!("{scan}: expected a finding, ts replied {ts_v}"));
                 }

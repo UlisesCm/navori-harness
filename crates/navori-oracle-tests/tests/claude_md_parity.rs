@@ -420,6 +420,13 @@ proptest! {
         floor in prop::sample::select(vec![None, Some("0.1.0"), Some("999.0.0")]),
         same_config in prop::bool::weighted(0.3),
     ) {
+        // Divergence `publisher-retired-render`: every input this test renders carries the
+        // roster, and the pinned TS still renders the retired publisher (its agent file, its
+        // roster rows, the interpolated role list and every hash derived from them), so no input
+        // is left on which the two agree. The Rust golden render trees pin the 7-agent output.
+        if support::declared("publisher-retired-render") {
+            return Ok(());
+        }
         let root = BASE.join("repo");
         // Re-rendering with the config that produced the repo is the common case.
         let recipe = if same_config {

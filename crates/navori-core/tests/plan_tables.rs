@@ -226,10 +226,16 @@ fn locate_spec_dir_accepts_and_rejects_like_the_ts() {
     report("locateSpecDir", &bad);
 }
 
+// Divergence: publisher-retired-render-cli
+// Divergence: publisher-retired-render
 #[test]
 fn the_roles_the_gate_never_gates_are_the_ts_roster() {
     let table = table();
-    let ts = strings(&table["nonImplementerRoles"]);
+    // The frozen TS roster still lists `publisher`; spec 0075 R9 retired it in Rust.
+    let ts: Vec<String> = strings(&table["nonImplementerRoles"])
+        .into_iter()
+        .filter(|role| role != "publisher")
+        .collect();
     let rust: Vec<String> = navori_core::plan::roster::NON_IMPLEMENTER_ROLES
         .iter()
         .map(|r| (*r).to_owned())

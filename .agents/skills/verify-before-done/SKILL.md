@@ -1,12 +1,12 @@
 ---
 name: verify-before-done
-description: 'Use when about to declare a task done — the Iron Law of task closure: no success claim without fresh evidence from the command that backs it. Applies to implementer, reviewer, publisher and any response that declares "done".'
+description: 'Use when about to declare a task done — the Iron Law of task closure: no success claim without fresh evidence from the command that backs it. Applies to implementer, reviewer, the publishing main session and any response that declares "done".'
 metadata:
   type: behavior
-  maxWords: 663
+  maxWords: 712
 ---
 
-<!-- navori:managed id="verify-before-done-base" hash="ff2cfa76" version="0.13.0" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="verify-before-done-base" hash="4b14a413" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # Verify Before Done
 
 ## The Iron Law
@@ -15,7 +15,7 @@ metadata:
 NO COMPLETION CLAIMS WITHOUT FRESH VERIFICATION EVIDENCE
 ```
 
-No run THIS TURN, no claim. "Should work", "previous run was green", "trivial" and "the subagent said done" are inference.
+No fresh run, no claim; a cached green for the same bytes (`PASS (cached …)`, reported as cached) is fresh. "Should work", "previous run was green", "trivial" and "the subagent said done" are inference.
 
 ## Gate function
 
@@ -25,7 +25,7 @@ BEFORE claiming "done / ready / approved" (`implementer`: `done -> impl_<feature
 
 | Claim | Required output | Not sufficient |
 |---|---|---|
-| `bun run check:fast` / `bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets` green | Full command run this turn, exit 0; at session close, `navori receipt check --feature <feature> --include-consumed --json` with `"status":"ok"` and `"fresh":true` | "ran it before" |
+| `bun run check:fast` / `bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets` green | Full command run for these bytes (or its cached green, reported as cached), exit 0; reviewed route at session close, `navori receipt check --feature <feature> --include-consumed --json` with `"status":"ok"` and `"fresh":true` | "ran it before" |
 | Gate answered `PASS (cached <date> … sha256 <hash>)` | Report it as cached, with date and log hash: a time shortcut, never review evidence | Claiming it as a fresh run |
 | Bug fixed | Reproduce the original symptom and see it NOT happen | "code changed, assumed fixed" |
 | PR creatable | Pre-flight THIS TURN: not on the protected base branch, `gh auth status`, receipt `"status":"ok"` (`navori receipt check …`; if the installed CLI lacks it, use the repository-built CLI); direct change, your own run. No clean working tree required | "the branch has commits" |
@@ -45,7 +45,7 @@ A failure is **introduced (demonstrated)**, **pre-existing (demonstrated)**, or 
 
 ## Session close (session owner only)
 
-A subagent's `done -> <file>` closes no session. Owner, before closing:
+A subagent's `done -> <file>` closes no session. **Direct path** (level 0/1, no critical area, no receipt): no `progress/` or history write-up; the evidence lives in the PR body, so steps 2-4 do not apply. Reviewed route, owner, before closing:
 
 1. **Gate**: cite a fresh receipt, else rerun the full gate or record the debt.
 2. **Summary**: session summary in memory: changes + gate status.

@@ -60,8 +60,13 @@ interface HookRun {
 }
 
 /** A `PreToolUse` Bash payload from the MAIN thread: no `agent_id`. */
-function bash(command: string): Record<string, unknown> {
-  return { session_id: SESSION, tool_name: "Bash", tool_input: { command } };
+function bash(command: string, permissionMode = "default"): Record<string, unknown> {
+  return {
+    session_id: SESSION,
+    tool_name: "Bash",
+    permission_mode: permissionMode,
+    tool_input: { command },
+  };
 }
 
 /** The same command fired from INSIDE a subagent: the host sends a real id. */
@@ -69,20 +74,29 @@ function fromSubagent(command: string): Record<string, unknown> {
   return { ...bash(command), agent_id: "a1613f237ec433d42", agent_type: "publisher" };
 }
 
-function runHook(shell: HookShell, payload: Record<string, unknown>): HookRun {
+function runHook(
+  shell: HookShell,
+  payload: Record<string, unknown>,
+  green: boolean = false,
+): HookRun {
   const cwd = mkdtempSync(join(tmpdir(), "navori-prpilot-"));
   mkdirSync(join(cwd, ".claude"), { recursive: true });
+  // Spec 0075 R10: the hook asks `navori gate probe --full`. A shim first on PATH makes the answer
+  // deterministic: exit 0 is a green full gate for these bytes, anything else is a miss.
+  const bin = join(cwd, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(bin, "navori"), `#!/bin/sh\nexit ${green ? 0 : 1}\n`, { mode: 0o755 });
   const r = spawnSync(shell, [hookPath], {
     input: JSON.stringify(payload),
     encoding: "utf-8",
-    env: { ...process.env, CLAUDE_PROJECT_DIR: cwd },
+    env: { ...process.env, CLAUDE_PROJECT_DIR: cwd, PATH: `${bin}:${process.env.PATH ?? ""}` },
   });
   return { code: r.status ?? -1, stdout: r.stdout ?? "" };
 }
 
 /** Run under every available shell and assert they agree (#391). */
-function run(payload: Record<string, unknown>): HookRun {
-  return acrossShells((shell) => runHook(shell, payload));
+function run(payload: Record<string, unknown>, green: boolean = false): HookRun {
+  return acrossShells((shell) => runHook(shell, payload, green));
 }
 
 /** The `ask` verdict as the host would parse it. */
@@ -102,15 +116,15 @@ function verdictOf(r: HookRun): { decision?: string; reason: string } {
 }
 
 describe.runIf(runsBash && hasJq)("pr-publisher-confirm.sh — eleva el PR abierto a mano", () => {
-  it("pide confirmación y nombra al publisher", () => {
+  it("pide confirmación sin verde del gate completo y nombra el comando que lo produce", () => {
     const r = run(bash('gh pr create --base main --title "fix: x" --body "y"'));
     expect(r.code).toBe(0);
     const v = verdictOf(r);
     expect(v.decision).toBe("ask");
     // El texto ES la señal de ruteo: un "¿estás seguro?" sin el cómo es un
     // impuesto, y el usuario aprende a descartarlo sin leer.
-    expect(v.reason).toContain("publisher");
-    expect(v.reason).toContain("Agent tool");
+    expect(v.reason).toContain("navori gate full");
+    expect(v.reason).not.toContain("publisher");
   });
 
   it("ve el `gh pr create` detrás de un `git push &&`", () => {
@@ -122,12 +136,29 @@ describe.runIf(runsBash && hasJq)("pr-publisher-confirm.sh — eleva el PR abier
     expect(verdictOf(r).decision).toBe("ask");
   });
 
-  it("NUNCA bloquea — el exit es 0 incluso cuando eleva", () => {
-    // La condición que decide si esto puede existir. Una sesión donde el
-    // operador prohíbe subagentes no puede alcanzar al publisher, y un hook que
-    // ahí impidiera abrir PRs costaría más que la desviación que corrige.
+  it("deja pasar en silencio a la sesión principal con el verde completo (spec 0075 R10)", () => {
+    const r = run(bash('gh pr create --base main --title "t"'), true);
+    expect(r.code).toBe(0);
+    expect(r.stdout.trim()).toBe("");
+  });
+
+  it("el verde no cubre a un subagente ni a `--head`: ahí sigue preguntando", () => {
+    expect(verdictOf(run(fromSubagent("gh pr create --title t"), true)).decision).toBe("ask");
+    expect(verdictOf(run(bash("gh pr create --head other --title t"), true)).decision).toBe("ask");
+    expect(verdictOf(run(bash("gh pr create -H other --title t"), true)).decision).toBe("ask");
+  });
+
+  it("no bloquea donde el host puede preguntar; sin prompt y sin verde rechaza con exit 2", () => {
+    // La condición que decide si esto puede existir: donde hay prompt la decisión es del humano
+    // (exit 0 + ask). Donde no lo hay (bypassPermissions, dontAsk, plan, modo desconocido) un PR sin
+    // verde no pasa en silencio.
     for (const cmd of ["gh pr create", 'gh pr create --title "x"']) {
       expect(run(bash(cmd)).code).toBe(0);
+      for (const mode of ["bypassPermissions", "dontAsk", "plan", "unknown-mode"]) {
+        const r = run(bash(cmd, mode));
+        expect(r.code, mode).toBe(2);
+        expect(r.stdout.trim()).toBe("");
+      }
     }
   });
 });
@@ -328,12 +359,6 @@ describe.runIf(runsBash)("Codex actual hook-to-principal mediation (0050 E3)", (
 });
 
 describe.runIf(runsBash)("pr-publisher-confirm.sh — y se calla en todo lo demás", () => {
-  it("no dice nada cuando el PR viene de un subagente", () => {
-    const r = run(fromSubagent('gh pr create --base main --title "t"'));
-    expect(r.code).toBe(0);
-    expect(r.stdout.trim()).toBe("");
-  });
-
   it.each([
     ["gh pr view 703 --json state", "otro subcomando de gh pr"],
     ["gh issue create --title x", "crear un issue no es abrir un PR"],

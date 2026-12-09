@@ -248,7 +248,7 @@ describe("RECOMMENDED_MODELS", () => {
     expect(RECOMMENDED_MODELS.implementer).toBe("sonnet");
     expect(RECOMMENDED_MODELS.reviewer).toBe("sonnet");
     expect(RECOMMENDED_MODELS.scout).toBe("sonnet");
-    expect(RECOMMENDED_MODELS.publisher).toBe("haiku");
+    expect(RECOMMENDED_MODELS.scribe).toBe("haiku");
   });
 
   // Covers: R42
@@ -269,7 +269,7 @@ describe("RECOMMENDED_EFFORT", () => {
     expect(RECOMMENDED_EFFORT.orchestrator).toBe("xhigh");
     expect(RECOMMENDED_EFFORT.implementer).toBe("medium");
     expect(RECOMMENDED_EFFORT.scout).toBe("medium");
-    expect(RECOMMENDED_EFFORT.publisher).toBe("low");
+    expect(RECOMMENDED_EFFORT.scribe).toBe("low");
   });
 
   it("covers the same agent roles as the model profile", () => {

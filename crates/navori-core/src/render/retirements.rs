@@ -105,7 +105,8 @@ pub const RETIRED_AGENTS: &[Retired] = &[
     retired("explorer", Some("scout"), "explorer-base"),
     retired("researcher", Some("scout"), "researcher-base"),
     retired("ticket-audit", Some("auditor"), "ticket-audit-base"),
-    retired("commit-pr-pilot", Some("publisher"), "commit-pr-pilot-base"),
+    retired("commit-pr-pilot", Some("publish"), "commit-pr-pilot-base"),
+    retired("publisher", None, "publisher-base"),
 ];
 
 /// A retired plugin's asset is on disk, or a unit id would leave its directory.
@@ -982,6 +983,54 @@ mod tests {
             4,
             "{:?}",
             out.warnings
+        );
+    }
+
+    // Divergence: publisher-retired-render
+    // Divergence: publisher-retired-render-cli
+    /// Spec 0075 R9: the retired `publisher` agent goes when navori wrote it intact, loses only
+    /// its managed block when the user added text, and stays when hand-edited.
+    #[test]
+    fn the_retired_publisher_agent_follows_the_authorship_test() {
+        let config = config(OFF);
+        let intact = run(
+            BTreeMap::from([(
+                ".claude/agents/publisher.md".to_owned(),
+                block("publisher-base", false),
+            )]),
+            &config,
+        );
+        assert_eq!(
+            intact
+                .removals
+                .iter()
+                .map(|r| r.rel_path.as_str())
+                .collect::<Vec<_>>(),
+            [".claude/agents/publisher.md"]
+        );
+        let user = run(
+            BTreeMap::from([(
+                ".claude/agents/publisher.md".to_owned(),
+                format!("{}# mine\n", block("publisher-base", false)),
+            )]),
+            &config,
+        );
+        assert!(user.removals.is_empty());
+        assert_eq!(user.strips[0].content, "# mine\n");
+        let open = block("publisher-base", false)
+            .replace("<!-- /navori:managed id=\"publisher-base\" -->", "");
+        let edited = run(
+            BTreeMap::from([(".claude/agents/publisher.md".to_owned(), open)]),
+            &config,
+        );
+        assert!(edited.removals.is_empty() && edited.strips.is_empty());
+        assert!(
+            edited
+                .warnings
+                .iter()
+                .any(|w| w == "kept .claude/agents/publisher.md \u{2014} modified file"),
+            "{:?}",
+            edited.warnings
         );
     }
 

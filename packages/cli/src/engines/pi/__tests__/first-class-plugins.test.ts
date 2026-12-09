@@ -26,7 +26,7 @@ import { load as loadExtension } from "./fixtures/load-extension.ts";
 import { extendWithOrchestratorBlocks, rolePluginProse } from "../plugin-projection.ts";
 import { loadEnabledPlugins, type LoadedPlugin } from "../../../lib/config/plugins.ts";
 import { PI_EXTENSION_SOURCE, renderPiExtensionSource } from "../extension-source.ts";
-import { piKnowledgeGrants, piRoleTools } from "../knowledge-tools.ts";
+import { piKnowledgeGrants } from "../knowledge-tools.ts";
 
 interface Tool {
   execute: (
@@ -419,6 +419,11 @@ describe("Pi plugin projection", () => {
     return { dir, config };
   }
   const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), "utf8");
+  /** Stands in for the harness render, which owns the `publish` skill file the plugin sub-blocks extend. */
+  const seedPublishSkill = (dir: string): void => {
+    mkdirSync(join(dir, ".agents/skills/publish"), { recursive: true });
+    writeFileSync(join(dir, ".agents/skills/publish/SKILL.md"), "# Publish\n");
+  };
   const hookPaths = (dir: string): string[] =>
     (JSON.parse(read(dir, ".pi/navori.json")) as { hooks: Array<{ path: string }> }).hooks.map(
       (hook) => hook.path,
@@ -427,9 +432,12 @@ describe("Pi plugin projection", () => {
   // Covers: R12
   it("plugin skills and prose projected since codex absent", () => {
     const { dir, config } = project(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
+    seedPublishSkill(dir);
     renderPiEngine(dir, config, { hookBindings: [GUARD] });
-    // The skill that extends the publisher role is a sub-block of Pi's own role file.
-    expect(read(dir, ".pi/agents/publisher.md")).toContain("GitHub comments and reviews (`gh`)");
+    // The comment contract extends the `publish` skill (the publisher role is retired, spec 0075 R9).
+    expect(read(dir, ".agents/skills/publish/SKILL.md")).toContain(
+      "GitHub comments and reviews (`gh`)",
+    );
     // Plugin protocol blocks ride in the context file Pi writes.
     expect(read(dir, "AGENTS.md")).toContain("Textual provider: tgrep");
   });
@@ -463,7 +471,11 @@ describe("Pi plugin projection", () => {
   // Covers: R12
   it("disabling a plugin prunes its Pi outputs", () => {
     const on = project(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
+    seedPublishSkill(on.dir);
     renderPiEngine(on.dir, on.config, { hookBindings: [GUARD] });
+    expect(read(on.dir, ".agents/skills/publish/SKILL.md")).toContain(
+      "GitHub comments and reviews (`gh`)",
+    );
     const off = NavoriConfigSchema.parse({
       ...on.config,
       plugins: { gh: { enabled: false }, tgrep: { enabled: false } },
@@ -471,7 +483,7 @@ describe("Pi plugin projection", () => {
     renderPiEngine(on.dir, off, { hookBindings: [GUARD] });
     expect(existsSync(join(on.dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(false);
     expect(existsSync(join(on.dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(false);
-    expect(read(on.dir, ".pi/agents/publisher.md")).not.toContain(
+    expect(read(on.dir, ".agents/skills/publish/SKILL.md")).not.toContain(
       "GitHub comments and reviews (`gh`)",
     );
     expect(read(on.dir, ".pi/navori/hooks/guard-destructive.sh")).not.toContain(
@@ -551,18 +563,18 @@ describe("Pi plugin projection", () => {
     expect(JSON.stringify(piKnowledgeGrants(both))).not.toContain("mem_save");
     // A role outside the grant has no knowledge tool in its Pi tool list.
     expect(piKnowledgeGrants(both).scribe).toBeUndefined();
-    // Publisher is a parent role (#1496): no grant and no tool list.
+    // Publisher is retired (spec 0075 R9): no grant.
     expect(piKnowledgeGrants(both)).not.toHaveProperty("publisher");
-    expect(piRoleTools("publisher", piKnowledgeGrants(both))).toEqual([]);
   });
 
   // Covers: R12
-  it("acli and gh publisher skills land in the rendered publisher role, as their rows say", () => {
+  it("acli and gh comment contracts land in the rendered publish skill, as their rows say", () => {
     const { dir, config } = project(["pi"], { acli: { enabled: true }, gh: { enabled: true } });
+    seedPublishSkill(dir);
     renderPiEngine(dir, config);
-    const publisher = read(dir, ".pi/agents/publisher.md");
-    expect(publisher).toContain("GitHub comments and reviews (`gh`)");
-    expect(publisher).toContain("acli");
+    const publish = read(dir, ".agents/skills/publish/SKILL.md");
+    expect(publish).toContain("GitHub comments and reviews (`gh`)");
+    expect(publish).toContain("acli");
     for (const key of [
       piParityKey("plugin-skill", "acli/acli-comment-channel-publisher"),
       piParityKey("plugin-skill", "gh/gh-comment-channel-publisher"),

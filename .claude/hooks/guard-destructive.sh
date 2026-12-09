@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:0a725c5c4a2bf830bea5b55754df93ee7a804957f15313db2c06e37bff928db1 impl=sha256:56315564ba4115a75d67e27cf30acfae5bffac9f2811b25ef8907d42d16ad96b
-# navori:managed start id="guard-destructive-base" hash="33b71fa8" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:11c400e71fa47ec3d6fcb85587cc512d11ffe8abc65d6bf5a84f5d4c533adad3 impl=sha256:56315564ba4115a75d67e27cf30acfae5bffac9f2811b25ef8907d42d16ad96b
+# navori:managed start id="guard-destructive-base" hash="fc680c5f" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -851,6 +851,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .agents/skills/plan-advanced/SKILL.md
 .agents/skills/plan-simple/SKILL.md
 .agents/skills/playwright-cli/SKILL.md
+.agents/skills/publish/SKILL.md
 .agents/skills/quality-attributes/SKILL.md
 .agents/skills/rebase-rerender/SKILL.md
 .agents/skills/resolve-ticket/SKILL.md
@@ -868,7 +869,6 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/agents/auditor.md
 .claude/agents/implementer.md
 .claude/agents/orchestrator.md
-.claude/agents/publisher.md
 .claude/agents/reviewer.md
 .claude/agents/scout.md
 .claude/agents/scribe.md
@@ -907,6 +907,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/skills/master-plan/SKILL.md
 .claude/skills/plan-advanced/SKILL.md
 .claude/skills/plan-simple/SKILL.md
+.claude/skills/publish/SKILL.md
 .claude/skills/quality-attributes/SKILL.md
 .claude/skills/resolve-ticket/SKILL.md
 .claude/skills/review-diff/SKILL.md
@@ -922,7 +923,6 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .pi/agents/architect.md
 .pi/agents/auditor.md
 .pi/agents/implementer.md
-.pi/agents/publisher.md
 .pi/agents/reviewer.md
 .pi/agents/scout.md
 .pi/agents/scribe.md

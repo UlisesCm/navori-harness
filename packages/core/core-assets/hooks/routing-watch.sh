@@ -30,7 +30,7 @@
 # WHY THE THRESHOLD IS STILL "4 DISTINCT FILES". It was the objective half of a
 # routing rule that has since been withdrawn — the ladder it belonged to had its
 # threshold written in seven places that did not agree, so it was collapsed to a
-# single route: every change to source goes through implementer -> reviewer.
+# single route (since replaced by the orquestacion routing table).
 #
 # Under one route the honest threshold is ONE file, not four. What it counts is
 # now right — repo-relative, and only paths that carry behavior, from the same

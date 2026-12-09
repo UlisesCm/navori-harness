@@ -40,7 +40,7 @@ function renderRoleSource(): string {
   const listed = `${PI_ROLE_NAMES.slice(0, -1).join(", ")}, or ${PI_ROLE_NAMES.at(-1)}`;
   const description =
     `Run a bounded Navori ${listed} child in this trusted project. ` +
-    "Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.";
+    "Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.";
   return [
     names.join(" | "),
     `const ROLE_SCHEMA = Type.Unsafe<${names.join(" | ")}>({ type: "string", enum: [${names.join(", ")}] })`,

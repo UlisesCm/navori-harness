@@ -1,7 +1,9 @@
 //! `runReviewGate` (`lib/handoff/review-evidence.ts`, spec 0042 D5, spec 0070 T2): `navori gate
 //! full --review-feature <f> --review-nonce <n> --target <t>` runs the full gate for one review
 //! and records `review_<feature>.<nonce>.gate.json`, the CLI-owned proof that the finished run
-//! covered the stamped content. It reuses [`crate::gate::run::run_gate`] with `force`.
+//! covered the stamped content. It goes through [`crate::gate::run::run_gate`], which answers
+//! from a recorded green `full` for the same bytes (the gate file then carries `cached: true`,
+//! spec 0075) unless `qualityGate.reuseGreen` is false.
 //!
 //! The call is handed to the TS only before anything is written. The one exception is
 //! [`run_gate`] itself answering `Delegate` after the empty reservation exists: the reservation
@@ -65,6 +67,7 @@ fn refused(warnings: Vec<String>, message: &str) -> Reviewed {
         exit_code: 2,
         stdout: String::new(),
         stderr: format!("navori gate full: {message}"),
+        cached: None,
     })
 }
 
@@ -204,6 +207,7 @@ fn record_value(
     stamp: &Stamp,
     window: (&str, &str),
     log: (&str, &str),
+    cached: Option<&str>,
 ) -> JsValue {
     let id = &stamp.shape.identity;
     let text = JsValue::string;
@@ -229,6 +233,11 @@ fn record_value(
     o.insert("exitCode", JsValue::Number(0.0));
     o.insert("log", text(log.0));
     o.insert("logHash", text(log.1));
+    if let Some(at) = cached {
+        // Spec 0075: answered by a recorded green for these exact bytes; `log` is that run's.
+        o.insert("cached", JsValue::Bool(true));
+        o.insert("cachedAt", text(at));
+    }
     JsValue::Object(o)
 }
 
@@ -245,7 +254,9 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
     let started_at = iso_now();
     let ran = run_gate(&GateRun {
         kind: GateKind::Full,
-        force: true,
+        // Spec 0075: a green `full` for these exact bytes and command answers; a red is never
+        // recorded, so it never matches. `qualityGate.reuseGreen: false` forces the run.
+        force: false,
         cwd: Path::new(&ready.root.cwd),
         process_cwd: Path::new(req.host.process_cwd),
         env: req.host.env,
@@ -273,7 +284,11 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     if !identity_matches(req, &ready.root, &ready.stamp) {
         return say("review content changed during the gate");
     }
-    let Some(log) = completed_log(&done.stdout) else {
+    let cached = done.cached.as_deref();
+    let Some(log) = cached
+        .map(|hit| hit.log.as_str())
+        .or_else(|| completed_log(&done.stdout))
+    else {
         return say("gate returned no completed run log");
     };
     let log_path = resolve(&ready.root.cwd, log);
@@ -288,6 +303,7 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
         &ready.stamp,
         (started_at, &iso_now()),
         (log, &sha256(&bytes)),
+        cached.map(|hit| hit.ts.as_str()),
     );
     let Some(content) = record.stringify(None) else {
         return say("review gate unavailable");

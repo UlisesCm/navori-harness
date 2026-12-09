@@ -554,27 +554,24 @@ export function buildClaudeSettings(
     },
   });
 
-  // The PR-routing hook delegates to publisher, so it must disappear
-  // with that configurable agent rather than leave a dead route (#769).
-  if (config.harness?.publisher !== false) {
-    settings = deepMerge(settings, {
-      hooks: {
-        PreToolUse: [
-          {
-            matcher: "Bash",
-            hooks: [
-              {
-                type: "command",
-                command: claudeHookCommand("PreToolUse", PR_PUBLISHER_HOOK_DEST),
-                timeout: 10,
-                statusMessage: "navori: pr-publisher-confirm",
-              },
-            ],
-          },
-        ],
-      },
-    });
-  }
+  // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+  settings = deepMerge(settings, {
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: "Bash",
+          hooks: [
+            {
+              type: "command",
+              command: claudeHookCommand("PreToolUse", PR_PUBLISHER_HOOK_DEST),
+              timeout: 10,
+              statusMessage: "navori: pr-publisher-confirm",
+            },
+          ],
+        },
+      ],
+    },
+  });
 
   // Spec 0039 R40: dispatching `general-purpose` is raised to `ask` naming the
   // `scout`, so it only exists while the scout does (same dependency as the PR

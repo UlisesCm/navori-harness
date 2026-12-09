@@ -1516,6 +1516,19 @@ mod tests {
         Ok(())
     }
 
+    // Divergence: publisher-retired-doctor-cli
+    // Divergence: publisher-retired-doctor
+    #[test]
+    fn the_retired_publisher_agent_is_listed_on_disk() -> Result<(), Unmodeled> {
+        let t = Temp::new("retired-publisher");
+        t.write(".claude/agents/publisher.md", "hand written");
+        let found = scan_retired_assets(&t.0)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, ".claude/agents/publisher.md");
+        assert_eq!(found[0].reason, Some("foreign"));
+        Ok(())
+    }
+
     // Covers: R76
     #[test]
     fn retired_plugin_leftovers_list_blocks_and_delegate_scripts() -> Result<(), Unmodeled> {

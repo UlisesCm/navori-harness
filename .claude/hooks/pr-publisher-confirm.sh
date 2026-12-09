@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:2d634742968333c20a98b4ed284aeb773352f6f38cbc04e917e8dd7a606dcfb8 impl=sha256:2582c797b931e09ec9c27abf9c28408e4b5b948fb7683160d2ccc5386a2c8e25
-# navori:managed start id="pr-publisher-confirm-base" hash="30c8e32a" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:cf87f50998e2bbe00b7ebee94fbed54c743eec74aa7908645f3c4b9f33b1869a impl=sha256:83b6c148cef542dd591123909190be2175ee3142571a7c035fc35f152aa4d44f
+# navori:managed start id="pr-publisher-confirm-base" hash="b2662f95" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -15,22 +15,16 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
 fi
 # navori:native-runtime end
 #
-# PreToolUse(Bash): a `gh pr create` that did NOT come from the
-# `publisher` is raised to a user confirmation.
+# PreToolUse(Bash): a `gh pr create` without a green full gate for
+# the bytes it publishes is raised to a user confirmation.
 #
-# WHY (#705): the publisher is the single owner of commit+PR, and it is invoked on
-# 15% of the PRs this harness opens. The rate is not uniform — one park repo
-# runs at 48%, and the repo that PUBLISHES the publisher sat at 0 of 101. The
-# confound was checked and does not hold: in the sessions where subagents were
-# demonstrably available and used, the publisher was still never called. The publisher
-# is not skipped; its antechamber is never entered, because `gh pr create` falls
-# out of whatever the main agent was already doing and nothing interrupts it.
-#
-# So this hook interrupts, and does no more than that. It does NOT block: a
-# session where the operator forbids subagents has no way to reach the publisher,
-# and a hook that made PRs impossible there would be worse than the deviation it
-# corrects. `ask` keeps the decision with the human while removing the one thing
-# measured to fail — a layer that only suggests.
+# WHY (spec 0075 R10): opening a PR from the main session asks nothing when a green `full` gate
+# exists for the bytes being published (`navori gate probe --full`: clean tree, record of
+# `qualityGate.full`). Without it the call asks, naming the missing gate and the command that
+# produces it (`navori gate full`). A subagent always asks. It does NOT block where the host can
+# show a prompt: `ask` keeps the decision with the human. Where it cannot (bypassPermissions,
+# dontAsk, plan, unknown mode) a missing green is refused with exit 2 and never passes silently.
+# The hook id stays `pr-publisher-confirm` (the publisher it was named after is retired).
 # Blocking classification (#1117):
 #   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
 #     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
@@ -1129,43 +1123,49 @@ esac
 
 navori_pr_agent=$(payload_field agent_id)
 [ -n "$navori_pr_agent" ] || navori_pr_agent=$(payload_field subagent_id)
-if [ -n "$navori_pr_agent" ]; then
+
+# Spec 0075 R10: a main session passes when `navori gate probe --full` finds a green `full` gate for
+# the clean tree. A subagent never does: it always falls through to the ask. Read only; any failure
+# (no navori on PATH, an older CLI answering exit 2, a crash) is a miss, so the probe can only ever
+# skip the prompt for bytes the green covers. Every GIT_* is scrubbed except GIT_INDEX_FILE.
+navori_pr_full_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_index=${GIT_INDEX_FILE:-}
+  case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  env \
+    -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
+    -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
+    -u GIT_IMPLICIT_WORK_TREE -u GIT_GRAFT_FILE -u GIT_INDEX_FILE \
+    -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_PREFIX \
+    -u GIT_SHALLOW_FILE -u GIT_COMMON_DIR \
+    ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
+    navori gate probe --full >/dev/null 2>&1
+}
+# `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
+# bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
+navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
+navori_pr_names_head=0
+[[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
-  navori_audit_reason="el PR viene de un subagente"
+  navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
 
 navori_audit_verdict="ask"
-navori_audit_reason="PR abierto fuera del publisher"
+navori_audit_reason="PR sin verde del gate completo"
 
-# `ask` routes the call to the user instead of resolving it. The reason is what
-# they read, so it says what the publisher adds and how to get it — a prompt that
-# only says "are you sure" is a tax, not a routing signal.
-#
-# jq builds it: the reason travels inside JSON and a hand-rolled string would
-# break on the first quote. No jq (not preinstalled on macOS) → stay silent
-# rather than emit malformed JSON, which the host rejects with a wall of schema
-# text that teaches the user to ignore this hook.
-command -v jq >/dev/null 2>&1 || exit 0
+# The reason is ONE plain line (no quote, backslash or newline), so it travels inside JSON without
+# jq or node: the verdict is the same on every extraction lane.
+navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
 
-# The message lands in its own assignment rather than inline in the jq call.
-# A heredoc nested inside `"$( ... )"` is parsed by the shell BEFORE the quoted
-# delimiter takes effect for the outer context, so the apostrophe in "repo's"
-# and the backticks around `gh pr create` opened quotes that were never closed
-# and the file failed `bash -n` outright. Caught by the syntax check; it would
-# have shipped a hook that cannot run to every repo in the park.
-navori_pr_reason=$(cat <<'MSG'
-[navori] this `gh pr create` does not come from the publisher.
-
-The publisher is the single owner of commit+PR: it applies the title/body format
-this repo uses and runs the git/gh pre-flight before opening anything.
-
-Delegate it with the Agent tool (subagent_type: publisher), or confirm to
-open this PR by hand — a rollout PR, a revert, or a session where subagents are
-unavailable are all legitimate reasons to do so.
-MSG
-)
-
-jq -cn --arg reason "$navori_pr_reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
-exit 0
+# `ask` only where the host SHOWS a hook ask (default, acceptEdits, auto; same rule as
+# `nv_unreadable_asks`). Anywhere else a missing green must not pass silently: refuse on stderr.
+if nv_unreadable_asks; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$navori_pr_reason"
+  exit 0
+fi
+echo "$navori_pr_reason" >&2
+navori_audit_verdict="block"
+exit 2
 # navori:managed end id="pr-publisher-confirm-base"

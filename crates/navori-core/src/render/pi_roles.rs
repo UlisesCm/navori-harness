@@ -16,8 +16,12 @@ pub const PI_ROLE_NAMES: [&str; 6] = [
 ];
 
 /// `PI_PARENT_ROLES` (#1496): rendered as `.pi/agents/<role>.md` with `tools: []` for the parent
-/// session to follow, never dispatched as a child.
-pub const PI_PARENT_ROLES: [&str; 1] = ["publisher"];
+/// session to follow, never dispatched as a child. Empty since spec 0075 R9: publishing is the
+/// `publish` skill, not a role.
+pub const PI_PARENT_ROLES: [&str; 0] = [];
+
+/// Parent roles retired by spec 0075: a navori-owned `.pi/agents/<role>.md` still on disk is removed.
+pub const PI_RETIRED_PARENT_ROLES: [&str; 1] = ["publisher"];
 
 /// `isPiChildRole`.
 #[must_use]

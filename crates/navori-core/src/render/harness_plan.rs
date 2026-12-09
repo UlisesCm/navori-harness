@@ -21,13 +21,12 @@ pub struct RosterAgent {
 }
 
 /// `ROSTER_AGENTS` (`CORE_AGENTS`), in order.
-pub const ROSTER_AGENTS: [RosterAgent; 8] = [
+pub const ROSTER_AGENTS: [RosterAgent; 7] = [
     roster("orchestrator", None),
     roster("implementer", None),
     roster("reviewer", Some("workspace-write")),
     roster("scout", Some("workspace-write")),
     roster("auditor", Some("workspace-write")),
-    roster("publisher", None),
     roster("scribe", Some("workspace-write")),
     roster("architect", Some("workspace-write")),
 ];
@@ -41,7 +40,8 @@ const fn roster(id: &'static str, sandbox: Option<&'static str>) -> RosterAgent 
 }
 
 /// `ROSTER_CORE_SKILLS`.
-pub const CORE_SKILLS: [&str; 7] = [
+pub const CORE_SKILLS: [&str; 8] = [
+    "publish",
     "verify-before-done",
     "debug-failure",
     "review-diff",
@@ -459,9 +459,8 @@ pub fn resolve_harness_plan(
     if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
         hooks.push("autonomy-guard");
     }
-    if is_agent_enabled(config, "publisher") {
-        hooks.push("pr-publisher-confirm");
-    }
+    // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+    hooks.push("pr-publisher-confirm");
     if is_agent_enabled(config, "scout") {
         hooks.push("general-purpose-confirm");
     }
@@ -499,7 +498,7 @@ pub fn resolve_harness_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::{GATED_HOOK_IDS, is_hook_enabled, resolve_harness_plan};
+    use super::{GATED_HOOK_IDS, ROSTER_AGENTS, is_hook_enabled, resolve_harness_plan};
     use crate::js_json::{JsValue, parse};
     use crate::render::assets;
 
@@ -530,6 +529,23 @@ mod tests {
             assert!(
                 is_hook_enabled(&on, id, None),
                 "{id} is off with every opt-in"
+            );
+        }
+    }
+
+    // Divergence: publisher-retired-render-cli
+    // Divergence: publisher-retired-render
+    #[test]
+    fn the_roster_has_no_publisher_and_the_pr_hook_does_not_depend_on_it() {
+        assert_eq!(ROSTER_AGENTS.len(), 7);
+        assert!(ROSTER_AGENTS.iter().all(|a| a.id != "publisher"));
+        for text in ["{}", r#"{"harness":{"publisher":false}}"#] {
+            let plan = resolve_harness_plan(&config(text), None, true, Some("claude"));
+            assert!(plan.agents.iter().all(|a| a.id != "publisher"), "{text}");
+            assert!(plan.skills.iter().any(|s| s.id == "publish"), "{text}");
+            assert!(
+                plan.hooks.iter().any(|h| h.id == "pr-publisher-confirm"),
+                "{text}"
             );
         }
     }

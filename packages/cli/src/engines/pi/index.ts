@@ -77,7 +77,7 @@ import {
 import type { LoadedPlugin } from "../../lib/config/plugins.ts";
 import { deriveMcpTools } from "../claude/agent-mcp-tools.ts";
 import { tc } from "../../lib/i18n.ts";
-import { isPiChildRole, isPiParentRole } from "./role-tools.ts";
+import { PI_RETIRED_PARENT_ROLES, isPiChildRole, isPiParentRole } from "./role-tools.ts";
 import {
   PI_KNOWLEDGE_READONLY,
   piKnowledgeGrants,
@@ -632,7 +632,12 @@ export function preparePiEngine(
   const removals: CollectedPlan["removals"] = [];
   if (existsSync(agentDir)) {
     for (const name of readdirSync(agentDir)) {
-      if (!name.endsWith(".md") || desiredAgents.has(name) || !isPiRenderedRole(name.slice(0, -3)))
+      const role = name.slice(0, -3);
+      if (
+        !name.endsWith(".md") ||
+        desiredAgents.has(name) ||
+        !(isPiRenderedRole(role) || (PI_RETIRED_PARENT_ROLES as readonly string[]).includes(role))
+      )
         continue;
       const path = join(agentDir, name);
       if (

@@ -13,6 +13,8 @@ import { loadPlugin } from "../config/plugins.ts";
 
 const PUBLISHER_PATH = resolve(getCoreRoot(), "core-assets", "agents", "publisher.md");
 
+const PUBLISH_SKILL_TARGET = ".claude/skills/publish/SKILL.md";
+
 function readPublisher(): string {
   return readFileSync(PUBLISHER_PATH, "utf-8");
 }
@@ -45,20 +47,25 @@ describe("comment contract and channel sub-blocks", () => {
     expect(body).toMatch(/report back the resulting URL or id/i);
   });
 
-  it("gh plugin injects a channel sub-block into publisher.md", () => {
+  // Spec 0075: the publisher agent left the render; the channel sub-blocks inject into the
+  // `publish` skill instead.
+  it("gh plugin injects a channel sub-block into the publish skill", () => {
     const gh = loadPlugin("gh");
-    const skill = gh.skillAssets.find((s) => s.injectInto === ".claude/agents/publisher.md");
-    expect(skill, "gh plugin has no skills[] entry injecting into publisher.md").toBeDefined();
+    const skill = gh.skillAssets.find((s) => s.injectInto === PUBLISH_SKILL_TARGET);
+    expect(skill, "gh plugin has no skills[] entry injecting into the publish skill").toBeDefined();
     expect(skill!.id).toContain("publisher");
     const content = readFileSync(skill!.absPath, "utf-8");
     expect(content).toContain("--body-file");
     expect(content).toContain("-F body=@");
   });
 
-  it("acli plugin injects a channel sub-block into publisher.md requiring ADF for mentions and forbidding Jira writes via the Atlassian MCP", () => {
+  it("acli plugin injects a channel sub-block into the publish skill requiring ADF for mentions and forbidding Jira writes via the Atlassian MCP", () => {
     const acli = loadPlugin("acli");
-    const skill = acli.skillAssets.find((s) => s.injectInto === ".claude/agents/publisher.md");
-    expect(skill, "acli plugin has no skills[] entry injecting into publisher.md").toBeDefined();
+    const skill = acli.skillAssets.find((s) => s.injectInto === PUBLISH_SKILL_TARGET);
+    expect(
+      skill,
+      "acli plugin has no skills[] entry injecting into the publish skill",
+    ).toBeDefined();
     expect(skill!.id).toContain("publisher");
     const content = readFileSync(skill!.absPath, "utf-8");
     expect(content).toMatch(/--body-adf/);

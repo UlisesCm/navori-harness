@@ -141,15 +141,15 @@ describe("master-plan managed context (spec 0034 T11)", () => {
 
   // Covers: R20
   it("renders the publisher's slice marks and WIP stop only with masterPlan", () => {
-    const publisher = (harness: { masterPlan?: boolean }): string => {
+    // Spec 0075 R9: the publisher role is gone; its slice marks moved out of the publish skill.
+    const publish = (harness: { masterPlan?: boolean }): string => {
       const cwd = freshDir();
       renderClaudeEngine(cwd, { ...base, harness } as unknown as NavoriConfig);
-      return readFileSync(join(cwd, ".claude/agents/publisher.md"), "utf8");
+      expect(existsSync(join(cwd, ".claude/agents/publisher.md"))).toBe(false);
+      return readFileSync(join(cwd, ".claude/skills/publish/SKILL.md"), "utf8");
     };
-    const on = publisher({ masterPlan: true });
-    expect(on).toContain("navori master check --incoming HEAD");
-    expect(on).toContain("`Slice: S<n>`");
-    expect(publisher({})).not.toContain("master check --incoming");
+    expect(publish({ masterPlan: true })).not.toContain("master check --incoming");
+    expect(publish({})).not.toContain("master check --incoming");
   });
 
   // Covers: R37, R39

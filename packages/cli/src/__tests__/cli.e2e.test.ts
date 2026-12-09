@@ -114,7 +114,9 @@ describe("CLI e2e — happy paths", () => {
     expect(config.models?.implementer).toBe("sonnet");
     expect(config.models?.reviewer).toBe("sonnet");
     expect(config.models?.scout).toBe("sonnet");
-    expect(config.models?.publisher).toBe("haiku");
+    expect(config.models?.scribe).toBe("haiku");
+    // Spec 0075 R9: the retired publisher role is no longer seeded.
+    expect(config.models?.publisher).toBeUndefined();
     // ...and the frontmatter interpolates it into the agent files.
     expect(readFileSync(join(repo, ".claude/agents/implementer.md"), "utf-8")).toContain(
       "model: sonnet",

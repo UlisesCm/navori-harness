@@ -644,7 +644,7 @@ pub fn evaluate(
     let mut total = String::new();
     if main_thread
         && threshold > 0
-        && subagent == "publisher"
+        && subagent == "reviewer"
         && read_first_line(host, &mark).is_empty()
         && host.on_path("node")
     {

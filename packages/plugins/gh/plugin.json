@@ -37,8 +37,7 @@
     {
       "id": "gh-comment-channel-publisher",
       "file": "skills/gh-comment-channel.md",
-      "recommendedAgent": "publisher",
-      "injectInto": ".claude/agents/publisher.md"
+      "injectInto": ".claude/skills/publish/SKILL.md"
     }
   ]
 }
