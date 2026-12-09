@@ -533,8 +533,6 @@ mod tests {
         }
     }
 
-    // Divergence: publisher-retired-render-cli
-    // Divergence: publisher-retired-render
     #[test]
     fn the_roster_has_no_publisher_and_the_pr_hook_does_not_depend_on_it() {
         assert_eq!(ROSTER_AGENTS.len(), 7);

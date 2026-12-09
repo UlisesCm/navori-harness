@@ -1516,8 +1516,6 @@ mod tests {
         Ok(())
     }
 
-    // Divergence: publisher-retired-doctor-cli
-    // Divergence: publisher-retired-doctor
     #[test]
     fn the_retired_publisher_agent_is_listed_on_disk() -> Result<(), Unmodeled> {
         let t = Temp::new("retired-publisher");

@@ -1185,7 +1185,6 @@ mod pi_health_tests {
         assert_eq!(clean.map(|h| h.map(|h| h.is_clean())), Ok(Some(true)));
     }
 
-    // Divergence: pi-version-floor-health
     #[test]
     fn the_version_floor_and_prereleases_are_judged_like_the_ts() {
         for (stdout, unverified) in [

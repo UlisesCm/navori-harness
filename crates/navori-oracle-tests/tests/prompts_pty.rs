@@ -530,13 +530,6 @@ fn remove_enter_takes_the_default_no() {
 /// Steps 4 and 9: `y` (any case) removes, with the tree `--yes` gives.
 #[test]
 fn remove_y_gives_the_yes_tree() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let world = remove_world("remove-yes", Side::Rust, "es");
     let mut command = Command::new(rust_bin());
     world.configure(&mut command, &["remove", REMOVED, "--yes"]);
@@ -585,13 +578,6 @@ fn remove_without_a_terminal_names_yes() {
 /// R2: an English config asks in English, and `y` removes.
 #[test]
 fn remove_asks_in_the_config_language() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let ts = remove_with(Side::Ts, "en", "Remove 'codegraph'?", b"y");
     let rust = remove_with(Side::Rust, "en", "Remove 'codegraph'?", b"y");
     assert_eq!(
@@ -735,13 +721,6 @@ fn edited_block_kept(tree: &[String], id: &str) -> bool {
 /// Spec step 5: the first gate choice applies what does not conflict and keeps every edit.
 #[test]
 fn sync_skip_conflicts_matches_the_ts() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let run = sync_parity("en", &[], &[(GATE, ENTER)]);
     assert_eq!(run.code, 0, "{}", run.seen);
     assert!(edited_block_kept(&run.tree, SYNC_BLOCK_A), "{}", run.seen);
@@ -767,13 +746,6 @@ fn sync_abort_writes_nothing_and_exits_zero() {
 /// Spec step 5: "interactive" from the gate resolves block by block, then file by file.
 #[test]
 fn sync_interactive_from_the_gate_matches_the_ts() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let run = sync_parity(
         "en",
         &[],
@@ -791,13 +763,6 @@ fn sync_interactive_from_the_gate_matches_the_ts() {
 /// and tree.
 #[test]
 fn sync_interactive_flag_keeps_one_block_and_accepts_the_other() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let run = sync_parity(
         "en",
         &["--interactive"],
@@ -852,13 +817,6 @@ fn sync_ctrl_c_after_the_first_block_writes_nothing() {
 /// from the TS's "yes"): the pending write stays pending.
 #[test]
 fn sync_gate_enter_takes_the_default_no() {
-    // Divergence `publisher-retired-render`: the TS side renders the retired publisher (agent
-    // file, roster rows, role list and every hash derived from them), so its plan rows and its
-    // final tree differ from Rust's 7-agent render on every fixture; no input is left on which the
-    // two agree. The Rust tests of the divergence pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return;
-    }
     let question = "Apply changes?";
     let rust = sync_with(Side::Rust, "en", false, &[], &[(question, ENTER)]);
     assert_eq!(rust.code, 0, "{}", rust.seen);

@@ -425,16 +425,6 @@ proptest! {
         let reply = NODE
             .ask(&json!({ "kind": "projection", "root": dir, "config": config, "catalog": path }))
             .map_err(TestCaseError::fail)?;
-        // Divergence `publisher-retired-render`: the pinned TS still projects a `publisher` row;
-        // the roster Rust renders has no such agent, so the row is dropped from the TS answer.
-        let reply = match reply {
-            Value::Array(rows) if support::declared("publisher-retired-render") => Value::Array(
-                rows.into_iter()
-                    .filter(|row| row["nativeName"] != "publisher")
-                    .collect(),
-            ),
-            other => other,
-        };
         prop_assert_eq!(reply, Value::Array(rust.iter().map(row_json).collect()));
     }
 }
