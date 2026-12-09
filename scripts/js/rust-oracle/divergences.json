@@ -645,5 +645,19 @@
       "crates/navori-cli/tests/render.rs::render_all_conflict_markers_are_an_error_row_and_write_nothing"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "pi-source-hash-ownership",
+    "ref": "spec 0071 R6",
+    "introducedBy": "d158bf5f97c67493481302e4543b1a6d562b8db9",
+    "reason": "Rust decides ownership of .pi/extensions/navori.ts by its content hash alone and never spawns Node; the TS also parses the payload with Node's stripTypeScriptTypes. A source whose hash is right but that does not parse is owned by Rust and foreign for the TS. A CI test parses the rendered extension over its real input variants instead.",
+    "kind": "module",
+    "tests": [
+      "pi_owned_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
+    ],
+    "rustOnly": true
   }
 ]
