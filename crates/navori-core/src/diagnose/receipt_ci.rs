@@ -851,10 +851,18 @@ fn verify(
 
         // A later run on the same SHA may skip the tests (a non-`full` label, #1564): a run whose
         // required jobs all succeeded or were skipped, with at least one skipped, is passed
-        // over. The newest of the rest decides, and a pending one is awaited.
+        // over. A cancelled run is passed over too while another run of the SHA is not
+        // cancelled (#1968: two runs of one push, one cancelled). The newest of the rest decides,
+        // and a pending one is awaited.
+        let cancelled =
+            |run: &Run| run.status == "completed" && run.conclusion.as_deref() == Some("cancelled");
+        let live = runs.iter().find(|run| !cancelled(run));
         let mut decisive: Option<&Run> = None;
         for run in &runs {
-            if run.status == "completed" && run.conclusion.as_deref() != Some("cancelled") {
+            if live.is_some() && cancelled(run) {
+                continue;
+            }
+            if run.status == "completed" && !cancelled(run) {
                 match poll.jobs_of(run)? {
                     JobsOf::Failed(message) => return done("no-evidence", message),
                     JobsOf::Jobs(jobs) if ran_no_tests(&jobs) => continue,
@@ -865,8 +873,8 @@ fn verify(
             break;
         }
 
-        // Every run skipped the tests: the newest one gives the reason.
-        let run = decisive.or_else(|| runs.first());
+        // Every run skipped the tests: the newest one that was not cancelled gives the reason.
+        let run = decisive.or(live).or_else(|| runs.first());
         if let Some(run) = run.filter(|r| r.status == "completed") {
             result.run_id = Some(run.id);
             result.run_attempt = Some(run.attempt);
