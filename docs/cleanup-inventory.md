@@ -233,7 +233,7 @@ Tiempos: medidos cuando se midió en CI o en esta sesión; el resto está marcad
 |---|---|---|---|---|---|---|
 | `qualityGate.fast` | `check:fast`: format, lint, typecheck, `check:dup`, `check:ast` | hook `quality-gate-pre-commit` antes de commit; `navori gate fast` | est. <1 min; pasos de CI de 0–2 s | local | 21 (hook) | conservar |
 | `nativeHooks` | `scripts/git-hooks/pre-commit`, instalado por `prepare` | cada commit humano | igual que `fast` | local | — | conservar |
-| `qualityGate.scoped` | `check:scoped`: `fast` + links, render, assets, doc budgets, blame-ignore, size | local; skill `scoped-gate` | est. 2–4 min | aceptación de slice | 6 (skill) | conservar; revisar solape con `full` |
+| `qualityGate.scoped` | `check:scoped`: `fast` + links, render, assets, doc budgets, blame-ignore, typecheck | local; skill `scoped-gate` | est. 2–4 min | aceptación de slice | 6 (skill) | conservar; revisar solape con `full` |
 | `qualityGate.affected` | `test:affected` | local; CI job `affected` | CI 3.9 min (medido, 1 muestra) | PR | 2 | conservar |
 | `qualityGate.docs` | `check:links`, `check:doc-budgets`, 3 tests de dirección y comandos | local | medido: links 1 s; budgets <1 s; tests est. <1 min | local | 3 archivos | conservar; es barato |
 | `qualityGate.full` | `check` completo, incluido `test:coverage` | CI en push a dev, PR a main y PR a dev con `full`; local manual | CI ≈4 min de pared (shards 2.1–3.5 min en paralelo; merge 0.3–0.4) | PR (≤10 min) | 7 (coverage) | conservar; único gate con cobertura completa |
