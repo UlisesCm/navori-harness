@@ -288,6 +288,21 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_gitignore_is_removed_unless_its_engine_or_state_remains() {
+        let block = "# navori:managed start id=\"nested-gitignore-harness\" hash=\"0\" version=\"0.12.2\" source=\"@navori/core\"\nprogress/\n# navori:managed end id=\"nested-gitignore-harness\"\n";
+        let dir = fixture("nested");
+        write(&dir, ".codex/.gitignore", block);
+        let gone = plan(&dir, &[".codex"], &["claude"]).expect("plan");
+        assert_eq!(gone.remove, [".codex/.gitignore"]);
+        let enabled = plan(&dir, &[".codex"], &["claude", "codex"]).expect("plan");
+        assert!(enabled.remove.is_empty() && enabled.keep.is_empty());
+        write(&dir, ".codex/progress/state.json", "{}");
+        let state = plan(&dir, &[".codex"], &["claude"]).expect("plan");
+        assert!(state.remove.is_empty(), "state still needs the file");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_symlinked_root_is_never_walked() {
         let dir = fixture("root-link");
         write(&dir, "outside/a.md", "x");

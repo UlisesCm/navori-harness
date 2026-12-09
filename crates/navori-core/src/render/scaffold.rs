@@ -59,7 +59,11 @@ pub fn scaffold_kind_of(rel: &str) -> ScaffoldKind {
         _ => "",
     };
     let mut kind = ScaffoldKind {
-        style: style_of_extension(ext),
+        style: if base == ".gitignore" {
+            Some(CommentStyle::Shell)
+        } else {
+            style_of_extension(ext)
+        },
         frontmatter: false,
         shebang: false,
         seeded_zone: None,
