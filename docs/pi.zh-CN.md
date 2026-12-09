@@ -8,10 +8,10 @@ Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资
 
 ## 要求与设置
 
-- 最低支持的 Pi 版本：**1.1.0**
-- 已测试的 Pi 版本：**1.4.0**
+- 最低支持的 Pi 版本：**1.4.0**
+- 已测试的 Pi 版本：**1.8.0**
 
-最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力仅在 1.4.0 上验证过。Pi 1.1–1.3 会加载完整扩展，但 `navori_subagent` 会拒绝子进程，并提示“请升级 Pi”。
+最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
 
 以下情况会将 Pi 视为**未经验证**：版本低于最低版本、属于预发布版本（例如 `1.2.0-rc.1`），或报告的版本无法解析。未经验证的 Pi 只会以写入阻止模式加载扩展：`bash`、`edit`、`write` 和 `powershell` 会被阻止；`read`、`grep`、`find` 和 `ls` 保持可用；每个进程首次遇到被阻止的调用时会显示一条提示；并且不会注册 `navori_subagent`。高于最低版本的稳定版仍获准使用；目前没有声明最高版本，因此若后续版本出现不兼容，会通过发布新版本处理。
 
@@ -47,7 +47,7 @@ navori render --apply
 | `handoff-consumer` | enforced | 会检查带有明确 feature 的 reviewer `navori_subagent` 调用。直接 shell 和工具调用可以绕过它。 |
 | `analytic-write-tools` | advisory | 按角色设置的工具允许列表只是模型可见的能力，并不是操作系统、文件系统或网络沙箱。Scout 和 reviewer 仍保留 `write`。 |
 | `local-skill-discovery` | enforced | `project.localSkills` 会投影为 `.agents/skills/<id>` 下的指针；仅在未启用 Codex 时写入。 |
-| `acceptance-evidence` | enforced | 扩展会将宿主观察到的 Pi 内置 bash 退出结果（父会话、子会话及嵌套调用；Pi 1.1.0+）记录为 workplan 证据。设置了 `PI_SESSION_ID` 时，若没有该证据，`plan update` 会拒绝将状态设为 `cumplido`。此机制会关闭失败：若 bash 工具被替换、缺少 `exit_code` 或阶段目录不受包含，则不会记录任何内容。 |
+| `acceptance-evidence` | enforced | 扩展会将宿主观察到的 Pi 内置 bash 退出结果（父会话、子会话及嵌套调用；Pi 1.4.0+）记录为 workplan 证据。设置了 `PI_SESSION_ID` 时，若没有该证据，`plan update` 会拒绝将状态设为 `cumplido`。此机制会关闭失败：若 bash 工具被替换、缺少 `exit_code` 或阶段目录不受包含，则不会记录任何内容。 |
 | `repeat-failure-advice` | advisory | 内置 bash 连续出现三次相同失败后，会附加一条建议。它不会阻止操作或更改结果；缺少 `exit_code` 时也不会显示。 |
 | `compact-advice` | unsupported | 没有任何 Pi 绑定运行 compact-advice，因此不会注入上下文大小建议；Pi 在父会话中发布，没有 publisher 派发。 |
 | `general-purpose-confirm` | unsupported | Pi 的 `navori_subagent` 角色列表有六个固定角色，没有可确认的 general-purpose 角色。 |
@@ -578,7 +578,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 
 ## 无凭据端到端测试结果
 
-自动化通过以下命令在固定版本的 Pi 1.4.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
+自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
 
 明确列出的限制：
 
@@ -633,6 +633,6 @@ Navori 不会读取、复制、生成、刷新或记录 Pi 的 `auth.json`，也
 10. 在 TUI 对话框中确认 PR，并检查对话框显示的正文。
 11. 关闭验收标准：`navori plan update <feature> --progress A<n>=cumplido`。只有记录了证据后此命令才会成功。
 
-当前状态：实时冒烟测试已于 2026-10-12 使用 Pi 1.1.0 运行（第 4 次运行，GREEN；第 1–3 次为 RED，已由 #1301/#1302 修复）。尚未在经过测试的 Pi 1.4.0 上重复。证据记录在 [evals.md](../specs/0048-pi-paridad/evals.md) 中。
+当前状态：实时冒烟测试已于 2026-10-12 使用 Pi 1.1.0 运行（第 4 次运行，GREEN；第 1–3 次为 RED，已由 #1301/#1302 修复）。尚未在经过测试的 Pi 1.8.0 上重复。证据记录在 [evals.md](../specs/0048-pi-paridad/evals.md) 中。
 
 有关要求以及实施/review 状态，请参见 [Pi 引擎规范](../specs/0040-pi-engine/requirements.md)和 [Pi first 规范](../specs/0047-pi-first/requirements.md)。

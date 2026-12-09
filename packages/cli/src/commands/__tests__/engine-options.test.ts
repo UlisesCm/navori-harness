@@ -10,7 +10,7 @@ describe("engine pickers", () => {
   ] as const) {
     it(`${name} offers every schema engine, pi included`, () => {
       expect(options.map((o) => o.value).sort()).toEqual([...ENGINES].sort());
-      expect(options.find((o) => o.value === "pi")?.label).toContain("Pi >= 1.1.0");
+      expect(options.find((o) => o.value === "pi")?.label).toContain("Pi >= 1.4.0");
     });
   }
 });
