@@ -2325,6 +2325,7 @@ mod tests {
     }
 
     // Covers: R9
+    // Divergence: obsolete-publisher-keys-doctor-cli
     #[test]
     fn the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent() {
         let cfg = config(

@@ -77,5 +77,20 @@
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "obsolete-publisher-keys-doctor-cli",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "spec 0075 R9",
+    "introducedBy": "03051a25a1c4056da8278e6def1a34ec7b3e5261",
+    "reason": "doctor lists the retired publisher keys (harness.publisher and its model/effort entries) as obsolete keys with no effect; the frozen TS retired the role but never gained that note, and it will not.",
+    "rustTests": [
+      "crates/navori-core/src/diagnose/doctor_assets.rs::the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent"
+    ],
+    "cases": {
+      "doctor:no-session-state-en": "sha256:5e23936c4a68a7b88d3bb54e01fbd8f14313e374dee02e9808d6804536296bf5",
+      "doctor:no-session-state-es": "sha256:93d5a44911fd5691929f7af3732aaedfd01d13eead19c20edafe4e52ea7cc8eb"
+    }
   }
 ]
