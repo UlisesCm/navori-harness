@@ -164,12 +164,12 @@ pub(crate) fn parse_flags(args: &[OsString], entry: &Command) -> Option<Flags> {
 }
 
 /// Parses `args` (`render …`) of a single-repo render, resolving `--cwd` against `base`. `--all`
-/// and `--verbose` are not this path's: `None` delegates (`--all` has its own, see
-/// [`crate::render_all`]).
+/// is not this path's: `None` delegates (it has its own, see [`crate::render_all`]). `--verbose`
+/// without `--all` is accepted and ignored, as in the TS (its `run` only reads it under `--all`).
 #[must_use]
 pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<RenderArgs> {
     let flags = parse_flags(args, entry)?;
-    if flags.all || flags.verbose {
+    if flags.all {
         return None;
     }
     let cwd = match flags.cwd {

@@ -127,6 +127,8 @@
       "progress:tracked-apply-json": "sha256:b844a1042c76b47273ff27e19c60c83ed5758aeba1c7f08295fa4f014fce9bb0",
       "progress:tracked-json": "sha256:707fc07ae4533e801ebb087cda1ccb7975c6dc36763b8eae4744c2d5361ec4d8",
       "progress:unignored-json": "sha256:707fc07ae4533e801ebb087cda1ccb7975c6dc36763b8eae4744c2d5361ec4d8",
+      "render:verbose-single-repo": "sha256:707fc07ae4533e801ebb087cda1ccb7975c6dc36763b8eae4744c2d5361ec4d8",
+      "render:verbose-single-repo-apply": "sha256:4d05ff4ea23ef1c00b983330767bd17dac44a61417325a9f3dba8903365f6389",
       "prune:apply": "sha256:4d05ff4ea23ef1c00b983330767bd17dac44a61417325a9f3dba8903365f6389",
       "prune:apply-dry-run": "sha256:304c421a9711b240341d26fe3449686baf131e5618264292f14fba9db22278e3",
       "prune:apply-json": "sha256:b844a1042c76b47273ff27e19c60c83ed5758aeba1c7f08295fa4f014fce9bb0",
