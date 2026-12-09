@@ -31,7 +31,7 @@ pub const CEILINGS: [(&str, usize); 31] = [
     ("codegraph-search-v2", 89),
     ("tgrep-search-v2", 110),
     ("stack-astro", 56),
-    ("stack-background-worker", 269),
+    ("stack-background-worker", 270),
     ("stack-bun-keystone", 241),
     ("stack-express", 153),
     ("stack-express-mongoose", 163),

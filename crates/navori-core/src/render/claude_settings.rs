@@ -1038,8 +1038,6 @@ mod tests {
     use crate::render::harness_files::filter_inventory;
     use crate::render::harness_plan::resolve_harness_plan;
 
-    // Divergence: publisher-retired-render-cli
-    // Divergence: publisher-retired-render
     #[test]
     fn the_pr_hook_is_registered_whatever_the_obsolete_publisher_key_says() {
         for text in [r#"{"name":"demo"}"#, r#"{"harness":{"publisher":false}}"#] {

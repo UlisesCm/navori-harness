@@ -1171,8 +1171,6 @@ mod tests {
         );
     }
 
-    // Divergence: publisher-retired-render
-    // Divergence: publisher-retired-render-cli
     /// Spec 0075 R9: the retired `publisher` agent goes when navori wrote it intact, loses only
     /// its managed block when the user added text, and stays when hand-edited.
     #[test]

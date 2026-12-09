@@ -24,6 +24,7 @@ vi.mock("../refresh.ts", async () => {
 vi.mock("../../lib/primitives/update-notice.ts", () => ({
   fetchLatestVersion: mocks.fetchLatest,
   installPlan: mocks.plan,
+  globalPrefix: () => process.env.npm_config_prefix,
 }));
 vi.mock("../../lib/render/bundled-assets.ts", () => ({ readCliVersion: () => "1.0.0" }));
 vi.mock("node:child_process", () => ({ spawnSync: mocks.spawn }));

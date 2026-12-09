@@ -222,13 +222,6 @@ fn rust_settings(text: &str, synthetic: &[String]) -> Option<String> {
         .stringify(Some(2))
 }
 
-/// Whether the config sets `harness.publisher` to `false`, the one input the pinned TS answers
-/// with a different hook list.
-fn publisher_key_is_false(config: &str) -> bool {
-    serde_json::from_str::<Value>(config)
-        .is_ok_and(|v| v["harness"]["publisher"] == Value::Bool(false))
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(400))]
 
@@ -239,12 +232,6 @@ proptest! {
             .ask(&json!({ "config": config, "synthetic": synthetic, "dir": DIR.to_string_lossy() }))
             .map_err(TestCaseError::fail)?;
         if ts.get("invalid").is_some() {
-            return Ok(());
-        }
-        // Divergence `publisher-retired-render`: Rust registers the pr-publisher-confirm hook
-        // whatever `harness.publisher` says (the role is gone, the hook now decides the PR on the
-        // full green); the pinned TS drops it when the key is false, so that input is left out.
-        if support::declared("publisher-retired-render") && publisher_key_is_false(&config) {
             return Ok(());
         }
         let rust = rust_settings(&config, &synthetic);

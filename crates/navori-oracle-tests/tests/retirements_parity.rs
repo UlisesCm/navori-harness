@@ -424,25 +424,11 @@ fn retired_registries_match() -> Result<(), String> {
     let ts = NODE.ask(&json!({ "op": "registry" }))?;
     let row =
         |r: &navori_core::render::retirements::Retired| json!([r.id, r.successor, r.claude_marker]);
-    let mut ts = ts;
-    let mut rust = json!([
+    let rust = json!([
         RETIRED_SKILLS.iter().map(row).collect::<Vec<_>>(),
         RETIRED_HOOKS.iter().map(row).collect::<Vec<_>>(),
         RETIRED_AGENTS.iter().map(row).collect::<Vec<_>>(),
     ]);
-    // Divergence `publisher-retired-render`: Rust retires the `publisher` agent (it has no
-    // successor) and sends `commit-pr-pilot` to the `publish` skill. The pinned TS knows neither,
-    // so its `commit-pr-pilot` successor is rewritten and Rust's `publisher` row is left out.
-    if support::declared("publisher-retired-render") {
-        if let Some(rows) = ts[2].as_array_mut() {
-            for row in rows.iter_mut().filter(|r| r[0] == "commit-pr-pilot") {
-                row[1] = json!("publish");
-            }
-        }
-        if let Some(rows) = rust[2].as_array_mut() {
-            rows.retain(|r| r[0] != "publisher");
-        }
-    }
     if ts != rust {
         return Err(first_difference(&ts, &rust));
     }

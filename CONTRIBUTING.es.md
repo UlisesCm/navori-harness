@@ -54,7 +54,7 @@ Hay dos niveles:
 
 1. **`bun check` desde la raíz del monorepo.** Es un alias de `qualityGate.full` en
    `navori.config.json`, que es **el único lugar** donde vive el gate: de ahí salen los bloques
-   managed de `CLAUDE.md` y el comando que corre el `publisher`. No lo transcribas aquí ni
+   managed de `CLAUDE.md` y el gate de PR de la skill `publish`. No lo transcribas aquí ni
    en ningún otro archivo — una segunda copia es una copia que se desincroniza, y ya pasó
    (`repo-config-gate.test.ts` existe por eso; ver el detalle al final de esta sección).
 
@@ -402,7 +402,7 @@ ninguna decisión.
 Un último número que el reporte nombra y conviene tener presente al escribir prosa managed: **cada
 subagente recarga `CLAUDE.md` + las project rules desde cero** en su propio contexto (Claude Code,
 "What loads at startup"; solo `omitClaudeMd` lo evita). No hay multiplicador fijo —el ticket decide
-cuántos agentes corren— pero un ciclo implementer→reviewer→publisher paga ese archivo una vez por
+cuántos agentes corren— pero un ciclo implementer→reviewer paga ese archivo una vez por
 agente, además de la sesión principal. **Es un hecho de Claude, no portable**: un subagente de
 Codex se lanza desde su propio archivo de agente con `developer_instructions` obligatorias, así que
 el reporte omite esa línea cuando `engines` no incluye `claude`.

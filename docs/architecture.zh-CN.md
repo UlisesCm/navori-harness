@@ -229,7 +229,7 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 
 - **更精简的 `AGENTS.md`：**Codex 会省略 skills 索引（它会原生列出 skills），将 agent roster 缩成一个分句，并且只在 `orquestacion.md` 中出现一次 `qualityGate.full`。
 - **目录过旧时不降低模型档位：**由旧 Codex 客户端写入的目录不会降低已 render 的模型。同系列中版本高于目录的 `previous` 会保留。
-- **subagent 的 Engram 写入守卫：**`engram-write-guard` 按角色实施策略。`auditor` 可以读取并保存（`mem_save`）；`implementer`、`reviewer`、`scout` 只能读取；`architect`、`publisher`、`scribe` 无权访问；其他角色只能读取。拒绝访问时以 `exit 2` 退出。缺少 `jq` 或 `node` 时 hook 也会阻止；没有 engram 的仓库中 hook 不生效。
+- **subagent 的 Engram 写入守卫：**`engram-write-guard` 按角色实施策略。`auditor` 可以读取并保存（`mem_save`）；`implementer`、`reviewer`、`scout` 只能读取；`architect`、`scribe` 无权访问；其他角色只能读取。拒绝访问时以 `exit 2` 退出。缺少 `jq` 或 `node` 时 hook 也会阻止；没有 engram 的仓库中 hook 不生效。
 
 ## 7. 退役插件
 
