@@ -374,6 +374,13 @@ the entire registry (preview mode unless `--apply` is set).
 - `qualityGate.nativeHooks` (boolean): declares that the project's native pre-commit already runs `fast`; the `quality-gate-pre-commit` hook skips only its gate step.
 - `plugins.<id>.nativeHook` (boolean): The native git hook runs the check for that plugin, so its hook is not registered (the scripts are still installed).
 
+## Config keys for Codex sandbox and secret reads
+
+Both are opt-in; without them the render is unchanged.
+
+- `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, default `"danger-full-access"`): the `sandbox_mode` written to `.codex/config.toml`. `workspace-write` also writes `[sandbox_workspace_write]` with `network_access = false`; the full-access warning appears only with `danger-full-access`. Codex rules and hooks still cover only terminal commands.
+- `permissions.denySecretReads` (boolean, default `false`): adds `Read` deny rules to `.claude/settings.json`: `Read(**/.env)` and `Read(**/.env.*)` (so `.env.local`, `.env.production`, `.env.*.local`), followed by the `!` carve-outs `Read(!**/.env.example)`, `Read(!**/.env.sample)` and `Read(!**/.env.template)` that keep templates readable. Claude Code treats a deny pattern starting with `!` as a gitignore negation of the earlier `path` rules in the same list (see [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); an allow rule cannot do that. The rules cover Claude's file tools (best effort for Grep/Glob) and the Bash commands Claude Code can analyze, not an OS boundary: use the sandbox for that. Claude only: Codex and Pi have no path-read permission, so `render` warns under Codex.
+
 ## `progress/current.md` size limit
 
 `progress/current.md` is loaded in every session, so it has a size limit. The pre-commit hook

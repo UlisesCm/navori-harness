@@ -384,6 +384,13 @@ completo (preview salvo `--apply`).
 - `qualityGate.nativeHooks` (boolean): declara que el pre-commit nativo del proyecto ya corre `fast`; el hook `quality-gate-pre-commit` omite solo su paso de gate.
 - `plugins.<id>.nativeHook` (boolean): el hook git nativo corre el check de ese plugin, así que su hook no se registra (los scripts se siguen instalando).
 
+## Claves de config para el sandbox de Codex y la lectura de secretos
+
+Ambas son opt-in; sin ellas el render no cambia.
+
+- `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, por defecto `"danger-full-access"`): el `sandbox_mode` que se escribe en `.codex/config.toml`. `workspace-write` escribe además `[sandbox_workspace_write]` con `network_access = false`; el aviso de acceso total aparece solo con `danger-full-access`. Las reglas y los hooks de Codex siguen cubriendo solo comandos de terminal.
+- `permissions.denySecretReads` (boolean, por defecto `false`): agrega reglas `Read` de deny a `.claude/settings.json`: `Read(**/.env)` y `Read(**/.env.*)` (cubren `.env.local`, `.env.production`, `.env.*.local`), seguidas de las excepciones `!` `Read(!**/.env.example)`, `Read(!**/.env.sample)` y `Read(!**/.env.template)` que dejan legibles las plantillas. Claude Code trata un patrón de deny que empieza con `!` como una negación gitignore de las reglas `path` anteriores de la misma lista (ver [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); una regla allow no puede hacerlo. Las reglas cubren las herramientas de archivos de Claude (mejor esfuerzo en Grep/Glob) y los comandos Bash que Claude Code puede analizar; no son un límite del sistema operativo: para eso usa el sandbox. Solo Claude: Codex y Pi no tienen permiso de lectura por ruta, así que `render` avisa bajo Codex.
+
 ## Tope de `progress/current.md`
 
 `progress/current.md` se carga en cada sesión, así que tiene un tope. El hook pre-commit bloquea los commits de agente que lo dejan sobre el tope duro o lo hacen crecer estando ya sobre él (los commits humanos no se bloquean). `navori doctor` lo mide en bytes con los mismos topes y avisa; el hook de inicio de sesión advierte, sin bloquear, al pasar el tope suave.
