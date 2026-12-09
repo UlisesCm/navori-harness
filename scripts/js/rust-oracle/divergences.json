@@ -598,5 +598,18 @@
     "rustTests": [
       "crates/navori-core/src/diagnose/doctor_user_scope.rs::the_version_floor_and_prereleases_are_judged_like_the_ts"
     ]
+  },
+  {
+    "id": "bridge-file-path",
+    "ref": "#1964",
+    "introducedBy": "b43a6565a2c7d0a9ce51fa49fe6679de29b3db03",
+    "reason": "The Pi hook bridge sends tool_input.file_path as the absolute path Pi writes (laneExpand + resolve against cwd); the pinned TS renders the extension with the raw path minus @.",
+    "kind": "cli",
+    "cases": {
+      "pi-controls:render-apply-json": "sha256:ea7e207b71ffa9b87f00bd2fd7355058e7b19c2422ca3d3f54ed8002451cbf95"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/pi_extension.rs::the_bridge_payload_sends_the_absolute_file_path_pi_writes"
+    ]
   }
 ]

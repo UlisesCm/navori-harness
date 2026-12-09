@@ -86,6 +86,16 @@ mod tests {
         assert!(!EXTENSION_TEMPLATE.contains("const PI_MIN_VERSION = \"1.1.0\";"));
     }
 
+    // Divergence: bridge-file-path
+    #[test]
+    fn the_bridge_payload_sends_the_absolute_file_path_pi_writes() {
+        assert!(
+            EXTENSION_TEMPLATE.contains(
+                "try { toolInput.file_path = resolve(call.cwd, laneExpand(input.path)); }"
+            )
+        );
+    }
+
     #[test]
     fn lane_marker_appears_once_and_none_removes_it() {
         assert_eq!(EXTENSION_TEMPLATE.matches(LANE_MARKER).count(), 1);

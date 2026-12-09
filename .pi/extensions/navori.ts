@@ -1,4 +1,4 @@
-// navori:managed-file id="pi-extension" hash="f941e41f25e66077c7d014669857e04cdc2ae0bdccd8336c9dd988a0b2b0056a"
+// navori:managed-file id="pi-extension" hash="c69c9852f30d1a9c05d19b2d718f740f912bb8ea23e4f468ee08da41f8cb522a"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -1247,7 +1247,12 @@ function bridgePayload(call: BridgeCall): string {
   const input = isRecord(call.input) ? call.input : {};
   const toolInput: Record<string, unknown> = {};
   if (typeof input.command === "string") toolInput.command = input.command;
-  if (typeof input.path === "string") toolInput.file_path = input.path.replace(/^@/, "");
+  if (typeof input.path === "string") {
+    // The absolute path Pi writes, as Claude sends it. An invalid file URL makes laneExpand throw: keep the raw value,
+    // edit/write already went through managedLaneVerdict before runBridge, which blocks it.
+    try { toolInput.file_path = resolve(call.cwd, laneExpand(input.path)); }
+    catch { toolInput.file_path = input.path.replace(/^@/, ""); }
+  }
   if (call.toolName === "write" && typeof input.content === "string") toolInput.content = input.content;
   return JSON.stringify({
     hook_event_name: call.hookEvent,
