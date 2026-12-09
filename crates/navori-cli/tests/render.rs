@@ -1302,3 +1302,33 @@ fn single_repo_verbose_is_ignored_natively() -> TestResult {
     }
     Ok(())
 }
+
+// Covers: R5
+#[test]
+fn render_all_apply_keeps_blocks_stamped_by_a_newer_navori_byte_for_byte() -> TestResult {
+    let world = All::new("newer-markers")?;
+    let newer = world.repo("newer", Some(CONFIG))?;
+    let plain = world.repo("plain", Some(CONFIG))?;
+    let claude = "# Notes\n\n<!-- navori:managed id=\"tipado-fuerte\" hash=\"f79c1fb7\" version=\"999.0.0\" source=\"@navori/core\" -->\nFrom a newer navori.\n<!-- /navori:managed id=\"tipado-fuerte\" -->\n";
+    fs::write(newer.join("CLAUDE.md"), claude)?;
+    world.set_registry(&registry_of(&[
+        entry_json(&newer, Some("newer")),
+        entry_json(&plain, Some("plain")),
+    ]))?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!world.marker.exists(), "handed to the TS");
+    let after = fs::read_to_string(newer.join("CLAUDE.md"))?;
+    assert!(
+        after.contains(
+            "<!-- navori:managed id=\"tipado-fuerte\" hash=\"f79c1fb7\" version=\"999.0.0\" source=\"@navori/core\" -->\nFrom a newer navori.\n<!-- /navori:managed id=\"tipado-fuerte\" -->\n"
+        ),
+        "the newer block was rewritten: {after}"
+    );
+    assert!(
+        plain.join("CLAUDE.md").is_file(),
+        "the normal repo was not rendered"
+    );
+    Ok(())
+}

@@ -645,6 +645,8 @@
     "reason": "R5d: in render --all a repo whose managed files carry unresolved git conflict markers (#1660) is an error row (status error, detail 'render refused: ...' flattened to one line with the files, exit 1) and nothing is written there; the pinned TS renders over the markers as user text and reports written. The single-repo render already refuses.",
     "kind": "cli",
     "cases": {
+      "all:newer-markers-apply": "sha256:b9a2fcbff5820913d3c63db6812f9e67635129c81af91749bcf65b3673c1eb13",
+      "all:newer-markers-apply-json": "sha256:588976d99045ddb34923c0801cb89e4b996392129cece6c7e583114212e97330",
       "all:conflict-row": "sha256:b492b1fbaa34e58161f540118427e64cdb6edf4ea338c2460cb5781dfdcb44c1",
       "all:conflict-row-apply": "sha256:df167a9f9e5217004df305852a292af941c43496182f6d0989aa0e233ab43a4e"
     },
