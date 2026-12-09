@@ -158,3 +158,48 @@ fn tty_status_does_not_delegate() {
     assert!(matches!(code, 0 | 2), "exit {code}; saw:\n{seen}");
     assert!(seen.contains("navori status"), "{seen}");
 }
+
+/// Drops SGR escapes and the terminal's carriage returns, so a coloured PTY report compares with
+/// a pipe one.
+fn plain_text(text: &str) -> String {
+    let sgr = Regex::new("\x1b\\[[0-9;]*m").expect("regex");
+    sgr.replace_all(text, "").replace("\r\n", "\n")
+}
+
+/// `doctor` under a terminal answers natively (the TS is `/nonexistent`: a delegation would end
+/// in 69 or 70) and prints what a pipe prints, modulo colour (#1966).
+#[test]
+fn tty_doctor_does_not_delegate_and_matches_the_pipe() {
+    let tty = Copy::new("doctor-t");
+    let pipe = Copy::new("doctor-p");
+    for copy in [&tty, &pipe] {
+        let out = copy
+            .command(&["render", "--apply", "--json"])
+            .stdin(Stdio::null())
+            .output()
+            .expect("run");
+        assert_eq!(out.status.code(), Some(0), "setup render");
+    }
+    let piped = pipe
+        .command(&["doctor"])
+        .stdin(Stdio::null())
+        .output()
+        .expect("run");
+    let piped_text = String::from_utf8_lossy(&piped.stdout).into_owned();
+    assert!(piped_text.contains("navori doctor"), "{piped_text}");
+    let (seen, code) = tty.pty(&["doctor"]);
+    assert_eq!(
+        Some(code),
+        piped.status.code(),
+        "a terminal must not delegate; saw:\n{seen}"
+    );
+    assert!(
+        seen.contains("\x1b["),
+        "a terminal gets coloured glyphs: {seen:?}"
+    );
+    // The copies differ only in one letter of their root (same length, so the same wrapping).
+    assert_eq!(
+        plain_text(&seen).replace("doctor-t", "doctor-x"),
+        piped_text.replace("doctor-p", "doctor-x")
+    );
+}

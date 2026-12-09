@@ -253,3 +253,45 @@ fn conflict_markers_absent_leaves_sync_unchanged() -> TestResult {
     assert!(!fixture.marker.exists());
     Ok(())
 }
+
+/// Presentation does not decide the route: `FORCE_COLOR` and a non-empty `CI` (stdout a pipe) used
+/// to hand `sync` to the TS. Now the decoy never runs, the exit is 0 and the report and the tree
+/// are those of the plain pipe (#1965).
+#[test]
+fn force_color_and_ci_do_not_delegate_sync() -> TestResult {
+    let contents = |repo: &Path| -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn Error>> {
+        Ok(snapshot(repo)?
+            .into_iter()
+            .map(|(path, (_, _, content))| (path, content))
+            .collect())
+    };
+    let report = |out: &std::process::Output, repo: &Path| -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .replace(&*fs::canonicalize(repo)?.to_string_lossy(), "<repo>"))
+    };
+    let plain = Fixture::rendered("presentation-plain")?;
+    let plain_out = plain.run(&["sync", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(plain_out.status.code(), Some(0));
+    let expected = report(&plain_out, &plain.repo)?;
+    for (label, env) in [
+        ("FORCE_COLOR", ("FORCE_COLOR", "1")),
+        ("CI", ("CI", "true")),
+    ] {
+        let fixture = Fixture::rendered(&format!("presentation-{label}"))?;
+        let out = fixture.run(&["sync", "--apply"], &[env])?;
+        assert_eq!(out.status.code(), Some(0), "{label}");
+        assert!(!fixture.marker.exists(), "{label} handed the run to the TS");
+        assert_eq!(
+            report(&out, &fixture.repo)?,
+            expected,
+            "{label}: report changed"
+        );
+        assert!(!out.stdout.contains(&0x1b), "{label}: a pipe stays plain");
+        assert_eq!(
+            contents(&fixture.repo)?,
+            contents(&plain.repo)?,
+            "{label}: tree changed"
+        );
+    }
+    Ok(())
+}
