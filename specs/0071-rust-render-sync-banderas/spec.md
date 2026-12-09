@@ -9,7 +9,7 @@ Quien mantiene uno o varios repos con navori corre `render` con `--all`, `--prun
 Entorno: macOS y Linux, binario `navori-rust` de la rama, `PATH` sin `node` ni el CLI de TypeScript, `HOME` aislado y absoluto. Registro global con cinco repos de rutas ASCII: uno borrado del disco, uno sin `navori.config.json`, uno con el árbol sucio, uno con marcadores de conflicto de git, uno con marcadores de una versión más nueva y uno cuyo nombre en el registro difiere del de su config. Aparte: un monorepo con dos workspaces fuera del registro y un repo limpio con los engines `claude` y `pi` y `project.localSkills` no vacío.
 
 1. `navori render --all` y `navori render --all --json`. **Esperado:** la vista previa del TS por repo; nada se escribe.
-2. `navori render --all --apply`. **Esperado:** renderiza los repos válidos; en el de marcadores más nuevos conserva esos bloques y los informa como retrocesos evitados; corrige el nombre del repo desfasado en el registro; marca como error el borrado, el que no tiene config y el de marcadores de conflicto, y sale con 1; registro y árboles iguales al TS.
+2. `navori render --all --apply`. **Esperado:** renderiza los repos válidos; en el de marcadores más nuevos conserva esos bloques, con la fila del TS; corrige el nombre del repo desfasado en el registro; marca como error el borrado, el que no tiene config y el de marcadores de conflicto, y sale con 1; registro y árboles iguales al TS.
 3. `navori render --all --prune`. **Esperado:** quita del registro, como el TS, la entrada sin `navori.config.json`, también sin `--apply`; el registro queda ordenado y con el formato del TS.
 4. `navori render --all --verbose`. **Esperado:** cada bloque gestionado que cambiaría, por repo, como el TS.
 5. En un repo con salidas huérfanas, un archivo mixto, un directorio huérfano enlazado simbólicamente, un `.gitignore` anidado y un script de plugin retirado, `navori render --prune --apply`. **Esperado:** el mismo recorte, respaldo, purga de respaldos viejos y borrado de directorios vacíos que el TS; el texto del usuario, `.gitignore`, los retirados conservados y el destino del enlace quedan intactos.
@@ -37,7 +37,7 @@ Entorno: macOS y Linux, binario `navori-rust` de la rama, `PATH` sin `node` ni e
 | Estado | Lo que ve el usuario |
 |---|---|
 | Vacío | Registro vacío con `--all`: el aviso del TS. |
-| Error | Repo borrado, sin config o con un render que falla: su fila de error, y exit 1. Marcadores más nuevos: no es error; los bloques se conservan y se informan. |
+| Error | Repo borrado, sin config o con un render que falla: su fila de error, y exit 1. Marcadores más nuevos: no es error; los bloques se conservan. |
 | Sin conexión | n/a: estas banderas no usan la red. |
 | Sin permiso | Repo sin escritura: su fila de error, y sigue con los demás. Salida gestionada que es un enlace simbólico: el trato del TS, sin seguirlo para borrar. |
 
