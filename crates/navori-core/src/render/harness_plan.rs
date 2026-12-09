@@ -456,13 +456,7 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
-    // Without the key (spec 0076 R8) the guard follows the delivery, on Claude only: Pi keeps the
-    // key gate (`When::AutonomyKey`).
-    let keyless_claude =
-        engine == Some("claude") && crate::autonomy::overlay::guard_registered(config);
-    if (crate::autonomy::overlay::has_key(config) || keyless_claude)
-        && in_engine_scope("autonomy-guard", engine)
-    {
+    if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
         hooks.push("autonomy-guard");
     }
     // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.

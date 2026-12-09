@@ -217,12 +217,9 @@ fn rust_settings(text: &str, synthetic: &[String]) -> Option<String> {
         plugins.push(plugin_from_manifest(&format!("synth{i}"), raw).ok()?);
     }
     let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
-    let mut settings = build_claude_settings(&config, &plan, &plugins).ok()?;
-    // Divergence `autonomy-guard-without-the-key`.
-    if support::declared("autonomy-guard-without-the-key") {
-        support::strip_keyless_delivery(&mut settings);
-    }
-    settings.stringify(Some(2))
+    build_claude_settings(&config, &plan, &plugins)
+        .ok()?
+        .stringify(Some(2))
 }
 
 proptest! {

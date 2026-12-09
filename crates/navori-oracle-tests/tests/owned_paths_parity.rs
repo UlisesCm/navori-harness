@@ -232,16 +232,12 @@ fn rust_owned(root: &Path, text: &str) -> Option<String> {
         ),
         _ => return None,
     };
-    let mut plan = filter_inventory(resolve_harness_plan(
+    let plan = filter_inventory(resolve_harness_plan(
         &config,
         preset.as_ref(),
         true,
         Some("claude"),
     ));
-    // Divergence `autonomy-guard-without-the-key`: Claude owns the guard at delivery pr.
-    if support::declared("autonomy-guard-without-the-key") {
-        plan.hooks.retain(|h| h.id != "autonomy-guard");
-    }
     let hooks = preset_hooks(preset.as_ref(), &config);
     claude_owned_paths(
         &view,

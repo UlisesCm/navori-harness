@@ -250,15 +250,7 @@ proptest! {
             .ask(&json!({ "root": root.to_string_lossy(), "orchestrator": orchestrator, "engine": engine }))
             .map_err(TestCaseError::fail)?;
         match rust_plan(&root, &config, orchestrator, engine) {
-            Some(mut rust) => {
-                // Divergence `autonomy-guard-without-the-key`: Claude plans the guard at delivery pr.
-                if support::declared("autonomy-guard-without-the-key") {
-                    if let Some(hooks) = rust["hooks"].as_array_mut() {
-                        hooks.retain(|h| h[0] != "autonomy-guard");
-                    }
-                }
-                prop_assert_eq!(ts, rust, "{}", config)
-            }
+            Some(rust) => prop_assert_eq!(ts, rust, "{}", config),
             None => prop_assert!(ts.get("threw").is_some(), "rust declined, ts: {} for {}", ts, config),
         }
     }
