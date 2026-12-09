@@ -309,7 +309,8 @@ describe("C06 — v2 render doesn't disturb other plugins' settings/MCP/hooks fr
       expect.arrayContaining(["mcp__engram__mem_search", "mcp__codegraph__*"]),
     );
 
-    const publisher = readFileSync(join(cwd, ".claude/agents/publisher.md"), "utf-8");
+    // The comment-channel sub-blocks extend the `publish` skill (spec 0075 R9).
+    const publisher = readFileSync(join(cwd, ".claude/skills/publish/SKILL.md"), "utf-8");
     expect(publisher).toContain('id="gh-comment-channel-publisher"');
     expect(publisher).toContain('id="acli-comment-channel-publisher"');
 

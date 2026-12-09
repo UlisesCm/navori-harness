@@ -60,7 +60,6 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 - `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
-- `publisher` — Use when the cycle ends in a commit
 - `architect` — Use when the architectural row fires
 
 <!-- navori:managed id="engram-orchestrator-extension" hash="<HASH>" version="<VERSION>" source="@navori/plugin-engram" -->
@@ -189,6 +188,7 @@ Use `codegraph_explore` for structural discovery when available. Pass the curren
 
 ## Available skills
 
+- `publish` — navori · Use when you are about to commit, push, open a PR or post a comment (GitHub or Jira)
 - `verify-before-done` — navori · Use when about to declare a task done
 - `debug-failure` — navori · Use when a command fails or the runtime misbehaves and you don't have a root cause yet
 - `review-diff` — navori · Use when reviewing a diff (staged, branch or PR)

@@ -122,6 +122,7 @@ The Atlassian/Rovo MCP remains the fallback if `acli` fails or is unavailable.
 
 ## Available skills
 
+- `publish` — navori · Use when you are about to commit, push, open a PR or post a comment (GitHub or Jira)
 - `verify-before-done` — navori · Use when about to declare a task done
 - `debug-failure` — navori · Use when a command fails or the runtime misbehaves and you don't have a root cause yet
 - `review-diff` — navori · Use when reviewing a diff (staged, branch or PR)

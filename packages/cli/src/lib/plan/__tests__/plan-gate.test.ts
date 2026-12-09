@@ -1816,15 +1816,7 @@ describe("evaluatePlanGate — implementer role recognition (spec 0052 R3)", () 
       ).toBe("deny");
     }
     expect(evaluatePlanGate(codex("default")).decision).toBe("deny"); // heuristic fallback
-    for (const type of [
-      "scout",
-      "architect",
-      "auditor",
-      "reviewer",
-      "scribe",
-      "publisher",
-      "explorer",
-    ]) {
+    for (const type of ["scout", "architect", "auditor", "reviewer", "scribe", "explorer"]) {
       expect(evaluatePlanGate(codex(type), Date.now(), { codex: true }).decision, type).toBe(
         "allow",
       );

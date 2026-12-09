@@ -661,17 +661,16 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
     // allowlist. Bash keeps Claude-equal containment (none by path). The T20
     // smoke (S1) exercised the hook on `scout` only, not these per-role rows, so
     // the flag stays off; the hook itself is enforcing (hook:role-guard).
-    ...["reviewer", "scout", "auditor", "publisher", "architect"].map(
-      (id): [string, CodexParity] => [
-        `agent:${id}`,
-        equivalente(
-          "role-guard on PreToolUse apply_patch limits the role to the prefixes of RosterAgent.writes instead of a tools allowlist",
-          "Bash writes are not contained by path, same as Claude; a `default` or unknown child gets only the handoff and temp paths",
-        ),
-      ],
-    ),
+    ...["reviewer", "scout", "auditor", "architect"].map((id): [string, CodexParity] => [
+      `agent:${id}`,
+      equivalente(
+        "role-guard on PreToolUse apply_patch limits the role to the prefixes of RosterAgent.writes instead of a tools allowlist",
+        "Bash writes are not contained by path, same as Claude; a `default` or unknown child gets only the handoff and temp paths",
+      ),
+    ]),
     // Skills.
     ...igualUnits("skill", [
+      "publish",
       "verify-before-done",
       "debug-failure",
       "review-diff",
@@ -754,7 +753,7 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
       "hook:pr-publisher-confirm",
       verified(
         equivalente(
-          "deny-as-confirmation: the Codex copy of the hook denies `gh pr create` instead of asking, also inside the publisher subagent where a prompt rule is silent (probe V1, spec 0041 R10)",
+          "deny-as-confirmation: the Codex copy of the hook denies `gh pr create` instead of asking, also inside a subagent where a prompt rule is silent (probe V1, spec 0041 R10)",
           "Codex hooks cannot emit `ask`, so the user runs the command themselves after reviewing it; smoked live in the main thread (S7), the subagent path rests on hooks firing there (V2)",
         ),
         "S7",
@@ -808,7 +807,7 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
     [
       "hook:engram-write-guard",
       equivalente(
-        "Codex-only PreToolUse(mcp__engram__ | mcp__plugin_engram_engram__): a subagent may call only the engram tools Claude grants its role in `tools:` (auditor reads + mem_save; implementer/reviewer/scout reads; architect/publisher/scribe none); the main thread is never blocked",
+        "Codex-only PreToolUse(mcp__engram__ | mcp__plugin_engram_engram__): a subagent may call only the engram tools Claude grants its role in `tools:` (auditor reads + mem_save; implementer/reviewer/scout reads; architect/scribe none); the main thread is never blocked",
         "Claude restricts with `tools:`, so the hook is not rendered there. A `default` or unknown child gets only mem_search and mem_get_observation (deliberate hardening, Claude's general-purpose inherits all). Registered after plan-gate to keep every published trust index: toggling `harness.planTiers` or `harness.masterPlan` shifts this row's index and needs one re-approval in /hooks; until approved it does not run. Not smoked on its own, so not enforcing",
       ),
     ],
@@ -882,7 +881,7 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
     [
       "flow:spec-delivery-publication",
       equivalente(
-        "the publisher prose renders to both engines; on Codex the user confirms each `gh pr create` per delivery (deny-as-confirmation of pr-publisher-confirm)",
+        "the publish skill renders to both engines; on Codex the user confirms each `gh pr create` per delivery (deny-as-confirmation of pr-publisher-confirm)",
         "the secondary delivery-order check with `gh pr list` is confirmed or run by the user; on Codex the plan-gate denies, with one implementer at a time",
       ),
     ],

@@ -304,7 +304,6 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "navori update",
     "installs a new CLI version globally; plan-gate's outdated-CLI notice addresses the human, and the update stays behind the prompt",
   ],
-  ["navori configure", "writes navori.config.json — a config mutation stays behind the prompt"],
   ["navori dominio reindex", "rewrites DOMINIO.md in the workspace — a write, not a read"],
   [
     "navori sync",

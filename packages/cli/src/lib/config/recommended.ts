@@ -101,7 +101,6 @@ export const RECOMMENDED_MODELS = {
   reviewer: "sonnet",
   scout: "sonnet",
   auditor: "sonnet",
-  publisher: "haiku",
   scribe: "haiku",
   // Spec 0026 F (design.md "Tier de architect"): design work reads a lot of
   // code and reasons about tradeoffs, so it keeps the orchestrator's tier
@@ -124,7 +123,6 @@ export const RECOMMENDED_EFFORT = {
   reviewer: "medium",
   scout: "medium",
   auditor: "medium",
-  publisher: "low",
   scribe: "low",
   // Spec 0032 (#1011), R34: the architect now always renders (no
   // `harness.architect` flag), so this default is what every repo's

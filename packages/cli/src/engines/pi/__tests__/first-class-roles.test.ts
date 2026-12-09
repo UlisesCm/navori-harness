@@ -1,6 +1,6 @@
 import * as nodeFs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { join } from "node:path";
@@ -433,14 +433,14 @@ describe("Pi first-class roles", () => {
     for (const role of ["auditor", "architect"] as const) {
       expect((await dispatch(rt, dir, role)).details.role).toBe(role);
     }
-    // The parent follows the rendered instructions; the manifest does not list it as a child.
-    expect(readFileSync(join(dir, ".pi/agents/publisher.md"), "utf8")).toContain("\ntools: []\n");
+    // Spec 0075 R9: no role file and no manifest entry; publishing is the publish skill.
+    expect(existsSync(join(dir, ".pi/agents/publisher.md"))).toBe(false);
     const manifest = JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as {
       agents: string[];
       ownedPaths: string[];
     };
     expect(manifest.agents).not.toContain("publisher");
-    expect(manifest.ownedPaths).toContain(".pi/agents/publisher.md");
+    expect(manifest.ownedPaths).not.toContain(".pi/agents/publisher.md");
     // The navori_subagent schema and description offer only child roles.
     expect(PI_EXTENSION_SOURCE).toContain("role: ROLE_SCHEMA,");
     // A plain string enum (no anyOf), which every provider's tool-schema validator accepts.
@@ -450,7 +450,7 @@ describe("Pi first-class roles", () => {
     );
     expect(PI_EXTENSION_SOURCE).not.toMatch(/ROLE_SCHEMA = Type\.Union/);
     expect(PI_EXTENSION_SOURCE).toContain(
-      "Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.",
+      "Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.",
     );
   });
 

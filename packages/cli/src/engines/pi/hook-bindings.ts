@@ -1,5 +1,4 @@
 import type { NavoriConfig } from "../../lib/config/config.ts";
-import { isAgentEnabled } from "../shared/harness-assets.ts";
 import { isHookEnabled } from "../shared/harness-plan.ts";
 import { PI_GATE_TIMEOUT_MS } from "./role-tools.ts";
 
@@ -93,7 +92,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     class: "enforced",
     interactive: true,
     timeoutMs: 10_000,
-    when: (config) => isAgentEnabled(config, "publisher"),
+    when: () => true,
   },
   {
     script: "comment-draft-confirm",

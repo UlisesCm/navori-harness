@@ -66,19 +66,11 @@ describe("scanMissingModelProfile (#817)", () => {
       harnessKey: "scout",
       missing: ["model", "effort"],
     });
-    // The 7 core agents on by default (`scribe` only with scribeOwnsMarkdown, #1484; orchestrator included — it's rendered
+    // The 6 core agents on by default (`scribe` only with scribeOwnsMarkdown, #1484; orchestrator included — it's rendered
     // for Claude; `architect` always renders too since spec 0032 R33 retired
     // its `harness.architect` toggle).
     expect(issues.map((i) => i.agent).sort()).toEqual(
-      [
-        "architect",
-        "auditor",
-        "implementer",
-        "orchestrator",
-        "publisher",
-        "reviewer",
-        "scout",
-      ].sort(),
+      ["architect", "auditor", "implementer", "orchestrator", "reviewer", "scout"].sort(),
     );
   });
 

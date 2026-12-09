@@ -353,15 +353,12 @@ export function resolveHarnessPlan(
     assetPath: join(coreAssets, "hooks/comment-draft-confirm.sh"),
     managedId: "comment-draft-confirm-base",
   });
-  // #705: only a repo that receives publisher receives its dependent
-  // routing hook. The guard stays unconditional; this hook has an owner.
-  if (isAgentEnabled(config, "publisher")) {
-    hooks.push({
-      id: "pr-publisher-confirm",
-      assetPath: join(coreAssets, "hooks/pr-publisher-confirm.sh"),
-      managedId: "pr-publisher-confirm-base",
-    });
-  }
+  // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+  hooks.push({
+    id: "pr-publisher-confirm",
+    assetPath: join(coreAssets, "hooks/pr-publisher-confirm.sh"),
+    managedId: "pr-publisher-confirm-base",
+  });
   // Spec 0039 R40: names the scout, so it travels with that agent. Codex copies
   // the script and declares it unsupported, like `pr-publisher-confirm`.
   if (isAgentEnabled(config, "scout")) {
