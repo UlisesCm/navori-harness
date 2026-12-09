@@ -2324,7 +2324,9 @@ mod tests {
         );
     }
 
+    // Divergence: publisher-retired-doctor-cli
     // Covers: R9
+    // Divergence: publisher-retired-doctor
     #[test]
     fn the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent() {
         let cfg = config(
@@ -2504,6 +2506,8 @@ mod tests {
         Ok(())
     }
 
+    // Divergence: publisher-retired-doctor-cli
+    // Divergence: publisher-retired-doctor
     // Covers: R73
     #[test]
     fn model_profile_lists_enabled_agents_without_tiers() -> Result<(), Unmodeled> {
@@ -2521,6 +2525,8 @@ mod tests {
         Ok(())
     }
 
+    // Divergence: publisher-retired-doctor-cli
+    // Divergence: publisher-retired-doctor
     // Covers: R73
     #[test]
     fn control_gaps_skip_inactive_conditions() -> Result<(), Unmodeled> {
@@ -2532,6 +2538,10 @@ mod tests {
                 .all(|g| !g.warn && g.state == ControlState::Advisory)
         );
         assert_eq!(claude[0].control, "handoff-shape");
+        // The compaction note follows the reviewer dispatch: there is no publisher agent.
+        assert!(claude.iter().any(
+            |g| g.control == "compact-advice" && g.reason.contains("after a reviewer dispatch")
+        ));
         let codex = scan_control_gaps(&config(
             r#"{"engines":["codex"],"harness":{"planTiers":true}}"#,
         ))?;

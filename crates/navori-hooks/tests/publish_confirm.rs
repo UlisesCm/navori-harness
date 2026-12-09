@@ -338,9 +338,15 @@ fn claude_asks_on_an_explicit_head_even_with_a_green() -> TestResult {
     ] {
         let out = run(command)?;
         let text = String::from_utf8(out.stdout)?;
-        assert!(text.contains(r#""permissionDecision":"ask""#), "{command}: {text}");
+        assert!(
+            text.contains(r#""permissionDecision":"ask""#),
+            "{command}: {text}"
+        );
     }
-    for command in ["gh pr create --title x", "gh pr create --headers-ok --title x"] {
+    for command in [
+        "gh pr create --title x",
+        "gh pr create --headers-ok --title x",
+    ] {
         let out = run(command)?;
         assert!(out.stdout.is_empty(), "{command}");
     }

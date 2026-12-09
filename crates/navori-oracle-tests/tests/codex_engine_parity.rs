@@ -170,6 +170,13 @@ proptest! {
         text in config(), first in config(), rendered in any::<bool>(),
         catalog in prop::option::of(pick(&[r#"{"models":[{"slug":"gpt-6.1-sol"},{"slug":"gpt-6-luna"}]}"#])),
     ) {
+        // Divergence `publisher-retired-render`: every input this test renders carries the
+        // roster, and the pinned TS still renders the retired publisher (its agent file, its
+        // roster rows, the interpolated role list and every hash derived from them), so no input
+        // is left on which the two agree. The Rust golden render trees pin the 7-agent output.
+        if support::declared("publisher-retired-render") {
+            return Ok(());
+        }
         let case = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&case);
         let root = case.join("repo");

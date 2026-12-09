@@ -226,6 +226,8 @@ fn locate_spec_dir_accepts_and_rejects_like_the_ts() {
     report("locateSpecDir", &bad);
 }
 
+// Divergence: publisher-retired-render-cli
+// Divergence: publisher-retired-render
 #[test]
 fn the_roles_the_gate_never_gates_are_the_ts_roster() {
     let table = table();

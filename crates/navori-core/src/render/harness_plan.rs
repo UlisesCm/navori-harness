@@ -498,7 +498,7 @@ pub fn resolve_harness_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::{GATED_HOOK_IDS, is_hook_enabled, resolve_harness_plan};
+    use super::{GATED_HOOK_IDS, ROSTER_AGENTS, is_hook_enabled, resolve_harness_plan};
     use crate::js_json::{JsValue, parse};
     use crate::render::assets;
 
@@ -529,6 +529,23 @@ mod tests {
             assert!(
                 is_hook_enabled(&on, id, None),
                 "{id} is off with every opt-in"
+            );
+        }
+    }
+
+    // Divergence: publisher-retired-render-cli
+    // Divergence: publisher-retired-render
+    #[test]
+    fn the_roster_has_no_publisher_and_the_pr_hook_does_not_depend_on_it() {
+        assert_eq!(ROSTER_AGENTS.len(), 7);
+        assert!(ROSTER_AGENTS.iter().all(|a| a.id != "publisher"));
+        for text in ["{}", r#"{"harness":{"publisher":false}}"#] {
+            let plan = resolve_harness_plan(&config(text), None, true, Some("claude"));
+            assert!(plan.agents.iter().all(|a| a.id != "publisher"), "{text}");
+            assert!(plan.skills.iter().any(|s| s.id == "publish"), "{text}");
+            assert!(
+                plan.hooks.iter().any(|h| h.id == "pr-publisher-confirm"),
+                "{text}"
             );
         }
     }
