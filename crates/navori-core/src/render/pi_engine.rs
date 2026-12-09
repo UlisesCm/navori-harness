@@ -1177,6 +1177,22 @@ mod orphan_tests {
     use crate::render::collect::DiskView;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    /// The `plugin hooks` delegation in `prepare` is unreachable from the binary only while no
+    /// bundled plugin declares `hooks`; this fails the day one does, so the delegation gets ported.
+    #[test]
+    fn no_bundled_plugin_declares_hooks() {
+        let ids = crate::render::plugins::bundled_plugin_ids();
+        assert!(!ids.is_empty(), "no bundled plugin found");
+        for id in ids {
+            let plugin = crate::render::plugins::load_plugin(&id)
+                .unwrap_or_else(|_| panic!("bundled plugin {id} does not load"));
+            assert!(
+                !declares_hooks(&plugin),
+                "bundled plugin {id} declares `hooks`: Pi delegates it to the TS, port it first"
+            );
+        }
+    }
+
     fn block() -> String {
         let meta = MarkerMeta {
             source: Some("@navori/core".to_owned()),
