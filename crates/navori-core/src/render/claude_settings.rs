@@ -628,8 +628,8 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    // Spec 0073 R6: registered only in a project that declares the `autonomy` key.
-    if crate::autonomy::overlay::has_key(config) {
+    // Spec 0073 R6: with the `autonomy` key; spec 0076 R3: also without it at delivery `pr`/`merge`.
+    if crate::autonomy::overlay::guard_registered(config) {
         merge_into(
             &mut s,
             registration(
@@ -1001,6 +1001,7 @@ pub fn build_claude_settings(
     let mut rules = collect_shell_permission_rules(config, plugins)?;
     // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
     crate::autonomy::overlay::apply(config, &mut rules.allow, &mut rules.ask, &mut rules.deny);
+    crate::autonomy::overlay::apply_delivery(config, &mut rules.allow);
     merge_into(
         &mut s,
         object(vec![(

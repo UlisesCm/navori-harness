@@ -489,3 +489,42 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
         assert_eq!(run(cmd, true, &repo("feature")), None, "{cmd}");
     }
 }
+
+/// Spec 0076 R3: the guard is registered without the `autonomy` key (delivery `pr` by default).
+/// With no config and no integration branches, a push of the work branch passes and a push to
+/// main still blocks.
+// Divergence: autonomy-guard-without-the-key
+#[test]
+fn keyless_run_passes_the_work_branch_and_still_blocks_main() {
+    for config in [None, Some("{}\n")] {
+        let host = Repo {
+            branch: Some("feat/x"),
+            config,
+            origin: Some("git@github.com:acme/app.git"),
+            ..Repo::default()
+        };
+        for cmd in [
+            "git push -u origin HEAD",
+            "git push origin feat/x",
+            "git push",
+        ] {
+            assert_eq!(run(cmd, false, &host), None, "{cmd}");
+        }
+        assert_eq!(
+            run("git push origin main", false, &host),
+            Some(("deny", "push-main"))
+        );
+        assert_eq!(
+            run("git push origin HEAD:main", false, &host),
+            Some(("deny", "push-main"))
+        );
+        let on_main = Repo {
+            branch: Some("main"),
+            ..Repo::default()
+        };
+        assert_eq!(
+            run("git push -u origin HEAD", false, &on_main),
+            Some(("deny", "push-main"))
+        );
+    }
+}

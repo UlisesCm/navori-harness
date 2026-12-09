@@ -69,6 +69,49 @@ fn is_orchestrated(config: &JsValue) -> bool {
     )
 }
 
+/// Allow, only at delivery `pr` or `merge` (spec 0076 R3): marking the draft PR ready and editing
+/// its body. They are rendered without the `autonomy` key too: the default delivery is `pr`.
+const DELIVERY_ALLOW: [&str; 2] = ["Bash(gh pr ready*)", "Bash(gh pr edit*)"];
+
+/// The effective delivery of the raw (project) config (spec 0076 R1): no key, or a key without
+/// `delivery`, is `pr`; an invalid value is `commit`, the side that asks (the parse reports it).
+#[must_use]
+pub fn delivery(config: &JsValue) -> super::Delivery {
+    use super::Delivery;
+    let JsValue::Object(root) = config else {
+        return Delivery::Pr;
+    };
+    let Some(JsValue::Object(autonomy)) = root.get("autonomy") else {
+        // No key, `null`, or a malformed key: only a non-object key is invalid.
+        return match root.get("autonomy") {
+            None | Some(JsValue::Undefined | JsValue::Null) => Delivery::Pr,
+            Some(_) => Delivery::Commit,
+        };
+    };
+    match autonomy.get("delivery") {
+        None | Some(JsValue::Undefined) => Delivery::Pr,
+        Some(JsValue::String(text)) => match text.to_rust().as_deref() {
+            Some("pr") => Delivery::Pr,
+            Some("merge") => Delivery::Merge,
+            _ => Delivery::Commit,
+        },
+        Some(_) => Delivery::Commit,
+    }
+}
+
+/// Whether the Claude render registers `autonomy-guard`: with the key (spec 0073 R6) or, without
+/// it, at delivery `pr` or `merge` (spec 0076 R3).
+pub(crate) fn guard_registered(config: &JsValue) -> bool {
+    has_key(config) || delivery(config).publishes_pr()
+}
+
+/// Adds the delivery rules of `config` to the Claude allow list; nothing at delivery `commit`.
+pub fn apply_delivery(config: &JsValue, allow: &mut Vec<JsValue>) {
+    if delivery(config).publishes_pr() {
+        add(allow, &DELIVERY_ALLOW);
+    }
+}
+
 /// The rules the overlay adds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Overlay {
@@ -257,8 +300,59 @@ mod tests {
     }
 
     #[test]
+    fn autonomy_delivery_of_the_raw_config() {
+        use super::super::Delivery;
+        assert_eq!(delivery(&config("{}")), Delivery::Pr);
+        assert_eq!(delivery(&config(r#"{"autonomy":null}"#)), Delivery::Pr);
+        assert_eq!(delivery(&config(r#"{"autonomy":{}}"#)), Delivery::Pr);
+        for (text, want) in [
+            ("commit", Delivery::Commit),
+            ("pr", Delivery::Pr),
+            ("merge", Delivery::Merge),
+            ("bogus", Delivery::Commit),
+        ] {
+            let cfg = config(&format!(r#"{{"autonomy":{{"delivery":"{text}"}}}}"#));
+            assert_eq!(delivery(&cfg), want, "{text}");
+        }
+        assert_eq!(delivery(&config(r#"{"autonomy":[]}"#)), Delivery::Commit);
+    }
+
+    // Divergence: autonomy-guard-without-the-key
+    #[test]
+    fn autonomy_delivery_allow_is_conditional_and_idempotent() {
+        for (text, granted) in [
+            ("{}", true),
+            (r#"{"autonomy":{"mode":"off"}}"#, true),
+            (r#"{"autonomy":{"delivery":"pr"}}"#, true),
+            (r#"{"autonomy":{"delivery":"merge"}}"#, true),
+            (r#"{"autonomy":{"delivery":"commit"}}"#, false),
+        ] {
+            let mut allow = Vec::new();
+            apply_delivery(&config(text), &mut allow);
+            apply_delivery(&config(text), &mut allow);
+            assert_eq!(
+                allow.len(),
+                if granted { DELIVERY_ALLOW.len() } else { 0 },
+                "{text}"
+            );
+            let rendered = built(text);
+            for rule in DELIVERY_ALLOW {
+                assert_eq!(rendered.contains(rule), granted, "{text} {rule}");
+            }
+        }
+    }
+
+    // Divergence: autonomy-guard-without-the-key
+    #[test]
     fn autonomy_overlay_registers_autonomy_guard_only_with_the_key_and_never_on_codex() {
-        assert_eq!(guard_registered("{}", "claude"), (false, false));
+        // Spec 0076 R3: without the key the guard follows the effective delivery (default `pr`).
+        assert_eq!(guard_registered("{}", "claude"), (true, true));
+        assert_eq!(
+            guard_registered(r#"{"autonomy":{"delivery":"commit"}}"#, "claude"),
+            (true, true)
+        );
+        assert!(!guard_registered("{}", "pi").0);
+        assert!(!guard_registered("{}", "codex").0);
         let keyed = r#"{"autonomy":{"mode":"off"}}"#;
         assert_eq!(guard_registered(keyed, "claude"), (true, true));
         assert!(guard_registered(keyed, "pi").0);
