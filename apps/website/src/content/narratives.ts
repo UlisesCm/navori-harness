@@ -128,27 +128,6 @@ export const narratives = {
     "zh-CN":
       "按照项目规则与质量关卡审查 implementer 的工作，给出具体的批准或拒绝理由。这是在代码继续流转前的严格第二意见，因此需要有判断能力的模型。",
   },
-  "deep-dive.24": {
-    en: "Publisher",
-    es: "Publisher",
-    "zh-CN": "发布者",
-  },
-  "deep-dive.25": {
-    en: "git/gh",
-    es: "git/gh",
-    "zh-CN": "git/gh",
-  },
-  "deep-dive.26": {
-    en: "The one that drafts the commit, opens the Pull Request, and posts comments on Jira/GitHub.",
-    es: "El que redacta el commit, abre el Pull Request y publica comentarios en Jira/GitHub.",
-    "zh-CN": "草拟提交，创建 Pull Request，并发布 Jira/GitHub 评论。",
-  },
-  "deep-dive.27": {
-    en: "Once the work is approved, it writes the commit message in the repo's format (Conventional) and opens the PR with a title and description. It runs checks against git/gh before touching the network, and posts informational comments always with a draft first. A mechanical, scoped task: a lightweight model is enough.",
-    es: "Cuando el trabajo está aprobado, escribe el mensaje de commit con el formato del repo (Conventional) y abre el PR con título y descripción. Corre chequeos contra git/gh antes de tocar la red, y publica comentarios informativos siempre con borrador previo. Tarea mecánica y acotada: un modelo ligero basta.",
-    "zh-CN":
-      "工作获批后，它按仓库 Conventional 格式撰写提交信息和 PR 标题、说明。联网前检查 git/gh；发布信息性评论前先给出草稿。工作机械且范围明确，轻量模型即可。",
-  },
   "deep-dive.28": {
     en: "Scribe",
     es: "Scribe",
@@ -1531,7 +1510,7 @@ export const narrativeExamples = {
     "config.models",
     "xhigh",
     "classify",
-    "orchestrator › splits the ticket into 3 subtasks\n  ├─ scout       → map the module        (own context · sonnet)\n  ├─ scout       → how is it validated?  (own context · sonnet)\n  └─ implementer → applies the change   → quality gate ✓  (sonnet)\n       └─ reviewer → approves against CLAUDE.md          (sonnet)\norchestrator › synthesizes and delegates the commit → publisher  (haiku)",
+    "orchestrator › splits the ticket into 3 subtasks\n  ├─ scout       → map the module        (own context · sonnet)\n  ├─ scout       → how is it validated?  (own context · sonnet)\n  └─ implementer → applies the change   → quality gate ✓  (sonnet)\n       └─ reviewer → approves against CLAUDE.md          (sonnet)\norchestrator › synthesizes, commits and opens the PR  (publish skill)",
     "navori plan classify",
     "PreToolUse",
     "navori plan check",

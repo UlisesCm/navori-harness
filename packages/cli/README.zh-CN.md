@@ -224,7 +224,7 @@ navori add engram --skip-install   # solo registra el plugin
 - **读取操作无需确认**：`git status/diff/log/show`、`ls`、`cat`、`grep`、`Read`/`Glob`/`Grep` 等命令都会直接运行，不会打断你。
 - **破坏性操作需要确认**（`ask`）：`rm -rf`、`git push --force`、`git reset --hard`、`git clean -f`、`chmod -R` 等。
 - **丢弃未提交的工作会被阻止**（`guard-destructive`、exit 2、无法批准）：包括 `git reset --hard`、`git checkout -f`、`git checkout -- .`（或 `git checkout .`）、不带 `--staged` 的 `git restore <paths>`，以及不带 `-n` 的 `git clean -f`。是否阻止取决于仓库状态：工作树干净时没有内容会丢失，命令可以通过。如果无法检查目标目录（例如路径使用变量、替换语法或不存在），也会阻止。提示会说明如何安全处理。
-- **`publisher` 不会重写历史**：commit 失败后，它不会运行 `git reset` 或重写提交。它会用 `git status` 和 `git log -1 --stat` 报告情况，由 orchestrator 或用户处理恢复。
+- **发布不会重写历史**：主会话在提交和创建 PR 时遵循 `publish` skill，该 skill 从不运行 `--amend`、`reset`、`rebase`、`--force` 或 `--no-verify`。他人修改的文件只会被报告，绝不会被丢弃。
 - **灾难性操作会被拒绝**（`deny`）：`rm -rf /`、`sudo rm`、`mkfs` 等。
 - `guard-destructive` hook 还会提供额外的兜底保护。
 
@@ -351,6 +351,7 @@ Navori 不会猜测——它会询问，或使用 `--scout=<model> --scout-effor
 ## 迁移到 0.13
 
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.0`。Node.js 最低版本仍为 >= 22.12。
+- 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现为原生二进制程序，支持 macOS（arm64、x64）和 Linux（arm64、x64）。npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它，postinstall 会用它替换 JS bin。postinstall 未运行时（pnpm、`--ignore-scripts`），JS 启动器会启动同一个二进制程序。在其他平台上，或跳过可选依赖时，该包会运行随包发布的冻结 TypeScript CLI。
 - 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`master`、`codex`、`workspace`、`ticket`、`registry`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh`、`receipt` 和 `gate`、`tools` 的大部分功能。
 - 安装了平台二进制时，已移植的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。渲染出的钩子在 managed block 之前带有一行 `navori:native-hook` 签名。

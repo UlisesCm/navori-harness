@@ -97,7 +97,7 @@ export function interactiveMarkdown(lang: Lang, page: PageId): string {
     ].join("\n\n");
   }
   if (page === "deep-dive") {
-    return [0, 4, 8, 12, 16, 20, 24, 28]
+    return [0, 4, 8, 12, 16, 20, 28]
       .map((index) => {
         const role = narratives[`deep-dive.${index}` as "deep-dive.0"][lang];
         const detail = narratives[`deep-dive.${index + 3}` as "deep-dive.3"][lang];

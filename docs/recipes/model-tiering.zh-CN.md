@@ -27,8 +27,7 @@
 | `reviewer` | `sonnet` | `medium` | 根据 spec/quality gate 做 review——这是按契约进行综合，不是从头设计架构。 |
 | `scout` | `sonnet` | `medium` | 针对范围明确的问题绘制地图和/或调查，并整理发现，而不是只列出文件。 |
 | `auditor` | `sonnet` | `medium` | 架构审计（SOLID、安全、性能、边缘情况）更接近判断而不是综合；`auditor.md` 明确指出这一点。 |
-| `publisher` | `haiku` | `low` | 根据已批准的 diff 起草 commit、PR 和评论——属于机械工作。 |
-| `scribe` | `haiku` | `low` | 将已验证的证据序列化为 Markdown——和 publisher 一样属于机械工作。 |
+| `scribe` | `haiku` | `low` | 将已验证的证据序列化为 Markdown——属于机械工作。 |
 
 ## Effort 遵循相同逻辑
 
