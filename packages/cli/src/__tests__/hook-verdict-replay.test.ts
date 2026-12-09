@@ -1481,7 +1481,12 @@ const E1_HOOK_CLASSES: { hook: string; engine: string; mode: string; classes: st
     hook: "pr-publisher-confirm.sh",
     engine: "claude",
     mode: "",
-    classes: ["skip", "allow", "ask"],
+    // Spec 0075 R10 inverted this arm: `allow` is now the main session with a green full gate,
+    // which the native hook reads from the real gate cache (`navori gate probe --full`), so a
+    // corpus case cannot reproduce it. That path is pinned by pr-publisher-confirm.test.ts (shell)
+    // and crates/navori-hooks/tests/publish_confirm.rs (native); the old `allow` (a subagent) is
+    // now an `ask`.
+    classes: ["skip", "ask"],
   },
   { hook: "pr-publisher-confirm.sh", engine: "codex", mode: "", classes: ["skip", "deny"] },
   { hook: "role-guard.sh", engine: "codex", mode: "", classes: ["skip", "allow", "block"] },

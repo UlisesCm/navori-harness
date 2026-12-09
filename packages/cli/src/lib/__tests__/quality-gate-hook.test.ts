@@ -94,7 +94,7 @@ describe("quality-gate hook — declared runner present", () => {
     expect(r.stderr).toContain("quality-gate fast failed");
   });
 
-  it("a red gate names the working tree and tells the publisher to stop and report", () => {
+  it("a red gate names the working tree and tells the agent to stop and report", () => {
     fakeBin("pnpm", 2);
     const r = runHook(installHook("pnpm run typecheck"), "git commit -m test");
     expect(r.status).toBe(2);
@@ -103,7 +103,7 @@ describe("quality-gate hook — declared runner present", () => {
     // tmpdir may be a symlink (/var -> /private/var), so match the unique basename.
     expect(r.stderr).toContain(basename(dir));
     expect(r.stderr).toContain("Stop and report");
-    expect(r.stderr).toContain("implementer -> reviewer");
+    expect(r.stderr).toContain("follows the orquestacion routing table");
     expect(r.stderr).toContain("Do not edit files");
     expect(r.stderr).toContain("do not use --no-verify");
   });
