@@ -1071,6 +1071,7 @@ mod tests {
         }
     }
 
+    // Divergence: critical-paths-guard
     // Spec 0076 R7: the guard is registered, and installed, only with a non-empty
     // `project.criticalPaths`, so every other config renders as before.
     #[test]

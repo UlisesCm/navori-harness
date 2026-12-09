@@ -92,5 +92,22 @@
       "doctor:no-session-state-en": "sha256:5e23936c4a68a7b88d3bb54e01fbd8f14313e374dee02e9808d6804536296bf5",
       "doctor:no-session-state-es": "sha256:93d5a44911fd5691929f7af3732aaedfd01d13eead19c20edafe4e52ea7cc8eb"
     }
+  },
+  {
+    "id": "critical-paths-guard",
+    "ref": "spec 0076 R7",
+    "introducedBy": "53e51ec302fc3326ef9f6f7affc1d14c8fd16eee",
+    "reason": "With a non-empty project.criticalPaths Rust installs .claude/hooks/critical-paths-guard.sh and registers it on PreToolUse Edit|Write|NotebookEdit (Claude only); the pinned TS has no such hook. A config without criticalPaths renders as before. Only the plan-gate fixture sets criticalPaths.",
+    "kind": "cli",
+    "cases": {
+      "plan-gate:render": "sha256:e701093881c6f81816d815f10d3f4f2139d9a5c6c64692148f21681e5f408a8a",
+      "plan-gate:render-apply-json": "sha256:3135c19c707e4e9f225b6e806519577b9aca2714e09d588ba2c3ec13c74d6f06",
+      "plan-gate:sync-dry-run": "sha256:7311533b61320805c9dbf699da0808a05cdd6de099033f3658c20a0b3b73f19a",
+      "plan-gate:sync-json": "sha256:c6f9e070c7c86c88ac9aa8038c88fbcb1350b1e1bb555e0ee76c512212766af2"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/claude_settings.rs::the_critical_paths_guard_needs_a_non_empty_critical_paths"
+    ],
+    "rustOnly": true
   }
 ]
