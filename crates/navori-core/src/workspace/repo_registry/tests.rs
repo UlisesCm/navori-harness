@@ -1,0 +1,280 @@
+//! `repo_registry` over a temp HOME: bytes, sorting, name refresh, prune, lock and delegations.
+#![allow(clippy::expect_used, reason = "test assertions")]
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use super::{Delegate, Entry, Refresh, RepoRegistry};
+use crate::lockfile::LockOptions;
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// A temp HOME with an optional registry file; removed on drop.
+struct Home(PathBuf);
+
+impl Home {
+    fn new(registry: Option<&str>) -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("navori-repo-reg-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("home");
+        let home = Self(fs::canonicalize(dir).expect("canonical home"));
+        if let Some(text) = registry {
+            fs::create_dir_all(home.0.join(".navori")).expect("navori dir");
+            fs::write(home.registry(), text).expect("seed registry");
+        }
+        home
+    }
+
+    fn registry(&self) -> PathBuf {
+        self.0.join(".navori/registry.json")
+    }
+
+    fn lock(&self) -> PathBuf {
+        self.0.join(".navori/.registry.lock")
+    }
+
+    /// A repo directory under the home, with or without its `navori.config.json`.
+    fn repo(&self, name: &str, configured: bool) -> String {
+        let dir = self.0.join(name);
+        fs::create_dir_all(&dir).expect("repo dir");
+        if configured {
+            fs::write(dir.join("navori.config.json"), "{}").expect("config");
+        }
+        dir.to_str().expect("utf8").to_owned()
+    }
+
+    fn text(&self) -> String {
+        fs::read_to_string(self.registry()).expect("registry text")
+    }
+}
+
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn no_env() -> Vec<(OsString, OsString)> {
+    Vec::new()
+}
+
+fn quick_lock() -> LockOptions {
+    LockOptions {
+        timeout: Duration::from_millis(120),
+        stale: Duration::from_secs(30),
+    }
+}
+
+fn entry(path: &str, name: Option<&str>) -> Entry {
+    Entry {
+        path: path.to_owned(),
+        name: name.map(str::to_owned),
+    }
+}
+
+#[test]
+fn repo_registry_refresh_sorts_an_unsorted_registry_and_drops_extra_keys() {
+    let home = Home::new(None);
+    let (a, b) = (home.repo("a", true), home.repo("B", true));
+    let seed = format!(
+        r#"{{"version":3,"repos":[{{"path":"{b}","name":"old","extra":1}},{{"path":"{a}","name":"a"}}]}}"#
+    );
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), seed).expect("seed");
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.refresh_name(&b, "new"), Ok(Refresh::Updated));
+    let expected = format!(
+        "{{\n  \"repos\": [\n    {{\n      \"path\": \"{a}\",\n      \"name\": \"a\"\n    }},\n    {{\n      \"path\": \"{b}\",\n      \"name\": \"new\"\n    }}\n  ]\n}}\n"
+    );
+    assert_eq!(home.text(), expected);
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn repo_registry_refresh_name_reports_unchanged_and_not_registered_without_writing() {
+    let home = Home::new(None);
+    let (a, other) = (home.repo("a", true), home.repo("other", true));
+    let seed = format!(r#"{{"repos":[{{"path":"{a}","name":"a"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), &seed).expect("seed");
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.refresh_name(&a, "a"), Ok(Refresh::Unchanged));
+    assert_eq!(
+        registry.refresh_name(&other, "x"),
+        Ok(Refresh::NotRegistered)
+    );
+    assert_eq!(home.text(), seed, "neither outcome rewrites the file");
+}
+
+#[test]
+fn repo_registry_prune_without_removals_takes_the_lock_and_does_not_write() {
+    let home = Home::new(None);
+    let a = home.repo("a", true);
+    // Unsorted on purpose: a no-op prune must leave the bytes alone.
+    let seed = format!(r#"{{"repos":[{{"path":"{a}","extra":true}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), &seed).expect("seed");
+    let env = no_env();
+    let pruned = RepoRegistry::new(&home.0, &env).prune().expect("prune");
+    assert!(pruned.removed.is_empty());
+    assert_eq!(pruned.kept, vec![entry(&a, None)]);
+    assert_eq!(home.text(), seed);
+    assert!(!home.lock().exists(), "the lock is released");
+}
+
+#[test]
+fn repo_registry_prune_with_no_registry_creates_the_directory_and_releases_the_lock() {
+    let home = Home::new(None);
+    let env = no_env();
+    let pruned = RepoRegistry::new(&home.0, &env).prune().expect("prune");
+    assert!(pruned.removed.is_empty() && pruned.kept.is_empty());
+    assert!(home.0.join(".navori").is_dir());
+    assert!(!home.registry().exists());
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn repo_registry_prune_removes_repos_without_a_config_and_rewrites_sorted() {
+    let home = Home::new(None);
+    let (z, gone, a) = (
+        home.repo("z", true),
+        home.repo("gone", false),
+        home.repo("a", true),
+    );
+    let seed = format!(
+        r#"{{"repos":[{{"path":"{z}"}},{{"path":"{gone}","name":"g"}},{{"path":"{a}","name":"a"}}]}}"#
+    );
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), seed).expect("seed");
+    let env = no_env();
+    let pruned = RepoRegistry::new(&home.0, &env).prune().expect("prune");
+    assert_eq!(pruned.removed, vec![entry(&gone, Some("g"))]);
+    assert_eq!(pruned.kept, vec![entry(&z, None), entry(&a, Some("a"))]);
+    let expected = format!(
+        "{{\n  \"repos\": [\n    {{\n      \"path\": \"{a}\",\n      \"name\": \"a\"\n    }},\n    {{\n      \"path\": \"{z}\"\n    }}\n  ]\n}}\n"
+    );
+    assert_eq!(home.text(), expected);
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn repo_registry_prune_emptying_the_registry_writes_an_empty_array() {
+    let home = Home::new(None);
+    let gone = home.repo("gone", false);
+    let seed = format!(r#"{{"repos":[{{"path":"{gone}"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), seed).expect("seed");
+    let env = no_env();
+    RepoRegistry::new(&home.0, &env).prune().expect("prune");
+    assert_eq!(home.text(), "{\n  \"repos\": []\n}\n");
+}
+
+#[test]
+fn repo_registry_non_ascii_path_delegates_before_writing() {
+    let home = Home::new(None);
+    let gone = home.repo("gone", false);
+    let accented = home.repo("ñandú", true);
+    let seed = format!(r#"{{"repos":[{{"path":"{gone}"}},{{"path":"{accented}"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), &seed).expect("seed");
+    let env = no_env();
+    let ran = RepoRegistry::new(&home.0, &env).prune();
+    assert_eq!(ran, Err(Delegate("non-ASCII registry path")));
+    assert_eq!(home.text(), seed, "nothing was written");
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn repo_registry_uncovered_locale_delegates_before_writing() {
+    let home = Home::new(None);
+    let gone = home.repo("gone", false);
+    let seed = format!(r#"{{"repos":[{{"path":"{gone}"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), &seed).expect("seed");
+    let env = vec![(OsString::from("LANG"), OsString::from("da_DK.UTF-8"))];
+    let ran = RepoRegistry::new(&home.0, &env).prune();
+    assert_eq!(ran, Err(Delegate("locale not modeled")));
+    assert_eq!(home.text(), seed);
+}
+
+#[test]
+fn repo_registry_unreadable_or_misshaped_registry_delegates_never_empty() {
+    let env = no_env();
+    for text in [
+        "not json",
+        "[]",
+        r#"{"repos":null}"#,
+        r#"{"repos":[{"path":""}]}"#,
+        r#"{"repos":[{"path":"/a","name":3}]}"#,
+        r#"{"repos":["/a"]}"#,
+    ] {
+        let home = Home::new(Some(text));
+        let registry = RepoRegistry::new(&home.0, &env);
+        assert_eq!(
+            registry.prune(),
+            Err(Delegate("registry shape not modeled")),
+            "{text}"
+        );
+        assert_eq!(home.text(), text, "{text}");
+    }
+    // A directory where the file should be cannot be read at all.
+    let home = Home::new(None);
+    fs::create_dir_all(home.registry()).expect("dir as registry");
+    assert_eq!(
+        RepoRegistry::new(&home.0, &env).prune(),
+        Err(Delegate("registry unreadable"))
+    );
+}
+
+#[test]
+fn repo_registry_missing_repos_key_or_empty_object_is_an_empty_registry() {
+    let home = Home::new(Some("{}"));
+    let env = no_env();
+    let pruned = RepoRegistry::new(&home.0, &env).prune().expect("prune");
+    assert!(pruned.kept.is_empty() && pruned.removed.is_empty());
+}
+
+#[test]
+fn repo_registry_lock_timeout_delegates_and_leaves_the_lock_alone() {
+    let home = Home::new(None);
+    let a = home.repo("a", true);
+    let seed = format!(r#"{{"repos":[{{"path":"{a}","name":"old"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), &seed).expect("seed");
+    fs::write(home.lock(), "1\n").expect("held lock");
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env).with_lock(quick_lock());
+    assert_eq!(
+        registry.refresh_name(&a, "new"),
+        Err(Delegate("registry lock timeout"))
+    );
+    assert_eq!(registry.prune(), Err(Delegate("registry lock timeout")));
+    assert!(home.lock().exists());
+    assert_eq!(home.text(), seed);
+}
+
+#[test]
+fn repo_registry_refresh_name_canonicalizes_a_symlinked_repo_path() {
+    let home = Home::new(None);
+    let real = home.repo("real", true);
+    let link = home.0.join("link");
+    std::os::unix::fs::symlink(&real, &link).expect("symlink");
+    let seed = format!(r#"{{"repos":[{{"path":"{real}"}}]}}"#);
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), seed).expect("seed");
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    let link = link.to_str().expect("utf8");
+    assert_eq!(registry.refresh_name(link, "named"), Ok(Refresh::Updated));
+    assert_eq!(
+        registry.read().expect("read"),
+        vec![entry(&real, Some("named"))]
+    );
+    let _ = Path::new(link);
+}
