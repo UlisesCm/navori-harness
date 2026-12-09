@@ -46,6 +46,7 @@ pub mod receipt_sign;
 pub mod receipt_usage;
 pub mod remove;
 pub mod render;
+pub mod render_all;
 pub mod scan;
 pub mod self_link;
 pub mod session_start;

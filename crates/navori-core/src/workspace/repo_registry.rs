@@ -160,20 +160,28 @@ impl<'a> RepoRegistry<'a> {
     /// [`Delegate`] as [`Self::read`], [`Self::locked`] and the write.
     pub fn prune(&self) -> Result<Pruned, Delegate> {
         self.locked(|| {
-            let (mut kept, mut removed) = (Vec::new(), Vec::new());
-            for entry in self.read()? {
-                let config = normalize(&format!("{}/navori.config.json", entry.path));
-                if Path::new(&config).exists() {
-                    kept.push(entry);
-                } else {
-                    removed.push(entry);
-                }
+            let pruned = Self::partition(self.read()?);
+            if !pruned.removed.is_empty() {
+                self.write(&pruned.kept)?;
             }
-            if !removed.is_empty() {
-                self.write(&kept)?;
-            }
-            Ok(Pruned { removed, kept })
+            Ok(pruned)
         })
+    }
+
+    /// What [`Self::prune`] would keep and remove from `entries`, without touching the registry:
+    /// `render --all` plans the post-prune list before it writes anything.
+    #[must_use]
+    pub fn partition(entries: Vec<Entry>) -> Pruned {
+        let (mut kept, mut removed) = (Vec::new(), Vec::new());
+        for entry in entries {
+            let config = normalize(&format!("{}/navori.config.json", entry.path));
+            if Path::new(&config).exists() {
+                kept.push(entry);
+            } else {
+                removed.push(entry);
+            }
+        }
+        Pruned { removed, kept }
     }
 
     /// `refreshRepoName(repoPath, name)`: refreshes the cached name of a repo ALREADY registered,
