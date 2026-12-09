@@ -57,6 +57,8 @@ pub struct RenderArgs {
     pub apply: bool,
     /// `--force`.
     pub force: bool,
+    /// `--prune`: the disabled engines' outputs (`--all`'s registry prune is its own flag).
+    pub prune: bool,
 }
 
 impl RenderArgs {
@@ -161,13 +163,13 @@ pub(crate) fn parse_flags(args: &[OsString], entry: &Command) -> Option<Flags> {
     Some(flags)
 }
 
-/// Parses `args` (`render …`) of a single-repo render, resolving `--cwd` against `base`. `--all`,
-/// `--prune` and `--verbose` are not this path's: `None` delegates (`--all` has its own, see
+/// Parses `args` (`render …`) of a single-repo render, resolving `--cwd` against `base`. `--all`
+/// and `--verbose` are not this path's: `None` delegates (`--all` has its own, see
 /// [`crate::render_all`]).
 #[must_use]
 pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<RenderArgs> {
     let flags = parse_flags(args, entry)?;
-    if flags.all || flags.prune || flags.verbose {
+    if flags.all || flags.verbose {
         return None;
     }
     let cwd = match flags.cwd {
@@ -180,6 +182,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ren
         json: flags.json,
         apply: flags.apply,
         force: flags.force,
+        prune: flags.prune,
     })
 }
 
@@ -425,6 +428,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     };
     let options = RenderOptions {
         force: admitted.args.force,
+        prune: admitted.args.prune,
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {

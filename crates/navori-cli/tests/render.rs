@@ -57,6 +57,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             json: false,
             apply: false,
             force: false,
+            prune: false,
         })
     );
     assert_eq!(
@@ -67,6 +68,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             json: true,
             apply: false,
             force: false,
+            prune: false,
         })
     );
     // `--apply` writes; `--dry-run` wins over it, as in the TS.
@@ -77,6 +79,13 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
     assert!(parsed(&["render"]).ok_or("plain")?.preview());
     let forced = parsed(&["render", "--force", "--apply"]).ok_or("force")?;
     assert!(forced.force && !forced.preview());
+    // `--prune` is native for one repo (spec 0071); `--all` keeps its own meaning for it.
+    let embedded = Manifest::embedded()?;
+    let prune_args = argv(&["render", "--prune", "--apply"]);
+    let (_, wide) = dispatch(&embedded, &parser::parse(&prune_args)).ok_or("embedded render")?;
+    let pruned = parse_args(&prune_args, wide, base);
+    assert!(pruned.ok_or("prune")?.prune);
+    assert!(!parsed(&["render"]).ok_or("plain")?.prune);
     assert_eq!(
         parsed(&["render", "--cwd=/abs"]).map(|a| a.cwd),
         Some(PathBuf::from("/abs"))
@@ -86,7 +95,6 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
         &["render", "--apply", "--apply"],
         &["render", "--force=1"],
         &["render", "--all"],
-        &["render", "--prune"],
         &["render", "--verbose"],
         &["render", "--workspace", "web"],
         &["render", "--no-json"],
@@ -126,6 +134,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         json: false,
         apply: false,
         force: false,
+        prune: false,
     };
     // No config, or one readConfig rejects: the TS reports it.
     assert!(admit(args(), e).is_none());
@@ -182,6 +191,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         json: false,
         apply: false,
         force: false,
+        prune: false,
     };
     assert!(admit(missing, e).is_none());
     Ok(())
@@ -994,7 +1004,6 @@ fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResul
         &["render", "--all", "--apply=1"],
         &["render", "--all", "--workspace", "web"],
         &["render", "--all", "extra"],
-        &["render", "--prune", "--apply"],
         &["render", "--verbose"],
     ] {
         world.assert_delegated(args, &[])?;
@@ -1271,15 +1280,13 @@ fn render_all_apply_shares_one_backup_store_across_the_batch() -> TestResult {
     Ok(())
 }
 
-/// A single-repo `--prune` or `--verbose` is not `--all`'s: still the TS's.
+/// A single-repo `--verbose` is not `--all`'s: still the TS's (`--prune` is native now).
 #[test]
-fn single_repo_prune_and_verbose_stay_delegated() -> TestResult {
+fn single_repo_verbose_stays_delegated() -> TestResult {
     let world = All::new("single")?;
     let good = world.repo("good", Some(CONFIG))?;
-    for args in [
-        &["render", "--prune", "--apply"][..],
-        &["render", "--verbose"],
-    ] {
+    {
+        let args = ["render", "--verbose"];
         let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
             .args(args)
             .current_dir(&good)

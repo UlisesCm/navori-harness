@@ -356,6 +356,7 @@ fn prepare(entry: &Entry, manifest_entry: &Command, force: bool) -> Option<Prepa
         json: false,
         apply: false,
         force,
+        prune: false,
     };
     let Admitted { config, .. } = admit(args, manifest_entry)?;
     let options = RenderOptions {
