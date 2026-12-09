@@ -32,6 +32,7 @@ pub mod hook_sources;
 pub mod ignore_files;
 pub mod interpolate;
 pub mod library_skills;
+pub mod local_skill_pointer;
 pub mod managed_file;
 pub mod mcp_file;
 pub mod native_hook;

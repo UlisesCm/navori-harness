@@ -119,6 +119,9 @@
     "reason": "The render, sync, remove and status commands and the anti-rollback matrix of spec 0075 R9: Rust renders the 7-agent roster and the publish skill, so against a tree the TS rendered (or from scratch) the plan rows, written files, hashes of the roster-derived blocks and hook scripts, backups, render-pending counts and the harnessVersion a Rust write records differ from the pinned TS, which keeps the publisher.",
     "kind": "cli",
     "cases": {
+        "pi-local-skills:render": "sha256:304c421a9711b240341d26fe3449686baf131e5618264292f14fba9db22278e3",
+        "pi-local-skills:render-apply-json": "sha256:704d282e91377e82b8983d95fc3f020d040251493f004f77734d79a05c8b3d6c",
+        "pi-local-skills:render-foreign-pointer": "sha256:6feca7728b66ea2b9c54c93bc13a1fd896f3982dfa7d107a01008a0fa5f044dd",
       "prune:apply": "sha256:4d05ff4ea23ef1c00b983330767bd17dac44a61417325a9f3dba8903365f6389",
       "prune:apply-dry-run": "sha256:304c421a9711b240341d26fe3449686baf131e5618264292f14fba9db22278e3",
       "prune:apply-json": "sha256:b844a1042c76b47273ff27e19c60c83ed5758aeba1c7f08295fa4f014fce9bb0",

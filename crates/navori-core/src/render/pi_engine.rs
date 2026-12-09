@@ -4,7 +4,7 @@
 //! per admitted role) under the all-or-nothing rule of `.pi/navori/**`; then the orphan scans,
 //! skill sub-blocks, hook extensions and native wrapping.
 //!
-//! Not modeled, and delegated: workspaces, `project.localSkills`, a plugin that declares
+//! Not modeled, and delegated: workspaces, a plugin that declares
 //! `hooks`, a symlinked Pi parent directory, and a vetoed generation beside another engine (its
 //! inventory exclusions would reach the shared seal).
 
@@ -26,6 +26,10 @@ use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
 use crate::render::harness_plan::{HarnessPlan, NATIVE_SKILLS, resolve_harness_plan};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
+use crate::render::local_skill_pointer::{
+    build_local_skill_pointer_content, classify_local_skills_in_view, config_local_skill_ids,
+    local_skill_pointer_dest_rel, local_skill_pointer_marker_id, local_skill_source_rel,
+};
 use crate::render::managed_file::{RenderManagedFileInput, parse_asset};
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
@@ -142,6 +146,8 @@ struct Request {
     guard: bool,
     /// `adaptHarnessTextForPi` over the asset (the skills Pi writes).
     adapt: bool,
+    /// A local skill's pointer: `buildLocalSkillPointerContent` over the asset (its source).
+    pointer_id: Option<String>,
 }
 
 /// The shared prepare of `pi_observed` and `plan_pi_engine`.
@@ -166,6 +172,8 @@ struct Prepared<'a> {
     agent_removals: Vec<PendingRemoval>,
     orchestrator_removals: Vec<PendingRemoval>,
     needs_context: bool,
+    /// The pointer destinations the `.agents/skills` sweep keeps (emitted and foreign).
+    local_pointers: Vec<String>,
 }
 
 fn authorship_of(view: &dyn RepoView, rel: &str, managed_id: &str) -> Option<Authorship> {
@@ -290,10 +298,6 @@ fn prepare<'a>(
     {
         return Err(PiDelegate);
     }
-    let local_skills = get(&config, "project").and_then(|p| get(p, "localSkills"));
-    if matches!(local_skills, Some(JsValue::Array(items)) if !items.is_empty()) {
-        return Err(PiDelegate);
-    }
     let enabled = loaded.loaded;
     let grants = pi_knowledge_grants(&enabled).ok_or(PiDelegate)?;
     let preset = match text(get(&config, "preset")).as_deref() {
@@ -302,6 +306,9 @@ fn prepare<'a>(
     };
     let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("pi"));
     let codex = engines(&config).iter().any(|e| e == "codex");
+    let local = classify_local_skills_in_view(view, &config_local_skill_ids(&config), |id| {
+        plan.skills.iter().any(|skill| skill.id == id)
+    });
     for rel in [
         ".pi",
         ".pi/extensions",
@@ -330,6 +337,7 @@ fn prepare<'a>(
                 chmod_exec: false,
                 guard: false,
                 adapt: true,
+                pointer_id: None,
             });
         }
     }
@@ -362,7 +370,28 @@ fn prepare<'a>(
             chmod_exec: true,
             guard,
             adapt: false,
+            pointer_id: None,
         });
+    }
+    // `extraFiles`: the local-skill pointers first, then the plugin scripts.
+    if !codex {
+        for id in &local.emit {
+            let Some(source) = local_skill_source_rel(view, id) else {
+                continue;
+            };
+            requests.push(Request {
+                rel: local_skill_pointer_dest_rel(id),
+                asset: view.read_regular(&source).ok_or(PiDelegate)?,
+                managed_id: local_skill_pointer_marker_id(id),
+                source: CORE_SOURCE_ID.to_owned(),
+                style: CommentStyle::Html,
+                extra_vars: None,
+                chmod_exec: false,
+                guard: false,
+                adapt: false,
+                pointer_id: Some(id.clone()),
+            });
+        }
     }
     let collisions = plugin_script_collisions(&enabled);
     for plugin in &enabled {
@@ -382,6 +411,7 @@ fn prepare<'a>(
                 chmod_exec: script.script.exec,
                 guard: false,
                 adapt: false,
+                pointer_id: None,
             });
         }
     }
@@ -450,6 +480,14 @@ fn prepare<'a>(
             )
         })
         .collect();
+    if !codex {
+        for id in &local.foreign {
+            warnings.push(
+                crate::i18n::Doctor(lang)
+                    .local_skill_foreign_pointer(&local_skill_pointer_dest_rel(id)),
+            );
+        }
+    }
     for id in &loaded.missing {
         warnings.push(format!("Pi could not load plugin {id}: unknown plugin id"));
     }
@@ -753,6 +791,12 @@ fn prepare<'a>(
         agent_removals,
         orchestrator_removals,
         needs_context,
+        local_pointers: local
+            .emit
+            .iter()
+            .chain(&local.foreign)
+            .map(|id| local_skill_pointer_dest_rel(id))
+            .collect(),
     })
 }
 
@@ -881,6 +925,14 @@ pub fn plan_pi_engine(
             return Err(PiDelegate);
         }
         let existing = read_if_exists(view, &request.rel).map_err(|_| PiDelegate)?;
+        let pointer_fn = request
+            .pointer_id
+            .clone()
+            .map(|id| move |source: &str| build_local_skill_pointer_content(source, &id));
+        let transform: Option<&dyn Fn(&str) -> String> = match &pointer_fn {
+            Some(f) => Some(f),
+            None => request.adapt.then_some(&adapt_harness_text_for_pi),
+        };
         let render = RenderManagedFileInput {
             asset: &request.asset,
             style: request.style,
@@ -890,7 +942,7 @@ pub fn plan_pi_engine(
             version: STAMP_VERSION,
             config: &p.config,
             extra_vars: extra_vars.unwrap_or_default(),
-            transform: request.adapt.then_some(&adapt_harness_text_for_pi),
+            transform,
             engine: Some("pi"),
             force_overwrite: false,
             ambient_floor: p.floor,
@@ -932,6 +984,7 @@ pub fn plan_pi_engine(
             .skills
             .iter()
             .map(|s| format!(".agents/skills/{}/SKILL.md", s.id))
+            .chain(p.local_pointers.iter().cloned())
             .collect();
         let mut names = view.list_dir(".agents/skills").unwrap_or_default();
         names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
