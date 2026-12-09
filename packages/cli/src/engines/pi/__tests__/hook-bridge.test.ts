@@ -400,6 +400,30 @@ describe("hook bridge verdict contract", () => {
     expect(existsSync(join(cwd, "payload.json"))).toBe(true);
   });
 
+  it("sends file_path as the absolute path Pi writes", async () => {
+    const cwd = project([
+      { script: "probe", tools: ["bash", "write"], body: `cat > "$PWD/payload.json"\n` },
+    ]);
+    const home = process.env.HOME ?? "";
+    const cases: Array<[string, string]> = [
+      ["src/a.ts", join(cwd, "src/a.ts")],
+      ["@x", join(cwd, "x")],
+      ["~/x", join(home, "x")],
+      ["file://" + join(cwd, "notes/a%2Emd"), join(cwd, "notes/a.md")],
+    ];
+    for (const [path, expected] of cases) {
+      rmSync(join(cwd, "payload.json"), { force: true });
+      await load().get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path, content: "x" } },
+        ctxFor(cwd),
+      );
+      const payload = JSON.parse(readFileSync(join(cwd, "payload.json"), "utf8")) as {
+        tool_input: { file_path: string };
+      };
+      expect(payload.tool_input.file_path, path).toBe(expected);
+    }
+  });
+
   // Covers: R15
   it("runs matching scripts concurrently, scoped by thread and tool", async () => {
     // Each script only succeeds when the other one is running at the same time.
@@ -609,7 +633,8 @@ describe("hook bridge: routing-watch", () => {
       }),
       { hookBindings: binding },
     );
-    return dir;
+    // Pi's cwd is physical and the bridge sends absolute paths: the script compares them with the git toplevel.
+    return realpathSync(dir);
   }
 
   const result = (toolName: string, path?: string, isError = false): Record<string, unknown> => ({

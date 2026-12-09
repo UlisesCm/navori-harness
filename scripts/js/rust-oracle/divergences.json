@@ -85,21 +85,21 @@
     "reason": "The Pi extension's minimum Pi version rises from 1.1.0 to 1.4.0 (the child admissions are verified from 1.4.0) and doctor follows it; the pinned TS renders the extension and reports Pi health with the 1.1.0 floor.",
     "kind": "cli",
     "cases": {
-      "pi-controls:render-apply-json": "sha256:9af5c72a5fdf2c6a5f4b6a8c0b3ae337dd94ad955e92ba4cdfb8170a3b908bcd",
+      "pi-controls:render-apply-json": "sha256:ea7e207b71ffa9b87f00bd2fd7355058e7b19c2422ca3d3f54ed8002451cbf95",
       "doctor:pi-health-es": "sha256:37f59cd5f3cc7c6e8cbc324d5ca0655cdff6131cefef7d483de458c593f44aed",
       "doctor:pi-health-en-strict": "sha256:b30ff10e936fa905c0fd1ea8b6921113cb8d187304c4c5cedbb769f246ba6166",
-      "pi-controls:remove-yes": "sha256:abc8fea73c508eca9e3bd50fe41b465280a0ad68ccfb0021996fe430d43157a2",
-      "pi-mcp:remove-yes": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
-      "multi-engine-pi:remove-yes": "sha256:4dbff926f5d061e9d61b61d03f7038ac5f9517ccc1c6d72967ad64650264446b",
-      "pi:render-apply-twice": "sha256:5611f3f7689adfb4942a027ee4cc6e5463b5eb7db900dbcd6fa0e5c5a94b32a0",
-      "pi-mcp:render-apply-json": "sha256:035d260c0a5ce045e4c5ff0933a21c5d6b06f404a8e67f361d095a028d1ce04a",
-      "pi:render-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
-      "multi-engine-pi:render-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
-      "multi-engine-pi:sync-json-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
-      "pi:sync-apply": "sha256:3cdff07d0438db2f32faf1762b9a090730fc26d59f51b41cd783fede6bb6d4da",
-      "pi:sync-apply-twice": "sha256:7b843c70bc8c474306854e6d46f777459480962164d6e58eb444808051a2c7ba",
-      "pi-mcp:sync-apply": "sha256:035d260c0a5ce045e4c5ff0933a21c5d6b06f404a8e67f361d095a028d1ce04a",
-      "multi-engine-pi:sync-after-adopt": "sha256:38554b9dd496ab0c573af042b97ac3208700a4dfc99a7410185e2eefaba767f7"
+      "pi-controls:remove-yes": "sha256:d21e1b351ea3b1517bcc1700f9678f1568de0cc50bb8eb51c81541022abf5c03",
+      "pi-mcp:remove-yes": "sha256:71d518460f5c5f17c7dd402a9dbab1044f34d5a1bf469a959f82dad8c263c189",
+      "multi-engine-pi:remove-yes": "sha256:4651ecc1b2703dc3f2f68c6bd3159158766dcce6e7f9191a540862dd41adfc2b",
+      "pi:render-apply-twice": "sha256:0932e165199f144a9dbda23a50bbf5ceffcee5259523ec339a15a43c8ea083cf",
+      "pi-mcp:render-apply-json": "sha256:38a81f824e58d5de22af432383258bae3793642a82b5d1ee44a060b326dda8dd",
+      "pi:render-apply": "sha256:71d518460f5c5f17c7dd402a9dbab1044f34d5a1bf469a959f82dad8c263c189",
+      "multi-engine-pi:render-apply": "sha256:71d518460f5c5f17c7dd402a9dbab1044f34d5a1bf469a959f82dad8c263c189",
+      "multi-engine-pi:sync-json-apply": "sha256:71d518460f5c5f17c7dd402a9dbab1044f34d5a1bf469a959f82dad8c263c189",
+      "pi:sync-apply": "sha256:71d518460f5c5f17c7dd402a9dbab1044f34d5a1bf469a959f82dad8c263c189",
+      "pi:sync-apply-twice": "sha256:c32595f4b6762a362584a8459f8b313533c54645a6766cc13422e86039f100c4",
+      "pi-mcp:sync-apply": "sha256:38a81f824e58d5de22af432383258bae3793642a82b5d1ee44a060b326dda8dd",
+      "multi-engine-pi:sync-after-adopt": "sha256:9e56df22e5c60c38a7ac16668bd9e16249b4adb655e857ff38f0fa22d7e6d25b"
     },
     "rustTests": [
       "crates/navori-core/src/render/pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor"
@@ -116,6 +116,19 @@
     ],
     "rustTests": [
       "crates/navori-core/src/diagnose/doctor_user_scope.rs::the_version_floor_and_prereleases_are_judged_like_the_ts"
+    ]
+  },
+  {
+    "id": "bridge-file-path",
+    "ref": "#1964",
+    "introducedBy": "b43a6565a2c7d0a9ce51fa49fe6679de29b3db03",
+    "reason": "The Pi hook bridge sends tool_input.file_path as the absolute path Pi writes (laneExpand + resolve against cwd); the pinned TS renders the extension with the raw path minus @.",
+    "kind": "cli",
+    "cases": {
+      "pi-controls:render-apply-json": "sha256:ea7e207b71ffa9b87f00bd2fd7355058e7b19c2422ca3d3f54ed8002451cbf95"
+    },
+    "rustTests": [
+      "crates/navori-core/src/render/pi_extension.rs::the_bridge_payload_sends_the_absolute_file_path_pi_writes"
     ]
   }
 ]
