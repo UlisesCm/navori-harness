@@ -6512,6 +6512,52 @@ if [ -n "$push_seg" ] \
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
+# 2b. A plain `git push` whose pushed ref is the base branch (or `main`): the base only receives
+#     merges, work goes up on its own branch. Same push-segment scope as rule 2. The pushed ref is
+#     the destination of each refspec after the remote (`origin dev`, `origin HEAD:main`); with no
+#     refspec, or with `HEAD`, it is the current branch of the worktree the command acts on.
+#     --force-with-lease segments stay as rule 2 leaves them.
+if [ -n "$push_seg" ]; then
+  while IFS= read -r nv_ps; do
+    [ -n "$nv_ps" ] || continue
+    case "$nv_ps" in *force-with-lease*) continue ;; esac
+    nv_ps_rest=$(printf '%s' "$nv_ps" \
+      | sed -E 's/^git([[:space:]]+-[a-zA-Z-]+(=[^[:space:]]+)?([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)//' \
+      | tr -d "\"'")
+    nv_ps_pos=0
+    nv_ps_refs=0
+    nv_ps_head=0
+    nv_ps_hit=0
+    set -f
+    for nv_ps_w in $nv_ps_rest; do
+      case "$nv_ps_w" in -*) continue ;; esac
+      nv_ps_pos=$((nv_ps_pos + 1))
+      [ "$nv_ps_pos" -ge 2 ] || continue
+      nv_ps_refs=$((nv_ps_refs + 1))
+      nv_ps_dst=${nv_ps_w#+}
+      nv_ps_dst=${nv_ps_dst##*:}
+      nv_ps_dst=${nv_ps_dst#refs/heads/}
+      if [ "$nv_ps_dst" = HEAD ]; then
+        nv_ps_head=1
+      elif [ "$nv_ps_dst" = "$base" ] || [ "$nv_ps_dst" = main ]; then
+        nv_ps_hit=1
+      fi
+    done
+    set +f
+    if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
+      nv_ps_wt=$(navori_worktree)
+      nv_ps_cur=""
+      if [ -n "$nv_ps_wt" ]; then nv_ps_cur=$(git -C "$nv_ps_wt" symbolic-ref --short -q HEAD 2>/dev/null || true); fi
+      if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
+    fi
+    if [ "$nv_ps_hit" = 1 ]; then
+      block "push to the base branch '${base}'" force-push-base "push the work branch; the base only receives merges."
+    fi
+  done <<EOF_NV_PS
+$push_seg
+EOF_NV_PS
+fi
+
 # 3. rm -rf with variable indirection or absolute home/system roots that static
 #    deny globs miss. The deny rules in settings.json (`Bash(rm -rf ~/*)`,
 #    `Bash(rm -rf /*)`) only match a command that STARTS that way, so anything
@@ -10221,8 +10267,7 @@ navori_pr_agent=$(payload_field agent_id)
 # the clean tree. A subagent never does: it always falls through to the ask. Read only; any failure
 # (no navori on PATH, an older CLI answering exit 2, a crash) is a miss, so the probe can only ever
 # skip the prompt for bytes the green covers. Every GIT_* is scrubbed except GIT_INDEX_FILE.
-navori_pr_full_green() {
-  command -v navori >/dev/null 2>&1 || return 1
+navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
   env \
@@ -10232,7 +10277,82 @@ navori_pr_full_green() {
     -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_PREFIX \
     -u GIT_SHALLOW_FILE -u GIT_COMMON_DIR \
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
-    navori gate probe --full >/dev/null 2>&1
+    "$@"
+}
+navori_pr_full_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+}
+# Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
+# is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
+navori_pr_fast_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+}
+# Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
+# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
+navori_pr_delivery='<not configured: autonomy.delivery>'
+navori_pr_target='main'
+# The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
+# `-d`), names no repo or head, and whose `--base`/`-B` (if any) equals the PR target. Quoted spans are
+# replaced by `_Q_` (a `--draft` inside a title is not a flag), a base spelled `"dev"` is unquoted
+# first, and anything the parse cannot read (a leftover quote, `$`, backtick, backslash, parenthesis,
+# a short cluster holding d, R, H or B) is NOT a draft. Every doubt asks: a false positive here would
+# skip a prompt. Same reading as the native `draft_form`.
+navori_pr_draft_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E \
+    -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
+    -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_draft=0
+  nv_want=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    if [ -n "$nv_want" ]; then
+      nv_want=''
+      [ -n "$navori_pr_target" ] && [ "$nv_tok" = "$navori_pr_target" ] || return 1
+      continue
+    fi
+    case "$nv_tok" in
+      --draft | --draft=true | -d) nv_draft=1 ;;
+      --draft=*) return 1 ;;
+      --base | -B) nv_want=1 ;;
+      --base=* | -B=*)
+        nv_val=${nv_tok#*=}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      -B?*)
+        nv_val=${nv_tok#-B}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      --repo | --repo=* | -R | -R?* | --head | --head=* | -H | -H?*) return 1 ;;
+      -[A-Za-z][A-Za-z]*) case "$nv_tok" in *[dRHB]*) return 1 ;; esac ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ]
 }
 # `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
 # bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
@@ -10242,6 +10362,13 @@ navori_pr_names_head=0
 if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="gate completo verde para estos bytes"
+  exit 0
+fi
+# Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
+# green; a non-draft keeps the full-green rule above.
+if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
+  navori_audit_verdict="allow"
+  navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
@@ -16727,6 +16854,8 @@ exit 0
       "Bash(gh pr checks*)",
       "Bash(gh pr create*)",
       "Bash(gh pr comment*)",
+      "Bash(gh pr ready*)",
+      "Bash(gh pr edit*)",
       "Bash(gh repo view*)",
       "Bash(gh run list*)",
       "Bash(gh run view*)",

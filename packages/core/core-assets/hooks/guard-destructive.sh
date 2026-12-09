@@ -494,6 +494,52 @@ if [ -n "$push_seg" ] \
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
+# 2b. A plain `git push` whose pushed ref is the base branch (or `main`): the base only receives
+#     merges, work goes up on its own branch. Same push-segment scope as rule 2. The pushed ref is
+#     the destination of each refspec after the remote (`origin dev`, `origin HEAD:main`); with no
+#     refspec, or with `HEAD`, it is the current branch of the worktree the command acts on.
+#     --force-with-lease segments stay as rule 2 leaves them.
+if [ -n "$push_seg" ]; then
+  while IFS= read -r nv_ps; do
+    [ -n "$nv_ps" ] || continue
+    case "$nv_ps" in *force-with-lease*) continue ;; esac
+    nv_ps_rest=$(printf '%s' "$nv_ps" \
+      | sed -E 's/^git([[:space:]]+-[a-zA-Z-]+(=[^[:space:]]+)?([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)//' \
+      | tr -d "\"'")
+    nv_ps_pos=0
+    nv_ps_refs=0
+    nv_ps_head=0
+    nv_ps_hit=0
+    set -f
+    for nv_ps_w in $nv_ps_rest; do
+      case "$nv_ps_w" in -*) continue ;; esac
+      nv_ps_pos=$((nv_ps_pos + 1))
+      [ "$nv_ps_pos" -ge 2 ] || continue
+      nv_ps_refs=$((nv_ps_refs + 1))
+      nv_ps_dst=${nv_ps_w#+}
+      nv_ps_dst=${nv_ps_dst##*:}
+      nv_ps_dst=${nv_ps_dst#refs/heads/}
+      if [ "$nv_ps_dst" = HEAD ]; then
+        nv_ps_head=1
+      elif [ "$nv_ps_dst" = "$base" ] || [ "$nv_ps_dst" = main ]; then
+        nv_ps_hit=1
+      fi
+    done
+    set +f
+    if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
+      nv_ps_wt=$(navori_worktree)
+      nv_ps_cur=""
+      if [ -n "$nv_ps_wt" ]; then nv_ps_cur=$(git -C "$nv_ps_wt" symbolic-ref --short -q HEAD 2>/dev/null || true); fi
+      if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
+    fi
+    if [ "$nv_ps_hit" = 1 ]; then
+      block "push to the base branch '${base}'" force-push-base "push the work branch; the base only receives merges."
+    fi
+  done <<EOF_NV_PS
+$push_seg
+EOF_NV_PS
+fi
+
 # 3. rm -rf with variable indirection or absolute home/system roots that static
 #    deny globs miss. The deny rules in settings.json (`Bash(rm -rf ~/*)`,
 #    `Bash(rm -rf /*)`) only match a command that STARTS that way, so anything

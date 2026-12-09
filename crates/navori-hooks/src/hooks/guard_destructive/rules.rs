@@ -33,6 +33,22 @@ const UNPARSED_QUOTING: &str = "could not parse the quoting of this command, so 
 const UNPARSED_ROUTE: &str =
     "Write/Edit tool (or edit the asset + navori render --apply if it is a managed file)";
 
+/// `git -C dir symbolic-ref --short -q HEAD`: the branch checked out in `dir`, `None` when git
+/// fails or HEAD is detached. Read directly (not through `Repo`) so the hook keeps its own
+/// implementation hash; one short local `git`, like the shell's `$(…)`.
+fn current_branch(dir: &str) -> Option<String> {
+    let out = std::process::Command::new("git")
+        .args(["-C", dir, "symbolic-ref", "--short", "-q", "HEAD"])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let name = String::from_utf8(out.stdout).ok()?;
+    Some(name.trim_end_matches('\n').to_owned())
+}
+
 /// `managed_path` for one engine: Pi adds the exact names Navori writes under `.pi/`.
 fn managed_path(pi: bool) -> String {
     let extra = if pi { MANAGED_PI } else { "" };
@@ -605,6 +621,46 @@ pub(super) fn evaluate(
                 "force-push-base",
                 Some("push a feature branch, or use --force-with-lease on it."),
             ));
+        }
+    }
+    // 2b. A plain push whose pushed ref is the base branch (or `main`), as rule 2b of the shell.
+    if !pushes.is_empty() {
+        let push_segment = patterns.push_segment()?;
+        for seg in pushes.iter().filter(|s| !s.contains("force-with-lease")) {
+            let start = push_segment.find(seg).map_or(0, |m| m.end());
+            let rest: String = seg[start..]
+                .chars()
+                .filter(|c| *c != '"' && *c != '\'')
+                .collect();
+            let (mut pos, mut refs, mut head, mut hit) = (0usize, 0usize, false, false);
+            for word in rest.split_whitespace().filter(|w| !w.starts_with('-')) {
+                pos += 1;
+                if pos < 2 {
+                    continue;
+                }
+                refs += 1;
+                let dst = word.strip_prefix('+').unwrap_or(word);
+                let dst = dst.rsplit(':').next().unwrap_or(dst);
+                let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
+                if dst == "HEAD" {
+                    head = true;
+                } else if dst == rendered.base || dst == "main" {
+                    hit = true;
+                }
+            }
+            if !hit && (refs == 0 || head) {
+                let facts = Facts::new(host, repo, locale, patterns.trigger()?);
+                let root = facts.worktree(cmd);
+                hit = !root.is_empty()
+                    && current_branch(&root).is_some_and(|b| b == rendered.base || b == "main");
+            }
+            if hit {
+                return Ok(block(
+                    format!("push to the base branch '{}'", rendered.base),
+                    "force-push-base",
+                    Some("push the work branch; the base only receives merges."),
+                ));
+            }
         }
     }
     // 3. Recursive rm, flags normalized and `git rm --cached` exempted. Every rm pattern (rules
