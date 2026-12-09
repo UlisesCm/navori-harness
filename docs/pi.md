@@ -66,7 +66,7 @@ permission boundary; `unsupported` means Navori does not provide the control on 
 | `local-skill-discovery` | enforced | `project.localSkills` are projected as pointers under `.agents/skills/<id>`, written only when Codex is not enabled. |
 | `acceptance-evidence` | enforced | The extension records host-observed exits of Pi's built-in bash (parent, child, and nested calls, Pi 1.4.0+) as workplan evidence. `plan update` refuses `cumplido` without it when `PI_SESSION_ID` is set. Fails closed: a replaced bash tool, a missing `exit_code` or an uncontained stage records nothing. |
 | `repeat-failure-advice` | advisory | After three identical built-in bash failures, one advisory is appended. It never blocks, never alters the result, and is silent when `exit_code` is absent. |
-| `compact-advice` | unsupported | No Pi binding runs compact-advice, so no context-size advice is injected; Pi publishes in the parent, with no publisher dispatch. |
+| `compact-advice` | unsupported | No Pi binding runs compact-advice, so no context-size advice is injected after a reviewer dispatch. |
 | `general-purpose-confirm` | unsupported | Pi's `navori_subagent` roster has six fixed roles and no general-purpose role to confirm. |
 
 Pi also natively discovers trusted project skills in `.agents/skills/`. When Pi and Codex are both
@@ -261,9 +261,9 @@ symlinks. Then:
   shape the lane does not know. Text outside the blocks, the user section included, stays editable.
 - A marker quoted mid-line, or an open marker with no close, is not a block. A file that is not a regular
   file, or is over 4 MiB, is blocked when it matches a mixed-file path.
-- Foreign `.pi/agents/*.md` files stay editable through `edit`. Known gap: the shell lane names all seven
-  Navori role files (`scout`, `implementer`, `reviewer`, `scribe`, `auditor`, `architect`, and `publisher`,
-  rendered for the parent, not as a child), a superset, so a user file with one of those names is blocked from shell writes until Navori renders that role.
+- Foreign `.pi/agents/*.md` files stay editable through `edit`. Known gap: the shell lane names seven
+  role files (`scout`, `implementer`, `reviewer`, `scribe`, `auditor`, `architect`, and the retired `publisher`,
+  which Navori no longer renders), a superset, so a user file with one of those names is blocked from shell writes until Navori renders that role; a user `publisher.md` stays blocked.
 
 **Drift advisory (`managed-drift-watch`).** After a bash, edit or write call, the watcher checks the managed
 blocks under the Pi roots, including `.pi/navori/`. It keeps its own baseline in
@@ -317,7 +317,7 @@ them, bound to the exact call.
   command is relayed to the parent (see [Approval relay](#approval-relay)). The typed
   confirmation works in the TUI and in RPC mode (which provides a real UI context). In headless/print mode,
   with no interactive UI, the call is refused.
-- Publishing runs in the parent, which follows `.pi/agents/publisher.md`; `gh pr create` gets the parent's
+- Publishing runs in the parent, which follows the `publish` skill; `gh pr create` gets the parent's
   confirmation. A child's `gh pr create` is still refused and relayed to the parent.
 
 **Confirmation dialog (deny-first).** The parent shows a typed-input dialog (`ctx.ui.input`) titled "Navori
@@ -371,7 +371,6 @@ their Pi tool lists (from `packages/cli/src/engines/pi/role-tools.ts`):
 - `scribe`: `read, grep, find, ls, bash, edit, write`; admitted only when `harness.scribeOwnsMarkdown` is on, and then the implementer requires the `scribe` role to be enabled
 - `auditor`: `read, grep, find, ls, bash, write`
 - `architect`: `read, grep, find, ls, bash, write`; cannot dispatch nested subagents on Pi (`navori:if-not onPi`)
-- `publisher`: not dispatchable; rendered with `tools: []` for the parent session to follow (see [Guards](#guards)). Known risk: on Pi it loses its tool limit; "does not edit code" is a text rule, mitigated by the commit/push gate and the managed-file block
 
 The tool requires `role` and a non-empty `task`; `feature` is optional except for `reviewer`, which
 requires an explicit Navori feature slug for its handoff check; `implementer`, `reviewer` and `scribe` all require `feature`. Role instructions and descriptions are
@@ -482,7 +481,7 @@ registers three read-only tools inside a child instead, only for roles that hold
 | `navori_mem_search` | `engram mcp --tools=mem_search,mem_get_observation` | scout, implementer, reviewer, auditor |
 | `navori_mem_get_observation` | same engram server | scout, implementer, reviewer, auditor |
 
-The scribe gets none; the publisher runs in the parent, so it needs no grants. No role gets `mem_save` or any other write tool: grants are the roles'
+The scribe gets none. No role gets `mem_save` or any other write tool: grants are the roles'
 Claude grants (core agent `tools:` plus the enabled plugin's `skills[].mcpTools`) intersected with a closed
 read-only table, and only for an enabled plugin. The names carry the `navori_` prefix so they never collide
 with the native `mem_*` tools of a user-installed `gentle-engram` package (`engram setup pi`).
@@ -612,7 +611,7 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 | `hook:model-advisor` | unsupported | — | A Pi port needs a Pi mode in the script and a binding; not planned (the model is chosen with `/model` and passed to children, spec 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Claude-only: it guards WebFetch and WebSearch, which Pi does not have. Pi's `bash` is covered by the PII-egress lane inside guard-destructive (its row) |
 | `hook:plan-gate` | enforced | control `plan-gate` | — |
-| `hook:pr-publisher-confirm` | enforced | seatbelt (bypass classes above) | installed only when the publisher role is enabled; a body that is inline or unreadable is shown only as the command. Indirect shell forms bypass it |
+| `hook:pr-publisher-confirm` | enforced | seatbelt (bypass classes above) | a body that is inline or unreadable is shown only as the command. Indirect shell forms bypass it |
 | `hook:quality-gate-pre-commit` | enforced | seatbelt (bypass classes above) | only with `qualityGate.fast` configured (no row otherwise, as in Claude and Codex); the result holds for the working tree at that moment. Indirect shell forms (`sh -c`, a script on disk) bypass it; a hook outside the agent (the user's own terminal) is not seen |
 | `hook:role-guard` | n/a | — | Codex-only: Claude and Pi restrict roles by their tool allowlist, not a hook (HOOK_ENGINES) |
 | `hook:routing-watch` | advisory | — | at most one note per session; never blocks; errored results are not forwarded, so a failed write or a refused `navori_subagent` is neither work nor delegation; like Claude it needs Pi started at the repository root, and the bash lane counts only redirect/tee/sed -i writes |
@@ -723,7 +722,7 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 | `plugin-settings:engram` | n/a | — | only `allow` rules: Pi has no permission system and does not translate allow, as Codex |
 | `plugin-settings:gh` | n/a | — | only `allow` rules: Pi has no permission system and does not translate allow, as Codex |
 | `plugin-settings:tgrep` | n/a | — | only `allow` rules: Pi has no permission system and does not translate allow, as Codex |
-| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | guidance only, nothing enforces it; with the publisher role disabled no role file exists and the prose is not rendered |
+| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | guidance only, nothing enforces it |
 | `plugin-skill:codegraph/codegraph-access-v2-architect` | advisory | — | a ceiling the model sees, not isolation: bash still reaches the codegraph and engram CLIs (engram save included) and children inherit the parent's env; codegraph runs --no-watch, so its index is stale after the child's own edits; a missing binary or index is a tool error; a user-installed gentle-engram extension still loads in children (its mem_* tools stay filtered by --tools) |
 | `plugin-skill:codegraph/codegraph-access-v2-auditor` | advisory | — | a ceiling the model sees, not isolation: bash still reaches the codegraph and engram CLIs (engram save included) and children inherit the parent's env; codegraph runs --no-watch, so its index is stale after the child's own edits; a missing binary or index is a tool error; a user-installed gentle-engram extension still loads in children (its mem_* tools stay filtered by --tools) |
 | `plugin-skill:codegraph/codegraph-access-v2-implementer` | advisory | — | a ceiling the model sees, not isolation: bash still reaches the codegraph and engram CLIs (engram save included) and children inherit the parent's env; codegraph runs --no-watch, so its index is stale after the child's own edits; a missing binary or index is a tool error; a user-installed gentle-engram extension still loads in children (its mem_* tools stay filtered by --tools) |
@@ -733,7 +732,7 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 | `plugin-skill:engram/engram-implementer-extension` | advisory | — | a ceiling the model sees, not isolation: bash still reaches the codegraph and engram CLIs (engram save included) and children inherit the parent's env; codegraph runs --no-watch, so its index is stale after the child's own edits; a missing binary or index is a tool error; a user-installed gentle-engram extension still loads in children (its mem_* tools stay filtered by --tools) |
 | `plugin-skill:engram/engram-orchestrator-extension` | advisory | — | Pi writes the sub-block into `.pi/navori/orchestrator.md` (an ownedPaths entry), which the extension injects into the parent's system prompt only; a child never receives it, and if the file is missing or unreadable the extension warns once and the session runs without it. With Codex configured the block stays in Codex's AGENTS.md instead. The block is prose: Pi reads it, nothing enforces it |
 | `plugin-skill:engram/engram-reviewer-extension` | advisory | — | a ceiling the model sees, not isolation: bash still reaches the codegraph and engram CLIs (engram save included) and children inherit the parent's env; codegraph runs --no-watch, so its index is stale after the child's own edits; a missing binary or index is a tool error; a user-installed gentle-engram extension still loads in children (its mem_* tools stay filtered by --tools) |
-| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | guidance only, nothing enforces it; with the publisher role disabled no role file exists and the prose is not rendered |
+| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | guidance only, nothing enforces it |
 <!-- pi-parity:end -->
 
 ## Cycle commands
