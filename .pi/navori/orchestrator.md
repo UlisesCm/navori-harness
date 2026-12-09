@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="1acac92de9202c57d53dfacd6843e361351763e7f9b2faccfaf4994f46d6d6cc" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="c7fcfc7ec57352085a3c4d236301b51ede00d8548640d50c46ba349985607617" -->
 ## Planning tiers — classified, never chosen
 
 Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -33,7 +33,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence goes in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
 | critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
 | answer, investigate, plan, probe | yourself |
@@ -73,8 +73,8 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 ## Agentes disponibles
 
-- `implementer` — Use for a critical area
-- `reviewer` — Use for a critical area or level >= 2 (routing table in `orquestacion`)
+- `implementer` — Use when a change touches a critical area
+- `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
 - `publisher` — Use when the cycle ends in a commit

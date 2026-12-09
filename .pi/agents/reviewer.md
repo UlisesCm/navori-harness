@@ -1,7 +1,7 @@
 ---
-# navori:managed-file id="pi-agent-reviewer" hash="07763a457d659debbf6832a2a9613698731294064e879447cabb03f634c02190"
+# navori:managed-file id="pi-agent-reviewer" hash="2b3ae83914f16c8ff766a29c11dfbe18c369272164cf939c5ec376c16d0bb9c4"
 name: "reviewer"
-description: "Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use for a critical area or level >= 2 (routing table in `orquestacion`), after the implementer and before integrating."
+description: "Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating."
 tools: ["read","grep","find","ls","bash","write","navori_codegraph_explore","navori_mem_search","navori_mem_get_observation"]
 ---
 # Reviewer Agent

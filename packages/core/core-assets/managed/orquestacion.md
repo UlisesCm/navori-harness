@@ -6,7 +6,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`{{project
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence goes in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
 | critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
 | answer, investigate, plan, probe | yourself |

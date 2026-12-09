@@ -18,7 +18,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`payments,
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence goes in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
 | critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
 | answer, investigate, plan, probe | yourself |
@@ -56,8 +56,8 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 
 ## Agentes disponibles
 
-- `implementer` — Use for a critical area
-- `reviewer` — Use for a critical area or level >= 2 (routing table in `orquestacion`)
+- `implementer` — Use when a change touches a critical area
+- `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
 - `publisher` — Use when the cycle ends in a commit

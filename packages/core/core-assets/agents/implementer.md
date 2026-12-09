@@ -1,11 +1,11 @@
 ---
 name: implementer
-description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use for a critical area, level >= 2, or a level 1 change at scale (4+ files, parallel work); the main session implements level 0/1 itself.
+description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use when a change touches a critical area, is level >= 2, or is level 1 at scale (4+ files, parallel work); the main session implements level 0/1 itself.
 tools: Read, Write, Edit, Glob, Grep, Bash
 model: {{models.implementer}}
 effort: {{effort.implementer}}
 maxTurns: 160
-maxWords: 2176
+maxWords: 2205
 ---
 
 # Implementer Agent

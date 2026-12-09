@@ -1,10 +1,10 @@
 ---
 name: reviewer
-description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use for a critical area or level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
+description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
 tools: Read, Glob, Grep, Bash, Write
 model: {{models.reviewer}}
 effort: {{effort.reviewer}}
-maxWords: 2925
+maxWords: 2979
 ---
 
 # Reviewer Agent

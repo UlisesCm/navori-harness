@@ -1,11 +1,11 @@
 ---
 name: implementer
-description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use for a critical area, level >= 2, or a level 1 change at scale (4+ files, parallel work); the main session implements level 0/1 itself.
+description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use when a change touches a critical area, is level >= 2, or is level 1 at scale (4+ files, parallel work); the main session implements level 0/1 itself.
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__codegraph__*, mcp__engram__mem_search, mcp__engram__mem_get_observation
 model: sonnet
 effort: medium
 maxTurns: 160
-maxWords: 2176
+maxWords: 2205
 ---
 
 <!-- navori:managed id="implementer-base" hash="817d613b" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxTurns,maxWords" -->

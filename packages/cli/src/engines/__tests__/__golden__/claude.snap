@@ -281,10 +281,10 @@ If a memory contradicts the code, the code wins — fix the memory.
 ===== FILE: .claude/agents/implementer.md =====
 ---
 name: implementer
-description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use for a critical area, level >= 2, or a level 1 change at scale (4+ files, parallel work); the main session implements level 0/1 itself.
+description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use when a change touches a critical area, is level >= 2, or is level 1 at scale (4+ files, parallel work); the main session implements level 0/1 itself.
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__engram__mem_search, mcp__engram__mem_get_observation
 maxTurns: 160
-maxWords: 2176
+maxWords: 2205
 ---
 
 <!-- navori:managed id="implementer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxTurns,maxWords" -->
@@ -884,9 +884,9 @@ Never run `git worktree remove`; an open PR is not proof the work is safe, a pus
 ===== FILE: .claude/agents/reviewer.md =====
 ---
 name: reviewer
-description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use for a critical area or level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
+description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
 tools: Read, Glob, Grep, Bash, Write, mcp__engram__mem_search, mcp__engram__mem_get_observation
-maxWords: 2925
+maxWords: 2979
 ---
 
 <!-- navori:managed id="reviewer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxWords" -->
@@ -1306,7 +1306,7 @@ Route by `navori plan classify <feature>` (level) and critical areas (`auth, per
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence goes in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
 | critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
 | answer, investigate, plan, probe | yourself |
@@ -18231,7 +18231,7 @@ name: verify-before-done
 description: 'Use when about to declare a task done — the Iron Law of task closure: no success claim without fresh evidence from the command that backs it. Applies to implementer, reviewer, the publishing main session and any response that declares "done".'
 metadata:
   type: behavior
-  maxWords: 663
+  maxWords: 712
 ---
 
 <!-- navori:managed id="verify-before-done-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,metadata" -->

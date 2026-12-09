@@ -65,7 +65,8 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
 
 ## PR flow
 
-1. Context against `{{prTarget}}`: `git log origin/{{prTarget}}..HEAD --oneline`, `git diff origin/{{prTarget}}...HEAD --stat`; the full diff only under 500 lines. Fork point ≠ target (`{{branchBase}}`): count `git rev-list --count origin/{{prTarget}}..origin/{{branchBase}}`; above 0, foreign commits ride along, so warn and suggest a rebase.
+1. Context against `{{prTarget}}`: `git log origin/{{prTarget}}..HEAD --oneline`, `git diff origin/{{prTarget}}...HEAD --stat`; the full diff only under 500 lines.
+   When the fork point (`{{branchBase}}`) is not the PR target, count `git rev-list --count origin/<target>..origin/{{branchBase}}`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `{{commits}}`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
 4. Create with an explicit base:

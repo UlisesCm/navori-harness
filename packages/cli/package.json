@@ -24,7 +24,7 @@
     "plugins": 5,
     "presets": 13,
     "coreAgents": 8,
-    "coreSkills": 19,
+    "coreSkills": 20,
     "librarySkills": 48
   },
   "license": "MIT",
