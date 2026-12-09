@@ -770,7 +770,6 @@
     "auditor",
     "reviewer",
     "scribe",
-    "publisher",
     "explorer"
   ],
   "parseTasks": [
