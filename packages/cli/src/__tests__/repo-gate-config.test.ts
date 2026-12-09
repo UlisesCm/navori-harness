@@ -50,13 +50,14 @@ describe("this repo's quality gate (R23, R25)", () => {
     expect(steps(gate?.fast)).toEqual(["check:fast"]);
     expect(pkg.scripts.typecheck).toBeTruthy();
     // Covers: R25
-    // `scoped` is the static checks of `full` in order: no test step of any kind.
+    // `scoped` is the static checks of `full` in order, typecheck included (#1977): no test step.
+    const scoped = [...CHEAP, "typecheck"];
     expect(steps(gate?.scoped)).toEqual(["check:scoped"]);
-    expect(steps(pkg.scripts["check:scoped"])).toEqual(CHEAP);
+    expect(steps(pkg.scripts["check:scoped"])).toEqual(scoped);
     expect(
       steps(gate?.full)
         .filter((step) => step !== "check:tests-preserved" && step !== "check:post-cutover")
-        .slice(0, CHEAP.length),
+        .slice(0, scoped.length),
     ).toEqual(steps(pkg.scripts["check:scoped"]));
     expect(pkg.scripts["check:scoped"]).not.toMatch(/test|vitest/);
   });
