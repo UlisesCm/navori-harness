@@ -207,7 +207,7 @@ fn render_is_dispatched_only_when_an_entry_lists_it() -> TestResult {
     let (_, selected) = dispatch(&embedded, &inv).ok_or("embedded manifest lacks render")?;
     assert_eq!(selected.path, entry(&m)?.path);
     // `--all`, `--prune` and `--verbose` are in the embedded entry; the narrow test entry and
-    // `--workspace` (spec 0076) are not.
+    // `--workspace` (spec 0078) are not.
     let prune = parser::parse(&argv(&["render", "--prune"]));
     assert!(dispatch(&m, &prune).is_none());
     assert!(dispatch(&embedded, &prune).is_some());

@@ -2,7 +2,7 @@
 
 ## Resultado
 
-Quien mantiene uno o varios repos con navori corre `render` con `--all`, `--prune` o `--verbose`, y el binario `navori-rust` los resuelve sin Node. El render de Pi deja de delegar cuando hay `project.localSkills`, y valida su extensión sin Node. Lo que cada bandera escribe, borra y reporta es lo del TS. Los monorepos con workspaces siguen en el TS hasta la rebanada 0076.
+Quien mantiene uno o varios repos con navori corre `render` con `--all`, `--prune` o `--verbose`, y el binario `navori-rust` los resuelve sin Node. El render de Pi deja de delegar cuando hay `project.localSkills`, y valida su extensión sin Node. Lo que cada bandera escribe, borra y reporta es lo del TS. Los monorepos con workspaces siguen en el TS hasta la rebanada 0078.
 
 ## Guion de aceptación
 
@@ -45,13 +45,13 @@ Entorno: macOS y Linux, binario `navori-rust` de la rama, `PATH` sin `node` ni e
 
 - Depende de 0067, ya cerrada.
 - TS: `render.ts:2365-2425` (`--all`), `:1079-1146` (`--prune`), `lib/workspace/registry.ts:157` y `:201`. Nativo: `crates/navori-cli/src/render.rs:186` y `:404-408`, `crates/navori-core/src/render/pi_engine.rs:283-313`, `pi_owned.rs:106`. El paso 8 usa un repo limpio para no tocar las causas de Pi que siguen delegando. Ningún plugin empaquetado declara hooks, así que esa delegación queda, fijada por una prueba.
-- Recorte y desafíos del 9 dic, aprobados por Ulises: monorepos y `--workspace` pasan a 0076.
+- Recorte y desafíos del 9 dic, aprobados por Ulises: monorepos y `--workspace` pasan a 0078.
 - Área crítica: escrituras y borrados del render en el repo del usuario y en el registro global.
 
 ## Fuera de alcance
 
 - El comando `registry`: sigue en TS (#1503).
-- Monorepos con workspaces, `render --workspace` y `sync --workspace`: rebanada 0076.
+- Monorepos con workspaces, `render --workspace` y `sync --workspace`: rebanada 0078.
 - Plugins con hooks en Pi y las demás causas de delegación de Pi; rutas de registro no ASCII.
 
 ## Tareas

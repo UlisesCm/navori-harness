@@ -222,12 +222,12 @@ export const TRANSITIONAL_DELEGATION = {
     {
       path: ["render"],
       flags: ["workspace"],
-      reason: "render --workspace delega al TS hasta la spec 0076 (render y sync por workspace)",
+      reason: "render --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
     },
     {
       path: ["sync"],
       flags: ["workspace"],
-      reason: "sync --workspace delega al TS hasta la spec 0076 (render y sync por workspace)",
+      reason: "sync --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
     },
   ],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
