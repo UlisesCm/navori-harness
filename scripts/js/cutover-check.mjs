@@ -123,12 +123,12 @@ export function validateR17Debt(list) {
 export const POST_CUTOVER_BUDGET_S = 400;
 /**
  * R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces.
- * 900 since #1928 (600 before): over 22 runs the same job took 388.8-621.6 s (`cargo test`
- * 237.5-388.9 s), and dev 8ebc5858b went red at 621.6 s with every step green after its PR passed
- * in 388.8 s. 600 s sat inside the shared runner's noise; 900 s is ~1.45x the worst run measured,
- * so it still catches a gross regression without failing on runner variance.
+ * 1300 since #1972 (900 since #1928, 600 before): on 7 Dec 2026 two runs went red at 904.9 s and
+ * 910.4 s with every step green (`cargo test` 652.5 s and 662.0 s), and 15 green runs of 9 Dec took
+ * 467.4-839.6 s. 1300 s keeps the ~1.45x margin over the worst run measured (910.4 s), so it still
+ * catches a gross regression without failing on runner variance.
  */
-export const POST_CUTOVER_CI_BUDGET_S = 900;
+export const POST_CUTOVER_CI_BUDGET_S = 1300;
 
 /**
  * The R18 budget of the host that produced a `check:post-cutover` record.
