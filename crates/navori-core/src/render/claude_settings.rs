@@ -628,7 +628,7 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    // Spec 0073 R6: with the `autonomy` key; spec 0076 R3: also without it at delivery `pr`/`merge`.
+    // Spec 0073 R6: with the `autonomy` key; spec 0076 R8: also without it at delivery `pr`/`merge`.
     if crate::autonomy::overlay::guard_registered(config) {
         merge_into(
             &mut s,

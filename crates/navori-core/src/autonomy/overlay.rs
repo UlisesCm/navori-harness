@@ -100,7 +100,7 @@ pub fn delivery(config: &JsValue) -> super::Delivery {
 }
 
 /// Whether the Claude render registers `autonomy-guard`: with the key (spec 0073 R6) or, without
-/// it, at delivery `pr` or `merge` (spec 0076 R3).
+/// it, at delivery `pr` or `merge` (spec 0076 R8).
 pub(crate) fn guard_registered(config: &JsValue) -> bool {
     has_key(config) || delivery(config).publishes_pr()
 }
@@ -345,7 +345,7 @@ mod tests {
     // Divergence: autonomy-guard-without-the-key
     #[test]
     fn autonomy_overlay_registers_autonomy_guard_only_with_the_key_and_never_on_codex() {
-        // Spec 0076 R3: without the key the guard follows the effective delivery (default `pr`).
+        // Spec 0076 R8: without the key the guard follows the effective delivery (default `pr`).
         assert_eq!(guard_registered("{}", "claude"), (true, true));
         assert_eq!(
             guard_registered(r#"{"autonomy":{"delivery":"commit"}}"#, "claude"),

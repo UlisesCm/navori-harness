@@ -456,7 +456,7 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
-    // Without the key (spec 0076 R3) the guard follows the delivery, on Claude only: Pi keeps the
+    // Without the key (spec 0076 R8) the guard follows the delivery, on Claude only: Pi keeps the
     // key gate (`When::AutonomyKey`).
     let keyless_claude =
         engine == Some("claude") && crate::autonomy::overlay::guard_registered(config);

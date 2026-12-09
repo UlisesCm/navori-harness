@@ -490,7 +490,7 @@ fn a_path_or_variable_program_word_does_not_bypass_merge_and_director() {
     }
 }
 
-/// Spec 0076 R3: the guard is registered without the `autonomy` key (delivery `pr` by default).
+/// Spec 0076 R8: the guard is registered without the `autonomy` key (delivery `pr` by default).
 /// With no config and no integration branches, a push of the work branch passes and a push to
 /// main still blocks.
 // Divergence: autonomy-guard-without-the-key
