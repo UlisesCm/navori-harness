@@ -219,8 +219,16 @@ export const TRANSITIONAL_DELEGATION = {
       ],
       reason: "modos de audit sin portar (decisión del 22 nov; inventario post-0.13)",
     },
-    { path: ["render"], flags: ["all", "prune", "verbose", "workspace"], reason: NOT_PORTED },
-    { path: ["sync"], flags: ["workspace"], reason: NOT_PORTED },
+    {
+      path: ["render"],
+      flags: ["workspace"],
+      reason: "render --workspace delega al TS hasta la spec 0076 (render y sync por workspace)",
+    },
+    {
+      path: ["sync"],
+      flags: ["workspace"],
+      reason: "sync --workspace delega al TS hasta la spec 0076 (render y sync por workspace)",
+    },
   ],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
