@@ -97,6 +97,15 @@ impl pr_publisher_confirm::Host for SystemHost<'_> {
         cache::probe_full_clean(self.cwd, self.cwd, &env).is_some()
     }
 
+    fn fast_green(&self) -> bool {
+        use navori_core::gate::cache::{self, ProbeMode};
+        let env = cache::probe_env(self.env.iter().cloned());
+        // `navori gate probe --clean`, then an index equal to HEAD: a PR publishes HEAD.
+        crate::gate_probe::answer(self.cwd, self.cwd, &env, ProbeMode::Clean, false)
+            .is_some_and(|answer| answer.code == 0)
+            && navori_core::content_identity::index_equals_head(self.cwd, &env)
+    }
+
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         if self.shadow {
             return Err(runner::unobserved());

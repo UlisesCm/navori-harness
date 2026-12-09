@@ -2,7 +2,9 @@
 //!
 //! `pr-publisher-confirm.sh` routes a `gh pr create` to the user: under Claude (spec 0075 R10) a
 //! main session passes when a green `full` gate exists for the clean tree, and asks (or, where the
-//! host cannot show a prompt, refuses) otherwise; a subagent always asks. A draft-bound `ask`
+//! host cannot show a prompt, refuses) otherwise; a subagent always asks. Spec 0076 R3: at delivery
+//! `pr` or `merge` a main-session DRAFT into the PR target also passes on a green `fast` gate (see
+//! [`draft_form`]). A draft-bound `ask`
 //! under Pi, and under Codex the deny-as-confirmation that `navori codex approval request`
 //! builds, or a fixed one. That request records an approval, so a shadow call answers "unobserved" there;
 //! every other branch only reads.
@@ -40,6 +42,25 @@ pub struct Rendered {
     pub node: NodePrograms,
     /// The Codex arm's `node -e` program that runs `navori codex approval request`.
     pub approval: String,
+    /// `navori_pr_delivery`: the render-time `autonomy.delivery`, shell-unquoted. Unresolved (key
+    /// absent) is `<not configured: autonomy.delivery>`; unrendered, the placeholder itself.
+    pub delivery: String,
+    /// `navori_pr_target`: the render-time PR target, shell-unquoted.
+    pub target: String,
+}
+
+/// The value of `name='…'` in the script: the text between the single quotes, or the raw rest of
+/// the line when it is not one plain quoted word (such a value never matches anything).
+fn assigned(source: &str, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
+    let raw = source.lines().find_map(|line| line.strip_prefix(&prefix))?;
+    Some(
+        raw.strip_prefix('\'')
+            .and_then(|rest| rest.strip_suffix('\''))
+            .filter(|inner| !inner.contains('\''))
+            .unwrap_or(raw)
+            .to_owned(),
+    )
 }
 
 impl Rendered {
@@ -68,6 +89,10 @@ impl Rendered {
         Ok(Self {
             node: NodePrograms::from_script(source)?,
             approval: approval.to_owned(),
+            delivery: assigned(source, "navori_pr_delivery")
+                .ok_or("the delivery assignment is missing")?,
+            target: assigned(source, "navori_pr_target")
+                .ok_or("the PR target assignment is missing")?,
         })
     }
 }
@@ -79,6 +104,9 @@ pub trait Host: DraftHost {
     /// `navori gate probe --full`: a green `full` gate is recorded for the clean tree. Read only;
     /// any failure to compute it is `false`.
     fn full_green(&self) -> bool;
+    /// `navori gate probe --clean` and an index equal to `HEAD`: a green `fast` gate for the
+    /// clean tree a PR publishes (spec 0076 R3). Read only; any failure is `false`.
+    fn fast_green(&self) -> bool;
     /// `printf '%s' "$payload" | node -e "$program" 2>/dev/null`: stdout when it exits 0,
     /// `None` otherwise.
     ///
@@ -123,6 +151,114 @@ fn names_head(cmd: &str) -> bool {
     static HEAD: LazyLock<Result<Regex, regex::Error>> =
         LazyLock::new(|| Regex::new(r"(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)"));
     HEAD.as_ref().map_or(true, |re| re.is_match(cmd))
+}
+
+const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
+
+/// Whether the one `gh pr create` in `cmd` is a draft the 0076 arm may let through: delivery `pr` or
+/// `merge` (or unset, which is `pr`), `--draft`/`--draft=true`/`-d`, no repo or head flag, and a
+/// `--base`/`-B` (if any) equal to `rendered.target`. Quoted spans are `_Q_` (a `--draft` inside a
+/// title is no flag); a base spelled `"dev"` is unquoted first; anything the parse cannot read (a
+/// leftover quote, `$`, backtick, backslash, parenthesis, another `gh pr create`, a short cluster
+/// holding `d`, `R`, `H` or `B`) is not a draft. Every doubt is `false`, which asks: a false positive
+/// would skip a prompt. Same reading as the script's `navori_pr_draft_form`.
+fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
+    static BASE: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(
+            r#"(^|[[:space:]])(--base|-B)[[:space:]=]+("([A-Za-z0-9._/-]+)"|'([A-Za-z0-9._/-]+)')"#,
+        )
+    });
+    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
+    static GH_PR_CREATE: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+create"));
+    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)")
+    });
+    let (Ok(base), Ok(quoted), Ok(anywhere), Ok(at_start)) = (
+        BASE.as_ref(),
+        QUOTED.as_ref(),
+        GH_PR_CREATE.as_ref(),
+        AT_START.as_ref(),
+    ) else {
+        return false;
+    };
+    if !matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY) {
+        return false;
+    }
+    let target = rendered.target.as_str();
+    let target = if target.is_empty()
+        || target.starts_with("<not configured")
+        || !target
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-'))
+    {
+        ""
+    } else {
+        target
+    };
+    let flat = cmd.replace('\n', "\u{1}");
+    let flat = base.replace_all(&flat, "${1}${2}=${4}${5}");
+    let flat = quoted.replace_all(&flat, "_Q_");
+    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
+        return false;
+    }
+    let mut hit: Option<&str> = None;
+    for segment in flat.split([';', '&', '|', '\u{1}']) {
+        if anywhere.is_match(segment) {
+            if !at_start.is_match(segment) || hit.is_some() {
+                return false;
+            }
+            hit = Some(segment);
+        }
+    }
+    let Some(segment) = hit else {
+        return false;
+    };
+    let is_target = |value: &str| !target.is_empty() && value == target;
+    let (mut draft, mut want) = (false, false);
+    for token in segment.split([' ', '\t']).filter(|t| !t.is_empty()) {
+        if want {
+            want = false;
+            if !is_target(token) {
+                return false;
+            }
+            continue;
+        }
+        match token {
+            "--draft" | "--draft=true" | "-d" => draft = true,
+            "--base" | "-B" => want = true,
+            "--repo" | "-R" | "--head" | "-H" => return false,
+            _ if token.starts_with("--draft=")
+                || token.starts_with("--repo=")
+                || token.starts_with("--head=")
+                || token.starts_with("-R")
+                || token.starts_with("-H") =>
+            {
+                return false;
+            }
+            _ if token.starts_with("--base=") || token.starts_with("-B=") => {
+                if !is_target(token.split_once('=').map_or("", |(_, v)| v)) {
+                    return false;
+                }
+            }
+            _ if token.starts_with("-B") => {
+                if !is_target(token.strip_prefix("-B").unwrap_or(token)) {
+                    return false;
+                }
+            }
+            _ if token.len() > 2
+                && token.starts_with('-')
+                && !token.starts_with("--")
+                && token.chars().skip(1).all(|c| c.is_ascii_alphabetic())
+                && token.contains(['d', 'R', 'H', 'B']) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+    }
+    !want && draft
 }
 
 /// Evaluate one call.
@@ -234,6 +370,18 @@ pub fn evaluate(
                     Vec::new(),
                     "allow",
                     "gate completo verde para estos bytes",
+                ));
+            }
+            // Spec 0076 R3: a draft into the PR target passes on the fast green.
+            if !subagent
+                && !names_head(cmd)
+                && draft_form(cmd, &context.rendered)
+                && host.fast_green()
+            {
+                return Ok(done(
+                    Vec::new(),
+                    "allow",
+                    "borrador con gate rápido verde para estos bytes",
                 ));
             }
             let reason = "PR sin verde del gate completo";

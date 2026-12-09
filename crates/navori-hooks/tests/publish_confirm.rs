@@ -89,6 +89,10 @@ impl pr_publisher_confirm::Host for ToolHost {
         false
     }
 
+    fn fast_green(&self) -> bool {
+        false
+    }
+
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         Ok(match Self::run("node", &["-e", program], payload) {
             Some((0, out)) => Some(out),
@@ -237,6 +241,10 @@ impl pr_publisher_confirm::Host for GateHost {
 
     fn full_green(&self) -> bool {
         self.0
+    }
+
+    fn fast_green(&self) -> bool {
+        false
     }
 
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
@@ -715,5 +723,225 @@ fn an_undecodable_command_asks_in_default_and_blocks_in_plan() -> TestResult {
         assert_eq!(run(Engine::Codex, "default").0, 2, "{hook}");
         assert_eq!(run(Engine::Pi, "default").0, 2, "{hook}");
     }
+    Ok(())
+}
+
+/// `ToolHost` with a fixed answer for each probe: the full gate and the fast gate.
+struct Greens {
+    full: bool,
+    fast: bool,
+}
+
+impl DraftHost for Greens {
+    fn read_head(&self, path: &str) -> Option<Vec<u8>> {
+        ToolHost.read_head(path)
+    }
+
+    fn output(&self, program: &str, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        ToolHost.output(program, args)
+    }
+}
+
+impl pr_publisher_confirm::Host for Greens {
+    fn on_path(&self, name: &str) -> bool {
+        ToolHost.on_path(name)
+    }
+
+    fn full_green(&self) -> bool {
+        self.full
+    }
+
+    fn fast_green(&self) -> bool {
+        self.fast
+    }
+
+    fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        ToolHost.request_approval(program, payload)
+    }
+}
+
+/// The script as `navori render` leaves it for a project: the two render-time facts filled in.
+fn rendered_for(delivery: &str, target: &str) -> Result<pr_publisher_confirm::Rendered, Failure> {
+    let source = expanded("pr-publisher-confirm.sh")
+        .map_err(|e| Failure(e.to_string()))?
+        .replace("{{shq:autonomy.delivery}}", &format!("'{delivery}'"))
+        .replace("{{shq:prTarget}}", &format!("'{target}'"));
+    pr_publisher_confirm::Rendered::from_script(&source).map_err(Failure)
+}
+
+/// Verdict of one Claude command with a PR creation in it: `allow` (no output), `ask` or `block`.
+fn verdict(
+    delivery: &str,
+    command: &str,
+    agent: bool,
+    greens: &Greens,
+) -> Result<&'static str, Box<dyn Error>> {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered: rendered_for(delivery, "dev")?,
+    };
+    let agent = if agent { r#""agent_id":"a1","# } else { "" };
+    let command = command
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    let payload = format!(
+        r#"{{"permission_mode":"default",{agent}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+    );
+    let out = pr_publisher_confirm::evaluate(payload.as_bytes(), &context, greens)?;
+    Ok(match out.verdict {
+        Verdict::Block => "block",
+        _ if String::from_utf8_lossy(&out.stdout).contains(r#""permissionDecision":"ask""#) => {
+            "ask"
+        }
+        _ => "allow",
+    })
+}
+
+const FAST: Greens = Greens {
+    full: false,
+    fast: true,
+};
+
+// Divergence: delivery-draft-pr-hook
+// Covers: spec 0076 R3. At delivery pr or merge (or unset, which is pr) a main-session draft into
+// the PR target passes on the fast green; the base may be absent or spelled `dev`, `"dev"`, `-B dev`.
+#[test]
+fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
+    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+        for command in [
+            "gh pr create --draft --title x",
+            "gh pr create --draft --title \"fix: x\" --body \"y\"",
+            "gh pr create -d --base dev --title x",
+            "gh pr create --draft=true --base=dev",
+            "gh pr create --draft --base \"dev\" --title x",
+            "gh pr create -B dev -d",
+            "gh pr create --draft -Bdev",
+            "git push -u origin HEAD && gh pr create --draft --base dev --title x",
+            "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft",
+            "gh pr create --draft --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
+        ] {
+            assert_eq!(
+                verdict(delivery, command, false, &FAST)?,
+                "allow",
+                "{delivery}: {command}"
+            );
+        }
+    }
+    Ok(())
+}
+
+// Divergence: delivery-draft-pr-hook
+// Covers: spec 0076 R3, R8. Everything else keeps today's rule: another base, a repo or head flag, a
+// non-draft, delivery commit, a subagent, a missing fast green, or anything the parse cannot read.
+#[test]
+fn every_other_gh_pr_create_still_asks() -> TestResult {
+    for command in [
+        "gh pr create --draft --base main",
+        "gh pr create --draft --base",
+        "gh pr create --draft --base \"fix: x\"",
+        "gh pr create --draft --repo o/r",
+        "gh pr create --draft --repo=o/r",
+        "gh pr create --draft -R o/r",
+        "gh pr create --draft -Ro/r",
+        "gh pr create --draft --head x",
+        "gh pr create --draft -H x",
+        "gh pr create --draft=false",
+        "gh pr create --draft --draft=false",
+        "gh pr create --title x",
+        "gh pr create --title \"x --draft\"",
+        "gh pr create --title \"-d\" --body \"--draft\"",
+        "gh pr create --title x; echo --draft",
+        "gh pr create --draft; gh pr create --base main",
+        "gh pr create --draft && gh pr create --repo o/r",
+        "echo --draft && gh pr create --title x",
+        "gh pr create --draft $(echo -R o/r)",
+        "gh pr create --draft `echo -R o/r`",
+        "gh pr create --draft --base $B",
+        "gh pr create --draft \"unbalanced",
+        "gh pr create -dB main",
+        "gh pr create -df",
+        "env X=1 gh pr create --draft && gh pr create --draft",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+    }
+    let ok = "gh pr create --draft --base dev --title x";
+    assert_eq!(verdict("pr", ok, false, &FAST)?, "allow");
+    assert_eq!(verdict("commit", ok, false, &FAST)?, "ask");
+    assert_eq!(verdict("bogus", ok, false, &FAST)?, "ask");
+    assert_eq!(
+        verdict("{{shq:autonomy.delivery}}", ok, false, &FAST)?,
+        "ask"
+    );
+    assert_eq!(
+        verdict("pr", ok, true, &FAST)?,
+        "ask",
+        "a subagent always asks"
+    );
+    let no_fast = Greens {
+        full: false,
+        fast: false,
+    };
+    assert_eq!(verdict("pr", ok, false, &no_fast)?, "ask");
+    // A non-draft keeps the full-green rule (even at delivery commit); a fast green does not cover it.
+    let full = Greens {
+        full: true,
+        fast: false,
+    };
+    assert_eq!(
+        verdict("commit", "gh pr create --title x", false, &full)?,
+        "allow"
+    );
+    assert_eq!(
+        verdict("pr", "gh pr create --title x", false, &FAST)?,
+        "ask"
+    );
+    Ok(())
+}
+
+// Divergence: delivery-draft-pr-hook
+// Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
+// base still passes. The facts are read from the rendered script.
+#[test]
+fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let run = |rendered: pr_publisher_confirm::Rendered, command: &str| {
+        let context = pr_publisher_confirm::Context {
+            engine: Engine::Claude,
+            profile: Profile::default(),
+            capture: CaptureContext {
+                shell: ShellDialect::Bash5,
+                script: &script,
+                input_line: 0,
+            },
+            rendered,
+        };
+        let payload = format!(
+            r#"{{"permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+        );
+        pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &FAST)
+            .map(|out| out.stdout.is_empty())
+    };
+    let release = rendered_for("pr", "release/1.x")?;
+    assert!(run(
+        release.clone(),
+        "gh pr create --draft --base release/1.x"
+    )?);
+    assert!(!run(release, "gh pr create --draft --base dev")?);
+    let unset = rendered_for("pr", "<not configured: prTarget>")?;
+    assert!(run(unset.clone(), "gh pr create --draft")?);
+    assert!(!run(unset, "gh pr create --draft --base dev")?);
+    let odd = rendered_for("pr", "a b")?;
+    assert!(!run(odd, "gh pr create --draft --base a")?);
+    // Unrendered (the asset as stored): the placeholder is no delivery, so the arm asks.
+    let raw = pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    assert!(!run(raw, "gh pr create --draft")?);
     Ok(())
 }
