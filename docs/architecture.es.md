@@ -330,7 +330,7 @@ de `jq` del partial (un test detecta deriva). Cualquier otro texto se registra c
   que la del catálogo se conserva.
 - **Guardia de escrituras de engram en subagentes**: el hook `engram-write-guard` aplica una política
   por rol. `auditor` lee y guarda (`mem_save`); `implementer`, `reviewer` y `scout` solo leen;
-  `architect`, `publisher` y `scribe` no acceden; el resto, solo lectura. Un acceso denegado sale con
+  `architect` y `scribe` no acceden; el resto, solo lectura. Un acceso denegado sale con
   `exit 2`. Sin `jq` ni `node` el hook también bloquea, y en repos sin engram es inerte.
 
 ## 7. Retiro de plugins

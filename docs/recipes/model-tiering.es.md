@@ -33,8 +33,7 @@ coinciden con los ids de archivo en `core-assets/agents/` — el roster canónic
 | `reviewer` | `sonnet` | `medium` | Revisa contra spec/quality gate — síntesis contra un contrato, no arquitectura desde cero. |
 | `scout` | `sonnet` | `medium` | Mapea y/o investiga con preguntas acotadas; redacta hallazgos, no solo lista archivos. |
 | `auditor` | `sonnet` | `medium` | Auditoría arquitectural (SOLID, seguridad, performance, edge cases) — más cerca de juicio que de síntesis; el propio `auditor.md` lo señala explícito. |
-| `publisher` | `haiku` | `low` | Redacta commit/PR/comentarios desde un diff ya aprobado — mecánico. |
-| `scribe` | `haiku` | `low` | Serializa evidencia ya verificada a Markdown — mecánico, igual que publisher. |
+| `scribe` | `haiku` | `low` | Serializa evidencia ya verificada a Markdown — mecánico. |
 
 ## Effort sigue la misma lógica
 

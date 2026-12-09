@@ -284,7 +284,7 @@ export const CONTROL_DEFINITIONS: Readonly<Record<ControlId, ControlDefinition>>
   },
   "compact-advice": {
     description:
-      "Advises saving the session summary and using /compact or /clear when the main thread's context passes `harness.compactAdviceTokens` after a publisher dispatch.",
+      "Advises saving the session summary and using /compact or /clear when the main thread's context passes `harness.compactAdviceTokens` after a reviewer dispatch.",
     hookScripts: [],
   },
   "general-purpose-confirm": {
@@ -645,7 +645,7 @@ export const ENGINE_CAPABILITIES: Readonly<Record<EngineId, EngineCapabilities>>
       "compact-advice": {
         state: "advisory",
         reason:
-          "subagent-stop-handoff.sh adds a once-per-session note after a publisher dispatch when " +
+          "subagent-stop-handoff.sh adds a once-per-session note after a reviewer dispatch when " +
           "the main thread's last transcript usage passes harness.compactAdviceTokens (spec 0039 R44); " +
           "it advises, never blocks.",
         evidence: {
@@ -879,7 +879,7 @@ export const ENGINE_CAPABILITIES: Readonly<Record<EngineId, EngineCapabilities>>
       "compact-advice": {
         state: "unsupported",
         reason:
-          "No Pi binding runs compact-advice, so no context-size advice is injected after a publisher dispatch.",
+          "No Pi binding runs compact-advice, so no context-size advice is injected after a reviewer dispatch.",
       },
       "general-purpose-confirm": {
         state: "unsupported",

@@ -79,14 +79,12 @@ pub fn render_pi_extension(
 mod tests {
     use super::{EXTENSION_TEMPLATE, LANE_MARKER, PiFileRules, render_pi_extension};
 
-    // Divergence: pi-version-floor
     #[test]
     fn the_embedded_runtime_check_pins_the_1_4_0_floor() {
         assert!(EXTENSION_TEMPLATE.contains("const PI_MIN_VERSION = \"1.4.0\";"));
         assert!(!EXTENSION_TEMPLATE.contains("const PI_MIN_VERSION = \"1.1.0\";"));
     }
 
-    // Divergence: bridge-file-path
     #[test]
     fn the_bridge_payload_sends_the_absolute_file_path_pi_writes() {
         assert!(

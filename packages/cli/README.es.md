@@ -254,7 +254,7 @@ El harness que genera `navori` trae permisos seguros desde el arranque, para que
 - **Las lecturas no piden confirmación**: `git status/diff/log/show`, `ls`, `cat`, `grep`, `Read`/`Glob`/`Grep`, etc. corren sin interrumpirte.
 - **Lo destructivo pide confirmación** (`ask`): `rm -rf`, `git push --force`, `git reset --hard`, `git clean -f`, `chmod -R`, …
 - **Descartar trabajo sin commitear se bloquea** (`guard-destructive`, `exit 2`, sin aprobación posible): `git reset --hard`, `git checkout -f`, `git checkout -- .` (o `git checkout .`), `git restore <rutas>` sin `--staged`, y `git clean -f` (sin `-n`). El bloqueo depende del estado: si el árbol está limpio, no hay nada que perder y el comando pasa. Si el directorio destino no se puede inspeccionar (variable, sustitución o ruta inexistente), también bloquea. El mensaje indica la ruta para hacerlo de forma segura.
-- **El `publisher` no reescribe historia**: tras un commit fallido no ejecuta `git reset` ni reescribe commits. Reporta con `git status` y `git log -1 --stat`, y la recuperación queda para el orquestador o el usuario.
+- **Publicar no reescribe historia**: la skill `publish`, que sigue la sesión principal para hacer commits y abrir PRs, nunca ejecuta `--amend`, `reset`, `rebase`, `--force` ni `--no-verify`. Los archivos modificados ajenos se reportan, nunca se descartan.
 - **Lo catastrófico se rechaza** (`deny`): `rm -rf /`, `sudo rm`, `mkfs`, …
 - Un hook `guard-destructive` actúa como backstop adicional.
 
@@ -391,6 +391,7 @@ completo (preview salvo `--apply`).
 ## Migrando a 0.13
 
 - No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.0`. Node mínimo: sigue siendo >= 22.12.
+- Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
 - El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`) y el postinstall lo pone en lugar de los bins de JS. Si el postinstall no corre (pnpm, `--ignore-scripts`), el lanzador de JS arranca el mismo binario. En otras plataformas, o si se omiten las dependencias opcionales, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
 - Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte: `master`, `codex`, `workspace`, `ticket`, `registry`, la mayor parte de `audit` y, hasta que se porten en 0.13.x, `init`, `add`, `configure`, `update`, `refresh`, `receipt` y la mayor parte de `gate` y `tools`.
 - Los hooks portados deciden de forma nativa en Claude Code y Pi cuando está instalado el binario de la plataforma; si no, corre su cuerpo shell renderizado, con los mismos veredictos. Los hooks renderizados llevan una línea de firma `navori:native-hook` antes del bloque gestionado.

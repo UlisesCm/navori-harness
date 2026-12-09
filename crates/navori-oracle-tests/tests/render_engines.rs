@@ -170,14 +170,6 @@ fn golden_section(engine: &str) -> Result<(String, String), String> {
 // Covers: R62, R64
 #[test]
 fn agents_md_cursor_and_copilot_match_their_golden_render_tree_snaps() -> Result<(), String> {
-    // Divergence `publisher-retired-render`: every input this test renders carries the
-    // roster, and the pinned TS (and the golden snap it owns) still renders the retired
-    // publisher: its agent file, its roster rows, the interpolated role list and every hash
-    // derived from them. No input is left on which the two agree; the Rust golden render
-    // trees pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return Ok(());
-    }
     for spec in [AGENTS_MD, CURSOR, COPILOT] {
         let root = BASE.join(format!("golden-{}", spec.engine));
         let _ = std::fs::remove_dir_all(&root);
@@ -413,14 +405,6 @@ proptest! {
         before in before(),
         floor in prop::option::of(pick(&["0.1.0", "99.0.0"])),
     ) {
-        // Divergence `publisher-retired-render`: every input this test renders carries the
-        // roster, and the pinned TS (and the golden snap it owns) still renders the retired
-        // publisher: its agent file, its roster rows, the interpolated role list and every hash
-        // derived from them. No input is left on which the two agree; the Rust golden render
-        // trees pin the 7-agent output.
-        if support::declared("publisher-retired-render") {
-            return Ok(());
-        }
         check(spec, &seed, &text, before, floor.as_deref())?;
     }
 }
@@ -500,14 +484,6 @@ fn golden_sections(engine: &str) -> Result<Vec<(String, String)>, String> {
 // Covers: R62, R64, R66
 #[test]
 fn codex_tree_matches_the_codex_snap_of_golden_render_tree() -> Result<(), String> {
-    // Divergence `publisher-retired-render`: every input this test renders carries the
-    // roster, and the pinned TS (and the golden snap it owns) still renders the retired
-    // publisher: its agent file, its roster rows, the interpolated role list and every hash
-    // derived from them. No input is left on which the two agree; the Rust golden render
-    // trees pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return Ok(());
-    }
     use navori_core::render::codex_engine::{
         CodexEngineInput, codex_observed, plan_codex_engine, seal_observed,
     };
@@ -568,14 +544,6 @@ fn codex_tree_matches_the_codex_snap_of_golden_render_tree() -> Result<(), Strin
 // Covers: R62, R67, R68
 #[test]
 fn pi_tree_matches_the_pi_snap_of_golden_render_tree() -> Result<(), String> {
-    // Divergence `publisher-retired-render`: every input this test renders carries the
-    // roster, and the pinned TS (and the golden snap it owns) still renders the retired
-    // publisher: its agent file, its roster rows, the interpolated role list and every hash
-    // derived from them. No input is left on which the two agree; the Rust golden render
-    // trees pin the 7-agent output.
-    if support::declared("publisher-retired-render") {
-        return Ok(());
-    }
     use navori_core::render::pi_engine::{PiEngineInput, pi_observed, pi_seal, plan_pi_engine};
 
     let root = BASE.join("golden-pi");

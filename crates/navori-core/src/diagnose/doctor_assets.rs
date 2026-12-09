@@ -2324,9 +2324,8 @@ mod tests {
         );
     }
 
-    // Divergence: publisher-retired-doctor-cli
     // Covers: R9
-    // Divergence: publisher-retired-doctor
+    // Divergence: obsolete-publisher-keys-doctor-cli
     #[test]
     fn the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent() {
         let cfg = config(
@@ -2506,8 +2505,6 @@ mod tests {
         Ok(())
     }
 
-    // Divergence: publisher-retired-doctor-cli
-    // Divergence: publisher-retired-doctor
     // Covers: R73
     #[test]
     fn model_profile_lists_enabled_agents_without_tiers() -> Result<(), Unmodeled> {
@@ -2525,8 +2522,6 @@ mod tests {
         Ok(())
     }
 
-    // Divergence: publisher-retired-doctor-cli
-    // Divergence: publisher-retired-doctor
     // Covers: R73
     #[test]
     fn control_gaps_skip_inactive_conditions() -> Result<(), Unmodeled> {

@@ -261,7 +261,7 @@ describe("agent content completeness", () => {
       for (const layer of ["core", "preset", "workspace", "project"])
         expect(home).toContain(ui[lang][("flow." + layer + ".note") as "flow.core.note"]);
       const deep = interactiveMarkdown(lang, "deep-dive");
-      for (const index of [3, 7, 11, 15, 19, 23, 27, 31])
+      for (const index of [3, 7, 11, 15, 19, 23, 31])
         expect(deep).toContain(narratives[("deep-dive." + index) as "deep-dive.3"]![lang]);
     }
     expect(narrativeExamples["deep-dive"]!.some((code) => code.includes("navori workspace"))).toBe(

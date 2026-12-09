@@ -233,15 +233,6 @@ proptest! {
             &parsed.data,
             &InterpolateOptions { extra_vars: extra_vars.clone(), omit_unresolved_key_lines: omit },
         );
-        // Divergence `publisher-retired-render`: `navori.nonImplementerRoles` no longer lists the
-        // retired publisher, so the pinned TS answer is compared without it.
-        let ts = ts.as_str().map(|answer| {
-            if support::declared("publisher-retired-render") {
-                answer.replace("scribe publisher explorer", "scribe explorer")
-            } else {
-                answer.to_owned()
-            }
-        });
-        prop_assert_eq!(ts.as_deref(), Some(rust.as_str()), "{:?} / {}", content, text);
+        prop_assert_eq!(ts.as_str(), Some(rust.as_str()), "{:?} / {}", content, text);
     }
 }

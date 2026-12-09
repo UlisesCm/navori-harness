@@ -279,13 +279,6 @@ proptest! {
         text in config(), first in config(), rendered in any::<bool>(),
         edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink, Edit::OrphanHookLine, Edit::OrphanHookPristine, Edit::OrphanScriptOpen, Edit::OrphanSkillLine]),
     ) {
-        // Divergence `publisher-retired-render`: every input this test renders carries the
-        // roster, and the pinned TS still renders the retired publisher (its agent file, its
-        // roster rows, the interpolated role list and every hash derived from them), so no input
-        // is left on which the two agree. The Rust golden render trees pin the 7-agent output.
-        if support::declared("publisher-retired-render") {
-            return Ok(());
-        }
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).map_err(fail)?;

@@ -255,24 +255,6 @@ fn rust_owned(root: &Path, text: &str) -> Option<String> {
     .ok()
 }
 
-/// Divergence `publisher-retired-render`: the pinned inventory still owns the publisher agent
-/// file, has no `publish` skill, and owns `pr-publisher-confirm.sh` only while `harness.publisher`
-/// is not false. Those paths are taken out of both inventories.
-fn without_publisher_paths(owned: &str) -> String {
-    if !support::declared("publisher-retired-render") {
-        return owned.to_owned();
-    }
-    owned
-        .lines()
-        .filter(|path| {
-            !path.contains("/publisher.")
-                && !path.contains("/skills/publish/")
-                && !path.contains("pr-publisher-confirm")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(300))]
 
@@ -303,8 +285,8 @@ proptest! {
         let rust = rust_owned(&root, &config);
         match (ts.get("owned").and_then(|v| v.as_str()), rust) {
             (Some(ts), Some(rust)) => prop_assert_eq!(
-                without_publisher_paths(ts),
-                without_publisher_paths(&rust),
+                ts,
+                rust.as_str(),
                 "{} {:?}",
                 config,
                 states

@@ -581,7 +581,7 @@ describe("Pi plugin projection", () => {
     ]) {
       expect(PI_PARITY[key]).toMatchObject({
         state: "advisory",
-        mechanism: expect.stringContaining(".pi/agents/publisher"),
+        mechanism: expect.stringContaining(".agents/skills/publish/SKILL.md"),
       });
     }
   });

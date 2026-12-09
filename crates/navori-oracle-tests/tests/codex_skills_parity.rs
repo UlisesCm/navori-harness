@@ -250,13 +250,6 @@ proptest! {
     fn codex_skills_match_prepare_codex_engine(
         text in config(), states in prop::collection::vec(state(), SKILLS.len()),
     ) {
-        // Divergence `publisher-retired-render`: every input this test renders carries the
-        // roster, and the pinned TS still renders the retired publisher (its agent file, its
-        // roster rows, the interpolated role list and every hash derived from them), so no input
-        // is left on which the two agree. The Rust golden render trees pin the 7-agent output.
-        if support::declared("publisher-retired-render") {
-            return Ok(());
-        }
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
         write(&root.join("navori.config.json"), &text)?;

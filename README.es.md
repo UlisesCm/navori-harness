@@ -74,7 +74,7 @@ mapeo de paridad está en [`docs/native-overlap.md`](./docs/native-overlap.md).
 
 **Modelo de sincronización** — los managed blocks llevan `hash`, `version` y `source`. `sync` reporta updates disponibles y avisa antes de pisar un bloque que editaste a mano; hay backups automáticos antes de cada write.
 
-**Perfil de modelos por agente** — cada agente se rendea con su `model` y `effort`: `orchestrator` (opus/xhigh) y `architect` (opus/xhigh) para el juicio y el diseño, `implementer`/`reviewer`/`scout`/`auditor` (sonnet/medium) para la síntesis, `publisher`/`scribe` (haiku/low) para lo mecánico — el trabajo mecánico no corre al precio del de juicio. Sumado a la disciplina de output y a los gates de calidad afinados por evento (solo lo que corresponde, en paralelo), el harness cuesta menos por sesión. Ver [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.es.md).
+**Perfil de modelos por agente** — cada agente se rendea con su `model` y `effort`: `orchestrator` (opus/xhigh) y `architect` (opus/xhigh) para el juicio y el diseño, `implementer`/`reviewer`/`scout`/`auditor` (sonnet/medium) para la síntesis, `scribe` (haiku/low) para lo mecánico — el trabajo mecánico no corre al precio del de juicio. Sumado a la disciplina de output y a los gates de calidad afinados por evento (solo lo que corresponde, en paralelo), el harness cuesta menos por sesión. Ver [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.es.md).
 
 ## Planificación por niveles
 
@@ -128,6 +128,7 @@ clasificador contra el diff real y avisa cuando el trabajo se salió del nivel d
 ## Migrando a 0.13
 
 - No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.0`.
+- Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
 - El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`). En otras plataformas, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
 - Con npm 12 o posterior, el postinstall del paquete se omite salvo que `allow-scripts` incluya `navori` (npm 11 solo avisa y lo ejecuta). Los tres bins quedan como lanzadores de Node: navori funciona, pero cada hook paga unos 30 ms extra de arranque de Node, y `navori doctor` lo indica. Arreglo A: `npm config set allow-scripts=navori --location=user` y reinstala, o `npm i -g navori --allow-scripts=navori`. Arreglo B: corre `navori self-link` una vez. Copia el binario `navori-<os>-<cpu>` sobre los tres bins (todos o ninguno); ejecutarlo es la confirmación, no hay pregunta. Se niega, indicando el motivo, bajo pnpm, en un checkout de desarrollo, si `bin/` es de solo lectura, o si un bin es un enlace simbólico o pertenece a otro usuario. Los hooks nunca lo ejecutan. Un `npm i -g navori` posterior restaura los lanzadores, así que vuelve a correrlo. `npm rebuild navori` no ejecuta un postinstall bloqueado. Con `node_modules` compartido entre sistemas operativos, `self-link` enlaza el binario del sistema que lo ejecuta.
 - Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte:
@@ -215,7 +216,7 @@ El toolchain de Rust está fijado en `rust-toolchain.toml` (1.99.1, con los cuat
 
 **Quality gate**: `bun check` desde la raíz. Es un alias de `qualityGate.full` en
 `navori.config.json`, que es **el único lugar** donde vive el gate — de ahí salen los bloques
-managed de `CLAUDE.md` y el comando que corre el `publisher`. No lo copies a otro archivo:
+managed de `CLAUDE.md` y el gate de PR de la skill `publish`. No lo copies a otro archivo:
 una segunda copia es una copia que se desincroniza.
 
 → Cómo contribuir, los disparadores del re-render del espejo y las reglas de PR:
