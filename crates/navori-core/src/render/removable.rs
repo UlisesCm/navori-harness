@@ -41,6 +41,55 @@ impl Authorship {
     }
 }
 
+/// `KeepReason`: why a path survived a prune. Each answers a different question for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepReason {
+    /// Nothing says navori wrote it.
+    Foreign,
+    /// A newer navori wrote it.
+    Newer,
+    /// Navori's file, edited by the user.
+    Modified,
+    /// Machine-local state navori never versions.
+    Ephemeral,
+    /// A symlink: not followed, not unlinked.
+    Symlink,
+    /// A hook source still calls a retired script.
+    HookReferenced,
+    /// A hook config this render left alone still registers it.
+    SettingsReferenced,
+    /// `plugins.<id>.nativeHook` is declared.
+    NativeHookDeclared,
+}
+
+impl KeepReason {
+    /// The TS string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Foreign => "foreign",
+            Self::Newer => "newer",
+            Self::Modified => "modified",
+            Self::Ephemeral => "ephemeral",
+            Self::Symlink => "symlink",
+            Self::HookReferenced => "hook-referenced",
+            Self::SettingsReferenced => "settings-referenced",
+            Self::NativeHookDeclared => "native-hook-declared",
+        }
+    }
+
+    /// The non-`ours` authorship verdicts are keep reasons; `Ours` is none.
+    #[must_use]
+    pub const fn of_authorship(authorship: Authorship) -> Option<Self> {
+        match authorship {
+            Authorship::Ours => None,
+            Authorship::Newer => Some(Self::Newer),
+            Authorship::Foreign => Some(Self::Foreign),
+            Authorship::Modified => Some(Self::Modified),
+        }
+    }
+}
+
 /// `openingTagFor`: the opening marker line of `id`, html or shell.
 fn opening_tag_for<'a>(content: &'a str, id: &str) -> Option<&'a str> {
     [
