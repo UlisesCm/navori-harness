@@ -14,7 +14,7 @@
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `navori_subagent(role: orchestrator)`**.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`payments, auth`). Direct route (no workplan): `navori plan classify <feature> --diff origin/main` confirms the level at publish (see Planning tiers).
+Route by `navori plan classify <feature>` (level) and critical areas (`payments, auth`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|

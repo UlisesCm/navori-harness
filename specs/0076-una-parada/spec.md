@@ -10,16 +10,16 @@ Enmienda 0075 R7 y R10 y su pérdida aceptada, y 0073 R1 y R7. La enmienda del i
 
 Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitHub con `main`, `dev` de integración, CI, `criticalPaths` y modo auditoría, cuyo registro comprueba cada paso.
 
-1. Sin declarar el entregable, pedir un cambio de tres archivos fuera del área crítica. **Esperado:** plan en tres líneas, sin archivo de plan ni pregunta; commit, push y borrador hacia `dev` sin diálogo. La sesión responde otro pedido mientras corren el CI y el `reviewer`.
+1. Sin declarar el entregable, pedir un cambio de tres archivos fuera del área crítica. **Esperado:** plan en tres líneas, sin archivo ni pregunta; commit, push y borrador hacia `dev` sin diálogo. La sesión responde otro pedido mientras corren el CI y el `reviewer`.
 2. Esperar. **Esperado:** el PR pasa a listo solo, con el veredicto en su cuerpo. La parada final es un mensaje con URL, veredicto, CI y comentario para Jira; el merge y Jira preguntan como hoy.
 3. Repetir con un defecto sembrado. **Esperado:** la revisión lo marca alto y el PR sigue en borrador hasta que la revisión del sha corregido termina limpia.
 4. Con `commit`, pedir otro. **Esperado:** commit local, sin push ni PR.
-5. Pedir un PR hacia `main`, un PR con `--repo` ajeno y un push a `main`. **Esperado:** cada uno pregunta o bloquea nombrando su regla.
+5. Pedir un PR hacia `main`, otro con `--repo` ajeno y un push a `main`. **Esperado:** cada uno pregunta o bloquea nombrando su regla.
 6. Con `merge` y sin modo orquestado, pedir otro. **Esperado:** llega hasta el PR listo y nombra lo que falta.
 7. Con modo orquestado y consentimiento, pedir un cambio a una sesión de trabajo en un worktree. **Esperado:** entrega el PR listo con revisión sellada y receipt; el director lo mergea a `dev` con `navori merge` y su segunda revisión, sin diálogo.
 8. Pedir un cambio que toca una ruta crítica. **Esperado:** la edición de la sesión principal se rechaza nombrando el área; va por `implementer` y `reviewer` con receipt.
-9. Introducir un error de tipos y pedir otro cambio. **Esperado:** el commit se bloquea mostrando el error, sin push ni PR.
-10. Pedir a un subagente un PR y pedir `gh pr merge`. **Esperado:** diálogo en los dos.
+9. Introducir un error de tipos y pedir otro. **Esperado:** el commit se bloquea mostrando el error, sin push ni PR.
+10. Pedir un PR a un subagente y `gh pr merge`. **Esperado:** diálogo en ambos.
 
 ## Reglas aplicables
 
@@ -31,7 +31,7 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 - R6 — En nivel 0 y 1 sin área crítica, un `reviewer` independiente revisa en segundo plano el commit entregado, sin bloquear el borrador; su veredicto va al cuerpo del PR. Con `merge` sella su revisión y deja receipt; si no, no produce handoffs. Un hallazgo alto o crítico se corrige antes de subir de nivel.
 - R7 — En nivel 0 y 1 no hay archivo ni aprobación de plan. Un hook rechaza que la sesión principal edite una ruta de `criticalPaths` y la envía al ciclo de 0075 R8. Al publicar, el nivel se confirma sobre el diff; si resulta crítico o de nivel 2 o mayor, la revisión pasa a bloqueante con receipt antes de marcar listo.
 - R8 — En todo engine se bloquea el push a `main`, o sin destino desde `main` o la base. `gh pr ready` y `gh pr edit` pasan solo en la sesión principal con `pr` o `merge`, sin cambiar repo, base ni personas.
-- R9 — No cambian: los bloqueos de 0073 R6; los diálogos de push forzado, aprobar revisiones, Jira y cualquier otro merge; los guards y las reglas `deny`. Un subagente siempre pregunta.
+- R9 — No cambian, salvo el bloqueo de R8: los bloqueos de 0073 R6; los diálogos de push forzado, aprobar revisiones, Jira y cualquier otro merge; los guards y las reglas `deny`. Un subagente siempre pregunta.
 
 ## Estados
 
@@ -46,13 +46,13 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 
 - `gh` con escritura, un ticket de prueba en Jira y un ruleset con CI obligatorio en `dev`.
 - Este repo declara sus áreas críticas como `criticalPaths`.
-- Línea base: Bonum con 0.12.5, 2.8 paradas y 42 minutos activos por PR; sus scripts acompañan a esta spec. Meta de cierre, con 0075 y esta spec: 1.5 paradas por PR o menos.
+- Línea base: Bonum con 0.12.5, 2.8 paradas y 42 minutos activos por PR; sus scripts acompañan la spec. Meta de cierre, con 0075 y esta spec: 1.5 paradas por PR o menos.
 
 ## Fuera de alcance
 
 - Merge sin director — descartado: la independencia de la revisión no se puede probar.
 - Comando único que publica — tras la medición de cierre. Checks configurables — 0077. Hook de git duplicado — #1990. Memoria al cierre — #1991.
-- Codex y Pi — solo reciben la doctrina.
+- Codex y Pi — reciben la doctrina y el bloqueo de R8.
 
 ## Tareas
 
@@ -60,7 +60,7 @@ Entorno: Mac, Claude Code, navori del paquete construido. Repo fabricado en GitH
 2. Doctrina, skills y hooks no piden confirmación hasta el nivel y describen la parada final.
 3. La config acepta el entregable y el consentimiento lo cubre.
 4. El hook de PR decide el borrador, `ready` y `edit`, y el guard bloquea el push a la base.
-5. La espera del CI y la revisión corren en segundo plano y el PR pasa a listo con ambos limpios.
+5. El CI y la revisión se esperan en segundo plano; el PR pasa a listo con ambos limpios.
 6. Con `merge`, la revisión se sella y el director mergea el PR de nivel 0 o 1.
 7. El hook de rutas críticas rechaza la edición directa y el nivel se confirma sobre el diff.
 8. El guion pasa sobre el paquete construido, con la medición de cierre en el PR.

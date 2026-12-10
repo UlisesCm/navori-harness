@@ -50,11 +50,17 @@ Any other value fails and names `autonomy.delivery`.
 
 At `pr` or `merge`, the `pr-publisher-confirm` hook lets a main-session `gh pr create --draft` pass
 without a dialog when the fast gate is green for the clean tree (`navori gate probe --clean`), the
-base is `prTarget` or absent, and the command names no `-R`/`--repo` and no `--head`. A PR opened
-ready still needs the full gate green. Anything else asks, and a subagent always asks.
-`guard-destructive` blocks a plain (non-force) push to the base branch or to `main`, and the `gh`
-plugin allows `gh pr ready` and `gh pr edit`, which flip the draft and write the review verdict
-into its body.
+command passes an explicit `--base` equal to `prTarget`, targets the own repo (no `-R`/`--repo`,
+no `--head`) and has no segment that changes the cwd or the repo. A PR opened ready still needs
+the full gate green. Anything else asks, and a subagent always asks.
+
+In every engine, `guard-destructive` blocks a push to `main`, and a push with no refspec or with
+`HEAD` while the current branch is `main` or the base branch (reason `push-base`).
+
+The `gh` plugin allows `gh pr ready` and `gh pr edit`, which flip the draft and write the review
+verdict into its body. On Claude, `pr-publisher-confirm` gates them: they pass only in the main
+session at delivery `pr` or `merge`, without a repo flag, and `gh pr edit` only with `--title` or
+`--body-file`. Anything else asks, and a subagent always asks.
 
 With `merge`, the work session delivers the PR ready, with a sealed review and its receipt. A
 level 0/1 PR from the direct route qualifies once its background review is sealed. The session

@@ -1,9 +1,9 @@
-<!-- navori:managed id="orquestacion" hash="b0c32e48" version="0.13.1" source="@navori/core" -->
+<!-- navori:managed id="orquestacion" hash="29827672" version="0.13.1" source="@navori/core" -->
 ## Role: orchestrator (route by risk)
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `Agent(subagent_type: orchestrator)`**. `.claude/agents/orchestrator.md` is a depth reference.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`). Direct route (no workplan): `navori plan classify <feature> --diff origin/dev` confirms the level at publish (see Planning tiers).
+Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|

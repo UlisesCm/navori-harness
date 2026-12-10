@@ -7,7 +7,7 @@ metadata:
   maxWordsComposed: 1661
 ---
 
-<!-- navori:managed id="publish-base" hash="5cc17fbf" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="publish-base" hash="aa3f5fc6" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # publish — commit, PR and comments from the main session
 
 The main session publishes; there is no publisher agent. Never edit project code here.
@@ -63,7 +63,7 @@ A real PR base other than `dev` goes in `--target`. If `navori plan classify <fe
 
 ## Gate
 
-A draft PR is decided by the fast gate: `bun run check:fast` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with base `dev` (or no `--base`), no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `bun run check:fast` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with an explicit `--base dev`, no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 

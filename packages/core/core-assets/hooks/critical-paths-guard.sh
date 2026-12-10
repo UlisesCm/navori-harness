@@ -90,8 +90,9 @@ cpg_segments() {
 }
 
 # cpg_phys <abs-path> — the path with its deepest existing directory resolved physically
-# (`cd -P`), so a symlinked project path or a case-variant spelling compares against the
-# physical repo root. The not-yet-existing tail stays as written. Unresolvable: unchanged.
+# (`cd -P`), so a symlinked project path compares against the physical repo root. The
+# not-yet-existing tail stays as written. Unresolvable: unchanged. Not covered (fail-open):
+# case-variant spellings, linked-worktree targets, configs other than $root/navori.config.json.
 cpg_phys() {
   local p=$1 tail="" d
   while [ -n "$p" ] && [ ! -d "$p" ]; do
