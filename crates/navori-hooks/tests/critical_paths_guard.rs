@@ -69,6 +69,16 @@ fn run(
     config: Option<&str>,
     payload: &Value,
 ) -> Result<(i32, String), Box<dyn Error>> {
+    run_at(repo, &repo.0, config, payload)
+}
+
+/// As [`run`], with `project` (maybe a symlink to the repo) as the cwd and project dir.
+fn run_at(
+    repo: &Temp,
+    project: &Path,
+    config: Option<&str>,
+    payload: &Value,
+) -> Result<(i32, String), Box<dyn Error>> {
     if let Some(config) = config {
         fs::write(repo.0.join("navori.config.json"), config)?;
     }
@@ -76,9 +86,9 @@ fn run(
     fs::write(&script, expanded_script()?)?;
     let mut child = Command::new("/bin/bash")
         .arg(&script)
-        .current_dir(&repo.0)
+        .current_dir(project)
         .env("NAVORI_AUDITS_ROOT", repo.0.join("audit-off"))
-        .env("CLAUDE_PROJECT_DIR", &repo.0)
+        .env("CLAUDE_PROJECT_DIR", project)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -204,5 +214,28 @@ fn a_path_outside_the_repo_passes() -> TestResult {
     assert_eq!(run(&repo, Some(CONFIG), &target)?.0, 0);
     let escaped = edit(&repo, "../crates/navori-core/src/sync.rs");
     assert_eq!(run(&repo, Some(CONFIG), &escaped)?.0, 0);
+    Ok(())
+}
+
+/// A project reached through a symlink is the same repo: the edit is denied, not read as outside.
+#[test]
+fn a_symlinked_project_dir_is_still_inside_the_repo() -> TestResult {
+    let repo = Temp::new()?;
+    let link = std::env::temp_dir().join(format!(
+        "navori-critical-link-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::os::unix::fs::symlink(&repo.0, &link)?;
+    let target = link.join("crates/navori-core/src/sync.rs");
+    let payload = json!({
+        "cwd": link,
+        "tool_name": "Edit",
+        "tool_input": {"file_path": target}
+    });
+    let result = run_at(&repo, &link, Some(CONFIG), &payload);
+    fs::remove_file(&link)?;
+    let (code, stderr) = result?;
+    assert_eq!(code, 2, "{stderr}");
     Ok(())
 }

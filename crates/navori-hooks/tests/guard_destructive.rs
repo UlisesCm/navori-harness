@@ -1881,8 +1881,9 @@ fn push_blocked(command: &str, branch: &str) -> Result<bool, Box<dyn Error>> {
     Ok(evaluation?.verdict == Verdict::Block)
 }
 
-/// Spec 0076: a plain push whose pushed ref is the base branch (or `main`) is blocked; the work
-/// branch, the base named only in a message or `--base`, and `--force-with-lease` are not.
+/// Spec 0076: a plain push to `main`, or with no refspec / `HEAD` from `main` or the base, is
+/// blocked; the work branch, an explicit refspec to the base (the host prompts), the base named
+/// only in a message or `--base`, and `--force-with-lease` are not.
 #[test]
 fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
     let work = "feat/x";
@@ -1894,16 +1895,18 @@ fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
         "gh pr create --base main --title t",
         "git push origin HEAD:feat/x",
         "git push --force-with-lease origin dev",
+        "git push origin dev",
+        "git push origin HEAD:refs/heads/dev",
+        "git push origin \"dev\"",
+        "git commit -m x && git push origin dev",
     ] {
         assert!(!push_blocked(command, work)?, "{command}");
     }
     for command in [
-        "git push origin dev",
         "git push origin main",
         "git push origin HEAD:main",
-        "git push origin HEAD:refs/heads/dev",
-        "git push origin \"dev\"",
-        "git commit -m x && git push origin dev",
+        "git push origin x:refs/heads/main",
+        "git commit -m x && git push origin main",
     ] {
         assert!(push_blocked(command, work)?, "{command}");
     }

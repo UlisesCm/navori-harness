@@ -623,7 +623,10 @@ pub(super) fn evaluate(
             ));
         }
     }
-    // 2b. A plain push whose pushed ref is the base branch (or `main`), as rule 2b of the shell.
+    // 2b. A plain push landing on `main`, or on the base from it, as rule 2b of the shell: a refspec
+    // destination `main`, or no refspec / `HEAD` while the current branch is `main` or the base.
+    // An explicit refspec to the base from another branch, force-with-lease, `-o` values and
+    // push.default=upstream are not covered and fall to the permission prompt.
     if !pushes.is_empty() {
         let push_segment = patterns.push_segment()?;
         for seg in pushes.iter().filter(|s| !s.contains("force-with-lease")) {
@@ -644,7 +647,7 @@ pub(super) fn evaluate(
                 let dst = dst.strip_prefix("refs/heads/").unwrap_or(dst);
                 if dst == "HEAD" {
                     head = true;
-                } else if dst == rendered.base || dst == "main" {
+                } else if dst == "main" {
                     hit = true;
                 }
             }
@@ -657,7 +660,7 @@ pub(super) fn evaluate(
             if hit {
                 return Ok(block(
                     format!("push to the base branch '{}'", rendered.base),
-                    "force-push-base",
+                    "push-base",
                     Some("push the work branch; the base only receives merges."),
                 ));
             }

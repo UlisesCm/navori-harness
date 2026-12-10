@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:60203c15fb471f658f4d489d15dd394c4b9418f7786ca821e6f3b4869031034f impl=sha256:ade3ae4f172febbe3cc243f742ea6a38d9f961f5d41a4e9fbd357fc9faa541c9
-# navori:managed start id="guard-destructive-base" hash="2004e67c" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:dc2d4b1efbb300e1bf454edfd31a8574783fb84211c43b252da6145af9b48e9d impl=sha256:5a69336ced4ffc9a762a010e124a84b0c02f338de41040680fc32ec0c0a9d269
+# navori:managed start id="guard-destructive-base" hash="21ca2814" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -687,7 +687,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -2803,11 +2803,14 @@ if [ -n "$push_seg" ] \
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
-# 2b. A plain `git push` whose pushed ref is the base branch (or `main`): the base only receives
-#     merges, work goes up on its own branch. Same push-segment scope as rule 2. The pushed ref is
-#     the destination of each refspec after the remote (`origin dev`, `origin HEAD:main`); with no
-#     refspec, or with `HEAD`, it is the current branch of the worktree the command acts on.
-#     --force-with-lease segments stay as rule 2 leaves them.
+# 2b. A plain `git push` (reason `push-base`) that lands on `main` or on the base branch from it:
+#     (a) any refspec whose destination is `main` (`origin main`, `HEAD:main`, `x:refs/heads/main`);
+#     (b) no refspec, or `HEAD` as the source, while the current branch of the worktree the command
+#         acts on is `main` or the base — the case the allow rule `git push -u origin HEAD` lets by.
+#     An explicit refspec to the base from another branch (`origin dev`) is NOT blocked here: it is
+#     not allow-listed, so the host prompts. NOT covered, also left to the prompt: --force-with-lease
+#     segments (rule 2 exempts them), a `-o` option value read as the remote, and implicit pushes
+#     under push.default=upstream. Same push-segment scope as rule 2.
 if [ -n "$push_seg" ]; then
   while IFS= read -r nv_ps; do
     [ -n "$nv_ps" ] || continue
@@ -2831,7 +2834,7 @@ if [ -n "$push_seg" ]; then
       nv_ps_dst=${nv_ps_dst#refs/heads/}
       if [ "$nv_ps_dst" = HEAD ]; then
         nv_ps_head=1
-      elif [ "$nv_ps_dst" = "$base" ] || [ "$nv_ps_dst" = main ]; then
+      elif [ "$nv_ps_dst" = main ]; then
         nv_ps_hit=1
       fi
     done <<EOF_NV_W
@@ -2844,7 +2847,7 @@ EOF_NV_W
       if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
     fi
     if [ "$nv_ps_hit" = 1 ]; then
-      block "push to the base branch '${base}'" force-push-base "push the work branch; the base only receives merges."
+      block "push to the base branch '${base}'" push-base "push the work branch; the base only receives merges."
     fi
   done <<EOF_NV_PS
 $push_seg

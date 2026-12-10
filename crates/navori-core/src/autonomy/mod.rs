@@ -373,15 +373,6 @@ pub fn effective_delivery(declared: Option<&Autonomy>) -> Delivery {
     declared.map_or(Delivery::Pr, |autonomy| autonomy.delivery)
 }
 
-/// The effective delivery of the project file of `checkout`. No file or no key is `pr`; an
-/// unreadable or invalid key is `commit`, the side that asks, so a broken config never grants.
-#[must_use]
-pub fn delivery_of(checkout: &Path) -> Delivery {
-    read(checkout).map_or(Delivery::Commit, |declared| {
-        effective_delivery(declared.as_ref())
-    })
-}
-
 /// Reads the key from the project file of `checkout` (never from an inherited layer): `Ok(None)`
 /// without the file or without the key.
 ///

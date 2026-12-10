@@ -1,4 +1,4 @@
-# navori:managed start id="critical-paths-guard-base" hash="9d680f0b" version="0.13.1" source="@navori/core"
+# navori:managed start id="critical-paths-guard-base" hash="882587b3" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PreToolUse(Edit|Write|NotebookEdit) guard, CLAUDE CODE ONLY (spec 0076 R7). The main session
@@ -499,7 +499,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -561,11 +561,27 @@ cpg_segments() {
   done
 }
 
+# cpg_phys <abs-path> — the path with its deepest existing directory resolved physically
+# (`cd -P`), so a symlinked project path or a case-variant spelling compares against the
+# physical repo root. The not-yet-existing tail stays as written. Unresolvable: unchanged.
+cpg_phys() {
+  local p=$1 tail="" d
+  while [ -n "$p" ] && [ ! -d "$p" ]; do
+    tail="/${p##*/}$tail"
+    p=${p%/*}
+  done
+  [ -n "$p" ] || p=/
+  d=$(cd -P "$p" 2>/dev/null && pwd -P) || { printf '%s' "$1"; return 0; }
+  printf '%s%s' "${d%/}" "$tail"
+}
+
 # A relative target is relative to the payload cwd.
 case "$cpg_target" in
   /*) cpg_abs=$cpg_target ;;
   *) cpg_abs="$cpg_cwd/$cpg_target" ;;
 esac
+cpg_abs=$(cpg_phys "$cpg_abs")
+cpg_root=$(cpg_phys "$cpg_root")
 cpg_segments "$cpg_root"
 cpg_root_n=(${cpg_out[@]+"${cpg_out[@]}"})
 cpg_segments "$cpg_abs"

@@ -89,11 +89,27 @@ cpg_segments() {
   done
 }
 
+# cpg_phys <abs-path> — the path with its deepest existing directory resolved physically
+# (`cd -P`), so a symlinked project path or a case-variant spelling compares against the
+# physical repo root. The not-yet-existing tail stays as written. Unresolvable: unchanged.
+cpg_phys() {
+  local p=$1 tail="" d
+  while [ -n "$p" ] && [ ! -d "$p" ]; do
+    tail="/${p##*/}$tail"
+    p=${p%/*}
+  done
+  [ -n "$p" ] || p=/
+  d=$(cd -P "$p" 2>/dev/null && pwd -P) || { printf '%s' "$1"; return 0; }
+  printf '%s%s' "${d%/}" "$tail"
+}
+
 # A relative target is relative to the payload cwd.
 case "$cpg_target" in
   /*) cpg_abs=$cpg_target ;;
   *) cpg_abs="$cpg_cwd/$cpg_target" ;;
 esac
+cpg_abs=$(cpg_phys "$cpg_abs")
+cpg_root=$(cpg_phys "$cpg_root")
 cpg_segments "$cpg_root"
 cpg_root_n=(${cpg_out[@]+"${cpg_out[@]}"})
 cpg_segments "$cpg_abs"

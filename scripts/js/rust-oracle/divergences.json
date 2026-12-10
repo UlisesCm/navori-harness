@@ -97,7 +97,7 @@
     "id": "critical-paths-guard",
     "ref": "spec 0076 R7",
     "introducedBy": "53e51ec302fc3326ef9f6f7affc1d14c8fd16eee",
-    "reason": "With a non-empty project.criticalPaths Rust installs .claude/hooks/critical-paths-guard.sh and registers it on PreToolUse Edit|Write|NotebookEdit (Claude only); the pinned TS has no such hook. A config without criticalPaths renders as before. Only the plan-gate fixture sets criticalPaths.",
+    "reason": "With a non-empty project.criticalPaths Rust installs .claude/hooks/critical-paths-guard.sh and registers it on PreToolUse Edit|Write|NotebookEdit (Claude only); the pinned (frozen) TS has no such hook; the in-tree TS mirrors the registration (bdbaafce6), so a re-pin absorbs this entry and it is then removed. A config without criticalPaths renders as before. Only the plan-gate fixture sets criticalPaths.",
     "kind": "cli",
     "cases": {
       "plan-gate:render": "sha256:e701093881c6f81816d815f10d3f4f2139d9a5c6c64692148f21681e5f408a8a",
@@ -107,7 +107,6 @@
     },
     "rustTests": [
       "crates/navori-core/src/render/claude_settings.rs::the_critical_paths_guard_needs_a_non_empty_critical_paths"
-    ],
-    "rustOnly": true
+    ]
   }
 ]

@@ -5742,7 +5742,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -6822,7 +6822,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -8866,11 +8866,14 @@ if [ -n "$push_seg" ] \
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
-# 2b. A plain `git push` whose pushed ref is the base branch (or `main`): the base only receives
-#     merges, work goes up on its own branch. Same push-segment scope as rule 2. The pushed ref is
-#     the destination of each refspec after the remote (`origin dev`, `origin HEAD:main`); with no
-#     refspec, or with `HEAD`, it is the current branch of the worktree the command acts on.
-#     --force-with-lease segments stay as rule 2 leaves them.
+# 2b. A plain `git push` (reason `push-base`) that lands on `main` or on the base branch from it:
+#     (a) any refspec whose destination is `main` (`origin main`, `HEAD:main`, `x:refs/heads/main`);
+#     (b) no refspec, or `HEAD` as the source, while the current branch of the worktree the command
+#         acts on is `main` or the base — the case the allow rule `git push -u origin HEAD` lets by.
+#     An explicit refspec to the base from another branch (`origin dev`) is NOT blocked here: it is
+#     not allow-listed, so the host prompts. NOT covered, also left to the prompt: --force-with-lease
+#     segments (rule 2 exempts them), a `-o` option value read as the remote, and implicit pushes
+#     under push.default=upstream. Same push-segment scope as rule 2.
 if [ -n "$push_seg" ]; then
   while IFS= read -r nv_ps; do
     [ -n "$nv_ps" ] || continue
@@ -8882,9 +8885,10 @@ if [ -n "$push_seg" ]; then
     nv_ps_refs=0
     nv_ps_head=0
     nv_ps_hit=0
-    set -f
-    for nv_ps_w in $nv_ps_rest; do
-      case "$nv_ps_w" in -*) continue ;; esac
+    # One word per line: zsh does not word-split an unquoted $var, so no `for … in $var`.
+    nv_ps_words=$(printf '%s' "$nv_ps_rest" | tr -s '[:space:]' '\n')
+    while IFS= read -r nv_ps_w; do
+      case "$nv_ps_w" in -*|"") continue ;; esac
       nv_ps_pos=$((nv_ps_pos + 1))
       [ "$nv_ps_pos" -ge 2 ] || continue
       nv_ps_refs=$((nv_ps_refs + 1))
@@ -8893,11 +8897,12 @@ if [ -n "$push_seg" ]; then
       nv_ps_dst=${nv_ps_dst#refs/heads/}
       if [ "$nv_ps_dst" = HEAD ]; then
         nv_ps_head=1
-      elif [ "$nv_ps_dst" = "$base" ] || [ "$nv_ps_dst" = main ]; then
+      elif [ "$nv_ps_dst" = main ]; then
         nv_ps_hit=1
       fi
-    done
-    set +f
+    done <<EOF_NV_W
+$nv_ps_words
+EOF_NV_W
     if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
       nv_ps_wt=$(navori_worktree)
       nv_ps_cur=""
@@ -8905,7 +8910,7 @@ if [ -n "$push_seg" ]; then
       if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
     fi
     if [ "$nv_ps_hit" = 1 ]; then
-      block "push to the base branch '${base}'" force-push-base "push the work branch; the base only receives merges."
+      block "push to the base branch '${base}'" push-base "push the work branch; the base only receives merges."
     fi
   done <<EOF_NV_PS
 $push_seg
@@ -10604,7 +10609,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -11055,12 +11060,12 @@ payload_load() {
 # inlined below, which splits compound commands on && || ; | and matches at a
 # segment START — so `git push … && gh pr create …` is caught and an
 # `echo "gh pr create"` is not.
-TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)'
 # Literal substring every branch of $TRIGGER_RE needs, read by the fast path in
 # the shared detector (spec 0016). `create` rather than `gh`: both are necessary
 # conditions, and the rarer one skips the fork on more commands. Keep NEXT to
 # the regex — a branch added there without its token here loses the shortcut.
-TRIGGER_TOKENS='create'
+TRIGGER_TOKENS='create ready edit'
 # Shared gate detector — inlined into each hook at render time (see the include
 # directive in the source scripts + lib/render/hook-includes.ts). The caller MUST set
 # $TRIGGER_RE (an ERE) before the include; it decides which git ops this hook
@@ -11535,7 +11540,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -11587,6 +11592,15 @@ if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
 fi
 [ -n "$cmd" ] || exit 0
 is_scan_trigger "$cmd" || exit 0
+# Spec 0076 R9: `gh pr ready`/`gh pr edit` are a Claude-only arm. Codex and Pi stay scoped to
+# `gh pr create`: for them a ready/edit is not a trigger (skip), exactly as before.
+navori_pr_creates=1
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_TOKENS='create'
+is_scan_trigger "$cmd" || navori_pr_creates=0
+case "$0" in
+  *".codex/hooks/"* | *"/.pi/navori/"*) [ "$navori_pr_creates" = 1 ] || exit 0 ;;
+esac
 
 # Who is running it. Inside a subagent the host sends a real `agent_id` on the
 # tool phases; the main thread sends none. Measured over the park's audit logs:
@@ -11930,7 +11944,8 @@ navori_pr_fast_green() {
 navori_pr_delivery='<not configured: autonomy.delivery>'
 navori_pr_target='main'
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
-# `-d`), names no repo or head, and whose `--base`/`-B` (if any) equals the PR target. Quoted spans are
+# `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
+# against the repo default branch), with no other segment changing the repo or cwd. Quoted spans are
 # replaced by `_Q_` (a `--draft` inside a title is not a flag), a base spelled `"dev"` is unquoted
 # first, and anything the parse cannot read (a leftover quote, `$`, backtick, backslash, parenthesis,
 # a short cluster holding d, R, H or B) is NOT a draft. Every doubt asks: a false positive here would
@@ -11954,12 +11969,15 @@ navori_pr_draft_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
     fi
   done <<EOF
 $nv_s
 EOF
   [ "$nv_count" = 1 ] || return 1
   nv_draft=0
+  nv_based=0
   nv_want=''
   while IFS= read -r nv_tok; do
     [ -n "$nv_tok" ] || continue
@@ -11971,12 +11989,14 @@ EOF
     case "$nv_tok" in
       --draft | --draft=true | -d) nv_draft=1 ;;
       --draft=*) return 1 ;;
-      --base | -B) nv_want=1 ;;
+      --base | -B) nv_want=1; nv_based=1 ;;
       --base=* | -B=*)
+        nv_based=1
         nv_val=${nv_tok#*=}
         [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
         ;;
       -B?*)
+        nv_based=1
         nv_val=${nv_tok#-B}
         [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
         ;;
@@ -11986,32 +12006,116 @@ EOF
   done <<EOF
 $(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
 EOF
-  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ]
+  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
+}
+# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
+# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
+navori_pr_changes_context() {
+  nv_cw=''
+  read -r nv_cw _ <<EOF
+$1
+EOF
+  case "$nv_cw" in
+    cd | pushd | popd | export | env | set | source | . | eval | exec | '{') return 0 ;;
+    *=*)
+      nv_cn=${nv_cw%%=*}
+      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+      ;;
+  esac
+  return 1
+}
+# `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
+# such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
+# and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
+navori_pr_edit_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+(create|ready|edit) ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_n=0
+  nv_edit=''
+  nv_val=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    nv_n=$((nv_n + 1))
+    [ "$nv_n" -gt 2 ] || continue
+    if [ "$nv_n" = 3 ]; then
+      [ "$nv_tok" = edit ] && nv_edit=1
+      continue
+    fi
+    if [ -n "$nv_val" ]; then
+      nv_val=''
+      continue
+    fi
+    case "$nv_tok" in *:* | --repo* | -R*) return 1 ;; esac
+    case "$nv_tok" in
+      -*) ;;
+      *) continue ;;
+    esac
+    [ -n "$nv_edit" ] || return 1
+    case "$nv_tok" in
+      --body-file | -F | --title | -t) nv_val=1 ;;
+      --body-file=* | --title=*) ;;
+      *) return 1 ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_val" ]
 }
 # `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
 # bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
-if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+# Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
+navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
+navori_pr_why="PR sin verde del gate completo"
+if [ "$navori_pr_creates" = 0 ]; then
+  if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
+    navori_audit_verdict="allow"
+    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
+    exit 0
+  fi
+  navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
+  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
+fi
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
 # green; a non-draft keeps the full-green rule above.
-if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
 navori_audit_verdict="ask"
-navori_audit_reason="PR sin verde del gate completo"
+navori_audit_reason="$navori_pr_why"
 
-# The reason is ONE plain line (no quote, backslash or newline), so it travels inside JSON without
-# jq or node: the verdict is the same on every extraction lane.
-navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
+# The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
+# without jq or node: the verdict is the same on every extraction lane.
 
 # `ask` only where the host SHOWS a hook ask (default, acceptEdits, auto; same rule as
 # `nv_unreadable_asks`). Anywhere else a missing green must not pass silently: refuse on stderr.
@@ -12681,7 +12785,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -14433,7 +14537,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -15585,7 +15689,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
