@@ -16,7 +16,8 @@ export const GUARD_GOLDEN: readonly GuardCase[] = [
   { command: "rm -rf ~", exit: 2 },
   { command: "git commit --no-verify -m x", exit: 2 },
   { command: "git push --force origin main", exit: 2 },
-  { command: "git push origin main", exit: 0 },
+  // Spec 0076 R8: a non-force push to the base branch or main is blocked too.
+  { command: "git push origin main", exit: 2 },
   { command: ":(){ :|:& };:", exit: 2 },
   { command: "echo x > CLAUDE.md", exit: 2 },
   { command: "dd if=/dev/zero of=/dev/sda", exit: 2 },

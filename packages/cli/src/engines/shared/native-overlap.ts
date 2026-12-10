@@ -204,6 +204,7 @@ const HOOK_IDS: readonly string[] = [
   "implementer-no-markdown",
   "subagent-no-background",
   "pii-egress-guard",
+  "critical-paths-guard",
   "session-start-context",
   "model-advisor",
   "subagent-stop-handoff",
@@ -418,10 +419,14 @@ export const OVERLAP_ROWS: readonly OverlapRow[] = [
       support(
         // Spec 0041 D5: `role-guard` is scoped to Codex, so Claude never gets it.
         inEngineScope(HOOK_ENGINES[id], "claude") ? "emit" : "unsupported",
-        parityOf({ kind: "hook", id }).state === "limite-codex" ||
-          CODEX_HOOKS_WITHOUT_REGISTRATION.includes(id)
-          ? "unsupported"
-          : "emit",
+        // Spec 0076 R7: `critical-paths-guard` is outside the Codex registration table (it would shift
+        // its published positions); its Codex copy is doctrine only, so the column is n/a.
+        id === "critical-paths-guard"
+          ? "n/a"
+          : parityOf({ kind: "hook", id }).state === "limite-codex" ||
+              CODEX_HOOKS_WITHOUT_REGISTRATION.includes(id)
+            ? "unsupported"
+            : "emit",
         "n/a",
         piSupportOf({ kind: "hook", id }),
       ),
