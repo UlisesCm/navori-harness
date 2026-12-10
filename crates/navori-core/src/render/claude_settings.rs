@@ -9,7 +9,9 @@ use crate::js_json::{self, JsObject, JsValue};
 use crate::manifest::Hook;
 use crate::render::assets;
 use crate::render::block_plan::truthy;
-use crate::render::harness_plan::{HarnessPlan, is_agent_enabled, is_hook_enabled};
+use crate::render::harness_plan::{
+    HarnessPlan, has_critical_paths, is_agent_enabled, is_hook_enabled,
+};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::native_hook::{NativeEngine, NativeShell, native_runner_shell, quote};
 use crate::render::plugins::LoadedPlugin;
@@ -700,6 +702,24 @@ pub fn build_claude_settings(
             ),
         );
     }
+    // Spec 0076 R7: only with a non-empty `project.criticalPaths`, so a config without it
+    // renders byte for byte as before.
+    if has_critical_paths(config) {
+        merge_into(
+            &mut s,
+            registration(
+                pre,
+                Some("Edit|Write|NotebookEdit"),
+                vec![hook(
+                    pre,
+                    "critical-paths-guard",
+                    None,
+                    10.0,
+                    "navori: critical-paths-guard",
+                )],
+            ),
+        );
+    }
     if flag(config, "harness", "planTiers") {
         merge_into(
             &mut s,
@@ -1064,6 +1084,44 @@ mod tests {
                 .and_then(|s| s.stringify(Some(2)))
                 .unwrap_or_default();
             assert!(settings.contains("pr-publisher-confirm"), "{text}");
+        }
+    }
+
+    // Divergence: critical-paths-guard
+    // Spec 0076 R7: the guard is registered, and installed, only with a non-empty
+    // `project.criticalPaths`, so every other config renders as before.
+    #[test]
+    fn the_critical_paths_guard_needs_a_non_empty_critical_paths() {
+        let cases = [
+            (r#"{"name":"demo"}"#, false),
+            (r#"{"project":{"criticalPaths":[]}}"#, false),
+            (r#"{"project":{"criticalPaths":["src/**"]}}"#, true),
+        ];
+        for (text, expected) in cases {
+            let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+            let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+            let settings = build_claude_settings(&config, &plan, &[])
+                .ok()
+                .and_then(|s| s.stringify(Some(2)))
+                .unwrap_or_default();
+            assert_eq!(
+                settings.contains("critical-paths-guard"),
+                expected,
+                "{text}"
+            );
+            assert_eq!(
+                plan.hooks.iter().any(|h| h.id == "critical-paths-guard"),
+                expected,
+                "{text}"
+            );
+            if expected {
+                assert!(settings.contains("Edit|Write|NotebookEdit"), "{text}");
+            }
+            let codex = resolve_harness_plan(&config, None, true, Some("codex"));
+            assert!(
+                codex.hooks.iter().all(|h| h.id != "critical-paths-guard"),
+                "{text}"
+            );
         }
     }
 }

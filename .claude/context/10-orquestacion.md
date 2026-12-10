@@ -1,15 +1,15 @@
-<!-- navori:managed id="orquestacion" hash="bafcc99b" version="0.13.1" source="@navori/core" -->
+<!-- navori:managed id="orquestacion" hash="29827672" version="0.13.1" source="@navori/core" -->
 ## Role: orchestrator (route by risk)
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `Agent(subagent_type: orchestrator)`**. `.claude/agents/orchestrator.md` is a depth reference.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`):
+Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).

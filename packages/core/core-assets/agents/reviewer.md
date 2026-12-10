@@ -4,7 +4,7 @@ description: Strict reviewer — approves or rejects a diff against CLAUDE.md an
 tools: Read, Glob, Grep, Bash, Write
 model: {{models.reviewer}}
 effort: {{effort.reviewer}}
-maxWords: 2979
+maxWords: 3066
 ---
 
 # Reviewer Agent
@@ -14,6 +14,10 @@ Review; **approve or reject**, never edit code.
 ## Protocol
 
 Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `{{prTarget}}`. Substitute it for every target reference below, including fallback examples; never infer it from the fork point or `branchBase`.
+
+### Background mode (direct route)
+
+Level 0/1 without critical area: you run in the background over the delivered commit, never blocking the draft PR. No `impl_<feature>` exists: judge the diff against the encargo; both passes apply. Delivery `merge`: full protocol (seal, receipt). Otherwise skip `begin`, `seal`, `sign` and every handoff file; reply with the verdict and each finding (severity, `file:line`) for the PR body. A high or critical finding keeps the PR draft until the corrected sha reviews clean.
 
 ### Setup (common to both passes)
 
@@ -28,7 +32,7 @@ Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `
      printf 'ABORT: branch is %s commit(s) behind origin/{{prTarget}}; integrate the target before reviewing.\n' "$behind" >&2
      exit 1
    fi
-   # keep the nonce; mandatory every round, whatever the task says
+   # keep the nonce; mandatory every round, except background mode without merge
    navori receipt review begin <feature> --target {{prTarget}} --dir .navori/state/handoffs --json
    git diff --stat
    git diff "origin/{{prTarget}}"               # two-dot: committed AND uncommitted, what the receipt fingerprints
@@ -215,7 +219,7 @@ navori receipt review seal <feature> --nonce <nonce> --target {{prTarget}} --dir
 navori handoff log-review <feature> --dir .navori/state/handoffs
 ```
 
-`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; no task waives them). Failed: report the verdict; `sign` refuses it.
+`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; only background mode without `merge` waives them). Failed: report the verdict; `sign` refuses it.
 
 ## Chat reply
 

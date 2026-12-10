@@ -46,6 +46,7 @@ const FULL_CONFIG = {
   qualityGate: { fast: "x", full: "y" },
   hooks: { verifyOnStop: true, modelAdvisor: true, auditMode: true },
   harness: { planTiers: true, masterPlan: true, scribeOwnsMarkdown: true, authoring: true },
+  project: { criticalPaths: ["src/auth/**"] },
 } as unknown as NavoriConfig;
 
 const CONTROL_HOOKS = Object.fromEntries(

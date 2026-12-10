@@ -1842,3 +1842,83 @@ fn the_project_directory_is_read_only_when_a_rule_needs_it() -> TestResult {
     }
     Ok(())
 }
+
+/// `command` from a real work tree checked out on `branch`, with `dev` as the base: whether it
+/// blocks. The tree is a fresh `git init` (an unborn branch is enough for `symbolic-ref`).
+fn push_blocked(command: &str, branch: &str) -> Result<bool, Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!(
+        "navori-push-base-{}-{}",
+        std::process::id(),
+        branch.replace('/', "_")
+    ));
+    fs::create_dir_all(&dir)?;
+    let cwd = dir.to_str().ok_or("temp dir")?;
+    let init = std::process::Command::new("git")
+        .args(["-C", cwd, "init", "-q"])
+        .output()?;
+    assert!(init.status.success());
+    let head = format!("refs/heads/{branch}");
+    let point = std::process::Command::new("git")
+        .args(["-C", cwd, "symbolic-ref", "HEAD", head.as_str()])
+        .output()?;
+    assert!(point.status.success());
+    let mut context = plain_context()?;
+    context.rendered.base = "dev".to_owned();
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "cwd": cwd,
+        "tool_input": { "command": command },
+    })
+    .to_string();
+    let evaluation = entry::evaluate_until(
+        payload.as_bytes(),
+        &context,
+        System,
+        Deadline::from_env(None, Instant::now()),
+    );
+    // The scratch repo this call created in the OS temp dir, named by this process.
+    fs::remove_dir_all(&dir)?;
+    Ok(evaluation?.verdict == Verdict::Block)
+}
+
+/// Spec 0076: a plain push to `main`, or with no refspec / `HEAD` from `main` or the base, is
+/// blocked; the work branch, an explicit refspec to the base (the host prompts), the base named
+/// only in a message or `--base`, and `--force-with-lease` are not.
+#[test]
+fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
+    let work = "feat/x";
+    for command in [
+        "git push origin feat/x",
+        "git push -u origin HEAD",
+        "git push",
+        "git commit -m 'merge dev into main' && git push -u origin HEAD",
+        "gh pr create --base main --title t",
+        "git push origin HEAD:feat/x",
+        "git push --force-with-lease origin dev",
+        "git push origin dev",
+        "git push origin HEAD:refs/heads/dev",
+        "git push origin \"dev\"",
+        "git commit -m x && git push origin dev",
+    ] {
+        assert!(!push_blocked(command, work)?, "{command}");
+    }
+    for command in [
+        "git push origin main",
+        "git push origin HEAD:main",
+        "git push origin x:refs/heads/main",
+        "git commit -m x && git push origin main",
+    ] {
+        assert!(push_blocked(command, work)?, "{command}");
+    }
+    for command in [
+        "git push -u origin HEAD",
+        "git push origin",
+        "git push",
+        "git commit -m x && git push origin HEAD",
+    ] {
+        assert!(push_blocked(command, "dev")?, "dev: {command}");
+        assert!(push_blocked(command, "main")?, "main: {command}");
+    }
+    assert!(!push_blocked("git push origin feat/x", "dev")?);
+    Ok(())
+}

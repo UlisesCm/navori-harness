@@ -1092,6 +1092,7 @@ export type HookKind = "hard" | "ask" | "advisory";
 export const HOOK_REASON_CODES = [
   "oversize",
   "no-verify",
+  "push-base",
   "force-push-base",
   "rm-root",
   "rm-var",

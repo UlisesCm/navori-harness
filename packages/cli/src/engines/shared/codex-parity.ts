@@ -776,6 +776,13 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
       ),
     ],
     [
+      "hook:critical-paths-guard",
+      equivalente(
+        "Claude-only PreToolUse hook (spec 0076 R7), active only with a non-empty `project.criticalPaths`: it asks before an edit or write to a critical path. Codex gets the same rule as doctrine (the critical-areas line of the project context)",
+        "no hook is registered or installed in Codex, so the confirmation is prose there, not mechanical",
+      ),
+    ],
+    [
       "hook:master-accept-confirm",
       equivalente(
         "deny-as-confirmation: the Codex copy of the hook denies instead of asking (the comment-draft-confirm pattern, spec 0041 D11)",

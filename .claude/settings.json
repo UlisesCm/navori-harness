@@ -63,6 +63,17 @@
         ]
       },
       {
+        "matcher": "Edit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/critical-paths-guard.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"navori: .claude/hooks/critical-paths-guard.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply\"}}'",
+            "timeout": 10,
+            "statusMessage": "navori: critical-paths-guard"
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Edit|Write|NotebookEdit",
         "hooks": [
           {
@@ -313,6 +324,8 @@
       "Bash(gh pr checks*)",
       "Bash(gh pr create*)",
       "Bash(gh pr comment*)",
+      "Bash(gh pr ready*)",
+      "Bash(gh pr edit*)",
       "Bash(gh repo view*)",
       "Bash(gh run list*)",
       "Bash(gh run view*)",

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:63453dd16822eaf9ef751534da6b776dd12f7f6a156a243941d67a957550be0a impl=sha256:56315564ba4115a75d67e27cf30acfae5bffac9f2811b25ef8907d42d16ad96b
-# navori:managed start id="guard-destructive-base" hash="767a5888" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:1edd0a90d451b949848945ac1389b1b933c9e5ae0362efa29628169fe8d9a7ca impl=sha256:5a69336ced4ffc9a762a010e124a84b0c02f338de41040680fc32ec0c0a9d269
+# navori:managed start id="guard-destructive-base" hash="1834fce4" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -687,7 +687,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -1047,6 +1047,7 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/hooks/audit-mode-trigger.sh
 .claude/hooks/bash-outcome-watch.sh
 .claude/hooks/comment-draft-confirm.sh
+.claude/hooks/critical-paths-guard.sh
 .claude/hooks/general-purpose-confirm.sh
 .claude/hooks/guard-destructive.sh
 .claude/hooks/implementer-no-markdown.sh
@@ -2800,6 +2801,57 @@ if [ -n "$push_seg" ] \
   && ! printf '%s' "$push_seg" | grep -qE 'force-with-lease' \
   && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:]]|\$)"; then
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
+fi
+
+# 2b. A plain `git push` (reason `push-base`) that lands on `main` or on the base branch from it:
+#     (a) any refspec whose destination is `main` (`origin main`, `HEAD:main`, `x:refs/heads/main`);
+#     (b) no refspec, or `HEAD` as the source, while the current branch of the worktree the command
+#         acts on is `main` or the base — the case the allow rule `git push -u origin HEAD` lets by.
+#     An explicit refspec to the base from another branch (`origin dev`) is NOT blocked here: it is
+#     not allow-listed, so the host prompts. NOT covered, also left to the prompt: --force-with-lease
+#     segments (rule 2 exempts them), a `-o` option value read as the remote, and implicit pushes
+#     under push.default=upstream. Same push-segment scope as rule 2.
+if [ -n "$push_seg" ]; then
+  while IFS= read -r nv_ps; do
+    [ -n "$nv_ps" ] || continue
+    case "$nv_ps" in *force-with-lease*) continue ;; esac
+    nv_ps_rest=$(printf '%s' "$nv_ps" \
+      | sed -E 's/^git([[:space:]]+-[a-zA-Z-]+(=[^[:space:]]+)?([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)//' \
+      | tr -d "\"'")
+    nv_ps_pos=0
+    nv_ps_refs=0
+    nv_ps_head=0
+    nv_ps_hit=0
+    # One word per line: zsh does not word-split an unquoted $var, so no `for … in $var`.
+    nv_ps_words=$(printf '%s' "$nv_ps_rest" | tr -s '[:space:]' '\n')
+    while IFS= read -r nv_ps_w; do
+      case "$nv_ps_w" in -*|"") continue ;; esac
+      nv_ps_pos=$((nv_ps_pos + 1))
+      [ "$nv_ps_pos" -ge 2 ] || continue
+      nv_ps_refs=$((nv_ps_refs + 1))
+      nv_ps_dst=${nv_ps_w#+}
+      nv_ps_dst=${nv_ps_dst##*:}
+      nv_ps_dst=${nv_ps_dst#refs/heads/}
+      if [ "$nv_ps_dst" = HEAD ]; then
+        nv_ps_head=1
+      elif [ "$nv_ps_dst" = main ]; then
+        nv_ps_hit=1
+      fi
+    done <<EOF_NV_W
+$nv_ps_words
+EOF_NV_W
+    if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
+      nv_ps_wt=$(navori_worktree)
+      nv_ps_cur=""
+      if [ -n "$nv_ps_wt" ]; then nv_ps_cur=$(git -C "$nv_ps_wt" symbolic-ref --short -q HEAD 2>/dev/null || true); fi
+      if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
+    fi
+    if [ "$nv_ps_hit" = 1 ]; then
+      block "push to the base branch '${base}'" push-base "push the work branch; the base only receives merges."
+    fi
+  done <<EOF_NV_PS
+$push_seg
+EOF_NV_PS
 fi
 
 # 3. rm -rf with variable indirection or absolute home/system roots that static

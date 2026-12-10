@@ -643,7 +643,7 @@ Use for `criticalAreas`, high-blast-radius changes, or user-requested cross-chec
 name: reviewer
 description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
 tools: Read, Glob, Grep, Bash, Write, mcp__engram__mem_search, mcp__engram__mem_get_observation
-maxWords: 2979
+maxWords: 3066
 ---
 
 <!-- navori:managed id="reviewer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxWords" -->
@@ -654,6 +654,10 @@ Review; **approve or reject**, never edit code.
 ## Protocol
 
 Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `main`. Substitute it for every target reference below, including fallback examples; never infer it from the fork point or `branchBase`.
+
+### Background mode (direct route)
+
+Level 0/1 without critical area: you run in the background over the delivered commit, never blocking the draft PR. No `impl_<feature>` exists: judge the diff against the encargo; both passes apply. Delivery `merge`: full protocol (seal, receipt). Otherwise skip `begin`, `seal`, `sign` and every handoff file; reply with the verdict and each finding (severity, `file:line`) for the PR body. A high or critical finding keeps the PR draft until the corrected sha reviews clean.
 
 ### Setup (common to both passes)
 
@@ -668,7 +672,7 @@ Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `
      printf 'ABORT: branch is %s commit(s) behind origin/main; integrate the target before reviewing.\n' "$behind" >&2
      exit 1
    fi
-   # keep the nonce; mandatory every round, whatever the task says
+   # keep the nonce; mandatory every round, except background mode without merge
    navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json
    git diff --stat
    git diff "origin/main"               # two-dot: committed AND uncommitted, what the receipt fingerprints
@@ -837,7 +841,7 @@ navori receipt review seal <feature> --nonce <nonce> --target main --dir .navori
 navori handoff log-review <feature> --dir .navori/state/handoffs
 ```
 
-`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; no task waives them). Failed: report the verdict; `sign` refuses it.
+`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; only background mode without `merge` waives them). Failed: report the verdict; `sign` refuses it.
 
 ## Chat reply
 
@@ -1059,13 +1063,13 @@ Never return the report's content in chat. The orchestrator reads it from disk.
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `Agent(subagent_type: orchestrator)`**. `.claude/agents/orchestrator.md` is a depth reference.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`auth, permissions, payments, data integrity`):
+Route by `navori plan classify <feature>` (level) and critical areas (`auth, permissions, payments, data integrity`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
@@ -2237,7 +2241,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -2998,7 +3002,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -3906,7 +3910,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -4627,7 +4631,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -6512,6 +6516,57 @@ if [ -n "$push_seg" ] \
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
+# 2b. A plain `git push` (reason `push-base`) that lands on `main` or on the base branch from it:
+#     (a) any refspec whose destination is `main` (`origin main`, `HEAD:main`, `x:refs/heads/main`);
+#     (b) no refspec, or `HEAD` as the source, while the current branch of the worktree the command
+#         acts on is `main` or the base — the case the allow rule `git push -u origin HEAD` lets by.
+#     An explicit refspec to the base from another branch (`origin dev`) is NOT blocked here: it is
+#     not allow-listed, so the host prompts. NOT covered, also left to the prompt: --force-with-lease
+#     segments (rule 2 exempts them), a `-o` option value read as the remote, and implicit pushes
+#     under push.default=upstream. Same push-segment scope as rule 2.
+if [ -n "$push_seg" ]; then
+  while IFS= read -r nv_ps; do
+    [ -n "$nv_ps" ] || continue
+    case "$nv_ps" in *force-with-lease*) continue ;; esac
+    nv_ps_rest=$(printf '%s' "$nv_ps" \
+      | sed -E 's/^git([[:space:]]+-[a-zA-Z-]+(=[^[:space:]]+)?([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)//' \
+      | tr -d "\"'")
+    nv_ps_pos=0
+    nv_ps_refs=0
+    nv_ps_head=0
+    nv_ps_hit=0
+    # One word per line: zsh does not word-split an unquoted $var, so no `for … in $var`.
+    nv_ps_words=$(printf '%s' "$nv_ps_rest" | tr -s '[:space:]' '\n')
+    while IFS= read -r nv_ps_w; do
+      case "$nv_ps_w" in -*|"") continue ;; esac
+      nv_ps_pos=$((nv_ps_pos + 1))
+      [ "$nv_ps_pos" -ge 2 ] || continue
+      nv_ps_refs=$((nv_ps_refs + 1))
+      nv_ps_dst=${nv_ps_w#+}
+      nv_ps_dst=${nv_ps_dst##*:}
+      nv_ps_dst=${nv_ps_dst#refs/heads/}
+      if [ "$nv_ps_dst" = HEAD ]; then
+        nv_ps_head=1
+      elif [ "$nv_ps_dst" = main ]; then
+        nv_ps_hit=1
+      fi
+    done <<EOF_NV_W
+$nv_ps_words
+EOF_NV_W
+    if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
+      nv_ps_wt=$(navori_worktree)
+      nv_ps_cur=""
+      if [ -n "$nv_ps_wt" ]; then nv_ps_cur=$(git -C "$nv_ps_wt" symbolic-ref --short -q HEAD 2>/dev/null || true); fi
+      if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
+    fi
+    if [ "$nv_ps_hit" = 1 ]; then
+      block "push to the base branch '${base}'" push-base "push the work branch; the base only receives merges."
+    fi
+  done <<EOF_NV_PS
+$push_seg
+EOF_NV_PS
+fi
+
 # 3. rm -rf with variable indirection or absolute home/system roots that static
 #    deny globs miss. The deny rules in settings.json (`Bash(rm -rf ~/*)`,
 #    `Bash(rm -rf /*)`) only match a command that STARTS that way, so anything
@@ -8204,7 +8259,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -8886,7 +8941,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -9375,12 +9430,12 @@ payload_load() {
 # inlined below, which splits compound commands on && || ; | and matches at a
 # segment START — so `git push … && gh pr create …` is caught and an
 # `echo "gh pr create"` is not.
-TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)'
 # Literal substring every branch of $TRIGGER_RE needs, read by the fast path in
 # the shared detector (spec 0016). `create` rather than `gh`: both are necessary
 # conditions, and the rarer one skips the fork on more commands. Keep NEXT to
 # the regex — a branch added there without its token here loses the shortcut.
-TRIGGER_TOKENS='create'
+TRIGGER_TOKENS='create ready edit'
 # Shared gate detector — inlined into each hook at render time (see the include
 # directive in the source scripts + lib/render/hook-includes.ts). The caller MUST set
 # $TRIGGER_RE (an ERE) before the include; it decides which git ops this hook
@@ -9855,7 +9910,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -9907,6 +9962,15 @@ if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
 fi
 [ -n "$cmd" ] || exit 0
 is_scan_trigger "$cmd" || exit 0
+# Spec 0076 R9: `gh pr ready`/`gh pr edit` are a Claude-only arm. Codex and Pi stay scoped to
+# `gh pr create`: for them a ready/edit is not a trigger (skip), exactly as before.
+navori_pr_creates=1
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_TOKENS='create'
+is_scan_trigger "$cmd" || navori_pr_creates=0
+case "$0" in
+  *".codex/hooks/"* | *"/.pi/navori/"*) [ "$navori_pr_creates" = 1 ] || exit 0 ;;
+esac
 
 # Who is running it. Inside a subagent the host sends a real `agent_id` on the
 # tool phases; the main thread sends none. Measured over the park's audit logs:
@@ -10221,8 +10285,7 @@ navori_pr_agent=$(payload_field agent_id)
 # the clean tree. A subagent never does: it always falls through to the ask. Read only; any failure
 # (no navori on PATH, an older CLI answering exit 2, a crash) is a miss, so the probe can only ever
 # skip the prompt for bytes the green covers. Every GIT_* is scrubbed except GIT_INDEX_FILE.
-navori_pr_full_green() {
-  command -v navori >/dev/null 2>&1 || return 1
+navori_pr_scrubbed() {
   navori_pr_index=${GIT_INDEX_FILE:-}
   case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
   env \
@@ -10232,25 +10295,197 @@ navori_pr_full_green() {
     -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_PREFIX \
     -u GIT_SHALLOW_FILE -u GIT_COMMON_DIR \
     ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
-    navori gate probe --full >/dev/null 2>&1
+    "$@"
+}
+navori_pr_full_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+}
+# Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
+# is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
+navori_pr_fast_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+}
+# Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
+# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
+navori_pr_delivery='<not configured: autonomy.delivery>'
+navori_pr_target='main'
+# The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
+# `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
+# against the repo default branch), with no other segment changing the repo or cwd. Quoted spans are
+# replaced by `_Q_` (a `--draft` inside a title is not a flag), a base spelled `"dev"` is unquoted
+# first, and anything the parse cannot read (a leftover quote, `$`, backtick, backslash, parenthesis,
+# a short cluster holding d, R, H or B) is NOT a draft. Every doubt asks: a false positive here would
+# skip a prompt. Same reading as the native `draft_form`.
+navori_pr_draft_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E \
+    -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
+    -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_draft=0
+  nv_based=0
+  nv_want=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    if [ -n "$nv_want" ]; then
+      nv_want=''
+      [ -n "$navori_pr_target" ] && [ "$nv_tok" = "$navori_pr_target" ] || return 1
+      continue
+    fi
+    case "$nv_tok" in
+      --draft | --draft=true | -d) nv_draft=1 ;;
+      --draft=*) return 1 ;;
+      --base | -B) nv_want=1; nv_based=1 ;;
+      --base=* | -B=*)
+        nv_based=1
+        nv_val=${nv_tok#*=}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      -B?*)
+        nv_based=1
+        nv_val=${nv_tok#-B}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      --repo | --repo=* | -R | -R?* | --head | --head=* | -H | -H?*) return 1 ;;
+      -[A-Za-z][A-Za-z]*) case "$nv_tok" in *[dRHB]*) return 1 ;; esac ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
+}
+# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
+# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
+navori_pr_changes_context() {
+  nv_cw=''
+  read -r nv_cw _ <<EOF
+$1
+EOF
+  case "$nv_cw" in
+    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
+    *=*)
+      nv_cn=${nv_cw%%=*}
+      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+      ;;
+  esac
+  return 1
+}
+# `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
+# such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
+# and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
+navori_pr_edit_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+(create|ready|edit) ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_n=0
+  nv_edit=''
+  nv_val=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    nv_n=$((nv_n + 1))
+    [ "$nv_n" -gt 2 ] || continue
+    if [ "$nv_n" = 3 ]; then
+      [ "$nv_tok" = edit ] && nv_edit=1
+      continue
+    fi
+    if [ -n "$nv_val" ]; then
+      nv_val=''
+      continue
+    fi
+    case "$nv_tok" in *:* | --repo* | -R*) return 1 ;; esac
+    case "$nv_tok" in
+      -*) ;;
+      *) continue ;;
+    esac
+    [ -n "$nv_edit" ] || return 1
+    case "$nv_tok" in
+      --body-file | -F | --title | -t) nv_val=1 ;;
+      --body-file=* | --title=*) ;;
+      *) return 1 ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_val" ]
 }
 # `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
 # bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
 navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
 navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
-if [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
+# Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
+navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
+navori_pr_why="PR sin verde del gate completo"
+if [ "$navori_pr_creates" = 0 ]; then
+  if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
+    navori_audit_verdict="allow"
+    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
+    exit 0
+  fi
+  navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
+  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
+fi
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
   navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
+# Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
+# green; a non-draft keeps the full-green rule above.
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
+  navori_audit_verdict="allow"
+  navori_audit_reason="borrador con gate rápido verde para estos bytes"
+  exit 0
+fi
 
 navori_audit_verdict="ask"
-navori_audit_reason="PR sin verde del gate completo"
+navori_audit_reason="$navori_pr_why"
 
-# The reason is ONE plain line (no quote, backslash or newline), so it travels inside JSON without
-# jq or node: the verdict is the same on every extraction lane.
-navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
+# The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
+# without jq or node: the verdict is the same on every extraction lane.
 
 # `ask` only where the host SHOWS a hook ask (default, acceptEdits, auto; same rule as
 # `nv_unreadable_asks`). Anywhere else a missing green must not pass silently: refuse on stderr.
@@ -10920,7 +11155,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -12822,7 +13057,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -13964,7 +14199,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -15211,7 +15446,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -16257,7 +16492,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -16727,6 +16962,8 @@ exit 0
       "Bash(gh pr checks*)",
       "Bash(gh pr create*)",
       "Bash(gh pr comment*)",
+      "Bash(gh pr ready*)",
+      "Bash(gh pr edit*)",
       "Bash(gh repo view*)",
       "Bash(gh run list*)",
       "Bash(gh run view*)",
@@ -17251,8 +17488,8 @@ name: publish
 description: Use when you are about to commit, push, open a PR or post a comment (GitHub or Jira) — the main session publishes; pre-flight, commit style, receipt check, PR body, comment contract and one read of the checks.
 metadata:
   type: reference
-  maxWords: 1500
-  maxWordsComposed: 1500
+  maxWords: 1661
+  maxWordsComposed: 1661
 ---
 
 <!-- navori:managed id="publish-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,metadata" -->
@@ -17260,9 +17497,19 @@ metadata:
 
 The main session publishes; there is no publisher agent. Never edit project code here.
 
+## Delivery level
+
+`autonomy.delivery` (`jq -r '.autonomy.delivery // "pr"' navori.config.json`) sets how far you publish without asking; each level includes the previous one:
+
+- `commit`: stop after the commit; no push, no PR.
+- `pr` (default, also without the key): commit, push, draft PR, CI and review in the background, then ready.
+- `merge`: needs `autonomy.mode: orchestrated` with valid consent (`navori autonomy status`); without it, deliver up to `pr` and name what is missing. Deliver the PR ready with a sealed review and receipt, then report to the director, who merges with `navori merge` after its second review.
+
+Up to the level, nothing asks. A failed condition stops delivery at the level reached and names it; no retry.
+
 ## Routes
 
-- **Direct** (level 0/1, no critical area): the full gate or the focused check is green for these bytes, and the PR body carries the evidence (route, level, commands run). No receipt, no handoff files. Such a PR is not eligible for `navori merge`.
+- **Direct** (level 0/1, no critical area): commit on the fast gate, open the draft, then run the background `reviewer` (PR flow step 5). The PR body carries the evidence (route, level, commands run). No workplan or handoff files; with `merge`, the reviewer seals its review and leaves the receipt. Before ready, confirm the level on the diff: `navori plan classify <feature> --diff origin/main --json` with `level` ≥ 2 or a `critical-area:` signal turns the review blocking, with receipt, before ready.
 - **Reviewed** (critical area or level ≥ 2): `.navori/state/handoffs/review_<feature>.md` is `APPROVED` for this feature (never a glob) and the receipt check below passes.
 
 ## Pre-flight (stop on any failure)
@@ -17301,7 +17548,7 @@ A real PR base other than `main` goes in `--target`. If `navori plan classify <f
 
 ## Gate
 
-The PR gate is `navori gate full`, not `pnpm lint`; a cached green for the same bytes (probe hit) counts. Its first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `pnpm lint` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with an explicit `--base main`, no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 
@@ -17309,6 +17556,7 @@ The PR gate is `navori gate full`, not `pnpm lint`; a cached green for the same 
 2. Sensitive files (`.env*`, credentials) → flag the user before staging.
 3. `git add <explicit files>` (never `-A`, never an ignored path), then `git commit` (HEREDOC for a body); confirm with `git status`.
 4. Reviewed route: consume the receipt with `mv -f .navori/state/handoffs/receipt.txt .navori/state/handoffs/receipt.consumed.txt`.
+5. Delivery `commit`: stop here and go to the final stop.
 
 Foreign modified files are reported, never discarded. Never `--amend`, `reset`, `rebase`, `--force` or `--no-verify`.
 
@@ -17318,18 +17566,16 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`main`) is not the PR target, count `git rev-list --count origin/<target>..origin/main`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Create with an explicit base:
+4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one); an inline `--body` with quotes makes the draft check ask:
 
    ```bash
-   gh pr create --base main --title "<title>" --body "$(cat <<'EOF'
-   <body>
-   EOF
-   )"
+   gh pr create --draft --base main --title "<title>" --body-file .navori/state/publish/pr-body.md
    ```
 
-   `"gateKind":"ci"`: add `--draft` and, if the pre-flight printed a label, `--label <label>`. Then `navori receipt ci --feature <feature> --pr <N> --target main --dir .navori/state/handoffs --json` (waits up to 20 min): `ok` → `gh pr ready <N>` and add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
-5. **Checks, read ONCE:** `gh pr checks <N> --json name,bucket,state,link,workflow`. Never `--watch`. `bucket: pending` → one line and stop; `fail` → name the check and use `follow-up-prs`. Never hold or revert a PR over a red check.
-6. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
+5. **Background, never blocking:** wait for CI with `run_in_background` in the main thread (never in a subagent): `gh pr checks <N> --watch`, or on the reviewed route with `"gateKind":"ci"`, `navori receipt ci --feature <feature> --pr <N> --target main --dir .navori/state/handoffs --json`. On the direct route, dispatch the `reviewer` with the Agent tool in the background over the delivered commit.
+6. **Checks, read ONCE** when the wait ends: `gh pr checks <N> --json name,bucket,state,link,workflow`; `pending` → stay draft. `receipt ci`: `ok` → add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
+7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file .navori/state/publish/pr-body.md` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
+8. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
 
 ## Body template
 
@@ -17368,9 +17614,13 @@ Every comment, review or ticket update has its body in a file, never inline. Con
 
 Report the resulting URL or id, not a guess.
 
+## Final stop
+
+One message, the only stop of the delivery: URL (or commit sha at `commit`), level reached, verdict, CI state, and what is above the level for the user to decide: merge, tracker comment, ticket move. Those ask as before.
+
 ## Worktree left behind (report, never remove)
 
-After the PR URL:
+In the final stop:
 
 ```bash
 [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && echo main-checkout || echo worktree
@@ -17383,7 +17633,7 @@ Report `worktree: none`, `worktree: <abs-path> — safe to remove (clean, pushed
 ## Hard rules
 
 - A stop report is the last action: no more investigating or `git`/`gh` after it.
-- Never write project files through Bash; never ask for a merge or approve the PR yourself — the work ends with the URL.
+- Never write project files through Bash; never merge (`gh pr merge` asks; `merge` goes through the director) or approve the PR yourself — the work ends with the final stop.
 - More than 25 unrelated files in `--stat` → ask before one mixed PR. Never `gh pr create --web`.
 <!-- /navori:managed id="publish-base" -->
 
@@ -17479,7 +17729,7 @@ Agents and skills chained by objective gates: what one phase pays for in tokens 
 | 3 · Design | `solution-design` skill + ONE fresh-context `auditor` challenge | Only on an architectural signal (orchestration table), a `proceed-differently` verdict. Produces `solution_<scope>.md` + `solution_review_<scope>.md`. **Gate: your verdict READY / CONCERNS / BLOCKED** — `CONCERNS` records the risk and moves on, only `BLOCKED` stops. No signal → straight to 4. |
 | 4 · Implementation | ONE `implementer` agent, `verify-before-done` inside it | Reads audit (if 2 ran) → solution (if 3 ran) → applicable skill. Produces `impl_<feature>.md` with fresh evidence at exit 0. **Gate: `pnpm lint` green in the turn.** No evidence → back here. |
 | 5 · Review | `reviewer` agent + `review-diff` skill | `review_<feature>.md`. Two-pass; Pass 1 fails → `CHANGES_REQUESTED`, back to 4. `APPROVED` → continue. |
-| 6 · Publish | you, following the `publish` skill | PR created and its URL to the user; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
+| 6 · Publish | you, following the `publish` skill | Delivered up to `autonomy.delivery`, ending in its single final stop; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
 
 ## Phase 2 fan-out
 
@@ -17499,13 +17749,13 @@ A ticket (bug or feature, from any board) describes a SYMPTOM and often ships a 
 - For `proceed` or `proceed-differently`, give the compact `resumen de decisión` in chat per
   `formato-respuesta.md` before asking approval; no-work verdicts close with evidence, without approval.
 - **Phase 2 fires only on its disparadores** — never skipped because you "already understood the ticket" when it does fire, and never invented when it doesn't: the audit is for the implementer, and for you in 3 days.
-- **No PR without `APPROVED`.**
+- **No ready PR without a clean review.** Reviewed route: no PR without `APPROVED`. Level 0/1 direct route: the draft opens before the background `reviewer` finishes; ready waits for its clean verdict.
 - **A verdict that opens no work doesn't wait for approval:** report it with its evidence, leave `progress/current.md` at `idle`, stop — asking permission to do nothing turns a finished pipeline into a stalled one. Only `proceed` / `proceed-differently` hold for the user, right before code gets written.
 - **A tracker comment is opt-in, per cycle, on request** — the `publish` skill drafts and posts it only when the user asks; the pipeline never assumes one is wanted.
 
 ## Before declaring done
 
-- A cycle that proceeded ends with a PR via the `publish` skill and its URL to the user.
+- A cycle that proceeded ends at the `publish` skill's final stop.
 - A cycle closed at phase 2 ends with its verdict + evidence and no PR.
 - Either way, `progress/current.md` at `idle`.
 <!-- /navori:managed id="resolve-ticket" -->
@@ -18176,7 +18426,7 @@ BEFORE claiming "done / ready / approved" (`implementer`: `done -> impl_<feature
 | `pnpm lint` / `pnpm test && pnpm lint` green | Full command run for these bytes (or its cached green, reported as cached), exit 0; reviewed route at session close, `navori receipt check --feature <feature> --include-consumed --json` with `"status":"ok"` and `"fresh":true` | "ran it before" |
 | Gate answered `PASS (cached <date> … sha256 <hash>)` | Report it as cached, with date and log hash: a time shortcut, never review evidence | Claiming it as a fresh run |
 | Bug fixed | Reproduce the original symptom and see it NOT happen | "code changed, assumed fixed" |
-| PR creatable | Pre-flight THIS TURN: not on the protected base branch, `gh auth status`, receipt `"status":"ok"` (`navori receipt check …`; if the installed CLI lacks it, use the repository-built CLI); direct change, your own run. No clean working tree required | "the branch has commits" |
+| PR creatable | Pre-flight THIS TURN: not on the protected base branch, `gh auth status`, receipt `"status":"ok"` (`navori receipt check …`; if the installed CLI lacks it, use the repository-built CLI); direct change, your own run (draft; ready after clean review). No clean working tree required | "the branch has commits" |
 | A shell edit landed (`sed -i`, `>`) | Re-read the changed span | The exit code |
 | Suites, builds or coverage in the same checkout | One at a time: parallel runs fight over `dist` and shared artifacts. Worktrees with their own `dist` may run together | Parallel runs |
 | Active `dist` lock | Identify the owner, wait. Only a verified-dead owner's lock may be reclaimed | Deleting the lock, killing another session's process |
@@ -18193,7 +18443,7 @@ A failure is **introduced (demonstrated)**, **pre-existing (demonstrated)**, or 
 
 ## Session close (session owner only)
 
-A subagent's `done -> <file>` closes no session. **Direct path** (level 0/1, no critical area, no receipt): no `progress/` or history write-up; the evidence lives in the PR body, so steps 2-4 do not apply. Reviewed route, owner, before closing:
+A subagent's `done -> <file>` closes no session. **Direct path** (level 0/1, no critical area): no `progress/` or history write-up, evidence in the PR body; steps 2-4 do not apply. Reviewed route, owner, before closing:
 
 1. **Gate**: cite a fresh receipt, else rerun the full gate or record the debt.
 2. **History**: `progress/history.md` entry `## YYYY-MM-DD HH:MM <agent> — <summary>` + changes + gate status; one redaction for every destination (memory included).

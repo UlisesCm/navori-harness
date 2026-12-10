@@ -87,10 +87,19 @@ fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
         "master-plan-context" => Some(&["claude", "codex"]),
         "role-guard" | "engram-write-guard" => Some(&["codex"]),
         "pii-egress-guard" => Some(&["claude"]),
+        // Spec 0076 R7: Claude only, and only with a non-empty `project.criticalPaths`.
+        "critical-paths-guard" => Some(&["claude"]),
         // Spec 0073 R6: only with the `autonomy` key, and never on Codex.
         "autonomy-guard" => Some(&["claude", "pi"]),
         _ => None,
     }
+}
+
+/// Whether `project.criticalPaths` lists at least one string (spec 0076 R7). It gates the
+/// registration of `critical-paths-guard`, so a config without it renders as before.
+#[must_use]
+pub fn has_critical_paths(config: &JsValue) -> bool {
+    !strings(get(config, "project").and_then(|p| get(p, "criticalPaths"))).is_empty()
 }
 
 /// `inEngineScope`.
@@ -456,6 +465,9 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
+    if has_critical_paths(config) && in_engine_scope("critical-paths-guard", engine) {
+        hooks.push("critical-paths-guard");
+    }
     if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
         hooks.push("autonomy-guard");
     }

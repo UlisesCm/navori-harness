@@ -1289,6 +1289,32 @@ describe("buildClaudeSettings — implementer-no-markdown hook gated by harness.
   });
 });
 
+// Spec 0076 R7: mirrors the native render (Divergence: critical-paths-guard).
+describe("buildClaudeSettings — critical-paths-guard needs project.criticalPaths", () => {
+  const bucketOf = (cfg: NavoriConfig): { matcher: string } | undefined => {
+    const pre = (
+      buildClaudeSettings(cfg, []).hooks as {
+        PreToolUse?: Array<{ matcher: string; hooks: Array<{ command: string }> }>;
+      }
+    ).PreToolUse;
+    return pre?.find((b) => b.hooks.some((h) => h.command.includes("critical-paths-guard.sh")));
+  };
+
+  it("is absent without criticalPaths or with an empty list", () => {
+    expect(bucketOf(MINIMAL_CONFIG)).toBeUndefined();
+    const empty = { ...MINIMAL_CONFIG, project: { criticalPaths: [] } } as unknown as NavoriConfig;
+    expect(bucketOf(empty)).toBeUndefined();
+  });
+
+  it("registers on PreToolUse(Edit|Write|NotebookEdit) with a non-empty list", () => {
+    const cfg = {
+      ...MINIMAL_CONFIG,
+      project: { criticalPaths: ["src/**"] },
+    } as unknown as NavoriConfig;
+    expect(bucketOf(cfg)?.matcher).toBe("Edit|Write|NotebookEdit");
+  });
+});
+
 describe("buildClaudeSettings — claudePlugins", () => {
   const base = withQG();
 

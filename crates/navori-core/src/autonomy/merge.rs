@@ -802,6 +802,8 @@ mod tests {
             },
             autonomy: Autonomy {
                 mode: Mode::Orchestrated,
+                delivery: crate::autonomy::Delivery::Pr,
+                delivery_declared: false,
                 integration_branches: vec!["dev".to_owned()],
                 merge_method: MergeMethod::Squash,
                 known_reds: Vec::new(),

@@ -335,6 +335,12 @@ const hookEntries = (): Array<[string, PiParity]> => {
       ),
     ),
     h(
+      "critical-paths-guard",
+      notApplicable(
+        "Claude-only (HOOK_ENGINES, spec 0076 R7): it asks before an edit or write to a `project.criticalPaths` entry; Pi gets that rule as doctrine only, no hook",
+      ),
+    ),
+    h(
       "engram-write-guard",
       notApplicable(
         "Codex-only: Pi children run with `--no-mcp` and are never granted an engram write tool (only the read-only navori_mem_* tools, see the engram plugin-skill rows); bash still reaches the engram CLI, which no Pi control guards",

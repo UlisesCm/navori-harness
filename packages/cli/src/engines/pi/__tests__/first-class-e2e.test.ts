@@ -569,14 +569,14 @@ describe("Pi credential-free first-class cycle", () => {
             { text: "turn: stale handoff" },
             // R4 gate: commit and push pass through it; a red gate blocks both.
             bash("git add -A && git commit -m wip"),
-            bash("git push origin HEAD"),
+            bash("git push origin HEAD:feature/e2e"),
             { text: "turn: gate green" },
             // R18 shared ask rule, confirmed in the parent (clean tree, so the destructive guard stays quiet).
             bash("git reset --hard"),
             { text: "turn: ask rule" },
             bash("touch .gate-red"),
             bash("git commit --allow-empty -m blocked"),
-            bash("git push origin HEAD"),
+            bash("git push origin HEAD:feature/e2e"),
             bash("rm -f .gate-red"),
             { text: "turn: gate red" },
             // R5 publishing: the body is shown and bound to its content.
@@ -885,9 +885,9 @@ describe("Pi credential-free first-class cycle", () => {
         expect(gateRuns() - before).toBe(2);
         expect(asked).toEqual([]);
         expect(git("log", "--format=%s", "-1")).toBe("wip");
-        expect(git("--git-dir", join(root, "remote.git"), "log", "--format=%s", "-1", "main")).toBe(
-          "wip",
-        );
+        expect(
+          git("--git-dir", join(root, "remote.git"), "log", "--format=%s", "-1", "feature/e2e"),
+        ).toBe("wip");
       });
       const reset = await turn("ask rule", confirming);
       await phase("shared ask rule confirmed in the parent", diagnostic, () => {

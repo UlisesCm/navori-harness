@@ -524,7 +524,13 @@ mod unknown_keys {
     /// The `autonomy` key (spec 0073): born after the pinned TS, which warns about it.
     const AUTONOMY: Rule = Rule {
         children: &[("knownReds", &KNOWN_REDS)],
-        ..rule(&["mode", "integrationBranches", "mergeMethod", "knownReds"])
+        ..rule(&[
+            "mode",
+            "delivery",
+            "integrationBranches",
+            "mergeMethod",
+            "knownReds",
+        ])
     };
     /// Open keys (plugin ids) with boolean values: nothing nested to check.
     const CLAUDE_PLUGIN_VALUE: Rule = rule(&[]);

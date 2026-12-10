@@ -104,6 +104,20 @@
       "settings.json permissions, deny/ask rules and hooks",
       "managed-block markers and the anti-rollback guard"
     ],
+    "criticalPaths": [
+      "crates/navori-core/src/render/**",
+      "crates/navori-core/src/sync.rs",
+      "crates/navori-core/src/backup.rs",
+      "crates/navori-core/src/remove.rs",
+      "crates/navori-core/src/atomic.rs",
+      "crates/navori-core/src/markers.rs",
+      "crates/navori-core/src/autonomy/overlay.rs",
+      "crates/navori-hooks/src/**",
+      "packages/core/core-assets/hooks/**",
+      "packages/core/core-assets/settings/**",
+      ".claude/hooks/**",
+      ".claude/settings.json"
+    ],
     "testsExclude": [],
     "localSkills": [
       "playwright-cli",
