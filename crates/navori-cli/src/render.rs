@@ -35,12 +35,12 @@ use navori_core::i18n;
 use navori_core::js_json::{self, JsValue};
 use navori_core::manifest::Command;
 use navori_core::render::claude_md::has_monorepo_workspaces;
-use navori_core::render::monorepo::{WorkspaceMode, workspace_harness};
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{
     Apply, RenderError, RenderOptions, RenderPlan, human_report, plan_render, render_json,
     run_render,
 };
+use navori_core::render::monorepo::{WorkspaceMode, workspace_harness};
 use navori_core::render::report::Clack;
 
 use crate::{NativeCall, Outcome};

@@ -1519,14 +1519,16 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             out.extend(engine_files_section(clack, claude));
         }
         out.push_str(&extra_engines_section(clack, &ws.extra_engines));
-        if let Some(claude) = &ws.claude {
-            if !claude.language_fallbacks.is_empty() {
-                out.push_str(&clack.warn(&i18n::render_lang_fallback_ws(
-                    lang,
-                    &ws.name,
-                    &claude.language_fallbacks.join(", "),
-                )));
-            }
+        if let Some(claude) = ws
+            .claude
+            .as_ref()
+            .filter(|c| !c.language_fallbacks.is_empty())
+        {
+            out.push_str(&clack.warn(&i18n::render_lang_fallback_ws(
+                lang,
+                &ws.name,
+                &claude.language_fallbacks.join(", "),
+            )));
         }
         if let Some(backup) = &ws.backup_path {
             out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
@@ -1660,9 +1662,9 @@ fn nullable(text: Option<&str>) -> JsValue {
 }
 
 /// The keys a root and a workspace share: `filePath` to `backupPath`.
-fn scope_json<'a>(
+fn scope_json(
     file_path: &str,
-    claude: Option<&'a ClaudeEnginePlan>,
+    claude: Option<&ClaudeEnginePlan>,
     changed: bool,
     backup: Option<&str>,
 ) -> Vec<(&'static str, JsValue)> {
