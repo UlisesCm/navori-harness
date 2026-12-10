@@ -14,21 +14,26 @@ use crate::STAMP_VERSION;
 use crate::config::effective_config;
 use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
-use crate::markers::CommentStyle;
+use crate::markers::{CommentStyle, locate_managed_blocks};
 use crate::render::assets;
-use crate::render::collect::{PendingWrite, RepoView};
+use crate::render::collect::{DiskView, PendingWrite, RepoView};
 use crate::render::context::Lang;
 use crate::render::harness_plan::{
     GATED_HOOK_IDS, GATED_WORKFLOW_SKILL_FLAGS, HarnessPlan, NATIVE_SKILLS,
 };
+use crate::render::hook_sources::{HookSource, read_hook_sources};
 use crate::render::library_skills::{LIBRARY_SKILLS, REMOVED_LIB_SKILLS};
 use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
 use crate::render::plan::CORE_SOURCE_ID;
-use crate::render::plugins::{LoadedPlugin, RETIRED_PLUGINS};
-use crate::render::removable::{
-    Authorship, Pristine, RetireDecision, navori_authorship, navori_authorship_pristine,
-    retire_decision_of, strip_write, stripped_warning,
+use crate::render::plugin_scripts::matches_legacy_fingerprint;
+use crate::render::plugins::{
+    LoadedPlugin, RETIRED_PLUGINS, retired_plugin_for_script, retired_script_basenames,
 };
+use crate::render::removable::{
+    Authorship, KeepReason, Pristine, RetireDecision, navori_authorship,
+    navori_authorship_pristine, retire_decision_of, strip_write, stripped_warning,
+};
+use std::path::Path;
 
 /// A path the render would delete (`PendingRemoval`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -596,6 +601,186 @@ pub fn plan_retirements(
     Ok(planner.out)
 }
 
+// --- retiredAssetKeepReason (`engines/shared/retired-plugin-assets.ts`) -----------------------
+
+/// What the retired-asset policy needs from the render in progress (`RetiredAssetContext`).
+#[derive(Debug)]
+pub struct RetiredAssetContext {
+    cwd: std::path::PathBuf,
+    native_hook: Vec<String>,
+    config_paths: Vec<std::path::PathBuf>,
+    sources: Option<Vec<HookSource>>,
+}
+
+impl RetiredAssetContext {
+    /// `createRetiredAssetContext(cwd, config.plugins, configPaths)`; `config` is the whole config.
+    #[must_use]
+    pub fn new(cwd: &Path, config: &JsValue, config_paths: Vec<std::path::PathBuf>) -> Self {
+        let mut native_hook = Vec::new();
+        if let JsValue::Object(root) = config
+            && let Some(JsValue::Object(plugins)) = root.get("plugins")
+        {
+            for (id, value) in plugins.entries() {
+                if let JsValue::Object(plugin) = value
+                    && matches!(plugin.get("nativeHook"), Some(JsValue::Bool(true)))
+                {
+                    native_hook.extend(id.to_rust());
+                }
+            }
+        }
+        Self {
+            cwd: cwd.to_path_buf(),
+            native_hook,
+            config_paths,
+            sources: None,
+        }
+    }
+
+    /// Hook sources, read at most once; retired scripts are the assets judged, not callers.
+    fn hook_sources(&mut self) -> &[HookSource] {
+        let cwd = &self.cwd;
+        self.sources.get_or_insert_with(|| {
+            read_hook_sources(cwd)
+                .into_iter()
+                .filter(|s| retired_asset_name_of(cwd, &s.path).is_none())
+                .collect()
+        })
+    }
+}
+
+/// The asset name (`check-x.sh`, `cognitive-tool`) a script path belongs to, or `None`.
+#[must_use]
+pub fn retired_asset_name_of(cwd: &Path, abs: &Path) -> Option<String> {
+    let rel = abs.strip_prefix(cwd).ok()?.to_str()?;
+    let rest = rel
+        .strip_prefix(".claude/scripts/")
+        .or_else(|| rel.strip_prefix(".codex/scripts/"))?;
+    let name = rest.split('/').next().filter(|n| !n.is_empty())?;
+    retired_script_basenames()
+        .contains(&name)
+        .then(|| name.to_owned())
+}
+
+/// `onlyManagedBlocks`: nothing but navori managed blocks and whitespace.
+fn only_managed_blocks(content: &str) -> bool {
+    let style = if content.contains("# navori:managed start") {
+        CommentStyle::Shell
+    } else {
+        CommentStyle::Html
+    };
+    let mut blocks = locate_managed_blocks(content, style);
+    blocks.sort_by_key(|b| std::cmp::Reverse(b.open_start));
+    let mut rest = content.to_owned();
+    for block in blocks {
+        if block.open_start <= block.close_end && block.close_end <= rest.len() {
+            rest.replace_range(block.open_start..block.close_end, "");
+        }
+    }
+    crate::posix::js_trim(&rest).is_empty()
+}
+
+/// `filesOf`: files under `dir` (depth-capped, byte-sorted); `None` when anything is a symlink
+/// or neither file nor directory.
+fn files_of(dir: &Path, depth: usize) -> Option<Vec<std::path::PathBuf>> {
+    if depth > 8 {
+        return None;
+    }
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    let mut out = Vec::new();
+    for entry in entries {
+        let kind = entry.file_type().ok()?;
+        let abs = entry.path();
+        if kind.is_symlink() {
+            return None;
+        }
+        if kind.is_dir() {
+            out.extend(files_of(&abs, depth + 1)?);
+        } else if kind.is_file() {
+            out.push(abs);
+        } else {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+/// `ownershipKeepReason` of one regular file: `None` = provably navori's.
+fn ownership_keep_reason(cwd: &Path, file: &Path, delete_foreign: bool) -> Option<KeepReason> {
+    let Ok(bytes) = std::fs::read(file) else {
+        return Some(KeepReason::Foreign);
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    if content.contains("navori:managed") {
+        let rel = file.strip_prefix(cwd).ok()?.to_str()?;
+        let authorship = navori_authorship(&DiskView(cwd), rel, None, true);
+        if let Some(reason) = KeepReason::of_authorship(authorship) {
+            return Some(reason);
+        }
+        return only_managed_blocks(&content)
+            .then_some(())
+            .map_or(Some(KeepReason::Modified), |()| None);
+    }
+    let base = file.file_name()?.to_string_lossy();
+    if matches_legacy_fingerprint(&base, &content) {
+        return None;
+    }
+    if delete_foreign {
+        None
+    } else {
+        Some(KeepReason::Foreign)
+    }
+}
+
+/// `retiredAssetKeepReason(abs, ctx)`: why a retired plugin's script or directory must NOT be
+/// deleted, or `None` when it may be. A path that is no retired asset, or is gone, is `None`.
+pub fn retired_asset_keep_reason(abs: &Path, ctx: &mut RetiredAssetContext) -> Option<KeepReason> {
+    let name = retired_asset_name_of(&ctx.cwd, abs)?;
+    let (owner_id, owner) = retired_plugin_for_script(&name)?;
+    let meta = match std::fs::symlink_metadata(abs) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => return Some(KeepReason::Foreign),
+    };
+    if !meta.is_file() && !meta.is_dir() {
+        return Some(KeepReason::Symlink);
+    }
+    let files = if meta.is_file() {
+        vec![abs.to_path_buf()]
+    } else {
+        match files_of(abs, 0) {
+            Some(files) => files,
+            None => return Some(KeepReason::Symlink),
+        }
+    };
+    for file in &files {
+        if let Some(reason) = ownership_keep_reason(&ctx.cwd, file, owner.delete_foreign) {
+            return Some(reason);
+        }
+    }
+    if ctx.native_hook.iter().any(|id| id == owner_id) {
+        return Some(KeepReason::NativeHookDeclared);
+    }
+    for config in &ctx.config_paths {
+        if let Ok(bytes) = std::fs::read(config)
+            && String::from_utf8_lossy(&bytes).contains(name.as_str())
+        {
+            return Some(KeepReason::SettingsReferenced);
+        }
+    }
+    if ctx
+        .hook_sources()
+        .iter()
+        .any(|s| s.text.contains(name.as_str()))
+    {
+        return Some(KeepReason::HookReferenced);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1158,5 +1343,79 @@ mod tests {
             out.script_warnings,
             ["kept .claude/scripts/g.sh \u{2014} newer file"]
         );
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn keep_fixture(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("navori-keep-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".claude/scripts")).expect("mkdir");
+        dir
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn reason(dir: &Path, rel: &str, config: &str, configs: &[&str]) -> Option<KeepReason> {
+        let config = crate::js_json::parse(config).expect("config");
+        let paths = configs.iter().map(|c| dir.join(c)).collect();
+        let mut ctx = RetiredAssetContext::new(dir, &config, paths);
+        retired_asset_keep_reason(&dir.join(rel), &mut ctx)
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn retired_asset_keep_reason_follows_the_ts_policy() {
+        let dir = keep_fixture("policy");
+        let jscpd = ".claude/scripts/check-jscpd.sh";
+        let cognitive = ".claude/scripts/cognitive-tool";
+        // Not a retired asset, or gone: not this policy's business.
+        std::fs::write(dir.join(".claude/scripts/mine.sh"), "x").expect("w");
+        assert_eq!(reason(&dir, ".claude/scripts/mine.sh", "{}", &[]), None);
+        assert_eq!(reason(&dir, jscpd, "{}", &[]), None);
+        // No marker and no `deleteForeign`: foreign. With `deleteForeign` (cognitive): ours.
+        std::fs::write(dir.join(jscpd), "echo hi").expect("w");
+        std::fs::write(dir.join(cognitive), "echo hi").expect("w");
+        assert_eq!(reason(&dir, jscpd, "{}", &[]), Some(KeepReason::Foreign));
+        assert_eq!(reason(&dir, cognitive, "{}", &[]), None);
+        // Then "does anything still call it?" (declared hook, config, hook source).
+        assert_eq!(
+            reason(
+                &dir,
+                cognitive,
+                r#"{"plugins":{"cognitive":{"nativeHook":true}}}"#,
+                &[]
+            ),
+            Some(KeepReason::NativeHookDeclared)
+        );
+        std::fs::write(dir.join("settings.local.json"), "cognitive-tool").expect("w");
+        assert_eq!(
+            reason(
+                &dir,
+                cognitive,
+                "{}",
+                &["settings.local.json", "missing.json"]
+            ),
+            Some(KeepReason::SettingsReferenced)
+        );
+        std::fs::write(dir.join("package.json"), "{\"a\":\"cognitive-tool\"}").expect("w");
+        assert_eq!(
+            reason(&dir, cognitive, "{}", &[]),
+            Some(KeepReason::HookReferenced)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {
+        let dir = keep_fixture("symlink");
+        let tool = dir.join(".claude/scripts/cognitive-tool");
+        std::fs::create_dir_all(&tool).expect("mkdir");
+        std::fs::write(tool.join("a.sh"), "x").expect("w");
+        std::os::unix::fs::symlink("/nonexistent", tool.join("b")).expect("link");
+        assert_eq!(
+            reason(&dir, ".claude/scripts/cognitive-tool", "{}", &[]),
+            Some(KeepReason::Symlink)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

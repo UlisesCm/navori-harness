@@ -745,6 +745,149 @@ pub fn render_orphaned_engine_outputs(lang: Lang, count: usize, list: &str) -> S
     }
 }
 
+/// `render.prunedEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_pruned_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Borr\u{e9} archivos hu\u{e9}rfanos de engines desactivados ({count}) \u{2014} solo los que escribi\u{f3} navori (llevan su marcador), respaldados antes de borrar:
+{list}"
+        ),
+        Lang::En => format!(
+            "Deleted orphaned files from disabled engines ({count}) \u{2014} only the ones navori wrote (they carry its marker), backed up before deletion:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunedStrippedOutputs(count, list)`.
+#[must_use]
+pub fn render_pruned_stripped_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Quit\u{e9} los bloques de navori de {count} archivo(s) de engines desactivados y conserv\u{e9} tu texto \u{2014} el archivo sigue ah\u{ed}, respaldado antes de reescribirlo:
+{list}"
+        ),
+        Lang::En => format!(
+            "Removed navori's blocks from {count} file(s) of disabled engines and kept your text \u{2014} the file stays, backed up before it was rewritten:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunePreviewStrippedOutputs(count, list)`.
+#[must_use]
+pub fn render_prune_preview_stripped_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Con --apply quitar\u{ed}a los bloques de navori de {count} archivo(s) de engines desactivados y conservar\u{ed}a tu texto, con respaldo previo. Este preview no toc\u{f3} nada:
+{list}"
+        ),
+        Lang::En => format!(
+            "With --apply this would remove navori's blocks from {count} file(s) of disabled engines and keep your text, backed up first. This preview touched nothing:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunePreviewEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_prune_preview_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Con --apply borrar\u{ed}a {count} archivo(s) hu\u{e9}rfanos de engines desactivados \u{2014} solo los que escribi\u{f3} navori (llevan su marcador), y los respalda antes de borrar. Este preview no toc\u{f3} nada:
+{list}"
+        ),
+        Lang::En => format!(
+            "With --apply this would delete {count} orphaned file(s) from disabled engines \u{2014} only the ones navori wrote (they carry its marker), backed up before deletion. This preview touched nothing:
+{list}"
+        ),
+    }
+}
+
+/// `render.keptEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_kept_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Dej\u{e9} intacto lo que no me tocaba borrar ({count}) \u{2014} el prune borra archivo por archivo, nunca el directorio completo. La raz\u{f3}n va junto a cada uno; b\u{f3}rralos t\u{fa} si ya no los quieres:
+{list}"
+        ),
+        Lang::En => format!(
+            "Left in place what was not mine to delete ({count}) \u{2014} the prune deletes file by file, never the whole directory. Each one carries its reason; delete them yourself if you no longer want them:
+{list}"
+        ),
+    }
+}
+
+/// `render.keptEngineOutputsPreview(count, list)`.
+#[must_use]
+pub fn render_kept_engine_outputs_preview(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Conservar\u{ed}a lo que no me toca borrar ({count}) \u{2014} el prune borra archivo por archivo, nunca el directorio completo. La raz\u{f3}n va junto a cada uno; b\u{f3}rralos t\u{fa} si ya no los quieres:
+{list}"
+        ),
+        Lang::En => format!(
+            "Would keep what is not mine to delete ({count}) \u{2014} the prune deletes file by file, never the whole directory. Each one carries its reason; delete them yourself if you no longer want them:
+{list}"
+        ),
+    }
+}
+
+/// `keptEngineOutputReason(reason)`.
+#[must_use]
+pub const fn kept_engine_output_reason(
+    lang: Lang,
+    reason: crate::render::removable::KeepReason,
+) -> &'static str {
+    use crate::render::removable::KeepReason as K;
+    match (reason, lang) {
+        (K::Ephemeral, Lang::Es) => "estado local ef\u{ed}mero; navori nunca lo versiona",
+        (K::Ephemeral, Lang::En) => "ephemeral local state; navori never versions it",
+        (K::Symlink, Lang::Es) => {
+            "es un enlace simb\u{f3}lico: no lo seguimos ni lo desenlazamos; b\u{f3}rralo t\u{fa} si ya no lo quieres"
+        }
+        (K::Symlink, Lang::En) => {
+            "it is a symlink: we neither follow nor unlink it; delete it yourself if you no longer want it"
+        }
+        (K::Newer, Lang::Es) => {
+            "lo escribi\u{f3} una navori m\u{e1}s nueva que tu CLI: no lo degradamos; actualiza con 'npm i -g navori@latest'"
+        }
+        (K::Newer, Lang::En) => {
+            "written by a navori newer than your CLI: we do not roll it back; update with 'npm i -g navori@latest'"
+        }
+        (K::Modified, Lang::Es) => {
+            "archivo managed editado: se conserva para no perder cambios del usuario"
+        }
+        (K::Modified, Lang::En) => "user-edited managed file: kept to avoid losing changes",
+        (K::HookReferenced, Lang::Es) => {
+            "un hook de git, un script de package.json/Makefile o un workflow a\u{fa}n lo invoca; se conserva"
+        }
+        (K::HookReferenced, Lang::En) => {
+            "a git hook, a package.json/Makefile script or a workflow still invokes it; kept"
+        }
+        (K::SettingsReferenced, Lang::Es) => {
+            "un settings.json o config.toml que este render no reescribi\u{f3} a\u{fa}n lo registra; se conserva"
+        }
+        (K::SettingsReferenced, Lang::En) => {
+            "a settings.json or config.toml this render did not rewrite still registers it; kept"
+        }
+        (K::NativeHookDeclared, Lang::Es) => {
+            "el plugin declara nativeHook: true en navori.config.json; se conserva por si tu hook nativo lo llama"
+        }
+        (K::NativeHookDeclared, Lang::En) => {
+            "the plugin declares nativeHook: true in navori.config.json; kept in case your native hook calls it"
+        }
+        (K::Foreign, Lang::Es) => {
+            "sin marcador de navori: no puedo confirmar que sea nuestro, as\u{ed} que no lo toco"
+        }
+        (K::Foreign, Lang::En) => {
+            "no navori marker: we cannot confirm it is ours, so we leave it alone"
+        }
+    }
+}
+
 /// `render.previewHint`.
 #[must_use]
 pub const fn render_preview_hint(lang: Lang) -> &'static str {

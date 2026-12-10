@@ -295,3 +295,82 @@ proptest! {
         prop_assert!(reply == rust, "{text}\n{}", support::first_difference(&reply, &rust));
     }
 }
+
+/// The real input variants of the extension: the plugin sets whose MCP ids and knowledge grants
+/// reach the source, each with no file rules, empty rules and rules full of JSON-hostile text.
+fn extension_variants() -> Result<Vec<(String, String)>, String> {
+    use navori_core::render::pi_extension::PiFileRules;
+    use navori_core::render::pi_projection::mcp_plugin_ids;
+    use navori_core::render::pi_roles::pi_knowledge_grants;
+    use navori_core::render::plugins::load_enabled_plugins;
+
+    let hostile = PiFileRules {
+        deny: vec![
+            "Edit(**/*.env)".to_owned(),
+            "Write(\"quoted\\path\")".to_owned(),
+            "Edit(ñ/${x}/`tick`)".to_owned(),
+        ],
+        ask: vec!["Write(src/**)".to_owned(), "Edit(\u{2028}x)".to_owned()],
+    };
+    let rule_sets = [
+        ("no-rules", None),
+        ("empty-rules", Some(PiFileRules::default())),
+        ("hostile-rules", Some(hostile)),
+    ];
+    let mut out = Vec::new();
+    for plugins in [
+        "{}",
+        r#"{"engram":{"enabled":true}}"#,
+        r#"{"engram":{"enabled":true},"codegraph":{"enabled":true},"gh":{"enabled":true},"tgrep":{"enabled":true}}"#,
+        r#"{"codegraph":{"enabled":false},"tgrep":{"enabled":true}}"#,
+    ] {
+        let js = navori_core::js_json::parse(plugins).ok_or("plugins json")?;
+        let loaded = load_enabled_plugins(Some(&js)).map_err(|_| "load plugins")?;
+        let grants = pi_knowledge_grants(&loaded.loaded).ok_or("grants")?;
+        let ids = mcp_plugin_ids(&loaded.loaded);
+        for (name, rules) in &rule_sets {
+            let source = navori_core::render::pi_extension::render_pi_extension(
+                &ids,
+                &grants,
+                rules.as_ref(),
+            );
+            out.push((format!("{plugins}-{name}"), source));
+        }
+    }
+    Ok(out)
+}
+
+// Spec 0071 R6: the binary no longer spawns Node to parse the extension it owns by hash, so this
+// is where a render that does not parse as TypeScript is caught (CI has Node; `ownsPiSource` in
+// the TS made the same check before every write).
+#[test]
+fn rendered_pi_extension_parses_as_typescript() -> Result<(), String> {
+    let dir = ROOT.join("parse");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for (index, (label, source)) in extension_variants()?.iter().enumerate() {
+        let owned = navori_core::render::pi_owned::serialize_pi_source(source);
+        if !navori_core::render::pi_owned::owns_pi_source(&owned) {
+            return Err(format!("not owned by hash: {label}"));
+        }
+        let file = dir.join(format!("variant-{index}.ts"));
+        std::fs::write(&file, &owned).map_err(|e| e.to_string())?;
+        files.push(file);
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/pi_extension_parse.mjs");
+    let output = std::process::Command::new("node")
+        .arg(script)
+        .args(&files)
+        .output()
+        .map_err(|e| format!("node is required to parse the rendered extension: {e}"))?;
+    let report = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && report.lines().count() == files.len() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
+    }
+}

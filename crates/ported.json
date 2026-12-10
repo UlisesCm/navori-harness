@@ -5,7 +5,7 @@
     { "path": ["--help"] },
     {
       "path": ["render"],
-      "flags": ["cwd", "dry-run", "json", "apply", "force"],
+      "flags": ["cwd", "dry-run", "json", "apply", "force", "all", "prune", "verbose"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["adopt"], "flags": ["apply", "cwd"] },
