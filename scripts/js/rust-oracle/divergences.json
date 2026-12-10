@@ -137,5 +137,18 @@
       "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "doc-budget-ceilings-0076",
+    "ref": "spec 0076",
+    "introducedBy": "c0174e5e2fc4a275fb2dc9d951db477237903a74",
+    "reason": "Spec 0076 grew the orquestacion and planificacion doctrine, so their word ceilings rise to 885 and 472 (ceil(actual x 1.10)) in the Rust table and the in-tree TS; the pinned TS keeps 737 and 424 until the next legacy pin.",
+    "kind": "module",
+    "tests": [
+      "doc_budget_parity"
+    ],
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/doc_budget_parity.rs::ceiling_tables_match_the_ts"
+    ]
   }
 ]
