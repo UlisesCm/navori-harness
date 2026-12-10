@@ -2,7 +2,7 @@
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `Agent(subagent_type: orchestrator)`**.<!-- navori:if-not onPi --> `.claude/agents/orchestrator.md` is a depth reference.<!-- /navori:if-not -->
 
-Route by `navori plan classify <feature>` (level) and critical areas (`{{project.criticalAreas}}`):
+Route by `navori plan classify <feature>` (level) and critical areas (`{{project.criticalAreas}}`). Direct route (no workplan): `navori plan classify <feature> --diff origin/{{prTarget}}` confirms the level at publish (see Planning tiers).
 
 | Change | Route |
 |---|---|

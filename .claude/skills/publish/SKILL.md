@@ -7,7 +7,7 @@ metadata:
   maxWordsComposed: 1500
 ---
 
-<!-- navori:managed id="publish-base" hash="90a1110f" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="publish-base" hash="b212d6d0" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # publish — commit, PR and comments from the main session
 
 The main session publishes; there is no publisher agent. Never edit project code here.
@@ -81,18 +81,15 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`dev`) is not the PR target, count `git rev-list --count origin/<target>..origin/dev`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Create as a draft, with an explicit base (and `--label <label>` if the pre-flight printed one):
+4. Write the body to `.navori/state/publish/pr-body.md`, then create as a draft with an explicit base (and `--label <label>` if the pre-flight printed one); an inline `--body` with quotes makes the draft check ask:
 
    ```bash
-   gh pr create --draft --base dev --title "<title>" --body "$(cat <<'EOF'
-   <body>
-   EOF
-   )"
+   gh pr create --draft --base dev --title "<title>" --body-file .navori/state/publish/pr-body.md
    ```
 
 5. **Background, never blocking:** wait for CI with `run_in_background` in the main thread (never in a subagent): `gh pr checks <N> --watch`, or on the reviewed route with `"gateKind":"ci"`, `navori receipt ci --feature <feature> --pr <N> --target dev --dir .navori/state/handoffs --json`. On the direct route, dispatch the `reviewer` with the Agent tool in the background over the delivered commit.
 6. **Checks, read ONCE** when the wait ends: `gh pr checks <N> --json name,bucket,state,link,workflow`; `pending` → stay draft. `receipt ci`: `ok` → add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
-7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file <path>` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
+7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file .navori/state/publish/pr-body.md` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
 8. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
 
 ## Body template

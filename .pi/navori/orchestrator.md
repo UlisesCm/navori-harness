@@ -1,10 +1,10 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="6e163f37e0044dc8f32fd813376321058aaa3a79ff6e687c99a61df68bc06cac" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="4cbc81d74a20a2bae5d9f2d8f626ca59227ab5c278fe2eaa6e36fb6cf7064a46" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
 
-**Direct route** (level 0/1, no critical area): three-line chat plan, no workplan or approval.
+**Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/dev` sets the level; 2+/critical area → reviewed route before ready.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|
@@ -31,7 +31,7 @@ run `navori plan classify <feature>`. The level comes from that command, never j
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `navori_subagent(role: orchestrator)`**.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`):
+Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`). Direct route (no workplan): `navori plan classify <feature> --diff origin/dev` confirms the level at publish (see Planning tiers).
 
 | Change | Route |
 |---|---|

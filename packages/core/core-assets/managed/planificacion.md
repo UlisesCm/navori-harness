@@ -3,7 +3,7 @@
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
 
-**Direct route** (level 0/1, no critical area): three-line chat plan, no workplan or approval.
+**Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/{{prTarget}}` sets the level; 2+/critical area → reviewed route before ready.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|
