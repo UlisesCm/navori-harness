@@ -442,7 +442,23 @@ pub fn build_asset_blocks(
     asset_ids: &[&str],
     transform: Option<fn(&str) -> String>,
 ) -> Result<Vec<String>, ProseDelegate> {
+    build_asset_blocks_in(config, repo_root, false, engine, asset_ids, transform)
+}
+
+/// [`build_asset_blocks`] for a target that may be a monorepo workspace (`isWorkspace`).
+///
+/// # Errors
+/// [`ProseDelegate`] wherever the TS throws or Rust does not model the plan.
+pub fn build_asset_blocks_in(
+    config: &JsValue,
+    repo_root: &Path,
+    is_workspace: bool,
+    engine: &str,
+    asset_ids: &[&str],
+    transform: Option<fn(&str) -> String>,
+) -> Result<Vec<String>, ProseDelegate> {
     let options = ProseOptions {
+        is_workspace,
         transform,
         ..ProseOptions::default()
     };

@@ -59,7 +59,7 @@ use crate::render::plugin_scripts::{
 use crate::render::plugins::{LoadedPlugin, load_disabled_plugins, load_enabled_plugins};
 use crate::render::presets::load_preset;
 use crate::render::prose::{
-    AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks, plan_prose_file,
+    AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks_in, plan_prose_file,
 };
 use crate::render::removable::{
     Authorship, RetireDecision, navori_authorship, retire_decision_of, strip_write,
@@ -259,14 +259,16 @@ fn orchestrator_layer_ids() -> Vec<&'static str> {
 fn build_orchestrator_doctrine(
     config: &JsValue,
     repo_root: &Path,
+    is_workspace: bool,
     plugins: &[LoadedPlugin],
     descriptions: &[(String, String)],
     floor: Option<&str>,
     lang: Lang,
 ) -> Result<String, PiDelegate> {
-    let mut blocks = build_asset_blocks(
+    let mut blocks = build_asset_blocks_in(
         config,
         repo_root,
+        is_workspace,
         "pi",
         &orchestrator_layer_ids(),
         Some(adapt_harness_text_for_pi),
@@ -289,7 +291,7 @@ fn prepare<'a>(
 ) -> Result<Prepared<'a>, PiDelegate> {
     let config = effective_config(input.config);
     let lang = Lang::resolve(text(get(&config, "language")).as_deref());
-    let cwd = input.repo_root;
+    let cwd = input.cwd;
     let bindings = active_pi_hook_bindings(&config);
     let plugins_config = get(&config, "plugins").cloned();
     let loaded = load_enabled_plugins(plugins_config.as_ref()).map_err(|_| PiDelegate)?;
@@ -306,7 +308,7 @@ fn prepare<'a>(
     let grants = pi_knowledge_grants(&enabled).ok_or(PiDelegate)?;
     let preset = match text(get(&config, "preset")).as_deref() {
         None | Some("" | "custom") => None,
-        Some(id) => load_preset(id, cwd).map_err(|_| PiDelegate)?,
+        Some(id) => load_preset(id, input.repo_root).map_err(|_| PiDelegate)?,
     };
     let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("pi"));
     let codex = engines(&config).iter().any(|e| e == "codex");
@@ -606,7 +608,8 @@ fn prepare<'a>(
     if writes_orchestrator {
         let doctrine = build_orchestrator_doctrine(
             &config,
-            cwd,
+            input.repo_root,
+            input.is_workspace,
             &enabled,
             &descriptions,
             input.ambient_floor,

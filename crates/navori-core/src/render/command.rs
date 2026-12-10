@@ -37,6 +37,7 @@ use crate::render::codex_trust::{default_codex_home_config_path, read_codex_trus
 use crate::render::collect::{DiskView, PendingWrite, RepoView, SkippedFile};
 use crate::render::context::Lang;
 use crate::render::doc_budget::{DocBudget, measure_doc_budget};
+use crate::render::harness_plan::{CORE_SKILLS, WORKFLOW_SKILLS, resolve_harness_plan};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
@@ -50,6 +51,7 @@ use crate::render::nested_gitignore::{
 };
 use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
 use crate::render::plugins::load_enabled_plugins;
+use crate::render::presets::load_preset;
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, plan_agents_md_engine, plan_prose_file, prose_spec,
 };
@@ -649,7 +651,11 @@ fn commit_pi(
 ///
 /// # Errors
 /// [`RenderError::Delegate`] where the TS throws (an unusable `CODEX_HOME`, a plugin `hooks`).
-fn codex_trust_missing(config: &JsValue, repo_root: &Path) -> Result<bool, RenderError> {
+fn codex_trust_missing(
+    config: &JsValue,
+    repo_root: &Path,
+    cwd: &Path,
+) -> Result<bool, RenderError> {
     let plugins = match config {
         JsValue::Object(object) => object.get("plugins").cloned(),
         _ => None,
@@ -658,13 +664,18 @@ fn codex_trust_missing(config: &JsValue, repo_root: &Path) -> Result<bool, Rende
     let hooks = resolve_codex_hooks(config, &enabled.loaded).ok_or(RenderError::Delegate)?;
     let home = default_codex_home_config_path().ok_or(RenderError::Delegate)?;
     let root = repo_root.display().to_string();
-    let toml = repo_root
-        .join(".codex")
-        .join("config.toml")
-        .display()
-        .to_string();
-    let state =
-        read_codex_trust_state(&root, &toml, &hooks, &home, "").ok_or(RenderError::Delegate)?;
+    let ws_subpath = cwd
+        .strip_prefix(repo_root)
+        .map(|rel| {
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default();
+    let toml = cwd.join(".codex").join("config.toml").display().to_string();
+    let state = read_codex_trust_state(&root, &toml, &hooks, &home, &ws_subpath)
+        .ok_or(RenderError::Delegate)?;
     Ok(state.something_missing())
 }
 
@@ -803,11 +814,6 @@ pub fn plan_target(
     let has_claude = engines.iter().any(|e| e == "claude");
     let has_codex = engines.iter().any(|e| e == "codex");
     let has_pi = engines.iter().any(|e| e == "pi");
-    // A workspace's Codex (hook subpath, `rootScope`, repo-level advisories) and Pi (resources
-    // under the workspace's cwd) are not ported yet: the TS renders them.
-    if is_workspace && (has_codex || has_pi) {
-        return Err(RenderError::Delegate);
-    }
     for engine in engines
         .iter()
         .filter(|e| !matches!(e.as_str(), "claude" | "codex" | "pi"))
@@ -929,6 +935,11 @@ pub fn plan_target(
                 .map(|(path, keys)| i18n::markerless_collision(lang, path, keys, None))
                 .collect();
             codex.warnings.extend(collisions);
+            // A workspace render drops the repo-level advisories: the root run said them.
+            if is_workspace {
+                codex.warnings.clear();
+                codex.collision_warnings_at = 0;
+            }
             entry.codex = Some(codex);
         } else if engine == "agents-md" && has_codex {
             entry.plan.warnings = vec![i18n::agents_md_redundant_with_codex(lang).to_owned()];
@@ -958,6 +969,77 @@ pub fn plan_target(
         extra_engines,
         extra_destinations,
     })
+}
+
+/// A superset of the TS's `rootPruneCandidates` under `workspaceHarness: "full"`: true when a root
+/// skill dir (`<n>`, `<n>/SKILL.md` or a flat `<n>.md`, under `.claude/skills` or `.agents/skills`,
+/// `lstat`) is named like a non-core, non-workflow skill a workspace plans (its id or any `<slug>-<id>`)
+/// and the root does not plan, per configured engine. The TS may prune or keep those, which the
+/// port does not model, so the caller delegates. Computed in the preview, before any write.
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a preset cannot be loaded.
+fn root_prune_candidate_exists(
+    view: &dyn RepoView,
+    config: &Config,
+    repo_root: &Path,
+    planned: &[PlannedWorkspace],
+) -> Result<bool, RenderError> {
+    let mut on_disk: Vec<String> = Vec::new();
+    for dir in [".claude/skills", ".agents/skills"] {
+        for entry in view.list_dir(dir).unwrap_or_default() {
+            let name = entry.strip_suffix(".md").unwrap_or(&entry).to_owned();
+            // `lstat` of the shape: a dangling symlink still counts.
+            if view.lexists(&format!("{dir}/{entry}")) {
+                on_disk.push(name);
+            }
+        }
+    }
+    if on_disk.is_empty() {
+        return Ok(false);
+    }
+    let skill_ids = |data: &JsValue, engine: &str| -> Result<Vec<String>, RenderError> {
+        let data = effective_config(data);
+        let preset = match text_of(&data, "preset").as_deref() {
+            None | Some("" | "custom") => None,
+            Some(id) => load_preset(id, repo_root).map_err(|_| RenderError::Delegate)?,
+        };
+        let plan = resolve_harness_plan(&data, preset.as_ref(), false, Some(engine));
+        Ok(plan.skills.iter().map(|s| s.id.clone()).collect())
+    };
+    let configured = engines(&config.data);
+    for engine in ["claude", "codex"] {
+        if !configured.iter().any(|e| e == engine) {
+            continue;
+        }
+        let root = skill_ids(&config.data, engine)?;
+        for ws in planned {
+            for id in skill_ids(&ws.config.data, engine)? {
+                if CORE_SKILLS.contains(&id.as_str()) || WORKFLOW_SKILLS.contains(&id.as_str()) {
+                    continue;
+                }
+                let suffix = format!("-{id}");
+                let hit = on_disk
+                    .iter()
+                    .any(|n| (*n == id || n.ends_with(&suffix)) && !root.contains(n));
+                if hit {
+                    return Ok(true);
+                }
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// `config[key]` when it is a string.
+fn text_of(config: &JsValue, key: &str) -> Option<String> {
+    match config {
+        JsValue::Object(object) => match object.get(key) {
+            Some(JsValue::String(s)) => s.to_rust(),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// The target's `commit()`: Claude, then each other engine in config order, each with its own
@@ -999,9 +1081,22 @@ pub fn append_codex_trust_hints(
     repo_root: &Path,
     extra_engines: &mut [ExtraEngine],
 ) -> Result<(), RenderError> {
+    append_codex_trust_hints_at(config, repo_root, repo_root, extra_engines)
+}
+
+/// [`append_codex_trust_hints`] for the target rendered at `cwd` (a workspace under `repo_root`).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where the TS throws.
+pub fn append_codex_trust_hints_at(
+    config: &Config,
+    repo_root: &Path,
+    cwd: &Path,
+    extra_engines: &mut [ExtraEngine],
+) -> Result<(), RenderError> {
     for engine in extra_engines {
         if let Some(codex) = engine.codex.as_mut()
-            && codex_trust_missing(&config.data, repo_root)?
+            && codex_trust_missing(&config.data, repo_root, cwd)?
         {
             codex.warnings.push(i18n::codex_trust_command_hint(
                 config.lang(),
@@ -1145,6 +1240,9 @@ pub fn run_render(
         });
     }
     let engines = engines(&config.data);
+    if !planned.is_empty() && root_prune_candidate_exists(view, config, repo_root, &planned)? {
+        return Err(RenderError::Delegate);
+    }
     let mut applied = None;
     if let Some(apply) = apply.as_deref_mut() {
         let (backup_path, real_writes) =
@@ -1170,6 +1268,7 @@ pub fn run_render(
             backup_path = backup;
             applied.real_writes += writes;
         }
+        append_codex_trust_hints_at(&ws.config, repo_root, &ws.cwd, &mut ws.target.extra_engines)?;
         workspaces.push(WorkspacePlan {
             file_path: format!("{}/CLAUDE.md", ws.cwd.display()),
             path: ws.workspace.path,

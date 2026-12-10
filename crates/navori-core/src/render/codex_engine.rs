@@ -18,7 +18,7 @@ use crate::manifest::Hook;
 use crate::markers::{CommentStyle, InjectStatus, extract_managed_content, read_marker_attrs};
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents::{CodexDelegate, collect_codex_agents};
-use crate::render::codex_agents_md::{agents_md_body, collect_agents_md, collect_orchestrator};
+use crate::render::codex_agents_md::{agents_md_body_in, collect_agents_md, collect_orchestrator};
 use crate::render::codex_config::build_codex_config_toml;
 use crate::render::codex_hooks::{codex_hook_extension_target, codex_installed_scripts};
 use crate::render::codex_orphans::{CodexOrphans, codex_hook_extra_vars, collect_codex_orphans};
@@ -132,7 +132,13 @@ fn declares_hooks(plugin: &LoadedPlugin) -> bool {
 /// The inputs the plan, the observations and the render share.
 struct Ctx<'a> {
     view: &'a dyn RepoView,
+    /// The target's directory (`cwd`).
     cwd: &'a Path,
+    /// The repo root, where shared assets and the preset resolve.
+    repo_root: &'a Path,
+    is_workspace: bool,
+    /// `wsSubpath`: `/`-separated path from the repo root to `cwd`, `""` at the root.
+    ws_subpath: String,
     config: JsValue,
     lang: Lang,
     floor: Option<&'a str>,
@@ -143,6 +149,23 @@ struct Ctx<'a> {
     catalog: Option<std::path::PathBuf>,
     preset_loaded: bool,
     warnings: Vec<String>,
+}
+
+/// `wsSubpath`: the target's path under the repo root, POSIX-separated (`""` at the root).
+fn ws_subpath(input: &CodexEngineInput<'_>) -> String {
+    if !input.is_workspace {
+        return String::new();
+    }
+    input
+        .cwd
+        .strip_prefix(input.repo_root)
+        .map(|rel| {
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default()
 }
 
 fn prepare<'a>(
@@ -196,9 +219,8 @@ fn prepare<'a>(
     };
     let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("codex"));
     let catalog = input.catalog.clone();
-    let profiles =
-        project_codex_profiles(input.repo_root, &config, catalog.as_deref(), &plan.agents)
-            .map_err(|_| CodexDelegate)?;
+    let profiles = project_codex_profiles(input.cwd, &config, catalog.as_deref(), &plan.agents)
+        .map_err(|_| CodexDelegate)?;
     for diagnostic in profiles.iter().flat_map(|row| &row.diagnostics) {
         if !warnings.contains(diagnostic) {
             warnings.push(diagnostic.clone());
@@ -244,7 +266,10 @@ fn prepare<'a>(
     let installed = codex_installed_scripts(&config, &enabled.loaded).ok_or(CodexDelegate)?;
     Ok(Ctx {
         view,
-        cwd: input.repo_root,
+        cwd: input.cwd,
+        repo_root: input.repo_root,
+        is_workspace: input.is_workspace,
+        ws_subpath: ws_subpath(input),
         config,
         lang,
         floor: input.ambient_floor,
@@ -360,9 +385,10 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
     }
 
     // `extraFiles`.
-    let body = agents_md_body(
+    let body = agents_md_body_in(
         &ctx.config,
-        ctx.cwd,
+        ctx.repo_root,
+        ctx.is_workspace,
         &ctx.enabled,
         &agents.catalog,
         ctx.floor,
@@ -403,7 +429,7 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
     let codex_config = build_codex_config_toml(
         &ctx.config,
         &ctx.enabled,
-        "",
+        &ctx.ws_subpath,
         agents_md_bytes,
         Some(ctx.cwd),
         ctx.catalog.as_deref(),
