@@ -35,6 +35,7 @@ use navori_core::i18n;
 use navori_core::js_json::{self, JsValue};
 use navori_core::manifest::Command;
 use navori_core::render::claude_md::has_monorepo_workspaces;
+use navori_core::render::monorepo::{WorkspaceMode, workspace_harness};
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{
     Apply, RenderError, RenderOptions, RenderPlan, human_report, plan_render, render_json,
@@ -207,6 +208,12 @@ pub(crate) fn configured_engines(config: &JsValue) -> Vec<String> {
 /// within `when.engines` and no enabled monorepo workspaces. `None` delegates.
 #[must_use]
 pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
+    admit_with(args, entry, false)
+}
+
+/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full`: its root and
+/// workspaces render together (a Codex or Pi target still delegates, from the plan).
+fn admit_with(args: RenderArgs, entry: &Command, full_workspaces: bool) -> Option<Admitted> {
     if !args.cwd.is_dir() {
         return None;
     }
@@ -218,7 +225,9 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
             return None;
         }
     }
-    if has_monorepo_workspaces(&config.data) {
+    if has_monorepo_workspaces(&config.data)
+        && !(full_workspaces && workspace_harness(&config.data) == "full")
+    {
         return None;
     }
     Some(Admitted { args, config })
@@ -227,7 +236,7 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
 /// The admitted invocation of `call`, or `None` to delegate.
 #[must_use]
 pub fn gate(call: &NativeCall<'_>, base: &Path) -> Option<Admitted> {
-    admit(parse_args(call.args, call.entry, base)?, call.entry)
+    admit_with(parse_args(call.args, call.entry, base)?, call.entry, true)
 }
 
 /// Whether the TS human report would print without any escape: picocolors (`isColorSupported`)
@@ -429,6 +438,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let options = RenderOptions {
         force: admitted.args.force,
         prune: admitted.args.prune,
+        workspaces: WorkspaceMode::Full,
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
