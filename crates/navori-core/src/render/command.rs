@@ -15,7 +15,7 @@
 //! one (Q11). The oracle masks the TS side of that line and of the three `--json` keys.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use jiff::Zoned;
 
@@ -34,13 +34,16 @@ use crate::render::codex_engine::{
 };
 use crate::render::codex_hooks::resolve_codex_hooks;
 use crate::render::codex_trust::{default_codex_home_config_path, read_codex_trust_state};
-use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
+use crate::render::collect::{DiskView, PendingWrite, RepoView, SkippedFile};
 use crate::render::context::Lang;
 use crate::render::doc_budget::{DocBudget, measure_doc_budget};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
-use crate::render::monorepo::{Workspace, WorkspaceMode};
+use crate::render::monorepo::{
+    MonorepoContext, Workspace, WorkspaceMode, build_monorepo_context,
+    effective_config_for_workspace, enabled_workspaces, workspace_harness,
+};
 use crate::render::native_hooks::embedded_native_hooks;
 use crate::render::nested_gitignore::{
     EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
@@ -260,6 +263,36 @@ pub struct RenderPlan {
     pub pruned: Option<PrunePlan>,
     /// `Some` for a real render.
     pub applied: Option<Applied>,
+    /// `workspaces`: each declared workspace rendered under the root, in config order.
+    pub workspaces: Vec<WorkspacePlan>,
+    /// `orphanedWorkspaces`: declared workspaces whose directory is gone (#70), left alone.
+    pub orphaned_workspaces: Vec<String>,
+}
+
+/// One entry of `WorkspaceRenderResult`: a workspace's target under `workspaceHarness: "full"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspacePlan {
+    /// `workspacePath`.
+    pub path: String,
+    /// `workspaceName`.
+    pub name: String,
+    /// `filePath`: the workspace's `CLAUDE.md`.
+    pub file_path: String,
+    /// The workspace's Claude engine plan.
+    pub claude: Option<ClaudeEnginePlan>,
+    /// The workspace's other engines.
+    pub extra_engines: Vec<ExtraEngine>,
+    /// The Claude commit's backup.
+    pub backup_path: Option<String>,
+}
+
+/// A declared workspace planned before the first write.
+struct PlannedWorkspace {
+    workspace: Workspace,
+    cwd: PathBuf,
+    context: MonorepoContext,
+    config: Config,
+    target: TargetPlan,
 }
 
 impl RenderPlan {
@@ -388,6 +421,8 @@ pub struct TargetScope<'a> {
     pub repo_root: &'a Path,
     /// The workspace being rendered; `None` for the root.
     pub workspace: Option<&'a Workspace>,
+    /// `buildMonorepoContext` of that workspace; `None` for the root.
+    pub context: Option<&'a MonorepoContext>,
 }
 
 impl<'a> TargetScope<'a> {
@@ -398,6 +433,7 @@ impl<'a> TargetScope<'a> {
             cwd: repo_root,
             repo_root,
             workspace: None,
+            context: None,
         }
     }
 
@@ -732,7 +768,6 @@ pub fn plan_target(
     scope: &TargetScope<'_>,
     options: &RenderOptions,
 ) -> Result<TargetPlan, RenderError> {
-    let repo_root = scope.cwd;
     let is_workspace = scope.is_workspace();
     let lang = config.lang();
     let floor = config.harness_version();
@@ -742,6 +777,11 @@ pub fn plan_target(
     let has_claude = engines.iter().any(|e| e == "claude");
     let has_codex = engines.iter().any(|e| e == "codex");
     let has_pi = engines.iter().any(|e| e == "pi");
+    // A workspace's Codex (hook subpath, `rootScope`, repo-level advisories) and Pi (resources
+    // under the workspace's cwd) are not ported yet: the TS renders them.
+    if is_workspace && (has_codex || has_pi) {
+        return Err(RenderError::Delegate);
+    }
     for engine in engines
         .iter()
         .filter(|e| !matches!(e.as_str(), "claude" | "codex" | "pi"))
@@ -801,6 +841,7 @@ pub fn plan_target(
         extra_excluded: pi_excluded.clone(),
         omit_root_only: is_workspace,
         workspaces: options.workspaces.clone(),
+        monorepo_context: scope.context.cloned(),
         ..PlanOptions::default()
     };
     // The target's seal without Claude: every other engine's observations.
@@ -820,7 +861,7 @@ pub fn plan_target(
     };
     let claude = if has_claude {
         Some(
-            plan_claude_engine(view, &config.data, repo_root, &plan_options)
+            plan_claude_engine(view, &config.data, scope.repo_root, &plan_options)
                 .map_err(|_| RenderError::Delegate)?,
         )
     } else {
@@ -866,10 +907,10 @@ pub fn plan_target(
         } else if engine == "agents-md" && has_codex {
             entry.plan.warnings = vec![i18n::agents_md_redundant_with_codex(lang).to_owned()];
         } else if engine == AGENTS_MD.engine {
-            entry.plan = plan_agents_md_engine(view, &config.data, repo_root, prose_options)
+            entry.plan = plan_agents_md_engine(view, &config.data, scope.repo_root, prose_options)
                 .map_err(|_| RenderError::Delegate)?;
         } else if let Some(spec) = prose_spec(engine) {
-            entry.plan = plan_prose_file(view, &config.data, repo_root, spec, prose_options, None)
+            entry.plan = plan_prose_file(view, &config.data, scope.repo_root, spec, prose_options, None)
                 .map_err(|_| RenderError::Delegate)?;
         }
         extra_engines.push(entry);
@@ -1029,7 +1070,47 @@ pub fn run_render(
             prune_plan(repo_root, config, &paths, &engines(&config.data))?;
         }
     }
+    // `workspaceHarness: "full"` is the only harness a workspace is rendered under here.
+    let declared = if options.workspaces == WorkspaceMode::Full {
+        enabled_workspaces(&config.data)
+    } else {
+        Vec::new()
+    };
+    if !declared.is_empty() && workspace_harness(&config.data) != "full" {
+        return Err(RenderError::Delegate);
+    }
     let mut target = plan_target(view, config, &TargetScope::root(repo_root), options)?;
+    // Every workspace is planned before the root's first write, so a delegate leaves the disk
+    // untouched. A workspace reads only its own directory, which the root never writes.
+    let mut planned = Vec::new();
+    let mut orphaned_workspaces = Vec::new();
+    for workspace in declared {
+        let cwd = repo_root.join(&workspace.path);
+        // #70: a declared workspace missing from disk is reported, never recreated.
+        if !cwd.exists() {
+            orphaned_workspaces.push(workspace.path);
+            continue;
+        }
+        let ws_config = Config {
+            data: effective_config_for_workspace(&config.data, &workspace),
+            warnings: Vec::new(),
+        };
+        let context = build_monorepo_context(&config.data, &workspace);
+        let scope = TargetScope {
+            cwd: &cwd,
+            repo_root,
+            workspace: Some(&workspace),
+            context: Some(&context),
+        };
+        let target = plan_target(&DiskView(&cwd), &ws_config, &scope, options)?;
+        planned.push(PlannedWorkspace {
+            workspace,
+            cwd,
+            context,
+            config: ws_config,
+            target,
+        });
+    }
     let engines = engines(&config.data);
     let mut applied = None;
     if let Some(apply) = apply.as_deref_mut() {
@@ -1040,6 +1121,30 @@ pub fn run_render(
             real_writes,
             harness: None,
             budget_crossed: None,
+        });
+    }
+    let mut workspaces = Vec::with_capacity(planned.len());
+    for mut ws in planned {
+        let mut backup_path = None;
+        if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut()) {
+            let scope = TargetScope {
+                cwd: &ws.cwd,
+                repo_root,
+                workspace: Some(&ws.workspace),
+                context: Some(&ws.context),
+            };
+            let (backup, writes) =
+                commit_target(apply, &scope, &mut ws.target, ws.config.lang())?;
+            backup_path = backup;
+            applied.real_writes += writes;
+        }
+        workspaces.push(WorkspacePlan {
+            file_path: format!("{}/CLAUDE.md", ws.cwd.display()),
+            path: ws.workspace.path,
+            name: ws.workspace.name,
+            claude: ws.target.claude,
+            extra_engines: ws.target.extra_engines,
+            backup_path,
         });
     }
     append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
@@ -1136,6 +1241,8 @@ pub fn run_render(
         orphaned_engine_outputs,
         pruned,
         applied,
+        workspaces,
+        orphaned_workspaces,
     })
 }
 

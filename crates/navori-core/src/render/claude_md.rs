@@ -27,7 +27,7 @@ use crate::render::context::Lang;
 use crate::render::harness_plan::{ROSTER_AGENTS, is_agent_enabled};
 use crate::render::interpolate::sanitize_project_value;
 use crate::render::managed_file::RenderManagedFileInput;
-use crate::render::monorepo::WorkspaceMode;
+use crate::render::monorepo::{MonorepoContext, WorkspaceMode, enabled_workspaces};
 use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, resolve_asset_path};
 use crate::render::removable::{
     RetireDecision, is_removable_navori_file, retire_decision_of, strip_write, stripped_warning,
@@ -227,7 +227,72 @@ pub(crate) fn contexto_proyecto_body(
     Ok(Some(lines.join("\n")))
 }
 
-/// `enabledMonorepoWorkspaces(config).length > 0`: the root map block, not modelled.
+/// `buildContextoMonorepoBody` under `workspaceHarness: "full"`: at the root the workspace list,
+/// inside a workspace (`is_workspace`) the current app and its siblings; `None` strips the block.
+fn contexto_monorepo_body(
+    config: &JsValue,
+    mono: Option<&MonorepoContext>,
+    is_workspace: bool,
+    lang: Lang,
+) -> Option<String> {
+    let entry = |name: &str, path: &str, preset: Option<&str>| {
+        let preset = preset
+            .filter(|p| !p.is_empty())
+            .map(sanitize_project_value)
+            .map_or_else(String::new, |p| format!(" ({p})"));
+        format!(
+            "- `{}` \u{2014} `{}`{preset}",
+            sanitize_project_value(name),
+            sanitize_project_value(path)
+        )
+    };
+    if is_workspace {
+        let mono = mono?;
+        let tool = sanitize_project_value(mono.tool.as_deref().unwrap_or("pnpm"));
+        let name = sanitize_project_value(&mono.current_name);
+        let path = sanitize_project_value(&mono.current_path);
+        let (heading, intro, siblings_lead, only, hint) =
+            i18n::monorepo_workspace_block(lang, &name, &path, &tool);
+        let mut lines = vec![heading, String::new(), intro, String::new()];
+        if mono.siblings.is_empty() {
+            lines.push(only.to_owned());
+        } else {
+            lines.push(siblings_lead.to_owned());
+            for (name, path, preset) in &mono.siblings {
+                lines.push(entry(name, path, preset.as_deref()));
+            }
+        }
+        lines.push(String::new());
+        lines.push(hint);
+        lines.push(String::new());
+        return Some(lines.join("\n"));
+    }
+    let workspaces = enabled_workspaces(config);
+    if workspaces.is_empty() {
+        return None;
+    }
+    let tool = sanitize_project_value(
+        text(get(config, "monorepo").and_then(|m| get(m, "tool")))
+            .as_deref()
+            .unwrap_or("pnpm"),
+    );
+    let (heading, intro, lead) = i18n::monorepo_root_block(lang, &tool);
+    let mut lines = vec![
+        heading.to_owned(),
+        String::new(),
+        intro,
+        String::new(),
+        lead.to_owned(),
+    ];
+    for w in &workspaces {
+        let preset = text(w.value.get("preset"));
+        lines.push(entry(&w.name, &w.path, preset.as_deref()));
+    }
+    lines.push(String::new());
+    Some(lines.join("\n"))
+}
+
+/// `enabledMonorepoWorkspaces(config).length > 0`.
 #[must_use]
 pub fn has_monorepo_workspaces(config: &JsValue) -> bool {
     let monorepo = get(config, "monorepo");
@@ -292,7 +357,6 @@ pub fn plan_claude_md(
     let split = split_user_section(&existing, CommentStyle::Html);
     let plan_options = PlanOptions {
         engine: None,
-        omit_root_only: false,
         ..options.clone()
     };
     let mut plan = compute_render_plan(&split.managed, &config, repo_root, &plan_options)
@@ -491,11 +555,41 @@ pub fn plan_claude_md(
         content = remove_managed_section(&content, CONTEXTO_PROYECTO_ID, CommentStyle::Html);
     }
 
-    // 1c-bis: no monorepo map at the root of a repo without workspaces.
-    content = remove_managed_section(&content, CONTEXTO_MONOREPO_ID, CommentStyle::Html);
+    // 1c-bis: the monorepo map; stripped for a repo that is not one.
+    if let Some(body) = contexto_monorepo_body(
+        &config,
+        options.monorepo_context.as_ref(),
+        options.omit_root_only,
+        lang,
+    ) {
+        observed.push(("CLAUDE.md".to_owned(), CONTEXTO_MONOREPO_ID.to_owned()));
+        let result = inject_managed_section(
+            &content,
+            CONTEXTO_MONOREPO_ID,
+            &body,
+            &core_meta(),
+            InjectOptions {
+                force_overwrite: options.force_ids.contains(CONTEXTO_MONOREPO_ID),
+                ambient_floor,
+                ..InjectOptions::default()
+            },
+        );
+        content = result.output;
+        plan.entries.push(computed_entry(
+            CONTEXTO_MONOREPO_ID,
+            AssetStatus::Inject(result.status),
+        ));
+    } else {
+        content = remove_managed_section(&content, CONTEXTO_MONOREPO_ID, CommentStyle::Html);
+    }
 
     // 1d: canonical order.
-    let order = canonical_managed_order(&config, repo_root, false, &CLAUDE_COMPUTED_BLOCK_IDS)
+    let order = canonical_managed_order(
+        &config,
+        repo_root,
+        options.omit_root_only,
+        &CLAUDE_COMPUTED_BLOCK_IDS,
+    )
         .map_err(|_| ClaudeMdDelegate)?;
     let order: Vec<&str> = order.iter().map(String::as_str).collect();
     let reorder = reorder_managed_blocks(&content, &order, CommentStyle::Html);

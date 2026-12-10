@@ -4315,3 +4315,60 @@ pub fn prompt_not_interactive(lang: Lang, flag: &str) -> String {
         ),
     }
 }
+
+/// `blocks.monorepo.rootHeading` and `rootIntro(tool)` and `workspacesLead`.
+#[must_use]
+pub fn monorepo_root_block(lang: Lang, tool: &str) -> (&'static str, String, &'static str) {
+    match lang {
+        Lang::Es => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "Este repo es un monorepo `{tool}`. El código real vive en los workspaces, cada uno con su propio harness (`CLAUDE.md` + `.claude/`). Al orquestar, **enruta cada tarea al workspace dueño** y trabaja desde su `CLAUDE.md`, no desde aquí."
+            ),
+            "Workspaces:",
+        ),
+        Lang::En => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "This repo is a `{tool}` monorepo. The real code lives in the workspaces, each with its own harness (`CLAUDE.md` + `.claude/`). When orchestrating, **route each task to the owning workspace** and work from its `CLAUDE.md`, not from here."
+            ),
+            "Workspaces:",
+        ),
+    }
+}
+
+/// `blocks.monorepo` of a workspace under `workspaceHarness: "full"`: the heading, the intro, the
+/// siblings' lead, the "only workspace" line and the scoped-task hint.
+#[must_use]
+pub fn monorepo_workspace_block(
+    lang: Lang,
+    name: &str,
+    path: &str,
+    tool: &str,
+) -> (String, String, &'static str, &'static str, String) {
+    let heading = format!("## Monorepo \u{2014} workspace `{name}`");
+    match lang {
+        Lang::Es => (
+            heading,
+            format!(
+                "Eres el workspace **`{name}`** (`{path}`) de un monorepo `{tool}`. Tienes tu propio harness (este `CLAUDE.md` + `.claude/`); la config raíz y los archivos transversales (`turbo.json`, `pnpm-workspace.yaml`, tsconfig/eslint base) viven en la raíz del repo."
+            ),
+            "Workspaces hermanos \u{2014} no los edites desde aquí; el trabajo en un hermano se hace desde su propio harness:",
+            "Por ahora es el único workspace declarado.",
+            format!(
+                "Corre tareas acotadas con `--filter={name}`. No importes el código de un hermano por ruta relativa; consúmelo como paquete (`workspace:*`)."
+            ),
+        ),
+        Lang::En => (
+            heading,
+            format!(
+                "You are the **`{name}`** workspace (`{path}`) of a `{tool}` monorepo. You have your own harness (this `CLAUDE.md` + `.claude/`); the root config and cross-cutting files (`turbo.json`, `pnpm-workspace.yaml`, base tsconfig/eslint) live at the repo root."
+            ),
+            "Sibling workspaces \u{2014} don't edit them from here; work on a sibling happens from its own harness:",
+            "For now it's the only declared workspace.",
+            format!(
+                "Run scoped tasks with `--filter={name}`. Don't import a sibling's code by relative path; consume it as a package (`workspace:*`)."
+            ),
+        ),
+    }
+}

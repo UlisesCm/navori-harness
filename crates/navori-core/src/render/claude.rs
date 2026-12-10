@@ -380,7 +380,11 @@ pub fn plan_claude_engine(
             .map(|(path, keys)| i18n::markerless_collision(lang, path, keys, None)),
     );
     // `reportMissingLocalSkills`, which `runRenderCore` appends to the engine's warnings.
+    // Once per run, at the root: a workspace target (`omit_root_only`) leaves it out.
     for id in project_list(&config, "localSkills") {
+        if options.omit_root_only {
+            break;
+        }
         if plan.skills.iter().any(|s| s.id == id) {
             continue;
         }

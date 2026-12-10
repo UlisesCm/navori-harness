@@ -423,6 +423,8 @@ fn rendered_plan(
         engine: Some(engine.to_owned()),
         ambient_floor: options.ambient_floor.map(str::to_owned),
         transform: options.transform,
+        // A workspace omits the root-only blocks (#70).
+        omit_root_only: options.is_workspace,
         ..PlanOptions::default()
     };
     compute_render_plan("", config, repo_root, &plan_options).map_err(|_| ProseDelegate)
@@ -577,7 +579,12 @@ pub fn plan_prose_file(
     };
     let result = inject(false);
     let mut plan = ProsePlan {
-        warnings: omission_warnings(&config, lang),
+        // A workspace leaves the repo-level advisories to the root run.
+        warnings: if options.is_workspace {
+            Vec::new()
+        } else {
+            omission_warnings(&config, lang)
+        },
         first_render,
         ..ProsePlan::default()
     };

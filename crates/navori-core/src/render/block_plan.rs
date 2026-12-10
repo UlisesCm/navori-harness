@@ -256,6 +256,8 @@ pub struct PlanOptions {
     pub transform: Option<fn(&str) -> String>,
     /// How a monorepo with workspaces is treated; [`WorkspaceMode::Refuse`] delegates it.
     pub workspaces: crate::render::monorepo::WorkspaceMode,
+    /// `options.monorepoContext`: where the workspace being rendered sits (`None` for the root).
+    pub monorepo_context: Option<crate::render::monorepo::MonorepoContext>,
 }
 
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
