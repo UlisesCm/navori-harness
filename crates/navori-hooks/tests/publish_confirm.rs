@@ -811,21 +811,21 @@ const FAST: Greens = Greens {
 };
 
 // Covers: spec 0076 R3. At delivery pr or merge (or unset, which is pr) a main-session draft into
-// the PR target passes on the fast green; the base may be absent or spelled `dev`, `"dev"`, `-B dev`.
+// the PR target passes on the fast green; the base is explicit and may be spelled `dev`, `"dev"`, `-B dev`.
 #[test]
 fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
     for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
         for command in [
-            "gh pr create --draft --title x",
-            "gh pr create --draft --title \"fix: x\" --body \"y\"",
+            "gh pr create --draft --base dev --title x",
+            "gh pr create --draft --base dev --title \"fix: x\" --body \"y\"",
             "gh pr create -d --base dev --title x",
             "gh pr create --draft=true --base=dev",
             "gh pr create --draft --base \"dev\" --title x",
             "gh pr create -B dev -d",
             "gh pr create --draft -Bdev",
             "git push -u origin HEAD && gh pr create --draft --base dev --title x",
-            "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft",
-            "gh pr create --draft --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
+            "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft --base dev",
+            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
         ] {
             assert_eq!(
                 verdict(delivery, command, false, &FAST)?,
@@ -842,6 +842,17 @@ fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
 #[test]
 fn every_other_gh_pr_create_still_asks() -> TestResult {
     for command in [
+        "gh pr create --draft",
+        "gh pr create --draft --title x",
+        "gh pr create -d",
+        "cd ../other && gh pr create --draft --base dev --title x",
+        "export GH_REPO=org/other; gh pr create --draft --base dev --title x",
+        "GH_REPO=org/other gh pr create --draft --base dev --title x",
+        "GIT_DIR=/x gh pr create --draft --base dev --title x",
+        "pushd ../o && gh pr create --draft --base dev",
+        "set -a; gh pr create --draft --base dev",
+        "source ./e.sh && gh pr create --draft --base dev",
+        ". ./e.sh; gh pr create --draft --base dev",
         "gh pr create --draft --base main",
         "gh pr create --draft --base",
         "gh pr create --draft --base \"fix: x\"",
@@ -905,7 +916,7 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
 }
 
 // Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
-// base still passes. The facts are read from the rendered script.
+// base asks too. The facts are read from the rendered script.
 #[test]
 fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
     let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
@@ -933,7 +944,7 @@ fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
     )?);
     assert!(!run(release, "gh pr create --draft --base dev")?);
     let unset = rendered_for("pr", "<not configured: prTarget>")?;
-    assert!(run(unset.clone(), "gh pr create --draft")?);
+    assert!(!run(unset.clone(), "gh pr create --draft")?);
     assert!(!run(unset, "gh pr create --draft --base dev")?);
     let odd = rendered_for("pr", "a b")?;
     assert!(!run(odd, "gh pr create --draft --base a")?);
@@ -941,4 +952,83 @@ fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
     let raw = pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
     assert!(!run(raw, "gh pr create --draft")?);
     Ok(())
+}
+
+// Covers: spec 0076 R9. `gh pr ready`/`gh pr edit` pass only from the main session at delivery pr or
+// merge, without a repo, a retarget or a repo/cwd-changing segment; `edit` only with title/body file.
+#[test]
+fn ready_and_edit_pass_only_when_they_retarget_nothing() -> TestResult {
+    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+        for command in [
+            "gh pr ready",
+            "gh pr ready 12",
+            "gh pr ready feat/x",
+            "gh pr ready 12 --undo",
+            "gh pr edit 12 --body-file /tmp/b",
+            "gh pr edit --body-file=/tmp/b --title \"fix: x\"",
+            "gh pr edit 12 -F /tmp/b -t \"x y\"",
+            "git push -u origin HEAD && gh pr ready",
+        ] {
+            let want = if command.contains("--undo") {
+                "ask"
+            } else {
+                "allow"
+            };
+            assert_eq!(
+                verdict(delivery, command, false, &no_greens())?,
+                want,
+                "{delivery}: {command}"
+            );
+        }
+    }
+    for command in [
+        "gh pr ready -R o/r",
+        "gh pr ready --repo o/r",
+        "gh pr ready --repo=o/r",
+        "gh pr ready https://github.com/o/r/pull/3",
+        "cd ../other && gh pr ready",
+        "export GH_REPO=org/other; gh pr ready",
+        "GH_REPO=org/other gh pr ready",
+        "gh pr edit 12 --base main",
+        "gh pr edit 12 -B main",
+        "gh pr edit 12 --add-reviewer bob",
+        "gh pr edit 12 --add-label x",
+        "gh pr edit 12 --remove-label x",
+        "gh pr edit 12 --body \"x\"",
+        "gh pr edit 12 --milestone 1",
+        "gh pr edit 12 --add-project p",
+        "gh pr edit 12 -R o/r --title x",
+        "gh pr edit 12 --repo o/r --title x",
+        "gh pr edit 12 --title x --base main",
+        "gh pr edit 12 --body-file",
+        "gh pr edit 12 --title x $(echo y)",
+        "gh pr edit 12 --title x && gh pr create --draft --base dev",
+        "gh pr ready && gh pr edit --base main",
+    ] {
+        assert_eq!(
+            verdict("pr", command, false, &no_greens())?,
+            "ask",
+            "{command}"
+        );
+    }
+    let ok = "gh pr edit 12 --title x";
+    assert_eq!(verdict("commit", ok, false, &no_greens())?, "ask");
+    assert_eq!(
+        verdict("commit", "gh pr ready", false, &no_greens())?,
+        "ask"
+    );
+    assert_eq!(
+        verdict("pr", ok, true, &no_greens())?,
+        "ask",
+        "a subagent asks"
+    );
+    assert_eq!(verdict("pr", "gh pr ready", true, &no_greens())?, "ask");
+    Ok(())
+}
+
+fn no_greens() -> Greens {
+    Greens {
+        full: false,
+        fast: false,
+    }
 }

@@ -27,12 +27,15 @@ const FIELDS: [&str; 3] = ["agent_id", "subagent_id", "tool_input.command"];
 const AGENT_ID: usize = 0;
 const SUBAGENT_ID: usize = 1;
 const COMMAND: usize = 2;
-const TOKENS: [&str; 1] = ["create"];
+const TOKENS: [&str; 3] = ["create", "ready", "edit"];
+/// Codex and Pi keep the `gh pr create` scope: `ready`/`edit` are not triggered there.
+const CREATE_TOKENS: [&str; 1] = ["create"];
 const SKIP: &str = "el comando no abre un PR";
 const BLOCK_END: &str = "# navori:managed end id=\"pr-publisher-confirm-base\"";
 
 const CODEX_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[navori] this `gh pr create` opens a PR and Codex hooks cannot prompt. Show the user the title and body, and let them confirm and run the command themselves.\"}}\n";
 const PI_FALLBACK: &str = "[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming.";
+const EDIT_REASON: &str = "[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.";
 const CLAUDE_REASON: &str = "[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.";
 
 /// What the script carries besides its rules.
@@ -130,15 +133,23 @@ pub struct Context<'a> {
     pub rendered: Rendered,
 }
 
-fn trigger(locale: Locale) -> Result<&'static Regex, Failure> {
+fn trigger(locale: Locale, create_only: bool) -> Result<&'static Regex, Failure> {
     const LOCALES: [Locale; 3] = [Locale::Utf8, Locale::GnuUtf8, Locale::C];
-    static COMPILED: LazyLock<Vec<Result<Regex, regex::Error>>> = LazyLock::new(|| {
+    static ALL: LazyLock<Vec<Result<Regex, regex::Error>>> = LazyLock::new(|| {
+        LOCALES
+            .map(|locale| {
+                locale.ere(r"^gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)")
+            })
+            .into()
+    });
+    static CREATE: LazyLock<Vec<Result<Regex, regex::Error>>> = LazyLock::new(|| {
         LOCALES
             .map(|locale| locale.ere(r"^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)"))
             .into()
     });
+    let compiled = if create_only { &CREATE } else { &ALL };
     let column = LOCALES.iter().position(|l| *l == locale).unwrap_or(0);
-    COMPILED
+    compiled
         .get(column)
         .ok_or_else(|| Failure("trigger pattern missing".to_owned()))?
         .as_ref()
@@ -155,9 +166,87 @@ fn names_head(cmd: &str) -> bool {
 
 const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
 
+/// Whether a segment starts with a word that can change the target repo or the cwd for what follows
+/// (`cd`, `export`, `env`, a `VAR=` assignment, …). Any doubt asks.
+fn changes_context(segment: &str) -> bool {
+    let first = segment
+        .split([' ', '\t'])
+        .find(|t| !t.is_empty())
+        .unwrap_or("");
+    matches!(
+        first,
+        "cd" | "pushd" | "popd" | "export" | "env" | "set" | "source" | "." | "eval" | "exec" | "{"
+    ) || first.split_once('=').is_some_and(|(name, _)| {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether the one `gh pr ready`/`gh pr edit` in `cmd` passes without asking (spec 0076 R3 ready
+/// condition, R9): delivery `pr` or `merge` (or unset), no repo flag or URL, no segment that changes
+/// the repo or cwd, and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same quote reading as
+/// [`draft_form`]; every doubt is `false`. Same as the script's `navori_pr_edit_form`.
+fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
+    static HIT: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r"gh[[:space:]]+pr[[:space:]]+(create|ready|edit)"));
+    static AT_START: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
+        Regex::new(r"^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$)")
+    });
+    static QUOTED: LazyLock<Result<Regex, regex::Error>> =
+        LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#));
+    let (Ok(hit), Ok(at_start), Ok(quoted)) = (HIT.as_ref(), AT_START.as_ref(), QUOTED.as_ref())
+    else {
+        return false;
+    };
+    if !matches!(rendered.delivery.as_str(), "pr" | "merge" | UNSET_DELIVERY) {
+        return false;
+    }
+    let flat = quoted
+        .replace_all(&cmd.replace('\n', "\u{1}"), "_Q_")
+        .into_owned();
+    if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
+        return false;
+    }
+    let mut found: Option<&str> = None;
+    for segment in flat.split([';', '&', '|', '\u{1}']) {
+        if hit.is_match(segment) {
+            if !at_start.is_match(segment) || found.is_some() {
+                return false;
+            }
+            found = Some(segment);
+        } else if changes_context(segment) {
+            return false;
+        }
+    }
+    let Some(segment) = found else {
+        return false;
+    };
+    let mut tokens = segment.split([' ', '\t']).filter(|t| !t.is_empty()).skip(2);
+    let edit = tokens.next() == Some("edit");
+    let mut value = false;
+    for token in tokens {
+        if value {
+            value = false;
+            continue;
+        }
+        if token.contains(':') || token.starts_with("--repo") || token.starts_with("-R") {
+            return false;
+        }
+        if !token.starts_with('-') {
+            continue;
+        }
+        match token {
+            "--body-file" | "-F" | "--title" | "-t" if edit => value = true,
+            _ if edit && (token.starts_with("--body-file=") || token.starts_with("--title=")) => {}
+            _ => return false,
+        }
+    }
+    !value
+}
+
 /// Whether the one `gh pr create` in `cmd` is a draft the 0076 arm may let through: delivery `pr` or
-/// `merge` (or unset, which is `pr`), `--draft`/`--draft=true`/`-d`, no repo or head flag, and a
-/// `--base`/`-B` (if any) equal to `rendered.target`. Quoted spans are `_Q_` (a `--draft` inside a
+/// `merge` (or unset, which is `pr`), `--draft`/`--draft=true`/`-d`, no repo or head flag, and an
+/// EXPLICIT `--base`/`-B` equal to `rendered.target` (no base would open against the repo default
+/// branch), with no other segment changing the repo or cwd. Quoted spans are `_Q_` (a `--draft` inside a
 /// title is no flag); a base spelled `"dev"` is unquoted first; anything the parse cannot read (a
 /// leftover quote, `$`, backtick, backslash, parenthesis, another `gh pr create`, a short cluster
 /// holding `d`, `R`, `H` or `B`) is not a draft. Every doubt is `false`, which asks: a false positive
@@ -210,13 +299,15 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             hit = Some(segment);
+        } else if changes_context(segment) {
+            return false;
         }
     }
     let Some(segment) = hit else {
         return false;
     };
     let is_target = |value: &str| !target.is_empty() && value == target;
-    let (mut draft, mut want) = (false, false);
+    let (mut draft, mut want, mut based) = (false, false, false);
     for token in segment.split([' ', '\t']).filter(|t| !t.is_empty()) {
         if want {
             want = false;
@@ -227,7 +318,7 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
         }
         match token {
             "--draft" | "--draft=true" | "-d" => draft = true,
-            "--base" | "-B" => want = true,
+            "--base" | "-B" => (want, based) = (true, true),
             "--repo" | "-R" | "--head" | "-H" => return false,
             _ if token.starts_with("--draft=")
                 || token.starts_with("--repo=")
@@ -238,11 +329,13 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             _ if token.starts_with("--base=") || token.starts_with("-B=") => {
+                based = true;
                 if !is_target(token.split_once('=').map_or("", |(_, v)| v)) {
                     return false;
                 }
             }
             _ if token.starts_with("-B") => {
+                based = true;
                 if !is_target(token.strip_prefix("-B").unwrap_or(token)) {
                     return false;
                 }
@@ -258,7 +351,7 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
             _ => {}
         }
     }
-    !want && draft
+    !want && draft && based
 }
 
 /// Evaluate one call.
@@ -310,7 +403,14 @@ pub fn evaluate(
         refused.stderr = capture::prepend(context.capture, payload.contains(&0), refused.stderr);
         return Ok(refused);
     }
-    if cmd.is_empty() || !scan(cmd, &TOKENS, trigger(locale)?, false, locale).map_err(Failure)? {
+    if cmd.is_empty()
+        || !scan(cmd, &TOKENS, trigger(locale, false)?, false, locale).map_err(Failure)?
+    {
+        return Ok(done(Vec::new(), "skip", SKIP));
+    }
+    if context.engine != Engine::Claude
+        && !scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale).map_err(Failure)?
+    {
         return Ok(done(Vec::new(), "skip", SKIP));
     }
     let (have_jq, have_node) = match context.profile.extractor {
@@ -364,8 +464,23 @@ pub fn evaluate(
         _ => {
             let subagent =
                 !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
+            let creates = scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale)
+                .map_err(Failure)?;
+            let (reason_line, reason) = if creates {
+                (CLAUDE_REASON, "PR sin verde del gate completo")
+            } else {
+                (EDIT_REASON, "gh pr ready/edit fuera de la entrega por PR")
+            };
+            // `gh pr ready`/`gh pr edit` (spec 0076 R9): main session, own repo, no retarget.
+            if !creates && !subagent && edit_form(cmd, &context.rendered) {
+                return Ok(done(
+                    Vec::new(),
+                    "allow",
+                    "ready/edit sin cambiar base ni repo en la entrega por PR",
+                ));
+            }
             // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
-            if !subagent && !names_head(cmd) && host.full_green() {
+            if creates && !subagent && !names_head(cmd) && host.full_green() {
                 return Ok(done(
                     Vec::new(),
                     "allow",
@@ -373,7 +488,8 @@ pub fn evaluate(
                 ));
             }
             // Spec 0076 R3: a draft into the PR target passes on the fast green.
-            if !subagent
+            if creates
+                && !subagent
                 && !names_head(cmd)
                 && draft_form(cmd, &context.rendered)
                 && host.fast_green()
@@ -384,7 +500,6 @@ pub fn evaluate(
                     "borrador con gate rápido verde para estos bytes",
                 ));
             }
-            let reason = "PR sin verde del gate completo";
             let mode = payload::extract(&captured, &["permission_mode"], context.profile)?
                 .values
                 .into_iter()
@@ -395,7 +510,7 @@ pub fn evaluate(
                 return Ok(Evaluation {
                     verdict: Verdict::Block,
                     stdout: Vec::new(),
-                    stderr: [stderr, format!("{CLAUDE_REASON}\n").into_bytes()].concat(),
+                    stderr: [stderr, format!("{reason_line}\n").into_bytes()].concat(),
                     audit: Some(AuditLabel {
                         verdict: "block",
                         reason: reason.to_owned(),
@@ -404,7 +519,7 @@ pub fn evaluate(
             }
             // The reason is one plain line, so the output is the same with or without jq/node.
             Ok(done(
-                decision_json("ask", CLAUDE_REASON, None, true).into_bytes(),
+                decision_json("ask", reason_line, None, true).into_bytes(),
                 "ask",
                 reason,
             ))
