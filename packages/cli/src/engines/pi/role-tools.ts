@@ -16,9 +16,12 @@ export type PiRoleName = (typeof PI_ROLE_NAMES)[number];
 /**
  * Roles Pi renders as `.pi/agents/<role>.md` (with `tools: []`) for the PARENT session to follow,
  * never dispatched as children: a child cannot approve `gh pr create`, which needs the parent's
- * confirmation (#1496). They stay navori-owned for render, prune and audit classification.
+ * confirmation (#1496). Empty since spec 0075 R9: publishing is the `publish` skill, not a role.
  */
-export const PI_PARENT_ROLES = ["publisher"] as const;
+export const PI_PARENT_ROLES = [] as const;
+
+/** Parent roles retired by spec 0075: a navori-owned Pi role file still on disk is removed. */
+export const PI_RETIRED_PARENT_ROLES = ["publisher"] as const;
 
 export type PiParentRoleName = (typeof PI_PARENT_ROLES)[number];
 

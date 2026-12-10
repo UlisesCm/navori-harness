@@ -76,14 +76,26 @@ function expectInventoryOnlyChange(
   );
   expect(oldPaths?.some((path) => path.startsWith(".pi/"))).toBe(true);
   expect(after[guard]).not.toBe(before[guard]);
+  // The guard is natively signed (#1880) and the hand-edited copy loses its signature and native
+  // wrapper on render (exact conformity), so only the shell body is compared.
   const normalize = (content: string): string =>
     content
+      .replace(/^# navori:native-hook [^\n]*\n/, "")
+      .replace(/# navori:native-runtime start\n[\s\S]*?# navori:native-runtime end\n/, "")
       .replace(inventory, "nv_owned_paths='<inventory>'")
       .replace(/(id="guard-destructive-base" hash=")[a-f0-9]+"/, '$1<hash>"');
-  expect({ ...after, [guard]: normalize(after[guard]!) }).toEqual({
-    ...before,
-    [guard]: normalize(before[guard]!),
+  // The settings entry for the guard follows it: native while signed, shell once it is not.
+  const settings = ".claude/settings.json";
+  const guardCommand =
+    /"command": "f=\\"\$CLAUDE_PROJECT_DIR\/\.claude\/hooks\/guard-destructive\.sh\\"[^\n]*"/;
+  const normalizeSettings = (content: string | undefined): string | undefined =>
+    content?.replace(guardCommand, '"command": "<guard>"');
+  const withSettings = (files: Record<string, string>): Record<string, string | undefined> => ({
+    ...files,
+    [guard]: normalize(files[guard]!),
+    [settings]: normalizeSettings(files[settings]),
   });
+  expect(withSettings(after)).toEqual(withSettings(before));
 }
 
 afterEach(() => {

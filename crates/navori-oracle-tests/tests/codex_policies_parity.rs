@@ -42,7 +42,12 @@ proptest! {
         let config = dir.as_ref().map_or_else(|| json!({}), |d| json!({ "sdd": { "specsDir": d } }));
         let js = js_json::parse(&config.to_string()).ok_or_else(|| TestCaseError::fail("json"))?;
         let reply = NODE.ask(&json!({ "config": config })).map_err(TestCaseError::fail)?;
-        prop_assert_eq!(reply, json!(build_role_policy_shell(&js)), "{:?}", dir);
+        prop_assert_eq!(
+            reply,
+            json!(build_role_policy_shell(&js)),
+            "{:?}",
+            dir
+        );
     }
 }
 

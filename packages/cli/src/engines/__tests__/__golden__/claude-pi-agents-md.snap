@@ -14,23 +14,24 @@
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `navori_subagent(role: orchestrator)`**.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`payments, auth`):
+Route by `navori plan classify <feature>` (level) and critical areas (`payments, auth`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: inspect the diff, run the focused check |
-| level 1, no critical area | direct, or `implementer` at scale (4+ files, parallel work); review the whole diff once before the PR |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` before integrating |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
+| level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
 - One review per PR; minor fixes, a delta review.
-- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR.
+- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR. Each encargo names the exact tests of the touched files and their consumers, never the whole suite; CI covers the rest. A base update without file overlap needs no local rerun (delta review, then CI), unless the receipt requires a local gate on the exact head; a CI flake reruns only the failed job, after reading its cause.
+- **Wall clock:** while PRs wait in series, freeze the target to them, announce it, and keep side work off it; one heavy local job (gate, oracle, workspace tests) runs at a time, and a local gate the receipt requires runs alone.
 - At close: `verify-before-done`'s Session close.
 - Subagent ban: work directly, say so.
-- **Reviewer preflight:** `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
-- On Pi, you publish, following `.pi/agents/publisher.md`.
-- Parallel implementers or deliveries need disjoint files (deliveries: own PRs).
+- **Reviewer preflight** (reviewed route only): `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
+- You publish, following the `publish` skill.
+- Parallel implementers or deliveries need disjoint files (the deliveries of one spec land together once approved; their own PR only when one ships value alone).
 - Independent sub-tasks: ALL `navori_subagent` calls in ONE turn; you synthesize.
 - Without nested dispatch, run `scout` before `architect`.
 
@@ -55,11 +56,10 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 
 ## Agentes disponibles
 
-- `implementer` — Use proactively when a change touches 4+ files or 2+ non-trivial files
-- `reviewer` — Use after every implementer run
+- `implementer` — Use when a change touches a critical area
+- `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
-- `publisher` — Use when the cycle ends in a commit
 - `architect` — Use when the architectural row fires
 
 <!-- navori:managed id="engram-orchestrator-extension" hash="<HASH>" version="<VERSION>" source="@navori/plugin-engram" -->
@@ -188,6 +188,7 @@ Use `codegraph_explore` for structural discovery when available. Pass the curren
 
 ## Available skills
 
+- `publish` — navori · Use when you are about to commit, push, open a PR or post a comment (GitHub or Jira)
 - `verify-before-done` — navori · Use when about to declare a task done
 - `debug-failure` — navori · Use when a command fails or the runtime misbehaves and you don't have a root cause yet
 - `review-diff` — navori · Use when reviewing a diff (staged, branch or PR)

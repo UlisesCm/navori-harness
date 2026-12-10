@@ -19,10 +19,14 @@
 # failed and lets the tool call through), so the SAME script returns `deny`
 # there instead (R13) — decided by `$0`, since `placeHook` does not transform
 # Codex hooks (`engines/codex/index.ts:254-261`).
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.command"
+nv_payload_fields="permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 
@@ -63,9 +67,38 @@ navori_audit_on_exit() {
 }
 trap navori_audit_on_exit EXIT
 
-# An EMPTY $cmd means nothing could be read from the tool input, not "some
-# command that is not a comment". Same fail-open direction as `pr-publisher-confirm`:
-# the worst case here is a false confirmation prompt on every Bash call.
+# SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
+# comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
+# field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
+# stdout, exit 0; everything else: the reason on stderr, exit 2 — byte for byte like the native
+# `payload::unreadable_evaluation` / `runner::safe_failure`.
+nv_fail_safe() {
+  nv_safe_failure_plan comment-draft-confirm "$1" "$2"
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+}
+
+# UTF-8 BOUNDARY (#1895): the sed fallback reads invalid bytes raw (LC_ALL=C) and every `grep` below
+# misbehaves on them (BSD grep returns 1 on an invalid line, so no row would match). Refuse them, as
+# the native hook does.
+if ! nv_payload_utf8; then
+  nv_fail_safe "command is not valid UTF-8" 0
+fi
+
+# An EMPTY $cmd is "nothing to inspect" only when the payload carries no command string. One that
+# the sed fallback could not read (`\uXXXX`, an invalid escape) fails safe instead (#1895): this is
+# reached only after `has_trigger_token`, so the worst case is a confirmation prompt on a command
+# that names "comment"/"review"/"api"/"create" and could not be read.
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_fail_safe "tool_input.command could not be read without jq or node" 1
+fi
 [ -n "$cmd" ] || exit 0
 
 # Boundary so a compound command (`cd x && gh pr comment …`) is still caught —

@@ -7,12 +7,13 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod support;
 
 use navori_hooks::hooks::guard_destructive::Rendered;
 use navori_hooks::hooks::guard_destructive::entry::{self, Context, Pii};
-use navori_hooks::runner::{Engine, Verdict};
+use navori_hooks::runner::{self, Engine, Failure, Verdict};
 use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::hook_input::Host;
@@ -38,8 +39,13 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Result<Self, Box<dyn Error>> {
-        let root =
-            std::env::temp_dir().join(format!("navori-guard-payload-{}", std::process::id()));
+        // Tests of this file run in parallel: one directory per scratch, not per process.
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-guard-payload-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         if root.exists() {
             fs::remove_dir_all(&root)?;
         }
@@ -140,6 +146,45 @@ fn payloads(cwd: &str) -> Vec<Vec<u8>> {
     let mut raw = object(r#""git push --force origin main""#, "");
     raw.insert(10, 0);
     cases.push(raw);
+    // #1895: JSON escapes that the sed fallback now decodes (they block without jq too), an
+    // empty or absent command (skip, unchanged), and the residue it cannot decode (`\u001b`),
+    // which fails safe by `permission_mode`: ask where the host shows one, exit 2 elsewhere.
+    cases.extend([
+        object(r#""git push --no-verify \"x\"""#, ""),
+        object(r#""echo a\ngit push --no-verify""#, ""),
+        object(r#""git push --no-verify \\ x""#, ""),
+        object(r#""git push --no-verify \\n \/ \t""#, ""),
+        object(r#""git push --no-verify\u001b""#, ""),
+        object(r#""""#, ""),
+        object("null", ""),
+        br#"{"tool_input":{}}"#.to_vec(),
+    ]);
+    for mode in [
+        "default",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "dontAsk",
+        "plan",
+        "x",
+    ] {
+        cases.push(
+            format!(
+                r#"{{"cwd":"{cwd}","permission_mode":"{mode}","tool_name":"Bash","tool_input":{{"command":"git push --no-verify\u001b"}}}}"#
+            )
+            .into_bytes(),
+        );
+    }
+    // A command that only the sed lane reads raw: 0xff on the command line is refused as invalid
+    // UTF-8 (ask) in both locales; 0xff on an EARLIER line of the payload no longer empties the
+    // command under BSD sed in UTF-8, so the rule blocks.
+    let mut line = br#"{"tool_input":{"command":"git push --no-verify "#.to_vec();
+    line.extend_from_slice(b"\xff\"}}");
+    cases.push(line);
+    let mut earlier = br#"{"description":""#.to_vec();
+    earlier.extend_from_slice(b"\xff\",\n");
+    earlier.extend_from_slice(br#""tool_input":{"command":"git push --no-verify"}}"#);
+    cases.push(earlier);
     cases
 }
 
@@ -181,6 +226,65 @@ fn run_shell(
     })
 }
 
+/// The bytes native sends for a command that is not valid UTF-8: `runner::run` turns the
+/// `entry.rs` failure into `safe_failure`, so the shell is compared with the real thing and
+/// not with a retyped string (#1874).
+fn native_refusal(engine: runner::Engine) -> runner::Response {
+    native_failure(engine, Failure("command is not valid UTF-8".to_owned()))
+}
+
+/// What `runner::run` answers when the native evaluation fails with `failure`.
+fn native_failure(engine: runner::Engine, failure: Failure) -> runner::Response {
+    let context = runner::Context {
+        engine,
+        hook: "guard-destructive",
+        gating: true,
+    };
+    runner::run(
+        context,
+        &mut std::io::empty(),
+        || Ok(true),
+        |_| Err(failure),
+    )
+}
+
+// Covers: #1874. A raw byte in the command never reaches a byte-sensitive tool: under the sed
+// lane in the C locale it survives extraction, and the shell must refuse it exactly as native
+// does, for each engine (the engine is decided by where the script lives).
+#[test]
+fn un_comando_con_bytes_no_utf8_se_rechaza_como_el_nativo() -> TestResult {
+    let scratch = Scratch::new()?;
+    let home = scratch.root.join("home");
+    fs::create_dir_all(&home)?;
+    let bin = tool_dir(&scratch.root, Extractor::Sed)?;
+    let source = fs::read(workspace().join(".claude/hooks/guard-destructive.sh"))?;
+    let mut payload = br#"{"tool_input":{"command":"git reset "#.to_vec();
+    payload.extend_from_slice(b"\xff");
+    payload.extend_from_slice(br#" --hard"}}"#);
+    for (hook_dir, engine) in [
+        (".claude/hooks", runner::Engine::Claude),
+        (".codex/hooks", runner::Engine::Codex),
+        (".pi/navori/hooks", runner::Engine::Pi),
+    ] {
+        let project = scratch.root.join(hook_dir.replace('/', "_"));
+        let script = project.join(hook_dir).join("guard-destructive.sh");
+        fs::create_dir_all(script.parent().ok_or("hooks")?)?;
+        fs::write(&script, &source)?;
+        let shell = run_shell(&script, &payload, &project, &bin, "C", &home)?;
+        let native = native_refusal(engine);
+        assert_eq!(
+            (i32::from(native.code()), native.stdout(), native.stderr()),
+            (
+                shell.status,
+                shell.stdout.as_slice(),
+                shell.stderr.as_slice()
+            ),
+            "{engine:?}: the shell must answer like native safe_failure"
+        );
+    }
+    Ok(())
+}
+
 // Covers: R11, R12
 #[test]
 fn cada_cascada_de_extraccion_llega_al_veredicto_del_shell() -> TestResult {
@@ -205,10 +309,6 @@ fn cada_cascada_de_extraccion_llega_al_veredicto_del_shell() -> TestResult {
         shell: support::bash_dialect()?,
         script: &script,
         input_line: line_of(&source, "payload=${payload-\"$(cat)\"}")?,
-        fallback_line: line_of(
-            &source,
-            r#"    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")""#,
-        )?,
     };
     let utf8 = if cfg!(target_os = "macos") {
         ("en_US.UTF-8", Locale::Utf8)
@@ -245,21 +345,30 @@ fn cada_cascada_de_extraccion_llega_al_veredicto_del_shell() -> TestResult {
             for payload in payloads(&project_text) {
                 let shown = String::from_utf8_lossy(&payload).into_owned();
                 let shell = run_shell(&script, &payload, &project, &bin, lc_all, &home)?;
-                let native = match entry::evaluate(&payload, &context, &System) {
-                    Ok(native) => native,
-                    Err(error) => {
-                        mismatches.push(format!("{extractor:?} {lc_all} {shown}: {error}"));
-                        continue;
-                    }
-                };
-                let status = match native.verdict {
-                    Verdict::Permit => 0,
-                    Verdict::Error => 1,
-                    Verdict::Block => 2,
-                };
+                // A failure is what the runner turns into `safe_failure`, as in production.
+                let (status, native_stdout, native_stderr) =
+                    match entry::evaluate(&payload, &context, &System) {
+                        Ok(native) => (
+                            match native.verdict {
+                                Verdict::Permit => 0,
+                                Verdict::Error => 1,
+                                Verdict::Block => 2,
+                            },
+                            native.stdout,
+                            native.stderr,
+                        ),
+                        Err(error) => {
+                            let response = native_failure(Engine::Claude, error);
+                            (
+                                i32::from(response.code()),
+                                response.stdout().to_vec(),
+                                response.stderr().to_vec(),
+                            )
+                        }
+                    };
                 compared += 1;
                 blocks += usize::from(status == 2);
-                if (status, &native.stdout, &native.stderr)
+                if (status, &native_stdout, &native_stderr)
                     != (shell.status, &shell.stdout, &shell.stderr)
                 {
                     mismatches.push(format!(
@@ -267,8 +376,8 @@ fn cada_cascada_de_extraccion_llega_al_veredicto_del_shell() -> TestResult {
                         shell.status,
                         String::from_utf8_lossy(&shell.stdout),
                         String::from_utf8_lossy(&shell.stderr),
-                        String::from_utf8_lossy(&native.stdout),
-                        String::from_utf8_lossy(&native.stderr),
+                        String::from_utf8_lossy(&native_stdout),
+                        String::from_utf8_lossy(&native_stderr),
                     ));
                 }
             }

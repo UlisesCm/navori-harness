@@ -6,7 +6,10 @@
 //! byte-identical to the TS.
 //!
 //! Delegation triggers, each decided before any output or effect:
-//! - an argv shape citty could read differently, a positional, or colored human output;
+//! - an argv shape citty could read differently or a positional (presentation does not
+//!   delegate: a terminal gets the clack glyph painted, as in `render`);
+//! - `TERM=linux` without `--json`: the TS draws clack's ASCII glyphs there and this module's
+//!   [`Clack`] only has the Unicode ones (`status` is read-only, so delegating is safe);
 //! - a config `readConfig` rejects or Rust does not model;
 //! - every branch [`compute_health_verdict`] delegates (workspaces, Codex health,
 //!   unreadable settings, presets the loader declines) and plugins the loader declines;
@@ -34,7 +37,7 @@ use navori_core::render::context::Lang;
 use navori_core::render::plugins::load_enabled_plugins;
 
 use crate::backup::parse_leaf;
-use crate::clack::{Clack, plain_output, width};
+use crate::clack::{Clack, paint, stdout_colors, width};
 use crate::native_io::{Output, json_line, member, number, object, read_config, string};
 use crate::render::pending_changes;
 use crate::{NativeCall, Outcome};
@@ -42,7 +45,8 @@ use crate::{NativeCall, Outcome};
 /// Columns clack wraps a note's message at (`getColumns()` of a non-TTY minus 6).
 const NOTE_COLUMNS: usize = 74;
 
-/// `navori status`.
+/// `navori status`. On a terminal the notes wrap at the fixed [`NOTE_COLUMNS`] (74), not at the
+/// terminal width.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
@@ -56,17 +60,25 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     }
     let options = parse_leaf(rest, &["cwd"], &["json"])?;
     let json = options.flag("json");
-    if !options.positionals.is_empty() || (!json && !plain_output()) {
+    if !options.positionals.is_empty() {
+        return None;
+    }
+    if !json && std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         return None;
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    Some(status(&cwd, json)?.emit())
+    let mut out = status(&cwd, json)?;
+    if !json {
+        out.stdout = paint(&out.stdout, stdout_colors());
+    }
+    Some(out.emit())
 }
 
 /// `wrapAnsi(text, columns, { hard: true, trim: false })` for plain text: words split on spaces,
-/// a space kept at the end of the row it ends. `None` for a word wider than `columns` (the hard
-/// break is not ported) or one Rust cannot measure.
+/// a space kept at the end of the row it ends. A word wider than `columns` is hard-broken at the
+/// column boundary exactly as `fast-wrap-ansi` does it (the hard break is now ported, plain text
+/// only). `None` for a word Rust cannot measure.
 pub(crate) fn wrap(text: &str, columns: usize) -> Option<String> {
     let mut out = Vec::new();
     for line in text.split('\n') {
@@ -83,7 +95,15 @@ pub(crate) fn wrap(text: &str, columns: usize) -> Option<String> {
             }
             let word_width = width(word)?;
             if word_width > columns {
-                return None;
+                let remaining = columns.saturating_sub(row_width);
+                let starting_this_row = 1 + (word_width.saturating_sub(remaining + 1)) / columns;
+                let starting_next_row = (word_width - 1) / columns;
+                if starting_next_row < starting_this_row {
+                    rows.push(String::new());
+                }
+                hard_break(&mut rows, word, columns)?;
+                row_width = width(rows.last()?)?;
+                continue;
             }
             if row_width + word_width > columns && row_width > 0 && word_width > 0 {
                 rows.push(String::new());
@@ -95,6 +115,32 @@ pub(crate) fn wrap(text: &str, columns: usize) -> Option<String> {
         out.push(rows.join("\n"));
     }
     Some(out.join("\n"))
+}
+
+/// `wrapWord` of `fast-wrap-ansi` for plain text: appends `word` to `rows`, starting a row
+/// whenever the next character would pass `columns`.
+fn hard_break(rows: &mut Vec<String>, word: &str, columns: usize) -> Option<()> {
+    let mut visible = width(rows.last()?)?;
+    let count = word.chars().count();
+    for (index, ch) in word.chars().enumerate() {
+        let ch_width = width(&ch.to_string())?;
+        if visible + ch_width <= columns {
+            rows.last_mut()?.push(ch);
+        } else {
+            rows.push(ch.to_string());
+            visible = 0;
+        }
+        visible += ch_width;
+        if visible == columns && index + 1 < count {
+            rows.push(String::new());
+            visible = 0;
+        }
+    }
+    if visible == 0 && rows.len() > 1 && !rows.last()?.is_empty() {
+        let last = rows.pop()?;
+        rows.last_mut()?.push_str(&last);
+    }
+    Some(())
 }
 
 /// `kv(rows)`: keys padded to the widest, `  key : value`.
@@ -362,7 +408,35 @@ mod tests {
         assert_eq!(wrap("aaaaa bb", 5).as_deref(), Some("aaaaa\n bb"));
         assert_eq!(wrap("short", 74).as_deref(), Some("short"));
         assert_eq!(wrap("a\nb c", 3).as_deref(), Some("a\nb c"));
-        assert_eq!(wrap("toolongword", 5), None);
+        // Expected values come from the frozen TS's wrapper (fast-wrap-ansi 0.2.2), e.g.:
+        // node -e 'import("<frozen-ts>/node_modules/.bun/fast-wrap-ansi@0.2.2/node_modules/fast-wrap-ansi/lib/main.js").then(m=>console.log(JSON.stringify(m.wrapAnsi("ab toolongword",5,{hard:true,trim:false}))))'
+        let cases: [&str; 10] = [
+            "toolongword",
+            "ab toolongword",
+            "abcde",
+            "abcdefghij",
+            "abcdefghijk",
+            "toolongword x y",
+            "ab cdefghijklm",
+            "a toolongword\nxyz abcdefgh",
+            "abc defghijkl",
+            "abcdefgh ab",
+        ];
+        let expected: [&str; 10] = [
+            "toolo\nngwor\nd",
+            "ab to\nolong\nword",
+            "abcde",
+            "abcde\nfghij",
+            "abcde\nfghij\nk",
+            "toolo\nngwor\nd x y",
+            "ab cd\nefghi\njklm",
+            "a too\nlongw\nord\nxyz \nabcde\nfgh",
+            "abc \ndefgh\nijkl",
+            "abcde\nfgh \nab",
+        ];
+        for (text, want) in cases.iter().zip(expected) {
+            assert_eq!(wrap(text, 5).as_deref(), Some(want), "{text:?}");
+        }
     }
 
     // Covers: R73

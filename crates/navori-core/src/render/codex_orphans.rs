@@ -16,7 +16,7 @@ use crate::render::assets;
 use crate::render::codex_agents::CodexDelegate;
 use crate::render::codex_policies::{build_engram_policy_shell, build_role_policy_shell};
 use crate::render::codex_skills::is_manual_only;
-use crate::render::collect::RepoView;
+use crate::render::collect::{PendingWrite, RepoView};
 use crate::render::harness_files::asset_text;
 use crate::render::harness_plan::{AssetRef, HarnessPlan};
 use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
@@ -26,7 +26,8 @@ use crate::render::plugin_scripts::{ScriptEngine, plugin_script_placements};
 use crate::render::plugins::{LoadedPlugin, retired_script_basenames};
 use crate::render::presets::AssetRoot;
 use crate::render::removable::{
-    Authorship, Pristine, is_removable_navori_file, navori_authorship_pristine,
+    Authorship, Pristine, RetireDecision, is_removable_navori_file, navori_authorship_pristine,
+    retire_decision_of, strip_write,
 };
 use crate::render::retirements::PendingRemoval;
 
@@ -46,6 +47,9 @@ pub struct CodexOrphans {
     pub removals: Vec<PendingRemoval>,
     /// Paths kept, in scan order.
     pub kept: Vec<KeptOrphan>,
+    /// Files navori wrote blocks into that also hold the user's text: the content with the
+    /// blocks cut, written over the file (#1610).
+    pub strips: Vec<PendingWrite>,
 }
 
 /// What a directory entry is, as a `Dirent` reports it (symlinks are neither).
@@ -199,12 +203,34 @@ fn script_expected(
     Ok(None)
 }
 
-/// The `file` shape: a hand-edited block or a copy carrying the user's text is kept.
+/// `routeRetired`: the retire criterion for a file nothing compares to a fresh render (#1610).
+/// A malformed file is kept as `modified`, one with the user's text is queued as a strip; true
+/// when the caller must NOT queue the removal.
+fn route_retired(view: &dyn RepoView, rel: &str, config: &JsValue, out: &mut CodexOrphans) -> bool {
+    match retire_decision_of(view, rel, config) {
+        RetireDecision::Remove => false,
+        RetireDecision::Keep => {
+            out.kept.push(KeptOrphan {
+                rel_path: rel.to_owned(),
+                reason: Authorship::Modified,
+            });
+            true
+        }
+        RetireDecision::Strip(content) => {
+            out.strips.push(strip_write(rel, content));
+            true
+        }
+    }
+}
+
+/// The `file` shape: a hand-edited block is kept, a copy carrying the user's text is compared to
+/// its fresh render (`expected`) or, without one, cut around its blocks.
 fn scan_file(
     view: &dyn RepoView,
     rel: &str,
     expected: Option<&str>,
     normalize: Option<&dyn Fn(&str) -> String>,
+    config: &JsValue,
     out: &mut CodexOrphans,
 ) {
     let pristine = expected.map(|expected| Pristine {
@@ -212,10 +238,15 @@ fn scan_file(
         normalize,
     });
     match navori_authorship_pristine(view, rel, None, true, pristine.as_ref()) {
-        Authorship::Ours => out.removals.push(PendingRemoval {
-            rel_path: rel.to_owned(),
-            recursive: false,
-        }),
+        Authorship::Ours => {
+            if expected.is_none() && route_retired(view, rel, config, out) {
+                return;
+            }
+            out.removals.push(PendingRemoval {
+                rel_path: rel.to_owned(),
+                recursive: false,
+            });
+        }
         reason => out.kept.push(KeptOrphan {
             rel_path: rel.to_owned(),
             reason,
@@ -262,7 +293,7 @@ pub fn collect_codex_orphans(
         if kind != Kind::File || !name.ends_with(".toml") || agents.contains(&rel) {
             continue;
         }
-        scan_file(view, &rel, None, None, &mut out);
+        scan_file(view, &rel, None, None, config, &mut out);
     }
 
     // Skill directories (no unit to judge against outside a workspace: the marker test).
@@ -278,7 +309,9 @@ pub fn collect_codex_orphans(
             continue;
         }
         if is_removable_navori_file(view, &rel, None) {
-            remove_nested(cwd, &dir, &rel, "SKILL.md", &mut out);
+            if !route_retired(view, &rel, config, &mut out) {
+                remove_nested(cwd, &dir, &rel, "SKILL.md", &mut out);
+            }
         } else {
             let reason = navori_authorship_pristine(view, &rel, None, false, None);
             out.kept.push(KeptOrphan {
@@ -301,13 +334,15 @@ pub fn collect_codex_orphans(
             continue;
         }
         if is_removable_navori_file(view, &rel, None) {
-            remove_nested(
-                cwd,
-                &format!(".agents/skills/{name}/agents"),
-                &rel,
-                "openai.yaml",
-                &mut out,
-            );
+            if !route_retired(view, &rel, config, &mut out) {
+                remove_nested(
+                    cwd,
+                    &format!(".agents/skills/{name}/agents"),
+                    &rel,
+                    "openai.yaml",
+                    &mut out,
+                );
+            }
         } else {
             let reason = navori_authorship_pristine(view, &rel, None, false, None);
             out.kept.push(KeptOrphan {
@@ -325,7 +360,14 @@ pub fn collect_codex_orphans(
             continue;
         }
         let expected = hook_expected(&rel, plan, config)?;
-        scan_file(view, &rel, expected.as_deref(), Some(&normalize), &mut out);
+        scan_file(
+            view,
+            &rel,
+            expected.as_deref(),
+            Some(&normalize),
+            config,
+            &mut out,
+        );
     }
 
     // Scripts: a retired plugin's asset is the TS's to judge.
@@ -339,7 +381,126 @@ pub fn collect_codex_orphans(
             return Err(CodexDelegate);
         }
         let expected = script_expected(&rel, plugins, config)?;
-        scan_file(view, &rel, expected.as_deref(), None, &mut out);
+        scan_file(view, &rel, expected.as_deref(), None, config, &mut out);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js_json;
+    use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+    use crate::render::collect::DiskView;
+    use crate::render::harness_plan::resolve_harness_plan;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn block(id: &str, shell: bool) -> String {
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some("0.1.0".to_owned()),
+            fm_keys: None,
+            floor_version: None,
+        };
+        let options = InjectOptions {
+            shell,
+            ..InjectOptions::default()
+        };
+        inject_managed_section("", id, "Body.", &meta, options).output
+    }
+
+    /// A scratch repo with `files` written, scanned, then removed.
+    fn scan(files: &[(&str, String)]) -> (CodexOrphans, std::path::PathBuf) {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-codex-orphans-unit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        for (rel, text) in files {
+            let path = root.join(rel);
+            let _ = std::fs::create_dir_all(path.parent().unwrap_or(&root));
+            let _ = std::fs::write(path, text);
+        }
+        let config =
+            js_json::parse(r#"{"name":"demo","engines":["codex"]}"#).unwrap_or(JsValue::Null);
+        let plan = resolve_harness_plan(&config, None, false, Some("codex"));
+        let found = collect_codex_orphans(&DiskView(&root), &root, &plan, &[], &config, &[]);
+        let _ = std::fs::remove_dir_all(&root);
+        (found.unwrap_or_default(), root)
+    }
+
+    // Divergence: retire-strip-user-text
+    #[test]
+    fn codex_orphans_agent_toml_with_a_user_line_is_stripped() {
+        let (found, _) = scan(&[(
+            ".codex/agents/gone.toml",
+            format!("{}# mine\n", block("gone", true)),
+        )]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.strips.len(), 1);
+        assert_eq!(found.strips[0].rel_path, ".codex/agents/gone.toml");
+        assert_eq!(found.strips[0].content, "# mine\n");
+    }
+
+    #[test]
+    fn codex_orphans_pristine_agent_toml_is_removed() {
+        let (found, _) = scan(&[(".codex/agents/gone.toml", block("gone", true))]);
+        assert_eq!(found.removals.len(), 1);
+        assert!(found.strips.is_empty());
+    }
+
+    #[test]
+    fn codex_orphans_sidecar_with_a_user_line_is_stripped_and_its_directory_stays() {
+        let (found, _) = scan(&[
+            (".agents/skills/x/SKILL.md", String::new()),
+            (
+                ".agents/skills/x/agents/openai.yaml",
+                format!("{}mine: 1\n", block("policy", true)),
+            ),
+        ]);
+        assert!(
+            found
+                .removals
+                .iter()
+                .all(|r| !r.rel_path.ends_with("agents"))
+        );
+        assert!(
+            found
+                .strips
+                .iter()
+                .any(|s| s.rel_path == ".agents/skills/x/agents/openai.yaml")
+        );
+    }
+
+    #[test]
+    fn codex_orphans_pristine_sidecar_only_child_removes_its_directory() {
+        let (found, _) = scan(&[(".agents/skills/x/agents/openai.yaml", block("policy", true))]);
+        assert!(
+            found
+                .removals
+                .iter()
+                .any(|r| r.rel_path == ".agents/skills/x/agents" && r.recursive)
+        );
+    }
+
+    #[test]
+    fn codex_orphans_skill_without_a_unit_and_a_user_line_is_stripped() {
+        let (found, _) = scan(&[(
+            ".agents/skills/gone/SKILL.md",
+            format!("{}# mine\n", block("gone-base", false)),
+        )]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.strips[0].content, "# mine\n");
+    }
+
+    #[test]
+    fn codex_orphans_open_block_is_kept_as_modified() {
+        let open = block("gone", true).replace("# navori:managed end id=\"gone\"\n", "");
+        let (found, _) = scan(&[(".codex/agents/gone.toml", open)]);
+        assert!(found.removals.is_empty() && found.strips.is_empty());
+        assert_eq!(found.kept.len(), 1);
+        assert_eq!(found.kept[0].reason, Authorship::Modified);
+    }
 }

@@ -1,8 +1,10 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="81dcabfe5afaf1963ee416b6abc9732fbc58624109a47c7e5954e54f5d0f03a2" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="1d4f63029252bc82520c66f4d223b1d6ea3b4bb93cc1b7f32e038c48b643b29b" -->
 ## Planning tiers — classified, never chosen
 
-Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
+For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
+
+**Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/dev` sets the level; 2+/critical area → reviewed route before ready.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|
@@ -29,25 +31,26 @@ run `navori plan classify <feature>`. The level comes from that command, never j
 
 You are the main agent and **embody** the orchestrator: you decompose, coordinate and synthesize, and **NEVER delegate that role** — **do not invoke `navori_subagent(role: orchestrator)`**.
 
-Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`):
+Route by `navori plan classify <feature>` (level) and critical areas (`render/sync/backup writes and deletes in the user's repo, settings.json permissions, deny/ask rules and hooks, managed-block markers and the anti-rollback guard`). Direct route: see Planning tiers.
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: inspect the diff, run the focused check |
-| level 1, no critical area | direct, or `implementer` at scale (4+ files, parallel work); review the whole diff once before the PR |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` before integrating |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
+| level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
 - One review per PR; minor fixes, a delta review.
-- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR.
+- Checks run once on the final diff; rerun only what a change or failure invalidated. `navori gate full` green once per PR. Each encargo names the exact tests of the touched files and their consumers, never the whole suite; CI covers the rest. A base update without file overlap needs no local rerun (delta review, then CI), unless the receipt requires a local gate on the exact head; a CI flake reruns only the failed job, after reading its cause.
+- **Wall clock:** while PRs wait in series, freeze the target to them, announce it, and keep side work off it; one heavy local job (gate, oracle, workspace tests) runs at a time, and a local gate the receipt requires runs alone.
 - At close: `verify-before-done`'s Session close.
 - Subagent ban: work directly, say so.
-- **Reviewer preflight:** `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
+- **Reviewer preflight** (reviewed route only): `navori handoff check <feature> --dir .navori/state/handoffs/ --json` must return `"status":"ok"` before dispatching `reviewer`.
 - Same check before dispatching `scribe`.
-- On Pi, you publish, following `.pi/agents/publisher.md`.
-- **Spec with deliveries:** one cycle per milestone `M<n>`, encargo `spec: <spec> E<n> M<n>`; verify with `bun run check:fast` plus its `A<n>` commands, in the foreground main thread; `navori receipt gate` decides the gate; publisher commits until the closing milestone.
-- Parallel implementers or deliveries need disjoint files (deliveries: own PRs). No `implementer` dispatch without plan approval (`planificacion`).
+- You publish, following the `publish` skill.
+- **Spec with deliveries:** one cycle per milestone `M<n>`, encargo `spec: <spec> E<n> M<n>`; verify with `bun run check:fast` plus its `A<n>` commands, in the foreground main thread; `navori receipt gate` decides the gate; you commit until the closing milestone.
+- Parallel implementers or deliveries need disjoint files (the deliveries of one spec land together once approved; their own PR only when one ships value alone). No `implementer` dispatch without plan approval (`planificacion`).
 - Independent sub-tasks: ALL `navori_subagent` calls in ONE turn; you synthesize.
 - Without nested dispatch, run `scout` before `architect`.
 
@@ -72,15 +75,14 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 ## Agentes disponibles
 
-- `implementer` — Use proactively when a change touches 4+ files or 2+ non-trivial files
-- `reviewer` — Use after every implementer run
+- `implementer` — Use when a change touches a critical area
+- `reviewer` — Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`)
 - `scout` — Use when a sub-question is worth running in parallel
 - `auditor` — Use when auditing an area or ticket
-- `publisher` — Use when the cycle ends in a commit
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.0" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.1" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
@@ -93,7 +95,7 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->
 
-<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.0" source="@navori/plugin-codegraph" -->
+<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.1" source="@navori/plugin-codegraph" -->
 ### Structural discovery access
 
 Apply Code discovery routing from the project instructions. Use the available `codegraph_explore` capability for missing structural evidence, not as a mandatory preflight. Continue with scoped native tools if unavailable.

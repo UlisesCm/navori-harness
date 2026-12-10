@@ -23,6 +23,8 @@ use navori_core::state_root::{checkout_root, contained_dir};
 struct Options {
     index: bool,
     clean: bool,
+    /// `--full` (spec 0075): a green `full` for the clean tree; Rust-only.
+    full: bool,
     cwd: Option<OsString>,
 }
 
@@ -48,14 +50,14 @@ fn parse(rest: &[OsString]) -> Option<Options> {
             _ => return None,
         };
         match name.as_str() {
-            "index" | "clean" => {
+            "index" | "clean" | "full" => {
                 if parser.optional_value().is_some() {
                     return None;
                 }
-                if name == "index" {
-                    options.index = true;
-                } else {
-                    options.clean = true;
+                match name.as_str() {
+                    "index" => options.index = true,
+                    "clean" => options.clean = true,
+                    _ => options.full = true,
                 }
             }
             "cwd" if options.cwd.is_none() => {
@@ -86,6 +88,17 @@ fn command(data: &JsValue, kind: &str) -> Result<Option<String>, ()> {
     }
 }
 
+/// What `gate probe` answers: exit code, stdout line (only `--full` prints one) and stderr lines.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Answer {
+    pub code: u8,
+    pub stdout: Option<String>,
+    pub warnings: Vec<String>,
+}
+
+/// The one stdout line of `gate probe --full` on a miss.
+const FULL_MISS: &str = "navori gate probe --full: no green full gate for the current tree";
+
 /// Exit code and stderr lines, or `None` to delegate.
 pub(crate) fn probe(
     cwd: &Path,
@@ -93,17 +106,50 @@ pub(crate) fn probe(
     env: &Env,
     mode: ProbeMode,
 ) -> Option<(u8, Vec<String>)> {
-    let miss = Some((1, Vec::new()));
+    let answer = answer(cwd, process_cwd, env, mode, false)?;
+    Some((answer.code, answer.warnings))
+}
+
+/// [`probe`] for any mode, `full` being spec 0075's `--full`. `qualityGate.reuseGreen: false`
+/// answers a miss everywhere.
+pub(crate) fn answer(
+    cwd: &Path,
+    process_cwd: &Path,
+    env: &Env,
+    mode: ProbeMode,
+    full: bool,
+) -> Option<Answer> {
+    let miss = |warnings: Vec<String>| Answer {
+        code: 1,
+        stdout: full.then(|| FULL_MISS.to_owned()),
+        warnings,
+    };
     let Ok(repo) = checkout_root(cwd, process_cwd, env) else {
-        return miss;
+        return Some(miss(Vec::new()));
     };
     if contained_dir(&repo, GATE_DIR).is_err() {
-        return miss;
+        return Some(miss(Vec::new()));
     }
     let Ok(bytes) = fs::read(repo.join("navori.config.json")) else {
-        return miss;
+        return Some(miss(Vec::new()));
     };
     let config = config::read(&bytes).ok()?;
+    if !config::reuse_green(&config.data) {
+        return Some(miss(config.warnings));
+    }
+    if full {
+        return Some(match cache::probe_full_clean(cwd, process_cwd, env) {
+            Some(hit) => Answer {
+                code: 0,
+                stdout: Some(format!(
+                    "navori gate probe --full: hit (cached {} · log {})",
+                    hit.ts, hit.log
+                )),
+                warnings: config.warnings,
+            },
+            None => miss(config.warnings),
+        });
+    }
     let commands = Commands {
         fast: command(&config.data, "fast").ok()?,
         full: command(&config.data, "full").ok()?,
@@ -118,7 +164,11 @@ pub(crate) fn probe(
         Probe::Miss => 1,
         Probe::Delegate => return None,
     };
-    Some((code, config.warnings))
+    Some(Answer {
+        code,
+        stdout: None,
+        warnings: config.warnings,
+    })
 }
 
 /// Runs `args` (`gate probe …`), or `None` to hand them to the TS.
@@ -135,11 +185,14 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         .cwd
         .as_ref()
         .map_or_else(|| process_cwd.clone(), PathBuf::from);
-    let (code, warnings) = probe(&cwd, &process_cwd, &env, options.mode())?;
-    for line in warnings {
+    let answer = answer(&cwd, &process_cwd, &env, options.mode(), options.full)?;
+    for line in answer.warnings {
         eprintln!("{line}");
     }
-    Some(ExitCode::from(code))
+    if let Some(line) = answer.stdout {
+        println!("{line}");
+    }
+    Some(ExitCode::from(answer.code))
 }
 
 #[cfg(test)]
@@ -161,6 +214,7 @@ mod tests {
             Some(Options {
                 index: true,
                 clean: true,
+                full: false,
                 cwd: Some("x".into()),
             })
         );
@@ -168,7 +222,9 @@ mod tests {
             parse(&argv(&["--cwd=y"])).and_then(|o| o.cwd),
             Some("y".into())
         );
+        assert_eq!(parse(&argv(&["--full"])).map(|o| o.full), Some(true));
         for delegated in [
+            &["--full=x"][..],
             &["extra"][..],
             &["--clean=false"],
             &["--no-clean"],

@@ -46,3 +46,33 @@
 {"date":"2026-11-26","op":"activate","id":"comment-draft-confirm","reason":"lote D de la activación (spec 0062 R81-R83): ventana R81 del 19 al 26 nov sin divergencias","pr":1527}
 {"date":"2026-11-26","op":"activate","id":"pr-publisher-confirm","reason":"lote D de la activación (spec 0062 R81-R83): ventana R81 del 19 al 26 nov sin divergencias","pr":1527}
 {"date":"2026-11-24","op":"activate","id":"subagent-stop-handoff","reason":"activación ordenada por Ulises el 24 nov; cierra el lote 2","pr":1527}
+{"date":"2026-12-03","op":"port","id":"gate","reason":"nodo gate con router nativo por tipo: fast, full, probe y foreign (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"gate fast","reason":"gate fast nativo: corre, registra y reusa el verde (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"gate full","reason":"gate full nativo, atado a la revisión con --review-feature y --review-nonce (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt","reason":"grupo receipt nativo: ayuda y subcomando desconocido (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt sign","reason":"receipt sign nativo, incluido --gate-ran scoped (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt check","reason":"receipt check nativo, con deriva (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt gate","reason":"receipt gate nativo: decide el gate acotado o completo (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt ci","reason":"receipt ci nativo: verifica la CI del PR con gh (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review","reason":"grupo receipt review nativo: ayuda y subcomando desconocido (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review begin","reason":"receipt review begin nativo: escribe la evidencia del TS (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review seal","reason":"receipt review seal nativo: sella la evidencia del TS (0070 M5b)","pr":1900}
+{"date":"2026-12-03","op":"port","id":"receipt review preflight","reason":"receipt review preflight en el manifiesto; sigue lanzando node - por decisión del usuario (0070 M5b)","pr":1900}
+{"date":"2026-12-04","op":"port","id":"autonomy init","reason":"autonomy init nativo y sin equivalente en el TS: escribe las reglas de vuelo una vez (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy consent","reason":"autonomy consent nativo y sin equivalente en el TS: solo con terminal y en el checkout principal (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy status","reason":"autonomy status nativo y sin equivalente en el TS: nivel efectivo y consentimiento caducado (0073 E1)","pr":1921}
+{"date":"2026-12-04","op":"port","id":"autonomy","reason":"grupo autonomy nativo y sin equivalente en el TS (0073 E1)","pr":1921}
+{"date":"2026-12-05","op":"port","id":"autonomy-guard","reason":"hook en sombra, solo con la clave autonomy en Claude Code y Pi: bloqueos y preguntas de R5 y R6 con la forma shell idéntica (0073 E2); la activación va en una entrega posterior","pr":1939}
+{"date":"2026-12-05","op":"port","id":"merge","reason":"merge nativo y sin equivalente en el TS: el único merge autónomo, con R4 releído justo antes y el director como único rol (0073 E3)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director log","reason":"director log nativo y sin equivalente en el TS: registra una decisión de clase (a) solo desde el checkout del director con lease vivo (0073 E3)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director","reason":"grupo director nativo y sin equivalente en el TS (0073 E3)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director status","reason":"director status nativo y sin equivalente en el TS: git, GitHub, listas de tareas y cola en un vistazo; solo escribe el lease (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director verify","reason":"director verify nativo y sin equivalente en el TS: contrasta un reporte con GitHub y git antes de decidir (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director queue add","reason":"director queue add nativo y sin equivalente en el TS: encola una decisión de clase (c) para el dueño (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director queue resolve","reason":"director queue resolve nativo y sin equivalente en el TS: solo el dueño, exige TTY (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director queue","reason":"director queue nativo y sin equivalente en el TS: lista la cola pendiente (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director report","reason":"director report nativo y sin equivalente en el TS: canal de archivos de Pi hacia el director (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director inbox","reason":"director inbox nativo y sin equivalente en el TS: lee y archiva los mensajes del canal de archivos (0073 E4)","pr":1936}
+{"date":"2026-12-05","op":"port","id":"director release","reason":"director release nativo y sin equivalente en el TS: el dueño libera el lease, exige TTY (0073 E4)","pr":1936}
+{"date":"2026-12-07","op":"resign","id":"session-start-context","reason":"latencia R17: acepta el marco de tools session-context sin el salto final (como $()) y lee los tres git en paralelo (0072)","pr":1979}
+{"date":"2026-12-07","op":"resign","id":"guard-destructive","reason":"latencia R17: prefiltros literales por regla y project_dir solo cuando una regla lo lee (0072)","pr":1979}

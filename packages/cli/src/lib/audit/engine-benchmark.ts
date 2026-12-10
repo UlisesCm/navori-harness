@@ -1,14 +1,14 @@
-import { PI_PARENT_ROLES, PI_ROLE_NAMES } from "../../engines/pi/role-tools.ts";
+import { PI_RETIRED_PARENT_ROLES, PI_ROLE_NAMES } from "../../engines/pi/role-tools.ts";
 import { PI_HOOK_BINDINGS } from "../../engines/pi/hook-bindings.ts";
 import { PI_EXTENSION_DENIALS } from "../../engines/pi/denials.ts";
 import { correlateGateExecutions, type HookEvent, type SessionAudit } from "./model.ts";
 import type { PublicationEvidence } from "./publications.ts";
 
 export type BenchmarkEngine = "claude" | "pi";
-// Parent roles too: sessions recorded before #1496 dispatched publisher as a child.
-const dispatchRoles = [...PI_ROLE_NAMES, ...PI_PARENT_ROLES, "unknown"] as const;
+// Retired parent roles too: sessions recorded before #1496 dispatched publisher as a child.
+const dispatchRoles = [...PI_ROLE_NAMES, ...PI_RETIRED_PARENT_ROLES, "unknown"] as const;
 type DispatchRole = (typeof dispatchRoles)[number];
-const knownRoles: readonly string[] = [...PI_ROLE_NAMES, ...PI_PARENT_ROLES];
+const knownRoles: readonly string[] = [...PI_ROLE_NAMES, ...PI_RETIRED_PARENT_ROLES];
 type Availability = { state: "observed" } | { state: "unavailable"; reason: string };
 export interface EngineMetrics {
   engine: BenchmarkEngine;

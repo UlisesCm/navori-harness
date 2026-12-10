@@ -103,7 +103,10 @@ fn lstat_message(error: &io::Error, path: &str) -> Refused<String> {
 }
 
 /// `checkoutRoot(cwd)`: `cwd` as the TS received it, resolved against `process_cwd`.
-fn checkout_root(cwd: &str, process_cwd: &str) -> Refused<String> {
+///
+/// # Errors
+/// The message the TS throws, or [`Refusal::Unmodeled`].
+pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
     let requested = resolve(process_cwd, cwd);
     let mut current = String::new();
     for part in requested.split('/').filter(|p| !p.is_empty()) {

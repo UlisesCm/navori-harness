@@ -9,7 +9,9 @@ use crate::js_json::{self, JsObject, JsValue};
 use crate::manifest::Hook;
 use crate::render::assets;
 use crate::render::block_plan::truthy;
-use crate::render::harness_plan::{HarnessPlan, is_agent_enabled, is_hook_enabled};
+use crate::render::harness_plan::{
+    HarnessPlan, has_critical_paths, is_agent_enabled, is_hook_enabled,
+};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::native_hook::{NativeEngine, NativeShell, native_runner_shell, quote};
 use crate::render::plugins::LoadedPlugin;
@@ -17,6 +19,16 @@ use crate::render::plugins::LoadedPlugin;
 /// The bundled base is missing or not JSON, or a plugin fragment has a shape Rust does not model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsDelegate;
+
+/// `SECRET_READ_DENY_RULES` (`engines/shared/permission-rules.ts`): order matters, the `!`
+/// entries are gitignore negations that only relax rules listed before them.
+const SECRET_READ_DENY_RULES: [&str; 5] = [
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(!**/.env.example)",
+    "Read(!**/.env.sample)",
+    "Read(!**/.env.template)",
+];
 
 const SETTINGS_BASE: &str = "core-assets/settings/settings-base.json";
 
@@ -628,6 +640,23 @@ pub fn build_claude_settings(
             )],
         ),
     );
+    // Spec 0073 R6: registered only in a project that declares the `autonomy` key.
+    if crate::autonomy::overlay::has_key(config) {
+        merge_into(
+            &mut s,
+            registration(
+                pre,
+                Some("Bash"),
+                vec![hook(
+                    pre,
+                    "autonomy-guard",
+                    None,
+                    10.0,
+                    "navori: autonomy-guard",
+                )],
+            ),
+        );
+    }
     merge_into(
         &mut s,
         registration(
@@ -657,6 +686,24 @@ pub fn build_claude_settings(
             )],
         ),
     );
+    // Spec 0076 R7: only with a non-empty `project.criticalPaths`, so a config without it
+    // renders byte for byte as before. Goes before implementer-no-markdown, as in the TS.
+    if has_critical_paths(config) {
+        merge_into(
+            &mut s,
+            registration(
+                pre,
+                Some("Edit|Write|NotebookEdit"),
+                vec![hook(
+                    pre,
+                    "critical-paths-guard",
+                    None,
+                    10.0,
+                    "navori: critical-paths-guard",
+                )],
+            ),
+        );
+    }
     if flag(config, "harness", "scribeOwnsMarkdown") {
         merge_into(
             &mut s,
@@ -763,22 +810,20 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    if get(config, "harness").and_then(|h| get(h, "publisher")) != Some(&JsValue::Bool(false)) {
-        merge_into(
-            &mut s,
-            registration(
+    merge_into(
+        &mut s,
+        registration(
+            pre,
+            Some("Bash"),
+            vec![hook(
                 pre,
-                Some("Bash"),
-                vec![hook(
-                    pre,
-                    "pr-publisher-confirm",
-                    None,
-                    10.0,
-                    "navori: pr-publisher-confirm",
-                )],
-            ),
-        );
-    }
+                "pr-publisher-confirm",
+                None,
+                10.0,
+                "navori: pr-publisher-confirm",
+            )],
+        ),
+    );
     if is_agent_enabled(config, "scout") {
         merge_into(
             &mut s,
@@ -983,7 +1028,15 @@ pub fn build_claude_settings(
             );
         }
     }
-    let rules = collect_shell_permission_rules(config, plugins)?;
+    let mut rules = collect_shell_permission_rules(config, plugins)?;
+    // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
+    crate::autonomy::overlay::apply(config, &mut rules.allow, &mut rules.ask, &mut rules.deny);
+    // `permissions.denySecretReads`: appended last so its `!` carve-outs follow the `.env*` rules
+    // they relax. Claude-only, so it stays out of `collect_shell_permission_rules`.
+    let mut deny = rules.deny;
+    if flag(config, "permissions", "denySecretReads") {
+        deny.extend(SECRET_READ_DENY_RULES.iter().map(|r| JsValue::string(r)));
+    }
     merge_into(
         &mut s,
         object(vec![(
@@ -991,7 +1044,7 @@ pub fn build_claude_settings(
             object(vec![
                 ("allow", JsValue::Array(rules.allow)),
                 ("ask", JsValue::Array(rules.ask)),
-                ("deny", JsValue::Array(rules.deny)),
+                ("deny", JsValue::Array(deny)),
             ]),
         )]),
     );
@@ -1011,4 +1064,79 @@ pub fn build_claude_settings(
         s.insert("enabledPlugins", JsValue::Object(enabled));
     }
     Ok(JsValue::Object(s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::build_claude_settings;
+    use crate::config::effective_config;
+    use crate::js_json::{JsValue, parse};
+    use crate::render::harness_files::filter_inventory;
+    use crate::render::harness_plan::resolve_harness_plan;
+
+    #[test]
+    fn the_pr_hook_is_registered_whatever_the_obsolete_publisher_key_says() {
+        for text in [r#"{"name":"demo"}"#, r#"{"harness":{"publisher":false}}"#] {
+            let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+            let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+            let settings = build_claude_settings(&config, &plan, &[])
+                .ok()
+                .and_then(|s| s.stringify(Some(2)))
+                .unwrap_or_default();
+            assert!(settings.contains("pr-publisher-confirm"), "{text}");
+        }
+    }
+
+    // Spec 0076 R7: the guard is registered, and installed, only with a non-empty
+    // `project.criticalPaths`, so every other config renders as before.
+    #[test]
+    fn the_critical_paths_guard_needs_a_non_empty_critical_paths() {
+        let cases = [
+            (r#"{"name":"demo"}"#, false),
+            (r#"{"project":{"criticalPaths":[]}}"#, false),
+            (r#"{"project":{"criticalPaths":["src/**"]}}"#, true),
+        ];
+        for (text, expected) in cases {
+            let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+            let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+            let settings = build_claude_settings(&config, &plan, &[])
+                .ok()
+                .and_then(|s| s.stringify(Some(2)))
+                .unwrap_or_default();
+            assert_eq!(
+                settings.contains("critical-paths-guard"),
+                expected,
+                "{text}"
+            );
+            assert_eq!(
+                plan.hooks.iter().any(|h| h.id == "critical-paths-guard"),
+                expected,
+                "{text}"
+            );
+            if expected {
+                assert!(settings.contains("Edit|Write|NotebookEdit"), "{text}");
+            }
+            let codex = resolve_harness_plan(&config, None, true, Some("codex"));
+            assert!(
+                codex.hooks.iter().all(|h| h.id != "critical-paths-guard"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_critical_paths_guard_registers_before_implementer_no_markdown() {
+        let text =
+            r#"{"project":{"criticalPaths":["src/**"]},"harness":{"scribeOwnsMarkdown":true}}"#;
+        let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+        let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+        let settings = build_claude_settings(&config, &plan, &[])
+            .ok()
+            .and_then(|s| s.stringify(Some(2)))
+            .unwrap_or_default();
+        let guard = settings.find("navori: critical-paths-guard");
+        let no_markdown = settings.find("navori: implementer-no-markdown");
+        assert!(guard.is_some() && no_markdown.is_some(), "{settings}");
+        assert!(guard < no_markdown, "{settings}");
+    }
 }

@@ -1,6 +1,6 @@
 ---
 name: acli-comment-channel
-description: Use when publisher drafts or updates a Jira comment through acli.
+description: Use when the main session drafts or updates a Jira comment through acli.
 metadata:
   type: tool
   maxWords: 150

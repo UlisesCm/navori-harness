@@ -8,7 +8,7 @@ mod support;
 use navori_core::render::pi_extension::render_pi_extension;
 use navori_core::render::pi_owned::{
     PiControls, PiManifest, PiManifestHook, owns_pi_agent, owns_pi_manifest, owns_pi_source,
-    pi_manifest_schema_version, serialize_pi_agent, serialize_pi_manifest,
+    pi_manifest_schema_version, serialize_pi_agent, serialize_pi_manifest, serialize_pi_source,
 };
 use navori_core::render::pi_roles::{
     PI_PARENT_ROLES, PI_ROLE_NAMES, pi_knowledge_grants, pi_role_tools,
@@ -100,7 +100,7 @@ proptest! {
         prop_assert_eq!(reply, json!(tools));
         // The extension itself is compared against `dist` by the oracle's Pi cases: rendered from
         // the sources, `serializeAnonymousFunction` gives other bytes than the bundle (D29).
-        let rust = render_pi_extension(&ids.into_iter().map(str::to_owned).collect::<Vec<_>>(), &grants);
+        let rust = render_pi_extension(&ids.into_iter().map(str::to_owned).collect::<Vec<_>>(), &grants, None);
         prop_assert!(owns_pi_source(&rust));
     }
 }
@@ -293,7 +293,8 @@ proptest! {
 // Covers: R67, R68
 #[test]
 fn pi_source_ownership_matches_ts() -> Result<(), String> {
-    let source = render_pi_extension(&[], &Vec::new());
+    assert!(support::declared("pi-source-hash-ownership"));
+    let source = render_pi_extension(&[], &Vec::new(), None);
     for text in [
         source.clone(),
         source.replacen("const ", "const  ", 1),
@@ -304,6 +305,17 @@ fn pi_source_ownership_matches_ts() -> Result<(), String> {
         if reply[2] != json!(owns_pi_source(&text)) {
             return Err(format!("ownsPiSource differs: ts {}", reply[2]));
         }
+    }
+    // Divergence `pi-source-hash-ownership`: a source whose hash is right but that does not parse
+    // is foreign for the pinned TS (it parses with Node) and owned by Rust (the hash alone).
+    let unparseable = serialize_pi_source("export const broken = ;");
+    let reply = NODE.ask(&json!({ "op": "owns", "text": unparseable }))?;
+    if reply[2] != json!(false) || !owns_pi_source(&unparseable) {
+        return Err(format!(
+            "expected the declared deviation: ts {}, rust {}",
+            reply[2],
+            owns_pi_source(&unparseable)
+        ));
     }
     Ok(())
 }

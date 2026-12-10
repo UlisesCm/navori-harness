@@ -590,9 +590,10 @@ const ROWS: readonly ContractRow[] = [
   // Covers: R15
   {
     id: "publisher never reruns a gate the cache already covers",
-    file: claude("tiers", ".claude/agents/publisher.md"),
+    // Spec 0075 R9: the publish skill replaced the publisher role.
+    file: claude("tiers", ".claude/skills/publish/SKILL.md"),
     squash: true,
-    tokens: ["never rerun a gate the cache already covers"],
+    tokens: ["Gate evidence trusted; do not rerun it."],
   },
   {
     id: "implementer: su verde de navori gate fast alimenta la sonda de pre-commit",

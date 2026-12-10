@@ -1,7 +1,8 @@
 //! `navori_core::diagnose::doctor_user_scope` against the TS `doctor` user-scope scans (spec 0060
 //! T23 slice 5e4): `scanGlobalLayerLeftovers`, `scanForeignHarness`, and the conditions under
-//! which the scans that stay in the TS (`scanOtelReceiver`, `scanPiHealth`, `scanOperationalTools`,
-//! `scanCodegraphWiring`) apply.
+//! which the scans that stay in the TS (`scanOtelReceiver`, `scanOperationalTools`,
+//! `scanCodegraphWiring`) apply, and `scanPiHealth` (ported; its `pi --version` probe is injected on
+//! both sides).
 //!
 //! Every case builds a hermetic machine under one temp dir: a `HOME` of its own (`os.homedir` is
 //! pinned to it on the TS side), a `bin/` of nothing and a `sys/` with only `git`, a process working
@@ -14,16 +15,18 @@
 mod support;
 
 use std::ffi::OsString;
+use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use navori_core::config::{self, Config};
 use navori_core::diagnose::doctor_machine::Host;
 use navori_core::diagnose::doctor_user_scope::{
-    ForeignConflict, ForeignHarnessReport, GlobalLeftover, TsOnlyScan, doctor_ts_only_scans,
-    scan_foreign_harness, scan_global_layer_leftovers,
+    ForeignConflict, ForeignHarnessReport, GlobalLeftover, MIN_PI_VERSION, PiHealth, TsOnlyScan,
+    doctor_ts_only_scans, scan_foreign_harness, scan_global_layer_leftovers, scan_pi_health,
 };
-use navori_core::process::RealRunner;
+use navori_core::process::{Failure, Output, ProcessRunner, RealRunner, Request};
 use navori_core::workspace::patterns::Unmodeled;
 use serde_json::{Map, Value, json};
 use support::{Shared, cli_module};
@@ -68,11 +71,11 @@ await run('tsOnly', async () => {
   const ops = d.scanOperationalTools(request.dir, cfg);
   return {
     otel: (await d.scanOtelReceiver(cfg, { port: 1 })) !== null,
-    pi: pi.scanPiHealth(request.dir, cfg, () => null) !== null,
     operational: Boolean(ops.tgrep || ops.codegraph || ops.engram),
     wiring: cw.scanCodegraphWiring(request.dir, cfg) !== null,
   };
 });
+await run('piHealth', () => pi.scanPiHealth(request.dir, cfg, () => request.piVersion ?? null));
 return out;
 "#,
 );
@@ -112,6 +115,9 @@ struct Case {
     no_home: bool,
     /// `scanForeignHarness`'s `claudeDir` option.
     claude_dir: Option<&'static str>,
+    /// The version token `pi --version` yields on both sides (the TS probe is injected, so it
+    /// must already be a bare token); `None` is a Pi that is not installed.
+    pi_version: Option<&'static str>,
     /// Scans the Rust port must decline for this case.
     delegates: &'static [&'static str],
     /// Scans whose reply must be non-trivial here (guards against a vacuous comparison).
@@ -130,6 +136,7 @@ fn case(name: &'static str, config: Value) -> Case {
         git_init: false,
         no_home: false,
         claude_dir: None,
+        pi_version: None,
         delegates: &[],
         hits: &[],
     }
@@ -166,6 +173,10 @@ impl Case {
     }
     fn claude_dir(mut self, dir: &'static str) -> Self {
         self.claude_dir = Some(dir);
+        self
+    }
+    fn pi_version(mut self, version: &'static str) -> Self {
+        self.pi_version = Some(version);
         self
     }
     fn hits(mut self, scans: &'static [&'static str]) -> Self {
@@ -340,6 +351,36 @@ fn report_json(report: Option<ForeignHarnessReport>) -> Value {
     })
 }
 
+/// A `pi` whose `--version` prints a fixed text (`None`: Pi is not installed); no other program
+/// starts.
+struct FakePi(Option<&'static str>);
+
+impl ProcessRunner for FakePi {
+    fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
+        match self.0 {
+            Some(version) if request.program == "pi" && request.args == ["--version"] => {
+                Ok(Output {
+                    status: ExitStatus::from_raw(0),
+                    stdout: version.as_bytes().to_vec(),
+                })
+            }
+            _ => Err(Failure::Spawn(std::io::Error::other("no pi"))),
+        }
+    }
+}
+
+fn pi_health_json(health: Option<PiHealth>) -> Value {
+    health.map_or(Value::Null, |h| {
+        json!({
+            "versionUnverified": h.version_unverified
+                .map(|found| json!({ "found": found, "min": MIN_PI_VERSION })),
+            "powershellDefault": h.powershell_default,
+            "foreignExtensions": h.foreign_extensions,
+            "piMapMigration": h.pi_map_migration,
+        })
+    })
+}
+
 /// A scan name with the Rust answer (`Err` = the port declines).
 type Scan = (&'static str, Result<Value, Unmodeled>);
 
@@ -367,11 +408,16 @@ fn rust_scans(case: &Case, machine: &Machine) -> Result<Vec<Scan>, String> {
         let has = |scan| scans.contains(&scan);
         json!({
             "otel": has(TsOnlyScan::OtelReceiver),
-            "pi": has(TsOnlyScan::PiHealth),
             "operational": has(TsOnlyScan::OperationalTools),
             "wiring": has(TsOnlyScan::CodegraphWiring),
         })
     });
+    let pi = FakePi(case.pi_version);
+    let pi_host = Host {
+        env: &env,
+        process_cwd: &machine.cwd,
+        runner: &pi,
+    };
     Ok(vec![
         (
             "leftovers",
@@ -382,6 +428,10 @@ fn rust_scans(case: &Case, machine: &Machine) -> Result<Vec<Scan>, String> {
             scan_foreign_harness(&host, &root, &cfg, claude_dir.as_deref()).map(report_json),
         ),
         ("tsOnly", ts_only),
+        (
+            "piHealth",
+            scan_pi_health(&pi_host, &root, &cfg).map(pi_health_json),
+        ),
     ])
 }
 
@@ -420,6 +470,7 @@ fn check_in(case: &Case, machine: &Machine) -> Result<(), String> {
         "dir": machine.root, "home": machine.home, "cwd": machine.cwd,
         "path": machine.path_text(), "env": env, "noHome": case.no_home,
         "claudeDir": case.claude_dir.map(|d| machine.fill(d)),
+        "piVersion": case.pi_version,
     }))?;
     let mut failures = Vec::new();
     for (scan, rust) in scans {
@@ -935,7 +986,8 @@ fn ts_only_scans_follow_the_ts_conditions() -> Result<(), String> {
         case("none", json!({})),
         case("audit-always", json!({ "audit": { "mode": "always" } })).hits(&["tsOnly"]),
         case("audit-other-mode", json!({ "audit": { "mode": "opt-in" } })),
-        case("pi-engine", json!({ "engines": ["claude", "pi"] })).hits(&["tsOnly"]),
+        // Pi health is ported: the Pi engine no longer makes any scan stay in the TS.
+        case("pi-engine", json!({ "engines": ["claude", "pi"] })),
         case("codex-engine", json!({ "engines": ["claude", "codex"] })),
         case("tgrep", plugin("tgrep", json!(true))).hits(&["tsOnly"]),
         case("engram", plugin("engram", json!(true))).hits(&["tsOnly"]),
@@ -950,4 +1002,77 @@ fn ts_only_scans_follow_the_ts_conditions() -> Result<(), String> {
         )
         .hits(&["tsOnly"]),
     ])
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cases: scanPiHealth
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn pi_health_follows_the_ts() -> Result<(), String> {
+    let pi = json!({ "engines": ["claude", "pi"] });
+    let cases = [
+        // Not a Pi project: `null` on both sides.
+        case("pi-off", json!({})).pi_version("0.1.0"),
+        case("pi-clean", pi.clone()).pi_version("1.4.0"),
+        case("pi-absent", pi.clone()),
+        case("pi-old-version", pi.clone())
+            .pi_version("1.0.99")
+            .hits(&["piHealth"]),
+        case("pi-prerelease", pi.clone())
+            .pi_version("1.2.0-beta.1")
+            .hits(&["piHealth"]),
+        case("pi-build-suffix", pi.clone()).pi_version("2.0.0+local"),
+        // `defaultTools`: user settings (HOME), the project over them, `-powershell` turning it off.
+        case("pi-powershell-user", pi.clone())
+            .home(
+                ".pi/agent/settings.json",
+                r#"{"defaultTools":["bash","+powershell"]}"#,
+            )
+            .hits(&["piHealth"]),
+        case("pi-powershell-agent-dir", pi.clone())
+            .env("PI_CODING_AGENT_DIR", "{base}/agent")
+            .home(
+                ".pi/agent/settings.json",
+                r#"{"defaultTools":["powershell"]}"#,
+            )
+            .base("agent/settings.json", r#"{"defaultTools":["powershell"]}"#)
+            .hits(&["piHealth"]),
+        case("pi-powershell-project-wins", pi.clone())
+            .home(".pi/agent/settings.json", r#"{"defaultTools":["powershell"]}"#)
+            .repo(".pi/settings.json", r#"{"defaultTools":["read"]}"#),
+        case("pi-powershell-disabled", pi.clone()).repo(
+            ".pi/settings.json",
+            r#"{"defaultTools":["powershell","-powershell"]}"#,
+        ),
+        case("pi-powershell-project-not-a-list", pi.clone())
+            .home(".pi/agent/settings.json", r#"{"defaultTools":["+powershell"]}"#)
+            .repo(".pi/settings.json", r#"{"defaultTools":[1]}"#)
+            .hits(&["piHealth"]),
+        // Settings that are not an object read as absent.
+        case("pi-settings-array", pi.clone())
+            .repo(".pi/settings.json", r#"["powershell"]"#)
+            .home(".pi/agent/settings.json", "not json"),
+        // Foreign extensions: the directory (minus navori.ts) and the project setting.
+        case("pi-foreign-extensions", pi.clone())
+            .repo(".pi/extensions/navori.ts", "")
+            .repo(".pi/extensions/zeta.ts", "")
+            .repo(
+                ".pi/settings.json",
+                r#"{"extensions":["npm:b","+builtin:x","-builtin:y","builtin:z",".pi/extensions/zeta.ts","-npm:a"]}"#,
+            )
+            .hits(&["piHealth"]),
+        case("pi-only-navori-extension", pi.clone()).repo(".pi/extensions/navori.ts", ""),
+        // `models.codexMap` without `models.piMap`.
+        case(
+            "pi-map-migration",
+            json!({ "engines": ["pi"], "models": { "codexMap": { "opus": "gpt-5" } } }),
+        )
+        .hits(&["piHealth"]),
+        case(
+            "pi-map-defined",
+            json!({ "engines": ["pi"], "models": { "codexMap": { "opus": "gpt-5" }, "piMap": {} } }),
+        ),
+    ];
+    run_all(&cases)
 }

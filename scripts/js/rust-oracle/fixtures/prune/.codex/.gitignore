@@ -1,0 +1,3 @@
+# navori:managed start id="nested-gitignore-harness" hash="00000000" version="0.12.2" source="@navori/core"
+progress/
+# navori:managed end id="nested-gitignore-harness"

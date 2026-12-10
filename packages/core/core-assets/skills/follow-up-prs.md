@@ -12,7 +12,7 @@ metadata:
 ## When to use this skill
 
 On demand, in the CURRENT repo: you resume a session with open PRs, or
-`publisher` just reported a red check. The cycle ends at the PR URL; this
+the `publish` skill just reported a red check. The cycle ends at the PR URL; this
 skill reads what happened after it.
 
 ## Procedure
@@ -50,8 +50,8 @@ unblocks it, and don't invent a fix in the diff.
 
 **5 · Turn each finding into an encargo:** one line per `CHANGES_REQUESTED` or unanswered
 comment — `file:line`, what it asks, and the smallest change that covers it. **Implement
-nothing here**: the user picks what gets attacked. **A reply to the comment is `publisher`'s
-job**<!-- navori:if onPi --> (on Pi, this session following `.pi/agents/publisher.md`)<!-- /navori:if --> — hand it the thread and the text; this skill never posts one.
+nothing here**: the user picks what gets attacked. **A reply to the comment follows the `publish`
+skill's comment contract** — this skill never posts one.
 
 ## Hard rules
 

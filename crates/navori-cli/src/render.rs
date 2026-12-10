@@ -12,9 +12,17 @@
 //! An apply is planned in preview first, so a step that delegates does so before any write. It
 //! also delegates when `refreshRepoName` would rewrite `~/.navori/registry.json` (the TS sorts it
 //! with `localeCompare`) or when `HOME` is not usable, both before any output or effect.
+//!
+//! Presentation never decides the route: a terminal, `FORCE_COLOR` or `CI` do not delegate
+//! (the pinned TS would write a harness older than the native one for the same repo, e.g. #1610).
+//! The human report is the plain text of the core with the clack glyph painted when stdout is a
+//! terminal that takes colour ([`crate::clack::stdout_colors`]); the TS also coloured the status
+//! symbols, and with `FORCE_COLOR` or `CI` but no terminal it coloured everything, while this
+//! prints plain text. The tree, the exit code and the text do not change. Other paths still
+//! delegate (see above); only presentation does not.
 
 use std::ffi::OsString;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
@@ -49,6 +57,8 @@ pub struct RenderArgs {
     pub apply: bool,
     /// `--force`.
     pub force: bool,
+    /// `--prune`: the disabled engines' outputs (`--all`'s registry prune is its own flag).
+    pub prune: bool,
 }
 
 impl RenderArgs {
@@ -83,63 +93,96 @@ pub(crate) fn resolve(base: &Path, value: &Path) -> PathBuf {
     out
 }
 
-/// Parses `args` (`render …`) against the entry's flags, resolving `--cwd` against `base`.
-/// `None` delegates.
-#[must_use]
-pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<RenderArgs> {
+/// Every flag of `render` the native subset knows, as parsed strictly from the argv.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Flags {
+    /// `--cwd`'s value, unresolved (`--all` ignores it, as the TS does).
+    pub(crate) cwd: Option<OsString>,
+    pub(crate) dry_run: bool,
+    pub(crate) json: bool,
+    pub(crate) apply: bool,
+    pub(crate) force: bool,
+    pub(crate) all: bool,
+    pub(crate) prune: bool,
+    pub(crate) verbose: bool,
+}
+
+/// Parses `args` (`render …`) against the entry's flags. `None` delegates.
+pub(crate) fn parse_flags(args: &[OsString], entry: &Command) -> Option<Flags> {
     let declared = |name: &str| entry.flags.iter().any(|flag| flag == name);
     let mut parser = lexopt::Parser::from_args(args.iter().cloned());
     match parser.next().ok()?? {
         Arg::Value(value) if value == "render" => {}
         _ => return None,
     }
-    let mut cwd: Option<OsString> = None;
-    let mut dry_run = false;
-    let mut json = false;
-    let mut apply = false;
-    let mut force = false;
+    let mut flags = Flags::default();
     while let Some(arg) = parser.next().ok()? {
         let Arg::Long(name) = arg else {
             return None;
         };
         match name {
-            "cwd" if declared("cwd") && cwd.is_none() => {
+            "cwd" if declared("cwd") && flags.cwd.is_none() => {
                 let value = parser.value().ok()?;
                 let text = value.to_str()?;
                 if text.is_empty() || text.starts_with('-') {
                     return None;
                 }
-                cwd = Some(value);
+                flags.cwd = Some(value);
             }
-            "dry-run" if declared("dry-run") && !dry_run => {
+            "dry-run" if declared("dry-run") && !flags.dry_run => {
                 parser.optional_value().is_none().then_some(())?;
-                dry_run = true;
+                flags.dry_run = true;
             }
-            "json" if declared("json") && !json => {
+            "json" if declared("json") && !flags.json => {
                 parser.optional_value().is_none().then_some(())?;
-                json = true;
+                flags.json = true;
             }
-            "apply" if declared("apply") && !apply => {
+            "apply" if declared("apply") && !flags.apply => {
                 parser.optional_value().is_none().then_some(())?;
-                apply = true;
+                flags.apply = true;
             }
-            "force" if declared("force") && !force => {
+            "force" if declared("force") && !flags.force => {
                 parser.optional_value().is_none().then_some(())?;
-                force = true;
+                flags.force = true;
+            }
+            "all" if declared("all") && !flags.all => {
+                parser.optional_value().is_none().then_some(())?;
+                flags.all = true;
+            }
+            "prune" if declared("prune") && !flags.prune => {
+                parser.optional_value().is_none().then_some(())?;
+                flags.prune = true;
+            }
+            "verbose" if declared("verbose") && !flags.verbose => {
+                parser.optional_value().is_none().then_some(())?;
+                flags.verbose = true;
             }
             _ => return None,
         }
     }
-    let cwd = match cwd {
+    Some(flags)
+}
+
+/// Parses `args` (`render …`) of a single-repo render, resolving `--cwd` against `base`. `--all`
+/// is not this path's: `None` delegates (it has its own, see [`crate::render_all`]). `--verbose`
+/// without `--all` is accepted and ignored, as in the TS (its `run` only reads it under `--all`).
+#[must_use]
+pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<RenderArgs> {
+    let flags = parse_flags(args, entry)?;
+    if flags.all {
+        return None;
+    }
+    let cwd = match flags.cwd {
         Some(value) => resolve(base, Path::new(&value)),
         None => base.to_path_buf(),
     };
     Some(RenderArgs {
         cwd,
-        dry_run,
-        json,
-        apply,
-        force,
+        dry_run: flags.dry_run,
+        json: flags.json,
+        apply: flags.apply,
+        force: flags.force,
+        prune: flags.prune,
     })
 }
 
@@ -189,8 +232,8 @@ pub fn gate(call: &NativeCall<'_>, base: &Path) -> Option<Admitted> {
 
 /// Whether the TS human report would print without any escape: picocolors (`isColorSupported`)
 /// and `util.styleText` (clack) both off. Only a non-TTY stdout without `FORCE_COLOR` and without
-/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies; a terminal always delegates, so
-/// the colored report stays the TS's.
+/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies. `render` no longer asks (see the
+/// module doc); `adopt` still does, and `sync` and `remove` call it with `stdout_tty = false`.
 #[must_use]
 pub fn colorless(var: impl Fn(&str) -> Option<OsString>, stdout_tty: bool) -> bool {
     let set = |name: &str| var(name).is_some_and(|value| !value.is_empty());
@@ -281,17 +324,21 @@ pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
 
 /// What an apply printed besides the report: the error that stopped it, or the stderr of
 /// `recordHarnessVersionIfWritten`.
+///
+/// `backups` is the store of the whole process: `render --all` passes ONE for the batch so two
+/// repos with the same directory name never share a snapshot folder (#82); a single repo makes
+/// its own.
 pub(crate) fn apply_render(
     cwd: &Path,
     config: &Config,
     options: &RenderOptions,
+    backups: &mut BackupStore,
 ) -> Result<(RenderPlan, String), String> {
     let mut fs = RealFs::default();
-    let mut backups = BackupStore::new(backup_root(), std::process::id());
     let now = local_now();
     let mut apply = Apply {
         fs: &mut fs,
-        backups: &mut backups,
+        backups,
         now: &now,
     };
     match run_render(&DiskView(cwd), config, cwd, options, Some(&mut apply)) {
@@ -356,6 +403,9 @@ pub(crate) fn refuse_conflicts(
 /// delegates does so before the first byte of output or the first write.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
+    if parse_flags(call.args, call.entry).is_some_and(|flags| flags.all) {
+        return crate::render_all::run(call.entry, call.args);
+    }
     let Ok(base) = std::env::current_dir() else {
         return Outcome::Delegate;
     };
@@ -371,14 +421,6 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     if !conflicts.is_empty() {
         return refuse_conflicts("render", &admitted.config, admitted.args.json, &conflicts);
     }
-    if !json
-        && !colorless(
-            |name| std::env::var_os(name),
-            std::io::stdout().is_terminal(),
-        )
-    {
-        return Outcome::Delegate;
-    }
     let preview_only = admitted.args.preview();
     let cwd = admitted.args.cwd;
     let Some(cwd_text) = cwd.to_str() else {
@@ -386,6 +428,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     };
     let options = RenderOptions {
         force: admitted.args.force,
+        prune: admitted.args.prune,
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
@@ -409,7 +452,12 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         }
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
-        match apply_render(&cwd, &admitted.config, &options) {
+        // A single repo keeps its own rule: a drifted registry name delegates (above) and
+        // `registry_needs_refresh` reads an unreadable registry as empty like the TS. Switching to
+        // `repo_registry::refresh_name` would delegate on that unreadable registry instead, which
+        // is stricter than the TS, so only `--all` (which needs the write) uses it.
+        let mut backups = BackupStore::new(backup_root(), std::process::id());
+        match apply_render(&cwd, &admitted.config, &options, &mut backups) {
             Ok((plan, record)) => {
                 stderr = record;
                 plan
@@ -418,8 +466,10 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
                 // The TS printed its intro before failing; the error itself escapes citty as an
                 // uncaught exception with a stack trace, which Rust does not reproduce.
                 if !json {
-                    let _ = std::io::stdout()
-                        .write_all(Clack::from_env().intro("navori render").as_bytes());
+                    let intro = Clack::from_env().intro("navori render");
+                    let _ = std::io::stdout().write_all(
+                        crate::clack::paint(&intro, crate::clack::stdout_colors()).as_bytes(),
+                    );
                 }
                 let _ = writeln!(std::io::stderr(), "{message}");
                 return Outcome::Exit(ExitCode::FAILURE);
@@ -432,7 +482,8 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         };
         format!("{text}\n")
     } else {
-        human_report(Clack::from_env(), cwd_text, &plan)
+        let report = human_report(Clack::from_env(), cwd_text, &plan);
+        crate::clack::paint(&report, crate::clack::stdout_colors())
     };
     let _ = std::io::stderr().write_all(stderr.as_bytes());
     let _ = std::io::stdout().write_all(stdout.as_bytes());

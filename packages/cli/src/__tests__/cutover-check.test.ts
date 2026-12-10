@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -66,7 +67,14 @@ interface PostCutover {
   postCutoverHost: (env: Record<string, string | undefined>) => "ci" | "reference";
   stepInvocations: (step: { args: string[]; sharded?: boolean }, shards: number) => string[][];
   TS_ORACLE_CRATE: string;
-  postCutoverOk: (steps: Array<{ status: number }>, seconds: number) => boolean;
+  ORACLE_SHARDS: number;
+  ORACLE_MAX_SHARDS: number;
+  postCutoverOk: (
+    steps: Array<{ status: number }>,
+    seconds: number,
+    budget?: number,
+    host?: "ci" | "reference",
+  ) => boolean;
 }
 interface Areas {
   PERMANENT_DELEGATION: Delegation[];
@@ -202,18 +210,21 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("sync y remove sin sus banderas quedan excusados como prompt interactivo, con los flags exactos del manifiesto", async () => {
+  it("sync y remove preguntan en nativo: sin requires en el manifiesto ni entrada en la lista; sync declara --interactive (0067)", async () => {
     const { readFileSync } = await import("node:fs");
     const manifest = JSON.parse(readFileSync(join(root, "crates", "ported.json"), "utf8")) as {
-      commands: Array<{ path: string[]; requires?: string[][] }>;
+      commands: Array<{ path: string[]; flags?: string[]; requires?: string[][] }>;
     };
     for (const path of ["sync", "remove"]) {
-      const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
-      const gated = manifest.commands.find((c) => c.path.join(" ") === path);
-      expect(entry?.reason).toContain("prompt interactivo de clack");
-      expect([...(entry?.unless ?? [])].sort()).toEqual((gated?.requires ?? []).flat().sort());
-      expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
+      const entry = manifest.commands.find((c) => c.path.join(" ") === path);
+      expect(entry?.requires).toBeUndefined();
+      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
     }
+    const sync = manifest.commands.find((c) => c.path.join(" ") === "sync");
+    expect(sync?.flags).toContain("interactive");
+    // --workspace is still debt: transitional, not permanent
+    const debt = areas.TRANSITIONAL_DELEGATION.commands.find((c) => c.path.join(" ") === "sync");
+    expect(debt?.flags).toEqual(["workspace"]);
   });
 
   // Covers: R20 (enmienda: hooks shell permanentes)
@@ -237,6 +248,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "audit-mode-close",
       "audit-mode-trigger",
       "bash-outcome-watch",
+      "critical-paths-guard",
       "engram-write-guard",
       "managed-drift-watch",
       "master-accept-confirm",
@@ -247,14 +259,13 @@ describe("cutover-check (spec 0062 T8)", () => {
       "worktree-reclaim",
     ]);
     const inventory = areas.hookInventory();
-    const deferred = ["bash-outcome-watch", "routing-watch"];
+    const decidedIn1701 = ["bash-outcome-watch", "routing-watch"];
     for (const entry of areas.PERMANENT_SHELL_HOOKS) {
       expect(inventory).toContain(entry.hook);
       expect(entry.reason).not.toBe("");
-      // A deferred entry says so and points at the issue that revisits it.
-      if (deferred.includes(entry.hook)) {
-        expect(entry.reason).toMatch(/^diferido después de 0\.13;/);
-        expect(entry.reason).toContain("#1701");
+      // #1701 settled these two as permanent shell: the reason says so and cites the decision.
+      if (decidedIn1701.includes(entry.hook)) {
+        expect(entry.reason).toMatch(/^shell permanente \(#1701\):/);
       }
     }
     expect(areas.permanentShellHook("guard-destructive")).toBe(false);
@@ -276,12 +287,12 @@ describe("cutover-check (spec 0062 T8)", () => {
       ],
     };
     over.versionMs = cutover.VERSION_BUDGET_MS + 1;
-    over.postCutover = { ok: true, seconds: cutover.POST_CUTOVER_BUDGET_S + 1 };
+    over.postCutover = { ok: true, seconds: cutover.POST_CUTOVER_CI_BUDGET_S + 1, host: "ci" };
     expect(cutover.cutoverFindings(over).map((f) => f.detail)).toEqual([
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 301 s > 300 s",
+      "check:post-cutover took 1301 s > 1300 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -385,13 +396,14 @@ describe("cutover-check (spec 0062 T8)", () => {
     const ceilings = Object.fromEntries(
       cutover.R17_DEBT.map((d) => [`${d.engine}/${d.scenario}/${d.hook}`, d.maxMs]),
     );
-    // measured p95 x 1.5, rounded up, on the slower scenario of each pair (comparable run on H)
-    expect(ceilings["claude/SessionStart/session-start-context.sh"]).toBe(114);
+    // spec 0072 R1: worst p95 of six comparable CI runs x 1.5, rounded up, slower scenario of
+    // each pair
+    expect(ceilings["claude/SessionStart/session-start-context.sh"]).toBe(12);
     for (const grep of ["Grep", "NoGrep"]) {
-      expect(ceilings[`claude/BashLong6k${grep}/guard-destructive.sh`]).toBe(15);
-      expect(ceilings[`claude/BashLong40k${grep}/guard-destructive.sh`]).toBe(19);
-      expect(ceilings[`pi/BashLong6k${grep}/guard-destructive.sh`]).toBe(18);
-      expect(ceilings[`pi/BashLong40k${grep}/guard-destructive.sh`]).toBe(23);
+      expect(ceilings[`claude/BashLong6k${grep}/guard-destructive.sh`]).toBe(14);
+      expect(ceilings[`claude/BashLong40k${grep}/guard-destructive.sh`]).toBe(18);
+      expect(ceilings[`pi/BashLong6k${grep}/guard-destructive.sh`]).toBe(13);
+      expect(ceilings[`pi/BashLong40k${grep}/guard-destructive.sh`]).toBe(19);
     }
     const cell = {
       engine: "pi",
@@ -412,23 +424,26 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 300 s en la máquina de referencia y 600 s en CI, según el host del registro", () => {
-    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(300);
-    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(600);
-    expect(cutover.postCutoverBudget("ci")).toBe(600);
-    expect(cutover.postCutoverBudget("reference")).toBe(300);
-    // a record without a host predates the field: the stricter budget applies
-    expect(cutover.postCutoverBudget(undefined)).toBe(300);
+  it("R18 vale 400 s en la máquina de referencia y 1300 s en CI, según el host del registro", () => {
+    expect(cutover.POST_CUTOVER_BUDGET_S).toBe(400);
+    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(1300);
+    expect(cutover.postCutoverBudget("ci")).toBe(1300);
+    expect(cutover.postCutoverBudget("reference")).toBe(400);
+    // a record without a host predates the field: the reference budget applies
+    expect(cutover.postCutoverBudget(undefined)).toBe(400);
     const ci = ready();
-    ci.postCutover = { ok: true, seconds: 599, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1299, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
-    ci.postCutover = { ok: true, seconds: 601, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1301, host: "ci" };
     expect(cutover.cutoverFindings(ci).map((f) => f.detail)).toEqual([
-      "check:post-cutover took 601 s > 600 s",
+      "check:post-cutover took 1301 s > 1300 s",
     ]);
     const local = ready();
-    local.postCutover = { ok: true, seconds: 301, host: "reference" };
-    expect(cutover.cutoverFindings(local).map((f) => f.check)).toEqual(["R18"]);
+    // off CI the budget only warns (#1920): a green local run over 400 s is no finding
+    local.postCutover = { ok: true, seconds: 501, host: "reference" };
+    expect(cutover.cutoverFindings(local)).toEqual([]);
+    local.postCutover = { ok: true, seconds: 501 };
+    expect(cutover.cutoverFindings(local)).toEqual([]);
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "true" })).toBe("ci");
     expect(post.postCutoverHost({})).toBe("reference");
     expect(post.postCutoverHost({ GITHUB_ACTIONS: "false" })).toBe("reference");
@@ -446,6 +461,13 @@ describe("cutover-check (spec 0062 T8)", () => {
     ]);
     const fmt = post.STEPS[0];
     expect(fmt && post.stepInvocations(fmt, 3)).toEqual([fmt?.args]);
+  });
+
+  // Covers: R18
+  it("el oráculo de hooks corre a lo sumo 5 rebanadas a la vez, para no agotar el plazo de las sondas nativas", () => {
+    expect(post.ORACLE_MAX_SHARDS).toBe(5);
+    expect(post.ORACLE_SHARDS).toBe(Math.min(availableParallelism(), 5));
+    expect(post.ORACLE_SHARDS).toBeGreaterThanOrEqual(1);
   });
 
   // Covers: R18
@@ -479,9 +501,13 @@ describe("cutover-check (spec 0062 T8)", () => {
     const tsSuite = (s: { cmd: string; args: string[] }): boolean =>
       s.cmd === "bun" && (s.args.includes("test") || s.args.includes("test:coverage"));
     expect(post.STEPS.some(tsSuite)).toBe(false);
-    expect(post.postCutoverOk([{ status: 0 }], 300)).toBe(true);
-    expect(post.postCutoverOk([{ status: 0 }], 300.5)).toBe(false);
+    // CI enforces the budget; locally (#1920) it only warns, and a red step is red everywhere
+    expect(post.postCutoverOk([{ status: 0 }], 600, 600, "ci")).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 600.5, 600, "ci")).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }], 400)).toBe(true);
+    expect(post.postCutoverOk([{ status: 0 }], 578, 400, "reference")).toBe(true);
     expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10)).toBe(false);
+    expect(post.postCutoverOk([{ status: 0 }, { status: 1 }], 10, 600, "ci")).toBe(false);
   });
 
   // Covers: R20
@@ -494,10 +520,6 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "registry",
       "doctor",
-      "backup restore",
-      "migrations restore",
-      "sync",
-      "remove",
     ]);
     for (const entry of areas.PERMANENT_DELEGATION.slice(0, 5)) expect(entry.subtree).toBe(true);
     expect(areas.PERMANENT_DELEGATION[5]?.flags).toEqual(["json"]);
@@ -519,14 +541,14 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20 (T24)
-  it("restore sin --yes queda delegado en tiempo de ejecución con motivo, sin excusar el subcomando ni sus banderas", () => {
-    for (const path of ["backup restore", "migrations restore"]) {
-      const entry = areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === path);
-      expect(entry?.unless).toEqual(["yes"]);
-      expect(entry?.reason).toContain("prompt interactivo de clack");
-      expect(areas.permanentlyDelegated(path.split(" "))).toBe(false);
-      expect(areas.permanentlyDelegated(path.split(" "), "yes")).toBe(false);
-      expect(areas.permanentlyDelegated(path.split(" "), "cwd")).toBe(false);
+  it("ningún prompt queda delegado en tiempo de ejecución: restore, remove y sync ya preguntan nativo (0067)", () => {
+    expect(areas.PERMANENT_DELEGATION.some((e) => e.unless !== undefined)).toBe(false);
+    // backup restore, migrations restore, remove and sync left the list: neither delegated nor `unless`
+    for (const path of ["backup restore", "migrations restore", "remove", "sync"]) {
+      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      for (const flag of [undefined, "yes", "cwd"]) {
+        expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);
+      }
     }
     expect(() =>
       areas.validateDelegation([{ path: ["x"], unless: ["yes"], flags: ["json"], reason: "r" }]),
@@ -640,7 +662,7 @@ describe("cutover-check (spec 0062 T8)", () => {
   it("la lista transitoria real lleva motivo en cada entrada, no repite la permanente y deja en sombra solo hooks de Claude", () => {
     const list = areas.TRANSITIONAL_DELEGATION;
     for (const entry of [...list.commands, ...list.hooks]) expect(entry.reason.trim()).not.toBe("");
-    expect(list.hooks).toEqual([]);
+    expect(list.hooks.map((h) => h.hook).sort()).toEqual(["autonomy-guard"]);
     expect(() =>
       areas.validateTransitional({ commands: [{ path: ["master"], reason: "r" }], hooks: [] }),
     ).toThrow(/repeats PERMANENT_DELEGATION/);

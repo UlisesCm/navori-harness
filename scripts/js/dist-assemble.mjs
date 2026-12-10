@@ -147,12 +147,35 @@ export function unpackLegacy(tarball, pin, target, ported, stamp) {
   }
 }
 
+/**
+ * Normalizes `npm pack --json` output: npm 11 prints an array of entries, npm 12 an object keyed by
+ * package name (#1951).
+ * @param {unknown} parsed the parsed stdout
+ * @returns {Array<Record<string, unknown>>}
+ */
+export function packEntries(parsed) {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed !== null && typeof parsed === "object") return Object.values(parsed);
+  throw new Error(`npm pack --json returned an unexpected shape: ${parsed === null ? "null" : typeof parsed}`);
+}
+
+/**
+ * The tarball filename from `npm pack --json` stdout, which must hold exactly one entry.
+ * @param {string} stdout
+ * @returns {string}
+ */
+function packedFilename(stdout) {
+  const entries = packEntries(JSON.parse(stdout));
+  if (entries.length !== 1) throw new Error(`npm pack --json returned ${entries.length} entries, expected 1`);
+  return String(entries[0].filename);
+}
+
 /** Downloads the pinned legacy package with `npm pack` into `dir` and returns the tarball's path. */
 export function fetchLegacy(pin, dir) {
   const spec = `${LEGACY_PACKAGE}@${pin.version}`;
   const pack = spawnSync("npm", ["pack", spec, "--pack-destination", dir, "--json"], { encoding: "utf8" });
   if (pack.status !== 0) throw new Error(`npm pack ${spec} failed: ${pack.stderr}`);
-  return join(dir, JSON.parse(pack.stdout)[0].filename);
+  return join(dir, packedFilename(pack.stdout));
 }
 
 /**
@@ -498,7 +521,7 @@ export function assemble({ out, binaries, legacyTarball, pin, version = workspac
 export function pack(dir, dest) {
   const run = spawnSync("npm", ["pack", "--pack-destination", dest, "--json"], { cwd: dir, encoding: "utf8" });
   if (run.status !== 0) throw new Error(`npm pack ${dir} failed: ${run.stderr}`);
-  return join(dest, JSON.parse(run.stdout)[0].filename);
+  return join(dest, packedFilename(run.stdout));
 }
 
 /** Reads `packaging/legacy.json`, or the pin file given. */

@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 15589c01733c216df535f02b227712e98eef05d257783a7aed40cd2e061f7abc # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"qualityGate\":{\"fast\":\"pnpm lint\",\"full\":\"pnpm lint\"}}", synthetic = []

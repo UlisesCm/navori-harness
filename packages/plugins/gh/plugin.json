@@ -26,6 +26,8 @@
         "Bash(gh pr checks*)",
         "Bash(gh pr create*)",
         "Bash(gh pr comment*)",
+        "Bash(gh pr ready*)",
+        "Bash(gh pr edit*)",
         "Bash(gh repo view*)",
         "Bash(gh run list*)",
         "Bash(gh run view*)"
@@ -37,8 +39,7 @@
     {
       "id": "gh-comment-channel-publisher",
       "file": "skills/gh-comment-channel.md",
-      "recommendedAgent": "publisher",
-      "injectInto": ".claude/agents/publisher.md"
+      "injectInto": ".claude/skills/publish/SKILL.md"
     }
   ]
 }

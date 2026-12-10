@@ -8,6 +8,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+// Both lanes get the knob; only the native one reads it. These tests assert byte parity, not
+// latency (R17), so a loaded gate's probe deadline stays out of them (#1901, #1920).
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
+
 #[path = "../../navori-hooks/tests/support/codex_render.rs"]
 mod codex_render;
 
@@ -146,6 +150,7 @@ fn run(
         .current_dir(cwd)
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
         .env("HOME", home)
         .env("PWD", cwd)
         .env("TMPDIR", home)

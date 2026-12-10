@@ -97,8 +97,13 @@ plane" no longer applies. These rules hold after the cutover:
 - **The TS in `packages/cli/src` is frozen.** It is the source of `navori-legacy`, the TypeScript
   CLI the package runs for the permanent and the transitional delegation
   (`scripts/js/rust-areas.mjs`) and on platforms without a binary, and it supports the artifact
-  suites. It changes only to fix the legacy, reviewed by hand. Deleting it, and the differential
-  oracle, is deferred to a later PR (spec 0062 T10, option C).
+  suites. It changes only to fix the legacy, reviewed by hand. Deleting it is deferred to a later PR
+  (spec 0062 T10, option C).
+- **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
+  `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
+  divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
+  it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
+  stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
 - **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
   `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
   `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),
@@ -149,7 +154,15 @@ plane" no longer applies. These rules hold after the cutover:
    repository has its own Navori config and never degrades what that repository already has.
    *Why*: a workspace-level foundation must not disrupt existing repositories.
 9. **Navori generates; it does not execute** — the harness teaches agents which tools to use.
-   A human decision for each publication remains the rule.
+   A human decision for each publication remains the rule above the project's delivery level.
+   `autonomy.delivery` ([Spec 0076](../specs/0076-una-parada/spec.md)) sets how far the main
+   session of Claude Code delivers without asking: `commit`, `pr` (the default, also without the
+   key) or `merge`. With `pr` it commits, pushes the work branch and opens a draft PR into
+   `prTarget` of its own repository once `qualityGate.fast` is green for those bytes; it marks the
+   PR ready only when CI has no red outside `knownReds` and an independent background review has
+   no open high or critical finding. A PR into another base or repository, a PR born ready
+   without a full green, a subagent and every merge still ask. `merge` requires
+   `autonomy.mode: "orchestrated"` with valid consent, and the director merges as below.
    A project may opt into a narrowly scoped native Codex integration that observes host profiles
    and evaluations and can authorize one fixed PR publication, following an authenticated human
    decision and immutable scope. The engine retains its normal execution model. This exception
@@ -160,17 +173,30 @@ plane" no longer applies. These rules hold after the cutover:
    Prefer existing supported host ownership when it meets the guarantees. Any new parent client
    must enforce the same immutable scope and human-entry limit
    ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
-   `autonomy.mode: "routine"` (Pi only, [Spec 0065](../specs/0065-autonomia/spec.md)): with the
-   user's standing consent, the Pi extension answers the confirmation itself for four operations in
+   `autonomy.mode: "routine"`, designed for the Pi extension in [Spec 0065](../specs/0065-autonomia/spec.md) and not
+   shipped yet: today it is validated and grants nothing beyond `off`. As designed, with the
+   user's standing consent, the Pi extension will answer the confirmation itself for four operations in
    the project's own repository (opening a PR into a declared integration branch, commenting,
    reviewing without approving, creating an issue), only in the interactive session, only with a
    body file it read, and recording the session before the command runs. Consent lapses when the
    policy, the installed Pi harness, the host's Pi extensions or the `navori-rust` binary change.
    Merging and every other publication keep the per-operation decision; with the key present,
    publishing packages, releases, tags, administrator merges and writes to `main` are blocked.
+   The project sets its level per project, in `autonomy.mode` of its own `navori.config.json`:
+   `off` (the default: no director and no autonomous merge), `routine` or `orchestrated`. The user gives consent once
+   with `navori autonomy consent`, only from an interactive terminal and only in the main checkout.
+   The consent is stored outside the tree, bound to the git common directory and the origin
+   remote, and to hashes of `autonomy`, of the `knownReds` read from the integration branches, of
+   `.navori/flight-rules.json` and of the binary. Lowering the level applies at once; raising it or
+   any hash change needs new consent. The flight rules live in `.navori/flight-rules.json`; each
+   rule carries a dated origin and a class: (a) for the director or (c) for the repository owner. The class (c)
+   floor (`main`, `npm`, `tags`, `releases`, `accept-spec`, `change-invariant`, `level2-design`,
+   `escalation-reset`, `irreversible-or-scope`) cannot be removed or downgraded. Editing the flight
+   rules or the project config always asks. With `autonomy.mode: "orchestrated"` and valid consent, `navori merge <pr> --feature <slug>` is the only autonomous merge: it re-reads the base (an integration branch), requires the PR head to be the reviewed commit in a clean linked worktree, a sealed APPROVED review and a receipt that covers the delivery, a PR that touches neither the flight rules nor the autonomy key, and every red check in the base's `knownReds`; then it runs `gh pr merge --match-head-commit`. Only the director (the main checkout recorded at consent, with a live session lease) runs it, and every other merge form still asks. The review seal proves integrity, not independence, so every autonomous merge also needs the director's second review, logged with `navori director log --rule second-review`. Nothing in E3 takes the director lease: merge and log only renew it. In E4, `navori director status` or `navori director verify` takes it (`lease:` in the status output). With `autonomy.mode: orchestrated` the director is a session role, not an agent: the main checkout, named `director`, holding that lease. Work sessions report when they finish, get blocked or wait. The channel is the engine's own: on Claude Code, cross-session messages (`ListAgents`, `SendMessage`) and `notify_when_idle`; on Pi, files under `<director checkout>/.navori/state/director/{inbox,outbox}/`, written by `navori director report` and read by `navori director inbox` (pull only: an idle Pi session is not woken). The director verifies every report against GitHub and git (`navori director verify`) and never trusts it. Class (c) decisions go to the owner queue (`navori director queue`), and only the owner resolves them, in a terminal (`queue resolve`, `release`). The effect exists only on Claude Code and Pi; every other engine receives the doctrine (the `autonomia` block and the `director` skill, rendered only with `orchestrated`). The `autonomy-guard` hook ships in `shadow`: the shell form decides, and the native port's activation comes in E3/E4.
    This is a seatbelt against skipping a step by accident, not a boundary: the agent runs as the
-   same user and can forge a marker or publish through a script; rulesets and credentials remain
-   the boundary. Navori may run the
+   same user and can forge a marker or publish through a script; a process that forges `HOME`,
+   `GIT_DIR` or `GIT_COMMON_DIR` can read another consent store or another repository. Rulesets
+   and credentials remain the boundary. Navori may run the
    `qualityGate.fast` of **another** repository only when the user registered it with
    `navori workspace link`, the chain is flat (`isSafeGateChain`), and it runs without a shell
    (`navori gate foreign`); otherwise the commit only warns (#1097). *Why*: keep the CLI simple and
@@ -186,10 +212,11 @@ plane" no longer applies. These rules hold after the cutover:
 ## PR and verification unit
 
 The functional delivery is the unit of a PR; the milestone is the unit of verification and
-commit. A small spec fits in one PR. A larger spec is split into two to four PRs according to
-`sdd.deliveries`. Run the full gate once per PR against the exact contents to be published.
-There is no integration branch: each delivery merges into `prTarget` in its own PR; merging in
-order is recommended, not required. Master plans follow the same rules. Details and evidence: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
+commit. A small spec fits in one PR. A larger spec is split into up to
+`sdd.deliveries.maxPrsPerSpec` PRs according to `sdd.deliveries`. Run the full gate once per PR
+against the exact contents to be published. By default no integration branch exists; branches
+exist only when declared in `autonomy.integrationBranches` (never `main`). Each delivery merges
+into `prTarget` in its own PR; merging in order is recommended, not required. Master plans follow the same rules. Details and evidence: [`docs/research/distribucion-entregas-agentes.md`](research/distribucion-entregas-agentes.md).
 
 ## Admission criterion by surface
 

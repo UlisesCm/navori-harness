@@ -21,7 +21,7 @@ use crate::render::codex_skills::skill_inject_target;
 use crate::render::collect::{PendingWrite, RepoView, read_if_exists};
 use crate::render::context::Lang;
 use crate::render::frontmatter::strip_frontmatter;
-use crate::render::harness_plan::{is_agent_enabled, is_hook_enabled};
+use crate::render::harness_plan::is_hook_enabled;
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::managed_file::parse_asset;
 use crate::render::pi_roles::{
@@ -62,16 +62,17 @@ enum When {
     /// `isHookEnabled(config, id)` (`hook-bindings.ts:115/163/181`).
     Hook(&'static str),
     QualityGateFast,
-    Publisher,
     ScribeOwnsMarkdown,
     VerifyOnStop,
+    /// The project declares the `autonomy` key (spec 0073).
+    AutonomyKey,
 }
 
 const BASH: Option<&[&str]> = Some(&["bash"]);
 const WRITES: Option<&[&str]> = Some(&["bash", "edit", "write"]);
 
 /// `PI_HOOK_BINDINGS`, in table order.
-const BINDINGS: [(PiHookBinding, When); 12] = [
+const BINDINGS: [(PiHookBinding, When); 13] = [
     (
         row(
             "guard-destructive",
@@ -84,6 +85,19 @@ const BINDINGS: [(PiHookBinding, When); 12] = [
             false,
         ),
         When::Always,
+    ),
+    (
+        row(
+            "autonomy-guard",
+            "tool_call",
+            BASH,
+            "all",
+            "enforced",
+            true,
+            10_000,
+            false,
+        ),
+        When::AutonomyKey,
     ),
     (
         row(
@@ -109,7 +123,7 @@ const BINDINGS: [(PiHookBinding, When); 12] = [
             10_000,
             false,
         ),
-        When::Publisher,
+        When::Always,
     ),
     (
         row(
@@ -287,11 +301,11 @@ pub fn active_pi_hook_bindings(config: &JsValue) -> Vec<PiHookBinding> {
             When::QualityGateFast => {
                 truthy(get(config, "qualityGate").and_then(|g| get(g, "fast")))
             }
-            When::Publisher => is_agent_enabled(config, "publisher"),
             When::ScribeOwnsMarkdown => {
                 truthy(get(config, "harness").and_then(|h| get(h, "scribeOwnsMarkdown")))
             }
             When::VerifyOnStop => truthy(get(config, "hooks").and_then(|h| get(h, "verifyOnStop"))),
+            When::AutonomyKey => crate::autonomy::overlay::has_key(config),
         })
         .map(|(binding, _)| binding.clone())
         .collect()

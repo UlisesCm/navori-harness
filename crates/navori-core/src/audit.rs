@@ -64,6 +64,7 @@ const TOOLS: &[&str] = &[
 const REASONS: &[&str] = &[
     "oversize",
     "no-verify",
+    "push-base",
     "force-push-base",
     "rm-root",
     "rm-var",

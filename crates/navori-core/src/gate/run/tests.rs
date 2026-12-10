@@ -11,9 +11,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime};
 
 use super::{
-    ChainOp, ChainResult, FOREIGN_LOG_PREFIX, Prepared, parse_chain, prepare_foreign, private_log,
-    prune_foreign_logs, run_chain, run_foreign, signal_name, timestamp, tmpdir,
+    ChainOp, ChainResult, FOREIGN_LOG_PREFIX, GateKind, GateOutcome, GateRun, Prepared,
+    parse_chain, prepare_foreign, private_log, prune_foreign_logs, run_chain, run_foreign,
+    run_gate, signal_name, timestamp, tmpdir,
 };
+use crate::lockfile::LockOptions;
 use crate::process::RealRunner;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -500,6 +502,32 @@ fn a_registered_checkout_with_an_invalid_config_delegates() {
 }
 
 #[test]
+fn a_registered_checkout_whose_config_cannot_be_read_is_refused_with_node_s_text() {
+    let world = World::new("unreadable");
+    init_repo(&world.temp.path("repo"), &config(OK));
+    register(&world.temp.path("home"), &world.temp.text("repo"));
+    // A directory in place of the file (`EISDIR`), and the file gone (`ENOENT`); the path is the
+    // canonical toplevel, as `resolve(top, "navori.config.json")` is in the TS.
+    let top = fs::canonicalize(world.temp.path("repo")).expect("canonical");
+    let file = top.join("navori.config.json");
+    fs::remove_file(&file).expect("rm");
+    let shown = file.to_string_lossy().into_owned();
+    assert_eq!(
+        refusal(world.prepare("repo")),
+        format!(
+            "navori gate foreign: refused — cannot read navori.config.json (Cannot read {shown}: ENOENT: no such file or directory, open '{shown}')"
+        )
+    );
+    fs::create_dir(&file).expect("mkdir");
+    assert_eq!(
+        refusal(world.prepare("repo")),
+        format!(
+            "navori gate foreign: refused — cannot read navori.config.json (Cannot read {shown}: EISDIR: illegal operation on a directory, read)"
+        )
+    );
+}
+
+#[test]
 fn a_directory_outside_git_is_refused_with_the_cwd_as_given() {
     let world = World::new("nogit");
     let message = refusal(world.prepare("home"));
@@ -587,4 +615,161 @@ fn a_worktree_of_a_registered_repo_is_ready() {
         panic!("not ready: {prepared:?}");
     };
     assert_eq!(top, world.temp.text("wt"));
+}
+
+// ---- run_gate and the heavy-job lock (#1944) ----
+
+/// A world whose `npm` prints the holder variable and exits 1 when it is unset.
+fn heavy_world(label: &str) -> (World, PathBuf) {
+    let world = World::new(label);
+    stub(
+        &world.temp.path("bin"),
+        "npm",
+        "printenv NAVORI_HEAVY_LOCK_HOLDER",
+    );
+    let repo = world.temp.path("repo");
+    init_repo(&repo, &config(OK));
+    (world, repo)
+}
+
+/// Runs `kind` in `repo` and returns `(exit code, stdout)`.
+fn gate(world: &World, repo: &Path, kind: GateKind) -> (i32, String) {
+    let req = GateRun {
+        kind,
+        force: false,
+        cwd: repo,
+        process_cwd: &world.temp.path(""),
+        env: &world.env,
+        now_millis: None,
+        lock: LockOptions::default(),
+    };
+    match run_gate(&req) {
+        GateOutcome::Done(done) => (
+            done.exit_code,
+            format!("{}{}{:?}", done.stdout, done.stderr, done.warnings),
+        ),
+        GateOutcome::Delegate(why) => panic!("delegated: {why}"),
+    }
+}
+
+#[test]
+fn gate_full_exports_its_pid_to_the_chain_and_releases_the_lock() {
+    let (world, repo) = heavy_world("heavy-full");
+    let (code, stdout) = gate(&world, &repo, GateKind::Full);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.contains(&std::process::id().to_string()), "{stdout}");
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
+    // The frozen TS the oracle compares with leaves nothing in `.git`; a released lock must not either.
+    assert!(!repo.join(".git/navori").exists());
+}
+
+#[test]
+fn gate_fast_neither_takes_the_lock_nor_exports_the_holder() {
+    let (world, repo) = heavy_world("heavy-fast");
+    // `printenv` of an unset variable exits 1.
+    let (code, _stdout) = gate(&world, &repo, GateKind::Fast);
+    assert_eq!(code, 1, "{_stdout}");
+    assert!(!repo.join(".git/navori-heavy.lock").exists());
+}
+
+#[test]
+fn a_cache_hit_never_touches_the_lock() {
+    let (world, repo) = heavy_world("heavy-hit");
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    // A stale lock is what a run would replace and then remove; a hit leaves it as it is.
+    let stale = repo.join(".git/navori-heavy.lock");
+    let body = "{\"v\":1,\"pid\":0,\"job\":\"x\",\"worktree\":\"/w\",\"since\":\"2026-12-06T10:00:00.000Z\"}\n";
+    fs::write(&stale, body).expect("plant");
+    let (code, stdout) = gate(&world, &repo, GateKind::Full);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(stdout.contains("cached"), "{stdout}");
+    assert_eq!(fs::read_to_string(&stale).expect("body"), body);
+}
+
+// ---- gate probe --full and reuseGreen (spec 0075) ----
+
+fn commit_all(repo: &Path) {
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-q", "-m", "all"]);
+}
+
+fn probe_full(world: &World, repo: &Path) -> Option<crate::gate::cache::Hit> {
+    let env = crate::gate::cache::probe_env(world.env.clone());
+    crate::gate::cache::probe_full_clean(repo, &world.temp.path(""), &env)
+}
+
+/// A committed repo (clean tree) whose config carries `quality`.
+fn clean_world(label: &str, quality: &str) -> (World, PathBuf) {
+    let world = World::new(label);
+    let repo = world.temp.path("repo");
+    init_repo(&repo, &config(quality));
+    commit_all(&repo);
+    (world, repo)
+}
+
+#[test]
+fn probe_full_hits_after_a_green_full_on_a_clean_tree() {
+    let (world, repo) = clean_world("pf-hit", OK);
+    assert!(probe_full(&world, &repo).is_none(), "no record yet");
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    let hit = probe_full(&world, &repo).expect("hit");
+    assert_eq!(hit.kind, "full");
+}
+
+#[test]
+fn probe_full_misses_on_a_dirty_tree() {
+    let (world, repo) = clean_world("pf-dirty", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    fs::write(repo.join("new.txt"), "x").expect("dirty");
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn probe_full_misses_on_a_staged_change_and_hits_once_committed() {
+    let (world, repo) = clean_world("pf-staged", OK);
+    fs::write(repo.join("staged.txt"), "x").expect("change");
+    git(&repo, &["add", "staged.txt"]);
+    // Working tree == index == record, yet HEAD was never gated.
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none(), "staged only");
+    git(&repo, &["commit", "-q", "-m", "staged"]);
+    assert!(probe_full(&world, &repo).is_some(), "committed tree");
+}
+
+#[test]
+fn probe_full_misses_on_an_unborn_head() {
+    let world = World::new("pf-unborn");
+    let repo = world.temp.path("repo");
+    fs::create_dir_all(&repo).expect("repo dir");
+    git(&repo, &["init", "-q"]);
+    fs::write(repo.join("navori.config.json"), config(OK)).expect("config");
+    git(&repo, &["add", "-A"]);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn probe_full_never_answers_from_a_fast_green() {
+    let (world, repo) = clean_world("pf-fast", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Fast).0, 0);
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn reuse_green_false_runs_every_time_and_probes_miss() {
+    let quality = format!("{OK},\"reuseGreen\":false");
+    let (world, repo) = clean_world("pf-off", &quality);
+    for _ in 0..2 {
+        let (code, stdout) = gate(&world, &repo, GateKind::Full);
+        assert_eq!(code, 0, "{stdout}");
+        assert!(!stdout.contains("cached"), "{stdout}");
+    }
+    assert!(probe_full(&world, &repo).is_none());
+}
+
+#[test]
+fn reuse_green_defaults_to_true() {
+    let (world, repo) = clean_world("pf-on", OK);
+    assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
+    assert!(gate(&world, &repo, GateKind::Full).1.contains("cached"));
 }

@@ -12,15 +12,27 @@ interface Plan {
   manifest: Record<string, unknown>;
   linked: boolean;
   env?: Record<string, string>;
+  files?: Record<string, string>;
 }
 interface Probe {
   MANAGERS: string[];
-  installPlan: (manager: string, scripts: boolean, tarballs: string[]) => Plan;
+  BLOCKED_SCENARIOS: string[];
+  blockedScenarios: (managers: string[]) => string[];
+  blockedInstallArgv: (npm: string, prefix: string, tarballs: string[]) => string[];
+  blockingNpm: (flag: string | undefined, env: Record<string, string>) => string;
+  installPlan: (
+    manager: string,
+    scripts: boolean,
+    tarballs: string[],
+    platformPackage?: string,
+  ) => Plan;
+  resolvedBinary: (project: string, platformPackage: string) => string | undefined;
   delegationProbe: (list?: Array<{ path: string[] }>) => string[];
   blockingCase: () => { hook: string; engine: string; expected: { off: { status: number } } };
   isScript: (file: string) => boolean;
   hookPath: (node?: string) => string;
   afterWarmUp: <T>(run: () => T) => T;
+  PROBE_BUDGET_ENV: Record<string, string>;
   STUB_MARK: string;
   writeStubCli: (dir: string) => string;
   laneFailure: (native: boolean, output: string) => string | undefined;
@@ -66,6 +78,25 @@ describe("dist-probe", () => {
     });
     expect(() => probe.installPlan("yarn", true, tarballs)).toThrow("unknown manager");
 
+    // #1933: pnpm and bun take the platform package from the tarball under test, never the
+    // registry copy of the same version; npm already dedupes to the tarball
+    const pkg = "navori-linux-x64";
+    for (const scripts of [true, false]) {
+      expect(probe.installPlan("bun", scripts, tarballs, pkg).manifest).toMatchObject({
+        overrides: { [pkg]: "file:/d/plat.tgz" },
+      });
+      expect(probe.installPlan("pnpm", scripts, tarballs, pkg).files).toEqual({
+        "pnpm-workspace.yaml": `overrides:\n  ${pkg}: "file:/d/plat.tgz"\n`,
+      });
+      expect(probe.installPlan("npm", scripts, tarballs, pkg).manifest).not.toHaveProperty(
+        "overrides",
+      );
+    }
+    expect(probe.installPlan("bun", false, tarballs).manifest).not.toHaveProperty("overrides");
+    expect(probe.installPlan("pnpm", false, tarballs).files).toBeUndefined();
+    // the launcher's lookup, from navori's real directory: nothing installed resolves to nothing
+    expect(probe.resolvedBinary(tmpdir(), pkg)).toBeUndefined();
+
     // F45: a permanent delegation entry when there is one, else a subcommand nobody ports
     expect(probe.delegationProbe([])).toEqual(["__navori-dist-probe"]);
     expect(probe.delegationProbe([{ path: ["codex", "trust"] }])).toEqual([
@@ -86,6 +117,9 @@ describe("dist-probe", () => {
     expect(probe.afterWarmUp(() => ++calls)).toBe(2);
     expect(calls).toBe(2);
 
+    // every native hook run widens the host-fact probe budget, within the binary's 5000 ms cap
+    expect(probe.PROBE_BUDGET_ENV).toEqual({ NAVORI_TEST_HOOK_PROBE_EXTRA_MS: "5000" });
+
     const blocking = probe.blockingCase();
     expect(blocking).toMatchObject({ hook: "guard-destructive.sh", engine: "claude" });
     expect(blocking.expected.off.status).toBe(2);
@@ -100,6 +134,24 @@ describe("dist-probe", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+  // Covers: R84
+  it("agrega la instalacion global con scripts bloqueados y su variante de solo lectura solo con npm", () => {
+    expect(probe.BLOCKED_SCENARIOS).toEqual([
+      "npm-allow-scripts-blocked",
+      "npm-allow-scripts-blocked-readonly",
+    ]);
+    expect(probe.blockedScenarios(["npm", "pnpm"])).toEqual(probe.BLOCKED_SCENARIOS);
+    expect(probe.blockedScenarios(["pnpm", "bun"])).toEqual([]);
+    const argv = probe.blockedInstallArgv("/n/npm", "/p", ["/d/a.tgz", "/d/b.tgz"]);
+    expect(argv.slice(0, 5)).toEqual(["/n/npm", "install", "--global", "--prefix", "/p"]);
+    expect(argv).not.toContain("npx");
+    // the npm is an explicit input: the flag, else NAVORI_DIST_NPM, else the one on PATH
+    expect(probe.blockingNpm("/f/npm", { NAVORI_DIST_NPM: "/e/npm" })).toBe("/f/npm");
+    expect(probe.blockingNpm(undefined, { NAVORI_DIST_NPM: "/e/npm" })).toBe("/e/npm");
+    expect(probe.blockingNpm(undefined, {})).toBe("npm");
+    expect(argv).not.toContain("--ignore-scripts");
+    expect(argv.slice(-2)).toEqual(["/d/a.tgz", "/d/b.tgz"]);
   });
   // Covers: R84
   it("distingue el binario del TS congelado sin depender de la versión", () => {

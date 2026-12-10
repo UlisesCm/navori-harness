@@ -2,7 +2,7 @@
 //! This module never reads process stdin, chooses a semantic profile, mutates env or activates hooks.
 //! Unix sockets avoid pipe-reader threads that can hang when descendants retain output handles.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -388,6 +388,30 @@ pub fn collect_cached<'a>(
     collect_cached_traced(request, cwd, limits, cache).map(|(prepared, _)| prepared)
 }
 
+/// Test-only knob: extra milliseconds added to the host-fact probe budget (#1901).
+///
+/// It is read from the hook's environment snapshot (`plan.environment()`, the very env the
+/// probes run under), not from `std::env`, so it is exactly what the invoking process passed. The
+/// verdict oracle sets it because the local gate saturates the machine itself and the oracle
+/// compares verdicts, not latency (latency is R17). The facts_cache and hook_facts eligibility
+/// tests also set it, because they assert eligibility, not latency (#1910). `doctor` warns when
+/// it is set.
+pub const PROBE_EXTRA_MS_VAR: &str = "NAVORI_TEST_HOOK_PROBE_EXTRA_MS";
+/// Upper bound of [`PROBE_EXTRA_MS_VAR`], so the knob can never disable the probe deadline.
+pub const PROBE_EXTRA_MS_CAP: u64 = 5000;
+
+/// Extra probe budget from the raw [`PROBE_EXTRA_MS_VAR`] value: a positive integer of
+/// milliseconds clamped to [`PROBE_EXTRA_MS_CAP`]. Unset, non-UTF-8, non-numeric, zero or negative
+/// values add nothing, so the budget can only widen, never shorten.
+#[must_use]
+pub fn probe_extension(value: Option<&OsStr>) -> Duration {
+    let millis = value
+        .and_then(OsStr::to_str)
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    Duration::from_millis(millis.min(PROBE_EXTRA_MS_CAP))
+}
+
 /// Where [`collect_cached_traced`] took the facts from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -410,8 +434,10 @@ pub fn collect_cached_traced<'a>(
 ) -> Result<(Prepared<'a>, Source), Ineligible> {
     let started = Instant::now();
     let plan = prepare::plan(request, limits)?;
-    let deadline = started + plan.limits().total;
     let env = plan.environment();
+    let deadline = started
+        + plan.limits().total
+        + probe_extension(prepare::env_value(env, PROBE_EXTRA_MS_VAR));
     // `~/.jq` is loaded by every jq the shell runs and can redefine builtins: the shell answers.
     if facts_cache::jq_init_present(env, cwd) {
         return Err(Ineligible(
@@ -637,4 +663,48 @@ fn stop(child: &mut Child) {
 }
 fn io_failure(error: io::Error) -> Ineligible {
     Ineligible(format!("fact collection failed: {error}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn extra(value: &str) -> Duration {
+        probe_extension(Some(OsStr::new(value)))
+    }
+
+    #[test]
+    fn unset_invalid_zero_or_negative_adds_nothing() {
+        assert_eq!(probe_extension(None), Duration::ZERO);
+        for value in ["", "abc", "0", "-1", "-1200", "1.5", " 7", "12ms", "1e3"] {
+            assert_eq!(extra(value), Duration::ZERO, "{value:?}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            assert_eq!(
+                probe_extension(Some(OsStr::from_bytes(b"\xff12"))),
+                Duration::ZERO
+            );
+        }
+    }
+
+    #[test]
+    fn a_positive_value_widens_by_that_many_milliseconds() {
+        assert_eq!(extra("1"), Duration::from_millis(1));
+        assert_eq!(extra("1200"), Duration::from_millis(1200));
+        assert_eq!(extra("5000"), Duration::from_millis(5000));
+    }
+
+    #[test]
+    fn a_large_value_is_clamped_to_the_cap() {
+        assert_eq!(extra("5001"), Duration::from_millis(PROBE_EXTRA_MS_CAP));
+        assert_eq!(extra("99999"), Duration::from_millis(PROBE_EXTRA_MS_CAP));
+        assert_eq!(
+            extra("18446744073709551615"),
+            Duration::from_millis(PROBE_EXTRA_MS_CAP)
+        );
+        // Beyond u64 does not parse: no widening at all, never a wrap-around.
+        assert_eq!(extra("99999999999999999999999"), Duration::ZERO);
+    }
 }

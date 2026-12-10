@@ -8,7 +8,8 @@
 # because the prose rule did not exist yet and a contact address "looked polite".
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
-# (entries shorter than 4 characters are ignored). No identifier resolvable → no verdict.
+# (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -30,6 +31,18 @@
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
+_pii_mb=$'\303\251'
+# 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
+# (2 + 4 × 1024: no line longer holds fewer than the 1024-character cap, valid or not); 1
+# otherwise. The validity check is `nv_utf8_valid` (extract-cmd partial, included before this
+# one): literal patterns that zsh honours without `emulate sh`, a `sed` fork only for a line with
+# a byte >= 0x80, linear. A function, so `local LC_ALL=C` makes `${#}` count bytes.
+_pii_utf8() {
+  local LC_ALL=C
+  [ "${#1}" -le 4098 ] || return 1
+  nv_utf8_valid "$1"
+}
 
 # 1 when the text holds identifier $1, 0 otherwise; a grep error leaves the
 # subshell (exit 1 → "could not verify").
@@ -79,21 +92,34 @@ _pii_local() {
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src
+  local _texts="$1" _ids="" _email _v _line _src _l=()
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _ids="g:${_email}${_pii_nl}"
+  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
-    while IFS= read -r _v; do
+    # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
+    # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
+    # (#1699). Lines go to an array, joined once: appending to a string is quadratic.
+    while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _ids="${_ids}e:${_v}${_pii_nl}"
-    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | tr ',' '\n')"
+      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
-  [ -n "$_ids" ] || exit 0
-  while IFS= read -r _line; do
+  [ "${#_l[@]}" -gt 0 ] || exit 0
+  _ids=$(printf '%s\n' "${_l[@]}")
+  # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
+  # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
+  if [ "${#_pii_mb}" -eq 1 ]; then
+    while LC_ALL=C IFS= read -r _line; do
+      _pii_utf8 "$_line" || exit 1
+    done <<<"$_ids"
+  fi
+  while LC_ALL=C IFS= read -r _line; do
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"
+    # Longer than the cap: could not verify (bash 3.2's `${//}` is cubic in the length).
+    [ "${#_v}" -le 1024 ] || exit 1
     if _pii_hits "$_v" "$_texts"; then
       if [ "$_src" = g ]; then exit 41; fi
       exit 42

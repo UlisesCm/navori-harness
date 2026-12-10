@@ -21,13 +21,12 @@ pub struct RosterAgent {
 }
 
 /// `ROSTER_AGENTS` (`CORE_AGENTS`), in order.
-pub const ROSTER_AGENTS: [RosterAgent; 8] = [
+pub const ROSTER_AGENTS: [RosterAgent; 7] = [
     roster("orchestrator", None),
     roster("implementer", None),
     roster("reviewer", Some("workspace-write")),
     roster("scout", Some("workspace-write")),
     roster("auditor", Some("workspace-write")),
-    roster("publisher", None),
     roster("scribe", Some("workspace-write")),
     roster("architect", Some("workspace-write")),
 ];
@@ -41,7 +40,8 @@ const fn roster(id: &'static str, sandbox: Option<&'static str>) -> RosterAgent 
 }
 
 /// `ROSTER_CORE_SKILLS`.
-pub const CORE_SKILLS: [&str; 7] = [
+pub const CORE_SKILLS: [&str; 8] = [
+    "publish",
     "verify-before-done",
     "debug-failure",
     "review-diff",
@@ -66,6 +66,17 @@ pub const WORKFLOW_SKILLS: [&str; 11] = [
     "context-intake",
 ];
 
+/// Skills the native renderer adds and the frozen roster lacks (spec 0073 E4, divergence
+/// `autonomia-block-and-director-skill`): `director`, only with `autonomy.mode == "orchestrated"`,
+/// on every engine (the doctrine; only Claude and Pi get the effect).
+pub const NATIVE_SKILLS: [&str; 1] = ["director"];
+
+/// Whether a [`NATIVE_SKILLS`] skill is rendered for `config`.
+#[must_use]
+pub fn is_native_skill_enabled(config: &JsValue, id: &str) -> bool {
+    id != "director" || resolve_condition(config, crate::render::plan::AUTONOMIA_CONDITION)
+}
+
 /// `WORKFLOW_SKILL_ENGINES` and `HOOK_ENGINES`: units that ship only to the engines listed.
 fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
     match id {
@@ -76,8 +87,19 @@ fn engine_scope(id: &str) -> Option<&'static [&'static str]> {
         "master-plan-context" => Some(&["claude", "codex"]),
         "role-guard" | "engram-write-guard" => Some(&["codex"]),
         "pii-egress-guard" => Some(&["claude"]),
+        // Spec 0076 R7: Claude only, and only with a non-empty `project.criticalPaths`.
+        "critical-paths-guard" => Some(&["claude"]),
+        // Spec 0073 R6: only with the `autonomy` key, and never on Codex.
+        "autonomy-guard" => Some(&["claude", "pi"]),
         _ => None,
     }
+}
+
+/// Whether `project.criticalPaths` lists at least one string (spec 0076 R7). It gates the
+/// registration of `critical-paths-guard`, so a config without it renders as before.
+#[must_use]
+pub fn has_critical_paths(config: &JsValue) -> bool {
+    !strings(get(config, "project").and_then(|p| get(p, "criticalPaths"))).is_empty()
 }
 
 /// `inEngineScope`.
@@ -385,6 +407,12 @@ pub fn resolve_harness_plan(
             .filter(|id| in_engine_scope(id, engine) && is_workflow_skill_enabled(config, id))
             .map(|id| unit(id, format!("skills/{id}.md"), (*id).to_owned())),
     );
+    plan.skills.extend(
+        NATIVE_SKILLS
+            .iter()
+            .filter(|id| is_native_skill_enabled(config, id))
+            .map(|id| unit(id, format!("skills/{id}.md"), (*id).to_owned())),
+    );
     let mut seen: BTreeSet<String> = plan.skills.iter().map(|s| s.id.clone()).collect();
     for extra in extras(preset, "skills") {
         let (Some(preset), Some(id), Some(rel)) =
@@ -437,9 +465,14 @@ pub fn resolve_harness_plan(
         .filter(|id| in_engine_scope(id, engine)),
     );
     hooks.push("comment-draft-confirm");
-    if is_agent_enabled(config, "publisher") {
-        hooks.push("pr-publisher-confirm");
+    if has_critical_paths(config) && in_engine_scope("critical-paths-guard", engine) {
+        hooks.push("critical-paths-guard");
     }
+    if crate::autonomy::overlay::has_key(config) && in_engine_scope("autonomy-guard", engine) {
+        hooks.push("autonomy-guard");
+    }
+    // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+    hooks.push("pr-publisher-confirm");
     if is_agent_enabled(config, "scout") {
         hooks.push("general-purpose-confirm");
     }
@@ -477,7 +510,7 @@ pub fn resolve_harness_plan(
 
 #[cfg(test)]
 mod tests {
-    use super::{GATED_HOOK_IDS, is_hook_enabled};
+    use super::{GATED_HOOK_IDS, ROSTER_AGENTS, is_hook_enabled, resolve_harness_plan};
     use crate::js_json::{JsValue, parse};
     use crate::render::assets;
 
@@ -509,6 +542,39 @@ mod tests {
                 is_hook_enabled(&on, id, None),
                 "{id} is off with every opt-in"
             );
+        }
+    }
+
+    #[test]
+    fn the_roster_has_no_publisher_and_the_pr_hook_does_not_depend_on_it() {
+        assert_eq!(ROSTER_AGENTS.len(), 7);
+        assert!(ROSTER_AGENTS.iter().all(|a| a.id != "publisher"));
+        for text in ["{}", r#"{"harness":{"publisher":false}}"#] {
+            let plan = resolve_harness_plan(&config(text), None, true, Some("claude"));
+            assert!(plan.agents.iter().all(|a| a.id != "publisher"), "{text}");
+            assert!(plan.skills.iter().any(|s| s.id == "publish"), "{text}");
+            assert!(
+                plan.hooks.iter().any(|h| h.id == "pr-publisher-confirm"),
+                "{text}"
+            );
+        }
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn director_skill_is_planned_on_every_engine_only_when_orchestrated() {
+        let on = config(r#"{"autonomy":{"mode":"orchestrated"}}"#);
+        for engine in [None, Some("claude"), Some("codex"), Some("pi")] {
+            let skills = resolve_harness_plan(&on, None, true, engine).skills;
+            assert!(skills.iter().any(|s| s.id == "director"), "{engine:?}");
+        }
+        for off in [
+            "{}",
+            r#"{"autonomy":{"mode":"off"}}"#,
+            r#"{"autonomy":{"mode":"routine"}}"#,
+        ] {
+            let skills = resolve_harness_plan(&config(off), None, true, Some("claude")).skills;
+            assert!(!skills.iter().any(|s| s.id == "director"), "{off}");
         }
     }
 }

@@ -18,10 +18,13 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+import { prepare, readPin } from "./frozen-ts.mjs";
+import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 
 /**
  * Spec 0057 R8-R10 / D5 - differential oracle: `navori` (TS `dist/`) vs `navori-rust`.
@@ -32,7 +35,11 @@ import { isMain } from "./is-main.mjs";
  *   node scripts/js/rust-oracle.mjs --rust-bin <path>      use that binary and skip `cargo build`
  *   node scripts/js/rust-oracle.mjs --self-check           TS against itself: proves the harness is deterministic
  *
- * Prerequisite: `packages/cli/dist/` built (`bun run oracle:rust` runs `ensure-dist` first).
+ * The TS side is the FROZEN TS (`scripts/js/frozen-ts.mjs`): the code of the commit pinned in
+ * `packaging/legacy.json`, built once into `target/frozen-ts/`, with the current assets and
+ * `crates/ported.json` overlaid. `NAVORI_TS_CLI` overrides the dist; `--ts dev` compares against
+ * the working tree's own `packages/cli/dist/` instead (corroboration only; build it with
+ * `bun run ensure-dist`).
  *
  * Each case copies its fixture to ONE path (`<tmp>/w/repo`), runs the TS CLI, snapshots, wipes the
  * whole work dir, copies the fixture again to the SAME path and runs `navori-rust`. Path-derived
@@ -68,8 +75,8 @@ export const SURFACE_GOLDEN = join(
   "cli-surface.golden.json",
 );
 export const MANIFEST_PATH = join(REPO_ROOT, "crates", "ported.json");
-const DEFAULT_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
-const TS_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
+const DEV_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
+const DEV_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
 const CARGO_TOML = join(REPO_ROOT, "Cargo.toml");
 const RUN_TIMEOUT_MS = 120_000;
 
@@ -154,6 +161,17 @@ export const RULES = [
         "@RAND@",
       ).replace(/(?<=navori-gate-foreign-@RAND@\/fast-)\d{8}T\d{9}Z(?=\.log)/g, "@STAMP@"),
   },
+  {
+    name: "GATE_LOG",
+    token: "@STAMP@",
+    // `gate fast|full` log: `.navori/state/gate/<kind>-<timestamp()>.log`, in the verdict, in
+    // `results.json` and as a file name. Only the run's stamp is replaced (spec 0070 M5a).
+    apply: (t) =>
+      t.replace(
+        /(?<=\.navori\/state\/gate\/(?:fast|full)-)\d{8}T\d{9}Z(?=\.log(?![\dA-Za-z]))/g,
+        "@STAMP@",
+      ),
+  },
 ];
 
 /**
@@ -171,11 +189,13 @@ export const RULES = [
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
+ *   `selfCheck`: both sides are the TS, so the "rust" side gets the TS-side masks too (its core
+ *   root is the same `assets/core`, not a Rust `(embedded)` line).
  * @param {{ stream: "stdout" | "stderr" | "file", mask: string[] }} where
  */
 export function maskSide(text, side, ctx, where) {
-  if (side !== "rust") {
+  if (side !== "rust" || ctx.selfCheck) {
     let out = text;
     if (where.mask.includes("provenance") && where.stream === "stdout")
       out = replaceProvenance(out, ctx.tsCli);
@@ -212,13 +232,38 @@ function replaceVersion(text, version) {
 }
 
 /**
- * Applies the closed table to text.
+ * The one per-run rule of the table (D5): the run's own base work dir,
+ * `<tmpdir()>/navori-rust-oracle-<mkdtemp suffix>`, becomes `@WORK@`. Its length (a `realpath`:
+ * `/private/var/folders/…/T` on macOS, `/tmp` on Linux) decides the byte offsets and sizes a
+ * diff reports, and divergences.json fingerprints them (spec 0067). It cannot be a fixed pattern
+ * like the others: only THIS run's directory may be hidden, never another path that happens to
+ * look like one. `dirs` are the exact literals a side can print (the realpath and the raw
+ * `mkdtemp` result); only they are replaced, and a path character glued before one (`b=/tmp/…`)
+ * or a longer name after it keeps the text visible. Everything after the directory stays.
+ *
+ * @param {string[]} dirs
+ * @returns {Rule}
+ */
+export function workDirRule(dirs) {
+  const literals = [...new Set(dirs)].sort((a, b) => b.length - a.length);
+  const escaped = literals.map((d) => d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const pattern = new RegExp(`(?<![A-Za-z0-9._/-])(?:${escaped.join("|")})(?![A-Za-z0-9])`, "g"); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- alternation of this run's own work dir literals, every metachar escaped, fixed lookarounds
+  return {
+    name: "WORKDIR",
+    token: "@WORK@",
+    apply: (t) => (literals.length === 0 ? t : t.replace(pattern, "@WORK@")),
+  };
+}
+
+/**
+ * Applies the closed table to text, plus the per-run work dir rule when `workDirs` is given.
  *
  * @param {string} text
+ * @param {string[]} [workDirs] the run's base work dir, in every form a side can print it
  * @returns {string}
  */
-export function normalizeText(text) {
-  let out = text;
+export function normalizeText(text, workDirs = []) {
+  let out = workDirs.length > 0 ? workDirRule(workDirs).apply(text) : text;
   for (const rule of RULES) out = rule.apply(out);
   return out;
 }
@@ -421,7 +466,7 @@ export function compareTrees(root, ts, rust, norm = (t) => t) {
  *
  * @param {Outcome} ts
  * @param {Outcome} rust
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
  * @param {string[]} mask
  * @returns {Difference[]}
  */
@@ -439,11 +484,11 @@ export function compareOutcomes(ts, rust, ctx, mask = []) {
   const streams = mask.includes("stderr") ? ["stdout"] : ["stdout", "stderr"];
   for (const stream of /** @type {Array<"stdout" | "stderr">} */ (streams)) {
     const side = (outcome, which) =>
-      mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask })));
+      mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask }), ctx.workDirs));
     diffs.push(...compareBytes(stream, side(ts, "ts"), side(rust, "rust")));
   }
   for (const root of Object.keys(ts.trees)) {
-    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), normalizeText));
+    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), (t) => normalizeText(t, ctx.workDirs)));
   }
   const tsCalls = (ts.calls ?? []).join("\n");
   const rustCalls = (rust.calls ?? []).join("\n");
@@ -484,11 +529,14 @@ export function stubEnv(work, tools, pathValue, recordings = RECORDINGS_DIR) {
  *
  * @param {string} work
  * @param {string} tsCli
+ * @param {string} [binDir] the measured `navori-rust`'s directory, put first on the inherited
+ *   `PATH` as an install does; both sides see it, so parity measures behavior, not the host
  * @returns {Record<string, string>}
  */
-export function hermeticEnv(work, tsCli) {
+export function hermeticEnv(work, tsCli, binDir) {
+  const inherited = process.env.PATH ?? "";
   return {
-    PATH: process.env.PATH ?? "",
+    PATH: binDir ? `${binDir}${delimiter}${inherited}` : inherited,
     HOME: join(work, "home"),
     USERPROFILE: join(work, "home"),
     TMPDIR: join(work, "tmp"),
@@ -651,7 +699,7 @@ function layout(work, testCase, opts) {
   // No detached auto-maintenance after the fixture commit: it would keep writing under `.git/`
   // while the next run wipes the work dir, and its packs are not output of either CLI.
   writeFileSync(join(work, "gitconfig"), "[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n");
-  const env = hermeticEnv(work, opts.tsCli);
+  const env = hermeticEnv(work, opts.tsCli, opts.binDir);
   gitInit(repo, env);
   applySetup(repo, env, opts.ts, testCase.setup ?? []);
 }
@@ -663,7 +711,7 @@ function layout(work, testCase, opts) {
  * @param {string} work
  * @param {Runner} runner
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, tsCli: string, fixturesDir: string, template?: string }} opts
+ * @param {{ ts: Runner, tsCli: string, fixturesDir: string, template?: string, binDir?: string }} opts
  * @returns {Outcome}
  */
 function runOnce(work, runner, testCase, opts) {
@@ -683,7 +731,10 @@ function runOnce(work, runner, testCase, opts) {
       value.replaceAll("@REPO@", repo).replaceAll("@NODE_DIR@", dirname(process.execPath)),
     ]),
   );
-  const base = { ...hermeticEnv(work, opts.tsCli), ...caseEnv };
+  const base = { ...hermeticEnv(work, opts.tsCli, opts.binDir), ...caseEnv };
+  // A case that sets its own `PATH` (a missing-tools case) still finds the measured binary
+  // first: an install always has it, and the case is about the other tools.
+  if (opts.binDir && caseEnv.PATH !== undefined) base.PATH = `${opts.binDir}${delimiter}${caseEnv.PATH}`;
   const env = testCase.tools ? { ...base, ...stubEnv(work, testCase.tools, base.PATH) } : base;
   // A write-failure case: these directories are read-only during the run, then restored so the
   // snapshot and the cleanup can walk them.
@@ -711,21 +762,42 @@ function runOnce(work, runner, testCase, opts) {
       repo: snapshotTree(repo, skipGitNoise),
       backups: snapshotTree(join(work, "backups")),
       audits: snapshotTree(join(work, "audits")),
-      // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`.
-      home: snapshotTree(join(work, "home"), (rel) => rel === ".codex/tmp"),
+      // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`
+      // (skipped) and, with it, an otherwise empty `~/.codex` that Rust never creates.
+      home: dropEmptyCodexDir(snapshotTree(join(work, "home"), (rel) => rel === ".codex/tmp")),
     },
   };
+}
+
+/**
+ * Removes the `.codex` entry from a HOME snapshot when nothing else remains under it.
+ * The `codex` CLI creates `~/.codex` as a side effect of `codex --version` (only the TS
+ * `doctor` runs it), so an empty one is noise; any other file under it is still compared.
+ *
+ * @param {Map<string, TreeEntry>} home snapshot taken with `.codex/tmp` already skipped (mutated)
+ * @returns {Map<string, TreeEntry>} the same map
+ */
+export function dropEmptyCodexDir(home) {
+  const hasContent = [...home.keys()].some((rel) => rel.startsWith(".codex/"));
+  if (!hasContent) home.delete(".codex");
+  return home;
 }
 
 /**
  * Runs one case with both runners, sequentially on the same path, and compares.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string, workDirs?: string[] }} opts
+ *   `binDir` goes first on both sides' `PATH` ({@link hermeticEnv})
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCase(testCase, opts) {
-  const layoutOpts = { ts: opts.ts, tsCli: opts.tsCli, fixturesDir: opts.fixturesDir ?? FIXTURES_DIR };
+  const layoutOpts = {
+    ts: opts.ts,
+    tsCli: opts.tsCli,
+    fixturesDir: opts.fixturesDir ?? FIXTURES_DIR,
+    binDir: opts.binDir,
+  };
   const work = join(opts.base, "w");
   if (testCase.setup) {
     layoutOpts.template = join(opts.base, "template");
@@ -740,12 +812,12 @@ export function runCase(testCase, opts) {
   };
   const rust = runOnce(work, opts.rust, testCase, rustOpts);
   if (layoutOpts.template) rmSync(layoutOpts.template, { recursive: true, force: true });
-  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli };
+  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli, selfCheck: opts.selfCheck, workDirs: opts.workDirs ?? [opts.base] };
   rmSync(work, { recursive: true, force: true });
   return {
     id: testCase.id,
     exit: ts.status,
-    ...applyKnown(testCase, compareOutcomes(ts, rust, ctx, testCase.mask ?? [])),
+    ...applyKnown(testCase, compareOutcomes(ts, rust, ctx, testCase.mask ?? []), opts.selfCheck),
   };
 }
 
@@ -759,11 +831,13 @@ export function runCase(testCase, opts) {
  *
  * @param {OracleCase} testCase
  * @param {Difference[]} differences
+ * @param {boolean} [selfCheck] both sides are the TS, so a `known` entry (a TS-vs-Rust difference)
+ *   cannot apply and is not enforced
  * @returns {{ differences: Difference[], known: Difference[] }}
  */
-export function applyKnown(testCase, differences) {
+export function applyKnown(testCase, differences, selfCheck = false) {
   const entry = testCase.known;
-  if (!entry) return { differences, known: [] };
+  if (!entry || selfCheck) return { differences, known: [] };
   if (typeof entry.issue !== "string" || typeof entry.why !== "string" || !Array.isArray(entry.kinds))
     throw new Error(`rust-oracle: case ${testCase.id}: \`known\` needs issue, kinds and why`);
   const known = differences.filter((d) => entry.kinds.includes(d.kind));
@@ -783,7 +857,7 @@ export function applyKnown(testCase, differences) {
  * `setup` difference of that case, and the run goes on with the next one instead of aborting.
  *
  * @param {OracleCase} testCase
- * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string }} opts
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, base: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string, workDirs?: string[] }} opts
  * @returns {{ id: string, exit: number | null, differences: Difference[] }}
  */
 export function runCaseOrSetupFailure(testCase, opts) {
@@ -972,7 +1046,7 @@ export function loadCases(paths = {}) {
     args: c.args,
     ...(selectsNative(manifest, c.args) ? { mask: ["version"] } : {}),
   }));
-  const cliVersion = JSON.parse(readFileSync(TS_VERSION_SOURCE, "utf8")).version;
+  const cliVersion = JSON.parse(readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8")).version;
   return [
     ...handWritten,
     ...surface,
@@ -1000,12 +1074,27 @@ function flagValue(argv, name) {
  * @returns {number} exit code: 0 no differences, 1 differences, 2 cannot run
  */
 export function main(argv) {
-  const dist = process.env.NAVORI_TS_CLI || DEFAULT_DIST;
+  let dist = process.env.NAVORI_TS_CLI;
+  let tsVersionSource = DEV_VERSION_SOURCE;
+  if (flagValue(argv, "--ts") === "dev") {
+    dist = DEV_DIST;
+  } else if (!dist) {
+    try {
+      const frozen = prepare();
+      dist = frozen.cli;
+      tsVersionSource = join(frozen.root, "packages", "cli", "package.json");
+    } catch (err) {
+      process.stderr.write(`rust-oracle: cannot prepare the frozen TS: ${err instanceof Error ? err.message : String(err)}\n`);
+      return 2;
+    }
+  } else if (process.env.NAVORI_FROZEN_TS) {
+    tsVersionSource = join(process.env.NAVORI_FROZEN_TS, "packages", "cli", "package.json");
+  }
   if (!existsSync(dist)) {
-    process.stderr.write(`rust-oracle: ${dist} not found; build it first (bun run ensure-dist)\n`);
+    process.stderr.write(`rust-oracle: ${dist} not found; run \`bun run frozen-ts\` (or \`bun run ensure-dist\` with --ts dev)\n`);
     return 2;
   }
-  const tsVersion = JSON.parse(readFileSync(TS_VERSION_SOURCE, "utf8")).version;
+  const tsVersion = JSON.parse(readFileSync(tsVersionSource, "utf8")).version;
   const selfCheck = argv.includes("--self-check");
   const ts = { cmd: process.execPath, args: [dist], version: tsVersion };
   let rust = ts;
@@ -1025,20 +1114,38 @@ export function main(argv) {
     rust = { cmd: resolve(bin), args: [], version: rustVersion() };
   }
   const only = flagValue(argv, "--only")?.split(",").filter(Boolean);
-  const cases = loadCases().filter((c) => !only || only.some((part) => c.id.includes(part)));
+  const cases = loadCases({ tsVersionSource }).filter((c) => !only || only.some((part) => c.id.includes(part)));
   if (cases.length === 0) {
     process.stderr.write("rust-oracle: no case matches\n");
     return 2;
   }
-  const base = realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-oracle-")));
+  // Declared divergences (post-pin changes) only make sense against the pinned TS.
+  const checkRegistry = !selfCheck && flagValue(argv, "--ts") !== "dev";
+  /** @type {import("./rust-oracle/divergences.mjs").Divergence[]} */
+  let registry = [];
+  if (checkRegistry) {
+    registry = readRegistry(flagValue(argv, "--divergences"));
+    const invalid = validate(registry, { pin: readPin() });
+    for (const err of invalid) process.stderr.write(`rust-oracle: divergences: ${err}\n`);
+    if (invalid.length > 0) return 1;
+  }
+  const declaredCases = declaredCaseIds(registry);
+  const made = mkdtempSync(join(tmpdir(), "navori-rust-oracle-"));
+  const base = realpathSync(made);
+  // Both spellings of the run's directory are normalized (the raw one differs on macOS).
+  const workDirs = [base, made];
+  // The measured binary goes first on `PATH`, where an install puts it (the hook scripts and
+  // `doctor` look `navori-rust` up there); a self-check measures no binary.
+  const binDir = selfCheck ? undefined : dirname(rust.cmd);
   /** @type {Array<{ id: string, exit: number | null, differences: Difference[], known?: Difference[] }>} */
   const results = [];
   try {
     for (const testCase of cases) {
-      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base });
+      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck, binDir, workDirs });
       results.push(result);
+      const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
       for (const d of result.differences) {
-        process.stdout.write(`DIFF ${result.id} [${d.kind}] ${d.detail}\n`);
+        process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
       }
       for (const d of result.known ?? []) {
         process.stdout.write(`KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`);
@@ -1047,26 +1154,35 @@ export function main(argv) {
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
-  const total = results.reduce((n, r) => n + r.differences.length, 0);
+  // A declared case that no longer differs (stale) or differs otherwise (changed) is an error.
+  const applied = applyCli(registry, results, { partial: only !== undefined });
+  for (const err of applied.errors) process.stderr.write(`rust-oracle: ${err}\n`);
+  const declared = new Set(applied.declared);
+  const total = results.reduce((n, r) => n + (declared.has(r.id) ? 0 : r.differences.length), 0);
   const known = results.reduce((n, r) => n + (r.known?.length ?? 0), 0);
-  const report = { cases: results.length, differences: total, known, results };
+  const report = { cases: results.length, differences: total, declared: applied.declared.length, known, results };
   const reportPath = flagValue(argv, "--report");
   if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(
-    `rust-oracle: ${results.length} cases, ${total} differences${known ? `, ${known} known` : ""}\n`,
+    `rust-oracle: ${results.length} cases, ${total} differences${applied.declared.length ? `, ${applied.declared.length} declared` : ""}${known ? `, ${known} known` : ""}\n`,
   );
-  return total === 0 ? 0 : 1;
+  return total === 0 && applied.errors.length === 0 ? 0 : 1;
 }
 
-const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--rust-bin <path> | --self-check]
-  Differential oracle: navori (TS dist/) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
+const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--ts dev] [--divergences <file>] [--rust-bin <path> | --self-check]
+  Differential oracle: navori (frozen TS of the pin) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
   --only <ids>       only the cases whose id contains one of them
   --report <file>    also write the JSON report
   --rust-bin <path>  use that binary and skip cargo build
   --self-check       TS against itself
+  --divergences <f>  registry of declared post-pin divergences (default: rust-oracle/divergences.json)
+  --ts dev           reference = the working tree's packages/cli/dist (corroboration)
   -h, --help         print this text and exit`;
 
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
-  process.exitCode = main(process.argv.slice(2));
+  // #1944: heavy local job; its cargo and oracle children nest under this lock.
+  process.exitCode = await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, () =>
+    main(process.argv.slice(2)),
+  );
 }

@@ -1,0 +1,9 @@
+---
+description: Contexto y reglas del proyecto generados por navori.
+alwaysApply: true
+---
+
+# Navori
+<!-- navori:managed id="navori-cursor" hash="00000000" version="0.12.2" source="@navori/core" -->
+Block body.
+<!-- /navori:managed id="navori-cursor" -->

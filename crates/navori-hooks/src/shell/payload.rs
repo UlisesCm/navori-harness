@@ -8,7 +8,7 @@ use navori_core::js_json::{JsObject, JsValue};
 use regex::bytes::RegexBuilder;
 use serde_json::{Value, value::RawValue};
 
-use crate::runner::Failure;
+use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
 
 /// Original shell extraction cascade. No tool is executed by the native handler.
 #[derive(Debug, Clone, Copy, Default)]
@@ -41,8 +41,18 @@ pub(crate) struct Fields {
     pub values: Vec<String>,
     /// Byte length of each value before any lossy UTF-8 decoding (the sed lane reads raw bytes).
     pub bytes: Vec<usize>,
-    /// Individual-field command substitutions that dropped a NUL (one Bash 5 warning each).
-    pub nul_substitutions: usize,
+    /// Whether each value's raw bytes are valid UTF-8, judged before lossy decoding. Length alone
+    /// cannot tell: a 3-byte truncated 4-byte sequence decodes to one 3-byte U+FFFD.
+    pub valid: Vec<bool>,
+}
+
+impl Fields {
+    /// Whether the value at `index` was valid UTF-8 as read; false for an index that does not
+    /// exist (fails closed). Only the sed lane reads raw bytes; the jq and node lanes decode the
+    /// whole payload lossily first, as the real tools do, so their values are always valid.
+    pub fn utf8(&self, index: usize) -> bool {
+        self.valid.get(index).copied().unwrap_or(false)
+    }
 }
 
 /// `payload=${payload-"$(cat)"}`: command substitution drops NUL bytes and every final newline.
@@ -529,29 +539,153 @@ fn structured(value: &Value, individual: bool, node: bool) -> String {
     }
 }
 
-/// Match the actual shell-expanded sed ERE. Its `\.` branch matches a literal dot, so this
-/// legacy fallback cannot extract JSON strings containing a backslash (even a valid escape).
-fn sed_field(payload: &[u8], leaf: &str, locale: Locale) -> Result<(String, usize), Failure> {
-    let pattern = format!(r#".*"{leaf}"[[:space:]]*:[[:space:]]*"([^"\\]*)".*"#);
-    let pattern = pattern.replace("[:space:]", locale.space_class());
+/// ASCII `[[:space:]]` as the C locale defines it: the shell's sed always runs under `LC_ALL=C`.
+const SED_SPACE: &str = r"[\t\n\x0b\x0c\r ]";
+
+/// Replace every non-overlapping `from` with `to`, left to right, like `s/from/to/g`.
+fn replace_all(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut at = 0;
+    while at < text.len() {
+        if text[at..].starts_with(from) {
+            out.extend_from_slice(to);
+            at += from.len();
+        } else {
+            out.push(text[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+/// What the sed script of `payload_field` prints for one captured JSON string, or `None` when it
+/// prints nothing: a raw SOH (0x01, the stand-in for `\\`), or a `\` left after decoding the short
+/// escapes (`\uXXXX`, an invalid escape). The replacements run in the script's order.
+fn sed_decode(value: &[u8]) -> Option<Vec<u8>> {
+    if value.contains(&1) {
+        return None;
+    }
+    let mut text = replace_all(value, b"\\\\", b"\x01");
+    for (from, to) in [
+        (&b"\\\""[..], &b"\""[..]),
+        (b"\\/", b"/"),
+        (b"\\t", b"\t"),
+        (b"\\r", b"\r"),
+        (b"\\b", b"\x08"),
+        (b"\\f", b"\x0c"),
+        (b"\\n", b"\n"),
+    ] {
+        text = replace_all(&text, from, to);
+    }
+    if text.contains(&b'\\') {
+        return None;
+    }
+    Some(replace_all(&text, b"\x01", b"\\"))
+}
+
+/// The sed fallback of `payload_field`, run under `LC_ALL=C` whatever the host locale (#1895): bytes
+/// are bytes, `.` takes any of them, and the short JSON escapes are decoded by the same script.
+fn sed_field(payload: &[u8], leaf: &str) -> Result<(String, usize, bool), Failure> {
+    let pattern = format!(r#".*"{leaf}"{SED_SPACE}*:{SED_SPACE}*"((?:[^"\\]|\\.)*)".*"#);
     let re = RegexBuilder::new(&pattern)
-        .unicode(locale != Locale::C)
+        .unicode(false)
         .build()
         .map_err(|e| Failure(format!("field pattern: {e}")))?;
     let mut output = Vec::new();
     for line in payload.split(|b| *b == b'\n') {
-        if re.is_match(line) {
-            output.extend_from_slice(&re.replace(line, &b"$1"[..]));
+        let Some(found) = re.captures(line).and_then(|c| c.get(1)) else {
+            continue;
+        };
+        if let Some(decoded) = sed_decode(found.as_bytes()) {
+            output.extend_from_slice(&decoded);
             output.push(b'\n');
         }
     }
     let output = capture(&output);
-    Ok((String::from_utf8_lossy(&output).into_owned(), output.len()))
+    let valid = std::str::from_utf8(&output).is_ok();
+    Ok((
+        String::from_utf8_lossy(&output).into_owned(),
+        output.len(),
+        valid,
+    ))
 }
 
 /// `payload_field`'s last resort: sed over the leaf name of the dotted path.
-fn sed_leaf(payload: &[u8], path: &str, locale: Locale) -> Result<(String, usize), Failure> {
-    sed_field(payload, path.rsplit('.').next().unwrap_or(path), locale)
+fn sed_leaf(payload: &[u8], path: &str) -> Result<(String, usize, bool), Failure> {
+    sed_field(payload, path.rsplit('.').next().unwrap_or(path))
+}
+
+/// `payload_unreadable <path>`: whether the leaf of `path` is present in the captured payload as a
+/// NON-EMPTY JSON string, i.e. `"leaf"[[:space:]]*:[[:space:]]*"[^"]` on some line under `LC_ALL=C`.
+/// A hook calls it only for a value that came out empty; then the field was there and the lane could
+/// not read it (`\uXXXX`, an invalid escape, a raw SOH, or a jq/node that failed on a payload the
+/// sed fallback cannot decode). It does not look at the extractor, like the shell predicate.
+pub(crate) fn unreadable(captured: &[u8], path: &str) -> bool {
+    let leaf = path.rsplit('.').next().unwrap_or(path);
+    let pattern = format!(r#""{leaf}"{SED_SPACE}*:{SED_SPACE}*"[^"]"#);
+    RegexBuilder::new(&pattern)
+        .unicode(false)
+        .build()
+        .is_ok_and(|re| {
+            captured
+                .split(|b| *b == b'\n')
+                .any(|line| re.is_match(line))
+        })
+}
+
+/// The safe failure of a permission hook whose `path` field is [`unreadable`]: the call-site block
+/// of the shell hooks, byte for byte. Claude gets an `ask` where the host shows one (`default`,
+/// `acceptEdits`, `auto`, read from `permission_mode` like `nv_unreadable_asks`); everything else
+/// (`bypassPermissions`, `dontAsk`, `plan`, an empty or unknown mode, Codex, Pi) gets the reason
+/// on stderr and exit 2. The caller prepends its own capture diagnostics to the stderr.
+///
+/// # Errors
+/// A failure to read `permission_mode`.
+pub(crate) fn unreadable_evaluation(
+    captured: &[u8],
+    profile: Profile,
+    engine: Engine,
+    hook: &str,
+    path: &str,
+) -> Result<Evaluation, Failure> {
+    let mode = extract(captured, &["permission_mode"], profile)?
+        .values
+        .into_iter()
+        .next()
+        .unwrap_or_default();
+    let reason = format!(
+        "navori: {hook} could not evaluate this call ({path} could not be read without jq or node); confirm it manually"
+    );
+    if engine == Engine::Claude && matches!(mode.as_str(), "default" | "acceptEdits" | "auto") {
+        let mut verdict = JsObject::new();
+        verdict.insert("hookEventName", JsValue::string("PreToolUse"));
+        verdict.insert("permissionDecision", JsValue::string("ask"));
+        verdict.insert("permissionDecisionReason", JsValue::string(&reason));
+        let mut root = JsObject::new();
+        root.insert("hookSpecificOutput", JsValue::Object(verdict));
+        let mut stdout = JsValue::Object(root)
+            .stringify(None)
+            .ok_or_else(|| Failure("the ask verdict did not serialize".to_owned()))?;
+        stdout.push('\n');
+        return Ok(Evaluation {
+            verdict: Verdict::Permit,
+            stdout: stdout.into_bytes(),
+            stderr: Vec::new(),
+            audit: Some(AuditLabel {
+                verdict: "ask",
+                reason: String::new(),
+            }),
+        });
+    }
+    Ok(Evaluation {
+        verdict: Verdict::Block,
+        stdout: Vec::new(),
+        stderr: format!("{reason}\n").into_bytes(),
+        audit: Some(AuditLabel {
+            verdict: "block",
+            reason: String::new(),
+        }),
+    })
 }
 
 /// Reproduce `payload_load` over `paths` (bulk extraction and its all-fields NUL fallback, field
@@ -569,48 +703,56 @@ pub(crate) fn extract(payload: &[u8], paths: &[&str], profile: Profile) -> Resul
                 Lookup::Unindexable => String::new(),
             })
             .collect();
-        let (values, nul_substitutions) = if bulk.iter().any(|v| v.contains('\0')) {
+        let (values, valid) = if bulk.iter().any(|v| v.contains('\0')) {
             let mut individual = Vec::with_capacity(paths.len());
+            let mut raw_valid = Vec::with_capacity(paths.len());
             for (lookup, path) in lookups.iter().zip(paths) {
-                individual.push(match lookup {
-                    Lookup::Found(value) => structured(value, true, node),
+                let (value, valid) = match lookup {
+                    Lookup::Found(value) => (structured(value, true, node), true),
                     // jq fails; Node reads an absent member, and without Node sed takes over.
                     Lookup::Unindexable if node || matches!(mode, Extractor::JqAndNode) => {
-                        String::new()
+                        (String::new(), true)
                     }
-                    Lookup::Unindexable => sed_leaf(payload, path, profile.locale)?.0,
-                });
+                    Lookup::Unindexable => {
+                        let (value, _, valid) = sed_leaf(payload, path)?;
+                        (value, valid)
+                    }
+                };
+                individual.push(value);
+                raw_valid.push(valid);
             }
-            let count = individual
-                .iter()
-                .filter(|value| value.contains('\0'))
-                .count();
-            (individual, count)
+            (individual, raw_valid)
         } else {
-            (bulk, 0)
+            let all_valid = vec![true; bulk.len()];
+            (bulk, all_valid)
         };
         let values: Vec<String> = values.into_iter().map(shell_string).collect();
         return Ok(Fields {
             bytes: values.iter().map(String::len).collect(),
+            valid,
             values,
-            nul_substitutions,
         });
     }
     if matches!(mode, Extractor::Sed | Extractor::JqOnly) {
-        let (values, bytes) = paths
-            .iter()
-            .map(|path| sed_leaf(payload, path, profile.locale))
-            .collect::<Result<(Vec<_>, Vec<_>), _>>()?;
+        let mut values = Vec::with_capacity(paths.len());
+        let mut bytes = Vec::with_capacity(paths.len());
+        let mut valid = Vec::with_capacity(paths.len());
+        for path in paths {
+            let (value, length, ok) = sed_leaf(payload, path)?;
+            values.push(value);
+            bytes.push(length);
+            valid.push(ok);
+        }
         return Ok(Fields {
             values,
             bytes,
-            nul_substitutions: 0,
+            valid,
         });
     }
     Ok(Fields {
         values: vec![String::new(); paths.len()],
         bytes: vec![0; paths.len()],
-        nul_substitutions: 0,
+        valid: vec![true; paths.len()],
     })
 }
 
@@ -1009,6 +1151,216 @@ mod jq_probe_tests {
         for mode in [Extractor::JqOnly, Extractor::JqAndNode, Extractor::Node] {
             assert!(selected(r#"{"c":{"b":1,"a":2}}"#, &["c"], mode).is_err());
             assert!(selected(r#"{"c":"ls","x":{"b":1,"a":2}}"#, &["c"], mode).is_ok());
+        }
+    }
+}
+
+#[cfg(test)]
+mod utf8_tests {
+    use super::{Extractor, Failure, Fields, Locale, Profile, extract};
+
+    fn sed(locale: Locale, mode: Extractor, raw_value: &[u8]) -> Result<Fields, Failure> {
+        let mut payload = br#"{"tool_input":{"command":""#.to_vec();
+        payload.extend_from_slice(raw_value);
+        payload.extend_from_slice(br#""}}"#);
+        extract(
+            &payload,
+            &["tool_input.command"],
+            Profile {
+                extractor: mode,
+                locale,
+            },
+        )
+    }
+
+    // Covers: #1896
+    #[test]
+    fn the_sed_lane_in_the_c_locale_judges_the_raw_bytes() -> Result<(), Failure> {
+        let invalid: [&[u8]; 6] = [
+            b"a\xf0\x9f\x98b",
+            b"\xff",
+            b"\xc0\xaf",
+            b"\xed\xa0\x80",
+            b"\xf4\x90\x80\x80",
+            b"\xf0\x9f\x98",
+        ];
+        for raw in invalid {
+            let fields = sed(Locale::C, Extractor::Sed, raw)?;
+            assert!(!fields.utf8(0), "{raw:02x?}");
+        }
+        // The case that length alone cannot see: 3 raw bytes become one 3-byte U+FFFD.
+        let truncated = sed(Locale::C, Extractor::Sed, b"\xf0\x9f\x98")?;
+        assert_eq!(truncated.bytes, vec![3]);
+        assert_eq!(truncated.values[0].len(), 3);
+        assert!(!truncated.utf8(0));
+        // A well-formed sequence stays valid and keeps its byte count.
+        let emoji = sed(Locale::C, Extractor::Sed, "a\u{1f600}b".as_bytes())?;
+        assert!(emoji.utf8(0));
+        assert_eq!(emoji.bytes, vec![6]);
+        // `$(...)` drops the NUL, so a sequence split by one is whole again.
+        let split = sed(Locale::C, Extractor::Sed, b"\xf0\x9f\0\x98\x80")?;
+        assert!(split.utf8(0));
+        assert_eq!(split.values[0], "\u{1f600}");
+        Ok(())
+    }
+
+    // Covers: #1895, #1896. The shell's sed runs under LC_ALL=C in every locale, so an invalid
+    // byte no longer empties the field (BSD `illegal byte sequence`): it is read raw and judged.
+    #[test]
+    fn in_utf8_locales_the_sed_lane_reads_the_raw_bytes_too() -> Result<(), Failure> {
+        for locale in [Locale::Utf8, Locale::GnuUtf8] {
+            let fields = sed(locale, Extractor::Sed, b"a\xf0\x9f\x98b")?;
+            assert_eq!(fields.bytes, vec![5], "{locale:?}");
+            assert!(!fields.utf8(0), "{locale:?}");
+        }
+        Ok(())
+    }
+
+    // Covers: #1896
+    #[test]
+    fn the_json_lanes_are_always_valid() -> Result<(), Failure> {
+        for mode in [Extractor::JqOnly, Extractor::JqAndNode, Extractor::Node] {
+            let fields = sed(Locale::C, mode, b"a\xf0\x9f\x98b")?;
+            assert!(fields.utf8(0), "{mode:?}");
+            assert_eq!(fields.bytes, vec![fields.values[0].len()], "{mode:?}");
+        }
+        Ok(())
+    }
+
+    // Covers: #1896
+    #[test]
+    fn a_missing_index_is_not_valid() -> Result<(), Failure> {
+        let fields = sed(Locale::C, Extractor::Sed, b"ls")?;
+        assert!(fields.utf8(0));
+        assert!(!fields.utf8(1));
+        Ok(())
+    }
+
+    // Covers: #1896
+    #[test]
+    fn the_nul_fallback_keeps_the_validity_of_the_sed_leaf() -> Result<(), Failure> {
+        // `a` carries an escaped NUL (bulk read empties), `b.c` is unindexable under jq alone
+        // so sed reads the leaf `c`, whose raw bytes decide.
+        let read = |tail: &[u8]| -> Result<Fields, Failure> {
+            let mut payload = br#"{"a":"x\u0000y","b":1,"z":{"c":""#.to_vec();
+            payload.extend_from_slice(tail);
+            payload.extend_from_slice(br#""}}"#);
+            extract(
+                &payload,
+                &["a", "b.c"],
+                Profile {
+                    extractor: Extractor::JqOnly,
+                    locale: Locale::C,
+                },
+            )
+        };
+        let bad = read(b"v\xf0\x9f\x98")?;
+        assert!(bad.utf8(0));
+        assert!(!bad.utf8(1));
+        assert_eq!(bad.bytes.len(), 2);
+        let good = read("v\u{1f600}".as_bytes())?;
+        assert!(good.utf8(0) && good.utf8(1));
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod sed_decode_tests {
+    use super::{Extractor, Fields, Locale, Profile, extract, unreadable};
+
+    fn read(locale: Locale, value: &[u8]) -> Fields {
+        let mut payload = br#"{"tool_input":{"command":""#.to_vec();
+        payload.extend_from_slice(value);
+        payload.extend_from_slice(br#"","description":"d"}}"#);
+        extract(
+            &payload,
+            &["tool_input.command"],
+            Profile {
+                extractor: Extractor::Sed,
+                locale,
+            },
+        )
+        .expect("extract")
+    }
+
+    const LOCALES: [Locale; 3] = [Locale::Utf8, Locale::GnuUtf8, Locale::C];
+
+    // Covers: #1895
+    #[test]
+    fn the_sed_lane_decodes_the_short_escapes_in_every_locale() {
+        let cases: [(&[u8], &str); 11] = [
+            (br#"git push \"x\""#, "git push \"x\""),
+            (br"a\nb", "a\nb"),
+            (br"a\\b", "a\\b"),
+            (br"a\\nb", "a\\nb"),
+            (br"a\\\nb", "a\\\nb"),
+            (br"a\/b", "a/b"),
+            (br"a\tb\rc", "a\tb\rc"),
+            (br"a\bb\fc", "a\u{8}b\u{c}c"),
+            (br"\\", "\\"),
+            (br#"\\\""#, "\\\""),
+            (br"x\\u0041", "x\\u0041"),
+        ];
+        for locale in LOCALES {
+            for (raw, expected) in cases {
+                let fields = read(locale, raw);
+                assert_eq!(
+                    fields.values[0],
+                    expected,
+                    "{locale:?} {}",
+                    String::from_utf8_lossy(raw)
+                );
+                assert_eq!(fields.bytes[0], expected.len());
+            }
+        }
+    }
+
+    // Covers: #1895
+    #[test]
+    fn what_the_sed_lane_cannot_decode_stays_empty() {
+        let cases: [&[u8]; 5] = [br"a\u0041", br"a\x", br"a\q", b"a\x01b", br"\u001b"];
+        for locale in LOCALES {
+            for raw in cases {
+                let fields = read(locale, raw);
+                assert_eq!(fields.values[0], "", "{locale:?} {raw:?}");
+                assert_eq!(fields.bytes[0], 0);
+            }
+        }
+    }
+
+    // Covers: #1895
+    #[test]
+    fn invalid_bytes_are_extracted_in_every_locale() {
+        for locale in LOCALES {
+            let fields = read(locale, b"echo \xff x");
+            assert_eq!(fields.bytes[0], 8, "{locale:?}");
+            assert!(!fields.utf8(0), "{locale:?}");
+        }
+    }
+
+    // Covers: #1895
+    #[test]
+    fn unreadable_is_a_present_non_empty_string_only() {
+        let yes: [&[u8]; 4] = [
+            br#"{"tool_input":{"command":"a\u001b"}}"#,
+            br#"{"tool_input":{"command":"\"x"}}"#,
+            br#"{"tool_input": {"command" : "x"}}"#,
+            b"{\"tool_input\":{\"command\":\"a\x01\"}}",
+        ];
+        let no: [&[u8]; 6] = [
+            br#"{"tool_input":{"command":""}}"#,
+            br#"{"tool_input":{"command":null}}"#,
+            br#"{"tool_input":{"command":true}}"#,
+            br#"{"tool_input":{}}"#,
+            br#"{"tool_input":{"subcommand":"x"}}"#,
+            br#"{"tool_input":{"description":"\"command\":\"x\""}}"#,
+        ];
+        for payload in yes {
+            assert!(unreadable(payload, "tool_input.command"), "{payload:?}");
+        }
+        for payload in no {
+            assert!(!unreadable(payload, "tool_input.command"), "{payload:?}");
         }
     }
 }

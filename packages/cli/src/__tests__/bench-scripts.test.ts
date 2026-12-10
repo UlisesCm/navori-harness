@@ -1426,8 +1426,8 @@ describe("bench scripts", () => {
         selectHooks(registrations, scenario, engine),
       ),
     );
-    // The context consumer iterates only SCENARIOS: its 29 groups (master-accept-confirm is Pi-registered only with masterPlan; this repo renders no Codex) stay separate from supplements.
-    expect(original).toHaveLength(29);
+    // The context consumer iterates only SCENARIOS: its 30 groups (master-accept-confirm is Pi-registered only with masterPlan; this repo renders no Codex) stay separate from supplements.
+    expect(original).toHaveLength(30);
     const scenarios = [
       ...Object.keys(hooksModule.SCENARIOS),
       ...Object.keys(hooksModule.SUPPLEMENTAL_SCENARIOS ?? {}),

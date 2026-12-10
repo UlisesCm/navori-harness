@@ -8,10 +8,10 @@ Esta guía documenta únicamente el estado verificado. El contrato comprobado po
 
 ## Requisitos y configuración
 
-- Versión mínima de Pi compatible: **1.1.0**
-- Versión de Pi probada: **1.4.0**
+- Versión mínima de Pi compatible: **1.4.0**
+- Versión de Pi probada: **1.8.0**
 
-El mínimo está definido en `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas únicamente con la versión 1.4.0. Pi 1.1–1.3 carga la extensión completa, pero `navori_subagent` rechaza los hijos con un mensaje de «actualiza Pi».
+El mínimo está definido en `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas a partir de la versión 1.4.0.
 
 Pi se considera **no verificado** si está por debajo del mínimo, es una versión preliminar (por ejemplo, `1.2.0-rc.1`) o reporta una versión que no se puede analizar. Un Pi no verificado carga la extensión únicamente en modo de bloqueo de escritura: se bloquean `bash`, `edit`, `write` y `powershell`; `read`, `grep`, `find` y `ls` siguen disponibles; la primera llamada bloqueada muestra un aviso por proceso, y `navori_subagent` no se registra. Las versiones estables superiores al mínimo siguen admitidas; todavía no hay un límite superior declarado, así que una incompatibilidad futura se resolverá publicando uno.
 
@@ -47,9 +47,9 @@ Cada fila corresponde a un control de Pi de `ENGINE_CAPABILITIES.pi.controls`. `
 | `handoff-consumer` | enforced | Se verifican las llamadas de `navori_subagent` de `reviewer` que incluyen explícitamente una función. Las llamadas directas al shell y a herramientas omiten este control. |
 | `analytic-write-tools` | advisory | Las listas de herramientas permitidas por rol son capacidades visibles para el modelo, no entornos aislados del sistema operativo, del sistema de archivos ni de la red. Scout y reviewer conservan `write`. |
 | `local-skill-discovery` | enforced | `project.localSkills` se proyecta como referencias bajo `.agents/skills/<id>` y solo se escriben cuando Codex no está habilitado. |
-| `acceptance-evidence` | enforced | La extensión registra como evidencia del workplan los códigos de salida observados por el host para el bash integrado de Pi (llamadas del padre, del hijo y anidadas; Pi 1.1.0+). Si `PI_SESSION_ID` está definido, `plan update` rechaza `cumplido` sin esa evidencia. Falla de forma cerrada: si se reemplaza la herramienta bash, falta `exit_code` o la etapa no está contenida, no registra nada. |
+| `acceptance-evidence` | enforced | La extensión registra como evidencia del workplan los códigos de salida observados por el host para el bash integrado de Pi (llamadas del padre, del hijo y anidadas; Pi 1.4.0+). Si `PI_SESSION_ID` está definido, `plan update` rechaza `cumplido` sin esa evidencia. Falla de forma cerrada: si se reemplaza la herramienta bash, falta `exit_code` o la etapa no está contenida, no registra nada. |
 | `repeat-failure-advice` | advisory | Después de tres fallas idénticas del bash integrado, se agrega una advertencia. Nunca bloquea ni altera el resultado, y no se muestra si falta `exit_code`. |
-| `compact-advice` | unsupported | Ningún binding de Pi ejecuta compact-advice, así que no se inyectan consejos sobre el tamaño del contexto; Pi publica en el padre, sin dispatch de publisher. |
+| `compact-advice` | unsupported | Ningún binding de Pi ejecuta compact-advice, así que no se inyectan consejos sobre el tamaño del contexto después de un dispatch del reviewer. |
 | `general-purpose-confirm` | unsupported | La lista de `navori_subagent` de Pi tiene seis roles fijos y ningún rol general-purpose que confirmar. |
 
 Pi también detecta de forma nativa las skills de proyecto de confianza en `.agents/skills/`. Cuando se seleccionan Pi y Codex, Codex es dueño de los destinos compartidos y Pi no los duplica. Pi no copia ni ejecuta scripts de hooks de Claude y Codex.
@@ -129,6 +129,8 @@ Por llamada de bash a través del puente, con todos los scripts vinculados ejecu
 
 ## Plugins
 
+`claudePlugins` es solo de Claude Code: Pi lo ignora.
+
 Un plugin habilitado llega a Pi mediante `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
 
 - **Skills sobre skills.** Una skill de plugin con `injectInto: .claude/skills/<id>/SKILL.md` se convierte en un subbloque administrado de `.agents/skills/<id>/SKILL.md`. Pi solo lo escribe cuando Codex no está en `engines`; con Codex activo, Codex escribe esa skill y Pi nunca la duplica.
@@ -174,7 +176,7 @@ La copia de Pi agrega tres reglas que solo existen ahí:
 - Bloquea el plano de control y cada entrada `ownedPaths` de `.pi/navori.json`, incluidos los destinos que todavía no existen.
 - En archivos mixtos (`AGENTS.md`, `CLAUDE.md`, skills, `.claude/`, `.codex/`, `.cursor/rules/` e instrucciones de Copilot), solo se reconoce un bloque administrado con la gramática real de marcadores: un marcador de apertura y otro de cierre con el mismo id, ambos en la columna 0 y fuera de una cerca de código. Se bloquea `write` si el archivo contiene un bloque administrado. Se bloquea `edit` si `oldText` cae dentro de uno o si la edición tiene una forma que la ruta no reconoce. El texto fuera de los bloques, incluida la sección de usuario, sigue siendo editable.
 - Un marcador citado a mitad de línea o un marcador de apertura sin cierre no forman un bloque. Si una ruta de archivo mixto no es un archivo regular o supera 4 MiB, se bloquea.
-- Los archivos ajenos `.pi/agents/*.md` siguen siendo editables con `edit`. Brecha conocida: la ruta de shell nombra los siete archivos de rol de Navori (`scout`, `implementer`, `reviewer`, `scribe`, `auditor`, `architect` y `publisher`, renderizado para el padre, no como hijo), un superconjunto; por eso se bloquea la escritura por shell de un archivo de usuario con uno de esos nombres hasta que Navori renderice ese rol.
+- Los archivos ajenos `.pi/agents/*.md` siguen siendo editables con `edit`. Brecha conocida: la ruta de shell nombra siete archivos de rol (`scout`, `implementer`, `reviewer`, `scribe`, `auditor`, `architect` y el `publisher` retirado, que Navori ya no renderiza), un superconjunto; por eso se bloquea la escritura por shell de un archivo de usuario con uno de esos nombres hasta que Navori renderice ese rol; un `publisher.md` del usuario sigue bloqueado.
 
 **Aviso de deriva (`managed-drift-watch`).** Después de una llamada a bash, edit o write, el observador revisa los bloques administrados bajo las raíces de Pi, incluida `.pi/navori/`. Mantiene su propia línea base en `.navori/state/hooks/managed-drift-stamp-pi`, así que nunca consume el informe que vería una sesión de Claude concurrente. La deriva aparece como advertencia en el resultado de la herramienta. Nunca bloquea.
 
@@ -203,9 +205,20 @@ Las reglas destructivas tienen sus propias brechas: entrar al plano de control c
 
 - Un bloqueo siempre gana sobre una pregunta: los scripts `enforced` se ejecutan primero, así que una llamada que se bloqueará nunca llega al usuario.
 - La confirmación ocurre en el padre. Se rechaza en un hijo (cuando está definido `NAVORI_PI_CHILD_DEPTH`) y el comando exacto se reenvía al padre (consulta [Reenvío de aprobaciones](#reenvío-de-aprobaciones)). La confirmación escrita funciona en la TUI y en modo RPC (que proporciona un contexto de interfaz real). En modo sin interfaz o de impresión, la llamada se rechaza.
-- La publicación corre en el padre, que sigue `.pi/agents/publisher.md`; `gh pr create` recibe la confirmación del padre. Un `gh pr create` de un hijo se sigue rechazando y reenviando al padre.
+- La publicación corre en el padre, que sigue la skill `publish`; `gh pr create` recibe la confirmación del padre. Un `gh pr create` de un hijo se sigue rechazando y reenviando al padre.
 
 **Diálogo de confirmación (primero denegar).** El padre muestra un diálogo de entrada de texto (`ctx.ui.input`) con el título "Navori approval required", el comando exacto, sus motivos y la instrucción de escribir `yes, run it`. Solo se aprueba ese texto exacto, sin espacios al inicio o al final. Enter vacío, Escape, cualquier otro texto, un timeout o un error del diálogo rechazan la llamada. No se usa un selector, así que ninguna opción puede quedar resaltada de antemano. Después de la confirmación, la extensión vuelve a verificar el estado del repositorio y los resúmenes de los contenidos; si alguno cambió, rechaza la llamada y vuelve a solicitar aprobación.
+
+## Autonomía
+
+Con la clave `autonomy` en `navori.config.json` (consulta [Autonomía](autonomy.md)), Pi recibe:
+
+- **`autonomy-guard`** sobre `bash` (`tool_call`, enforced, interactivo, 10 s), registrado solo con la clave. Se entrega en sombra: decide la forma shell.
+- **Las reglas de archivo del overlay de permisos** (#1970). Un carril que se inyecta en la extensión solo con la clave bloquea `write`/`edit` sobre `~/.navori/autonomy/**` y pide la confirmación escrita del operador para `.navori/flight-rules.json` y `navori.config.json`; la confirmación se rechaza en un hijo y sin interfaz. El carril resuelve la ruta como Pi (`@`, `~`, `file://`, `..` antes de seguir enlaces). Sin la clave, la extensión es idéntica byte a byte.
+- **Con `mode: "orchestrated"`**, el bloque `autonomia` en `.pi/navori/orchestrator.md` y la skill `director`. El canal del director usa archivos: `navori director report` escribe y `navori director inbox` lee; solo se consulta a pedido, así que una sesión de Pi inactiva no se despierta.
+- **`mode: "routine"`** se valida y no concede nada más que `off`: el comportamiento de Pi de la Spec 0065 no está entregado.
+
+`doctor` avisa cuando la clave y `pi` están configurados pero a `.pi/navori.json` le falta la fila `autonomy-guard` o a la extensión le falta el carril; corre `navori render --apply`. Son cinturones de seguridad: los enlaces duros al almacén y un symlink cambiado entre la verificación y la escritura quedan fuera del alcance del carril.
 
 ## Hallazgos de doctor
 
@@ -225,7 +238,6 @@ Una vez cargada la extensión de confianza del proyecto, Pi expone la herramient
 - `scribe`: `read, grep, find, ls, bash, edit, write`; solo se admite cuando `harness.scribeOwnsMarkdown` está activado, y en ese caso el implementador requiere que el rol `scribe` esté habilitado
 - `auditor`: `read, grep, find, ls, bash, write`
 - `architect`: `read, grep, find, ls, bash, write`; no puede iniciar subagentes anidados en Pi (`navori:if-not onPi`)
-- `publisher`: no se despacha; se renderiza con `tools: []` para que la sesión padre lo siga (consulta [Protecciones](#protecciones)). Riesgo conocido: en Pi pierde su límite de herramientas; "no edita código" es una regla de texto, mitigada por el control de commit/push y el bloqueo de archivos gestionados
 
 La herramienta requiere `role` y una `task` no vacía; `feature` es opcional, excepto para `reviewer`, que requiere un slug explícito de función Navori para verificar el handoff; `implementer`, `reviewer` y `scribe` requieren `feature`. Se conservan las instrucciones y descripciones de los roles. El modelo de cada rol sale de `models.piMap` (opus/sonnet/haiku como `provider/id`, p. ej. `anthropic/claude-sonnet-5-5`, `ollama/llama3`); un tier sin entrada hereda el modelo Pi seleccionado. Pi no lee `models.codexMap`. Cada rol tiene una lista explícita de herramientas Pi; si falta una asignación o no se reconoce, se falla de forma cerrada en vez de habilitar las herramientas predeterminadas. Los hijos nunca reciben permisos MCP (consulta `child-mcp-grants`).
 
@@ -319,7 +331,7 @@ Los hijos mantienen `--no-mcp`, así que codegraph y engram no son accesibles po
 | `navori_mem_search` | `engram mcp --tools=mem_search,mem_get_observation` | scout, implementer, reviewer, auditor |
 | `navori_mem_get_observation` | el mismo servidor de engram | scout, implementer, reviewer, auditor |
 
-El scribe no recibe ninguna; el publisher corre en el padre, así que no necesita permisos. Ningún rol recibe `mem_save` ni otra herramienta de escritura: los permisos son los de Claude para cada rol (`tools:` del agente central más `skills[].mcpTools` del plugin habilitado) intersectados con una tabla cerrada de solo lectura, y solo con el plugin habilitado. Los nombres llevan el prefijo `navori_` para no chocar con las herramientas `mem_*` nativas del paquete `gentle-engram` del usuario (`engram setup pi`).
+El scribe no recibe ninguna. Ningún rol recibe `mem_save` ni otra herramienta de escritura: los permisos son los de Claude para cada rol (`tools:` del agente central más `skills[].mcpTools` del plugin habilitado) intersectados con una tabla cerrada de solo lectura, y solo con el plugin habilitado. Los nombres llevan el prefijo `navori_` para no chocar con las herramientas `mem_*` nativas del paquete `gentle-engram` del usuario (`engram setup pi`).
 
 Funcionamiento: la extensión inicia cada servidor de forma diferida en la primera llamada, con una lista de argumentos fija (ningún texto del modelo llega a ella) y un entorno filtrado, habla MCP por stdio, rechaza cualquier herramienta fuera de la lista cerrada antes de que llegue al servidor, acota la salida por bytes y detiene el servidor al cerrar la sesión. Un binario `codegraph` o `engram` ausente, o un índice de codegraph ausente, es un error de herramienta claro y el rol continúa con `read`/`grep`/`find`. Las herramientas se registran solo en hijos, nunca en la sesión padre, y no hay un interruptor exclusivo de Pi: deshabilita el plugin para quitarlas.
 
@@ -429,7 +441,7 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 | `hook:model-advisor` | unsupported | — | Un port a Pi necesita un modo Pi en el script y un binding; no está planeado (el modelo se elige con `/model` y se pasa a los hijos, especificación 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Solo Claude: protege WebFetch y WebSearch, que Pi no tiene. El `bash` de Pi lo cubre el carril de egreso de PII dentro de guard-destructive (su fila) |
 | `hook:plan-gate` | enforced | control `plan-gate` | — |
-| `hook:pr-publisher-confirm` | enforced | protección (clases de evasión anteriores) | solo se instala cuando el rol publisher está habilitado; un contenido en línea o ilegible solo se muestra como comando. Las formas indirectas de shell lo omiten |
+| `hook:pr-publisher-confirm` | enforced | protección (clases de evasión anteriores) | un contenido en línea o ilegible solo se muestra como comando. Las formas indirectas de shell lo omiten |
 | `hook:quality-gate-pre-commit` | enforced | protección (clases de evasión anteriores) | solo con `qualityGate.fast` configurado (sin fila en otro caso, igual que en Claude y Codex); el resultado corresponde al árbol de trabajo en ese momento. Las formas indirectas de shell (`sh -c`, un script en disco) lo omiten; no detecta un hook externo al agente (la propia terminal del usuario) |
 | `hook:role-guard` | n/a | — | Solo Codex: Claude y Pi restringen los roles mediante su lista de herramientas permitidas, no con un hook (`HOOK_ENGINES`) |
 | `hook:routing-watch` | advisory | — | como máximo un aviso por sesión; nunca bloquea; los resultados con error no se reenvían, así que una escritura fallida o un `navori_subagent` rechazado no cuenta como trabajo ni como delegación; igual que en Claude requiere iniciar Pi en la raíz del repositorio, y el carril bash solo cuenta escrituras por redirección/tee/sed -i |
@@ -540,7 +552,7 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 | `plugin-settings:engram` | n/a | — | solo reglas `allow`: Pi no tiene sistema de permisos y no traduce allow, igual que Codex |
 | `plugin-settings:gh` | n/a | — | solo reglas `allow`: Pi no tiene sistema de permisos y no traduce allow, igual que Codex |
 | `plugin-settings:tgrep` | n/a | — | solo reglas `allow`: Pi no tiene sistema de permisos y no traduce allow, igual que Codex |
-| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | solo son indicaciones; nada las hace cumplir. Con el rol publisher deshabilitado no existe un archivo de rol y el texto no se renderiza |
+| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | solo son indicaciones; nada las hace cumplir |
 | `plugin-skill:codegraph/codegraph-access-v2-architect` | advisory | — | un techo que ve el modelo, no aislamiento: `bash` sigue alcanzando los CLI de codegraph y engram (incluido `engram save`) y los hijos heredan el entorno del padre; codegraph usa `--no-watch`, así que su índice queda desactualizado tras las ediciones del propio hijo; un binario o índice ausente es un error de herramienta; un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos (sus herramientas `mem_*` siguen filtradas por `--tools`) |
 | `plugin-skill:codegraph/codegraph-access-v2-auditor` | advisory | — | un techo que ve el modelo, no aislamiento: `bash` sigue alcanzando los CLI de codegraph y engram (incluido `engram save`) y los hijos heredan el entorno del padre; codegraph usa `--no-watch`, así que su índice queda desactualizado tras las ediciones del propio hijo; un binario o índice ausente es un error de herramienta; un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos (sus herramientas `mem_*` siguen filtradas por `--tools`) |
 | `plugin-skill:codegraph/codegraph-access-v2-implementer` | advisory | — | un techo que ve el modelo, no aislamiento: `bash` sigue alcanzando los CLI de codegraph y engram (incluido `engram save`) y los hijos heredan el entorno del padre; codegraph usa `--no-watch`, así que su índice queda desactualizado tras las ediciones del propio hijo; un binario o índice ausente es un error de herramienta; un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos (sus herramientas `mem_*` siguen filtradas por `--tools`) |
@@ -550,7 +562,7 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 | `plugin-skill:engram/engram-implementer-extension` | advisory | — | un techo que ve el modelo, no aislamiento: `bash` sigue alcanzando los CLI de codegraph y engram (incluido `engram save`) y los hijos heredan el entorno del padre; codegraph usa `--no-watch`, así que su índice queda desactualizado tras las ediciones del propio hijo; un binario o índice ausente es un error de herramienta; un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos (sus herramientas `mem_*` siguen filtradas por `--tools`) |
 | `plugin-skill:engram/engram-orchestrator-extension` | advisory | — | Pi escribe la sub-sección en `.pi/navori/orchestrator.md` (una entrada de ownedPaths), que la extensión inyecta solo en el system prompt del padre; un hijo nunca la recibe, y si el archivo falta o no se puede leer, la extensión avisa una vez y la sesión corre sin ella. Con Codex configurado, el bloque permanece en el AGENTS.md de Codex. El bloque es texto: Pi lo lee, nada lo hace cumplir |
 | `plugin-skill:engram/engram-reviewer-extension` | advisory | — | un techo que ve el modelo, no aislamiento: `bash` sigue alcanzando los CLI de codegraph y engram (incluido `engram save`) y los hijos heredan el entorno del padre; codegraph usa `--no-watch`, así que su índice queda desactualizado tras las ediciones del propio hijo; un binario o índice ausente es un error de herramienta; un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos (sus herramientas `mem_*` siguen filtradas por `--tools`) |
-| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | solo son indicaciones; nada las hace cumplir. Con el rol publisher deshabilitado no existe un archivo de rol y el texto no se renderiza |
+| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | solo son indicaciones; nada las hace cumplir |
 <!-- pi-parity:end -->
 
 ## Comandos del ciclo
@@ -567,7 +579,7 @@ El ciclo verificado, en orden:
 
 ## Resultado de e2e sin credenciales
 
-La automatización lo ejecutó con `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts` en el entorno de ejecución Pi 1.4.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
+La automatización lo ejecutó con `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts` en el entorno de ejecución Pi 1.8.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
 
 Límites, expresados claramente:
 
@@ -622,6 +634,6 @@ La prueba en vivo es la única evidencia de que el diálogo TUI se representa y 
 10. Confirma el PR en el diálogo TUI y revisa el contenido que muestra.
 11. Cierra el criterio: `navori plan update <feature> --progress A<n>=cumplido`. Solo tiene éxito si hay evidencia registrada.
 
-Estado actual: la prueba en vivo se ejecutó el 2026-10-12 con Pi 1.1.0 (ejecución 4, GREEN; las ejecuciones 1–3 fueron RED y se corrigieron en #1301/#1302). Aún no se repite con la versión probada Pi 1.4.0. La evidencia está en [evals.md](../specs/0048-pi-paridad/evals.md).
+Estado actual: la prueba en vivo se ejecutó el 2026-10-12 con Pi 1.1.0 (ejecución 4, GREEN; las ejecuciones 1–3 fueron RED y se corrigieron en #1301/#1302). Aún no se repite con la versión probada Pi 1.8.0. La evidencia está en [evals.md](../specs/0048-pi-paridad/evals.md).
 
 Consulta la [especificación del motor Pi](../specs/0040-pi-engine/requirements.md) y la [primera especificación de Pi](../specs/0047-pi-first/requirements.md) para ver los requisitos y el estado de implementación y revisión.

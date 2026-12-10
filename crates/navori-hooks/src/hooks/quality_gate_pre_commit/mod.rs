@@ -488,17 +488,12 @@ pub fn evaluate(
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |index: usize| fields.values.get(index).cloned().unwrap_or_default();
     let cmd = field(COMMAND);
-    if fields.bytes.get(COMMAND).copied().unwrap_or_default() != cmd.len() {
+    if !fields.utf8(COMMAND) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
     let mut host = context.host.clone();
     host.cwd = field(CWD);
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let mut run = Run {
         context,
         repo,
@@ -574,7 +569,7 @@ pub fn after_gate(
     );
     line(
         &mut err,
-        "[navori] Stop and report the failure. The fix goes back through implementer -> reviewer. Do not edit files to make the gate pass, and do not use --no-verify.",
+        "[navori] Stop and report the failure. The fix follows the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
     );
     finish(out, err, 2, trap)
 }
@@ -672,7 +667,7 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
             echo(&mut err);
             line(
                 &mut err,
-                "[navori] Stop and report the failure. Fix it in that repository through implementer -> reviewer. Do not edit files to make the gate pass, and do not use --no-verify.",
+                "[navori] Stop and report the failure. Fix it in that repository following the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
             );
             finish(out, err, 2, trap)
         }

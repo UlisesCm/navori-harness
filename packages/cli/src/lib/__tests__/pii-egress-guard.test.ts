@@ -280,7 +280,7 @@ describe("pii-egress-guard — allows everything else (#1445)", () => {
 
   it("allows commands that mention the email but send nothing", () => {
     expectAllowed(bash(`git commit --author "Dev <${EMAIL}>" -m x`));
-    expectAllowed(bash(`git push origin main`));
+    expectAllowed(bash(`git push origin feat/x`));
     expectAllowed(bash(`echo ${EMAIL}`));
   });
 

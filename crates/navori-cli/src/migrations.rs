@@ -2,7 +2,7 @@
 //!
 //! The command layer of `commands/migrations.ts`, sharing the store walk and clack output with
 //! [`crate::backup`]. Like the TS, `migrations` without a subcommand runs `list` (`default:
-//! "list"`). `restore` without `--yes` prompts and stays with the TS.
+//! "list"`). `restore` without `--yes` asks natively (`crate::prompt`).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -12,9 +12,10 @@ use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue};
 
 use crate::backup::{Leaf, PROTOTYPE_KEYS, collect_files, int_flag, iso, mtime_ms, parse_leaf};
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, env_plain, plain_output};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
+use crate::prompt::{self, Ask, Terminal};
 use crate::{NativeCall, Outcome};
 
 const JSON: ArgDef = ArgDef {
@@ -92,26 +93,26 @@ enum Row {
 /// `migrations` alone: usage, `--help`, unknown subcommands and the default `list`.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(run(call.args, Row::Group, &mut Terminal))
 }
 
 /// `migrations list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List))
+    outcome(run(call.args, Row::List, &mut Terminal))
 }
 
 /// `migrations restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore))
+    outcome(run(call.args, Row::Restore, &mut Terminal))
 }
 
 fn outcome(code: Option<ExitCode>) -> Outcome {
     code.map_or(Outcome::Delegate, Outcome::Exit)
 }
 
-fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
+fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
     let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
     let (first, rest) = argv.split_first()?;
     if *first != "migrations" || rest.contains(&"--") {
@@ -171,13 +172,19 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         let error = format!("Missing required positional argument: {missing}");
         return Some(Output::usage(def, PARENT, Some(error)).emit());
     }
-    if !plain_output() {
+    // `restore` asks natively in a terminal; `list` still hands a TTY to the TS.
+    let plain = if row == Row::Restore {
+        env_plain()
+    } else {
+        plain_output()
+    };
+    if !plain {
         return None;
     }
     let root = migrations_root()?;
     let out = match row {
         Row::List => list(&root, &options)?,
-        Row::Restore => restore(&root, &options)?,
+        Row::Restore => restore(&root, &options, ask)?,
         Row::Group => return None,
     };
     Some(out.emit())
@@ -315,10 +322,9 @@ fn list(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     Some(clack.out)
 }
 
-fn restore(root: &Path, options: &Leaf<'_>) -> Option<Output> {
-    if !options.flag("yes") {
-        return None;
-    }
+/// `restore`. Every decision to delegate is taken before the first question: a late one would
+/// make the TS ask again.
+fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output> {
     let (ts, repo) = (options.positionals[0], options.positionals[1]);
     // Names that walk out of the store are left to the TS's own (lack of) checks.
     if [ts, repo]
@@ -361,10 +367,27 @@ fn restore(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     if files.len() > 10 {
         clack.log(Symbol::Bar, &format!("  ... {} más", files.len() - 10));
     }
+    let dests: Vec<(&String, PathBuf, PathBuf)> = files
+        .iter()
+        .map(|rel| {
+            let dest = cwd.join(rel);
+            let parent = dest.parent().map(Path::to_path_buf)?;
+            Some((rel, dest, parent))
+        })
+        .collect::<Option<_>>()?;
+    if !options.flag("yes")
+        && !prompt::proceed(
+            &mut clack,
+            ask,
+            "Los archivos existentes se SOBRESCRIBIRÁN con el snapshot de la migración. ¿Continuar?",
+            "--yes",
+        )
+    {
+        return Some(clack.out);
+    }
     let mut fs = RealFs::default();
-    for rel in &files {
-        let dest = cwd.join(rel);
-        if fs.mkdir_all(dest.parent()?).is_err() || fs.copy(&dir.join(rel), &dest).is_err() {
+    for (rel, dest, parent) in &dests {
+        if fs.mkdir_all(parent).is_err() || fs.copy(&dir.join(rel), dest).is_err() {
             clack.out.stderr = format!("navori-rust: cannot restore {rel}\n");
             clack.out.code = 1;
             return Some(clack.out);
@@ -372,4 +395,114 @@ fn restore(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     }
     clack.outro(&format!("Restauré {} archivo(s)", files.len()));
     Some(clack.out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    use super::*;
+    use crate::prompt::{Answer, Scripted};
+
+    const TS: &str = "2026-10-01T10-00-00";
+
+    /// A migrations root holding `TS/repo/a.txt`, and a destination with a different `a.txt`.
+    fn world(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(format!("navori-mg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("migrations");
+        std::fs::create_dir_all(root.join(TS).join("repo")).expect("mkdir migration");
+        std::fs::write(root.join(TS).join("repo/a.txt"), "migration").expect("write migration");
+        let cwd = base.join("dest");
+        std::fs::create_dir_all(&cwd).expect("mkdir dest");
+        std::fs::write(cwd.join("a.txt"), "current").expect("write current");
+        (base, root, cwd)
+    }
+
+    fn ask_restore(
+        root: &Path,
+        cwd: &Path,
+        repo: &str,
+        yes: bool,
+        ask: &mut dyn Ask,
+    ) -> Option<Output> {
+        let mut args = vec![TS, repo, "--cwd", cwd.to_str().expect("utf8")];
+        if yes {
+            args.push("--yes");
+        }
+        let options = parse_leaf(&args, &["cwd"], &["yes"]).expect("parse");
+        restore(root, &options, ask)
+    }
+
+    fn current(cwd: &Path) -> String {
+        std::fs::read_to_string(cwd.join("a.txt")).expect("read")
+    }
+
+    // Covers: R2
+    #[test]
+    fn restore_asks_in_spanish_with_no_as_the_default_and_a_yes_restores() {
+        let (_base, root, cwd) = world("yes");
+        let mut ask = Scripted::new(vec![Ok(Answer::Picked(true))]);
+        let out = ask_restore(&root, &cwd, "repo", false, &mut ask).expect("native");
+        assert_eq!(
+            ask.asked,
+            [
+                "Los archivos existentes se SOBRESCRIBIRÁN con el snapshot de la migración. ¿Continuar?"
+            ]
+        );
+        assert_eq!((out.code, current(&cwd).as_str()), (0, "migration"));
+        assert!(
+            out.stdout.ends_with("└  Restauré 1 archivo(s)\n\n"),
+            "{}",
+            out.stdout
+        );
+    }
+
+    // Covers: R3
+    #[test]
+    fn restore_writes_nothing_on_no_or_cancel() {
+        for answer in [Answer::Picked(false), Answer::Cancelled] {
+            let (_base, root, cwd) = world("no");
+            let mut ask = Scripted::new(vec![Ok(answer)]);
+            let out = ask_restore(&root, &cwd, "repo", false, &mut ask).expect("native");
+            assert_eq!((out.code, current(&cwd).as_str()), (0, "current"));
+            assert_eq!(out.stdout, "└  Abortado\n\n");
+        }
+    }
+
+    // Covers: R4
+    #[test]
+    fn restore_without_a_terminal_names_yes_and_writes_nothing() {
+        let (_base, root, cwd) = world("r4");
+        let mut ask = Scripted::new(vec![Err(())]);
+        let out = ask_restore(&root, &cwd, "repo", false, &mut ask).expect("native");
+        assert_eq!((out.code, current(&cwd).as_str()), (1, "current"));
+        assert!(out.stdout.contains("--yes"), "{}", out.stdout);
+    }
+
+    // Covers: R5
+    #[test]
+    fn restore_with_yes_does_not_ask() {
+        let (_base, root, cwd) = world("flag");
+        let mut ask = Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, "repo", true, &mut ask).expect("native");
+        assert!(ask.asked.is_empty());
+        assert_eq!((out.code, current(&cwd).as_str()), (0, "migration"));
+    }
+
+    // Covers: R10
+    #[test]
+    fn a_missing_or_empty_migration_fails_before_any_question() {
+        let (_base, root, cwd) = world("empty");
+        std::fs::create_dir_all(root.join(TS).join("hollow")).expect("mkdir");
+        for (repo, message) in [
+            ("nope", "Migración no encontrada: "),
+            ("hollow", "La migración está vacía: "),
+        ] {
+            let mut ask = Scripted::new(vec![]);
+            let out = ask_restore(&root, &cwd, repo, false, &mut ask).expect("native");
+            assert!(ask.asked.is_empty(), "{repo} asked");
+            assert_eq!(out.code, 1);
+            assert!(out.stdout.contains(message), "{}", out.stdout);
+        }
+    }
 }

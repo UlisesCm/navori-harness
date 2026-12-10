@@ -443,6 +443,143 @@ pub const fn sync_conflict_diff_file_level(lang: Lang) -> &'static str {
     }
 }
 
+/// `sync.conflictPrompt(count)`.
+#[must_use]
+pub fn sync_conflict_prompt(lang: Lang, count: usize) -> String {
+    match lang {
+        Lang::Es => format!("Encontr\u{e9} {count} conflict(s). \u{bf}Qu\u{e9} hago?"),
+        Lang::En => format!("Found {count} conflict(s). What do you want to do?"),
+    }
+}
+
+/// `sync.optSkipConflicts`.
+#[must_use]
+pub const fn sync_opt_skip_conflicts(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aplicar los cambios sin conflict, dejar mis ediciones intactas",
+        Lang::En => "Apply the non-conflicting changes, keep my edits intact",
+    }
+}
+
+/// `sync.optInteractive`.
+#[must_use]
+pub const fn sync_opt_interactive(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Resolver uno por uno (ver diff, keep/accept)",
+        Lang::En => "Resolve one by one (see diff, keep/accept)",
+    }
+}
+
+/// `sync.optAbort`.
+#[must_use]
+pub const fn sync_opt_abort(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Abortar \u{2014} no escribir nada",
+        Lang::En => "Abort \u{2014} write nothing",
+    }
+}
+
+/// `sync.applyChanges`.
+#[must_use]
+pub const fn sync_apply_changes(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aplicar cambios?",
+        Lang::En => "Apply changes?",
+    }
+}
+
+/// `sync.conflictHeader(label, id)`.
+#[must_use]
+pub fn sync_conflict_header(label: &str, id: &str) -> String {
+    format!("Conflict [{label}] CLAUDE.md:{id}")
+}
+
+/// `sync.conflictDiffLegend`.
+#[must_use]
+pub const fn sync_conflict_diff_legend(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "(- tu edici\u{f3}n, + renderizado)",
+        Lang::En => "(- your edit, + rendered)",
+    }
+}
+
+/// `sync.conflictChoice(id)`.
+#[must_use]
+pub fn sync_conflict_choice(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Es => {
+            format!("{id}: \u{bf}mantener tu edici\u{f3}n o aceptar la nueva versi\u{f3}n?")
+        }
+        Lang::En => format!("{id}: keep your edit or accept the new version?"),
+    }
+}
+
+/// `sync.optKeepMine`.
+#[must_use]
+pub const fn sync_opt_keep_mine(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Mantener la m\u{ed}a \u{2014} se salta, tu edici\u{f3}n queda",
+        Lang::En => "Keep mine \u{2014} skip, your edit stays",
+    }
+}
+
+/// `sync.optAcceptNew`.
+#[must_use]
+pub const fn sync_opt_accept_new(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Aceptar la nueva \u{2014} sobrescribe con la versi\u{f3}n renderizada",
+        Lang::En => "Accept new \u{2014} overwrite with the rendered version",
+    }
+}
+
+/// `sync.fileConflictHeader(label, path)`.
+#[must_use]
+pub fn sync_file_conflict_header(lang: Lang, label: &str, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("Conflicto de archivo [{label}] {path}"),
+        Lang::En => format!("File conflict [{label}] {path}"),
+    }
+}
+
+/// `sync.markerlessFileWarning(path)`.
+#[must_use]
+pub fn sync_markerless_file_warning(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{path} no tiene marcador de navori. Aceptar reemplaza TODO su contenido por la versi\u{f3}n renderizada; si es un archivo tuyo en una ruta que navori usa, tambi\u{e9}n se pierde. Se guarda un backup en ~/.navori/backups."
+        ),
+        Lang::En => format!(
+            "{path} has no navori marker. Accepting replaces ALL of its content with the rendered version; if it is your own file at a path navori uses, that is lost too. A backup goes to ~/.navori/backups."
+        ),
+    }
+}
+
+/// `sync.optReplaceWholeFile`.
+#[must_use]
+pub const fn sync_opt_replace_whole_file(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Reemplazar el archivo completo \u{2014} tu versi\u{f3}n queda solo en el backup (se conserva 30 d\u{ed}as)"
+        }
+        Lang::En => {
+            "Replace the whole file \u{2014} your version survives only in the backup (kept 30 days)"
+        }
+    }
+}
+
+/// `sync.markerlessBackupHint`.
+#[must_use]
+pub const fn sync_markerless_backup_hint(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Tu versi\u{f3}n anterior est\u{e1} en el backup; rec\u{fa}perala con 'navori backup restore'."
+        }
+        Lang::En => {
+            "Your previous version is in the backup; restore it with 'navori backup restore'."
+        }
+    }
+}
+
 /// `remove.notDeclared(id)`.
 #[must_use]
 pub fn remove_not_declared(lang: Lang, id: &str) -> String {
@@ -605,6 +742,149 @@ pub fn render_orphaned_engine_outputs(lang: Lang, count: usize, list: &str) -> S
         Lang::En => format!(
             "Orphaned outputs from disabled engines ({count}) \u{2014} left over from an engine no longer in config.engines; render never touches them. Run 'navori render --prune --apply' to delete them:\n{list}"
         ),
+    }
+}
+
+/// `render.prunedEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_pruned_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Borr\u{e9} archivos hu\u{e9}rfanos de engines desactivados ({count}) \u{2014} solo los que escribi\u{f3} navori (llevan su marcador), respaldados antes de borrar:
+{list}"
+        ),
+        Lang::En => format!(
+            "Deleted orphaned files from disabled engines ({count}) \u{2014} only the ones navori wrote (they carry its marker), backed up before deletion:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunedStrippedOutputs(count, list)`.
+#[must_use]
+pub fn render_pruned_stripped_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Quit\u{e9} los bloques de navori de {count} archivo(s) de engines desactivados y conserv\u{e9} tu texto \u{2014} el archivo sigue ah\u{ed}, respaldado antes de reescribirlo:
+{list}"
+        ),
+        Lang::En => format!(
+            "Removed navori's blocks from {count} file(s) of disabled engines and kept your text \u{2014} the file stays, backed up before it was rewritten:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunePreviewStrippedOutputs(count, list)`.
+#[must_use]
+pub fn render_prune_preview_stripped_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Con --apply quitar\u{ed}a los bloques de navori de {count} archivo(s) de engines desactivados y conservar\u{ed}a tu texto, con respaldo previo. Este preview no toc\u{f3} nada:
+{list}"
+        ),
+        Lang::En => format!(
+            "With --apply this would remove navori's blocks from {count} file(s) of disabled engines and keep your text, backed up first. This preview touched nothing:
+{list}"
+        ),
+    }
+}
+
+/// `render.prunePreviewEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_prune_preview_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Con --apply borrar\u{ed}a {count} archivo(s) hu\u{e9}rfanos de engines desactivados \u{2014} solo los que escribi\u{f3} navori (llevan su marcador), y los respalda antes de borrar. Este preview no toc\u{f3} nada:
+{list}"
+        ),
+        Lang::En => format!(
+            "With --apply this would delete {count} orphaned file(s) from disabled engines \u{2014} only the ones navori wrote (they carry its marker), backed up before deletion. This preview touched nothing:
+{list}"
+        ),
+    }
+}
+
+/// `render.keptEngineOutputs(count, list)`.
+#[must_use]
+pub fn render_kept_engine_outputs(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Dej\u{e9} intacto lo que no me tocaba borrar ({count}) \u{2014} el prune borra archivo por archivo, nunca el directorio completo. La raz\u{f3}n va junto a cada uno; b\u{f3}rralos t\u{fa} si ya no los quieres:
+{list}"
+        ),
+        Lang::En => format!(
+            "Left in place what was not mine to delete ({count}) \u{2014} the prune deletes file by file, never the whole directory. Each one carries its reason; delete them yourself if you no longer want them:
+{list}"
+        ),
+    }
+}
+
+/// `render.keptEngineOutputsPreview(count, list)`.
+#[must_use]
+pub fn render_kept_engine_outputs_preview(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Conservar\u{ed}a lo que no me toca borrar ({count}) \u{2014} el prune borra archivo por archivo, nunca el directorio completo. La raz\u{f3}n va junto a cada uno; b\u{f3}rralos t\u{fa} si ya no los quieres:
+{list}"
+        ),
+        Lang::En => format!(
+            "Would keep what is not mine to delete ({count}) \u{2014} the prune deletes file by file, never the whole directory. Each one carries its reason; delete them yourself if you no longer want them:
+{list}"
+        ),
+    }
+}
+
+/// `keptEngineOutputReason(reason)`.
+#[must_use]
+pub const fn kept_engine_output_reason(
+    lang: Lang,
+    reason: crate::render::removable::KeepReason,
+) -> &'static str {
+    use crate::render::removable::KeepReason as K;
+    match (reason, lang) {
+        (K::Ephemeral, Lang::Es) => "estado local ef\u{ed}mero; navori nunca lo versiona",
+        (K::Ephemeral, Lang::En) => "ephemeral local state; navori never versions it",
+        (K::Symlink, Lang::Es) => {
+            "es un enlace simb\u{f3}lico: no lo seguimos ni lo desenlazamos; b\u{f3}rralo t\u{fa} si ya no lo quieres"
+        }
+        (K::Symlink, Lang::En) => {
+            "it is a symlink: we neither follow nor unlink it; delete it yourself if you no longer want it"
+        }
+        (K::Newer, Lang::Es) => {
+            "lo escribi\u{f3} una navori m\u{e1}s nueva que tu CLI: no lo degradamos; actualiza con 'npm i -g navori@latest'"
+        }
+        (K::Newer, Lang::En) => {
+            "written by a navori newer than your CLI: we do not roll it back; update with 'npm i -g navori@latest'"
+        }
+        (K::Modified, Lang::Es) => {
+            "archivo managed editado: se conserva para no perder cambios del usuario"
+        }
+        (K::Modified, Lang::En) => "user-edited managed file: kept to avoid losing changes",
+        (K::HookReferenced, Lang::Es) => {
+            "un hook de git, un script de package.json/Makefile o un workflow a\u{fa}n lo invoca; se conserva"
+        }
+        (K::HookReferenced, Lang::En) => {
+            "a git hook, a package.json/Makefile script or a workflow still invokes it; kept"
+        }
+        (K::SettingsReferenced, Lang::Es) => {
+            "un settings.json o config.toml que este render no reescribi\u{f3} a\u{fa}n lo registra; se conserva"
+        }
+        (K::SettingsReferenced, Lang::En) => {
+            "a settings.json or config.toml this render did not rewrite still registers it; kept"
+        }
+        (K::NativeHookDeclared, Lang::Es) => {
+            "el plugin declara nativeHook: true en navori.config.json; se conserva por si tu hook nativo lo llama"
+        }
+        (K::NativeHookDeclared, Lang::En) => {
+            "the plugin declares nativeHook: true in navori.config.json; kept in case your native hook calls it"
+        }
+        (K::Foreign, Lang::Es) => {
+            "sin marcador de navori: no puedo confirmar que sea nuestro, as\u{ed} que no lo toco"
+        }
+        (K::Foreign, Lang::En) => {
+            "no navori marker: we cannot confirm it is ours, so we leave it alone"
+        }
     }
 }
 
@@ -911,10 +1191,10 @@ pub fn agent_when(lang: Lang, id: &str) -> Option<&'static str> {
             "Writes code and tests for ONE well-scoped task. Use proactively when a change touches 4+ files or 2+ non-trivial ones."
         }
         "reviewer" if es => {
-            "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo tras cada implementer y antes de cualquier commit, push o PR con código."
+            "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo en áreas críticas o nivel 2+, tras el implementer."
         }
         "reviewer" => {
-            "Validates a diff (APPROVED / CHANGES_REQUESTED). Use after every implementer run and before any commit, push or PR."
+            "Validates a diff (APPROVED / CHANGES_REQUESTED). Use for critical areas or level 2+, after the implementer."
         }
         "scout" if es => {
             "Reconocimiento de solo lectura: mapea un área o responde una pregunta acotada, con evidencia citada. Úsalo cuando una sub-pregunta convenga correr en paralelo, o una lectura convenga aislar del contexto de quien coordina."
@@ -927,12 +1207,6 @@ pub fn agent_when(lang: Lang, id: &str) -> Option<&'static str> {
         }
         "auditor" => {
             "Read-only audit with a verdict: an area (security, performance, SOLID), a complex ticket, or a challenge of a proposed solution, no verdict on a challenge. Use when auditing an area or a critical ticket, or before refactoring one with no ticket."
-        }
-        "publisher" if es => {
-            "Escribe commits Conventional y abre el PR. Úsalo tras la aprobación del reviewer."
-        }
-        "publisher" => {
-            "Writes Conventional commits and opens the PR. Use after the reviewer approves."
         }
         "scribe" if es => {
             "Serializa evidencia estructurada en artefactos Markdown de handoff. Úsalo después de que un productor termine y antes de que su consumidor lea el artefacto."
@@ -2938,11 +3212,11 @@ impl Doctor {
     pub fn doc_budget_subagents(self, a: &str) -> String {
         if self.es() {
             format!(
-                "en Claude, cada subagente recarga CLAUDE.md entero ({a} palabras): un ciclo implementer→reviewer→publisher lo paga una vez por agente, además de la sesión principal (no hay multiplicador fijo: los agentes los pone el ticket). No aplica a Codex, cuyos subagentes llevan sus propias 'developer_instructions'"
+                "en Claude, cada subagente recarga CLAUDE.md entero ({a} palabras): un ciclo implementer→reviewer lo paga una vez por agente, además de la sesión principal (no hay multiplicador fijo: los agentes los pone el ticket). No aplica a Codex, cuyos subagentes llevan sus propias 'developer_instructions'"
             )
         } else {
             format!(
-                "on Claude, every subagent reloads the whole CLAUDE.md ({a} words): an implementer→reviewer→publisher cycle pays it once per agent, on top of the main session (no fixed multiplier: the ticket decides how many agents run). Not true of Codex, whose subagents carry their own 'developer_instructions'"
+                "on Claude, every subagent reloads the whole CLAUDE.md ({a} words): an implementer→reviewer cycle pays it once per agent, on top of the main session (no fixed multiplier: the ticket decides how many agents run). Not true of Codex, whose subagents carry their own 'developer_instructions'"
             )
         }
     }
@@ -3187,16 +3461,118 @@ impl Doctor {
 
     /// Native-only note: `navori`/`navori-rust` on `PATH` is the package's Node launcher.
     #[must_use]
-    pub fn js_launcher_on_path(self, bins: &str) -> String {
+    pub fn js_launcher_on_path(self, bins: &str, package: &str) -> String {
         if self.es() {
             format!(
-                "'{bins}' en el PATH es el lanzador de Node del paquete, no el binario: cada hook paga ~30 ms de más por llamada (medido: 31,8 ms frente a 1,4 ms de '--version'). Arreglo — npm: 'npm rebuild navori' (o reinstala sin --ignore-scripts); bun: agrega 'navori' a 'trustedDependencies' y reinstala; pnpm: sus atajos siempre ejecutan 'node <bin>', así que 'pnpm approve-builds' no basta: instala con npm, o crea en el PATH un enlace simbólico por cada nombre ('{bins}') hacia el binario de '@navori/<plataforma>' (su 'bin/navori'): los hooks buscan 'navori-rust'"
+                "'{bins}' en el PATH es el lanzador de Node del paquete, no el binario: cada hook paga ~30 ms de más por llamada (medido: 31,8 ms frente a 1,4 ms de '--version'). Arreglo — npm (bloquea por defecto el script de instalación del paquete): 'npm config set allow-scripts=navori --location=user' y reinstala, o 'npm i -g navori --allow-scripts=navori'; o corre 'navori self-link' una vez para enlazar el binario de '{package}' sin reinstalar; bun: agrega 'navori' a 'trustedDependencies' y reinstala; pnpm: sus atajos siempre ejecutan 'node <bin>', así que 'pnpm approve-builds' no basta: instala con npm, o crea en el PATH un enlace simbólico por cada nombre ('{bins}') hacia el binario de '{package}' (su 'bin/navori'): los hooks buscan 'navori-rust'"
             )
         } else {
             format!(
-                "'{bins}' on PATH is the package's Node launcher, not the binary: every hook pays ~30 ms extra per call (measured: 31.8 ms vs 1.4 ms for '--version'). Fix — npm: 'npm rebuild navori' (or reinstall without --ignore-scripts); bun: add 'navori' to 'trustedDependencies' and reinstall; pnpm: its shims always run 'node <bin>', so 'pnpm approve-builds' is not enough: install with npm, or create a symlink on PATH for each name ('{bins}') to the '@navori/<platform>' binary (its 'bin/navori'): the hooks look up 'navori-rust'"
+                "'{bins}' on PATH is the package's Node launcher, not the binary: every hook pays ~30 ms extra per call (measured: 31.8 ms vs 1.4 ms for '--version'). Fix — npm (blocks the package's install script by default): 'npm config set allow-scripts=navori --location=user' and reinstall, or 'npm i -g navori --allow-scripts=navori'; or run 'navori self-link' once to link the binary from '{package}' without reinstalling; bun: add 'navori' to 'trustedDependencies' and reinstall; pnpm: its shims always run 'node <bin>', so 'pnpm approve-builds' is not enough: install with npm, or create a symlink on PATH for each name ('{bins}') to the '{package}' binary (its 'bin/navori'): the hooks look up 'navori-rust'"
             )
         }
+    }
+
+    /// Native-only note: the test-only probe-deadline variable is set in the environment.
+    #[must_use]
+    pub fn probe_extension_set(self, value: &str) -> String {
+        if self.es() {
+            format!(
+                "NAVORI_TEST_HOOK_PROBE_EXTRA_MS={value} está definida: es una variable solo de pruebas que amplía el plazo del probe de hechos de los hooks; no debe definirse en una sesión real — quítala del entorno"
+            )
+        } else {
+            format!(
+                "NAVORI_TEST_HOOK_PROBE_EXTRA_MS={value} is set: it is a test-only variable that widens the hook fact-probe deadline and should not be set in a real session — unset it"
+            )
+        }
+    }
+
+    /// `doctor.piVersionUnverified`.
+    #[must_use]
+    pub fn pi_version_unverified(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!(
+                "pi {found} no está verificado (se requiere una versión estable {min} o posterior): la extensión bloquea bash, edit, write y powershell — corre 'pi --version' y actualiza Pi"
+            )
+        } else {
+            format!(
+                "pi {found} is not verified (needs a stable {min} or later): the extension blocks bash, edit, write and powershell — run 'pi --version' and upgrade Pi"
+            )
+        }
+    }
+
+    /// `doctor.piPowershellDefault`.
+    #[must_use]
+    pub fn pi_powershell_default(self) -> &'static str {
+        self.pick(
+            "defaultTools de Pi incluye powershell: Navori lo desactiva al iniciar y lo bloquea — instala Git for Windows y usa bash, o quítalo de defaultTools",
+            "Pi defaultTools includes powershell: Navori deactivates it at startup and blocks it — install Git for Windows and use bash, or remove it from defaultTools",
+        )
+    }
+
+    /// `doctor.piMapMigration`.
+    #[must_use]
+    pub fn pi_map_migration(self) -> &'static str {
+        self.pick(
+            "los roles de Pi ya no toman su modelo de models.codexMap: ahora heredan el modelo del Pi padre — define models.piMap (opus/sonnet/haiku como provider/id) para fijarlo, o {} para seguir heredando y silenciar este aviso",
+            "Pi roles no longer take their model from models.codexMap: they now inherit the parent Pi model — set models.piMap (opus/sonnet/haiku as provider/id) to pin them, or {} to keep inheriting and silence this warning",
+        )
+    }
+
+    /// `doctor.piForeignExtensions`.
+    #[must_use]
+    pub fn pi_foreign_extensions(self, names: &str) -> String {
+        if self.es() {
+            format!(
+                "extensiones de proyecto de Pi ajenas a Navori ({names}): pueden modificar una llamada después de las guardas de Navori — revísalas o quítalas"
+            )
+        } else {
+            format!(
+                "Pi project extensions that are not Navori's ({names}): they can mutate a tool call after Navori's guards — review or remove them"
+            )
+        }
+    }
+
+    /// Native-only note: why navori's hooks would run their shell scripts instead of the native
+    /// binary (`causes`, joined) and which ones (`hooks`, joined).
+    #[must_use]
+    pub fn hooks_run_in_shell(self, causes: &str, hooks: &str) -> String {
+        if self.es() {
+            format!(
+                "los hooks de navori correrían en shell, no en el binario nativo ({causes}). Hooks afectados: {hooks}. Con el binario en el PATH cada hook ahorra ~30 ms por llamada"
+            )
+        } else {
+            format!(
+                "navori's hooks would run their shell scripts, not the native binary ({causes}). Affected hooks: {hooks}. With the binary on PATH each hook saves ~30 ms per call"
+            )
+        }
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: `NAVORI_HOOK_IMPL=shell`.
+    #[must_use]
+    pub fn hooks_cause_forced_shell(self) -> &'static str {
+        self.pick(
+            "NAVORI_HOOK_IMPL=shell fuerza el shell",
+            "NAVORI_HOOK_IMPL=shell forces the shell",
+        )
+    }
+
+    /// Cause of [`Self::hooks_run_in_shell`]: no `navori-rust` on `PATH`.
+    #[must_use]
+    pub fn hooks_cause_no_binary(self) -> &'static str {
+        self.pick(
+            "'navori-rust' no está en el PATH",
+            "'navori-rust' is not on PATH",
+        )
+    }
+
+    /// Native-only note: no `jq` on `PATH`, which the shell scripts of some hooks need.
+    #[must_use]
+    pub fn hooks_no_jq(self) -> &'static str {
+        self.pick(
+            "'jq' no está en el PATH: los hooks de navori que corren en shell (el respaldo del binario nativo) y lo usan no pueden leer la llamada",
+            "'jq' is not on PATH: navori's hooks that run in shell (the native binary's fallback) and use it cannot read the call",
+        )
     }
 
     /// `doctor.gitignoreTitle`.
@@ -3826,5 +4202,116 @@ impl Doctor {
                 "a native pre-commit is active{manager}{path} and qualityGate.nativeHooks is not declared: mechanical checks run twice; declare \"qualityGate\": {{ \"nativeHooks\": true }} if the hook runs qualityGate.fast"
             )
         }
+    }
+
+    /// Native-only (spec 0075 R4): a repo hook repeats the quality gate chain. `commit` is true
+    /// for `pre-commit`, the only event `qualityGate.nativeHooks` stands in for.
+    #[must_use]
+    pub fn native_hooks_gate_repeated(
+        self,
+        event: &str,
+        path: Option<&str>,
+        commit: bool,
+    ) -> String {
+        let path = non_empty(path).map_or_else(String::new, |p| {
+            if self.es() {
+                format!(" en {p}")
+            } else {
+                format!(" at {p}")
+            }
+        });
+        match (self.es(), commit) {
+            (true, true) => format!(
+                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n: declara \"qualityGate\": {{ \"nativeHooks\": true }} o haz que el hook llame al gate una vez (navori nunca edita el hook)"
+            ),
+            (true, false) => format!(
+                "el hook {event}{path} repite la cadena de qualityGate y el gate corre dos veces; deja una sola ejecuci\u{f3}n haciendo que el hook llame al gate una vez (navori nunca edita el hook)"
+            ),
+            (false, true) => format!(
+                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution: declare \"qualityGate\": {{ \"nativeHooks\": true }} or have the hook call the gate once (navori never edits the hook)"
+            ),
+            (false, false) => format!(
+                "the {event} hook{path} repeats the qualityGate chain, so the gate runs twice; keep one execution by having the hook call the gate once (navori never edits the hook)"
+            ),
+        }
+    }
+
+    /// Native-only (spec 0075 R5): `qualityGate.fast` runs browser tests or a production build.
+    #[must_use]
+    pub fn gate_fast_heavy(self, segment: &str) -> String {
+        if self.es() {
+            format!(
+                "qualityGate.fast corre '{segment}' (pruebas de navegador o build de producci\u{f3}n), que frena cada commit; m\u{fa}evelo a qualityGate.full o a CI"
+            )
+        } else {
+            format!(
+                "qualityGate.fast runs '{segment}' (browser tests or a production build), which slows every commit; move it to qualityGate.full or CI"
+            )
+        }
+    }
+
+    /// Native-only (spec 0075 R9): the `publisher` config keys no longer do anything.
+    #[must_use]
+    pub fn obsolete_publisher_keys(self, keys: &str) -> String {
+        if self.es() {
+            format!(
+                "claves obsoletas sin efecto en navori.config.json: {keys} (el rol publisher se retir\u{f3}; publicar es la skill publish); b\u{f3}rralas"
+            )
+        } else {
+            format!(
+                "obsolete keys with no effect in navori.config.json: {keys} (the publisher role was retired; publishing is the publish skill); remove them"
+            )
+        }
+    }
+
+    /// Native-only (spec 0075 R13): critical paths cover too much of the tracked files.
+    #[must_use]
+    pub fn critical_coverage(self, percent: &str, top: &str) -> String {
+        if self.es() {
+            format!(
+                "las \u{e1}reas cr\u{ed}ticas cubren el {percent}% de los archivos versionados (m\u{e1}s del 25%), sobre todo {top}; acota project.criticalPaths para que la revisi\u{f3}n extra conserve sentido"
+            )
+        } else {
+            format!(
+                "critical areas cover {percent}% of tracked files (more than 25%), mostly {top}; narrow project.criticalPaths so the extra review keeps its meaning"
+            )
+        }
+    }
+}
+
+/// `remove.confirm(id)`.
+#[must_use]
+pub fn remove_confirm(lang: Lang, id: &str) -> String {
+    match lang {
+        Lang::Es => {
+            format!(
+                "\u{bf}Quitar '{id}'? Se desactiva y se limpian sus bloques, sub-bloques y scripts."
+            )
+        }
+        Lang::En => format!(
+            "Remove '{id}'? It's disabled and its blocks, sub-blocks and scripts are cleaned up."
+        ),
+    }
+}
+
+/// `common.aborted` of the commands that ask before they write.
+#[must_use]
+pub const fn common_aborted(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Abortado",
+        Lang::En => "Aborted",
+    }
+}
+
+/// The error of R4 (spec 0067): no terminal to ask on, naming the flag that answers the question.
+#[must_use]
+pub fn prompt_not_interactive(lang: Lang, flag: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: usa {flag} para continuar sin preguntar"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: use {flag} to continue without asking"
+        ),
     }
 }

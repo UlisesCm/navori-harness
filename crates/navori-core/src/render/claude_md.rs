@@ -27,8 +27,10 @@ use crate::render::context::Lang;
 use crate::render::harness_plan::{ROSTER_AGENTS, is_agent_enabled};
 use crate::render::interpolate::sanitize_project_value;
 use crate::render::managed_file::RenderManagedFileInput;
-use crate::render::plan::{Audience, CORE_SOURCE_ID, resolve_asset_path};
-use crate::semver;
+use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, resolve_asset_path};
+use crate::render::removable::{
+    RetireDecision, is_removable_navori_file, retire_decision_of, strip_write, stripped_warning,
+};
 
 pub use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
 
@@ -232,34 +234,28 @@ pub fn has_monorepo_workspaces(config: &JsValue) -> bool {
         && matches!(monorepo.and_then(|m| get(m, "workspaces")), Some(JsValue::Array(items)) if !items.is_empty())
 }
 
-/// `isRemovableNavoriFile(path, id)` without options: a regular file whose `id` block carries a
-/// `version=` no newer than this CLI.
-fn removable(view: &dyn RepoView, rel: &str, id: &str) -> bool {
-    let Some(content) = view.read_regular(rel) else {
-        return false;
-    };
-    let opening = [
-        format!("navori:managed id=\"{id}\""),
-        format!("navori:managed start id=\"{id}\""),
-    ]
-    .iter()
-    .find_map(|opener| {
-        let start = content.find(opener.as_str())?;
-        let end = content[start..]
-            .find('\n')
-            .map_or(content.len(), |i| start + i);
-        Some(content[start..end].to_owned())
-    });
-    let Some(line) = opening else {
-        return false;
-    };
-    let version = line.split("version=\"").nth(1).and_then(|rest| {
-        let end = rest.find('"')?;
-        (end > 0).then(|| rest[..end].to_owned())
-    });
-    match version {
-        Some(version) => !semver::is_downgrade(Some(&version), Some(STAMP_VERSION)),
-        None => false,
+/// `isRemovableNavoriFile(rel, id)` then `retireDecision`: a context file navori wrote and no
+/// longer ships is deleted when only its blocks and scaffold are left, cut around the user's text
+/// (an update the commit backs up) or, when the blocks do not pair, kept whole (#1610).
+fn retire_context(
+    view: &dyn RepoView,
+    config: &JsValue,
+    rel: String,
+    id: &str,
+    removals: &mut Vec<String>,
+    pending: &mut Vec<PendingWrite>,
+    warnings: &mut Vec<String>,
+) {
+    if !is_removable_navori_file(view, &rel, Some(id)) {
+        return;
+    }
+    match retire_decision_of(view, &rel, config) {
+        RetireDecision::Remove => removals.push(rel),
+        RetireDecision::Keep => warnings.push(format!("kept {rel} \u{2014} modified file")),
+        RetireDecision::Strip(content) => {
+            warnings.push(stripped_warning(&rel));
+            pending.push(strip_write(&rel, content));
+        }
     }
 }
 
@@ -326,13 +322,25 @@ pub fn plan_claude_md(
         let dest = format!("{CONTEXT_DIR}/{}", context_file_name(asset.id));
         inspected += 1;
         let legacy = format!("{CONTEXT_DIR}/{}.md", asset.id);
-        if removable(view, &legacy, asset.id) {
-            removals.push(legacy);
-        }
+        retire_context(
+            view,
+            &config,
+            legacy,
+            asset.id,
+            &mut removals,
+            &mut pending,
+            &mut warnings,
+        );
         if entry.new_content.is_none() {
-            if removable(view, &dest, asset.id) {
-                removals.push(dest);
-            }
+            retire_context(
+                view,
+                &config,
+                dest,
+                asset.id,
+                &mut removals,
+                &mut pending,
+                &mut warnings,
+            );
             continue;
         }
         observed.push((dest.clone(), asset.id.to_owned()));
@@ -361,12 +369,43 @@ pub fn plan_claude_md(
         pending.extend(collected.write);
         skipped.extend(collected.skip);
     }
+    // A native-only block (equality condition) that is gated off leaves no plan entry, so its
+    // context file is retired here when consent or the mode went away.
+    for asset in CORE_MANAGED_ASSETS.iter() {
+        let native_only = asset.condition.is_some_and(|c| c.contains('='));
+        if !native_only
+            || asset.audience != Audience::Orchestrator
+            || plan.entries.iter().any(|e| e.asset.id() == asset.id)
+        {
+            continue;
+        }
+        for dest in [
+            format!("{CONTEXT_DIR}/{}", context_file_name(asset.id)),
+            format!("{CONTEXT_DIR}/{}.md", asset.id),
+        ] {
+            retire_context(
+                view,
+                &config,
+                dest,
+                asset.id,
+                &mut removals,
+                &mut pending,
+                &mut warnings,
+            );
+        }
+    }
     for (id, names) in RETIRED_CONTEXT_FILES {
         for name in names {
             let path = format!("{CONTEXT_DIR}/{name}");
-            if removable(view, &path, id) {
-                removals.push(path);
-            }
+            retire_context(
+                view,
+                &config,
+                path,
+                id,
+                &mut removals,
+                &mut pending,
+                &mut warnings,
+            );
         }
     }
 
@@ -398,9 +437,15 @@ pub fn plan_claude_md(
         let dest = format!("{CONTEXT_DIR}/{}", context_file_name(AGENTS_INDEX_ID));
         observed.push((dest.clone(), AGENTS_INDEX_ID.to_owned()));
         let legacy = format!("{CONTEXT_DIR}/{AGENTS_INDEX_ID}.md");
-        if removable(view, &legacy, AGENTS_INDEX_ID) {
-            removals.push(legacy);
-        }
+        retire_context(
+            view,
+            &config,
+            legacy,
+            AGENTS_INDEX_ID,
+            &mut removals,
+            &mut pending,
+            &mut warnings,
+        );
         let current = read_if_exists(view, &dest).map_err(|_| ClaudeMdDelegate)?;
         let status = match current.as_deref() {
             None => InjectStatus::Created,
@@ -544,15 +589,20 @@ mod tests {
     }
 
     fn plan_for(files: &[(&str, String)]) -> ClaudeMdPlan {
+        plan_with(
+            r#"{"name":"demo","preset":"custom","engines":["claude"]}"#,
+            files,
+        )
+    }
+
+    fn plan_with(config: &str, files: &[(&str, String)]) -> ClaudeMdPlan {
         let view = Files(
             files
                 .iter()
                 .map(|(rel, content)| ((*rel).to_owned(), content.clone()))
                 .collect(),
         );
-        let config =
-            crate::js_json::parse(r#"{"name":"demo","preset":"custom","engines":["claude"]}"#)
-                .unwrap_or(JsValue::Null);
+        let config = crate::js_json::parse(config).unwrap_or(JsValue::Null);
         plan_claude_md(
             &view,
             &config,
@@ -566,6 +616,47 @@ mod tests {
         ".claude/context/40-cierre-sesion.md",
         ".claude/context/cierre-sesion.md",
     ];
+
+    const AUTONOMIA_FILE: &str = ".claude/context/90-autonomia.md";
+    const ROUTINE: &str =
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"autonomy":{"mode":"routine"}}"#;
+    const ORCHESTRATED: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_is_retired_when_the_mode_drops() {
+        let file = (AUTONOMIA_FILE, managed("autonomia", Some(STAMP_VERSION)));
+        let down = plan_with(ROUTINE, std::slice::from_ref(&file));
+        assert!(down.removals.iter().any(|r| r == AUTONOMIA_FILE));
+        let keyless = plan_with(
+            r#"{"name":"demo","preset":"custom","engines":["claude"]}"#,
+            &[file],
+        );
+        assert!(keyless.removals.iter().any(|r| r == AUTONOMIA_FILE));
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_with_the_users_text_is_cut_around_and_reported() {
+        let edited = format!("{}# mine\n", managed("autonomia", Some(STAMP_VERSION)));
+        let plan = plan_with(ROUTINE, &[(AUTONOMIA_FILE, edited)]);
+        assert!(!plan.removals.iter().any(|r| r == AUTONOMIA_FILE));
+        let strip = plan.pending.iter().find(|w| w.rel_path == AUTONOMIA_FILE);
+        assert_eq!(strip.map(|w| w.content.as_str()), Some("# mine\n"));
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w == &stripped_warning(AUTONOMIA_FILE))
+        );
+    }
+
+    // Divergence: autonomia-block-and-director-skill
+    #[test]
+    fn autonomia_context_file_is_kept_while_orchestrated() {
+        let file = (AUTONOMIA_FILE, managed("autonomia", Some(STAMP_VERSION)));
+        let plan = plan_with(ORCHESTRATED, &[file]);
+        assert!(!plan.removals.iter().any(|r| r == AUTONOMIA_FILE));
+    }
 
     #[test]
     fn plan_has_no_cierre_sesion_asset() {
@@ -596,6 +687,52 @@ mod tests {
                 assert!(plan.removals.iter().any(|r| r == path), "{path} @ {old}");
             }
         }
+    }
+
+    // Divergence: retire-strip-user-text
+    /// #1610: the user's line next to the retired block is cut around, not deleted.
+    #[test]
+    fn cierre_sesion_context_file_with_a_user_line_is_stripped() {
+        let files: Vec<(&str, String)> = PATHS
+            .iter()
+            .map(|p| {
+                (
+                    *p,
+                    format!("{}# mine\n", managed("cierre-sesion", Some("0.0.1"))),
+                )
+            })
+            .collect();
+        let plan = plan_for(&files);
+        for path in PATHS {
+            assert!(!plan.removals.iter().any(|r| r == path), "{path}");
+            let strip = plan.pending.iter().find(|w| w.rel_path == path);
+            assert_eq!(
+                strip.map(|w| w.content.as_str()),
+                Some("# mine\n"),
+                "{path}"
+            );
+            assert!(
+                plan.warnings.iter().any(|w| w == &stripped_warning(path)),
+                "{path}: {:?}",
+                plan.warnings
+            );
+        }
+    }
+
+    /// An open block cannot be cut safely: the file stays whole with a `kept` note.
+    #[test]
+    fn cierre_sesion_context_file_with_an_open_block_is_kept_and_reported() {
+        let open = "<!-- navori:managed id=\"cierre-sesion\" source=\"@navori/core\" version=\"0.0.1\" -->\nbody\n";
+        let plan = plan_for(&[(PATHS[0], open.to_owned())]);
+        assert!(plan.removals.is_empty());
+        assert!(plan.pending.iter().all(|w| w.rel_path != PATHS[0]));
+        assert!(
+            plan.warnings
+                .iter()
+                .any(|w| w == &format!("kept {} \u{2014} modified file", PATHS[0])),
+            "{:?}",
+            plan.warnings
+        );
     }
 
     #[test]

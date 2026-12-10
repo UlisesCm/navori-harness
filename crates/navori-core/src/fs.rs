@@ -84,6 +84,11 @@ pub enum Op {
         /// The bytes.
         bytes: Vec<u8>,
     },
+    /// `rmdirSync(path)`.
+    RemoveDir {
+        /// The directory.
+        path: PathBuf,
+    },
 }
 
 /// The mutations a command may perform. Reads stay on `std::fs`: a preview reads the real repo.
@@ -148,6 +153,14 @@ pub trait Fs {
     /// # Errors
     /// The OS error.
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()>;
+
+    /// `rmdirSync(path)` on a directory only: `lstat` first, so a symlink, a file or a missing
+    /// path is left alone (`Ok`), and a non-empty directory stays (`Ok`): the caller sweeps
+    /// what an earlier delete emptied, `removeEmptyDirs` of `lib/render/removable.ts`.
+    ///
+    /// # Errors
+    /// An OS error other than "not found" and "not empty".
+    fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()>;
 }
 
 /// The real filesystem.
@@ -236,6 +249,17 @@ impl Fs for RealFs {
             .mode(0o666)
             .open(path)?
             .write_all(bytes)
+    }
+
+    fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()> {
+        match std::fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => {}
+            _ => return Ok(()),
+        }
+        // `removeEmptyDirs` swallows every `rmdirSync` error: `ENOTEMPTY` means something of the
+        // user's survived, anything else (EACCES, EBUSY…) means the directory is not ours to drop.
+        let _ = std::fs::remove_dir(path);
+        Ok(())
     }
 }
 
@@ -333,6 +357,13 @@ impl Fs for RecordingFs {
         self.ops.push(Op::Append {
             path: path.to_path_buf(),
             bytes: bytes.to_vec(),
+        });
+        Ok(())
+    }
+
+    fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()> {
+        self.ops.push(Op::RemoveDir {
+            path: path.to_path_buf(),
         });
         Ok(())
     }
@@ -610,6 +641,8 @@ pub mod fault {
         Chmod,
         /// [`Fs::append`].
         Append,
+        /// [`Fs::remove_empty_dir`].
+        RemoveDir,
     }
 
     impl Kind {
@@ -627,6 +660,7 @@ pub mod fault {
                 Op::Copy { .. } => Self::Copy,
                 Op::Chmod { .. } => Self::Chmod,
                 Op::Append { .. } => Self::Append,
+                Op::RemoveDir { .. } => Self::RemoveDir,
             }
         }
     }
@@ -750,6 +784,13 @@ pub mod fault {
                 bytes: bytes.to_vec(),
             })?;
             self.inner.append(path, bytes)
+        }
+
+        fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()> {
+            self.record(Op::RemoveDir {
+                path: path.to_path_buf(),
+            })?;
+            self.inner.remove_empty_dir(path)
         }
     }
 }

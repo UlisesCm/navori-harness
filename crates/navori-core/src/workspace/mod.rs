@@ -5,3 +5,4 @@ pub mod dominio;
 pub mod dominio_store;
 pub mod patterns;
 pub mod registry;
+pub mod repo_registry;

@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
+import * as nodeUrl from "node:url";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
@@ -141,7 +142,10 @@ function loadRuntime(
   const exec = vi.fn(async () => ({ code: 0, stdout: "Plan maestro — etapa activa", stderr: "" }));
   const schemaType = (): object => ({});
   const Type = Object.fromEntries(
-    ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, schemaType]),
+    ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+      name,
+      schemaType,
+    ]),
   );
   const exports: Record<string, unknown> = {};
   const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
@@ -157,6 +161,7 @@ function loadRuntime(
       // The edit/write lane (spec 0048 T5) resolves real paths, so fs and path are the real ones.
       if (id === "node:fs") return nodeFs;
       if (id === "node:path") return nodePath;
+      if (id === "node:url") return nodeUrl;
       if (id === "@earendil-works/pi-ai") return { Type };
       if (id === "@earendil-works/pi-coding-agent")
         return { VERSION: version, defineTool: (value: unknown): unknown => value };
@@ -169,6 +174,7 @@ function loadRuntime(
       stderr: { write: () => true },
     },
     Buffer,
+    AbortController,
     setTimeout,
     clearTimeout,
   });
@@ -231,6 +237,22 @@ describe("Pi control mappings", () => {
       expect(child.kill).not.toHaveBeenCalled();
     },
   );
+
+  // Pi may call execute without a signal: the default must not crash the plan gate.
+  it("runs with an undefined signal", async () => {
+    const runtime = loadRuntime();
+    const pending = (runtime.tool!.execute as unknown as (...args: unknown[]) => Promise<unknown>)(
+      "call-1",
+      { role: "implementer", task: "nivel-0: README.md demo", feature: "demo" },
+      undefined,
+      () => {},
+      { cwd: fixture({ planTiers: true }), isProjectTrusted: () => true, model: PARENT_MODEL },
+    );
+    const launch = runtime.launches[0]!;
+    launch.child.stderr.write(workplanReason());
+    launch.child.emit("close", 2);
+    await expect(pending).rejects.toThrow(/workplan/);
+  });
 
   it.each(["demo", undefined, "other"])(
     "shows only a bound workplan identifier (%s)",
@@ -577,13 +599,9 @@ describe("Pi control mappings", () => {
   });
 
   // Covers: R4
-  it("refuses navori_subagent children on Pi 1.3.0 with the upgrade message", async () => {
-    const cwd = fixture();
+  it("registers no navori_subagent on Pi 1.3.0, below the 1.4.0 floor", () => {
     const runtime = loadRuntime({}, "1.3.0");
-    expect(runtime.tool).toBeDefined();
-    await expect(invoke(runtime.tool!, cwd, "scout")).rejects.toThrow(
-      /Pi 1\.3\.0 is not verified for Navori children: .*verified from Pi 1\.4\.0.*; upgrade Pi/,
-    );
+    expect(runtime.tool).toBeUndefined();
     expect(runtime.launches).toEqual([]);
   });
 
@@ -633,6 +651,22 @@ function linkWorktree(cwd: string, name: string): string {
   }
   git("worktree", "add", "-q", "-b", name, `.claude/worktrees/${name}`);
   return join(nodeFs.realpathSync(cwd), ".claude/worktrees", name);
+}
+
+/** Adds a linked worktree in a fresh directory OUTSIDE `cwd` (a sibling, #1646); returns its physical path. */
+function linkOutsideWorktree(cwd: string): string {
+  linkWorktree(cwd, "seed");
+  const parent = nodeFs.realpathSync(
+    nodeFs.mkdtempSync(join(nodeFs.realpathSync(tmpdir()), "navori-sibling-")),
+  );
+  dirs.push(parent);
+  const path = join(parent, "wt");
+  const result = spawnSync("git", ["worktree", "add", "-q", "-b", "sibling", path], {
+    cwd,
+    encoding: "utf8",
+  });
+  if (result.status !== 0) throw new Error(result.stderr);
+  return path;
 }
 
 /** Writes a feature artifact into a checkout's neutral state dir. */
@@ -701,6 +735,56 @@ describe("Pi dispatch checks the checkout that holds the feature", () => {
       "has state in 2 linked worktrees",
     );
     expect(runtime.launches).toHaveLength(0);
+  });
+
+  // #1646: a sibling worktree (outside .claude/worktrees) is never resolved; holding the feature there fails early.
+  it("refuses before dispatch when a worktree outside .claude/worktrees holds the feature", async () => {
+    const cwd = fixture();
+    const sibling = linkOutsideWorktree(cwd);
+    holdState(sibling, "impl_demo.md");
+    const runtime = loadRuntime();
+    await expect(invoke(runtime.tool!, cwd, "reviewer", "demo")).rejects.toThrow(
+      `feature demo has state in linked worktree ${sibling}, outside .claude/worktrees, which this session does not resolve`,
+    );
+    expect(runtime.launches).toHaveLength(0);
+  });
+
+  it("refuses before dispatch when the session checkout also holds a copy of the feature", async () => {
+    const cwd = fixture();
+    const sibling = linkOutsideWorktree(cwd);
+    holdState(sibling, "impl_demo.md");
+    holdState(cwd, "impl_demo.md");
+    const runtime = loadRuntime();
+    await expect(invoke(runtime.tool!, cwd, "reviewer", "demo")).rejects.toThrow(
+      `feature demo has state in linked worktree ${sibling}, outside .claude/worktrees, which this session does not resolve`,
+    );
+    expect(runtime.launches).toHaveLength(0);
+  });
+
+  it("keeps dispatching when a worktree outside .claude/worktrees does not hold the feature", async () => {
+    const cwd = fixture({ planTiers: true });
+    linkOutsideWorktree(cwd);
+    holdState(cwd, "workplan_demo.json");
+    const runtime = loadRuntime();
+    const pending = invoke(runtime.tool!, cwd, "implementer", "demo");
+    expect(JSON.parse(runtime.launches[0]!.input).cwd).toBe(cwd);
+    runtime.launches[0]!.child.emit("close", 2);
+    await expect(pending).rejects.toThrow();
+  });
+
+  it("keeps dispatching when the repository's worktree registry is corrupt", async () => {
+    const cwd = fixture({ planTiers: true });
+    linkWorktree(cwd, "wt");
+    const broken = join(cwd, ".git/worktrees/broken");
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "gitdir"), "not a path\n");
+    mkdirSync(join(cwd, ".git/worktrees/empty"), { recursive: true });
+    holdState(cwd, "workplan_demo.json");
+    const runtime = loadRuntime();
+    const pending = invoke(runtime.tool!, cwd, "implementer", "demo");
+    expect(JSON.parse(runtime.launches[0]!.input).cwd).toBe(cwd);
+    runtime.launches[0]!.child.emit("close", 2);
+    await expect(pending).rejects.toThrow();
   });
 
   it("ignores a directory under .claude/worktrees that git does not link to this repository", async () => {

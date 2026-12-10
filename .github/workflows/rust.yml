@@ -21,11 +21,18 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      # config_parity imports the TS config loader, which needs its npm dependencies.
+      # The parity tests import the frozen TS, which needs bun to install its npm dependencies.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      # The frozen TS the oracle and the parity tests compare against (the pin of
+      # packaging/legacy.json, built once). Cold: ~30 s; the key carries the pin and the bun version.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       # rustup reads the pinned toolchain, components and targets from rust-toolchain.toml.
       - run: rustup show active-toolchain
       - run: cargo fmt --check
@@ -35,10 +42,26 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
+  # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
+  # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
+  bash-52:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Bash is 5.2
+        run: |
+          bash -c 'echo "$BASH_VERSION"'
+          bash -c '[ "${BASH_VERSINFO[0]}.${BASH_VERSINFO[1]}" = 5.2 ]'
+      - run: rustup show active-toolchain
+      - run: cargo test -p navori-hooks --locked --test guard_pii_bash --test bash52_read --test subagent_no_background --test guard_destructive --test guard_copy_dest
+
   oracle:
     runs-on: ubuntu-latest
     steps:
+      # Full history: the divergence registry checks that its commits are in HEAD and not in the pin.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
@@ -46,17 +69,26 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      # The frozen TS the oracle and the parity tests compare against (the pin of
+      # packaging/legacy.json, built once). Cold: ~30 s; the key carries the pin and the bun version.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run oracle:rust
-      # A6 (spec 0059): the oracle left `navori-rust` and `dist/` built; here the Rust tree smoke is
-      # mandatory instead of skipped.
+      # A6 (spec 0059): the oracle left `navori-rust` built, and the working tree's `dist/` is built
+      # here for the Pi tree smoke; the Rust tree smoke is mandatory instead of skipped.
+      - run: bun run ensure-dist
       - run: bun run vitest run src/__tests__/rust-oracle.test.ts src/engines/pi/__tests__/rust-tree.test.ts
         working-directory: packages/cli
         env:
           NAVORI_RUST_TREE: "1"
       - run: node scripts/js/rust-oracle/plan-tables.mjs --check
       - run: node scripts/js/rust-oracle/tools-tables.mjs --check
-      - run: node scripts/js/gen-pi-extension-asset.mjs --check
+      # The Pi asset derives from the checkout's dist (built by ensure-dist above), not from the pin.
+      - run: NAVORI_TS_CLI= node scripts/js/gen-pi-extension-asset.mjs --check
 
   # R18 (spec 0062 T8): the post-cutover gate, timed on the CI runner, with its record kept.
   post-cutover:
@@ -83,6 +115,13 @@ jobs:
             ${{ runner.os }}-cargo-post-cutover-
       - run: bun install --frozen-lockfile
       - run: bun run ensure-dist
+      # The cargo tests import the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
+      # prepared before check:post-cutover so its R18 timing does not include it. Cold: ~30 s.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run check:post-cutover
       - if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
@@ -111,6 +150,8 @@ jobs:
           node-version-file: .nvmrc
       - run: rustup show active-toolchain
       - run: cargo test --locked -p navori-core --test manifest
+      # Declared divergences: post-pin commit, one Rust test each (a violation names the entry id).
+      - run: node scripts/js/rust-oracle/divergences.mjs --check
       - name: Verify hashes and append-only unport history
         env:
           MANIFEST_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}

@@ -1,6 +1,7 @@
 //! Marker primitives that do not depend on the parser (spec 0058 T10). The inject/remove parity
 //! lives in `navori-oracle-tests` (T11, T12).
 
+use navori_core::markers::remove_extension_section;
 use navori_core::render::context::{Lang, Mode, RenderContext, max_semver};
 
 fn context(floor: Option<&str>) -> RenderContext {
@@ -55,4 +56,31 @@ fn dry_run_wins_over_apply_and_unknown_languages_fall_back_to_spanish() {
     assert_eq!(Lang::resolve(Some("en")), Lang::En);
     assert_eq!(Lang::resolve(Some("fr")), Lang::Es);
     assert_eq!(Lang::resolve(None), Lang::Es);
+}
+
+/// #1880: removing a hook-extension block gives back the host without the block and the one
+/// separator blank line the injection put before it; user text around it survives byte for byte.
+/// Same fixture as the TS `removeExtensionSection` test.
+// Covers: R34
+#[test]
+fn removing_an_extension_block_keeps_every_user_line() -> Result<(), Box<dyn std::error::Error>> {
+    let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/cli/src/__tests__/fixtures/extension-removal-cases.json"
+    ))?)?;
+    let id = fixture["id"].as_str().ok_or("id")?;
+    let block = fixture["block"].as_str().ok_or("block")?;
+    for case in fixture["cases"].as_array().ok_or("cases")? {
+        let name = case["name"].as_str().ok_or("name")?;
+        let text = format!(
+            "{}{block}{}",
+            case["before"].as_str().ok_or("before")?,
+            case["after"].as_str().ok_or("after")?
+        );
+        let expected = case["expected"].as_str().ok_or("expected")?;
+        assert_eq!(remove_extension_section(&text, id), expected, "{name}");
+        // Nothing left to remove: unchanged.
+        assert_eq!(remove_extension_section(expected, id), expected, "{name}");
+    }
+    Ok(())
 }

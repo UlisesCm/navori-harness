@@ -133,7 +133,6 @@ fn context(codex: bool, budget: i64) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new(script),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered {
             base: "dev".to_owned(),
@@ -227,6 +226,19 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             payload: "{}",
             stub: with(|s| {
                 s.session = Some(frame(true, FRAME_NOTICE, "## Dominio\n"));
+            }),
+            context: Some("\n## Dominio\n\nA newer engram is available.\n"),
+            effects: &["session-context 300"],
+        },
+        Case {
+            name: "marco con salto de linea final (como lo entrega el host): se acepta igual que con $()",
+            codex: false,
+            budget: 8000,
+            payload: "{}",
+            stub: with(|s| {
+                let mut called = frame(true, FRAME_NOTICE, "## Dominio\n");
+                called.stdout.extend_from_slice(b"\n\n");
+                s.session = Some(called);
             }),
             context: Some("\n## Dominio\n\nA newer engram is available.\n"),
             effects: &["session-context 300"],

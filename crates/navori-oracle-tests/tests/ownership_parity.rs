@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use navori_core::handoff::ownership::{Ownership, read_ownership};
+use navori_core::js_json;
+use navori_core::render::removable::{RetireDecision, retire_decision};
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use serde_json::{Value, json};
@@ -163,7 +165,118 @@ proptest! {
     }
 }
 
-/// A missing record and a directory in its place read as no ownership.
+const SH_OPEN: &str = "# navori:managed start id=\"h\" source=\"s\" version=\"0.1.0\" hash=\"x\"";
+const SH_CLOSE: &str = "# navori:managed end id=\"h\"";
+const MD_OPEN: &str = "<!-- navori:managed id=\"m\" source=\"s\" version=\"0.1.0\" hash=\"x\" -->";
+const MD_CLOSE: &str = "<!-- /navori:managed id=\"m\" -->";
+const SIGNATURE: &str = "# navori:native-hook v=1 file=sha256:0000000000000000000000000000000000000000000000000000000000000000 impl=sha256:0000000000000000000000000000000000000000000000000000000000000000\n";
+
+/// The text pieces the cases are built from: scaffold, markers (CRLF and BOM variants included)
+/// and user text.
+fn pieces() -> Vec<String> {
+    let sh = format!("{SH_OPEN}\necho\n{SH_CLOSE}\n");
+    let md = format!("{MD_OPEN}\nbody\n{MD_CLOSE}\n");
+    vec![
+        "#!/usr/bin/env bash\n".to_owned(),
+        "\u{feff}".to_owned(),
+        SIGNATURE.to_owned(),
+        sh.clone(),
+        sh.replace('\n', "\r\n"),
+        md.clone(),
+        md.replace('\n', "\r\n"),
+        "---\nname: x\ndescription: y\n---\n\n".to_owned(),
+        "mine\n".to_owned(),
+        "# a comment\n".to_owned(),
+        "\n\n\n".to_owned(),
+        "# navori:managed-file x\n".to_owned(),
+        format!("{SH_OPEN}\necho\n"),
+        format!("{SH_CLOSE}\n"),
+        format!("{SH_OPEN}\n{SH_OPEN}\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        "# navori:user-section\n# user: extra rules\n".to_owned(),
+    ]
+}
+
+const RELS: [&str; 6] = [
+    ".claude/hooks/h.sh",
+    ".pi/navori/scripts/s.sh",
+    ".codex/agents/a.toml",
+    ".agents/skills/x/agents/openai.yaml",
+    ".claude/context/c.md",
+    ".claude/hooks/h.txt",
+];
+
+fn decision_json(decision: &RetireDecision) -> Value {
+    match decision {
+        RetireDecision::Remove => json!({ "kind": "remove" }),
+        RetireDecision::Keep => json!({ "kind": "keep" }),
+        RetireDecision::Strip(content) => json!({ "kind": "strip", "content": content }),
+    }
+}
+
+/// `retire_decision` against the recorded answers of the TS `retireDecision`.
+///
+/// `retireDecision` was born after the pin (#1610, #1875), so the frozen TS has no such function
+/// and the dev TS may be deleted: the reference is `fixtures/retire-decision.golden.json`, generated
+/// once from the TS at f1d3cc9ec over every single and pair of `pieces()` on each of `RELS` (with
+/// and without critical areas for the singles) plus the named edge cases.
+// Divergence: retire-strip-user-text
+#[test]
+fn retire_decision_matches_the_recorded_ts_answers() -> Result<(), TestCaseError> {
+    let golden: Value =
+        serde_json::from_str(include_str!("fixtures/retire-decision.golden.json")).map_err(fail)?;
+    let pool = pieces();
+    let expected = |answer: &Value| match answer {
+        Value::String(kind) if kind == "r" => json!({ "kind": "remove" }),
+        Value::String(_) => json!({ "kind": "keep" }),
+        other => json!({ "kind": "strip", "content": other["s"] }),
+    };
+    let check =
+        |rel: &str, content: &str, config: &Value, answer: &Value| -> Result<(), TestCaseError> {
+            let parsed = js_json::parse(&config.to_string()).ok_or_else(|| fail("config"))?;
+            let rust = decision_json(&retire_decision(rel, content, &parsed));
+            prop_assert_eq!(rust, expected(answer), "{} {:?}", rel, content);
+            Ok(())
+        };
+    let grid = golden["grid"].as_array().ok_or_else(|| fail("grid"))?;
+    assert_eq!(grid.len(), 1728, "the golden grid changed shape");
+    for row in grid {
+        let picks = row[0].as_array().ok_or_else(|| fail("picks"))?;
+        let content: String = picks
+            .iter()
+            .map(|i| pool[i.as_u64().unwrap_or(0) as usize].as_str())
+            .collect();
+        let rel = RELS[row[1].as_u64().unwrap_or(0) as usize];
+        let config = if row[2] == 1 {
+            json!({ "project": { "criticalAreas": ["billing"], "legacyPaths": ["old/"] } })
+        } else {
+            json!({})
+        };
+        check(rel, &content, &config, &row[3])?;
+    }
+    // Overlapping blocks, a leftover marker and a lone BOM-prefixed block, one by one.
+    let cases = [
+        format!("\u{feff}{SH_OPEN}\necho\n{SH_CLOSE}\nmine\n"),
+        format!("{SH_OPEN}\r\necho\r\n{SH_CLOSE}\r\nmine\r\n"),
+        format!("{SIGNATURE}{SH_OPEN}\necho\n{SH_CLOSE}\n"),
+        format!("{SIGNATURE}{SH_OPEN}\necho\n{SH_CLOSE}\nmine\n"),
+        format!("{SH_OPEN}\n{SH_OPEN}\necho\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        format!("{SH_OPEN}\necho\n{SH_CLOSE}\n{SH_CLOSE}\n"),
+        format!("# navori:managed-file x\n{SH_OPEN}\necho\n{SH_CLOSE}\n"),
+    ];
+    let named = golden["named"].as_array().ok_or_else(|| fail("named"))?;
+    assert_eq!(
+        named.len(),
+        cases.len() * RELS.len(),
+        "the named golden changed shape"
+    );
+    for row in named {
+        let content = &cases[row[0].as_u64().unwrap_or(0) as usize];
+        let rel = RELS[row[1].as_u64().unwrap_or(0) as usize];
+        check(rel, content, &json!({}), &row[2])?;
+    }
+    Ok(())
+}
+
 // Covers: R73, R74
 #[test]
 fn an_absent_or_unreadable_record_is_no_ownership() -> Result<(), TestCaseError> {

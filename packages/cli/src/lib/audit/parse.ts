@@ -32,6 +32,7 @@ import {
   type AuditReadDiagnostics,
   type AuditLogView,
   AUDIT_READ_LIMITS,
+  AUDIT_ID_PATTERN,
   createAuditReadBudget,
   normalizeAuditRecord,
   retainAuditFact,
@@ -268,6 +269,16 @@ function validSourceRecord(rec: Rec, source: SourceHealth["source"]): boolean {
       ["session_meta", "event_msg", "response_item", "turn_context", "token_usage_record"].includes(
         String(rec.type),
       ) && isRec(rec.payload)
+    );
+  if (source === "host-metadata" && rec.event === "child-source-refused")
+    return (
+      rec.schemaVersion === 1 &&
+      rec.host === "codex" &&
+      (rec.reason === "binding-unverified" || rec.reason === "binding-conflict") &&
+      [rec.threadId, rec.rootSessionId].every(
+        (id) => typeof id === "string" && AUDIT_ID_PATTERN.test(id),
+      ) &&
+      utc(rec.observedAt) !== null
     );
   if (source === "host-metadata")
     return (
@@ -2831,7 +2842,7 @@ export function attachHookEvents(
       session.host === "pi" && typeof raw.agentId === "string" && raw.agentId !== ORCHESTRATOR_OWNER
         ? { ...raw, agentId: owner ?? "unattributed-pi" }
         : raw;
-    if (rec.event === "child-source") {
+    if (rec.event === "child-source" || rec.event === "child-source-refused") {
       metadataLines.push(rec);
       continue;
     }
@@ -2859,8 +2870,8 @@ export function attachHookEvents(
     budget,
   );
   session.sources = { ...session.sources, "audit-log": health };
-  if (metadataLines.length)
-    session.sources["host-metadata"] = sourceHealth(
+  if (metadataLines.length) {
+    const metadataHealth = sourceHealth(
       metadataLines,
       "host-metadata",
       null,
@@ -2870,6 +2881,20 @@ export function attachHookEvents(
       supplied?.normalizationLoss ?? parsed?.health.normalizedOmissions ?? 0,
       budget,
     );
+    // A refusal stands until a later registration for the same thread (log order).
+    const refused = new Set<string>();
+    for (const rec of metadataLines) {
+      if (!validSourceRecord(rec, "host-metadata")) continue;
+      if (rec.event === "child-source-refused") refused.add(String(rec.threadId));
+      else refused.delete(String(rec.threadId));
+    }
+    if (refused.size) {
+      metadataHealth.childCaptureRefused = refused.size;
+      if (metadataHealth.state === "observed") metadataHealth.state = "partial";
+      if (metadataHealth.reason === null) metadataHealth.reason = "child-capture-refused";
+    }
+    session.sources["host-metadata"] = metadataHealth;
+  }
   session.availability = { ...session.availability, hooks: health };
   health.metadataConflicts = qualifiedMetadata.conflicts;
   health.unsupportedWire = qualifiedMetadata.unsupported;

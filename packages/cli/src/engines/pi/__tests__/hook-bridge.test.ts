@@ -163,8 +163,15 @@ describe("hook bridge verdict contract", () => {
     expect(await decide("echo 'running tests...'\necho 'all green'\nexit 0\n")).toBeUndefined();
     // Brace-looking noise that is not a verdict object is still noise.
     expect(await decide(`echo '{ not json'\necho '{"unrelated":1}'\nexit 0\n`)).toBeUndefined();
-    // More than 64 KiB of noise neither hangs nor blocks.
-    expect(await decide("head -c 300000 /dev/zero | tr '\\0' x\necho\nexit 0\n")).toBeUndefined();
+    // More than 64 KiB of noise and no decision: exit 0 keeps its meaning (a green gate prints its run on stdout), so it is allowed.
+    const flood = "head -c 300000 /dev/zero | tr '\\0' x\necho\nexit 0\n";
+    expect(await decide(flood)).toBeUndefined();
+    expect(await decide(flood, { class: "advisory", on: "tool_result" })).toBeUndefined();
+    // A large output followed by its decision still decides by that decision, in both directions.
+    const verdict = (decision: string): string =>
+      `head -c 300000 /dev/zero | tr '\\0' x\necho\nprintf '%s\\n' '{"hookSpecificOutput":{"permissionDecision":"${decision}","permissionDecisionReason":"tail says ${decision}"}}'\n`;
+    expect(reasonOf(await decide(verdict("deny")))).toBe("tail says deny");
+    expect(await decide(verdict("allow"))).toBeUndefined();
     // A verdict after noise is still read (last JSON line), and exit 2 wins over any stdout.
     const asked = await decide(
       `echo 'noise'\nprintf '%s\\n' '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"after noise"}}'\n`,
@@ -393,6 +400,30 @@ describe("hook bridge verdict contract", () => {
     expect(existsSync(join(cwd, "payload.json"))).toBe(true);
   });
 
+  it("sends file_path as the absolute path Pi writes", async () => {
+    const cwd = project([
+      { script: "probe", tools: ["bash", "write"], body: `cat > "$PWD/payload.json"\n` },
+    ]);
+    const home = process.env.HOME ?? "";
+    const cases: Array<[string, string]> = [
+      ["src/a.ts", join(cwd, "src/a.ts")],
+      ["@x", join(cwd, "x")],
+      ["~/x", join(home, "x")],
+      ["file://" + join(cwd, "notes/a%2Emd"), join(cwd, "notes/a.md")],
+    ];
+    for (const [path, expected] of cases) {
+      rmSync(join(cwd, "payload.json"), { force: true });
+      await load().get("tool_call")!(
+        { toolName: "write", toolCallId: "w1", input: { path, content: "x" } },
+        ctxFor(cwd),
+      );
+      const payload = JSON.parse(readFileSync(join(cwd, "payload.json"), "utf8")) as {
+        tool_input: { file_path: string };
+      };
+      expect(payload.tool_input.file_path, path).toBe(expected);
+    }
+  });
+
   // Covers: R15
   it("runs matching scripts concurrently, scoped by thread and tool", async () => {
     // Each script only succeeds when the other one is running at the same time.
@@ -602,7 +633,8 @@ describe("hook bridge: routing-watch", () => {
       }),
       { hookBindings: binding },
     );
-    return dir;
+    // Pi's cwd is physical and the bridge sends absolute paths: the script compares them with the git toplevel.
+    return realpathSync(dir);
   }
 
   const result = (toolName: string, path?: string, isError = false): Record<string, unknown> => ({
@@ -754,7 +786,14 @@ describe("hook bridge: direct native call", () => {
     const block = nativeRunnerShell({
       engine: "pi",
       hook: "probe",
-      descriptor: { mode, gating, blocks: {}, deps: {}, impl: `sha256:${"0".repeat(64)}` },
+      descriptor: {
+        mode,
+        gating,
+        blocks: {},
+        deps: {},
+        optionalBlocks: {},
+        impl: `sha256:${"0".repeat(64)}`,
+      },
       invocation: '--via-script "$0"',
       args: '"$@"',
     });

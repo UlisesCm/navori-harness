@@ -20,8 +20,18 @@ export interface RetiredNameViolation {
  * sweep checks everything else against, never a second list to keep in sync.
  */
 export function retiredIds(): string[] {
-  return [...RETIRED_AGENTS, ...RETIRED_SKILLS, ...RETIRED_HOOKS].map((r) => r.id);
+  return [...RETIRED_AGENTS, ...RETIRED_SKILLS, ...RETIRED_HOOKS]
+    .map((r) => r.id)
+    .filter((id) => !SWEEP_EXEMPT_IDS.includes(id));
 }
+
+/**
+ * Retired ids the sweep cannot ban: `publisher` (spec 0075 R9) survives inside the live hook id
+ * `pr-publisher-confirm`, in prose naming the role's history, and in the kept
+ * `core-assets/agents/publisher` asset the pinned legacy (oracle) still reads. It stays in the
+ * registry, so a stale `publisher` file is still retired; only this scan skips it.
+ */
+const SWEEP_EXEMPT_IDS: readonly string[] = ["publisher"];
 
 /**
  * The areas a distributed repo actually ships from: core agents, core skills,

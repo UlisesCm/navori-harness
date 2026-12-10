@@ -47,7 +47,9 @@ import { isInvokable, listAgentAssets, type AgentAsset } from "./helpers/agent-a
  */
 
 /** The agents navori ships, `leader` included: its trigger is "never". */
-const AGENTS = listAgentAssets();
+// Spec 0075 R9: `publisher.md` stays on disk only for the pinned legacy that still reads it; the
+// role is retired, so neither channel describes it.
+const AGENTS = listAgentAssets().filter((asset) => asset.id !== "publisher");
 
 function description(asset: AgentAsset): string {
   return getFrontmatterField(splitFrontmatter(asset.content).frontmatter, "description") ?? "";
@@ -120,11 +122,11 @@ const CATALOG_LANGS: readonly Lang[] = ["es", "en"];
  * the narrow criterion exists to avoid.
  */
 const CATALOG_TRIGGER: Record<Lang, RegExp> = {
-  en: /\buse\s+(?:it\s+)?(?:proactively|when|after|before)\b/i,
+  en: /\buse\s+(?:it\s+)?(?:proactively|when|after|before|for)\b/i,
   // "Úsalo proactivamente cuando…", "Úsalo tras…", "Úsalo cuando…". The
   // character class covers the capitalized Ú without relying on case folding
   // outside ASCII.
-  es: /[úÚ]sal[ao]\s+(?:proactivamente\s+)?(?:cuando|tras|antes|despu[eé]s)\b/,
+  es: /[úÚ]sal[ao]\s+(?:proactivamente\s+)?(?:cuando|tras|antes|despu[eé]s|en)\b/,
 };
 
 /** The catalog entries for a language, as the engine reads them. */

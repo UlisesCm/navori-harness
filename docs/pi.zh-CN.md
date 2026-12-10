@@ -8,10 +8,10 @@ Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资
 
 ## 要求与设置
 
-- 最低支持的 Pi 版本：**1.1.0**
-- 已测试的 Pi 版本：**1.4.0**
+- 最低支持的 Pi 版本：**1.4.0**
+- 已测试的 Pi 版本：**1.8.0**
 
-最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力仅在 1.4.0 上验证过。Pi 1.1–1.3 会加载完整扩展，但 `navori_subagent` 会拒绝子进程，并提示“请升级 Pi”。
+最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
 
 以下情况会将 Pi 视为**未经验证**：版本低于最低版本、属于预发布版本（例如 `1.2.0-rc.1`），或报告的版本无法解析。未经验证的 Pi 只会以写入阻止模式加载扩展：`bash`、`edit`、`write` 和 `powershell` 会被阻止；`read`、`grep`、`find` 和 `ls` 保持可用；每个进程首次遇到被阻止的调用时会显示一条提示；并且不会注册 `navori_subagent`。高于最低版本的稳定版仍获准使用；目前没有声明最高版本，因此若后续版本出现不兼容，会通过发布新版本处理。
 
@@ -47,9 +47,9 @@ navori render --apply
 | `handoff-consumer` | enforced | 会检查带有明确 feature 的 reviewer `navori_subagent` 调用。直接 shell 和工具调用可以绕过它。 |
 | `analytic-write-tools` | advisory | 按角色设置的工具允许列表只是模型可见的能力，并不是操作系统、文件系统或网络沙箱。Scout 和 reviewer 仍保留 `write`。 |
 | `local-skill-discovery` | enforced | `project.localSkills` 会投影为 `.agents/skills/<id>` 下的指针；仅在未启用 Codex 时写入。 |
-| `acceptance-evidence` | enforced | 扩展会将宿主观察到的 Pi 内置 bash 退出结果（父会话、子会话及嵌套调用；Pi 1.1.0+）记录为 workplan 证据。设置了 `PI_SESSION_ID` 时，若没有该证据，`plan update` 会拒绝将状态设为 `cumplido`。此机制会关闭失败：若 bash 工具被替换、缺少 `exit_code` 或阶段目录不受包含，则不会记录任何内容。 |
+| `acceptance-evidence` | enforced | 扩展会将宿主观察到的 Pi 内置 bash 退出结果（父会话、子会话及嵌套调用；Pi 1.4.0+）记录为 workplan 证据。设置了 `PI_SESSION_ID` 时，若没有该证据，`plan update` 会拒绝将状态设为 `cumplido`。此机制会关闭失败：若 bash 工具被替换、缺少 `exit_code` 或阶段目录不受包含，则不会记录任何内容。 |
 | `repeat-failure-advice` | advisory | 内置 bash 连续出现三次相同失败后，会附加一条建议。它不会阻止操作或更改结果；缺少 `exit_code` 时也不会显示。 |
-| `compact-advice` | unsupported | 没有任何 Pi 绑定运行 compact-advice，因此不会注入上下文大小建议；Pi 在父会话中发布，没有 publisher 派发。 |
+| `compact-advice` | unsupported | 没有任何 Pi 绑定运行 compact-advice，因此在派发 reviewer 之后不会注入上下文大小建议。 |
 | `general-purpose-confirm` | unsupported | Pi 的 `navori_subagent` 角色列表有六个固定角色，没有可确认的 general-purpose 角色。 |
 
 Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同时选择 Pi 和 Codex，共享目标位置由 Codex 管理，Pi 不会重复写入。Pi 不会复制或运行 Claude 与 Codex 的 hook 脚本。
@@ -135,6 +135,8 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 ## 插件
 
+`claudePlugins` 仅适用于 Claude Code：Pi 会忽略它。
+
 启用的插件通过 `renderPiEngine`（`packages/cli/src/engines/pi/index.ts`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
 
 - **技能写入技能目录。** 插件技能的 `injectInto: .claude/skills/<id>/SKILL.md` 会成为 `.agents/skills/<id>/SKILL.md` 中由 Navori 管理的子区块。仅当 `engines` 中没有 Codex 时，Pi 才会写入它；启用 Codex 后，由 Codex 写入该技能，Pi 不会重复写入。
@@ -179,7 +181,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 - 它会阻止访问控制平面，以及 `.pi/navori.json` 中每个 `ownedPaths` 条目，包括尚不存在的目标路径。
 - 对于混合文件（`AGENTS.md`、`CLAUDE.md`、skills、`.claude/`、`.codex/`、`.cursor/rules/`、Copilot 指令），只有符合真实标记语法的内容才会被识别为受管理区块：开始和结束标记具有相同的 id，两者都位于第 0 列，且都在代码围栏之外。如果文件包含受管理区块，则会阻止 `write`。如果 `oldText` 落在受管理区块内，或编辑请求的形状不受该通道识别，则会阻止 `edit`。区块外的文本（包括用户区段）仍可编辑。
 - 在行中间引用的标记，或没有结束标记的开始标记，都不算区块。若匹配混合文件路径，但目标不是常规文件或大小超过 4 MiB，则会阻止操作。
-- 外部 `.pi/agents/*.md` 文件仍可通过 `edit` 编辑。已知缺口：shell 通道会列出 Navori 的全部七个角色文件（`scout`、`implementer`、`reviewer`、`scribe`、`auditor`、`architect` 和 `publisher`，后者为父会话渲染，而非子会话），范围更广；因此，在 Navori 渲染相应角色之前，shell 写入会阻止名称与其中之一相同的用户文件。
+- 外部 `.pi/agents/*.md` 文件仍可通过 `edit` 编辑。已知缺口：shell 通道会列出七个角色文件（`scout`、`implementer`、`reviewer`、`scribe`、`auditor`、`architect` 和已退役的 `publisher`，Navori 已不再渲染后者），范围更广；因此，在 Navori 渲染相应角色之前，shell 写入会阻止名称与其中之一相同的用户文件；用户自己的 `publisher.md` 会一直被阻止。
 
 **漂移提示（`managed-drift-watch`）。** 每次 bash、edit 或 write 调用之后，监视器都会检查 Pi 根目录下的受管理区块，包括 `.pi/navori/`。它会在 `.navori/state/hooks/managed-drift-stamp-pi` 中保存自己的基线，因此不会读取并发 Claude 会话将看到的报告。漂移会作为工具结果中的警告显示，不会阻止操作。
 
@@ -208,9 +210,20 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 - 阻止始终优先于询问：先运行 `enforced` 脚本，因此最终会被阻止的调用不会提交给用户确认。
 - 确认在父会话中进行。子会话（设置了 `NAVORI_PI_CHILD_DEPTH`）会被拒绝，并将确切命令中继给父会话（见[审批中继](#审批中继)）。在 TUI 和 RPC 模式（提供真实 UI 上下文）中，可以通过输入文本完成确认。在 headless/print 模式下，没有交互式 UI，调用会被拒绝。
-- 发布在父会话中运行，父会话遵循 `.pi/agents/publisher.md`；`gh pr create` 使用父会话的确认。子会话的 `gh pr create` 仍会被拒绝并中继给父会话。
+- 发布在父会话中运行，父会话遵循 `publish` skill；`gh pr create` 使用父会话的确认。子会话的 `gh pr create` 仍会被拒绝并中继给父会话。
 
 **确认对话框（先拒绝）。** 父会话会显示一个文本输入对话框（`ctx.ui.input`），标题为 "Navori approval required"，其中包含确切命令、原因以及输入 `yes, run it` 的提示。只有输入完全匹配的文本（去掉前后空白后）才会批准。空 Enter、Escape、任何其他文本、超时或对话框故障都会拒绝调用。这里不使用选择器，因此不会有预先高亮的选项。确认之后，扩展会重新检查代码仓库状态和正文摘要；其中任何一项发生变化，都会拒绝调用并重新请求批准。
+
+## 自主模式
+
+当 `navori.config.json` 中有 `autonomy` 键时（见[自主模式](autonomy.md)），Pi 会获得：
+
+- **`autonomy-guard`**：作用于 `bash`（`tool_call`、enforced、交互式、10 秒），仅在存在该键时注册。它以 shadow 模式发布：由 shell 形式决定。
+- **权限覆盖层的文件规则**（#1970）。仅在存在该键时注入扩展的通道会阻止对 `~/.navori/autonomy/**` 的 `write`/`edit`，并对 `.navori/flight-rules.json` 和 `navori.config.json` 要求操作者输入确认；子会话和无 UI 时确认会被拒绝。该通道按 Pi 的方式解析路径（`@`、`~`、`file://`、先处理 `..` 再跟随链接）。没有该键时，扩展逐字节不变。
+- **`mode: "orchestrated"` 时**，`.pi/navori/orchestrator.md` 中的 `autonomia` 块和 `director` 技能。导演通道基于文件：`navori director report` 写入，`navori director inbox` 读取；仅拉取，因此空闲的 Pi 会话不会被唤醒。
+- **`mode: "routine"`** 会被校验，但不授予超出 `off` 的任何权限：Spec 0065 中 Pi 的行为尚未交付。
+
+当配置了该键和 `pi`，但 `.pi/navori.json` 缺少 `autonomy-guard` 行或扩展缺少该通道时，`doctor` 会发出警告；请运行 `navori render --apply`。这些只是安全带：指向存储的硬链接，以及在检查与写入之间被替换的符号链接，都不在该通道的覆盖范围内。
 
 ## Doctor 检查结果
 
@@ -230,7 +243,6 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 - `scribe`：`read, grep, find, ls, bash, edit, write`；仅在启用 `harness.scribeOwnsMarkdown` 时获准使用，此时 implementer 也必须启用 `scribe` 角色
 - `auditor`：`read, grep, find, ls, bash, write`
 - `architect`：`read, grep, find, ls, bash, write`；在 Pi 上无法派发嵌套子代理（`navori:if-not onPi`）
-- `publisher`：不可派发；以 `tools: []` 渲染，供父会话遵循（见[防护规则](#防护规则)）。已知风险：在 Pi 上它失去工具限制；“不编辑代码”只是文本规则，由 commit/push 门禁和托管文件阻止机制缓解
 
 该工具要求提供 `role` 和非空的 `task`；`feature` 可选，但 reviewer 必须显式提供 Navori feature slug 以进行交接检查；`implementer`、`reviewer` 和 `scribe` 都必须提供 `feature`。角色指令和描述都会保留。角色模型来自 `models.piMap`（opus/sonnet/haiku 对应 `provider/id`，例如 `anthropic/claude-sonnet-5-5`、`ollama/llama3`）；没有条目的档位会继承所选 Pi 模型。Pi 不读取 `models.codexMap`。每个角色都有明确的 Pi 工具列表；缺少映射或映射未知时会失败时关闭，而不是启用默认工具。子进程不会获得 MCP 授权（见 `child-mcp-grants`）。
 
@@ -316,7 +328,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 | `navori_mem_search` | `engram mcp --tools=mem_search,mem_get_observation` | scout、implementer、reviewer、auditor |
 | `navori_mem_get_observation` | 同一个 engram 服务器 | scout、implementer、reviewer、auditor |
 
-scribe 不获得任何工具；publisher 在父会话中运行，因此不需要授权。任何角色都不会获得 `mem_save` 或其他写入工具：授权取自各角色在 Claude 中的授权（核心代理的 `tools:` 加上已启用插件的 `skills[].mcpTools`），再与封闭的只读表求交集，并且仅在插件已启用时生效。工具名带 `navori_` 前缀，以免与用户安装的 `gentle-engram` 包（`engram setup pi`）的原生 `mem_*` 工具冲突。
+scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他写入工具：授权取自各角色在 Claude 中的授权（核心代理的 `tools:` 加上已启用插件的 `skills[].mcpTools`），再与封闭的只读表求交集，并且仅在插件已启用时生效。工具名带 `navori_` 前缀，以免与用户安装的 `gentle-engram` 包（`engram setup pi`）的原生 `mem_*` 工具冲突。
 
 工作方式：扩展在首次调用时按需启动各服务器，使用固定的参数列表（模型文本绝不会进入其中）和过滤后的环境，通过 stdio 使用 MCP，在请求到达服务器之前拒绝封闭列表之外的任何工具，按字节限制输出，并在会话关闭时停止服务器。缺少 `codegraph` 或 `engram` 可执行文件，或缺少 codegraph 索引，都会得到明确的工具错误，角色会改用 `read`/`grep`/`find` 继续。这些工具只在子进程中注册，从不在父会话中注册，也没有仅限 Pi 的开关：禁用对应插件即可移除。
 
@@ -427,7 +439,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 | `hook:model-advisor` | unsupported | — | 移植到 Pi 需要脚本提供 Pi 模式并添加绑定；目前没有计划（模型通过 `/model` 选择并传给子进程，spec 0047 R17）。 |
 | `hook:pii-egress-guard` | n/a | — | 仅 Claude：它防护 WebFetch 和 WebSearch，而 Pi 没有这些工具。Pi 的 `bash` 由 guard-destructive 中的 PII 外泄通道覆盖（见其所在行） |
 | `hook:plan-gate` | enforced | 控制项 `plan-gate` | — |
-| `hook:pr-publisher-confirm` | enforced | 安全带（上述绕过方式类别） | 仅在启用 publisher 角色时安装；内联正文或无法读取的正文只会作为命令显示。间接 shell 形式可以绕过它。 |
+| `hook:pr-publisher-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示。间接 shell 形式可以绕过它。 |
 | `hook:quality-gate-pre-commit` | enforced | 安全带（上述绕过方式类别） | 仅在配置了 `qualityGate.fast` 时存在（与 Claude 和 Codex 一样，否则没有对应行）；结果仅适用于当时的工作树。间接 shell 形式（`sh -c`、磁盘上的脚本）可以绕过；代理以外的 hook（例如用户自己的终端）无法被检测到。 |
 | `hook:role-guard` | n/a | — | 仅适用于 Codex：Claude 和 Pi 通过工具允许列表限制角色，而不是通过 hook（`HOOK_ENGINES`）。 |
 | `hook:routing-watch` | advisory | — | 每个会话最多一条提示；永不阻止操作；出错的结果不会转发，因此失败的写入或被拒绝的 `navori_subagent` 既不算工作也不算委派；与 Claude 一样需要在仓库根目录启动 Pi，bash 通道只统计重定向/tee/sed -i 写入。 |
@@ -538,7 +550,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 | `plugin-settings:engram` | n/a | — | 只有 `allow` 规则：Pi 没有权限系统，不会转换此类规则，与 Codex 相同。 |
 | `plugin-settings:gh` | n/a | — | 只有 `allow` 规则：Pi 没有权限系统，不会转换此类规则，与 Codex 相同。 |
 | `plugin-settings:tgrep` | n/a | — | 只有 `allow` 规则：Pi 没有权限系统，不会转换此类规则，与 Codex 相同。 |
-| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | 仅提供指导，没有任何机制强制执行；禁用 publisher 角色时，没有对应角色文件，因此不会渲染该说明文本。 |
+| `plugin-skill:acli/acli-comment-channel-publisher` | advisory | — | 仅提供指导，没有任何机制强制执行。 |
 | `plugin-skill:codegraph/codegraph-access-v2-architect` | advisory | — | 这是模型可见的上限，不是隔离：`bash` 仍可访问 codegraph 和 engram CLI（包括 `engram save`），子进程继承父进程环境；codegraph 使用 `--no-watch`，因此子进程自己编辑后索引会过期；缺少可执行文件或索引会得到工具错误；用户安装的 `gentle-engram` 包仍会在子进程中加载（其原生 `mem_*` 工具仍被 `--tools` 过滤） |
 | `plugin-skill:codegraph/codegraph-access-v2-auditor` | advisory | — | 这是模型可见的上限，不是隔离：`bash` 仍可访问 codegraph 和 engram CLI（包括 `engram save`），子进程继承父进程环境；codegraph 使用 `--no-watch`，因此子进程自己编辑后索引会过期；缺少可执行文件或索引会得到工具错误；用户安装的 `gentle-engram` 包仍会在子进程中加载（其原生 `mem_*` 工具仍被 `--tools` 过滤） |
 | `plugin-skill:codegraph/codegraph-access-v2-implementer` | advisory | — | 这是模型可见的上限，不是隔离：`bash` 仍可访问 codegraph 和 engram CLI（包括 `engram save`），子进程继承父进程环境；codegraph 使用 `--no-watch`，因此子进程自己编辑后索引会过期；缺少可执行文件或索引会得到工具错误；用户安装的 `gentle-engram` 包仍会在子进程中加载（其原生 `mem_*` 工具仍被 `--tools` 过滤） |
@@ -548,7 +560,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 | `plugin-skill:engram/engram-implementer-extension` | advisory | — | 这是模型可见的上限，不是隔离：`bash` 仍可访问 codegraph 和 engram CLI（包括 `engram save`），子进程继承父进程环境；codegraph 使用 `--no-watch`，因此子进程自己编辑后索引会过期；缺少可执行文件或索引会得到工具错误；用户安装的 `gentle-engram` 包仍会在子进程中加载（其原生 `mem_*` 工具仍被 `--tools` 过滤） |
 | `plugin-skill:engram/engram-orchestrator-extension` | advisory | — | Pi 将该子区块写入 `.pi/navori/orchestrator.md`（ownedPaths 条目），扩展只把它注入父会话的 system prompt；子会话永远收不到它。若文件缺失或无法读取，扩展会警告一次，会话在没有它的情况下运行。配置了 Codex 时，该区块仍保留在 Codex 的 AGENTS.md 中。该区块只是说明文本：Pi 会读取，但没有机制强制执行。 |
 | `plugin-skill:engram/engram-reviewer-extension` | advisory | — | 这是模型可见的上限，不是隔离：`bash` 仍可访问 codegraph 和 engram CLI（包括 `engram save`），子进程继承父进程环境；codegraph 使用 `--no-watch`，因此子进程自己编辑后索引会过期；缺少可执行文件或索引会得到工具错误；用户安装的 `gentle-engram` 包仍会在子进程中加载（其原生 `mem_*` 工具仍被 `--tools` 过滤） |
-| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | 仅提供指导，没有任何机制强制执行；禁用 publisher 角色时，没有对应角色文件，因此不会渲染该说明文本。 |
+| `plugin-skill:gh/gh-comment-channel-publisher` | advisory | — | 仅提供指导，没有任何机制强制执行。 |
 <!-- pi-parity:end -->
 
 ## 周期命令
@@ -565,7 +577,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 
 ## 无凭据端到端测试结果
 
-自动化通过以下命令在固定版本的 Pi 1.4.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
+自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
 
 明确列出的限制：
 
@@ -620,6 +632,6 @@ Navori 不会读取、复制、生成、刷新或记录 Pi 的 `auth.json`，也
 10. 在 TUI 对话框中确认 PR，并检查对话框显示的正文。
 11. 关闭验收标准：`navori plan update <feature> --progress A<n>=cumplido`。只有记录了证据后此命令才会成功。
 
-当前状态：实时冒烟测试已于 2026-10-12 使用 Pi 1.1.0 运行（第 4 次运行，GREEN；第 1–3 次为 RED，已由 #1301/#1302 修复）。尚未在经过测试的 Pi 1.4.0 上重复。证据记录在 [evals.md](../specs/0048-pi-paridad/evals.md) 中。
+当前状态：实时冒烟测试已于 2026-10-12 使用 Pi 1.1.0 运行（第 4 次运行，GREEN；第 1–3 次为 RED，已由 #1301/#1302 修复）。尚未在经过测试的 Pi 1.8.0 上重复。证据记录在 [evals.md](../specs/0048-pi-paridad/evals.md) 中。
 
 有关要求以及实施/review 状态，请参见 [Pi 引擎规范](../specs/0040-pi-engine/requirements.md)和 [Pi first 规范](../specs/0047-pi-first/requirements.md)。

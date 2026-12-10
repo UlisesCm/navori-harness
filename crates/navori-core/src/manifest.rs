@@ -95,11 +95,50 @@ pub struct Hook {
     /// `sha256:<64 hex>` per sourced sibling script.
     #[serde(default)]
     pub deps: BTreeMap<String, String>,
+    /// Blocks that may be absent from the rendered script, each with the `deps` that apply only
+    /// when the script carries that block. See [`Hook::active_deps`].
+    #[serde(default, rename = "optionalBlocks")]
+    pub optional_blocks: BTreeMap<String, Vec<String>>,
     /// The build's `implHash`.
     pub r#impl: String,
     /// Cases Rust does not reproduce.
     #[serde(default)]
     pub divergences: Vec<Divergence>,
+}
+
+impl Hook {
+    /// The `deps` that apply to `script`, in manifest (sorted) key order, which is the order the
+    /// integrity digest hashes them in.
+    ///
+    /// A dep bound to an optional block applies only when `script` carries that block's start
+    /// marker; every other dep is unconditional. The predicate is byte-level, splits on `\n` only
+    /// and matches `Rendered::from_script` in `navori-hooks`: a line that starts with
+    /// `# navori:managed start id="<block>" `.
+    ///
+    /// The digest has no length framing, so the active set must always be derived from the very
+    /// bytes being hashed (never from config).
+    #[must_use]
+    pub fn active_deps(&self, script: &[u8]) -> Vec<&str> {
+        self.deps
+            .keys()
+            .map(String::as_str)
+            .filter(|dep| {
+                self.optional_blocks
+                    .iter()
+                    .find(|(_, bound)| bound.iter().any(|d| d == dep))
+                    .is_none_or(|(block, _)| script_has_block(script, block))
+            })
+            .collect()
+    }
+}
+
+/// True when some `\n`-separated line of `script` starts with the start marker of `block`.
+#[must_use]
+pub fn script_has_block(script: &[u8], block: &str) -> bool {
+    let marker = format!("# navori:managed start id=\"{block}\" ");
+    script
+        .split(|b| *b == b'\n')
+        .any(|line| line.starts_with(marker.as_bytes()))
 }
 
 /// The parsed and validated `ported.json`.
@@ -272,6 +311,7 @@ fn validate_hook(id: &str, hook: &Hook) -> Result<(), ManifestError> {
     for (dep, hash) in &hook.deps {
         validate_hash(&format!("hooks[{id}].deps[{dep}]"), hash)?;
     }
+    validate_optional_blocks(id, hook)?;
     validate_hash(&format!("hooks[{id}].impl"), &hook.r#impl)?;
     for divergence in &hook.divergences {
         let at = format!("hooks[{id}].divergences[{}]", divergence.case);
@@ -298,6 +338,30 @@ fn validate_hook(id: &str, hook: &Hook) -> Result<(), ManifestError> {
     Ok(())
 }
 
+fn validate_optional_blocks(id: &str, hook: &Hook) -> Result<(), ManifestError> {
+    let mut bound: BTreeSet<&str> = BTreeSet::new();
+    for (block, deps) in &hook.optional_blocks {
+        let at = format!("hooks[{id}].optionalBlocks[{block}]");
+        if !hook.blocks.contains_key(block) {
+            return err(format!("{at}: not one of the hook's blocks"));
+        }
+        for dep in deps {
+            if !hook.deps.contains_key(dep) {
+                return err(format!("{at}: {dep:?} is not one of the hook's deps"));
+            }
+            if !bound.insert(dep) {
+                return err(format!("{at}: {dep:?} is bound to more than one block"));
+            }
+        }
+    }
+    if !hook.optional_blocks.is_empty() && hook.optional_blocks.len() >= hook.blocks.len() {
+        return err(format!(
+            "hooks[{id}].optionalBlocks: at least one block must stay required"
+        ));
+    }
+    Ok(())
+}
+
 /// Operation recorded in `ported-history.jsonl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -308,6 +372,8 @@ pub enum HistoryOp {
     Unport,
     /// A hook moved from `shadow` to `active`.
     Activate,
+    /// A ported entry's implementation changed and its hash was re-signed.
+    Resign,
 }
 
 /// One line of `ported-history.jsonl`.
@@ -361,4 +427,105 @@ pub fn parse_history(text: &str) -> Result<Vec<HistoryEvent>, ManifestError> {
         events.push(event);
     }
     Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const H1: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const FIXTURE: &str = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../packages/cli/src/__tests__/fixtures/active-deps-cases.json"
+    );
+
+    fn hook_json(extra: &str) -> String {
+        format!(
+            r#"{{"schema":2,"commands":[],"hooks":{{"h":{{"mode":"active","gating":true,
+            "blocks":{{"base":"{H1}","lane":"{H1}"}},
+            "deps":{{"a.sh":"{H1}","b.sh":"{H1}","c.sh":"{H1}"}},{extra}"impl":"{H1}"}}}}}}"#
+        )
+    }
+
+    fn parse(extra: &str) -> Result<Manifest, ManifestError> {
+        Manifest::parse(&hook_json(extra))
+    }
+
+    #[test]
+    fn manifest_embedded_guard_declares_its_optional_block() -> Result<(), ManifestError> {
+        let manifest = Manifest::embedded()?;
+        let guard = &manifest.hooks["guard-destructive"];
+        assert_eq!(
+            guard.optional_blocks["tgrep-search-lane"],
+            ["scripts/guard-search-routing.sh"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_active_deps_follow_the_block_and_keep_key_order() -> Result<(), ManifestError> {
+        let manifest = parse(r#""optionalBlocks":{"lane":["b.sh"]},"#)?;
+        let hook = &manifest.hooks["h"];
+        let with = b"x\n# navori:managed start id=\"lane\" \n";
+        assert_eq!(hook.active_deps(with), ["a.sh", "b.sh", "c.sh"]);
+        assert_eq!(hook.active_deps(b"x\n"), ["a.sh", "c.sh"]);
+        let none = parse("")?;
+        assert_eq!(none.hooks["h"].active_deps(b""), ["a.sh", "b.sh", "c.sh"]);
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_active_deps_match_the_shared_fixture() -> Result<(), Box<dyn std::error::Error>> {
+        let fixture: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(FIXTURE)?)?;
+        let block = fixture["block"].as_str().ok_or("block")?;
+        for case in fixture["cases"].as_array().ok_or("cases")? {
+            let name = case["name"].as_str().ok_or("name")?;
+            let mut bytes = case["script"].as_str().ok_or("script")?.as_bytes().to_vec();
+            if let Some(hex) = case["suffixHex"].as_str() {
+                for pair in hex.as_bytes().chunks(2) {
+                    bytes.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
+                }
+            }
+            let expected = case["hasBlock"].as_bool().ok_or("hasBlock")?;
+            assert_eq!(script_has_block(&bytes, block), expected, "{name}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn manifest_rejects_invalid_optional_blocks() {
+        for (extra, needle) in [
+            (
+                r#""optionalBlocks":{"nope":["a.sh"]},"#,
+                "not one of the hook's blocks",
+            ),
+            (
+                r#""optionalBlocks":{"lane":["nope.sh"]},"#,
+                "not one of the hook's deps",
+            ),
+            (
+                r#""optionalBlocks":{"lane":["a.sh","a.sh"]},"#,
+                "bound to more than one block",
+            ),
+            (
+                r#""optionalBlocks":{"lane":["a.sh"],"base":["b.sh"]},"#,
+                "at least one block must stay required",
+            ),
+        ] {
+            match parse(extra) {
+                Err(e) => assert!(e.to_string().contains(needle), "{extra}: {e}"),
+                Ok(_) => panic!("accepted {extra}"),
+            }
+        }
+    }
+
+    #[test]
+    fn manifest_rejects_a_dep_bound_to_two_blocks() {
+        let text = format!(
+            r#"{{"schema":2,"commands":[],"hooks":{{"h":{{"mode":"active","gating":true,
+            "blocks":{{"base":"{H1}","l1":"{H1}","l2":"{H1}"}},"deps":{{"a.sh":"{H1}"}},
+            "optionalBlocks":{{"l1":["a.sh"],"l2":["a.sh"]}},"impl":"{H1}"}}}}}}"#
+        );
+        assert!(Manifest::parse(&text).is_err());
+    }
 }

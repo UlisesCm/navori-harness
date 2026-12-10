@@ -4,7 +4,7 @@
 //! per admitted role) under the all-or-nothing rule of `.pi/navori/**`; then the orphan scans,
 //! skill sub-blocks, hook extensions and native wrapping.
 //!
-//! Not modeled, and delegated: workspaces, `project.localSkills`, a plugin that declares
+//! Not modeled, and delegated: workspaces, a plugin that declares
 //! `hooks`, a symlinked Pi parent directory, and a vetoed generation beside another engine (its
 //! inventory exclusions would reach the shared seal).
 
@@ -16,6 +16,7 @@ use crate::config::effective_config;
 use crate::js_json::JsValue;
 use crate::manifest::Hook;
 use crate::markers::{CommentStyle, InjectStatus};
+use crate::render::claude_files::session_state_on;
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents_md::{agents_index_block, compact_agent_description};
 use crate::render::collect::{
@@ -23,14 +24,18 @@ use crate::render::collect::{
 };
 use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
-use crate::render::harness_plan::{HarnessPlan, resolve_harness_plan};
+use crate::render::harness_plan::{HarnessPlan, NATIVE_SKILLS, resolve_harness_plan};
 use crate::render::interpolate::{InterpolateOptions, interpolate};
+use crate::render::local_skill_pointer::{
+    build_local_skill_pointer_content, classify_local_skills_in_view, config_local_skill_ids,
+    local_skill_pointer_dest_rel, local_skill_pointer_marker_id, local_skill_source_rel,
+};
 use crate::render::managed_file::{RenderManagedFileInput, parse_asset};
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
 use crate::render::owned_paths::OwnedPaths;
 use crate::render::pi_compat::adapt_harness_text_for_pi;
-use crate::render::pi_extension::render_pi_extension;
+use crate::render::pi_extension::{PiFileRules, render_pi_extension};
 use crate::render::pi_owned::{
     PI_MANIFEST_SCHEMA, PiControls, PiManifest, PiManifestHook, owns_pi_agent, owns_pi_manifest,
     owns_pi_orchestrator, owns_pi_source, pi_manifest_schema_version, serialize_pi_agent,
@@ -44,7 +49,8 @@ use crate::render::pi_projection::{
     role_plugin_prose,
 };
 use crate::render::pi_roles::{
-    is_pi_child_role, is_pi_rendered_role, pi_knowledge_grants, pi_role_tools,
+    PI_RETIRED_PARENT_ROLES, is_pi_child_role, is_pi_rendered_role, pi_knowledge_grants,
+    pi_role_tools,
 };
 use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, condition_orchestration};
 use crate::render::plugin_scripts::{
@@ -55,7 +61,10 @@ use crate::render::presets::load_preset;
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks, plan_prose_file,
 };
-use crate::render::removable::{Authorship, navori_authorship};
+use crate::render::removable::{
+    Authorship, RetireDecision, navori_authorship, retire_decision_of, strip_write,
+    stripped_warning,
+};
 use crate::render::retirements::PendingRemoval;
 use crate::render::sub_blocks::{
     SubBlockCtx, SubBlocks, apply_hook_extension, remove_hook_extension,
@@ -137,6 +146,8 @@ struct Request {
     guard: bool,
     /// `adaptHarnessTextForPi` over the asset (the skills Pi writes).
     adapt: bool,
+    /// A local skill's pointer: `buildLocalSkillPointerContent` over the asset (its source).
+    pointer_id: Option<String>,
 }
 
 /// The shared prepare of `pi_observed` and `plan_pi_engine`.
@@ -161,6 +172,8 @@ struct Prepared<'a> {
     agent_removals: Vec<PendingRemoval>,
     orchestrator_removals: Vec<PendingRemoval>,
     needs_context: bool,
+    /// The pointer destinations the `.agents/skills` sweep keeps (emitted and foreign).
+    local_pointers: Vec<String>,
 }
 
 fn authorship_of(view: &dyn RepoView, rel: &str, managed_id: &str) -> Option<Authorship> {
@@ -209,6 +222,23 @@ fn skipped(rel: &str, reason: &str, status: InjectStatus) -> SkippedFile {
         markerless_resolution: None,
         chmod_exec: false,
     }
+}
+
+/// The `Edit(`/`Write(` rules of the `autonomy` overlay (never the user's own permissions), for
+/// the extension's file lane. `None` without the key, so the render stays byte-identical.
+fn pi_file_rules(config: &JsValue) -> Option<PiFileRules> {
+    let overlay = crate::autonomy::overlay::permission_overlay(config)?;
+    let keep = |rules: &[&str]| -> Vec<String> {
+        rules
+            .iter()
+            .filter(|rule| rule.starts_with("Edit(") || rule.starts_with("Write("))
+            .map(|rule| (*rule).to_owned())
+            .collect()
+    };
+    Some(PiFileRules {
+        deny: keep(&overlay.deny),
+        ask: keep(&overlay.ask),
+    })
 }
 
 /// `ORCHESTRATOR_LAYER_IDS`: the core assets that declare the orchestrator audience.
@@ -268,10 +298,6 @@ fn prepare<'a>(
     {
         return Err(PiDelegate);
     }
-    let local_skills = get(&config, "project").and_then(|p| get(p, "localSkills"));
-    if matches!(local_skills, Some(JsValue::Array(items)) if !items.is_empty()) {
-        return Err(PiDelegate);
-    }
     let enabled = loaded.loaded;
     let grants = pi_knowledge_grants(&enabled).ok_or(PiDelegate)?;
     let preset = match text(get(&config, "preset")).as_deref() {
@@ -280,6 +306,9 @@ fn prepare<'a>(
     };
     let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("pi"));
     let codex = engines(&config).iter().any(|e| e == "codex");
+    let local = classify_local_skills_in_view(view, &config_local_skill_ids(&config), |id| {
+        plan.skills.iter().any(|skill| skill.id == id)
+    });
     for rel in [
         ".pi",
         ".pi/extensions",
@@ -308,10 +337,19 @@ fn prepare<'a>(
                 chmod_exec: false,
                 guard: false,
                 adapt: true,
+                pointer_id: None,
             });
         }
     }
-    let permissions = collect_shell_permission_rules(&config, &enabled).map_err(|_| PiDelegate)?;
+    let mut permissions =
+        collect_shell_permission_rules(&config, &enabled).map_err(|_| PiDelegate)?;
+    // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
+    crate::autonomy::overlay::apply(
+        &config,
+        &mut permissions.allow,
+        &mut permissions.ask,
+        &mut permissions.deny,
+    );
     for hook in &plan.hooks {
         if !bindings.iter().any(|b| b.script == hook.id) {
             continue;
@@ -332,7 +370,28 @@ fn prepare<'a>(
             chmod_exec: true,
             guard,
             adapt: false,
+            pointer_id: None,
         });
+    }
+    // `extraFiles`: the local-skill pointers first, then the plugin scripts.
+    if !codex {
+        for id in &local.emit {
+            let Some(source) = local_skill_source_rel(view, id) else {
+                continue;
+            };
+            requests.push(Request {
+                rel: local_skill_pointer_dest_rel(id),
+                asset: view.read_regular(&source).ok_or(PiDelegate)?,
+                managed_id: local_skill_pointer_marker_id(id),
+                source: CORE_SOURCE_ID.to_owned(),
+                style: CommentStyle::Html,
+                extra_vars: None,
+                chmod_exec: false,
+                guard: false,
+                adapt: false,
+                pointer_id: Some(id.clone()),
+            });
+        }
     }
     let collisions = plugin_script_collisions(&enabled);
     for plugin in &enabled {
@@ -352,6 +411,7 @@ fn prepare<'a>(
                 chmod_exec: script.script.exec,
                 guard: false,
                 adapt: false,
+                pointer_id: None,
             });
         }
     }
@@ -420,6 +480,14 @@ fn prepare<'a>(
             )
         })
         .collect();
+    if !codex {
+        for id in &local.foreign {
+            warnings.push(
+                crate::i18n::Doctor(lang)
+                    .local_skill_foreign_pointer(&local_skill_pointer_dest_rel(id)),
+            );
+        }
+    }
     for id in &loaded.missing {
         warnings.push(format!("Pi could not load plugin {id}: unknown plugin id"));
     }
@@ -471,15 +539,15 @@ fn prepare<'a>(
             scribe_owns_markdown: scribe,
             audit_always: text(get(&config, "audit").and_then(|a| get(a, "mode"))).as_deref()
                 == Some("always"),
-            session_state_off: get(&config, "harness").and_then(|h| get(h, "sessionState"))
-                == Some(&JsValue::Bool(false)),
+            session_state_off: !session_state_on(&config),
         }),
         hooks,
         owned_paths,
         ask: rule_strings(&permissions.ask),
         deny: rule_strings(&permissions.deny),
     });
-    let extension = render_pi_extension(&mcp_plugin_ids(&enabled), &grants);
+    let file_rules = pi_file_rules(&config);
+    let extension = render_pi_extension(&mcp_plugin_ids(&enabled), &grants, file_rules.as_ref());
     let mut resources: Vec<(String, String)> = vec![
         (MANIFEST.to_owned(), manifest),
         (EXTENSION.to_owned(), extension),
@@ -645,7 +713,9 @@ fn prepare<'a>(
             let Some(role) = name.strip_suffix(".md") else {
                 continue;
             };
-            if roles.iter().any(|r| r == role) || !is_pi_rendered_role(role) {
+            if roles.iter().any(|r| r == role)
+                || !(is_pi_rendered_role(role) || PI_RETIRED_PARENT_ROLES.contains(&role))
+            {
                 continue;
             }
             let rel = format!(".pi/agents/{name}");
@@ -721,6 +791,12 @@ fn prepare<'a>(
         agent_removals,
         orchestrator_removals,
         needs_context,
+        local_pointers: local
+            .emit
+            .iter()
+            .chain(&local.foreign)
+            .map(|id| local_skill_pointer_dest_rel(id))
+            .collect(),
     })
 }
 
@@ -771,12 +847,21 @@ pub fn pi_seal(observed: &[(String, bool)], excluded: &[String]) -> Result<Strin
     Ok(owned.seal())
 }
 
-/// A `file` orphan scan without `expected`: a hand-edited block or a newer one is kept.
+/// What the orphan scans queue: files to delete, and files to cut around the user's text (#1610).
+#[derive(Default)]
+struct OrphanQueue {
+    removals: Vec<PendingRemoval>,
+    strips: Vec<PendingWrite>,
+}
+
+/// A `file` orphan scan without `expected`: a hand-edited block or a newer one is kept, a file
+/// with the user's text outside its blocks is cut around them, the rest is deleted.
 fn scan_files(
     view: &dyn RepoView,
     dir: &str,
     desired: &[String],
-    removals: &mut Vec<PendingRemoval>,
+    config: &JsValue,
+    queue: &mut OrphanQueue,
 ) {
     let mut names = view.list_dir(dir).unwrap_or_default();
     names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
@@ -785,12 +870,25 @@ fn scan_files(
         if !name.ends_with(".sh") || view.read_regular(&rel).is_none() || desired.contains(&rel) {
             continue;
         }
-        if navori_authorship(view, &rel, None, true) == Authorship::Ours {
-            removals.push(PendingRemoval {
+        if navori_authorship(view, &rel, None, true) != Authorship::Ours {
+            continue;
+        }
+        match retire_decision_of(view, &rel, config) {
+            RetireDecision::Remove => queue.removals.push(PendingRemoval {
                 rel_path: rel,
                 recursive: false,
-            });
+            }),
+            RetireDecision::Strip(content) => queue.strips.push(strip_write(&rel, content)),
+            RetireDecision::Keep => {}
         }
+    }
+}
+
+/// A native-only skill (`director`, divergence `autonomia-block-and-director-skill`) that stays
+/// on disk because the user edited it is reported; the TS leaves every other kept orphan silent.
+fn keep_note(warnings: &mut Vec<String>, native: bool, rel: &str) {
+    if native {
+        warnings.push(format!("kept {rel} \u{2014} modified file"));
     }
 }
 
@@ -827,6 +925,14 @@ pub fn plan_pi_engine(
             return Err(PiDelegate);
         }
         let existing = read_if_exists(view, &request.rel).map_err(|_| PiDelegate)?;
+        let pointer_fn = request
+            .pointer_id
+            .clone()
+            .map(|id| move |source: &str| build_local_skill_pointer_content(source, &id));
+        let transform: Option<&dyn Fn(&str) -> String> = match &pointer_fn {
+            Some(f) => Some(f),
+            None => request.adapt.then_some(&adapt_harness_text_for_pi),
+        };
         let render = RenderManagedFileInput {
             asset: &request.asset,
             style: request.style,
@@ -836,7 +942,7 @@ pub fn plan_pi_engine(
             version: STAMP_VERSION,
             config: &p.config,
             extra_vars: extra_vars.unwrap_or_default(),
-            transform: request.adapt.then_some(&adapt_harness_text_for_pi),
+            transform,
             engine: Some("pi"),
             force_overwrite: false,
             ambient_floor: p.floor,
@@ -850,7 +956,7 @@ pub fn plan_pi_engine(
         }));
     }
     // The orphan scans (`collectOrphans`).
-    let mut removals = Vec::new();
+    let mut queue = OrphanQueue::default();
     let desired_hooks: Vec<String> = p
         .plan
         .hooks
@@ -858,12 +964,19 @@ pub fn plan_pi_engine(
         .map(|h| pi_hook_path(&h.id))
         .filter(|path| p.installed_hooks.contains(path))
         .collect();
-    scan_files(view, ".pi/navori/hooks", &desired_hooks, &mut removals);
+    scan_files(
+        view,
+        ".pi/navori/hooks",
+        &desired_hooks,
+        &p.config,
+        &mut queue,
+    );
     scan_files(
         view,
         ".pi/navori/scripts",
         &p.installed_scripts,
-        &mut removals,
+        &p.config,
+        &mut queue,
     );
     if !p.codex {
         let desired: Vec<String> = p
@@ -871,6 +984,7 @@ pub fn plan_pi_engine(
             .skills
             .iter()
             .map(|s| format!(".agents/skills/{}/SKILL.md", s.id))
+            .chain(p.local_pointers.iter().cloned())
             .collect();
         let mut names = view.list_dir(".agents/skills").unwrap_or_default();
         names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
@@ -880,16 +994,30 @@ pub fn plan_pi_engine(
             if view.symlink(&dir) != Some(false) || desired.contains(&rel) || !view.exists(&rel) {
                 continue;
             }
+            let name_is_native = NATIVE_SKILLS.contains(&name.as_str());
             if crate::render::removable::is_removable_navori_file(view, &rel, None) {
-                let children = view.list_dir(&dir).unwrap_or_default();
-                let only = children.len() == 1 && children[0] == "SKILL.md";
-                removals.push(PendingRemoval {
-                    rel_path: if only { dir } else { rel },
-                    recursive: only,
-                });
+                match retire_decision_of(view, &rel, &p.config) {
+                    RetireDecision::Remove => {
+                        let children = view.list_dir(&dir).unwrap_or_default();
+                        let only = children.len() == 1 && children[0] == "SKILL.md";
+                        queue.removals.push(PendingRemoval {
+                            rel_path: if only { dir } else { rel },
+                            recursive: only,
+                        });
+                    }
+                    RetireDecision::Strip(content) => {
+                        queue.strips.push(strip_write(&rel, content));
+                    }
+                    RetireDecision::Keep => keep_note(&mut p.warnings, name_is_native, &rel),
+                }
+            } else {
+                keep_note(&mut p.warnings, name_is_native, &rel);
             }
         }
     }
+    let OrphanQueue { removals, strips } = queue;
+    // The strips ride in the pending writes, after the planned ones (`collectPlan`).
+    pending.extend(strips.iter().cloned());
 
     // `finalize`.
     let mut warnings = std::mem::take(&mut p.warnings);
@@ -958,6 +1086,11 @@ pub fn plan_pi_engine(
     } else {
         pending
     };
+    for strip in &strips {
+        if pending.iter().any(|w| w.rel_path == strip.rel_path) {
+            warnings.push(stripped_warning(&strip.rel_path));
+        }
+    }
     if !p.collided {
         pending.extend(std::mem::take(&mut p.pi_pending));
         let hooks: Vec<_> = p
@@ -1034,4 +1167,120 @@ pub fn plan_pi_engine(
         warnings,
         context,
     })
+}
+
+#[cfg(test)]
+mod orphan_tests {
+    use super::*;
+    use crate::js_json;
+    use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+    use crate::render::collect::DiskView;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The `plugin hooks` delegation in `prepare` is unreachable from the binary only while no
+    /// bundled plugin declares `hooks`; this fails the day one does, so the delegation gets ported.
+    #[test]
+    fn no_bundled_plugin_declares_hooks() {
+        let ids = crate::render::plugins::bundled_plugin_ids();
+        assert!(!ids.is_empty(), "no bundled plugin found");
+        for id in ids {
+            let plugin = crate::render::plugins::load_plugin(&id)
+                .unwrap_or_else(|_| panic!("bundled plugin {id} does not load"));
+            assert!(
+                !declares_hooks(&plugin),
+                "bundled plugin {id} declares `hooks`: Pi delegates it to the TS, port it first"
+            );
+        }
+    }
+
+    fn block() -> String {
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some("0.1.0".to_owned()),
+            fm_keys: None,
+            floor_version: None,
+        };
+        let options = InjectOptions {
+            shell: true,
+            ..InjectOptions::default()
+        };
+        inject_managed_section("", "ghost-base", "Body.", &meta, options).output
+    }
+
+    /// Scans a scratch `.pi/navori/hooks/ghost.sh` holding `text`.
+    fn scan_ghost(text: &str) -> OrphanQueue {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "navori-pi-orphans-unit-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::create_dir_all(root.join(".pi/navori/hooks"));
+        let _ = std::fs::write(root.join(".pi/navori/hooks/ghost.sh"), text);
+        let config = js_json::parse("{}").unwrap_or(JsValue::Null);
+        let mut queue = OrphanQueue::default();
+        scan_files(
+            &DiskView(&root),
+            ".pi/navori/hooks",
+            &[],
+            &config,
+            &mut queue,
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        queue
+    }
+
+    // Divergence: retire-strip-user-text
+    #[test]
+    fn pi_engine_orphan_hook_with_a_user_line_is_stripped() {
+        let queue = scan_ghost(&format!("{}# mine\n", block()));
+        assert!(queue.removals.is_empty());
+        assert_eq!(queue.strips.len(), 1);
+        assert_eq!(queue.strips[0].content, "# mine\n");
+    }
+
+    #[test]
+    fn pi_file_rules_match_the_overlay_edit_write_set_for_every_mode() {
+        let none = js_json::parse("{}").unwrap_or(JsValue::Null);
+        assert_eq!(pi_file_rules(&none), None);
+        for mode in ["off", "routine", "orchestrated"] {
+            let config = js_json::parse(&format!(r#"{{"autonomy":{{"mode":"{mode}"}}}}"#))
+                .unwrap_or(JsValue::Null);
+            let rules = pi_file_rules(&config).unwrap_or_default();
+            assert_eq!(
+                rules.deny,
+                [
+                    "Edit(~/.navori/autonomy/**)",
+                    "Write(~/.navori/autonomy/**)"
+                ]
+            );
+            assert_eq!(
+                rules.ask,
+                [
+                    "Edit(/.navori/flight-rules.json)",
+                    "Write(/.navori/flight-rules.json)",
+                    "Edit(/navori.config.json)",
+                    "Write(/navori.config.json)",
+                ]
+            );
+            let json = rules.to_json();
+            assert!(json.starts_with(r#"{"deny":["Edit(~/.navori/autonomy/**)""#));
+            assert!(!json.contains("Bash("));
+        }
+    }
+
+    #[test]
+    fn pi_engine_pristine_orphan_hook_is_removed() {
+        let queue = scan_ghost(&block());
+        assert_eq!(queue.removals.len(), 1);
+        assert!(queue.strips.is_empty());
+    }
+
+    #[test]
+    fn pi_engine_orphan_hook_with_an_open_block_is_left_alone() {
+        let open = block().replace("# navori:managed end id=\"ghost-base\"\n", "");
+        let queue = scan_ghost(&format!("{open}# mine\n"));
+        assert!(queue.removals.is_empty() && queue.strips.is_empty());
+    }
 }

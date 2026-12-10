@@ -3,16 +3,21 @@
 pub mod adopt;
 pub mod audit_arm;
 pub(crate) mod audit_target;
+pub mod autonomy;
+pub mod autonomy_guard_hook;
 pub mod backup;
 pub(crate) mod clack;
 pub mod commands;
 pub mod delegate;
+pub mod director;
 pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
 pub mod facts_cache;
+pub mod gate;
 pub mod gate_foreign;
 pub mod gate_probe;
+pub mod gate_run;
 pub mod handoff;
 pub mod help;
 pub mod hook;
@@ -20,6 +25,7 @@ pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
 pub mod journal;
 pub(crate) mod js_path;
+pub mod merge;
 pub mod migrations;
 pub mod model_advisor;
 pub(crate) mod native_io;
@@ -30,11 +36,19 @@ pub mod plan;
 pub mod plan_gate;
 pub mod plan_gate_hook;
 pub mod preset;
+pub(crate) mod prompt;
 pub mod publish_confirm_hook;
 pub mod quality_gate;
+pub mod receipt_ci;
+pub mod receipt_gate;
+pub mod receipt_review;
+pub mod receipt_sign;
+pub mod receipt_usage;
 pub mod remove;
 pub mod render;
+pub mod render_all;
 pub mod scan;
+pub mod self_link;
 pub mod session_start;
 pub mod shadow;
 pub mod spec;
@@ -105,6 +119,78 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["audit"],
         run: audit_arm::run,
+    },
+    NativeCommand {
+        path: &["autonomy", "init"],
+        run: autonomy::run_init,
+    },
+    NativeCommand {
+        path: &["autonomy", "consent"],
+        run: autonomy::run_consent,
+    },
+    NativeCommand {
+        path: &["autonomy", "status"],
+        run: autonomy::run_status,
+    },
+    NativeCommand {
+        path: &["autonomy"],
+        run: autonomy::run_group,
+    },
+    NativeCommand {
+        path: &["director", "status"],
+        run: director::run_status,
+    },
+    NativeCommand {
+        path: &["director", "verify"],
+        run: director::run_verify,
+    },
+    NativeCommand {
+        path: &["director", "log"],
+        run: director::run_log,
+    },
+    NativeCommand {
+        path: &["director", "queue", "add"],
+        run: director::run_queue_add,
+    },
+    NativeCommand {
+        path: &["director", "queue", "resolve"],
+        run: director::run_queue_resolve,
+    },
+    NativeCommand {
+        path: &["director", "queue"],
+        run: director::run_queue,
+    },
+    NativeCommand {
+        path: &["director", "report"],
+        run: director::run_report,
+    },
+    NativeCommand {
+        path: &["director", "inbox"],
+        run: director::run_inbox,
+    },
+    NativeCommand {
+        path: &["director", "release"],
+        run: director::run_release,
+    },
+    NativeCommand {
+        path: &["director"],
+        run: director::run_group,
+    },
+    NativeCommand {
+        path: &["merge"],
+        run: merge::run_merge,
+    },
+    NativeCommand {
+        path: &["gate"],
+        run: gate::run,
+    },
+    NativeCommand {
+        path: &["gate", "fast"],
+        run: gate_run::run,
+    },
+    NativeCommand {
+        path: &["gate", "full"],
+        run: gate_run::run,
     },
     NativeCommand {
         path: &["gate", "foreign"],
@@ -239,6 +325,42 @@ pub const NATIVE: &[NativeCommand] = &[
         run: handoff::run_group,
     },
     NativeCommand {
+        path: &["receipt", "review"],
+        run: receipt_usage::run_review,
+    },
+    NativeCommand {
+        path: &["receipt"],
+        run: receipt_usage::run_receipt,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "begin"],
+        run: receipt_review::run_begin,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "seal"],
+        run: receipt_review::run_seal,
+    },
+    NativeCommand {
+        path: &["receipt", "review", "preflight"],
+        run: receipt_review::run_preflight,
+    },
+    NativeCommand {
+        path: &["receipt", "sign"],
+        run: receipt_sign::run_sign,
+    },
+    NativeCommand {
+        path: &["receipt", "check"],
+        run: receipt_sign::run_check,
+    },
+    NativeCommand {
+        path: &["receipt", "gate"],
+        run: receipt_gate::run_gate,
+    },
+    NativeCommand {
+        path: &["receipt", "ci"],
+        run: receipt_ci::run_ci,
+    },
+    NativeCommand {
         path: &["backup", "list"],
         run: backup::run_list,
     },
@@ -336,6 +458,10 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // Internal hooks never delegate, but still obey the global same-process loop guard.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
+    }
+    // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
+    if self_link::selects(args) {
+        return self_link::run();
     }
     // `index.ts`'s order: the private workers, then the update notice, then the command.
     if let Some(code) = notices::worker(args) {

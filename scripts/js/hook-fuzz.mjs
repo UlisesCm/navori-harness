@@ -168,6 +168,22 @@ const GUARD_PREFIXES = ["", "", "", "sudo ", "env A=1 ", "command ", "\\", "time
 const GUARD_JOINERS = [" && ", " || ", "; ", " | ", "\n", " & ", " \\\n  "];
 const GUARD_TAILS = ["", "", "", "", " # \u00f1\u{1f680}", " 2>&1", "\u0000x", "\n"];
 
+/** Pad `command` with benign filler lines to about `size` chars, the command at `where`.
+ * @param {string} command
+ * @param {number} size
+ * @param {"start" | "middle" | "end"} where
+ * @param {boolean} withGrep whether the filler pipes through `grep`
+ * @returns {string}
+ */
+function padGuardCommand(command, size, where, withGrep) {
+  const line = withGrep
+    ? "echo 'navori master check' && ls /Users/x/navori-harness/packages | grep \"core\"; cat a || true"
+    : "echo 'navori master check' && ls /Users/x/navori-harness/packages | wc -l; cat a || true";
+  const lines = Array.from({ length: Math.ceil(size / (line.length + 1)) }, () => line);
+  const cut = where === "start" ? 0 : where === "end" ? lines.length : lines.length >> 1;
+  return [...lines.slice(0, cut), command, ...lines.slice(cut)].join("\n");
+}
+
 /** One guard-destructive payload: one to three rule segments under the payload's edge shapes.
  * @param {() => number} next
  * @param {number} seed
@@ -183,6 +199,9 @@ function guardPayload(next, seed, index) {
   let command = segments[0];
   for (const segment of segments.slice(1)) command += pick(GUARD_JOINERS) + segment;
   command += pick(GUARD_TAILS);
+  // One in eight commands is padded with benign filler past the 4096-char fast path, like the
+  // bench payloads, with the rule segment at the start, middle or end.
+  if ((next() >>> 16) % 8 === 0) command = padGuardCommand(command, pick([6000, 6000, 40000]), pick(["start", "middle", "end"]), (next() & 1) === 1);
   const shape = (next() >>> 16) % 16;
   const toolInput = shape === 0 ? { command: 7 } : shape === 1 ? { command: [command] } : shape === 2 ? {} : { command };
   const payload = {

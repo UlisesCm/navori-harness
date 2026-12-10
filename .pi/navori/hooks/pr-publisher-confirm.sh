@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:892bc397153a42fc13f008a0a4f0af2b2bfd1cb8d01169638cdba9382f3a0b55 impl=sha256:590ccdecd8dbcdcb5a9777aa6ca555ea2a19fe9ff203928ff68655541aee4f34
-# navori:managed start id="pr-publisher-confirm-base" hash="35770a48" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:223209cc48716ee410465c6d15e076aef794df68b73f47de147176c5371c8bec impl=sha256:2605ab7bb8308ccf47150db87828e25ad51e44ae4a4e7b22bff207d5dd6dd78e
+# navori:managed start id="pr-publisher-confirm-base" hash="6cd7d0a9" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -15,26 +15,24 @@ if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
 fi
 # navori:native-runtime end
 #
-# PreToolUse(Bash): a `gh pr create` that did NOT come from the
-# `publisher` is raised to a user confirmation.
+# PreToolUse(Bash): a `gh pr create` without a green full gate for
+# the bytes it publishes is raised to a user confirmation.
 #
-# WHY (#705): the publisher is the single owner of commit+PR, and it is invoked on
-# 15% of the PRs this harness opens. The rate is not uniform — one park repo
-# runs at 48%, and the repo that PUBLISHES the publisher sat at 0 of 101. The
-# confound was checked and does not hold: in the sessions where subagents were
-# demonstrably available and used, the publisher was still never called. The publisher
-# is not skipped; its antechamber is never entered, because `gh pr create` falls
-# out of whatever the main agent was already doing and nothing interrupts it.
-#
-# So this hook interrupts, and does no more than that. It does NOT block: a
-# session where the operator forbids subagents has no way to reach the publisher,
-# and a hook that made PRs impossible there would be worse than the deviation it
-# corrects. `ask` keeps the decision with the human while removing the one thing
-# measured to fail — a layer that only suggests.
+# WHY (spec 0075 R10): opening a PR from the main session asks nothing when a green `full` gate
+# exists for the bytes being published (`navori gate probe --full`: clean tree, record of
+# `qualityGate.full`). Without it the call asks, naming the missing gate and the command that
+# produces it (`navori gate full`). A subagent always asks. It does NOT block where the host can
+# show a prompt: `ask` keeps the decision with the human. Where it cannot (bypassPermissions,
+# dontAsk, plan, unknown mode) a missing green is refused with exit 2 and never passes silently.
+# The hook id stays `pr-publisher-confirm` (the publisher it was named after is retired).
+# Blocking classification (#1117):
+#   - an unreadable `tool_input.command` or invalid UTF-8 (#1895, #1874): hard — fail closed, nothing was
+#     evaluated, and the call would otherwise pass as allowed; the message says to confirm it manually. Claude
+#     in default/acceptEdits/auto gets an `ask` instead; Codex, Pi and the no-ask modes exit 2.
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="agent_id subagent_id tool_input.command"
+nv_payload_fields="agent_id permission_mode subagent_id tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
@@ -44,8 +42,10 @@ payload_load() { :; }
 # PreToolUse(Bash) passes the tool input on stdin. Read one field out of it
 # WITHOUT hard-depending on jq (NOT preinstalled on macOS): try jq, then node
 # (Claude Code's own runtime), then a best-effort sed unwrap on the leaf key.
-# Nothing extracted → empty output, and each caller decides what that means (the
-# gate scripts scan defensively; guard-destructive waves the command through).
+# Nothing extracted → empty output, and each caller decides what that means. An
+# empty value is NOT always "nothing to inspect": the sed fallback leaves a present
+# string empty when it cannot decode it (`\uXXXX`), so every permission hook whose empty
+# value would mean allow asks `payload_unreadable` first and fails safe (#1895).
 #
 # $1 is a dotted path written HERE, never user input — the payload is the data.
 # Generic on purpose: `.cwd` feeds the worktree resolver of #454 through the
@@ -81,10 +81,113 @@ payload_field() {
   if command -v node >/dev/null 2>&1; then
     printf '%s' "$payload" | node -e 'let s="";const p=process.argv[1].split(".");process.stdin.on("data",c=>s+=c).on("end",()=>{try{let v=JSON.parse(s);for(const k of p)v=v?.[k];process.stdout.write(String(v??""))}catch{}})' "$1" 2>/dev/null && return 0
   fi
-  printf '%s' "$payload" | sed -nE "s/.*\"${1##*.}\"[[:space:]]*:[[:space:]]*\"(([^\"\\]|\\.)*)\".*/\\1/p"
+  # LC_ALL=C (#1895): BSD sed in a UTF-8 locale dies with `illegal byte sequence` on ANY invalid byte
+  # of the line and prints nothing, and the bytes of a valid UTF-8 string are never 0x22 or 0x5C, so
+  # the C locale reads the same strings. The group tokenizes JSON strings: every `\` opens a pair.
+  # The short escapes are decoded here; `\\` goes through SOH (0x01) so `\\n` stays backslash-n.
+  # A value that still holds a `\` (`\uXXXX`, an invalid escape) or a raw SOH prints nothing.
+  printf '%s' "$payload" | LC_ALL=C sed -nE 's/.*"'"${1##*.}"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/
+t ok
+d
+:ok
+/'$'\001''/d
+s/\\\\/'$'\001''/g
+s/\\"/"/g
+s/\\\//\//g
+s/\\t/'$'\t''/g
+s/\\r/'$'\r''/g
+s/\\b/'$'\b''/g
+s/\\f/'$'\f''/g
+s/\\n/\
+/g
+/\\/d
+s/'$'\001''/\\/g
+p'
 }
 extract_cmd() {
   payload_field tool_input.command
+}
+
+# True when the dotted path `$1` (written by the caller) is present in `$payload` as a NON-EMPTY JSON
+# string. Call it only for a value that came out EMPTY: the field was there and this lane could not
+# read it (`\uXXXX`, an invalid escape, a raw SOH, or a jq/node that failed on a payload the sed
+# fallback cannot decode either), and "empty" must not read as "nothing to inspect, allow". It
+# looks at `$payload`, not at an exit code or a cached value, so it holds under `payload_load`'s cache
+# and in subshells, and it does not ask which extractor ran (a failing jq falls to sed too).
+# The leaf name alone, like the extraction. No host output here: each hook speaks at its call site.
+payload_unreadable() {
+  [ -n "$(printf '%s' "$payload" | LC_ALL=C sed -nE '/"'"${1##*.}"'"[[:space:]]*:[[:space:]]*"[^"]/{s/.*/1/p;q;}')" ]
+}
+
+# Decide-only: is this script the Claude copy, the only engine whose hook can answer `ask`? A Codex
+# copy drops `permissionDecision`, and Pi blocks on exit 2 (the native `safe_failure` rule). Decided by
+# WHERE THE SCRIPT LIVES, like `gate-ask.sh` and the hook-input partial.
+nv_ask_engine() {
+  case "$0" in
+    *".codex/hooks/"* | *".codex/scripts/"* | *"/.pi/navori/"*) return 1 ;;
+  esac
+  return 0
+}
+
+# Decide-only, like `gate-ask.sh`: may a hook that cannot read a field answer `ask` rather than exit
+# 2? Only on the Claude copy and only where the host SHOWS a hook ask: default, acceptEdits or auto.
+# bypassPermissions, dontAsk, plan, empty and unknown modes are "no": an ask there is undocumented or
+# denied, and an unreadable field must never turn into a silent allow. No jq needed: `permission_mode`
+# is a short ASCII leaf that the sed fallback reads.
+nv_unreadable_asks() {
+  nv_ask_engine || return 1
+  case "$(payload_field permission_mode)" in
+    default | acceptEdits | auto) return 0 ;;
+  esac
+  return 1
+}
+
+# Plan the safe failure of a hook that cannot evaluate its call (decide-only: it sets two variables and
+# the HOOK emits, because a partial never speaks to the host). `$1` hook name, `$2` cause, `$3` 1 when
+# `permission_mode` decides (an unreadable field: `nv_unreadable_asks`), 0 when any mode on the Claude
+# copy asks (the invalid-UTF-8 boundary of #1874, like the native `runner::safe_failure`).
+# Sets `nv_sf_reason` (byte for byte the native text) and `nv_sf_ask` (1 = answer `ask` on stdout and
+# exit 0; 0 = the reason on stderr and exit 2).
+nv_safe_failure_plan() {
+  nv_sf_reason="navori: $1 could not evaluate this call ($2); confirm it manually"
+  nv_sf_ask=0
+  if [ "$3" = 1 ]; then
+    if nv_unreadable_asks; then nv_sf_ask=1; fi
+  elif nv_ask_engine; then
+    nv_sf_ask=1
+  fi
+  return 0
+}
+
+# Is `$1` valid UTF-8? Decide-only (each hook speaks at its own call site, #1874/#1895). Every
+# byte-sensitive tool misbehaves on invalid bytes: BSD `grep` returns 1 on an invalid line (the rule
+# never matches), BSD `tr` truncates at the bad byte, BSD `sed` dies under `set -e` and GNU `sed`
+# leaks JSON junk into the command. The sed fallback now extracts such bytes under LC_ALL=C instead
+# of emptying the field, so each command hook refuses them. ASCII text costs one fork-free `case`;
+# only a byte >= 0x80 pays one `sed` fork. The table is the one in `_pii_utf8` (`str::from_utf8`
+# rules); a sed failure counts as invalid (fail closed).
+nv_utf8_valid() {
+  local LC_ALL=C _left _s=$1
+  case "$_s" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
+  local _c=$'[\x80-\xbf]' _valid _hi=$'[\x80-\xff]'
+  _valid='['$'\xc2''-'$'\xdf'']'$_c'|'$'\xe0''['$'\xa0''-'$'\xbf'']'$_c'|['$'\xe1''-'$'\xec\xee\xef'']'$_c$_c'|'$'\xed''['$'\x80''-'$'\x9f'']'$_c'|'$'\xf0''['$'\x90''-'$'\xbf'']'$_c$_c'|['$'\xf1''-'$'\xf3'']'$_c$_c$_c'|'$'\xf4''['$'\x80''-'$'\x8f'']'$_c$_c
+  _left=$(printf '%s\n' "$_s" | LC_ALL=C sed -E -n "s/($_valid)//g; /$_hi/{s/.*/X/;p;q;}") || return 1
+  [ -z "$_left" ]
+}
+
+# Is every field the hook declared in `nv_payload_fields` valid UTF-8? Same decide-only contract.
+# The native hooks judge the raw bytes of each declared field the same way. A payload without a byte
+# >= 0x80 skips the loop; on the jq and node lanes the values are decoded JSON, always valid.
+nv_payload_utf8() {
+  local LC_ALL=C _pu_path
+  case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
+  [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
+  for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
+    nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
+  done
+  return 0
 }
 
 # payload_fields VAR=path… — several fields, ONE process (spec 0054 R22, D10).
@@ -108,15 +211,15 @@ extract_cmd() {
 _payload_fields_read() {
   local _pf_spec _pf_val _pf_end _pf_extra
   for _pf_spec in "$@"; do
-    IFS= read -r -d '' _pf_val || return 1
+    LC_ALL=C IFS= read -r -d '' _pf_val || return 1
     # Suffix removal is quadratic in bash even without a newline. Only values
     # ending in one need command substitution's native trailing-newline trim.
     case "$_pf_val" in *$'\n') _pf_val=$(printf '%s' "$_pf_val") ;; esac
     printf -v "${_pf_spec%%=*}" '%s' "$_pf_val" || return 1
   done
-  IFS= read -r -d '' _pf_end || return 1
+  LC_ALL=C IFS= read -r -d '' _pf_end || return 1
   [ "$_pf_end" = END ] || return 1
-  if IFS= read -r -d '' _pf_extra; then return 1; fi
+  if LC_ALL=C IFS= read -r -d '' _pf_extra; then return 1; fi
   [ -z "$_pf_extra" ] || return 1
   return 0
 }
@@ -128,7 +231,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -148,7 +251,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -179,12 +282,12 @@ payload_load() {
 # inlined below, which splits compound commands on && || ; | and matches at a
 # segment START — so `git push … && gh pr create …` is caught and an
 # `echo "gh pr create"` is not.
-TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+(create|ready|edit)([[:space:]]|$)'
 # Literal substring every branch of $TRIGGER_RE needs, read by the fast path in
 # the shared detector (spec 0016). `create` rather than `gh`: both are necessary
 # conditions, and the rarer one skips the fork on more commands. Keep NEXT to
 # the regex — a branch added there without its token here loses the shortcut.
-TRIGGER_TOKENS='create'
+TRIGGER_TOKENS='create ready edit'
 # Shared gate detector — inlined into each hook at render time (see the include
 # directive in the source scripts + lib/render/hook-includes.ts). The caller MUST set
 # $TRIGGER_RE (an ERE) before the include; it decides which git ops this hook
@@ -234,7 +337,7 @@ has_trigger_token() {
   # bash×zsh differential suite.
   local _input="$1" _tok _nl=$'\n'
   local _toks="${TRIGGER_TOKENS// /$_nl}"
-  while IFS= read -r _tok; do
+  while LC_ALL=C IFS= read -r _tok; do
     [ -n "$_tok" ] || continue
     case "$_input" in *"$_tok"*) return 0 ;; esac
   done <<< "$_toks"
@@ -349,7 +452,7 @@ navori_count_triggers() {
   # an empty segment is skipped, as an empty `printf` never produced a match.
   # grep -c exits 1 on zero matches (and pipefail may add a failure): the
   # printed count is what counts, normalised to 0 so `set -e` callers survive.
-  navori_trigger_hits=$(while IFS= read -r segment; do
+  navori_trigger_hits=$(while LC_ALL=C IFS= read -r segment; do
     segment="${segment#"${segment%%[![:space:]]*}"}"        # strip leading ws
     # FIX C: peel wrappers so `(git …`, `\git`, `command git …` and
     # `VAR=val git …` all reduce to a plain `git …` before matching.
@@ -659,7 +762,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -678,13 +781,48 @@ navori_audit_on_exit() {
 }
 trap navori_audit_on_exit EXIT
 
-# An EMPTY $cmd means nothing could be read from the tool input, not "some
-# command that isn't a PR". Unlike the quality gate, the fail-open direction
-# here is to stay quiet: this hook's worst case is a false confirmation prompt
-# on every Bash call, which would train the user to dismiss it unread — and a
-# prompt nobody reads is worth less than no prompt at all.
+# SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
+# comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
+# field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
+# stdout, exit 0; everything else: the reason on stderr, exit 2 — byte for byte like the native
+# `payload::unreadable_evaluation` / `runner::safe_failure`.
+nv_fail_safe() {
+  nv_safe_failure_plan pr-publisher-confirm "$1" "$2"
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+}
+
+# UTF-8 BOUNDARY (#1895): see `comment-draft-confirm.sh`.
+if ! nv_payload_utf8; then
+  nv_fail_safe "a payload field is not valid UTF-8" 0
+fi
+
+# An EMPTY $cmd means nothing could be read from the tool input, not "some command that isn't a PR".
+# Unlike the quality gate, an empty command stays quiet — a prompt on every Bash call would train the
+# user to dismiss it unread — EXCEPT when the payload carries a command string the sed fallback could
+# not read (`\uXXXX`, an invalid escape): that fails safe (#1895). It is reached only after
+# `has_trigger_token`, so the extra prompt needs the word "create" in the payload.
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_fail_safe "tool_input.command could not be read without jq or node" 1
+fi
 [ -n "$cmd" ] || exit 0
 is_scan_trigger "$cmd" || exit 0
+# Spec 0076 R9: `gh pr ready`/`gh pr edit` are a Claude-only arm. Codex and Pi stay scoped to
+# `gh pr create`: for them a ready/edit is not a trigger (skip), exactly as before.
+navori_pr_creates=1
+TRIGGER_RE='^gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$)'
+TRIGGER_TOKENS='create'
+is_scan_trigger "$cmd" || navori_pr_creates=0
+case "$0" in
+  *".codex/hooks/"* | *"/.pi/navori/"*) [ "$navori_pr_creates" = 1 ] || exit 0 ;;
+esac
 
 # Who is running it. Inside a subagent the host sends a real `agent_id` on the
 # tool phases; the main thread sends none. Measured over the park's audit logs:
@@ -994,43 +1132,220 @@ esac
 
 navori_pr_agent=$(payload_field agent_id)
 [ -n "$navori_pr_agent" ] || navori_pr_agent=$(payload_field subagent_id)
-if [ -n "$navori_pr_agent" ]; then
+
+# Spec 0075 R10: a main session passes when `navori gate probe --full` finds a green `full` gate for
+# the clean tree. A subagent never does: it always falls through to the ask. Read only; any failure
+# (no navori on PATH, an older CLI answering exit 2, a crash) is a miss, so the probe can only ever
+# skip the prompt for bytes the green covers. Every GIT_* is scrubbed except GIT_INDEX_FILE.
+navori_pr_scrubbed() {
+  navori_pr_index=${GIT_INDEX_FILE:-}
+  case "$navori_pr_index" in ''|/*) ;; *) navori_pr_index="$PWD/$navori_pr_index" ;; esac
+  env \
+    -u GIT_ALTERNATE_OBJECT_DIRECTORIES -u GIT_CONFIG -u GIT_CONFIG_PARAMETERS \
+    -u GIT_CONFIG_COUNT -u GIT_OBJECT_DIRECTORY -u GIT_DIR -u GIT_WORK_TREE \
+    -u GIT_IMPLICIT_WORK_TREE -u GIT_GRAFT_FILE -u GIT_INDEX_FILE \
+    -u GIT_NO_REPLACE_OBJECTS -u GIT_REPLACE_REF_BASE -u GIT_PREFIX \
+    -u GIT_SHALLOW_FILE -u GIT_COMMON_DIR \
+    ${navori_pr_index:+"GIT_INDEX_FILE=$navori_pr_index"} \
+    "$@"
+}
+navori_pr_full_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --full >/dev/null 2>&1
+}
+# Spec 0076 R3: a green `fast` for the clean tree (working tree, index and record agree) whose index
+# is also HEAD's tree: a PR publishes HEAD. Same reading as the native `fast_green`.
+navori_pr_fast_green() {
+  command -v navori >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed navori gate probe --clean >/dev/null 2>&1 || return 1
+  navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
+}
+# Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
+# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
+navori_pr_delivery='<not configured: autonomy.delivery>'
+navori_pr_target='dev'
+# The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
+# `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
+# against the repo default branch), with no other segment changing the repo or cwd. Quoted spans are
+# replaced by `_Q_` (a `--draft` inside a title is not a flag), a base spelled `"dev"` is unquoted
+# first, and anything the parse cannot read (a leftover quote, `$`, backtick, backslash, parenthesis,
+# a short cluster holding d, R, H or B) is NOT a draft. Every doubt asks: a false positive here would
+# skip a prompt. Same reading as the native `draft_form`.
+navori_pr_draft_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E \
+    -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
+    -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+create ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_draft=0
+  nv_based=0
+  nv_want=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    if [ -n "$nv_want" ]; then
+      nv_want=''
+      [ -n "$navori_pr_target" ] && [ "$nv_tok" = "$navori_pr_target" ] || return 1
+      continue
+    fi
+    case "$nv_tok" in
+      --draft | --draft=true | -d) nv_draft=1 ;;
+      --draft=*) return 1 ;;
+      --base | -B) nv_want=1; nv_based=1 ;;
+      --base=* | -B=*)
+        nv_based=1
+        nv_val=${nv_tok#*=}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      -B?*)
+        nv_based=1
+        nv_val=${nv_tok#-B}
+        [ -n "$navori_pr_target" ] && [ "$nv_val" = "$navori_pr_target" ] || return 1
+        ;;
+      --repo | --repo=* | -R | -R?* | --head | --head=* | -H | -H?*) return 1 ;;
+      -[A-Za-z][A-Za-z]*) case "$nv_tok" in *[dRHB]*) return 1 ;; esac ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
+}
+# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
+# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
+navori_pr_changes_context() {
+  nv_cw=''
+  read -r nv_cw _ <<EOF
+$1
+EOF
+  case "$nv_cw" in
+    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
+    *=*)
+      nv_cn=${nv_cw%%=*}
+      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+      ;;
+  esac
+  return 1
+}
+# `gh pr ready`/`gh pr edit` (spec 0076 R9): succeeds only at delivery `pr`/`merge` (or unset) for ONE
+# such segment with no repo flag or URL (`:` in any token), no segment that changes the repo or cwd,
+# and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
+navori_pr_edit_form() {
+  case "$navori_pr_delivery" in
+    pr | merge | '<not configured: autonomy.delivery>') ;;
+    *) return 1 ;;
+  esac
+  nv_s=${cmd//$'\n'/$'\x01'}
+  nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
+  case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
+  nv_count=0
+  nv_hit=''
+  while IFS= read -r nv_seg; do
+    if [[ "$nv_seg" =~ gh[[:space:]]+pr[[:space:]]+(create|ready|edit) ]]; then
+      [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
+      nv_count=$((nv_count + 1))
+      nv_hit=$nv_seg
+    elif navori_pr_changes_context "$nv_seg"; then
+      return 1
+    fi
+  done <<EOF
+$nv_s
+EOF
+  [ "$nv_count" = 1 ] || return 1
+  nv_n=0
+  nv_edit=''
+  nv_val=''
+  while IFS= read -r nv_tok; do
+    [ -n "$nv_tok" ] || continue
+    nv_n=$((nv_n + 1))
+    [ "$nv_n" -gt 2 ] || continue
+    if [ "$nv_n" = 3 ]; then
+      [ "$nv_tok" = edit ] && nv_edit=1
+      continue
+    fi
+    if [ -n "$nv_val" ]; then
+      nv_val=''
+      continue
+    fi
+    case "$nv_tok" in *:* | --repo* | -R*) return 1 ;; esac
+    case "$nv_tok" in
+      -*) ;;
+      *) continue ;;
+    esac
+    [ -n "$nv_edit" ] || return 1
+    case "$nv_tok" in
+      --body-file | -F | --title | -t) nv_val=1 ;;
+      --body-file=* | --title=*) ;;
+      *) return 1 ;;
+    esac
+  done <<EOF
+$(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
+EOF
+  [ -z "$nv_val" ]
+}
+# `--head`/`-H` (any spelling, deliberately loose: a false positive only asks) may name a branch whose
+# bytes are not the local tree, so the green never covers it. Same pattern as the native `names_head`.
+navori_pr_head_re=$'(^|[ \t\n])(--head([= \t\n]|$)|-[A-Za-z]*H)'
+navori_pr_names_head=0
+[[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
+# Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
+navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
+navori_pr_why="PR sin verde del gate completo"
+if [ "$navori_pr_creates" = 0 ]; then
+  if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
+    navori_audit_verdict="allow"
+    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
+    exit 0
+  fi
+  navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
+  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
+fi
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   navori_audit_verdict="allow"
-  navori_audit_reason="el PR viene de un subagente"
+  navori_audit_reason="gate completo verde para estos bytes"
+  exit 0
+fi
+# Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
+# green; a non-draft keeps the full-green rule above.
+if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
+  navori_audit_verdict="allow"
+  navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
 navori_audit_verdict="ask"
-navori_audit_reason="PR abierto fuera del publisher"
+navori_audit_reason="$navori_pr_why"
 
-# `ask` routes the call to the user instead of resolving it. The reason is what
-# they read, so it says what the publisher adds and how to get it — a prompt that
-# only says "are you sure" is a tax, not a routing signal.
-#
-# jq builds it: the reason travels inside JSON and a hand-rolled string would
-# break on the first quote. No jq (not preinstalled on macOS) → stay silent
-# rather than emit malformed JSON, which the host rejects with a wall of schema
-# text that teaches the user to ignore this hook.
-command -v jq >/dev/null 2>&1 || exit 0
+# The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
+# without jq or node: the verdict is the same on every extraction lane.
 
-# The message lands in its own assignment rather than inline in the jq call.
-# A heredoc nested inside `"$( ... )"` is parsed by the shell BEFORE the quoted
-# delimiter takes effect for the outer context, so the apostrophe in "repo's"
-# and the backticks around `gh pr create` opened quotes that were never closed
-# and the file failed `bash -n` outright. Caught by the syntax check; it would
-# have shipped a hook that cannot run to every repo in the park.
-navori_pr_reason=$(cat <<'MSG'
-[navori] this `gh pr create` does not come from the publisher.
-
-The publisher is the single owner of commit+PR: it applies the title/body format
-this repo uses and runs the git/gh pre-flight before opening anything.
-
-Delegate it with the Agent tool (subagent_type: publisher), or confirm to
-open this PR by hand — a rollout PR, a revert, or a session where subagents are
-unavailable are all legitimate reasons to do so.
-MSG
-)
-
-jq -cn --arg reason "$navori_pr_reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
-exit 0
+# `ask` only where the host SHOWS a hook ask (default, acceptEdits, auto; same rule as
+# `nv_unreadable_asks`). Anywhere else a missing green must not pass silently: refuse on stderr.
+if nv_unreadable_asks; then
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$navori_pr_reason"
+  exit 0
+fi
+echo "$navori_pr_reason" >&2
+navori_audit_verdict="block"
+exit 2
 # navori:managed end id="pr-publisher-confirm-base"

@@ -62,7 +62,7 @@ describe("resolveHarnessPlan — preset extra id derivation", () => {
 });
 
 describe("resolveHarnessPlan — dependent assets follow their feature gate (#769)", () => {
-  it("omits the PR hook and SDD scaffolder when their owners are disabled", () => {
+  it("omits the SDD scaffolder when its owner is disabled; the PR hook no longer has an owner (spec 0075 R9)", () => {
     const disabled = NavoriConfigSchema.parse({
       name: "disabled-dependencies",
       engines: ["claude"],
@@ -72,7 +72,9 @@ describe("resolveHarnessPlan — dependent assets follow their feature gate (#76
     });
     const plan = resolveHarnessPlan(disabled, "/core", null);
 
-    expect(plan.hooks.map((hook) => hook.id)).not.toContain("pr-publisher-confirm");
+    // The obsolete `harness.publisher` key is ignored: the PR hook is always planned.
+    expect(plan.hooks.map((hook) => hook.id)).toContain("pr-publisher-confirm");
+    expect(plan.agents.map((agent) => agent.id)).not.toContain("publisher");
     expect(plan.skills.map((skill) => skill.id)).not.toContain("spec-bootstrap");
   });
 });

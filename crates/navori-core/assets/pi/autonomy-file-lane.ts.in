@@ -1,0 +1,36 @@
+// Autonomy key (spec 0073): the overlay's Edit/Write rules, checked on the path Pi will write. Fails closed.
+      if (event.toolName === "edit" || event.toolName === "write") {
+        try {
+          const autonomyRules: unknown = {{json:autonomyFileRules}};
+          if (!isRecord(autonomyRules) || !Array.isArray(autonomyRules.deny) || !Array.isArray(autonomyRules.ask)) throw new Error("malformed autonomy file rules");
+          const autonomyInput: unknown = event.input;
+          const autonomyGiven = isRecord(autonomyInput) ? (typeof autonomyInput.path === "string" ? autonomyInput.path : typeof autonomyInput.file_path === "string" ? autonomyInput.file_path : "") : "";
+          if (autonomyGiven.length === 0) throw new Error("no path");
+          // Pi's order: @ strip, unicode spaces, ~, then file:// (fileURLToPath via dynamic import; a failure blocks).
+          const autonomyExpanded = laneExpand(autonomyGiven);
+          const autonomyExpand = autonomyExpanded.startsWith("file://") ? (await import("node:url")).fileURLToPath(autonomyExpanded) : autonomyExpanded;
+          // `..` is resolved textually (resolve), as Pi does, BEFORE links are followed.
+          const autonomyResolved = laneReal(resolve(ctx.cwd, autonomyExpand));
+          const autonomyTarget = autonomyResolved.normalize("NFC").toLowerCase();
+          const autonomyHome = process.env.HOME || process.env.USERPROFILE || "";
+          const autonomyMatches = (rule: unknown): boolean => {
+            const parsed = typeof rule === "string" ? /^(Edit|Write)\((.+)\)$/.exec(rule) : null;
+            if (!parsed || parsed[1] === undefined || parsed[2] === undefined) throw new Error("unknown autonomy file rule shape: " + JSON.stringify(rule) + "; re-render with navori render --apply");
+            if (parsed[1].toLowerCase() !== event.toolName) return false;
+            const pattern = parsed[2];
+            if (pattern.startsWith("~/") && pattern.endsWith("/**") && !pattern.slice(2, -3).includes("*")) {
+              if (!autonomyHome) throw new Error("HOME is not set");
+              const rel = relative(laneReal(resolve(join(autonomyHome, pattern.slice(2, -3)))).normalize("NFC").toLowerCase(), autonomyTarget);
+              return rel === "" || !(rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel));
+            }
+            if (pattern.startsWith("/") && !pattern.includes("*")) return laneReal(resolve(ctx.cwd, pattern.slice(1))).normalize("NFC").toLowerCase() === autonomyTarget;
+            throw new Error("unknown autonomy file rule shape: " + pattern + "; re-render with navori render --apply");
+          };
+          const autonomyDeny = autonomyRules.deny.filter(autonomyMatches);
+          const autonomyAsk = autonomyRules.ask.filter(autonomyMatches);
+          if (autonomyDeny.length) return { block: true, reason: "Navori autonomy block: " + event.toolName + " " + autonomyGiven + " (resolved: " + autonomyResolved + ") matches " + String(autonomyDeny[0]) + ". Do not retry; the user edits this outside the agent." };
+          if (autonomyAsk.length) asks = [...asks, event.toolName + " " + autonomyGiven + " (resolved: " + autonomyResolved + ") matches " + String(autonomyAsk[0]) + " and needs the operator's approval"];
+        } catch (error) {
+          return { block: true, reason: "Navori autonomy block: cannot evaluate the autonomy file rules for " + event.toolName + " (" + (error instanceof Error ? error.message : String(error)) + "), so it is blocked." };
+        }
+      }

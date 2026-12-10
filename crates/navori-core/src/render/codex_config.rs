@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use crate::js_json::JsValue;
+use crate::render::block_plan::truthy;
 use crate::render::codex_hooks::{codex_hook_command, resolve_codex_hooks};
 use crate::render::codex_profile::{
     CodexProfileInput, read_native_codex_profile, resolve_codex_profile,
@@ -17,7 +18,11 @@ const DEFAULT_PROJECT_DOC_MAX_BYTES: u64 = 32768;
 /// Slack for the nested `AGENTS.md` files Codex chains onto the project one (D8 of 0035).
 const PROJECT_DOC_MAX_BYTES_SLACK: u64 = 8192;
 
+/// The `sandbox_mode` values Codex accepts (`config-reference`: `sandbox_mode`).
+const SANDBOX_MODES: [&str; 3] = ["read-only", "workspace-write", "danger-full-access"];
+
 const FULL_ACCESS_WARNING: &str = "Codex usa danger-full-access por defecto: sin aislamiento de archivos ni red. on-request/user no exige aprobación para toda acción; verifica la política efectiva de la sesión (confianza del proyecto y overrides de CLI/host).";
+const DENY_SECRET_READS_WARNING: &str = "permissions.denySecretReads solo aplica a Claude Code (reglas Read de deny); Codex no tiene un equivalente por ruta, así que no protege los archivos .env.";
 const PATH_PERMISSIONS_WARNING: &str = "Permisos por ruta de Claude no tienen equivalente 1:1 en Codex: reglas ask/deny y hooks solo cubren sus matchers; guard-destructive intercepta únicamente Bash, no apply_patch ni escrituras por MCP/app.";
 
 /// What `buildCodexConfigToml` returns.
@@ -57,6 +62,27 @@ const fn next_power_of_two_at_least(n: u64) -> u64 {
         p *= 2;
     }
     p
+}
+
+/// The `codex.sandboxMode` the render writes, and a warning when the configured value is not one
+/// Codex knows. An absent key keeps the historical `danger-full-access`; an invalid one (a typo,
+/// a non-string) falls back to the most restrictive mode rather than to full access: the key
+/// exists to tighten the sandbox, so a typo must not loosen it.
+fn resolve_sandbox_mode(config: &JsValue) -> (String, Option<String>) {
+    let configured = get(config, "codex").and_then(|section| get(section, "sandboxMode"));
+    match configured {
+        None | Some(JsValue::Undefined | JsValue::Null) => ("danger-full-access".to_owned(), None),
+        Some(value) => match text(Some(value)) {
+            Some(mode) if SANDBOX_MODES.contains(&mode.as_str()) => (mode, None),
+            _ => (
+                "read-only".to_owned(),
+                Some(format!(
+                    "codex.sandboxMode no es válido (se esperaba {}); se usó read-only.",
+                    SANDBOX_MODES.join(", ")
+                )),
+            ),
+        },
+    }
 }
 
 /// `[mcp_servers."<id>"]` lines for a validated `mcpServer` (string `command`, string `args`, a
@@ -121,8 +147,9 @@ pub fn build_codex_config_toml(
     cwd: Option<&Path>,
     catalog: Option<&Path>,
 ) -> Option<CodexConfigToml> {
+    let (sandbox_mode, sandbox_warning) = resolve_sandbox_mode(config);
     let mut lines: Vec<String> = vec![
-        "sandbox_mode = \"danger-full-access\"".to_owned(),
+        format!("sandbox_mode = {}", toml_string(&sandbox_mode)),
         "approval_policy = \"on-request\"".to_owned(),
         "approvals_reviewer = \"user\"".to_owned(),
     ];
@@ -165,6 +192,10 @@ pub fn build_codex_config_toml(
             next_power_of_two_at_least(agents_md_bytes + PROJECT_DOC_MAX_BYTES_SLACK)
         ));
     }
+    if sandbox_mode == "workspace-write" {
+        lines
+            .extend(["", "[sandbox_workspace_write]", "network_access = false"].map(str::to_owned));
+    }
     lines.extend(["", "[features]", "hooks = true", "multi_agent = true"].map(str::to_owned));
 
     for hook in resolve_codex_hooks(config, plugins)? {
@@ -196,8 +227,17 @@ pub fn build_codex_config_toml(
             )
         })
         .collect();
-    warnings.push(FULL_ACCESS_WARNING.to_owned());
+    warnings.extend(sandbox_warning);
+    if sandbox_mode == "danger-full-access" {
+        warnings.push(FULL_ACCESS_WARNING.to_owned());
+    }
     warnings.push(PATH_PERMISSIONS_WARNING.to_owned());
+    if get(config, "permissions")
+        .and_then(|section| get(section, "denySecretReads"))
+        .is_some_and(truthy)
+    {
+        warnings.push(DENY_SECRET_READS_WARNING.to_owned());
+    }
     for plugin in plugins {
         let id = plugin.manifest_id();
         match get(&plugin.manifest, "mcpServer") {

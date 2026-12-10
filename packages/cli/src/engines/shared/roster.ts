@@ -53,7 +53,6 @@ export const ROSTER_AGENTS: ReadonlyArray<RosterAgent> = [
   { id: "reviewer", harnessKey: "reviewer", sandbox: "workspace-write", writes: COMMON_WRITES },
   { id: "scout", harnessKey: "scout", sandbox: "workspace-write", writes: SPEC_WRITES },
   { id: "auditor", harnessKey: "auditor", sandbox: "workspace-write", writes: SPEC_WRITES },
-  { id: "publisher", harnessKey: "publisher", writes: COMMON_WRITES },
   // Scribe serializes verified producer payloads into transient handoff
   // artifacts, so it needs workspace-write without production-code authority.
   { id: "scribe", harnessKey: "scribe", sandbox: "workspace-write" },
@@ -83,7 +82,6 @@ export const NON_IMPLEMENTER_ROLES: readonly string[] = [
   "auditor",
   "reviewer",
   "scribe",
-  "publisher",
   ...CODEX_BUILTIN_READ_ONLY_ROLES,
 ];
 
@@ -104,6 +102,8 @@ export const ROSTER_INDEXED_AGENT_IDS: ReadonlyArray<string> = ROSTER_AGENTS.map
  * already-onboarded repo gets them pruned (R38/R39).
  */
 export const ROSTER_CORE_SKILLS: ReadonlyArray<string> = [
+  // Spec 0075 R9: publishing is this skill, run by the main session (no publisher role).
+  "publish",
   "verify-before-done",
   "debug-failure",
   "review-diff",
@@ -158,6 +158,8 @@ export const HOOK_ENGINES: Readonly<Record<string, readonly string[]>> = {
   // #1445: Claude's WebFetch/WebSearch only. The Bash half rides inside `guard-destructive` on every engine
   // (spec 0039 R28 forbids a second Bash hook); Codex and Pi have no hook on a web tool.
   "pii-egress-guard": ["claude"],
+  // Spec 0076 R7: Claude only, and only with a non-empty `project.criticalPaths` (see GATED_HOOK_PREDICATES).
+  "critical-paths-guard": ["claude"],
 };
 
 /**
@@ -232,9 +234,16 @@ export const RETIRED_AGENTS: ReadonlyArray<Retired & { readonly harnessKey: stri
   },
   {
     id: "commit-pr-pilot",
-    successor: "publisher",
+    successor: "publish",
     harnessKey: "publisher",
     markerIdByAdapter: { claude: "commit-pr-pilot-base", codex: "commit-pr-pilot-codex-base" },
+  },
+  // Spec 0075 R9: publishing moved to the `publish` skill; the role is gone from every engine.
+  {
+    id: "publisher",
+    successor: null,
+    harnessKey: "publisher",
+    markerIdByAdapter: { claude: "publisher-base", codex: "publisher-codex-base" },
   },
 ];
 

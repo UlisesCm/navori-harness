@@ -86,6 +86,18 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
     ("master", "Master-plan project flow (v2 plan; v1 read-only)"),
     ("tools", "Machine commands about external tools"),
     (
+        "autonomy",
+        "Per-project autonomy: flight rules, consent and status",
+    ),
+    (
+        "merge",
+        "Merge a PR into an integration branch when every R4 condition holds (director only)",
+    ),
+    (
+        "director",
+        "The director session of an orchestrated project",
+    ),
+    (
         "gate",
         "Run qualityGate.<fast|full>, or `foreign` for a registered destination repo (hooks only); full output goes to a log, stdout gets a verdict",
     ),

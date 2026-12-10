@@ -66,6 +66,11 @@ pub struct Identity {
     pub index_diverges: bool,
 }
 
+/// A target written as `origin/<branch>` names `<branch>` (#1878): one leading `origin/` is dropped.
+fn branch_of(target: &str) -> &str {
+    target.strip_prefix("origin/").unwrap_or(target)
+}
+
 fn is_excluded(path: &str) -> bool {
     IDENTITY_EXCLUDES
         .iter()
@@ -227,7 +232,12 @@ pub fn working_for(
         Some(target) => git(
             cwd,
             env,
-            &["rev-parse", "--verify", "-q", &format!("origin/{target}")],
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                &format!("origin/{}", branch_of(target)),
+            ],
             deadline,
             None,
             true,
@@ -430,4 +440,95 @@ pub fn index(cwd: &Path, env: &Env) -> Result<String, Failure> {
         lines.push((path.to_owned(), format!("{mode} {blob}\t{path}\0")));
     }
     Ok(fingerprint(lines))
+}
+
+/// Whether the index holds exactly `HEAD`'s tree (no staged change). `false` on an unborn `HEAD`,
+/// a staged difference or any git failure: a green for the index bytes says nothing about a
+/// `HEAD` that differs from them.
+#[must_use]
+pub fn index_equals_head(cwd: &Path, env: &Env) -> bool {
+    let deadline = Instant::now() + CONTENT_TIMEOUT;
+    matches!(
+        git(
+            cwd,
+            env,
+            &["diff-index", "--cached", "--quiet", "HEAD", "--"],
+            deadline,
+            None,
+            true
+        ),
+        Ok(Some(_))
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test assertions")]
+
+    use std::process::Command;
+
+    use super::*;
+
+    fn git_ok(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "git {args:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    #[test]
+    fn index_equals_head_needs_a_born_head_and_no_staged_change() {
+        let dir = std::env::temp_dir().join(format!("navori-ci-head-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_ok(&dir, &["init", "-q", "-b", "main"]);
+        let env: Vec<_> = std::env::vars_os().collect();
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        git_ok(&dir, &["add", "-A"]);
+        assert!(!index_equals_head(&dir, &env), "unborn HEAD");
+        git_ok(&dir, &["commit", "-q", "-m", "x"]);
+        assert!(index_equals_head(&dir, &env), "committed");
+        fs::write(dir.join("a.txt"), "b\n").unwrap();
+        assert!(index_equals_head(&dir, &env), "unstaged change only");
+        git_ok(&dir, &["add", "-A"]);
+        assert!(!index_equals_head(&dir, &env), "staged change");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn branch_of_drops_one_leading_origin() {
+        assert_eq!(branch_of("main"), "main");
+        assert_eq!(branch_of("origin/main"), "main");
+        assert_eq!(branch_of("origin/origin/x"), "origin/x");
+        assert_eq!(branch_of("originals"), "originals");
+    }
+
+    // #1878
+    #[test]
+    fn content_identity_records_the_base_of_an_origin_prefixed_target() {
+        let dir = std::env::temp_dir().join(format!("navori-ci-origin-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        git_ok(&dir, &["init", "-q", "-b", "main"]);
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        git_ok(&dir, &["add", "-A"]);
+        git_ok(&dir, &["commit", "-q", "-m", "x"]);
+        let env: Vec<_> = std::env::vars_os().collect();
+        let base_of = |target: &str| {
+            working_for(&dir, &env, Some(target), CONTENT_TIMEOUT, CONTENT_MAX_BYTES)
+                .unwrap()
+                .base
+        };
+        assert_eq!(base_of("main"), None);
+        git_ok(&dir, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        let head = git_ok(&dir, &["rev-parse", "HEAD"]);
+        assert_eq!(base_of("main"), Some(head.clone()));
+        assert_eq!(base_of("origin/main"), Some(head));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

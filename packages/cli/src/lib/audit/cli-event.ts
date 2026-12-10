@@ -1,4 +1,4 @@
-import { fstatSync, lstatSync, readdirSync, readSync } from "node:fs";
+import { fstatSync, lstatSync, readdirSync, readSync, type Stats } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   findMarkedSessions,
@@ -11,6 +11,8 @@ import {
   isHookReason,
   normalizeOutcome,
   AUDIT_READ_LIMITS,
+  AUDIT_ID_PATTERN,
+  type ChildSourceRefusal,
   type ChildSourceRegistration,
   type AuditReadDiagnostics,
   type OutcomePayload,
@@ -98,6 +100,114 @@ export function captureCodexChild(
   threadId: string,
   sourcePath: string,
 ): ChildCaptureResult {
+  const outcome = attemptCapture(cwd, rootSessionId, threadId, sourcePath);
+  if (outcome.reason === "binding-unverified" || outcome.reason === "binding-conflict")
+    recordRefusal(cwd, rootSessionId, threadId, sourcePath, outcome.reason);
+  return outcome;
+}
+
+/**
+ * Append one `child-source-refused` so a refusal is visible in the report, not only on stderr.
+ * Best effort and content-free (ids + closed reason). Nothing is written when:
+ * - an id fails the hook/parser charset (a record the parser would call malformed);
+ * - the rollout does not exist yet (expected at SubagentStart, retried at stop);
+ * - the same thread and reason are already recorded (permanent: a `binding-conflict` recorded
+ *   after the thread registered keeps it `partial` in the report, on purpose);
+ * - the log itself cannot be appended safely. LIMIT: unsafe target, partial tail, unverified
+ *   header/marker and short writes use the same append guard as registration, so those
+ *   refusals stay unrecorded and the log stays byte-identical.
+ */
+function recordRefusal(
+  cwd: string,
+  rootSessionId: string,
+  threadId: string,
+  sourcePath: string,
+  reason: ChildSourceRefusal["reason"],
+): void {
+  try {
+    if (!AUDIT_ID_PATTERN.test(rootSessionId) || !AUDIT_ID_PATTERN.test(threadId)) return;
+    try {
+      lstatSync(resolve(sourcePath));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    }
+    const log = privateCaptureTarget(cwd, rootSessionId);
+    if (!log) return;
+    const originalLog = lstatSync(log);
+    let duplicate = false;
+    const reading = readAuditJsonl(log, (value) => {
+      const r = value as Record<string, unknown> | null;
+      if (
+        r?.event === "child-source-refused" &&
+        r.threadId === threadId &&
+        r.reason === reason &&
+        r.rootSessionId === rootSessionId
+      )
+        duplicate = true;
+    });
+    if (duplicate || reading.sourceStatus !== "observed") return;
+    const record: ChildSourceRefusal = {
+      schemaVersion: 1,
+      event: "child-source-refused",
+      host: "codex",
+      rootSessionId,
+      threadId,
+      reason,
+      observedAt: new Date().toISOString(),
+    };
+    appendRecord(log, record, (fd) => verifiedRootLog(fd, log, originalLog, cwd, rootSessionId));
+  } catch {
+    // Diagnostics must never turn a refusal into a crash.
+  }
+}
+
+/** Shared append guard: same log inode, complete tail, private target, verified codex header and marker. */
+function verifiedRootLog(
+  fd: number,
+  log: string,
+  originalLog: Stats,
+  cwd: string,
+  rootSessionId: string,
+  revalidate: () => boolean = () => true,
+): boolean {
+  const currentLog = fstatSync(fd);
+  if (currentLog.dev !== originalLog.dev || currentLog.ino !== originalLog.ino) return false;
+  // Never repair or append onto a partial tail: it cannot form a complete event line.
+  const lastByte = Buffer.alloc(1);
+  if (
+    currentLog.size === 0 ||
+    readSync(fd, lastByte, 0, 1, currentLog.size - 1) !== 1 ||
+    lastByte[0] !== 10
+  )
+    return false;
+  if (privateCaptureTarget(cwd, rootSessionId) !== log || !revalidate()) return false;
+  const buffer = Buffer.alloc(1024 * 1024);
+  const bytes = readSync(fd, buffer, 0, buffer.length, 0);
+  const line = buffer.toString("utf-8", 0, bytes).split("\n")[0];
+  const header: unknown = JSON.parse(line ?? "");
+  if (typeof header !== "object" || header === null) return false;
+  const h = header as Record<string, unknown>;
+  const marker = findMarkedSessions(repoFromCwd(cwd), { session: rootSessionId }).find(
+    (m: MarkedSession): boolean => m.sessionId === rootSessionId,
+  );
+  return (
+    h.event === "start" &&
+    h.host === "codex" &&
+    h.sessionId === rootSessionId &&
+    h.repo === repoFromCwd(cwd) &&
+    typeof h.cwd === "string" &&
+    resolve(projectRootFromCwd(h.cwd)) === resolve(projectRootFromCwd(cwd)) &&
+    marker?.sourceStatus === "verified" &&
+    marker.host === "codex"
+  );
+}
+
+function attemptCapture(
+  cwd: string,
+  rootSessionId: string,
+  threadId: string,
+  sourcePath: string,
+): ChildCaptureResult {
   const result = (reason: ChildCaptureResult["reason"]): ChildCaptureResult => ({
     ok: reason === "registered" || reason === "already-registered",
     state:
@@ -152,39 +262,9 @@ export function captureCodexChild(
             observedAt: new Date().toISOString(),
             sourceHeaderFingerprint: binding.sourceHeaderFingerprint,
           };
-          const written = appendRecord(log, record, (fd) => {
-            const currentLog = fstatSync(fd);
-            if (currentLog.dev !== originalLog.dev || currentLog.ino !== originalLog.ino)
-              return false;
-            // Never repair or append onto a partial tail: it cannot form a complete event line.
-            const lastByte = Buffer.alloc(1);
-            if (
-              currentLog.size === 0 ||
-              readSync(fd, lastByte, 0, 1, currentLog.size - 1) !== 1 ||
-              lastByte[0] !== 10
-            )
-              return false;
-            if (privateCaptureTarget(cwd, rootSessionId) !== log || !revalidate()) return false;
-            const buffer = Buffer.alloc(1024 * 1024);
-            const bytes = readSync(fd, buffer, 0, buffer.length, 0);
-            const line = buffer.toString("utf-8", 0, bytes).split("\n")[0];
-            const header: unknown = JSON.parse(line ?? "");
-            if (typeof header !== "object" || header === null) return false;
-            const h = header as Record<string, unknown>;
-            const marker = findMarkedSessions(repoFromCwd(cwd), { session: rootSessionId }).find(
-              (m: MarkedSession): boolean => m.sessionId === rootSessionId,
-            );
-            return (
-              h.event === "start" &&
-              h.host === "codex" &&
-              h.sessionId === rootSessionId &&
-              h.repo === repoFromCwd(cwd) &&
-              typeof h.cwd === "string" &&
-              resolve(projectRootFromCwd(h.cwd)) === resolve(projectRootFromCwd(cwd)) &&
-              marker?.sourceStatus === "verified" &&
-              marker.host === "codex"
-            );
-          });
+          const written = appendRecord(log, record, (fd) =>
+            verifiedRootLog(fd, log, originalLog, cwd, rootSessionId, revalidate),
+          );
           return result(
             written === "written"
               ? "registered"

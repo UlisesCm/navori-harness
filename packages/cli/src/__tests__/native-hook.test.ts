@@ -6,7 +6,9 @@ import { readConfig } from "../lib/config/config.ts";
 import { renderManagedFile } from "../engines/shared/render-managed-file.ts";
 import { finalizeNativeHooks } from "../lib/render/native-hook-render.ts";
 import {
+  activeDeps,
   loadNativeHooks,
+  scriptHasBlock,
   sha256,
   type NativeEngine,
   type NativeHook,
@@ -18,7 +20,7 @@ import {
 } from "../lib/render/marker.ts";
 import { readCliVersion } from "../lib/render/bundled-assets.ts";
 import type { HookExtensionPending } from "../engines/shared/hook-extension.ts";
-import { loadEnabledPlugins } from "../lib/config/plugins.ts";
+import { loadEnabledPlugins, type LoadedPlugin } from "../lib/config/plugins.ts";
 import { injectManagedSection } from "../lib/render/marker.ts";
 import { applyNativeClaudeSettings, claudeHookCommand } from "../engines/claude/build-settings.ts";
 import { mergeCoexistSettings } from "../engines/claude/coexist-settings.ts";
@@ -41,6 +43,7 @@ const descriptor = (): NativeHook => ({
   gating: true,
   blocks: { "example-base": sha256(source) },
   deps: {},
+  optionalBlocks: {},
   impl: `sha256:${"a".repeat(64)}`,
 });
 
@@ -65,6 +68,28 @@ function fixture(engine: NativeEngine): {
     engine,
   }).content;
   return { cwd, assetPath, target, content };
+}
+
+/** A tgrep-like plugin with one hook extension ("extra") and one sibling script ("dep.sh"). */
+function extensionPlugin(cwd: string): {
+  plugin: LoadedPlugin;
+  body: string;
+  asset: string;
+  depSource: string;
+} {
+  const base = loadEnabledPlugins({ tgrep: { enabled: true } }).loaded[0];
+  if (!base) throw new Error("tgrep fixture unavailable");
+  const body = "printf 'extension'\n";
+  const asset = join(cwd, "extension.sh");
+  writeFileSync(asset, body);
+  const depSource = join(cwd, "dep-source.sh");
+  writeFileSync(depSource, "dep\n");
+  const plugin: LoadedPlugin = {
+    ...base,
+    scriptAssets: [{ src: depSource, dest: "dep.sh", exec: true }],
+    hookExtensionAssets: [{ id: "extra", target: ".claude/hooks/example.sh", absPath: asset }],
+  };
+  return { plugin, body, asset, depSource };
 }
 
 describe("native hook rendering", (): void => {
@@ -211,18 +236,7 @@ describe("native hook rendering", (): void => {
   // Covers: R13
   it("incluye cada bloque de plugin y cada dependencia en la conformidad", (): void => {
     const f = fixture("codex");
-    const base = loadEnabledPlugins({ tgrep: { enabled: true } }).loaded[0];
-    if (!base) throw new Error("tgrep fixture unavailable");
-    const body = "printf 'extension'\n";
-    const asset = join(f.cwd, "extension.sh");
-    writeFileSync(asset, body);
-    const depSource = join(f.cwd, "dep-source.sh");
-    writeFileSync(depSource, "dep\n");
-    const plugin = {
-      ...base,
-      scriptAssets: [{ src: depSource, dest: "dep.sh", exec: true }],
-      hookExtensionAssets: [{ id: "extra", target: ".claude/hooks/example.sh", absPath: asset }],
-    };
+    const { plugin, body, asset, depSource } = extensionPlugin(f.cwd);
     const content = injectManagedSection(
       f.content,
       "extra",
@@ -435,6 +449,138 @@ describe("native hook rendering", (): void => {
         manifest: { example: descriptor() },
       }).size,
     ).toBe(0);
+  });
+
+  // Covers: R13 (#1880)
+  it("un bloque opcional ausente se firma sin su dependencia; presente, la exige", (): void => {
+    const f = fixture("codex");
+    const { plugin, body, asset, depSource } = extensionPlugin(f.cwd);
+    const hook: NativeHook = {
+      ...descriptor(),
+      blocks: { ...descriptor().blocks, extra: sha256(body) },
+      deps: { "scripts/dep.sh": sha256("dep\n") },
+      optionalBlocks: { extra: ["scripts/dep.sh"] },
+    };
+    const run = (
+      content: string,
+      plugins: LoadedPlugin[],
+    ): { eligible: boolean; signed: string } => {
+      const pending: HookExtensionPending[] = [
+        { path: join(f.cwd, f.target), content, status: "created" },
+      ];
+      const eligible = finalizeNativeHooks({
+        ...f,
+        config,
+        engine: "codex" as const,
+        pending,
+        hooks: [{ id: "example", assetPath: f.assetPath, managedId: "example-base" }],
+        plugins,
+        manifest: { example: hook },
+      }).has(f.target);
+      return { eligible, signed: pending[0]?.content ?? "" };
+    };
+    const digestOf = (signed: string): { declared?: string; zeroed: string } => ({
+      declared: /^# navori:native-hook v=1 file=(sha256:[a-f0-9]{64})/.exec(signed)?.[1],
+      zeroed: signed.replace(/file=sha256:[a-f0-9]{64}/, `file=sha256:${"0".repeat(64)}`),
+    });
+
+    // tgrep off: no extension block, no dependency on disk, signed over the script alone.
+    const off = run(f.content, []);
+    expect(off.eligible).toBe(true);
+    const offDigest = digestOf(off.signed);
+    expect(sha256(Buffer.from(offDigest.zeroed))).toBe(offDigest.declared);
+
+    // tgrep on: the block is there, so the dependency is required.
+    const withBlock = injectManagedSection(
+      f.content,
+      "extra",
+      body,
+      { source: "@navori/plugin-tgrep", version: readCliVersion() },
+      "shell",
+    ).output;
+    expect(run(withBlock, [plugin]).eligible).toBe(false);
+    const dep = join(f.cwd, ".codex/scripts/dep.sh");
+    mkdirSync(join(dep, ".."), { recursive: true });
+    const deployed = renderManagedFile({
+      assetPath: depSource,
+      existingContent: null,
+      managedId: pluginScriptManagedId("tgrep", "dep.sh"),
+      meta: { source: "@navori/plugin-tgrep", version: "0.11.3" },
+      config,
+      engine: "codex",
+      commentStyle: "shell",
+    }).content;
+    writeFileSync(dep, deployed);
+    const on = run(withBlock, [plugin]);
+    expect(on.eligible).toBe(true);
+    const onDigest = digestOf(on.signed);
+    expect(sha256(Buffer.concat([Buffer.from(onDigest.zeroed), Buffer.from(deployed)]))).toBe(
+      onDigest.declared,
+    );
+    expect(onDigest.declared).not.toBe(offDigest.declared);
+    // C1: on -> off -> on re-signs each time, from the bytes in front of it.
+    const flipped = run(f.content, []);
+    expect(flipped.signed).toBe(off.signed);
+    expect(run(withBlock, [plugin]).signed).toBe(on.signed);
+  });
+
+  // Covers: R13 (#1880)
+  it("activeDeps coincide con el fixture compartido con Rust, incluidos CR, U+2028 y UTF-8 inválido", (): void => {
+    const fixtureFile = JSON.parse(
+      readFileSync(join(import.meta.dirname, "fixtures/active-deps-cases.json"), "utf8"),
+    ) as {
+      block: string;
+      cases: { name: string; script: string; suffixHex?: string; hasBlock: boolean }[];
+    };
+    const hook: NativeHook = {
+      ...descriptor(),
+      blocks: { base: sha256("b"), [fixtureFile.block]: sha256("l") },
+      deps: { "scripts/a.sh": sha256("a"), "scripts/b.sh": sha256("b2") },
+      optionalBlocks: { [fixtureFile.block]: ["scripts/b.sh"] },
+    };
+    for (const c of fixtureFile.cases) {
+      const bytes = Buffer.concat([Buffer.from(c.script), Buffer.from(c.suffixHex ?? "", "hex")]);
+      expect(scriptHasBlock(bytes, fixtureFile.block), c.name).toBe(c.hasBlock);
+      expect(activeDeps(hook, bytes), c.name).toEqual(
+        c.hasBlock ? ["scripts/a.sh", "scripts/b.sh"] : ["scripts/a.sh"],
+      );
+    }
+  });
+
+  // Covers: R13 (#1880)
+  it("el ported.json real conserva optionalBlocks tras zod y rechaza formas inválidas", (): void => {
+    const real = loadNativeHooks()["guard-destructive"];
+    expect(real?.optionalBlocks).toEqual({
+      "tgrep-search-lane": ["scripts/guard-search-routing.sh"],
+    });
+    expect(real && activeDeps(real, "x\n")).toEqual([]);
+    const f = fixture("claude");
+    const path = join(f.cwd, "ported.json");
+    const base = {
+      ...descriptor(),
+      blocks: { a: sha256("a"), b: sha256("b") },
+      deps: { "scripts/x.sh": sha256("x") },
+    };
+    for (const optionalBlocks of [
+      { nope: ["scripts/x.sh"] },
+      { a: ["scripts/nope.sh"] },
+      { a: ["scripts/x.sh", "scripts/x.sh"] },
+      { a: ["scripts/x.sh"], b: [] },
+    ]) {
+      writeFileSync(
+        path,
+        JSON.stringify({ schema: 2, hooks: { example: { ...base, optionalBlocks } } }),
+      );
+      expect(loadNativeHooks(path), JSON.stringify(optionalBlocks)).toEqual({});
+    }
+    writeFileSync(
+      path,
+      JSON.stringify({
+        schema: 2,
+        hooks: { example: { ...base, optionalBlocks: { a: ["scripts/x.sh"] } } },
+      }),
+    );
+    expect(Object.keys(loadNativeHooks(path))).toEqual(["example"]);
   });
 
   // Covers: R13

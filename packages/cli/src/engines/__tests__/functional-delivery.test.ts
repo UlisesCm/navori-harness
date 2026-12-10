@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -38,13 +38,14 @@ describe("functional delivery evidence across engines", () => {
         expect(reviewer).toContain("helper-to-helper calls");
         expect(reviewer).toContain("consumer in the same PR");
         expect(reviewer).toContain("Missing evidence → `SPEC_MISS`");
-        const publisher = readFileSync(
-          join(cwd, `.${engine}/agents/publisher.${extension}`),
+        // Spec 0075 R9: publishing is the `publish` skill; no publisher role renders.
+        expect(existsSync(join(cwd, `.${engine}/agents/publisher.${extension}`))).toBe(false);
+        const publish = readFileSync(
+          join(cwd, engine === "claude" ? ".claude/skills" : ".agents/skills", "publish/SKILL.md"),
           "utf8",
         );
-        expect(publisher).toContain("**Functional delivery** evidence");
-        expect(publisher).toContain("no PR; return to review");
-        expect(publisher).toContain("Classification alone");
+        expect(publish).toContain("gh pr create");
+        expect(publish).toContain("receipt check");
       } finally {
         rmSync(cwd, { recursive: true, force: true });
       }

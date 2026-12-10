@@ -25,6 +25,9 @@ import { tc } from "../../../lib/i18n.ts";
 describe("roster-parity", () => {
   const rosterIds = ROSTER_AGENTS.map((a) => a.id);
   const rosterHarnessKeys = ROSTER_AGENTS.map((a) => a.harnessKey);
+  // Spec 0075 R9: `publisher` left the roster but the schema, the plugin manifests and the legacy
+  // alias table keep accepting it (ignored), as the native render does.
+  const obsoleteRoles = ["publisher"];
 
   it("assertRosterIds rejects a seeded divergent list (the checker itself is exercised)", () => {
     expect(() =>
@@ -52,6 +55,7 @@ describe("roster-parity", () => {
     assertRosterIds(
       "R29 core skill catalog",
       [
+        "publish",
         "spec-bootstrap",
         "resolve-ticket",
         "solution-design",
@@ -86,16 +90,20 @@ describe("roster-parity", () => {
     );
     assertRosterIds("harness-assets.CORE_SKILLS", ROSTER_CORE_SKILLS, CORE_SKILLS);
     assertRosterIds("harness-assets.WORKFLOW_SKILLS", ROSTER_WORKFLOW_SKILLS, WORKFLOW_SKILLS);
-    assertRosterIds("config.AGENT_ROLE_KEYS", rosterHarnessKeys, [...AGENT_ROLE_KEYS]);
-    assertRosterIds("plugins.AGENT_ROLES", rosterIds, [...AGENT_ROLES]);
+    assertRosterIds(
+      "config.AGENT_ROLE_KEYS",
+      [...rosterHarnessKeys, ...obsoleteRoles],
+      [...AGENT_ROLE_KEYS],
+    );
+    assertRosterIds("plugins.AGENT_ROLES", [...rosterIds, ...obsoleteRoles], [...AGENT_ROLES]);
     assertRosterIds(
       "legacy-agents.CANONICAL_HARNESS_KEY keys",
-      rosterIds,
+      [...rosterIds, ...obsoleteRoles],
       Object.keys(CANONICAL_HARNESS_KEY),
     );
     assertRosterIds(
       "legacy-agents.CANONICAL_HARNESS_KEY values",
-      rosterHarnessKeys,
+      [...rosterHarnessKeys, ...obsoleteRoles],
       Object.values(CANONICAL_HARNESS_KEY),
     );
     // LEGACY_AGENT_ALIASES is a PARTIAL map (only agent ids some known legacy

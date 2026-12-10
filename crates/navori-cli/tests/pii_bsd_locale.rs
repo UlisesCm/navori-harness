@@ -11,6 +11,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use navori_cli::hook::{Mode, NATIVE_HOOKS, run_with};
+// The child asserts the verdict, not latency (R17): the knob keeps a loaded gate's probe deadline
+// out of it (#1901, #1920).
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
 use navori_core::integrity::script_hash;
 use navori_core::manifest::Manifest;
 
@@ -167,8 +170,14 @@ fn the_hook_yields_before_reading_stdin() -> TestResult {
     // answers with the BSD space class. Every other probe runs on the real bash.
     let bin = project.join("bin");
     fs::create_dir(&bin)?;
+    // `cat` lives only in `/bin` on macOS; a dangling link would read as an absent tool.
     for tool in ["sed", "grep", "tr", "cat"] {
-        symlink(Path::new("/usr/bin").join(tool), bin.join(tool))?;
+        let real = ["/usr/bin", "/bin"]
+            .into_iter()
+            .map(|dir| Path::new(dir).join(tool))
+            .find(|path| path.is_file())
+            .ok_or(format!("no {tool} on the host"))?;
+        symlink(real, bin.join(tool))?;
     }
     let canned = project.join("text-probe.out");
     fs::write(&canned, bsd_text_probe())?;
@@ -187,6 +196,7 @@ fn the_hook_yields_before_reading_stdin() -> TestResult {
         .current_dir(&project)
         .env_clear()
         .env("PATH", &bin)
+        .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
         .env("HOME", &project)
         .env("LC_ALL", "C.UTF-8")
         .env("CLAUDE_PROJECT_DIR", &project)

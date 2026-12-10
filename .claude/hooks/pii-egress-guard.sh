@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:34fe1b99cf361ac798a3ea152a57c0da134fc32ef377568bfdfa7999adbfb093 impl=sha256:cf9d8687accd005ae91fd357082ff177f19bd905a907b52432f9439b73eda9ac
-# navori:managed start id="pii-egress-guard-base" hash="5443a13f" version="0.13.0" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f1c54842cecd3041b3b0fe4b98c66d335061fec2f74931ecd04566022b180416 impl=sha256:c0a9b7d865844b3a33b6c782e1c7b0d025f2ca613140446f85477e8e07ad6029
+# navori:managed start id="pii-egress-guard-base" hash="d27a6224" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -38,7 +38,7 @@ fi
 set -euo pipefail
 
 # Payload → $payload (shared body); fields are read below, only past the gate.
-nv_payload_fields="tool_input.command tool_input.query tool_input.url tool_name"
+nv_payload_fields="permission_mode tool_input.command tool_input.query tool_input.url tool_name"
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
 # of truth for the sibling gate scripts; DO NOT copy this body back into a hook
@@ -47,8 +47,10 @@ nv_payload_fields="tool_input.command tool_input.query tool_input.url tool_name"
 # PreToolUse(Bash) passes the tool input on stdin. Read one field out of it
 # WITHOUT hard-depending on jq (NOT preinstalled on macOS): try jq, then node
 # (Claude Code's own runtime), then a best-effort sed unwrap on the leaf key.
-# Nothing extracted → empty output, and each caller decides what that means (the
-# gate scripts scan defensively; guard-destructive waves the command through).
+# Nothing extracted → empty output, and each caller decides what that means. An
+# empty value is NOT always "nothing to inspect": the sed fallback leaves a present
+# string empty when it cannot decode it (`\uXXXX`), so every permission hook whose empty
+# value would mean allow asks `payload_unreadable` first and fails safe (#1895).
 #
 # $1 is a dotted path written HERE, never user input — the payload is the data.
 # Generic on purpose: `.cwd` feeds the worktree resolver of #454 through the
@@ -84,10 +86,113 @@ payload_field() {
   if command -v node >/dev/null 2>&1; then
     printf '%s' "$payload" | node -e 'let s="";const p=process.argv[1].split(".");process.stdin.on("data",c=>s+=c).on("end",()=>{try{let v=JSON.parse(s);for(const k of p)v=v?.[k];process.stdout.write(String(v??""))}catch{}})' "$1" 2>/dev/null && return 0
   fi
-  printf '%s' "$payload" | sed -nE "s/.*\"${1##*.}\"[[:space:]]*:[[:space:]]*\"(([^\"\\]|\\.)*)\".*/\\1/p"
+  # LC_ALL=C (#1895): BSD sed in a UTF-8 locale dies with `illegal byte sequence` on ANY invalid byte
+  # of the line and prints nothing, and the bytes of a valid UTF-8 string are never 0x22 or 0x5C, so
+  # the C locale reads the same strings. The group tokenizes JSON strings: every `\` opens a pair.
+  # The short escapes are decoded here; `\\` goes through SOH (0x01) so `\\n` stays backslash-n.
+  # A value that still holds a `\` (`\uXXXX`, an invalid escape) or a raw SOH prints nothing.
+  printf '%s' "$payload" | LC_ALL=C sed -nE 's/.*"'"${1##*.}"'"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)".*/\1/
+t ok
+d
+:ok
+/'$'\001''/d
+s/\\\\/'$'\001''/g
+s/\\"/"/g
+s/\\\//\//g
+s/\\t/'$'\t''/g
+s/\\r/'$'\r''/g
+s/\\b/'$'\b''/g
+s/\\f/'$'\f''/g
+s/\\n/\
+/g
+/\\/d
+s/'$'\001''/\\/g
+p'
 }
 extract_cmd() {
   payload_field tool_input.command
+}
+
+# True when the dotted path `$1` (written by the caller) is present in `$payload` as a NON-EMPTY JSON
+# string. Call it only for a value that came out EMPTY: the field was there and this lane could not
+# read it (`\uXXXX`, an invalid escape, a raw SOH, or a jq/node that failed on a payload the sed
+# fallback cannot decode either), and "empty" must not read as "nothing to inspect, allow". It
+# looks at `$payload`, not at an exit code or a cached value, so it holds under `payload_load`'s cache
+# and in subshells, and it does not ask which extractor ran (a failing jq falls to sed too).
+# The leaf name alone, like the extraction. No host output here: each hook speaks at its call site.
+payload_unreadable() {
+  [ -n "$(printf '%s' "$payload" | LC_ALL=C sed -nE '/"'"${1##*.}"'"[[:space:]]*:[[:space:]]*"[^"]/{s/.*/1/p;q;}')" ]
+}
+
+# Decide-only: is this script the Claude copy, the only engine whose hook can answer `ask`? A Codex
+# copy drops `permissionDecision`, and Pi blocks on exit 2 (the native `safe_failure` rule). Decided by
+# WHERE THE SCRIPT LIVES, like `gate-ask.sh` and the hook-input partial.
+nv_ask_engine() {
+  case "$0" in
+    *".codex/hooks/"* | *".codex/scripts/"* | *"/.pi/navori/"*) return 1 ;;
+  esac
+  return 0
+}
+
+# Decide-only, like `gate-ask.sh`: may a hook that cannot read a field answer `ask` rather than exit
+# 2? Only on the Claude copy and only where the host SHOWS a hook ask: default, acceptEdits or auto.
+# bypassPermissions, dontAsk, plan, empty and unknown modes are "no": an ask there is undocumented or
+# denied, and an unreadable field must never turn into a silent allow. No jq needed: `permission_mode`
+# is a short ASCII leaf that the sed fallback reads.
+nv_unreadable_asks() {
+  nv_ask_engine || return 1
+  case "$(payload_field permission_mode)" in
+    default | acceptEdits | auto) return 0 ;;
+  esac
+  return 1
+}
+
+# Plan the safe failure of a hook that cannot evaluate its call (decide-only: it sets two variables and
+# the HOOK emits, because a partial never speaks to the host). `$1` hook name, `$2` cause, `$3` 1 when
+# `permission_mode` decides (an unreadable field: `nv_unreadable_asks`), 0 when any mode on the Claude
+# copy asks (the invalid-UTF-8 boundary of #1874, like the native `runner::safe_failure`).
+# Sets `nv_sf_reason` (byte for byte the native text) and `nv_sf_ask` (1 = answer `ask` on stdout and
+# exit 0; 0 = the reason on stderr and exit 2).
+nv_safe_failure_plan() {
+  nv_sf_reason="navori: $1 could not evaluate this call ($2); confirm it manually"
+  nv_sf_ask=0
+  if [ "$3" = 1 ]; then
+    if nv_unreadable_asks; then nv_sf_ask=1; fi
+  elif nv_ask_engine; then
+    nv_sf_ask=1
+  fi
+  return 0
+}
+
+# Is `$1` valid UTF-8? Decide-only (each hook speaks at its own call site, #1874/#1895). Every
+# byte-sensitive tool misbehaves on invalid bytes: BSD `grep` returns 1 on an invalid line (the rule
+# never matches), BSD `tr` truncates at the bad byte, BSD `sed` dies under `set -e` and GNU `sed`
+# leaks JSON junk into the command. The sed fallback now extracts such bytes under LC_ALL=C instead
+# of emptying the field, so each command hook refuses them. ASCII text costs one fork-free `case`;
+# only a byte >= 0x80 pays one `sed` fork. The table is the one in `_pii_utf8` (`str::from_utf8`
+# rules); a sed failure counts as invalid (fail closed).
+nv_utf8_valid() {
+  local LC_ALL=C _left _s=$1
+  case "$_s" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
+  local _c=$'[\x80-\xbf]' _valid _hi=$'[\x80-\xff]'
+  _valid='['$'\xc2''-'$'\xdf'']'$_c'|'$'\xe0''['$'\xa0''-'$'\xbf'']'$_c'|['$'\xe1''-'$'\xec\xee\xef'']'$_c$_c'|'$'\xed''['$'\x80''-'$'\x9f'']'$_c'|'$'\xf0''['$'\x90''-'$'\xbf'']'$_c$_c'|['$'\xf1''-'$'\xf3'']'$_c$_c$_c'|'$'\xf4''['$'\x80''-'$'\x8f'']'$_c$_c
+  _left=$(printf '%s\n' "$_s" | LC_ALL=C sed -E -n "s/($_valid)//g; /$_hi/{s/.*/X/;p;q;}") || return 1
+  [ -z "$_left" ]
+}
+
+# Is every field the hook declared in `nv_payload_fields` valid UTF-8? Same decide-only contract.
+# The native hooks judge the raw bytes of each declared field the same way. A payload without a byte
+# >= 0x80 skips the loop; on the jq and node lanes the values are decoded JSON, always valid.
+nv_payload_utf8() {
+  local LC_ALL=C _pu_path
+  case "$payload" in *[$'\x80'-$'\xff']*) ;; *) return 0 ;; esac
+  [ -z "${ZSH_VERSION:-}" ] || setopt local_options sh_word_split
+  for _pu_path in ${nv_payload_fields:-}; do
+    # permission_mode is a host-set enum read only against literals (an invalid value just means "no ask"), never judged here.
+    [ "$_pu_path" != permission_mode ] || continue
+    nv_utf8_valid "$(payload_field "$_pu_path")" || return 1
+  done
+  return 0
 }
 
 # payload_fields VAR=path… — several fields, ONE process (spec 0054 R22, D10).
@@ -111,15 +216,15 @@ extract_cmd() {
 _payload_fields_read() {
   local _pf_spec _pf_val _pf_end _pf_extra
   for _pf_spec in "$@"; do
-    IFS= read -r -d '' _pf_val || return 1
+    LC_ALL=C IFS= read -r -d '' _pf_val || return 1
     # Suffix removal is quadratic in bash even without a newline. Only values
     # ending in one need command substitution's native trailing-newline trim.
     case "$_pf_val" in *$'\n') _pf_val=$(printf '%s' "$_pf_val") ;; esac
     printf -v "${_pf_spec%%=*}" '%s' "$_pf_val" || return 1
   done
-  IFS= read -r -d '' _pf_end || return 1
+  LC_ALL=C IFS= read -r -d '' _pf_end || return 1
   [ "$_pf_end" = END ] || return 1
-  if IFS= read -r -d '' _pf_extra; then return 1; fi
+  if LC_ALL=C IFS= read -r -d '' _pf_extra; then return 1; fi
   [ -z "$_pf_extra" ] || return 1
   return 0
 }
@@ -131,7 +236,7 @@ payload_fields() {
   done
   if [ "$_pf_cached" = 1 ] && [ "${_nv_pf_loaded:-0}" = 1 ] && [ "$payload" = "${_nv_pf_src:-}" ]; then
     for _pf_spec in "$@"; do
-      printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+      { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
     done
     return 0
   fi
@@ -151,7 +256,7 @@ payload_fields() {
     _payload_fields_read "$@" < <(printf '%s' "$payload" | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{try{const j=JSON.parse(s);let o="";for(const p of process.argv[1].trim().split(" ")){let v=j;for(const k of p.split("."))v=v?.[k];const t=v==null||v===false?"":typeof v==="string"?v:JSON.stringify(v);if(t.includes("\0"))return;o+=t+"\0"}process.stdout.write(o+"END\0")}catch{}})' "$_pf_paths" 2>/dev/null) && return 0
   fi
   for _pf_spec in "$@"; do
-    printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"
+    { printf -v "${_pf_spec%%=*}" '%s' "$(payload_field "${_pf_spec#*=}")"; } 2>/dev/null
   done
   return 0
 }
@@ -408,7 +513,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -425,7 +530,8 @@ navori_audit_log() {
 # because the prose rule did not exist yet and a contact address "looked polite".
 #
 # IDENTIFIERS. `git config user.email` and the comma-separated env var `NAVORI_PERSONAL_IDS`
-# (entries shorter than 4 characters are ignored). No identifier resolvable → no verdict.
+# (entries shorter than 4 characters are ignored; one longer than 1024 characters, after
+# trimming, is "could not verify" so bash 3.2's cubic `${//}` stays bounded). No identifier resolvable → no verdict.
 # Matching is a case-insensitive literal (`grep -iF`) of each identifier plus its URL-encoded
 # forms (`@`→`%40`, `+`→`%2B`, space→`%20`/`+`).
 #
@@ -447,6 +553,18 @@ navori_audit_log() {
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
 _pii_nl=$'\n'
+# `é` as two bytes: `${#_pii_mb}` is 1 in a multibyte locale and 2 in C.
+_pii_mb=$'\303\251'
+# 0 when line $1 is valid UTF-8 (what Rust's `str::from_utf8` accepts) and at most 4098 bytes
+# (2 + 4 × 1024: no line longer holds fewer than the 1024-character cap, valid or not); 1
+# otherwise. The validity check is `nv_utf8_valid` (extract-cmd partial, included before this
+# one): literal patterns that zsh honours without `emulate sh`, a `sed` fork only for a line with
+# a byte >= 0x80, linear. A function, so `local LC_ALL=C` makes `${#}` count bytes.
+_pii_utf8() {
+  local LC_ALL=C
+  [ "${#1}" -le 4098 ] || return 1
+  nv_utf8_valid "$1"
+}
 
 # 1 when the text holds identifier $1, 0 otherwise; a grep error leaves the
 # subshell (exit 1 → "could not verify").
@@ -496,21 +614,34 @@ _pii_local() {
 # request) and look for them in text $1. Exit 0 no hit · 41 hit on git user.email · 42 hit on
 # NAVORI_PERSONAL_IDS.
 navori_pii_verdict() {
-  local _texts="$1" _ids="" _email _v _line _src
+  local _texts="$1" _ids="" _email _v _line _src _l=()
   _email=$(git config user.email 2>/dev/null || true)
-  [ "${#_email}" -lt 4 ] || _ids="g:${_email}${_pii_nl}"
+  [ "${#_email}" -lt 4 ] || _l+=("g:${_email}")
   if [ -n "${NAVORI_PERSONAL_IDS:-}" ]; then
-    while IFS= read -r _v; do
+    # Byte-wise split (`LC_ALL=C` on `tr` and on `read`): BSD `tr` stops at an invalid byte in a
+    # UTF-8 locale, and Bash 5.2's `read` swallows the newline after an incomplete sequence
+    # (#1699). Lines go to an array, joined once: appending to a string is quadratic.
+    while LC_ALL=C IFS= read -r _v; do
       _v="${_v#"${_v%%[![:space:]]*}"}"
       _v="${_v%"${_v##*[![:space:]]}"}"
-      [ "${#_v}" -lt 4 ] || _ids="${_ids}e:${_v}${_pii_nl}"
-    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | tr ',' '\n')"
+      [ "${#_v}" -lt 4 ] || _l+=("e:${_v}")
+    done <<<"$(printf '%s' "$NAVORI_PERSONAL_IDS" | LC_ALL=C tr ',' '\n')"
   fi
-  [ -n "$_ids" ] || exit 0
-  while IFS= read -r _line; do
+  [ "${#_l[@]}" -gt 0 ] || exit 0
+  _ids=$(printf '%s\n' "${_l[@]}")
+  # Multibyte locale: a line over the byte cap, or one that is not valid UTF-8, is "could not
+  # verify" before anything is matched or cut (native: `pii_egress::verdict`, same order).
+  if [ "${#_pii_mb}" -eq 1 ]; then
+    while LC_ALL=C IFS= read -r _line; do
+      _pii_utf8 "$_line" || exit 1
+    done <<<"$_ids"
+  fi
+  while LC_ALL=C IFS= read -r _line; do
     [ -n "$_line" ] || continue
     _src="${_line%%:*}"
     _v="${_line#*:}"
+    # Longer than the cap: could not verify (bash 3.2's `${//}` is cubic in the length).
+    [ "${#_v}" -le 1024 ] || exit 1
     if _pii_hits "$_v" "$_texts"; then
       if [ "$_src" = g ]; then exit 41; fi
       exit 42
@@ -565,12 +696,20 @@ payload_fields navori_tool=tool_name navori_url=tool_input.url navori_query=tool
   local _texts=""
   case "$navori_tool" in
     WebFetch)
-      [ -n "$navori_url" ] || exit 0
+      # An empty URL is "nothing to check" only when the payload carries none; one the sed
+      # fallback could not read (`\uXXXX`) is "could not verify" -> exit 1 -> the block below (#1895).
+      if [ -z "$navori_url" ]; then
+        payload_unreadable tool_input.url && exit 1
+        exit 0
+      fi
       _pii_local "${navori_url#*://}" && exit 0
       _texts="$navori_url"
       ;;
     WebSearch)
-      [ -n "$navori_query" ] || exit 0
+      if [ -z "$navori_query" ]; then
+        payload_unreadable tool_input.query && exit 1
+        exit 0
+      fi
       _texts="$navori_query"
       ;;
     *) exit 0 ;;

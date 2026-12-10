@@ -67,7 +67,7 @@ Codex is **frozen**: the engine stays in the CLI as opt-in, unchanged and with n
 
 **Synchronization model** — managed blocks carry `hash`, `version`, and `source`. `sync` reports available updates and warns before replacing a block you edited by hand. It creates a backup before each write.
 
-**Model profile by agent** — each agent is rendered with its own `model` and `effort`: `orchestrator` and `architect` use `opus`/`xhigh` for judgment and design; `implementer`, `reviewer`, `scout`, and `auditor` use `sonnet`/`medium` for synthesis; `publisher` and `scribe` use `haiku`/`low` for mechanical work. Mechanical work does not cost as much as judgment-intensive work. Together with focused output and event-specific quality gates (only what applies, in parallel), this lowers the cost per session. See [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.md).
+**Model profile by agent** — each agent is rendered with its own `model` and `effort`: `orchestrator` and `architect` use `opus`/`xhigh` for judgment and design; `implementer`, `reviewer`, `scout`, and `auditor` use `sonnet`/`medium` for synthesis; `scribe` uses `haiku`/`low` for mechanical work. Mechanical work does not cost as much as judgment-intensive work. Together with focused output and event-specific quality gates (only what applies, in parallel), this lowers the cost per session. See [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.md).
 
 ## Planning by levels
 
@@ -113,11 +113,13 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 
 ## Migrating to 0.13
 
-- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.0`.
+- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.1`.
+- From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
 - The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`). On other platforms the package runs the frozen TypeScript CLI that ships inside it.
+- With npm 12 or later, the package's postinstall is skipped unless `allow-scripts` covers `navori` (npm 11 only warns and still runs it). The three bins then stay Node launchers: navori still works, but every hook pays about 30 ms of extra Node startup, and `navori doctor` reports it. Fix A: `npm config set allow-scripts=navori --location=user` and reinstall, or `npm i -g navori --allow-scripts=navori`. Fix B: run `navori self-link` once. It copies the `navori-<os>-<cpu>` binary over the three bins (all or none); running it is the consent, so there is no prompt. It refuses, with the reason, under pnpm, in a development checkout, when `bin/` is read-only, or when a bin is a symlink or owned by another user. Hooks never run it. A later `npm i -g navori` restores the launchers, so run it again. `npm rebuild navori` does not run a blocked postinstall. With `node_modules` shared across operating systems, `self-link` links the binary of the OS that runs it.
 - Some commands still run on that frozen TypeScript CLI; you do not need to install anything else:
-  - for good: `master`, `codex`, `workspace`, `ticket` and `registry`, plus a few interactive forms (`sync` without a non-interactive flag, `remove` and the `restore` commands without `--yes`, `doctor --json`);
-  - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, `receipt`, most of `gate` and `tools`, `audit` except `--arm`/`--disarm`, and some flags of `render` and `sync` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
+  - for good: `master`, `codex`, `workspace`, `ticket` and `registry`, plus `doctor --json`;
+  - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, most of `tools`, `audit` except `--arm`/`--disarm`, and `render --workspace` and `sync --workspace` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
 - The hooks that `crates/ported.json` marks `active` decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. The other hooks keep running their shell body.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it (#1660).
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json` (#1747).
@@ -192,7 +194,7 @@ bun run rust:hooks-sync              # cabeceras firmadas de los hooks nativos +
 
 The Rust toolchain is pinned in `rust-toolchain.toml` (1.99.1, with the four release targets). After changing `crates/navori-hooks`, run `bun run rust:hooks-sync`: it rewrites the stale hashes in `crates/ported.json` and the native-hook headers, re-renders and runs `cargo install` (`--no-install` builds instead of installing); `bun run rust:hooks-sync --check` writes nothing and fails when something is stale.
 
-**Quality gate**: run `bun check` from the repository root. It aliases `qualityGate.full` in `navori.config.json`, the **only place** where the gate is defined. The managed blocks in `CLAUDE.md` and the command run by `publisher` come from there. Do not copy it into another file: a second copy will drift.
+**Quality gate**: run `bun check` from the repository root. It aliases `qualityGate.full` in `navori.config.json`, the **only place** where the gate is defined. The managed blocks in `CLAUDE.md` and the PR gate of the `publish` skill come from there. Do not copy it into another file: a second copy will drift.
 
 → How to contribute, what triggers mirror re-rendering, and the PR rules: [`CONTRIBUTING.md`](./CONTRIBUTING.md). What is and is not accepted: [`docs/DIRECTION.md`](./docs/DIRECTION.md) and [`docs/EXTENDING.md`](./docs/EXTENDING.md).
 

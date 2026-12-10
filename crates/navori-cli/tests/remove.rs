@@ -1,5 +1,5 @@
-//! Native `remove` (spec 0058 T30, R48): only `--yes` runs are native, so none reaches the
-//! confirmation prompt.
+//! Native `remove` (spec 0058 T30, R48; spec 0067 M2): native with or without `--yes`; without
+//! it the run asks natively.
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -21,19 +21,23 @@ fn argv(args: &[&str]) -> Vec<OsString> {
 
 // Covers: R48
 #[test]
-fn only_a_confirmed_remove_is_native() -> TestResult {
+fn remove_is_native_with_or_without_yes() -> TestResult {
     let manifest = Manifest::embedded()?;
     let selected = |args: &[&str]| dispatch(&manifest, &parser::parse(&argv(args))).map(|(_, e)| e);
-    assert!(selected(&["remove", "tgrep"]).is_none());
-    assert!(selected(&["remove", "tgrep", "--cwd", "x"]).is_none());
+    assert!(selected(&["remove", "tgrep"]).is_some());
+    assert!(selected(&["remove", "tgrep", "--cwd", "x"]).is_some());
     let entry = selected(&["remove", "tgrep", "--yes"]).ok_or("entry")?;
     let base = Path::new("/repo");
     let parsed = |args: &[&str]| parse_args(&argv(args), entry, base);
     let args = parsed(&["remove", "--yes", "tgrep", "--cwd", "sub"]).ok_or("parse")?;
     assert_eq!(args.plugin, "tgrep");
     assert_eq!(args.cwd, PathBuf::from("/repo/sub"));
+    assert!(args.yes);
+    let asking = parsed(&["remove", "tgrep"]).ok_or("parse without --yes")?;
+    assert!(!asking.yes);
     for args in [
-        &["remove", "tgrep"][..],
+        &["remove"][..],
+        &["remove", "a", "b"],
         &["remove", "--yes"],
         &["remove", "a", "b", "--yes"],
         &["remove", "tgrep", "--yes=1"],
@@ -212,5 +216,47 @@ fn conflict_markers_absent_leaves_remove_unchanged() -> TestResult {
     let out = fixture.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
     assert_eq!(out.status.code(), Some(0));
     assert!(!fixture.marker.exists());
+    Ok(())
+}
+
+/// Presentation does not decide the route: `FORCE_COLOR` and a non-empty `CI` (stdout a pipe) used
+/// to hand `remove` to the TS. Now the decoy never runs, the exit is 0 and the report and the tree
+/// are those of the plain pipe (#1965).
+#[test]
+fn force_color_and_ci_do_not_delegate_remove() -> TestResult {
+    let contents = |repo: &Path| -> Result<BTreeMap<PathBuf, Vec<u8>>, Box<dyn Error>> {
+        Ok(snapshot(repo)?
+            .into_iter()
+            .map(|(path, (_, _, content))| (path, content))
+            .collect())
+    };
+    let report = |out: &std::process::Output, repo: &Path| -> Result<String, Box<dyn Error>> {
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .replace(&*fs::canonicalize(repo)?.to_string_lossy(), "<repo>"))
+    };
+    let plain = Fixture::rendered("presentation-plain")?;
+    let plain_out = plain.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
+    assert_eq!(plain_out.status.code(), Some(0));
+    let expected = report(&plain_out, &plain.repo)?;
+    for (label, env) in [
+        ("FORCE_COLOR", ("FORCE_COLOR", "1")),
+        ("CI", ("CI", "true")),
+    ] {
+        let fixture = Fixture::rendered(&format!("presentation-{label}"))?;
+        let out = fixture.run(&["remove", "tgrep", "--yes"], &[env])?;
+        assert_eq!(out.status.code(), Some(0), "{label}");
+        assert!(!fixture.marker.exists(), "{label} handed the run to the TS");
+        assert_eq!(
+            report(&out, &fixture.repo)?,
+            expected,
+            "{label}: report changed"
+        );
+        assert!(!out.stdout.contains(&0x1b), "{label}: a pipe stays plain");
+        assert_eq!(
+            contents(&fixture.repo)?,
+            contents(&plain.repo)?,
+            "{label}: tree changed"
+        );
+    }
     Ok(())
 }

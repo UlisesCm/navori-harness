@@ -1,6 +1,6 @@
 {
   "name": "navori",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "private": true,
   "description": "Multi-agent harness + SDD scaffolder for Claude Code and other AI engines",
   "type": "module",
@@ -24,7 +24,7 @@
     "plugins": 5,
     "presets": 13,
     "coreAgents": 8,
-    "coreSkills": 18,
+    "coreSkills": 20,
     "librarySkills": 48
   },
   "license": "MIT",
@@ -49,8 +49,8 @@
   },
   "devDependencies": {
     "@clack/prompts": "^1.8.1",
-    "@earendil-works/pi-ai": "1.4.0",
-    "@earendil-works/pi-coding-agent": "1.4.0",
+    "@earendil-works/pi-ai": "1.8.0",
+    "@earendil-works/pi-coding-agent": "1.8.0",
     "@navori/core": "workspace:*",
     "@navori/plugin-acli": "workspace:*",
     "@navori/plugin-codegraph": "workspace:*",

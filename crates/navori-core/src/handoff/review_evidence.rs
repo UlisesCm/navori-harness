@@ -103,7 +103,7 @@ pub fn iso_utc_ms(text: &str) -> Option<i64> {
 }
 
 /// `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/`.
-fn uuid(text: &str) -> bool {
+pub(super) fn uuid(text: &str) -> bool {
     let parts: Vec<&str> = text.split('-').collect();
     parts.len() == 5
         && parts
@@ -130,26 +130,26 @@ fn number_is(value: Option<&JsValue>, expected: f64) -> bool {
 
 /// The identity half shared by the stamp, the evidence and the gate run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct IdentityFields {
-    fingerprint: String,
-    base: Option<String>,
-    gate: Option<String>,
-    inputs: String,
+pub(super) struct IdentityFields {
+    pub(super) fingerprint: String,
+    pub(super) base: Option<String>,
+    pub(super) gate: Option<String>,
+    pub(super) inputs: String,
 }
 
 /// `sameIdentity(a, b)`.
-fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
+pub(super) fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
     a == b
 }
 
 /// `IdentityShape`, parsed: the identity, `head`, `startedAt`, `reviewer` and `ownership`.
 #[derive(Debug, Clone)]
-struct Shape {
-    identity: IdentityFields,
-    head: String,
-    started_at: String,
-    reviewer: Option<JsValue>,
-    ownership: Option<String>,
+pub(super) struct Shape {
+    pub(super) identity: IdentityFields,
+    pub(super) head: String,
+    pub(super) started_at: String,
+    pub(super) reviewer: Option<JsValue>,
+    pub(super) ownership: Option<String>,
 }
 
 /// Keys a strict object accepts: required ones must be present, optional ones may be.
@@ -182,11 +182,11 @@ fn shape(o: &JsObject) -> Option<Shape> {
 
 /// `ReviewStampSchema`, parsed.
 #[derive(Debug, Clone)]
-struct Stamp {
-    nonce: String,
-    feature: String,
-    target: Option<String>,
-    shape: Shape,
+pub(super) struct Stamp {
+    pub(super) nonce: String,
+    pub(super) feature: String,
+    pub(super) target: Option<String>,
+    pub(super) shape: Shape,
 }
 
 /// `ReviewEditBindingSchema`.
@@ -257,7 +257,7 @@ impl Evidence {
     }
 }
 
-fn parse_evidence(value: &JsValue) -> Option<Evidence> {
+pub(super) fn parse_evidence(value: &JsValue) -> Option<Evidence> {
     let JsValue::Object(o) = value else {
         return None;
     };
@@ -329,12 +329,12 @@ fn canonical(value: &JsValue) -> Option<String> {
     }
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(super) fn sha256(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
 /// `sealDigest(sidecar, body)`.
-fn seal_digest(sidecar: &Sidecar, body: &JsObject) -> Option<String> {
+pub(super) fn seal_digest(sidecar: &Sidecar, body: &JsObject) -> Option<String> {
     let mut head = JsObject::new();
     head.insert("feature", JsValue::string(&sidecar.feature));
     head.insert("verdict", sidecar.verdict.clone());
@@ -372,7 +372,11 @@ fn artifact(root: &StateRoot, name: &str) -> Result<String, Unmodeled> {
 }
 
 /// `readStamp(root, feature, nonce)`.
-fn read_stamp(root: &StateRoot, feature: &str, nonce: &str) -> Result<Option<Stamp>, Unmodeled> {
+pub(super) fn read_stamp(
+    root: &StateRoot,
+    feature: &str,
+    nonce: &str,
+) -> Result<Option<Stamp>, Unmodeled> {
     let path = artifact(root, &format!("review_{feature}.{nonce}.begin.json"))?;
     let Ok(meta) = std::fs::metadata(&path) else {
         return Ok(None);
@@ -387,14 +391,29 @@ fn read_stamp(root: &StateRoot, feature: &str, nonce: &str) -> Result<Option<Sta
 
 /// `ReviewGateSchema` checks, then `reviewGateDigest(root, stamp)`: the digest of a finished,
 /// matching gate run whose log still ends green, or `Ok(None)` where the TS throws.
-fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>, Unmodeled> {
+pub(super) fn review_gate_digest(
+    root: &StateRoot,
+    stamp: &Stamp,
+    target: Option<&str>,
+) -> Result<Option<String>, Unmodeled> {
+    Ok(review_gate_check(root, stamp, target)?.ok())
+}
+
+/// [`review_gate_digest`] with the message the TS throws: `Err(Some(message))` for the three
+/// checks it words itself, `Err(None)` where the throw is a zod, filesystem or state-root error.
+pub(super) fn review_gate_check(
+    root: &StateRoot,
+    stamp: &Stamp,
+    target: Option<&str>,
+) -> Result<Result<String, Option<String>>, Unmodeled> {
+    let mismatch = || Ok(Err(Some("gate run does not match this review".to_owned())));
     let path = artifact(
         root,
         &format!("review_{}.{}.gate.json", stamp.feature, stamp.nonce),
     )?;
     let bytes = match std::fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(_) => return Ok(None),
+        Err(_) => return Ok(Err(None)),
     };
     let raw = String::from_utf8(bytes).map_err(|_| Unmodeled)?;
     let value = crate::js_json::parse(&raw).ok_or(Unmodeled)?;
@@ -402,19 +421,20 @@ fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>,
         return Err(Unmodeled);
     }
     let Some(run) = gate_run(&value) else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let now = iso_now();
     if run.feature != stamp.feature
         || run.nonce != stamp.nonce
         || run.cwd != root.cwd
         || Some(&run.target) != stamp.target.as_ref()
+        || target.is_some_and(|t| run.target != t)
         || !same_identity(&stamp.shape.identity, &run.identity)
         || run.started_at < stamp.shape.started_at
         || run.finished_at < run.started_at
         || run.finished_at > now
     {
-        return Ok(None);
+        return mismatch();
     }
     if run.log.contains('\\') || run.log.contains('\0') {
         return Err(Unmodeled);
@@ -423,7 +443,7 @@ fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>,
     let rel = crate::posix::relative(&root.cwd, &resolved);
     if run.log.starts_with('/') || rel.starts_with("..") || !rel.starts_with(".navori/state/gate/")
     {
-        return Ok(None);
+        return Ok(Err(Some("gate log escapes this checkout".to_owned())));
     }
     let Some(log_root) = refusal(resolve_state_root(
         &root.cwd,
@@ -432,14 +452,14 @@ fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>,
         Some(".navori/state/gate"),
     ))?
     else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let name = crate::posix::relative(&log_root.path, &resolved);
     let Some(safe) = refusal(artifact_path(&log_root, &name))? else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let Ok(log) = std::fs::read(&safe) else {
-        return Ok(None);
+        return Ok(Err(None));
     };
     let text = String::from_utf8_lossy(&log);
     let last = crate::integrity::js_trim_end(&text)
@@ -448,9 +468,11 @@ fn review_gate_digest(root: &StateRoot, stamp: &Stamp) -> Result<Option<String>,
         .unwrap_or_default();
     let sentinel = crate::gate::cache::pass_sentinel("full", &stamp.shape.identity.fingerprint);
     if sha256(&log) != run.log_hash || last != sentinel {
-        return Ok(None);
+        return Ok(Err(Some(
+            "gate log is missing, changed or incomplete".to_owned(),
+        )));
     }
-    Ok(Some(sha256(raw.as_bytes())))
+    Ok(Ok(sha256(raw.as_bytes())))
 }
 
 struct GateRun {
@@ -487,7 +509,10 @@ fn gate_run(value: &JsValue) -> Option<GateRun> {
         "log",
         "logHash",
     ];
-    if !only_keys(o, &required, &["executorSession"])
+    // `cached` and `cachedAt` (spec 0075) mark a run answered by a recorded green.
+    if !only_keys(o, &required, &["executorSession", "cached", "cachedAt"])
+        || !matches!(o.get("cached"), None | Some(JsValue::Bool(true)))
+        || o.has("cached") != o.has("cachedAt")
         || !number_is(o.get("v"), 1.0)
         || !number_is(o.get("exitCode"), 0.0)
     {
@@ -498,6 +523,7 @@ fn gate_run(value: &JsValue) -> Option<GateRun> {
         _ => return None,
     }
     opt(o, "executorSession", |v| str_where(v, |_| true))?;
+    opt(o, "cachedAt", |v| str_where(v, iso_utc))?;
     let any = |key: &str| str_where(o.get(key)?, |_| true);
     let base = match o.get("base")? {
         JsValue::Null => None,
@@ -587,7 +613,7 @@ pub fn check_sealed_evidence(
         return invalid;
     }
     if let Some(gate_run) = &evidence.gate_run
-        && review_gate_digest(root, &stamp)?.as_ref() != Some(gate_run)
+        && review_gate_digest(root, &stamp, None)?.as_ref() != Some(gate_run)
     {
         return invalid;
     }
@@ -616,12 +642,28 @@ pub struct EvidenceOptions<'a> {
     pub timeout: Option<Duration>,
 }
 
+/// `currentIdentity(root, options)` with what `begin` also reports.
+pub(super) struct Current {
+    pub(super) identity: IdentityFields,
+    pub(super) head: String,
+    pub(super) index_diverges: bool,
+}
+
 /// `currentIdentity(root, options)`.
 fn current_identity(
     root: &StateRoot,
     options: &EvidenceOptions<'_>,
     env: &Env,
 ) -> Option<(IdentityFields, String)> {
+    current_identity_full(root, options, env).map(|c| (c.identity, c.head))
+}
+
+/// `currentIdentity(root, options)`, with `indexDiverges`.
+pub(super) fn current_identity_full(
+    root: &StateRoot,
+    options: &EvidenceOptions<'_>,
+    env: &Env,
+) -> Option<Current> {
     let computed;
     let content = match options.current_content {
         Some(content) => content,
@@ -638,15 +680,16 @@ fn current_identity(
     };
     let content = content.as_ref().ok()?;
     let evidence = evidence_identity(Path::new(&root.cwd), options.gate).ok()?;
-    Some((
-        IdentityFields {
+    Some(Current {
+        identity: IdentityFields {
             fingerprint: content.fingerprint.clone(),
             base: content.base.clone(),
             gate: (!options.gate.is_empty()).then_some(evidence.gate),
             inputs: evidence.inputs,
         },
-        content.head.clone(),
-    ))
+        head: content.head.clone(),
+        index_diverges: content.index_diverges,
+    })
 }
 
 /// `process.env.CODEX_THREAD_ID` is set and not empty.
@@ -777,23 +820,76 @@ pub fn review_evidence_warning(
     {
         return Ok(Some(format!("{name} does not approve this feature")));
     }
-    let (checked, ok) = match options {
-        Some(_) => (
-            correlate_review(root, &sidecar, options, env)?.correlation,
-            "correlated",
+    let (checked, ok, differs) = match options {
+        Some(_) => {
+            let found = correlate_review(root, &sidecar, options, env)?;
+            (found.correlation, "correlated", found.differs)
+        }
+        None => (
+            check_sealed_evidence(root, &sidecar)?.status(),
+            "sealed",
+            Vec::new(),
         ),
-        None => (check_sealed_evidence(root, &sidecar)?.status(), "sealed"),
     };
-    Ok((checked != ok).then(|| {
-        format!(
-            "{name} has no current independent evidence ({checked}); the review is uncorrelated"
-        )
-    }))
+    Ok((checked != ok).then(|| uncorrelated_message(&name, checked, &differs)))
+}
+
+/// The warning for a review that is not current. Names the identity fields that changed, so a
+/// `changed-after-review` says why without re-deriving it (#1930).
+fn uncorrelated_message(name: &str, checked: &str, differs: &[&str]) -> String {
+    let detail = if differs.is_empty() {
+        checked.to_owned()
+    } else {
+        format!("{checked}; differs: {}", differs.join(", "))
+    };
+    format!("{name} has no current independent evidence ({detail}); the review is uncorrelated")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Divergence: uncorrelated-names-differs
+    #[test]
+    fn uncorrelated_message_names_the_fields_that_differ() {
+        assert_eq!(
+            uncorrelated_message("review_f.json", "changed-after-review", &["base"]),
+            "review_f.json has no current independent evidence (changed-after-review; differs: base); the review is uncorrelated"
+        );
+        assert_eq!(
+            uncorrelated_message(
+                "review_f.json",
+                "changed-after-review",
+                &["fingerprint", "base"]
+            ),
+            "review_f.json has no current independent evidence (changed-after-review; differs: fingerprint, base); the review is uncorrelated"
+        );
+        assert_eq!(
+            uncorrelated_message("review_f.json", "missing", &[]),
+            "review_f.json has no current independent evidence (missing); the review is uncorrelated"
+        );
+    }
+
+    #[allow(clippy::expect_used, reason = "test fixture")]
+    /// A gate file as `run_review_gate` writes it, with `extra` appended (spec 0075).
+    fn gate_file(extra: &str) -> JsValue {
+        let h = "a".repeat(64);
+        let text = format!(
+            r#"{{"v":1,"feature":"f","nonce":"01234567-89ab-cdef-0123-456789abcdef","cwd":"/r","target":"main","fingerprint":"{h}","base":null,"gate":"{h}","inputs":"{h}","startedAt":"2026-11-01T00:00:00.000Z","finishedAt":"2026-11-01T00:00:01.000Z","executorPid":1,"exitCode":0,"log":".navori/state/gate/full-1.log","logHash":"{h}"{extra}}}"#
+        );
+        crate::js_json::parse(&text).expect("json")
+    }
+
+    #[test]
+    fn a_cached_gate_file_needs_both_marks_and_only_true() {
+        assert!(gate_run(&gate_file("")).is_some());
+        let ok = r#","cached":true,"cachedAt":"2026-10-31T00:00:00.000Z""#;
+        assert!(gate_run(&gate_file(ok)).is_some());
+        assert!(gate_run(&gate_file(r#","cached":true"#)).is_none());
+        assert!(gate_run(&gate_file(r#","cachedAt":"2026-10-31T00:00:00.000Z""#)).is_none());
+        let off = r#","cached":false,"cachedAt":"2026-10-31T00:00:00.000Z""#;
+        assert!(gate_run(&gate_file(off)).is_none());
+    }
 
     #[test]
     fn iso_and_uuid_follow_the_ts_patterns() {

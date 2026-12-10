@@ -94,7 +94,6 @@ fn context(engine: Engine, native_fast: &str) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new(script),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered {
             gate: "pnpm run check".to_owned(),
@@ -357,4 +356,31 @@ fn an_unresolved_tree_enters_dot_and_sets_oldpwd() -> TestResult {
         )
     );
     Ok(())
+}
+
+/// #1896: in the C locale the sed lane reads raw bytes; `\xf0\x9f\x98` keeps its length through
+/// lossy decoding, so the command is refused only by validity computed on the raw bytes.
+#[test]
+fn a_truncated_four_byte_command_is_refused_natively_in_the_c_locale() {
+    let mut ctx = context(Engine::Claude, "pnpm run check:fast");
+    ctx.profile = Profile {
+        extractor: Extractor::Sed,
+        locale: Locale::C,
+    };
+    let mut raw = br#"{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m "#.to_vec();
+    raw.extend_from_slice(b"\xf0\x9f\x98");
+    raw.extend_from_slice(br#""}}"#);
+    let result = evaluate(
+        &raw,
+        &ctx,
+        &NoRepo,
+        &Stub {
+            found: &[],
+            hit: false,
+        },
+    );
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "command is not valid UTF-8"),
+        "not refused"
+    );
 }

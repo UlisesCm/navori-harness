@@ -17,8 +17,9 @@
 //! # Failure contract
 //!
 //! [`Code::Unverified`] is every status other than 0, 41 and 42 of the shell's subshell: the
-//! caller denies ("could not verify"). It is also what an unreadable email, a `grep` that cannot
-//! answer (see [`HostGrep`]) and, in `guard_destructive::pii_bash`, a panic of the lane become.
+//! caller denies ("could not verify"). It is also what an identifier over 1024 characters (after
+//! trimming), an unreadable email, a `grep` that cannot answer (see [`HostGrep`]) and, in
+//! `guard_destructive::pii_bash`, a panic of the lane become.
 //!
 //! # Matching
 //!
@@ -46,6 +47,10 @@ use super::subcommand::{self, Call, Capture, Input};
 /// Total wall time the `grep` calls of one evaluation of the lane may take. The shell has no
 /// bound (the host kills the hook at 10 s); this one is deliberately tighter and fails closed.
 const GREP_BUDGET: Duration = Duration::from_secs(4);
+
+/// Longest identifier, in characters (bytes under `LC_ALL=C`) after trimming, that is looked
+/// for: a longer one is [`Code::Unverified`], as in the shell (bash 3.2's `${//}` is cubic).
+const MAX_ID_CHARS: usize = 1024;
 
 /// Bytes of a personal identifier. `Debug` is redacted; there is no `Display` or `Serialize`.
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -350,17 +355,16 @@ pub fn verdict(
             protocol.push(b'\n');
         }
     }
-    // An identifier that is not valid UTF-8 in a UTF-8 locale is not checked: it is
-    // Unverifiable (deny), before any `grep`. Deliberate divergence from the shell, whose answer
-    // depends on the Bash version: Bash 5.2's `read` swallows the newline after an incomplete
-    // sequence, so the line carries a `\n`, `grep -e` gets an empty pattern that matches any
-    // text, and the next identifier is merged into that line and never looked for. 5.3 splits
-    // correctly. The native lane cannot tell 5.2 from 5.3, and copying either would copy a
-    // false negative somewhere; failing closed has none.
+    // Outside C, a line over the byte cap (`2 + 4 * MAX_ID_CHARS`: a character is at most four
+    // bytes, so no longer line holds 1024 characters, valid or not) or one that is not valid
+    // UTF-8 is not checked: it is Unverifiable (deny), before any `grep` and before the
+    // per-line character cap, over all lines. The shell does the same (`_pii_utf8`): its `read`
+    // and `tr` disagree across Bash and libc versions on an invalid line, and the byte cap
+    // bounds the validator's work.
     if locale != Locale::C
         && protocol
             .split(|&b| b == b'\n')
-            .any(|line| std::str::from_utf8(line).is_err())
+            .any(|line| line.len() > 2 + 4 * MAX_ID_CHARS || std::str::from_utf8(line).is_err())
     {
         return Code::Unverified;
     }
@@ -375,6 +379,9 @@ pub fn verdict(
             ),
             None => (line, line),
         };
+        if length(value, locale) > MAX_ID_CHARS {
+            return Code::Unverified;
+        }
         match hits(value, texts, matcher) {
             Err(Unverifiable) => return Code::Unverified,
             Ok(true) if source == b"g" => return Code::GitEmail,

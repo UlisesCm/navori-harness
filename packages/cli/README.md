@@ -247,7 +247,7 @@ without lowering protections for dangerous operations:
 - **Reads do not require confirmation**: `git status/diff/log/show`, `ls`, `cat`, `grep`, `Read`/`Glob`/`Grep`, and similar commands run without interrupting you.
 - **Destructive operations require confirmation** (`ask`): `rm -rf`, `git push --force`, `git reset --hard`, `git clean -f`, `chmod -R`, and others.
 - **Discarding uncommitted work is blocked** (`guard-destructive`, exit 2, no approval possible): `git reset --hard`, `git checkout -f`, `git checkout -- .` (or `git checkout .`), `git restore <paths>` without `--staged`, and `git clean -f` (without `-n`). The block depends on repository state: if the tree is clean, there is nothing to lose and the command passes. If the target directory cannot be inspected (for example, because it uses a variable, substitution, or nonexistent path), the command is also blocked. The message explains how to proceed safely.
-- **`publisher` does not rewrite history**: after a failed commit, it does not run `git reset` or rewrite commits. It reports the state with `git status` and `git log -1 --stat`; recovery is left to the orchestrator or user.
+- **Publishing does not rewrite history**: the `publish` skill, which the main session follows to commit and open PRs, never runs `--amend`, `reset`, `rebase`, `--force`, or `--no-verify`. Foreign modified files are reported, never discarded.
 - **Catastrophic operations are denied** (`deny`): `rm -rf /`, `sudo rm`, `mkfs`, and others.
 - A `guard-destructive` hook acts as an additional backstop.
 
@@ -374,6 +374,13 @@ the entire registry (preview mode unless `--apply` is set).
 - `qualityGate.nativeHooks` (boolean): declares that the project's native pre-commit already runs `fast`; the `quality-gate-pre-commit` hook skips only its gate step.
 - `plugins.<id>.nativeHook` (boolean): The native git hook runs the check for that plugin, so its hook is not registered (the scripts are still installed).
 
+## Config keys for Codex sandbox and secret reads
+
+Both are opt-in; without them the render is unchanged.
+
+- `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, default `"danger-full-access"`): the `sandbox_mode` written to `.codex/config.toml`. `workspace-write` also writes `[sandbox_workspace_write]` with `network_access = false`; the full-access warning appears only with `danger-full-access`. Codex rules and hooks still cover only terminal commands.
+- `permissions.denySecretReads` (boolean, default `false`): adds `Read` deny rules to `.claude/settings.json`: `Read(**/.env)` and `Read(**/.env.*)` (so `.env.local`, `.env.production`, `.env.*.local`), followed by the `!` carve-outs `Read(!**/.env.example)`, `Read(!**/.env.sample)` and `Read(!**/.env.template)` that keep templates readable. Claude Code treats a deny pattern starting with `!` as a gitignore negation of the earlier `path` rules in the same list (see [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); an allow rule cannot do that. The rules cover Claude's file tools (best effort for Grep/Glob) and the Bash commands Claude Code can analyze, not an OS boundary: use the sandbox for that. Claude only: Codex and Pi have no path-read permission, so `render` warns under Codex.
+
 ## `progress/current.md` size limit
 
 `progress/current.md` is loaded in every session, so it has a size limit. The pre-commit hook
@@ -384,9 +391,10 @@ soft limit.
 
 ## Migrating to 0.13
 
-- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.0`. Node.js >= 22.12 is still the minimum.
+- Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.1`. Node.js >= 22.12 is still the minimum.
+- From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
 - The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`), and the postinstall puts it in place of the JS bins. When the postinstall does not run (pnpm, `--ignore-scripts`), the JS launcher starts the same binary. On other platforms, or when optional dependencies are skipped, the package runs the frozen TypeScript CLI that ships inside it.
-- Some commands still run on that frozen TypeScript CLI; you do not need to install anything else: `master`, `codex`, `workspace`, `ticket`, `registry`, most of `audit` and, until they are ported in 0.13.x, `init`, `add`, `configure`, `update`, `refresh`, `receipt` and most of `gate` and `tools`.
+- Some commands still run on that frozen TypeScript CLI; you do not need to install anything else: `master`, `codex`, `workspace`, `ticket`, `registry`, most of `audit` and, until they are ported in 0.13.x, `init`, `add`, `configure`, `update`, `refresh` and most of `tools`.
 - The ported hooks decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. Rendered hooks carry a `navori:native-hook` signature line before the managed block.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it. Resolve the conflict and run the command again.
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json`.

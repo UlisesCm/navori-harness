@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use navori_core::config;
+use navori_core::markers::{InjectOptions, MarkerMeta, inject_managed_section};
 use navori_core::render::collect::DiskView;
 use navori_core::render::native_hooks::embedded_native_hooks;
 use navori_core::render::pi_engine::{PiEngineInput, pi_observed, pi_seal, plan_pi_engine};
@@ -120,9 +121,41 @@ enum Edit {
     Orchestrator,
     /// The orchestrator path replaced by a symlink.
     OrchestratorLink,
+    /// An orphan hook: navori's block plus a line of the user's (cut around, #1610).
+    OrphanHookLine,
+    /// An orphan hook that holds only navori's block (deleted).
+    OrphanHookPristine,
+    /// An orphan script whose block is left open (kept whole).
+    OrphanScriptOpen,
+    /// An orphan skill with a line of the user's next to its block.
+    OrphanSkillLine,
+}
+
+/// navori's block, as a shell hook or a Markdown skill carries it.
+fn block(id: &str, shell: bool) -> String {
+    let meta = MarkerMeta {
+        source: Some("@navori/core".to_owned()),
+        version: Some("0.1.0".to_owned()),
+        fm_keys: None,
+        floor_version: None,
+    };
+    let options = InjectOptions {
+        shell,
+        ..InjectOptions::default()
+    };
+    inject_managed_section("", id, "Body.", &meta, options).output
 }
 
 fn apply_edit(root: &Path, edit: Edit) -> Result<(), TestCaseError> {
+    // Divergence retire-strip-user-text: the pinned TS deletes these orphans; no edit instead.
+    let edit = match edit {
+        Edit::OrphanHookLine | Edit::OrphanScriptOpen | Edit::OrphanSkillLine
+            if support::declared("retire-strip-user-text") =>
+        {
+            Edit::None
+        }
+        other => other,
+    };
     let append = |rel: &str, extra: &str| -> Result<(), TestCaseError> {
         let path = root.join(rel);
         match std::fs::read_to_string(&path) {
@@ -152,6 +185,26 @@ fn apply_edit(root: &Path, edit: Edit) -> Result<(), TestCaseError> {
             }
             Ok(())
         }
+        Edit::OrphanHookLine => write(
+            &root.join(".pi/navori/hooks/ghost.sh"),
+            &format!("{}# mine\n", block("ghost-base", true)),
+        ),
+        Edit::OrphanHookPristine => write(
+            &root.join(".pi/navori/hooks/ghost.sh"),
+            &block("ghost-base", true),
+        ),
+        Edit::OrphanScriptOpen => write(
+            &root.join(".pi/navori/scripts/ghost.sh"),
+            &block("ghost-script", true)
+                .split('\n')
+                .take(2)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ),
+        Edit::OrphanSkillLine => write(
+            &root.join(".agents/skills/ghost/SKILL.md"),
+            &format!("{}# mine\n", block("ghost-base", false)),
+        ),
         Edit::HookBlock => {
             let path = root.join(".pi/navori/hooks/comment-draft-confirm.sh");
             match std::fs::read_to_string(&path) {
@@ -224,7 +277,7 @@ proptest! {
     #[test]
     fn pi_engine_matches_prepare_pi_engine(
         text in config(), first in config(), rendered in any::<bool>(),
-        edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink]),
+        edit in prop::sample::select(vec![Edit::None, Edit::Agent, Edit::Manifest, Edit::ForeignExtension, Edit::OrphanAgent, Edit::HookBlock, Edit::Orchestrator, Edit::OrchestratorLink, Edit::OrphanHookLine, Edit::OrphanHookPristine, Edit::OrphanScriptOpen, Edit::OrphanSkillLine]),
     ) {
         let root = ROOT.join(CASE.fetch_add(1, Ordering::Relaxed).to_string());
         let _ = std::fs::remove_dir_all(&root);
@@ -240,5 +293,84 @@ proptest! {
         prop_assume!(reply.get("threw").is_none());
         let rust = rust_engine(&root, &text).ok_or_else(|| fail("unexpected delegate"))?;
         prop_assert!(reply == rust, "{text}\n{}", support::first_difference(&reply, &rust));
+    }
+}
+
+/// The real input variants of the extension: the plugin sets whose MCP ids and knowledge grants
+/// reach the source, each with no file rules, empty rules and rules full of JSON-hostile text.
+fn extension_variants() -> Result<Vec<(String, String)>, String> {
+    use navori_core::render::pi_extension::PiFileRules;
+    use navori_core::render::pi_projection::mcp_plugin_ids;
+    use navori_core::render::pi_roles::pi_knowledge_grants;
+    use navori_core::render::plugins::load_enabled_plugins;
+
+    let hostile = PiFileRules {
+        deny: vec![
+            "Edit(**/*.env)".to_owned(),
+            "Write(\"quoted\\path\")".to_owned(),
+            "Edit(ñ/${x}/`tick`)".to_owned(),
+        ],
+        ask: vec!["Write(src/**)".to_owned(), "Edit(\u{2028}x)".to_owned()],
+    };
+    let rule_sets = [
+        ("no-rules", None),
+        ("empty-rules", Some(PiFileRules::default())),
+        ("hostile-rules", Some(hostile)),
+    ];
+    let mut out = Vec::new();
+    for plugins in [
+        "{}",
+        r#"{"engram":{"enabled":true}}"#,
+        r#"{"engram":{"enabled":true},"codegraph":{"enabled":true},"gh":{"enabled":true},"tgrep":{"enabled":true}}"#,
+        r#"{"codegraph":{"enabled":false},"tgrep":{"enabled":true}}"#,
+    ] {
+        let js = navori_core::js_json::parse(plugins).ok_or("plugins json")?;
+        let loaded = load_enabled_plugins(Some(&js)).map_err(|_| "load plugins")?;
+        let grants = pi_knowledge_grants(&loaded.loaded).ok_or("grants")?;
+        let ids = mcp_plugin_ids(&loaded.loaded);
+        for (name, rules) in &rule_sets {
+            let source = navori_core::render::pi_extension::render_pi_extension(
+                &ids,
+                &grants,
+                rules.as_ref(),
+            );
+            out.push((format!("{plugins}-{name}"), source));
+        }
+    }
+    Ok(out)
+}
+
+// Spec 0071 R6: the binary no longer spawns Node to parse the extension it owns by hash, so this
+// is where a render that does not parse as TypeScript is caught (CI has Node; `ownsPiSource` in
+// the TS made the same check before every write).
+#[test]
+fn rendered_pi_extension_parses_as_typescript() -> Result<(), String> {
+    let dir = ROOT.join("parse");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    for (index, (label, source)) in extension_variants()?.iter().enumerate() {
+        let owned = navori_core::render::pi_owned::serialize_pi_source(source);
+        if !navori_core::render::pi_owned::owns_pi_source(&owned) {
+            return Err(format!("not owned by hash: {label}"));
+        }
+        let file = dir.join(format!("variant-{index}.ts"));
+        std::fs::write(&file, &owned).map_err(|e| e.to_string())?;
+        files.push(file);
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/pi_extension_parse.mjs");
+    let output = std::process::Command::new("node")
+        .arg(script)
+        .args(&files)
+        .output()
+        .map_err(|e| format!("node is required to parse the rendered extension: {e}"))?;
+    let report = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() && report.lines().count() == files.len() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        ))
     }
 }

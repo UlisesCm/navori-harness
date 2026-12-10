@@ -1,5 +1,4 @@
 import type { NavoriConfig } from "../../lib/config/config.ts";
-import { isAgentEnabled } from "../shared/harness-assets.ts";
 import { isHookEnabled } from "../shared/harness-plan.ts";
 import { PI_GATE_TIMEOUT_MS } from "./role-tools.ts";
 
@@ -93,7 +92,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     class: "enforced",
     interactive: true,
     timeoutMs: 10_000,
-    when: (config) => isAgentEnabled(config, "publisher"),
+    when: () => true,
   },
   {
     script: "comment-draft-confirm",
@@ -162,7 +161,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     skipOnError: true,
     when: (config) => isHookEnabled(config, "routing-watch"),
   },
-  // Spec 0048 R10 (D8): parent session close, 15 s in total (reclaim 12 s, then the audit seal 3 s).
+  // Spec 0048 R10 (D8): parent session close, 15 s in total. Runtime order is fixed in closeSession: audit seal (3 s) first, then reclaim (12 s).
   {
     script: "worktree-reclaim",
     on: "session_shutdown",

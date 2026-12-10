@@ -284,7 +284,13 @@ proptest! {
             .map_err(TestCaseError::fail)?;
         let rust = rust_owned(&root, &config);
         match (ts.get("owned").and_then(|v| v.as_str()), rust) {
-            (Some(ts), Some(rust)) => prop_assert_eq!(ts, rust.as_str(), "{} {:?}", config, states),
+            (Some(ts), Some(rust)) => prop_assert_eq!(
+                ts,
+                rust.as_str(),
+                "{} {:?}",
+                config,
+                states
+            ),
             (None, _) => {} // The TS threw before sealing (an unreadable destination).
             (Some(ts), None) => prop_assert!(false, "rust declined, ts sealed {:?} for {} {:?}", ts, config, states),
         }

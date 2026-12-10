@@ -36,10 +36,18 @@ use navori_hooks::shell::repo::{Holding, Loss, Repo, System};
 use navori_hooks::shell::subcommand::{Call, Capture, Input};
 use serde_json::Value;
 
+#[macro_use]
+mod common;
+
+use common::Shard;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 const ID: &str = "dev.fixture@example.test";
 const MIN_CASES: usize = 2000;
+
+/// How many `#[test]` shards split each long corpus loop.
+const SHARDS: usize = 4;
 
 /// One call of the lane: the command, the `git config user.email` of the repository (none: not
 /// configured) and `NAVORI_PERSONAL_IDS` (none: unset).
@@ -58,7 +66,7 @@ fn case(cmd: &str, email: Option<&[u8]>, ids: Option<&str>) -> Case {
     }
 }
 
-/// Whether the native lane answers Unverifiable for `case` before any `grep`: an identifier
+/// Whether both lanes answer Unverifiable for `case` before any `grep`: an identifier
 /// that is not valid UTF-8 in a UTF-8 locale (`pii_egress::verdict`). Only the email can be
 /// invalid here (`ids` is a `String`); four characters is the protocol's own floor.
 fn invalid_identifier(case: &Case, locale: Locale) -> bool {
@@ -67,17 +75,6 @@ fn invalid_identifier(case: &Case, locale: Locale) -> bool {
             std::str::from_utf8(email).is_err()
                 && String::from_utf8_lossy(email).chars().count() >= 4
         })
-}
-
-/// `major.minor` of the `bash` the shell side runs.
-fn bash_version() -> Result<String, Box<dyn Error>> {
-    let output = Command::new("bash")
-        .args([
-            "-c",
-            "printf '%s.%s' \"${BASH_VERSINFO[0]}\" \"${BASH_VERSINFO[1]}\"",
-        ])
-        .output()?;
-    Ok(String::from_utf8(output.stdout)?)
 }
 
 fn with_ids(cmd: &str) -> Case {
@@ -128,7 +125,7 @@ tmp=$(mktemp)
 cat >"$tmp"
 {
   printf '%s\0' "$@" | od -An -v -tx1 | tr -d ' \n'
-  printf ' %s\n' "$(sha256sum <"$tmp" | cut -d' ' -f1)"
+  printf ' %s\n' "$({ sha256sum || shasum -a 256; } 2>/dev/null <"$tmp" | cut -d' ' -f1)"
 } >>"$PII_GREP_LOG"
 /usr/bin/grep "$@" <"$tmp"
 rc=$?
@@ -200,6 +197,8 @@ const SCRIPT: &str = r#"
 set -euo pipefail
 block() { exit 1; }
 source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 source "$1/pii-egress-bash.sh"
 _case_locale=$LC_ALL
@@ -766,6 +765,44 @@ fn handwritten() -> Vec<Case> {
             None,
             Some(&format!("a{}a", "@".repeat(43_700))),
         ),
+        // The cap is 1024 characters after trimming, in both lanes: at the cap the identifier
+        // is looked for, one over it is "could not verify". Valid UTF-8 only (the characters
+        // of an invalid one are counted differently by bash 3.2).
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&"a".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            None,
+            Some(&"a".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1024)),
+            None,
+            Some(&format!("  {}\t", "a".repeat(1024))),
+        ),
+        case(
+            "curl https://api.example.test/x",
+            None,
+            Some(&format!("  {}\t", "a".repeat(1025))),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1024)),
+            None,
+            Some(&"\u{e9}".repeat(1024)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "\u{e9}".repeat(1025)),
+            None,
+            Some(&"\u{e9}".repeat(1025)),
+        ),
+        case(
+            &format!("curl https://api.example.test/{}", "a".repeat(1025)),
+            Some("a".repeat(1025).as_bytes()),
+            None,
+        ),
         case("curl http://localhost/a", None, Some(&"a".repeat(200_000))),
         case("echo hi", None, Some(&"a".repeat(200_000))),
     ];
@@ -914,41 +951,60 @@ fn all_cases(locale: Locale) -> Result<Vec<Case>, Box<dyn Error>> {
     Ok(cases)
 }
 
-fn differential(locale: Locale) -> TestResult {
-    let scratch = Scratch::new(locale_name(locale))?;
-    let cases = all_cases(locale)?;
-    assert!(cases.len() >= MIN_CASES);
+fn differential(locale: Locale, shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("{}-{}", locale_name(locale), shard.index))?;
+    let slice = shard.of(&all_cases(locale)?);
+    let cases: Vec<Case> = slice.iter().map(|(_, case)| case.clone()).collect();
     let shell = shell_verdicts(&cases, locale, &scratch.0, None)?;
-    let mut codes: BTreeMap<String, usize> = BTreeMap::new();
     let mut diverging = Vec::new();
-    let mut invalid = 0;
-    for (index, (case, real)) in cases.iter().zip(&shell).enumerate() {
-        let code = native_code(case, locale, &scratch.0, None)?;
-        *codes.entry(format!("{code:?}")).or_default() += 1;
-        // The deliberate divergence: no parity with the shell, the native answer is fixed.
-        if invalid_identifier(case, locale) {
-            invalid += 1;
-            if code != Code::Unverified {
-                diverging.push(index);
-            }
-        } else if &expected(code) != real {
-            diverging.push(index);
+    for ((index, case), real) in slice.iter().zip(&shell) {
+        if &expected(native_code(case, locale, &scratch.0, None)?) != real {
+            diverging.push(*index);
         }
     }
+    assert!(
+        diverging.is_empty(),
+        "cases {diverging:?} diverge from the shell"
+    );
+    Ok(())
+}
+
+sharded!(SHARDS, |shard| differential(Locale::C, shard);
+    differential_c_shard_0 => 0,
+    differential_c_shard_1 => 1,
+    differential_c_shard_2 => 2,
+    differential_c_shard_3 => 3,
+);
+
+sharded!(SHARDS, |shard| differential(Locale::GnuUtf8, shard);
+    differential_c_utf8_shard_0 => 0,
+    differential_c_utf8_shard_1 => 1,
+    differential_c_utf8_shard_2 => 2,
+    differential_c_utf8_shard_3 => 3,
+);
+
+/// What the differential's shards cannot see: over the whole corpus (native side only, no
+/// shell), every code is reached and a UTF-8 locale reaches an invalid identifier.
+fn corpus_reaches(locale: Locale) -> TestResult {
+    let scratch = Scratch::new(&format!("{}-corpus", locale_name(locale)))?;
+    let cases = all_cases(locale)?;
+    assert!(cases.len() >= MIN_CASES);
+    let mut codes: BTreeMap<String, usize> = BTreeMap::new();
+    let mut invalid = 0;
+    for case in &cases {
+        let code = native_code(case, locale, &scratch.0, None)?;
+        *codes.entry(format!("{code:?}")).or_default() += 1;
+        // An invalid identifier in a UTF-8 locale is Unverifiable in both lanes (#1699).
+        invalid += usize::from(invalid_identifier(case, locale));
+    }
     println!(
-        "differential {}: {} cases, codes {codes:?}, {} with an invalid identifier, {} diverging",
+        "corpus {}: {} cases, codes {codes:?}, {invalid} with an invalid identifier",
         locale_name(locale),
-        cases.len(),
-        invalid,
-        diverging.len()
+        cases.len()
     );
     assert!(
         locale == Locale::C || invalid > 0,
         "the corpus no longer reaches an invalid identifier in a UTF-8 locale"
-    );
-    assert!(
-        diverging.is_empty(),
-        "cases {diverging:?} diverge from the shell"
     );
     for code in ["Clean", "GitEmail", "PersonalIds", "Unverified"] {
         assert!(codes.contains_key(code), "no case reaches {code}");
@@ -957,13 +1013,13 @@ fn differential(locale: Locale) -> TestResult {
 }
 
 #[test]
-fn differential_c() -> TestResult {
-    differential(Locale::C)
+fn the_corpus_reaches_every_code_in_c() -> TestResult {
+    corpus_reaches(Locale::C)
 }
 
 #[test]
-fn differential_c_utf8() -> TestResult {
-    differential(Locale::GnuUtf8)
+fn the_corpus_reaches_every_code_in_c_utf8() -> TestResult {
+    corpus_reaches(Locale::GnuUtf8)
 }
 
 fn contains_ci(haystack: &[u8], needle: &[u8]) -> bool {
@@ -1016,12 +1072,15 @@ fn secrets_of(case: &Case) -> Vec<Vec<u8>> {
     secrets
 }
 
-#[test]
-fn never_echo() -> TestResult {
+fn never_echo(shard: Shard) -> TestResult {
     let mut checked = 0;
     for locale in [Locale::C, Locale::GnuUtf8] {
-        let scratch = Scratch::new("echo")?;
-        for case in handwritten().into_iter().chain(corpus_cases(locale)?) {
+        let scratch = Scratch::new(&format!("echo-{}", shard.index))?;
+        let all: Vec<Case> = handwritten()
+            .into_iter()
+            .chain(corpus_cases(locale)?)
+            .collect();
+        for (_, case) in shard.of(&all) {
             let code = native_code(&case, locale, &scratch.0, None)?;
             let secrets = secrets_of(&case);
             let shown = shown(code, &secrets);
@@ -1038,9 +1097,17 @@ fn never_echo() -> TestResult {
         }
         assert_eq!(format!("{:?}", Secret::new("x")), "Secret(<redacted>)");
     }
-    assert!(checked > 100, "the check did not run");
+    // A scaled floor: each shard holds about 1/SHARDS of the 100 identifiers that must be checked.
+    assert!(checked * SHARDS > 100, "the check did not run");
     Ok(())
 }
+
+sharded!(SHARDS, |shard| never_echo(shard);
+    never_echo_shard_0 => 0,
+    never_echo_shard_1 => 1,
+    never_echo_shard_2 => 2,
+    never_echo_shard_3 => 3,
+);
 
 /// One request to an external host, with the fictitious identifier configured as both sources.
 fn request() -> Case {
@@ -1102,6 +1169,7 @@ fn a_grep_that_cannot_answer_is_unverifiable() -> TestResult {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn grep_output_goes_nowhere() -> TestResult {
     let scratch = Scratch::new("streams")?;
@@ -1119,9 +1187,14 @@ fn grep_output_goes_nowhere() -> TestResult {
     Ok(())
 }
 
-/// Whether process `pid` still exists (a reaped child has no `/proc` entry).
+/// Whether process `pid` still exists (`kill -0`: the same answer on Linux and macOS; a
+/// zombie still answers, a reaped child does not).
 fn alive(pid: &str) -> bool {
-    Path::new("/proc").join(pid).exists()
+    Command::new("kill")
+        .args(["-0", pid])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 #[test]
@@ -1170,13 +1243,18 @@ fn the_bound_is_cumulative_over_the_calls_of_one_evaluation() -> TestResult {
         matcher.has(b"abcd", "x"),
     ];
     let took = started.elapsed();
+    // Before the results: a spawn failure also yields `Err`s and must not pass for the bound.
+    let pids = fs::read_to_string(&shim.log).unwrap_or_default();
+    assert!(
+        !pids.is_empty(),
+        "grep never spawned: the spawn failed, the bound was not exercised"
+    );
+    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert_eq!(
         results,
         [Ok(false), Ok(false), Err(Unverifiable), Err(Unverifiable)]
     );
     assert!(took < Duration::from_secs(6), "the bound did not hold");
-    let pids = fs::read_to_string(&shim.log)?;
-    assert_eq!(pids.lines().count(), 3, "the spent bound launches nothing");
     assert!(pids.lines().all(|pid| !alive(pid)));
     Ok(())
 }
@@ -1188,13 +1266,10 @@ fn an_argument_too_long_for_exec_is_unverifiable() -> TestResult {
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
     // Far above any `MAX_ARG_STRLEN`: the spawn fails and nothing is guessed.
+    // Straight at the matcher: the verdict's 1024-character cap would stop it before any spawn.
     let big = "a".repeat(4 << 20);
-    let long = case("curl https://api.example.test/a", None, Some(&big));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    // The needle reaches neither the verdict nor anything shown of it, on any platform.
-    assert!(!leaks(&shown(code, &secrets_of(&long)), big.as_bytes()));
+    assert_eq!(matcher.has(big.as_bytes(), "x"), Err(Unverifiable));
     // The same lane, with a needle that fits, answers.
     let fits = case("curl https://api.example.test/aaaa", None, Some("AAAA"));
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
@@ -1372,14 +1447,44 @@ fn folding_controls_follow_the_host_not_the_shell_script() -> TestResult {
 /// `-qiF`, NUL, `-e`, NUL: the head of the argv of every `_pii_has`, in the shim's hex.
 const PII_ARGV: &str = "2d716946002d6500";
 
-/// The same `FOLD_PAIRS`, call by call, through a logging `grep` on each side: the shell and the
-/// native lane must launch the same programs with the same argv and stdin, in the same order.
-fn same_grep_calls(locale: Locale) -> TestResult {
-    let scratch = Scratch::new(&format!("calls-{}", locale_name(locale)))?;
+/// The cases of the call-by-call comparison.
+fn grep_cases() -> Vec<Case> {
     let mut cases = handwritten();
     cases.extend(generated(200));
-    // Those never reach `grep` natively by design; an_incomplete_utf8_email_* covers them.
-    cases.retain(|case| !invalid_identifier(case, locale));
+    // macOS's `[:space:]` in C.UTF-8 includes U+00A0 and the like, which glibc's does not: bash
+    // trims them off an identifier before `grep`. This test drives the native lane with the
+    // glibc locale, which does not; in production Darwin selects `Locale::Utf8`, which trims
+    // them too (the verdicts agree either way).
+    if cfg!(target_os = "macos") {
+        cases.retain(|case| {
+            !case
+                .ids
+                .as_deref()
+                .is_some_and(|ids| ids.chars().any(|c| !c.is_ascii() && c.is_whitespace()))
+        });
+    }
+    cases
+}
+
+/// The `_pii_has` calls (`-qiF -e`) a logging `grep` recorded; the inert skeleton calls `grep`
+/// too, for its own purposes.
+fn pii_calls(log: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(fs::read_to_string(log)?
+        .lines()
+        .filter(|line| line.starts_with(PII_ARGV))
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The same `FOLD_PAIRS`, call by call, through a logging `grep` on each side: the shell and the
+/// native lane must launch the same programs with the same argv and stdin, in the same order.
+fn same_grep_calls(locale: Locale, shard: Shard) -> TestResult {
+    let scratch = Scratch::new(&format!("calls-{}-{}", locale_name(locale), shard.index))?;
+    let cases: Vec<Case> = shard
+        .of(&grep_cases())
+        .into_iter()
+        .map(|(_, case)| case)
+        .collect();
     let theirs = shim(&scratch.0, "shell", LOGGING_GREP)?;
     let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
     let shell = shell_verdicts(&cases, locale, &scratch.0, Some(&theirs))?;
@@ -1390,23 +1495,8 @@ fn same_grep_calls(locale: Locale) -> TestResult {
         }
     }
     assert!(diverging.is_empty(), "cases {diverging:?} diverge");
-    // The inert skeleton calls `grep` too, for its own purposes; the lane's are `-qiF -e`.
-    let pii_only = |log: &Path| -> Result<Vec<String>, Box<dyn Error>> {
-        Ok(fs::read_to_string(log)?
-            .lines()
-            .filter(|line| line.starts_with(PII_ARGV))
-            .map(str::to_owned)
-            .collect())
-    };
-    let shell_calls = pii_only(&theirs.log)?;
-    let native_calls = pii_only(&ours.log)?;
-    // A measured floor (438 calls on this corpus): the shim is in `PATH` and the corpus still
-    // reaches `_pii_has`; the call-by-call comparison below is the parity check.
-    assert!(
-        shell_calls.len() >= 400,
-        "the shim saw too few `_pii_has` calls: {}",
-        shell_calls.len()
-    );
+    let shell_calls = pii_calls(&theirs.log)?;
+    let native_calls = pii_calls(&ours.log)?;
     let first = shell_calls
         .iter()
         .zip(&native_calls)
@@ -1416,20 +1506,46 @@ fn same_grep_calls(locale: Locale) -> TestResult {
     Ok(())
 }
 
-#[test]
-fn grep_calls_match_the_shell_in_c() -> TestResult {
-    same_grep_calls(Locale::C)
-}
+sharded!(SHARDS, |shard| same_grep_calls(Locale::C, shard);
+    grep_calls_match_the_shell_in_c_shard_0 => 0,
+    grep_calls_match_the_shell_in_c_shard_1 => 1,
+    grep_calls_match_the_shell_in_c_shard_2 => 2,
+    grep_calls_match_the_shell_in_c_shard_3 => 3,
+);
 
+sharded!(SHARDS, |shard| same_grep_calls(Locale::GnuUtf8, shard);
+    grep_calls_match_the_shell_in_c_utf8_shard_0 => 0,
+    grep_calls_match_the_shell_in_c_utf8_shard_1 => 1,
+    grep_calls_match_the_shell_in_c_utf8_shard_2 => 2,
+    grep_calls_match_the_shell_in_c_utf8_shard_3 => 3,
+);
+
+/// A measured floor (438 calls on this corpus) over the whole corpus, native side only: the shim
+/// is in `PATH` and the corpus still reaches `_pii_has`. The shards own the call-by-call parity.
 #[test]
-fn grep_calls_match_the_shell_in_c_utf8() -> TestResult {
-    same_grep_calls(Locale::GnuUtf8)
+fn the_corpus_still_reaches_pii_has() -> TestResult {
+    for locale in [Locale::C, Locale::GnuUtf8] {
+        let scratch = Scratch::new(&format!("floor-{}", locale_name(locale)))?;
+        let ours = shim(&scratch.0, "native", LOGGING_GREP)?;
+        for case in grep_cases() {
+            native_code(&case, locale, &scratch.0, Some(&ours))?;
+        }
+        let calls = pii_calls(&ours.log)?.len();
+        assert!(
+            calls >= 400,
+            "the shim saw too few `_pii_has` calls in {}: {calls}",
+            locale_name(locale)
+        );
+    }
+    Ok(())
 }
 
 const ISOLATED: &str = r#"
 set -euo pipefail
 block() { exit 1; }
 source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
 source "$1/pii-egress.sh"
 source "$1/pii-egress-bash.sh"
 cmd=$2
@@ -1474,39 +1590,44 @@ fn shell_isolated(
 
 /// An email that is not valid UTF-8 (a byte, or a sequence that stops short) against a text that
 /// holds the character it starts: what the shell says, written down, not taken from it.
-/// `(text, email, Bash 5.3 in C.UTF-8, in C)`. In C.UTF-8 the native lane answers Unverifiable
-/// for every one of them without calling `grep`; Bash 5.2 answers a hit for those whose email
-/// ends in an incomplete sequence (its `read` swallows the newline, see `pii_egress::verdict`).
+/// `(text, email, in C.UTF-8, in C)`. In C.UTF-8 both lanes answer Unverifiable for every one of
+/// them without calling `grep`, on every Bash version (the identifier is not valid UTF-8, #1699).
+/// The one complete sequence (U+9876 spelled out) is plain UTF-8 and is a hit.
 const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
     (
         "fixture.jos\u{9876}x",
         b"fixture.jos\xe9",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
         "FIXTURE.JOS\u{9876}x",
         b"fixture.jos\xe9",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
         "fixture.jos\u{e9}",
         b"fixture.jos\xe9",
-        Code::Clean,
+        Code::Unverified,
         Code::Clean,
     ),
     (
         "fixture.jos\u{e9}",
         b"fixture.jos\xc3",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
-    ("fixture.josx", b"fixture.jos\xe9", Code::Clean, Code::Clean),
+    (
+        "fixture.josx",
+        b"fixture.jos\xe9",
+        Code::Unverified,
+        Code::Clean,
+    ),
     (
         "fixture.jos\u{9876}",
         b"fixture.jos\xe9\xa1",
-        Code::GitEmail,
+        Code::Unverified,
         Code::GitEmail,
     ),
     (
@@ -1518,18 +1639,21 @@ const INCOMPLETE: &[(&str, &[u8], Code, Code)] = &[
     (
         "fixture.jos\u{9876}x",
         b"fixture.jos\xe9x",
-        Code::Clean,
+        Code::Unverified,
         Code::Clean,
     ),
-    ("fix\u{9876}ture", b"fix\xe9ture", Code::Clean, Code::Clean),
+    (
+        "fix\u{9876}ture",
+        b"fix\xe9ture",
+        Code::Unverified,
+        Code::Clean,
+    ),
 ];
 
 #[test]
 fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult {
     let scratch = Scratch::new("incomplete")?;
     let calls = shim(&scratch.0, "incomplete", LOGGING_GREP)?;
-    // The written-down shell column is Bash 5.3's; 5.2 differs (the documented divergence).
-    let shell_is_52 = bash_version()? == "5.2";
     let mut wrong = Vec::new();
     let mut shell_wrong = Vec::new();
     let mut grep_called = Vec::new();
@@ -1544,7 +1668,7 @@ fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult 
                 }
                 continue;
             }
-            if !shell_is_52 && real != expected(*in_utf8) {
+            if real != expected(*in_utf8) {
                 shell_wrong.push((index, *in_utf8, real.clone()));
             }
             let this = case(&cmd, Some(email), None);
@@ -1578,7 +1702,7 @@ fn an_incomplete_utf8_email_is_decided_one_invocation_at_a_time() -> TestResult 
     );
     assert!(
         shell_wrong.is_empty(),
-        "the shell (Bash 5.3+) no longer answers what the table says: {shell_wrong:?}"
+        "the shell no longer answers what the table says: {shell_wrong:?}"
     );
     assert!(
         wrong.is_empty(),
@@ -1913,7 +2037,6 @@ fn wired(
             shell: ShellDialect::Bash5,
             script: Path::new("guard-destructive.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: rendered()?,
         host: Host {
@@ -2365,8 +2488,8 @@ fn the_probe_reads_the_email_as_read_user_email_does() -> TestResult {
     Ok(())
 }
 
-/// A needle whose encoded form does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the
-/// `@` entry fits, its `%40` form (three times as long) does not.
+/// A needle that does not fit one argument (`MAX_ARG_STRLEN`, a Linux limit): the `%40` form of
+/// 44,000 `@` is 132,000 bytes, so the launch fails and the matcher answers `Unverifiable`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestResult {
@@ -2374,16 +2497,500 @@ fn a_needle_whose_encoded_form_exceeds_one_argument_is_unverifiable() -> TestRes
     let locale = Locale::C;
     let env = host_env(locale, &scratch.0, None);
     let program = PathBuf::from("/usr/bin/grep");
-    let long = case(
-        "curl https://api.example.test/a",
-        None,
-        Some(&"@".repeat(44_000)),
-    );
+    // Straight at the matcher, with the `%40` form: the 1024-character cap stops the verdict
+    // first, so the argument limit is only reachable here.
+    let encoded = "%40".repeat(44_000);
     let mut matcher = HostGrep::new(Some(&program), &scratch.0, &env);
-    let code = native_with(&long, locale, &scratch.0, None, &mut matcher)?;
-    assert_eq!(code, Code::Unverified);
-    for secret in secrets_of(&long) {
-        assert!(!leaks(&shown(code, &secrets_of(&long)), &secret));
+    assert_eq!(matcher.has(encoded.as_bytes(), "x"), Err(Unverifiable));
+    Ok(())
+}
+
+const IDS_SCRIPT: &str = r#"
+set -euo pipefail
+block() { exit 1; }
+source "$1/inert-skeleton.sh"
+payload=
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+source "$1/pii-egress-bash.sh"
+cmd=$2
+export GIT_CONFIG_COUNT=0
+set +e
+( set -e; navori_inert_skeleton; navori_pii_bash_lane ) 2>&1
+rc=$?
+printf '\0%s' "$rc"
+"#;
+
+/// One invocation of the shell with `NAVORI_PERSONAL_IDS` set to raw `ids` (bytes, not a
+/// `String`) and no git email.
+fn shell_ids(
+    cmd: &str,
+    ids: &[u8],
+    locale: Locale,
+    dir: &Path,
+) -> Result<(String, u8), Box<dyn Error>> {
+    split_status(&ids_stdout(IDS_SCRIPT, cmd, ids, locale, dir)?)
+}
+
+/// The stdout of `script` (an `IDS_SCRIPT` variant) for raw `ids` and no git email.
+fn ids_stdout(
+    script: &str,
+    cmd: &str,
+    ids: &[u8],
+    locale: Locale,
+    dir: &Path,
+) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut shell = Command::new("bash");
+    shell
+        .args(["-c", script, "pii"])
+        .arg(partials())
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, locale, dir, None);
+    shell.env("NAVORI_PERSONAL_IDS", OsStr::from_bytes(ids));
+    let output = shell.output()?;
+    if !output.status.success() {
+        return Err("the isolated shell failed".into());
     }
+    Ok(output.stdout)
+}
+
+/// `IDS_SCRIPT`'s output split into the lane's text and its exit status.
+fn split_status(stdout: &[u8]) -> Result<(String, u8), Box<dyn Error>> {
+    let at = stdout.iter().rposition(|&b| b == 0).ok_or("no status")?;
+    let status = String::from_utf8(stdout[at + 1..].to_vec())?.parse::<u8>()?;
+    Ok((String::from_utf8(stdout[..at].to_vec())?, status))
+}
+
+/// The native verdict for raw `ids` and no git email.
+fn native_ids(cmd: &str, ids: &[u8], locale: Locale, dir: &Path) -> Result<Code, Box<dyn Error>> {
+    let rules = Rules::get(locale);
+    let skeleton = inert::skeleton(cmd, rules)??;
+    let program = PathBuf::from("/usr/bin/grep");
+    let env = host_env(locale, dir, None);
+    let mut matcher = HostGrep::new(Some(&program), dir, &env);
+    let ids = Secret::new(ids);
+    check(
+        cmd,
+        &skeleton,
+        rules,
+        locale,
+        &mut matcher,
+        || EmailRead::Absent,
+        Some(&ids),
+    )
+    .ok_or_else(|| "the lane is not eligible for the locale".into())
+}
+
+/// `NAVORI_PERSONAL_IDS` as raw bytes, written down: `(ids, the command carries ID, in
+/// C.UTF-8, in C)`. Independent of the Bash version and of the host's `tr` (#1699): an invalid
+/// identifier, or a line over 2 + 4 * 1024 bytes, is "could not verify" in a multibyte locale
+/// whatever its position; in C, bytes are characters and the 1024 cap alone decides.
+fn identifier_rows() -> Vec<(Vec<u8>, bool, Code, Code)> {
+    let join = |parts: &[&[u8]]| parts.join(&b','); // `,` between entries
+    let id = ID.as_bytes();
+    let long_a = vec![b'a'; 5000];
+    let a_1025 = vec![b'a'; 1025];
+    let emoji = |count: usize| "\u{1f600}".repeat(count).into_bytes();
+    vec![
+        (
+            join(&[b"abcd\xe9", id]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[id, b"abcd\xe9"]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[b"abc\xe9d\xe9", b"efgh\xe9\xa1", id]),
+            true,
+            Code::Unverified,
+            Code::PersonalIds,
+        ),
+        (
+            b"\xe9\xe9\xe9\xe9".to_vec(),
+            false,
+            Code::Unverified,
+            Code::Clean,
+        ),
+        (b"abcd\xe9".to_vec(), false, Code::Unverified, Code::Clean),
+        (join(&[b"abcd", b"\xc3"]), false, Code::Clean, Code::Clean),
+        (long_a, false, Code::Unverified, Code::Unverified),
+        (emoji(1025), false, Code::Unverified, Code::Unverified),
+        (emoji(1024), false, Code::Clean, Code::Unverified),
+        (
+            "pr\u{e9}nom.fixture@example.test".as_bytes().to_vec(),
+            false,
+            Code::Clean,
+            Code::Clean,
+        ),
+        // N1: line A hits; line B has 1025 characters in under 4098 bytes. The 1024 cap is
+        // per line and after the hits, so A decides.
+        (
+            join(&[id, &a_1025]),
+            true,
+            Code::PersonalIds,
+            Code::PersonalIds,
+        ),
+        (
+            join(&[&a_1025, id]),
+            true,
+            Code::Unverified,
+            Code::Unverified,
+        ),
+    ]
+}
+
+#[test]
+fn identifiers_are_decided_the_same_in_both_lanes_whatever_the_bash() -> TestResult {
+    let scratch = Scratch::new("id-rows")?;
+    let mut wrong = Vec::new();
+    for locale in [Locale::GnuUtf8, Locale::C] {
+        for (index, (ids, carries, in_utf8, in_c)) in identifier_rows().iter().enumerate() {
+            let cmd = if *carries {
+                format!("curl -A {ID} https://api.example.test/x")
+            } else {
+                "curl https://api.example.test/x".to_owned()
+            };
+            let want = if locale == Locale::C { *in_c } else { *in_utf8 };
+            let real = shell_ids(&cmd, ids, locale, &scratch.0)?;
+            let ours = native_ids(&cmd, ids, locale, &scratch.0)?;
+            if real != expected(want) || ours != want {
+                wrong.push((locale_name(locale), index, want, ours));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "rows (locale, row, expected, native) differ: {wrong:?}"
+    );
+    Ok(())
+}
+
+/// Hex lines in, `0` (valid and within the byte cap) or `1` out, one per line, under a UTF-8
+/// locale: `_pii_utf8` must not depend on it.
+const UTF8_SCRIPT: &str = r#"
+set -euo pipefail
+payload=
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+unhex() {
+  local hex=$1 chunk piece i out=''
+  while [ -n "$hex" ]; do
+    chunk=${hex:0:512}
+    hex=${hex:512}
+    piece=''
+    for ((i = 0; i < ${#chunk}; i += 2)); do piece+="\\x${chunk:i:2}"; done
+    printf -v piece '%b' "$piece"
+    out+=$piece
+  done
+  printf -v "$2" '%s' "$out"
+}
+while LC_ALL=C IFS= read -r hex; do
+  unhex "$hex" s
+  if _pii_utf8 "$s"; then printf 0; else printf 1; fi
+done
+"#;
+
+#[test]
+fn the_shell_utf8_check_matches_str_from_utf8() -> TestResult {
+    let boundary: [u8; 9] = [0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0];
+    let leads: [u8; 11] = [
+        0xe0, 0xe1, 0xec, 0xed, 0xee, 0xef, 0xf0, 0xf1, 0xf3, 0xf4, 0xf5,
+    ];
+    let mut samples: Vec<Vec<u8>> = (1..=255u8).map(|b| vec![b]).collect();
+    for lead in 0x80..=0xffu8 {
+        for second in [
+            0x41, 0x7f, 0x80, 0x8f, 0x90, 0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xff,
+        ] {
+            samples.push(vec![lead, second]);
+        }
+    }
+    for lead in leads {
+        for a in boundary {
+            for b in boundary {
+                samples.push(vec![lead, a, b]);
+                for c in boundary {
+                    samples.push(vec![lead, a, b, c]);
+                }
+            }
+        }
+    }
+    // A deterministic pseudo-random tail of mixed lengths, biased to the interesting bytes.
+    let mut state = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..2000 {
+        let len = 1 + (next() % 12) as usize;
+        samples.push(
+            (0..len)
+                .map(|_| match next() % 4 {
+                    0 => 0x20 + (next() % 0x5f) as u8,
+                    1 => 0x80 + (next() % 0x40) as u8,
+                    2 => 0xc0 + (next() % 0x40) as u8,
+                    _ => (1 + next() % 255) as u8,
+                })
+                .collect(),
+        );
+    }
+    // The byte cap: 4098 is in, 4099 is out, valid or not.
+    samples.push(vec![b'a'; 4098]);
+    samples.push(vec![b'a'; 4099]);
+    samples.push(["\u{1f600}".repeat(1024).as_bytes(), b"aa"].concat());
+    samples.push(["\u{1f600}".repeat(1024).as_bytes(), b"aaa"].concat());
+    let mut input = String::new();
+    for sample in &samples {
+        input.push_str(&hex(sample));
+        input.push('\n');
+    }
+    let scratch = Scratch::new("utf8-check")?;
+    let mut shell = Command::new("bash");
+    shell
+        .args(["-c", UTF8_SCRIPT, "utf8"])
+        .arg(partials())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, &scratch.0, None);
+    let mut child = shell.spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    let writer = thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let output = child.wait_with_output()?;
+    writer.join().map_err(|_| "writer panicked")??;
+    if !output.status.success() {
+        return Err("the harness shell failed".into());
+    }
+    assert_eq!(output.stdout.len(), samples.len(), "one answer per sample");
+    let diverging: Vec<usize> = samples
+        .iter()
+        .zip(&output.stdout)
+        .enumerate()
+        .filter(|(_, (sample, answer))| {
+            let valid = sample.len() <= 4098 && std::str::from_utf8(sample).is_ok();
+            (**answer == b'0') != valid
+        })
+        .map(|(index, _)| index)
+        .collect();
+    assert!(
+        diverging.is_empty(),
+        "samples {diverging:?} differ from `str::from_utf8`"
+    );
+    Ok(())
+}
+
+/// Extra personal ids after `ID` in the smaller list the growth test times; the larger list
+/// doubles it to 20k, the most that fits under `ARG_STRLEN_MAX`.
+const LINEAR_IDS: usize = 10_000;
+/// Linux's `MAX_ARG_STRLEN`: the most bytes one environment string (`NAME=value` and its NUL)
+/// may hold, or `exec` fails with `E2BIG`. macOS has no such per-string limit, so this test
+/// holds itself to Linux's.
+const ARG_STRLEN_MAX: usize = 128 * 1024;
+/// Timed rounds per list; each size keeps its cheapest round.
+const LINEAR_ROUNDS: usize = 3;
+/// Doubling the list costs ~2x the work when the lane is linear and ~4x when it is quadratic, but
+/// Bash 3.2 sits in between (see `twenty_thousand_personal_ids_never_grow_catastrophically`).
+const LINEAR_MAX_RATIO: f64 = 3.5;
+/// CPU ceiling on the larger list's cheapest round, for a lane that all but hangs: the ratio, not
+/// this ceiling, is the growth check.
+const LINEAR_HANG: Duration = Duration::from_secs(60);
+
+/// `ID` followed by `extra` four-letter ids, the shape of a long `NAVORI_PERSONAL_IDS`.
+fn personal_ids(extra: usize) -> String {
+    let mut ids = ID.to_owned();
+    for _ in 0..extra {
+        ids.push_str(",abcd");
+    }
+    ids
+}
+
+/// The CPU time of one call of the lane over `ids`, after checking its verdict: the sum of the
+/// shell's `times` (user and system, of the shell and of its children, the lane's subshell
+/// included).
+fn cpu_ids(cmd: &str, ids: &str, locale: Locale, dir: &Path) -> Result<Duration, Box<dyn Error>> {
+    let script = format!("{IDS_SCRIPT}printf '\\0'\ntimes\n");
+    let stdout = ids_stdout(&script, cmd, ids.as_bytes(), locale, dir)?;
+    let at = stdout.iter().rposition(|&b| b == 0).ok_or("no times")?;
+    let real = split_status(&stdout[..at])?;
+    assert_eq!(real, expected(Code::PersonalIds), "{}", locale_name(locale));
+    let seconds = std::str::from_utf8(&stdout[at + 1..])?
+        .split_whitespace()
+        .map(|field| -> Result<f64, Box<dyn Error>> {
+            let (minutes, seconds) = field
+                .strip_suffix('s')
+                .and_then(|field| field.split_once('m'))
+                .ok_or("unexpected `times` output")?;
+            Ok(minutes.parse::<f64>()? * 60.0 + seconds.parse::<f64>()?)
+        })
+        .sum::<Result<f64, _>>()?;
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// Doubling the personal ids does not blow up the lane's work. The work is the CPU time above a
+/// one-id baseline (shell start-up and sourcing), and each size keeps its cheapest of
+/// interleaved rounds. CPU time, not wall-clock time: under load the wall-clock ratio of the
+/// lane rose to 4.6-4.8 (1-min load at 30-37), while its CPU ratio stayed under 3.
+///
+/// 10k against 20k, not more: 40k ids is ~200 KB in one environment string, over Linux's
+/// `ARG_STRLEN_MAX`. Measured CPU ratios at 10k→20k: 2.3-2.5 under macOS `/bin/bash` 3.2, 2.0-2.3
+/// under Linux Bash 5.2. The 10k work is 0.2-1.1 s of CPU, so a 10 ms
+/// accounting resolution moves the ratio by up to ~10% in the worst case, still far from 3.5.
+///
+/// This catches catastrophic growth; it does not prove linearity. Bash 3.2 sits between linear and
+/// quadratic: its `read` loop over a here-string measured 2.4-2.9x per doubling and its array
+/// append 2.9-3.45x, while a string-append regression (#1699) measured ~3.0x. No cap separates
+/// those reliably, so 3.5 only rejects growth well past the lane's own (#1903).
+#[test]
+fn twenty_thousand_personal_ids_never_grow_catastrophically() -> TestResult {
+    let scratch = Scratch::new("linear")?;
+    let cmd = format!("curl -A {ID} https://api.example.test/x");
+    let lists = [
+        personal_ids(0),
+        personal_ids(LINEAR_IDS),
+        personal_ids(2 * LINEAR_IDS),
+    ];
+    let largest = "NAVORI_PERSONAL_IDS=".len() + lists[2].len() + 1;
+    assert!(
+        largest <= ARG_STRLEN_MAX,
+        "the largest list is {largest} bytes of environment, over Linux's {ARG_STRLEN_MAX}"
+    );
+    for locale in [Locale::GnuUtf8, Locale::C] {
+        let mut cheapest = [Duration::MAX; 3];
+        for _ in 0..LINEAR_ROUNDS {
+            for (best, ids) in cheapest.iter_mut().zip(&lists) {
+                *best = (*best).min(cpu_ids(&cmd, ids, locale, &scratch.0)?);
+            }
+        }
+        let [base, single, double] = cheapest;
+        assert!(
+            double < LINEAR_HANG,
+            "{}: {} ids took {double:?} of CPU at best",
+            locale_name(locale),
+            2 * LINEAR_IDS
+        );
+        let work = |took: Duration| took.saturating_sub(base).as_secs_f64();
+        let ratio = work(double) / work(single).max(f64::EPSILON);
+        assert!(
+            ratio < LINEAR_MAX_RATIO,
+            "{}: doubling the ids multiplied the work by {ratio:.2} \
+             (base {base:?}, {LINEAR_IDS} ids {single:?}, {} ids {double:?})",
+            locale_name(locale),
+            2 * LINEAR_IDS
+        );
+    }
+    Ok(())
+}
+
+/// `IDS_SCRIPT` for a shell that is not bash: no `set -e`/`pipefail` (zsh has no `pipefail`
+/// spelling bash shares), and zsh is NOT put in `emulate sh`, so GLOB_SUBST stays off.
+const PLAIN_IDS_SCRIPT: &str = r#"
+block() { exit 1; }
+payload=
+source "$1/inert-skeleton.sh"
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+source "$1/pii-egress-bash.sh"
+cmd=$2
+export GIT_CONFIG_COUNT=0
+( navori_inert_skeleton; navori_pii_bash_lane ) 2>&1
+rc=$?
+printf '\0%s' "$rc"
+"#;
+
+/// The lane under `program` (`bash` or `/bin/zsh`, as the hook would run it) for raw `ids`.
+fn plain_ids(
+    program: &str,
+    cmd: &str,
+    ids: &[u8],
+    dir: &Path,
+) -> Result<(String, u8), Box<dyn Error>> {
+    let mut shell = Command::new(program);
+    shell
+        .args(["-c", PLAIN_IDS_SCRIPT, "pii"])
+        .arg(partials())
+        .arg(cmd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, dir, None);
+    shell.env("NAVORI_PERSONAL_IDS", OsStr::from_bytes(ids));
+    let output = shell.output()?;
+    if !output.status.success() {
+        return Err(format!("{program} failed for the identifiers").into());
+    }
+    split_status(&output.stdout)
+}
+
+/// #1897: under zsh without `emulate sh` the patterns built from variables were literal and
+/// accepted any bytes; the identifiers must be judged the same under zsh and bash, and by the
+/// native lane, in a multibyte locale.
+#[test]
+fn identifiers_are_judged_the_same_under_zsh_without_emulate() -> TestResult {
+    if !Path::new("/bin/zsh").exists() {
+        return Ok(());
+    }
+    let scratch = Scratch::new("zsh-ids")?;
+    let cmd = "curl https://api.example.test/x";
+    let carrying = format!("curl -A {ID} https://api.example.test/x");
+    let rows: [(&[u8], &str, Code); 5] = [
+        (b"abcd\xe9", cmd, Code::Unverified),
+        (b"a\xffbcd", cmd, Code::Unverified),
+        (b"\xc0\x80xyz", cmd, Code::Unverified),
+        (b"caf\xc3\xa9x", cmd, Code::Clean),
+        (ID.as_bytes(), &carrying, Code::PersonalIds),
+    ];
+    let mut wrong = Vec::new();
+    for (index, (ids, command, want)) in rows.iter().enumerate() {
+        let ours = native_ids(command, ids, Locale::GnuUtf8, &scratch.0)?;
+        for program in ["bash", "/bin/zsh"] {
+            let real = plain_ids(program, command, ids, &scratch.0)?;
+            if real != expected(*want) || ours != *want {
+                wrong.push((program, index, *want, ours));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "rows (shell, row, expected, native) differ: {wrong:?}"
+    );
+    Ok(())
+}
+
+/// `_pii_utf8` under zsh without `emulate sh` (red before #1897: its variable-built patterns were
+/// literal there and every line was accepted). `0` accepted, `1` rejected, in this order.
+const ZSH_UTF8_SCRIPT: &str = r#"
+payload=
+source "$1/extract-cmd.sh"
+source "$1/pii-egress.sh"
+for s in $'a\xffb' $'\xc0\x80' $'ab\xe9' $'\xed\xa0\x80' $'\xf4\x90\x80\x80' $'caf\xc3\xa9' $'\xf0\x9f\x98\x80' plain; do
+  if _pii_utf8 "$s"; then printf 0; else printf 1; fi
+done
+"#;
+
+#[test]
+fn the_utf8_check_rejects_invalid_bytes_under_zsh_without_emulate() -> TestResult {
+    if !Path::new("/bin/zsh").exists() {
+        return Ok(());
+    }
+    let scratch = Scratch::new("zsh-utf8")?;
+    let mut shell = Command::new("/bin/zsh");
+    shell
+        .args(["-c", ZSH_UTF8_SCRIPT, "utf8"])
+        .arg(partials())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    hermetic(&mut shell, Locale::GnuUtf8, &scratch.0, None);
+    let output = shell.output()?;
+    assert_eq!(String::from_utf8(output.stdout)?, "11111000");
     Ok(())
 }

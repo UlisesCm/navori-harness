@@ -273,7 +273,7 @@ pub fn evaluate(
     host: &dyn Host,
 ) -> Result<Evaluation, Failure> {
     let captured = crate::shell::payload::capture(payload);
-    let stderr = capture::prepend(context.capture, payload.contains(&0), 0, Vec::new());
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |stdout: Vec<u8>| Evaluation {
         verdict: Verdict::Permit,
         stdout,

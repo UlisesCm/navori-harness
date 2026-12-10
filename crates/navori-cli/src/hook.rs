@@ -87,7 +87,7 @@ fn pre_tool_use(_: &[OsString]) -> Option<&'static str> {
 
 /// Compiled implementations. Listing one here enables nothing: the embedded manifest must also
 /// select the hook (R7), and a missing build hash never matches a manifest entry.
-pub static NATIVE_HOOKS: LazyLock<[NativeHook; 12]> = LazyLock::new(|| {
+pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
     [
         NativeHook {
             id: "subagent-no-background",
@@ -176,6 +176,14 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 12]> = LazyLock::new(|| {
             handler: Handler::Prepared(crate::pii_egress_guard_hook::prepare),
             phase: pre_tool_use,
             tool: None,
+        },
+        NativeHook {
+            id: "autonomy-guard",
+            implementation: navori_hooks::compiled::implementation_hash("autonomy-guard")
+                .unwrap_or_default(),
+            handler: Handler::Prepared(crate::autonomy_guard_hook::prepare),
+            phase: pre_tool_use,
+            tool: Some("Bash"),
         },
         NativeHook {
             id: "model-advisor",
@@ -399,15 +407,22 @@ pub fn run_with_journal<R: Read, W: Write, E: Write>(
     let Some(phase) = (handler.phase)(&invocation.args) else {
         return defer(mode, "hook mode is not ported", stderr);
     };
-    let Some(deps) = dependencies(&invocation.engine_root, hook.deps.keys()) else {
+    // Read once: the bytes that pass integrity are the same bytes a preparation inspects. The
+    // script is read first because the deps that apply are a function of those very bytes.
+    let Ok(source) = fs::read(&invocation.script) else {
+        return defer(mode, "hook integrity mismatch", stderr);
+    };
+    let Some(deps) = dependencies(
+        &invocation.engine_root,
+        hook.active_deps(&source).into_iter(),
+    ) else {
         return defer(
             mode,
             "hook dependency escapes its engine root or is unavailable",
             stderr,
         );
     };
-    // Read once: the bytes that pass integrity are the same bytes a preparation inspects.
-    let Some((source, dependency_bytes)) = read_integrity_inputs(&invocation.script, &deps) else {
+    let Ok(dependency_bytes) = deps.iter().map(fs::read).collect::<io::Result<Vec<_>>>() else {
         return defer(mode, "hook integrity mismatch", stderr);
     };
     let dependency_slices: Vec<&[u8]> = dependency_bytes.iter().map(Vec::as_slice).collect();
@@ -632,13 +647,6 @@ impl ShadowJournal for Unavailable {
     }
 
     fn complete(&self, _: &Path, _: &str, _: shadow::Comparison) {}
-}
-
-/// Script and dependency bytes, or None when any of them cannot be read.
-fn read_integrity_inputs(script: &Path, deps: &[PathBuf]) -> Option<(Vec<u8>, Vec<Vec<u8>>)> {
-    let source = fs::read(script).ok()?;
-    let dependencies = deps.iter().map(fs::read).collect::<io::Result<_>>().ok()?;
-    Some((source, dependencies))
 }
 
 /// Production CLI adapter. No unknown hook is delegated to the TS command namespace.

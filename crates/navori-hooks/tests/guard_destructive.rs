@@ -24,27 +24,8 @@ use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Install `body` at `path` as an executable that this process never held open for writing.
-/// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
-/// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY
-/// ("Text file busy"). `/bin/cp` writes the file in its own process, which never forks.
-fn install_executable(path: &std::path::Path, body: &str, mode: u32) -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut staged = path.as_os_str().to_owned();
-    staged.push(".staged");
-    let staged = std::path::PathBuf::from(staged);
-    fs::write(&staged, body)?;
-    let status = std::process::Command::new("/bin/cp")
-        .arg(&staged)
-        .arg(path)
-        .status()?;
-    fs::remove_file(&staged)?;
-    if !status.success() {
-        return Err(format!("cp exited with {status}").into());
-    }
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
-}
+mod support;
+use support::install_executable;
 
 /// The corpus asset leaves rule 1b off and every case runs outside a git repository: the only
 /// state a case may read is the empty `none` dir (Codex and Pi landing, rule 7 discards). Any
@@ -431,7 +412,6 @@ fn el_payload_crudo_llega_al_veredicto_del_shell_por_la_cascada_de_extraccion() 
                 shell: ShellDialect::Bash3,
                 script: Path::new("guard-destructive.sh"),
                 input_line: 1,
-                fallback_line: 1,
             },
             rendered: rendered.clone(),
             host,
@@ -562,7 +542,6 @@ fn plain_context() -> Result<Context<'static>, Box<dyn Error>> {
             shell: ShellDialect::Bash3,
             script: Path::new("guard-destructive.sh"),
             input_line: 1,
-            fallback_line: 1,
         },
         rendered: Rendered::from_script(&source).ok_or("rendered assignments")?,
         host: Host::default(),
@@ -960,7 +939,8 @@ fn assert_stalled_block(
 #[test]
 fn deadline_cuts_a_hung_toplevel() -> TestResult {
     for engine in [Engine::Codex, Engine::Pi] {
-        assert_stalled_block(engine, Stall::Toplevel, "echo hi", false)?;
+        // The redirect is what makes rule 6b read the project directory.
+        assert_stalled_block(engine, Stall::Toplevel, "echo hi > out.txt", false)?;
     }
     Ok(())
 }
@@ -1016,7 +996,8 @@ fn a_panicking_rule_is_an_error_never_a_permit() -> TestResult {
     let mut context = plain_context()?;
     context.engine = Engine::Codex;
     let deadline = Deadline::from_env(None, Instant::now());
-    let result = entry::evaluate_until(HARMLESS, &context, Panicky, deadline);
+    let reads_project = br#"{"tool_name":"Bash","tool_input":{"command":"echo hi > out.txt"}}"#;
+    let result = entry::evaluate_until(reads_project, &context, Panicky, deadline);
     let failure = result.err().ok_or("a panic must not permit")?;
     assert!(
         failure.0.starts_with("panic: rule exploded"),
@@ -1435,5 +1416,509 @@ fn system_holds_is_unknown_when_git_is_unusable() -> TestResult {
         0o755,
     )?;
     assert_eq!(system_holds_under(&status_fails, &repo)?, "Unknown");
+    Ok(())
+}
+
+/// #1896: the sed lane in the C locale reads raw bytes; `\xf0\x9f\x98` (a 4-byte sequence cut
+/// after three bytes) lossy-decodes to one 3-byte U+FFFD, the same length, so only validity
+/// computed on the raw bytes refuses it. Runs the real extraction, not a synthetic refusal.
+#[test]
+fn a_truncated_four_byte_command_is_refused_natively_in_the_c_locale() -> TestResult {
+    let mut context = plain_context()?;
+    context.profile = Profile {
+        extractor: Extractor::Sed,
+        locale: Locale::C,
+    };
+    let mut payload = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    payload.extend_from_slice(b"\xf0\x9f\x98");
+    payload.extend_from_slice(br#""}}"#);
+    let result = entry::evaluate(&payload, &context, &NoState);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "command is not valid UTF-8"),
+        "not refused"
+    );
+    // A complete sequence is accepted by the same lane.
+    let mut whole = br#"{"tool_name":"Bash","tool_input":{"command":"echo "#.to_vec();
+    whole.extend_from_slice("\u{1f600}".as_bytes());
+    whole.extend_from_slice(br#""}}"#);
+    assert!(entry::evaluate(&whole, &context, &NoState).is_ok());
+    Ok(())
+}
+
+/// A repository where `/dirty` holds work and every directory exists, that counts how often the
+/// project directory is asked for (`toplevel`, which Codex and Pi resolve with `git rev-parse`).
+#[derive(Default)]
+struct Tracked {
+    toplevels: std::sync::atomic::AtomicUsize,
+}
+
+impl Tracked {
+    fn toplevels(&self) -> usize {
+        self.toplevels.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Repo for Tracked {
+    fn is_dir(&self, _: &str) -> bool {
+        true
+    }
+    fn holds(&self, dir: &str, _: Loss) -> Holding {
+        if dir == "/dirty" {
+            Holding::Holds
+        } else {
+            Holding::Clear
+        }
+    }
+    fn toplevel(&self, _: &str) -> Option<String> {
+        self.toplevels
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        None
+    }
+    fn superproject(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn repo_id(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn physical(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn ignored(&self, _: &str, _: &str) -> bool {
+        false
+    }
+    fn file_size(&self, _: &str, _: &str) -> u64 {
+        0
+    }
+    fn blob_size(&self, _: &str, _: &str) -> u64 {
+        0
+    }
+    fn is_file(&self, _: &str) -> bool {
+        false
+    }
+    fn tgrep_status(&self, _: Option<&str>) -> Option<String> {
+        None
+    }
+}
+
+/// The context of the long-command tests: a glibc locale (the PII lane is measured there), a
+/// base branch, one render-owned path and `/proj` as the Claude project directory.
+fn long_context(engine: Engine) -> Result<Context<'static>, Box<dyn Error>> {
+    let mut context = plain_context()?;
+    context.engine = engine;
+    context.profile.locale = Locale::GnuUtf8;
+    context.rendered.base = "main".to_owned();
+    context.rendered.owned_paths = "CLAUDE.md".to_owned();
+    context.rendered.pi_rules = "-".to_owned();
+    context.host.claude_project_dir = Some("/proj".to_owned());
+    Ok(context)
+}
+
+/// What the host sees: verdict, the message line of stderr (the rest echoes the command) and the
+/// audit reason.
+fn answer(
+    context: &Context<'_>,
+    repo: &dyn Repo,
+    command: &str,
+) -> Result<(Verdict, String, String), Box<dyn Error>> {
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "cwd": "/dirty",
+        "tool_input": { "command": command },
+    })
+    .to_string();
+    let evaluation = entry::evaluate(payload.as_bytes(), context, repo)?;
+    let stderr = String::from_utf8(evaluation.stderr)?;
+    let reason = evaluation.audit.ok_or("audit label")?.reason;
+    Ok((
+        evaluation.verdict,
+        stderr.lines().next().unwrap_or_default().to_owned(),
+        reason,
+    ))
+}
+
+/// `command` among benign filler lines (like the bench payloads) of at least `size` chars.
+fn padded(command: &str, at: &str, size: usize, filler: &str) -> String {
+    let count = size / (filler.len() + 1) + 1;
+    let lines = vec![filler; count];
+    let cut = match at {
+        "start" => 0,
+        "end" => count,
+        _ => count / 2,
+    };
+    let mut all: Vec<&str> = lines[..cut].to_vec();
+    all.push(command);
+    all.extend_from_slice(&lines[cut..]);
+    all.join("\n")
+}
+
+const FILLERS: [&str; 3] = [
+    "echo 'navori master check' && ls /Users/x/navori-harness/packages | wc -l; cat a || true",
+    "echo 'navori master check' && ls /Users/x/navori-harness/packages | grep \"core\"; cat a || true",
+    "echo 'ñ master check' && ls /Users/x/navori-harness/packages | wc -l; cat a || true",
+];
+
+/// Every literal prefilter of the rules (spec 0072): past the fast path (> 4096 chars) a
+/// destructive segment at the start, middle or end still blocks with the message and audit
+/// reason it has alone, and its near miss still passes.
+#[test]
+fn long_commands_keep_every_verdict_at_any_position() -> TestResult {
+    // (engine, destructive, near miss, must block alone)
+    let cases: &[(Engine, &str, &str, bool)] = &[
+        (
+            Engine::Claude,
+            "git commit --no-verify -m x",
+            "git commit -m x",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "git push --no-verify origin x",
+            "git push origin x",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "git commit -n -m x",
+            "git commit -m x",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "git push --force origin main",
+            "git push origin main",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "git push -f origin main",
+            "git push --force-with-lease origin main",
+            true,
+        ),
+        (Engine::Claude, "rm -rf /", "rm -rf ./build", true),
+        (Engine::Claude, "rm -rf ~", "rm -rf ~/build/out", true),
+        (
+            Engine::Claude,
+            "rm --recursive --force /usr",
+            "rm --recursive build",
+            true,
+        ),
+        (Engine::Claude, "rm -rf $TARGET", "rm -rf target", true),
+        (Engine::Claude, "rm $TARGET -r", "rm $TARGET", true),
+        (Engine::Claude, "rm --no-preserve-root x", "rm x", true),
+        (Engine::Claude, "r\"m\" -rf /", "r\"m\" -f x", false),
+        // Rule 6d joins quoted pieces into one word: the copy verb never shows as a literal.
+        (
+            Engine::Claude,
+            "c'p' a /proj/CLAUDE.md",
+            "c'p' a /proj/notes.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "c\"\"p a /proj/CLAUDE.md",
+            "c\"\"p a /proj/notes.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "m''v x /proj/CLAUDE.md",
+            "m''v x /proj/notes.txt",
+            true,
+        ),
+        (
+            Engine::Pi,
+            "in''stall f /dirty/CLAUDE.md",
+            "in''stall f /dirty/notes.txt",
+            true,
+        ),
+        (Engine::Claude, ":(){ :|:& };:", ":() { echo; }", true),
+        (
+            Engine::Claude,
+            "dd if=/dev/zero of=/dev/sda",
+            "dd if=/dev/zero of=/tmp/x",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x > /dev/sda",
+            "echo x > /dev/null",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x > CLAUDE.md",
+            "echo x > notes.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x >| ./AGENTS.md",
+            "echo x >| ./notes.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "sed -i s/a/b/ CLAUDE.md",
+            "sed -n 1p CLAUDE.md",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "SED -I s/a/b/ CLAUDE.md; echo commit",
+            "SED -n 1p CLAUDE.md; echo commit",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "\u{17f}ed -i s/a/b/ CLAUDE.md; echo commit",
+            "\u{17f}ed -n 1p CLAUDE.md; echo commit",
+            false,
+        ),
+        (
+            Engine::Claude,
+            "echo x | tee AGENTS.md",
+            "echo x | tee out.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x | TEE AGENTS.md; echo commit",
+            "echo x | TEE out.txt; echo commit",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x > /proj/CLAUDE.md",
+            "echo x > /proj/notes.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "echo x | tee \"${CLAUDE_PROJECT_DIR}/AGENTS.md\"",
+            "echo x | tee /proj/out.txt",
+            true,
+        ),
+        (
+            Engine::Claude,
+            "cp a /proj/CLAUDE.md",
+            "cp a /proj/notes.txt",
+            true,
+        ),
+        (Engine::Claude, "mv a \"unterminated", "mv a b", true),
+        (
+            Engine::Claude,
+            "env -u; echo commit",
+            "env -i ls; echo commit",
+            true,
+        ),
+        (Engine::Claude, "git reset --hard", "git status", true),
+        (
+            Engine::Claude,
+            "git ch\"eckout\" -- .",
+            "git switch main",
+            false,
+        ),
+        (Engine::Claude, "git clean -fd", "git clean -n", true),
+        (
+            Engine::Claude,
+            "command grep -rn foo . || git restore .",
+            "command grep -rn foo . || git status",
+            true,
+        ),
+        (
+            Engine::Pi,
+            "echo x > .pi/navori.json",
+            "echo x > pi.txt",
+            true,
+        ),
+        (
+            Engine::Pi,
+            "echo x > ./.PI/settings.json",
+            "echo x > ./pi/settings.json",
+            true,
+        ),
+        (
+            Engine::Pi,
+            "rm .pi/extensions/a.ts",
+            "ls .pi/extensions",
+            true,
+        ),
+        (Engine::Pi, "pi --no-extensions", "pi --help", true),
+        (Engine::Pi, "pi -ne", "pi -n", true),
+        (
+            Engine::Pi,
+            "echo x > /dirty/CLAUDE.md",
+            "echo x > /dirty/notes.txt",
+            true,
+        ),
+    ];
+    let tracked = Tracked::default();
+    let claude = long_context(Engine::Claude)?;
+    let pi = long_context(Engine::Pi)?;
+    let mut checked = 0;
+    for (engine, bad, near, blocks) in cases {
+        let context = if *engine == Engine::Pi { &pi } else { &claude };
+        let alone = answer(context, &tracked, bad)?;
+        if *blocks {
+            assert_eq!(alone.0, Verdict::Block, "{bad:?} alone: {alone:?}");
+        }
+        let near_alone = answer(context, &tracked, near)?;
+        for at in ["start", "middle", "end"] {
+            for (index, filler) in FILLERS.iter().enumerate() {
+                // The 40k variant of every shape, one filler: size is not what changes the rules.
+                let sizes: &[usize] = if index == 0 { &[4400, 40_000] } else { &[4400] };
+                for size in sizes {
+                    let long = padded(bad, at, *size, filler);
+                    assert!(long.len() > 4096);
+                    assert_eq!(
+                        answer(context, &tracked, &long)?,
+                        alone,
+                        "{bad:?} at {at}, {size}"
+                    );
+                    let long = padded(near, at, *size, filler);
+                    let got = answer(context, &tracked, &long)?;
+                    assert_eq!(got.0, near_alone.0, "{near:?} at {at}, {size}: {got:?}");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 0);
+    Ok(())
+}
+
+/// A near miss that passes alone passes inside a long command too (not only equal to its short
+/// answer): the near misses above are plain permits.
+#[test]
+fn long_near_misses_are_permitted() -> TestResult {
+    let tracked = Tracked::default();
+    let claude = long_context(Engine::Claude)?;
+    for near in [
+        "git commit -m x",
+        "rm -rf ./build",
+        "rm -rf target",
+        "echo x > notes.txt",
+        "sed -n 1p CLAUDE.md",
+        "echo x | tee out.txt",
+        "git status",
+        "dd if=/dev/zero of=/tmp/x",
+    ] {
+        for at in ["start", "middle", "end"] {
+            let long = padded(near, at, 4400, FILLERS[0]);
+            let got = answer(&claude, &tracked, &long)?;
+            assert_eq!(got.0, Verdict::Permit, "{near:?} at {at}: {got:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Codex and Pi resolve the project directory with `git rev-parse`; a command that no rule
+/// reads it for, however long, never runs it.
+#[test]
+fn the_project_directory_is_read_only_when_a_rule_needs_it() -> TestResult {
+    let pi = long_context(Engine::Pi)?;
+    let tracked = Tracked::default();
+    let evaluate = |command: &str| answer(&pi, &tracked, command);
+    assert_eq!(evaluate("echo hi")?.0, Verdict::Permit);
+    assert_eq!(tracked.toplevels(), 0, "echo hi");
+    for filler in FILLERS {
+        for size in [4400, 40_000] {
+            assert_eq!(
+                evaluate(&padded("ls", "middle", size, filler))?.0,
+                Verdict::Permit
+            );
+            assert_eq!(tracked.toplevels(), 0, "{filler} {size}");
+        }
+    }
+    assert_eq!(
+        tracked.toplevels(),
+        0,
+        "no rule reads the project directory"
+    );
+    // A redirect (6b) and a copy verb (6d) do; they ask once, however many rules read it.
+    for (command, calls) in [("echo x > out.txt", 1), ("cp a b", 2)] {
+        evaluate(&padded(command, "end", 4400, FILLERS[0]))?;
+        assert_eq!(tracked.toplevels(), calls, "{command}");
+    }
+    Ok(())
+}
+
+/// `command` from a real work tree checked out on `branch`, with `dev` as the base: whether it
+/// blocks. The tree is a fresh `git init` (an unborn branch is enough for `symbolic-ref`).
+fn push_blocked(command: &str, branch: &str) -> Result<bool, Box<dyn Error>> {
+    let dir = std::env::temp_dir().join(format!(
+        "navori-push-base-{}-{}",
+        std::process::id(),
+        branch.replace('/', "_")
+    ));
+    fs::create_dir_all(&dir)?;
+    let cwd = dir.to_str().ok_or("temp dir")?;
+    let init = std::process::Command::new("git")
+        .args(["-C", cwd, "init", "-q"])
+        .output()?;
+    assert!(init.status.success());
+    let head = format!("refs/heads/{branch}");
+    let point = std::process::Command::new("git")
+        .args(["-C", cwd, "symbolic-ref", "HEAD", head.as_str()])
+        .output()?;
+    assert!(point.status.success());
+    let mut context = plain_context()?;
+    context.rendered.base = "dev".to_owned();
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "cwd": cwd,
+        "tool_input": { "command": command },
+    })
+    .to_string();
+    let evaluation = entry::evaluate_until(
+        payload.as_bytes(),
+        &context,
+        System,
+        Deadline::from_env(None, Instant::now()),
+    );
+    // The scratch repo this call created in the OS temp dir, named by this process.
+    fs::remove_dir_all(&dir)?;
+    Ok(evaluation?.verdict == Verdict::Block)
+}
+
+/// Spec 0076: a plain push to `main`, or with no refspec / `HEAD` from `main` or the base, is
+/// blocked; the work branch, an explicit refspec to the base (the host prompts), the base named
+/// only in a message or `--base`, and `--force-with-lease` are not.
+#[test]
+fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
+    let work = "feat/x";
+    for command in [
+        "git push origin feat/x",
+        "git push -u origin HEAD",
+        "git push",
+        "git commit -m 'merge dev into main' && git push -u origin HEAD",
+        "gh pr create --base main --title t",
+        "git push origin HEAD:feat/x",
+        "git push --force-with-lease origin dev",
+        "git push origin dev",
+        "git push origin HEAD:refs/heads/dev",
+        "git push origin \"dev\"",
+        "git commit -m x && git push origin dev",
+    ] {
+        assert!(!push_blocked(command, work)?, "{command}");
+    }
+    for command in [
+        "git push origin main",
+        "git push origin HEAD:main",
+        "git push origin x:refs/heads/main",
+        "git commit -m x && git push origin main",
+    ] {
+        assert!(push_blocked(command, work)?, "{command}");
+    }
+    for command in [
+        "git push -u origin HEAD",
+        "git push origin",
+        "git push",
+        "git commit -m x && git push origin HEAD",
+    ] {
+        assert!(push_blocked(command, "dev")?, "dev: {command}");
+        assert!(push_blocked(command, "main")?, "main: {command}");
+    }
+    assert!(!push_blocked("git push origin feat/x", "dev")?);
     Ok(())
 }

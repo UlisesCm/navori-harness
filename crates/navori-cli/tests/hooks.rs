@@ -12,6 +12,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use navori_cli::hook::{Handler, Invocation, Mode, NativeHook, run_with};
+// The children below run the real native hook to assert verdict parity, not latency (R17): the
+// knob keeps a loaded gate's probe deadline out of them (#1901, #1920). `env_clear()` drops
+// anything the parent had, so each child gets it explicitly.
+use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR};
 use navori_core::integrity::script_hash;
 use navori_core::manifest::Manifest;
 use navori_hooks::runner::{Evaluation, Failure, Verdict};
@@ -20,27 +24,8 @@ const HASH: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Install `body` at `path` as an executable that this process never held open for writing.
-/// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
-/// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY
-/// ("Text file busy"). `/bin/cp` writes the file in its own process, which never forks.
-fn install_executable(path: &std::path::Path, body: &str, mode: u32) -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut staged = path.as_os_str().to_owned();
-    staged.push(".staged");
-    let staged = std::path::PathBuf::from(staged);
-    fs::write(&staged, body)?;
-    let status = std::process::Command::new("/bin/cp")
-        .arg(&staged)
-        .arg(path)
-        .status()?;
-    fs::remove_file(&staged)?;
-    if !status.success() {
-        return Err(format!("cp exited with {status}").into());
-    }
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
-}
+mod support;
+use support::install_executable;
 
 struct Scratch(PathBuf);
 
@@ -1303,6 +1288,7 @@ mod prepared_handlers {
             .current_dir(&scratch.0)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("LC_ALL", "C")
             .env("NAVORI_AUDITS_ROOT", scratch.0.join("audit-off"))
             .env(CHILD, &path)
@@ -1419,6 +1405,7 @@ mod prepared_handlers {
             .current_dir(&project)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("LC_ALL", "C")
             .env("NAVORI_AUDITS_ROOT", &audits)
             .env(AUDIT_CHILD, &path)
@@ -1836,7 +1823,9 @@ mod journal_bridge {
             Kind::Bash => serde_json::json!({
                 "mode":"shadow", "gating":true,
                 "blocks":{"guard-destructive-base":HASH, "tgrep-search-lane":HASH},
-                "deps":{"scripts/guard-search-routing.sh":HASH}, "impl":implementation
+                "deps":{"scripts/guard-search-routing.sh":HASH},
+                "optionalBlocks":{"tgrep-search-lane":["scripts/guard-search-routing.sh"]},
+                "impl":implementation
             }),
             Kind::Web => serde_json::json!({
                 "mode":"shadow", "gating":true,
@@ -1950,6 +1939,7 @@ mod journal_bridge {
             .current_dir(&project)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env(PROBE_EXTRA_MS_VAR, PROBE_EXTRA_MS_CAP.to_string())
             .env("HOME", &project)
             .env("LC_ALL", "C")
             .env("CLAUDE_PROJECT_DIR", &project)

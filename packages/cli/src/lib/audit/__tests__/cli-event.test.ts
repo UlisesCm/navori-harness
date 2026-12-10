@@ -27,7 +27,13 @@ import {
   readAuditHeaderFromFd,
   matchesAuditHeaderIdentity,
 } from "../cli-event.ts";
-import { readChildSourceBindings, readChildSourceRegistrations } from "../discovery.ts";
+import {
+  findMarkedSessions,
+  readChildSourceBindings,
+  readChildSourceRegistrations,
+} from "../discovery.ts";
+import { parseCodexSession } from "../parse.ts";
+import { createAuditReadBudget } from "../model.ts";
 import { sessionLogPath, repoFromCwd } from "../paths.ts";
 import { normalizeOutcome } from "../model.ts";
 
@@ -182,6 +188,86 @@ function childFixture(parent = "root"): { log: string; child: string; sources: s
   return { log, child, sources };
 }
 
+/** Complete `child-source-refused` records of a root log. */
+function refusals(log: string): Array<Record<string, unknown>> {
+  return readFileSync(log, "utf-8")
+    .split("\n")
+    .filter((line) => line.includes("child-source-refused"))
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/** Source health of the root session as `navori audit` would build it from the log. */
+function hostMetadata(log: string): Record<string, unknown> | undefined {
+  const marker = findMarkedSessions("myrepo", { session: "root" })[0];
+  if (!marker || marker.logFile !== log) throw new Error("fixture marker not found");
+  const parsed = parseCodexSession("root", marker.logFile, marker.rollout, undefined, {
+    records: marker.auditLogRecords ?? [],
+    reading: marker.auditReading,
+    normalizationLoss: marker.auditNormalizationLoss,
+    budget: marker.readBudget ?? createAuditReadBudget(),
+    children: marker.childSources ?? [],
+  });
+  return parsed?.sources?.["host-metadata"] as Record<string, unknown> | undefined;
+}
+
+describe("child capture refusal record", () => {
+  /** A rollout Codex created with default modes: readable by group/others, so policy refuses it. */
+  function refusedChild(): { log: string; child: string; sources: string } {
+    const fixture = childFixture();
+    chmodSync(fixture.child, 0o644);
+    return fixture;
+  }
+
+  it("appends exactly one path-free record for an existing rollout and none for a duplicate", () => {
+    const { log, child } = refusedChild();
+    const original = readFileSync(log, "utf-8");
+    expect(captureCodexChild(repo, "root", "child", child).reason).toBe("binding-unverified");
+    const once = readFileSync(log, "utf-8");
+    expect(once.startsWith(original)).toBe(true);
+    expect(refusals(log)).toHaveLength(1);
+    expect(once.slice(original.length)).not.toContain(root);
+    expect(captureCodexChild(repo, "root", "child", child).reason).toBe("binding-unverified");
+    expect(readFileSync(log, "utf-8")).toBe(once);
+  });
+
+  it("writes nothing when the rollout does not exist yet", () => {
+    const { log, sources } = refusedChild();
+    const original = readFileSync(log, "utf-8");
+    const missing = join(sources, "rollout-not-yet.jsonl");
+    expect(captureCodexChild(repo, "root", "child", missing).ok).toBe(false);
+    expect(readFileSync(log, "utf-8")).toBe(original);
+  });
+
+  it.each([
+    ["thread", "root", "bad id"],
+    ["root", "bad/root", "child"],
+    ["thread", "root", "x".repeat(257)],
+  ])("writes nothing for an invalid %s id", (_label, rootId, threadId) => {
+    const { log, child } = refusedChild();
+    const original = readFileSync(log, "utf-8");
+    expect(captureCodexChild(repo, rootId, threadId, child).ok).toBe(false);
+    expect(readFileSync(log, "utf-8")).toBe(original);
+  });
+
+  it("shows host-metadata partial/child-capture-refused until the thread registers", () => {
+    const { log, child } = refusedChild();
+    expect(hostMetadata(log)).toBeUndefined();
+    captureCodexChild(repo, "root", "child", child);
+    expect(hostMetadata(log)).toMatchObject({
+      state: "partial",
+      reason: "child-capture-refused",
+      childCaptureRefused: 1,
+      parseErrors: 0,
+    });
+    chmodSync(child, 0o600);
+    expect(captureCodexChild(repo, "root", "child", child).registered).toBe(1);
+    const healed = hostMetadata(log);
+    expect(healed).toMatchObject({ state: "observed", parseErrors: 0 });
+    expect(healed?.reason).toBeNull();
+    expect(healed).not.toHaveProperty("childCaptureRefused");
+  });
+});
+
 describe("explicit private Codex child registration", () => {
   // Covers: R5, R8, R9, R10
   it("retains both physical revisions but only one logical capture and skips the revision retry", () => {
@@ -335,15 +421,31 @@ describe("explicit private Codex child registration", () => {
     writeFileSync(child, JSON.stringify(rec) + "\n");
     const original = readFileSync(log, "utf-8");
     const source = readFileSync(child, "utf-8");
-    expect(
-      captureCodexChild(
-        repo,
-        mode === "wrong-root" ? "other" : "root",
-        mode === "wrong-thread" ? "other" : "child",
-        child,
-      ).ok,
-    ).toBe(false);
-    expect(readFileSync(log, "utf-8")).toBe(original);
+    const result = captureCodexChild(
+      repo,
+      mode === "wrong-root" ? "other" : "root",
+      mode === "wrong-thread" ? "other" : "child",
+      child,
+    );
+    expect(result.ok).toBe(false);
+    if (mode === "wrong-root") {
+      // No private log exists for the wrong root: unsafe-target, nothing can be recorded.
+      expect(result.reason).toBe("unsafe-target");
+      expect(readFileSync(log, "utf-8")).toBe(original);
+    } else {
+      // The rollout exists and was refused: exactly one content-free record follows the log.
+      const text = readFileSync(log, "utf-8");
+      expect(text.startsWith(original)).toBe(true);
+      const found = refusals(log);
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatchObject({
+        event: "child-source-refused",
+        rootSessionId: "root",
+        threadId: mode === "wrong-thread" ? "other" : "child",
+        reason: result.reason,
+      });
+      expect(text.slice(original.length)).not.toContain(child);
+    }
     expect(readFileSync(child, "utf-8")).toBe(source);
   });
 
@@ -377,7 +479,14 @@ describe("explicit private Codex child registration", () => {
       renameSync(path, path + ".original");
       symlinkSync(path + ".original", path);
       expect(captureCodexChild(repo, "root", "child", child).ok).toBe(false);
-      expect(readFileSync(log, "utf-8")).toBe(original);
+      if (target === "source") {
+        // The log is intact and the source exists (as a link): the refusal is recorded.
+        expect(readFileSync(log, "utf-8").startsWith(original)).toBe(true);
+        expect(refusals(log)).toHaveLength(1);
+      } else {
+        // The log or its ancestors are unsafe: the append guard refuses, so nothing is recorded.
+        expect(readFileSync(log, "utf-8")).toBe(original);
+      }
       expect(readFileSync(child, "utf-8")).toBe(sourceBytes);
     },
   );
@@ -417,7 +526,8 @@ describe("explicit private Codex child registration", () => {
       conflicted: 1,
       registered: 0,
     });
-    expect(readFileSync(log, "utf-8")).toBe(original);
+    expect(readFileSync(log, "utf-8").startsWith(original)).toBe(true);
+    expect(refusals(log)).toMatchObject([{ threadId: "child", reason: "binding-conflict" }]);
   });
 
   // Covers: R9, R10

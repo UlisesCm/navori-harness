@@ -30,8 +30,7 @@ These are real `ModelsSchema` / `EffortSchema` keys (`packages/cli/src/lib/confi
 | `reviewer` | `sonnet` | `medium` | Reviews against a spec/quality gate — synthesis against a contract, not architecture from scratch. |
 | `scout` | `sonnet` | `medium` | Maps and/or investigates bounded questions; writes findings, not just file lists. |
 | `auditor` | `sonnet` | `medium` | Architectural audit (SOLID, security, performance, edge cases) — closer to judgment than synthesis; `auditor.md` explicitly says so. |
-| `publisher` | `haiku` | `low` | Drafts commits, PRs, and comments from an already approved diff — mechanical work. |
-| `scribe` | `haiku` | `low` | Serializes verified evidence into Markdown — mechanical, like publisher. |
+| `scribe` | `haiku` | `low` | Serializes verified evidence into Markdown — mechanical work. |
 
 ## Effort follows the same logic
 

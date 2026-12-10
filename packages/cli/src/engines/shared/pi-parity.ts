@@ -301,8 +301,8 @@ const hookEntries = (): Array<[string, PiParity]> => {
     h(
       "pr-publisher-confirm",
       seatbelt(
-        "the extension's tool_call handler runs the Pi copy of the script for the parent and every child: a `gh pr create` always asks (the subagent allow of the Claude copy does not apply), showing the body, bound to the sha256 of its body file. Without UI or on denial it is refused; a child (the publisher) is refused and the exact command is relayed to the parent",
-        "installed only when the publisher role is enabled; a body that is inline or unreadable is shown only as the command. Indirect shell forms bypass it",
+        "the extension's tool_call handler runs the Pi copy of the script for the parent and every child: a `gh pr create` always asks (the subagent allow of the Claude copy does not apply), showing the body, bound to the sha256 of its body file. Without UI or on denial it is refused; a child is refused and the exact command is relayed to the parent",
+        "a body that is inline or unreadable is shown only as the command. Indirect shell forms bypass it",
         "pi-extension:tool_call",
       ),
     ),
@@ -332,6 +332,12 @@ const hookEntries = (): Array<[string, PiParity]> => {
       "pii-egress-guard",
       notApplicable(
         "Claude-only: it guards WebFetch and WebSearch, which Pi does not have. Pi's `bash` is covered by the PII-egress lane inside guard-destructive (its row)",
+      ),
+    ),
+    h(
+      "critical-paths-guard",
+      notApplicable(
+        "Claude-only (HOOK_ENGINES, spec 0076 R7): it asks before an edit or write to a `project.criticalPaths` entry; Pi gets that rule as doctrine only, no hook",
       ),
     ),
     h(
@@ -443,12 +449,12 @@ const pluginEntries = (): Array<[string, PiParity]> => {
       PLUGIN_PROJECTION,
     ),
   ];
-  /** A skill extending the publisher role: prose appended to the role file Pi renders. */
-  const skillOnPublisher = (plugin: string, id: string): [string, PiParity] => [
+  /** A skill extending the `publish` skill: prose appended to the skill file Pi renders. */
+  const skillOnPublish = (plugin: string, id: string): [string, PiParity] => [
     piParityKey("plugin-skill", `${plugin}/${id}`),
     advisory(
-      "prose appended to .pi/agents/publisher.md, the role file Pi renders while the publisher role is enabled",
-      "guidance only, nothing enforces it; with the publisher role disabled no role file exists and the prose is not rendered",
+      "prose appended to .agents/skills/publish/SKILL.md, the publish skill the parent session follows",
+      "guidance only, nothing enforces it",
       PLUGIN_PROJECTION,
     ),
   ];
@@ -473,7 +479,7 @@ const pluginEntries = (): Array<[string, PiParity]> => {
   return [
     managed("acli", "acli-protocol"),
     settings("acli"),
-    skillOnPublisher("acli", "acli-comment-channel-publisher"),
+    skillOnPublish("acli", "acli-comment-channel-publisher"),
     managed("codegraph", "codegraph-search-v2"),
     mcp("codegraph"),
     settings("codegraph"),
@@ -498,7 +504,7 @@ const pluginEntries = (): Array<[string, PiParity]> => {
       ),
     ),
     settings("gh"),
-    skillOnPublisher("gh", "gh-comment-channel-publisher"),
+    skillOnPublish("gh", "gh-comment-channel-publisher"),
     managed("tgrep", "tgrep-search-v2"),
     settings("tgrep"),
     [

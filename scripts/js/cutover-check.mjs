@@ -13,6 +13,7 @@ import {
   permanentShellHook,
   permanentlyDelegated,
 } from "./rust-areas.mjs";
+import { frozenRoot } from "./frozen-ts.mjs";
 import { isMain } from "./is-main.mjs";
 
 /**
@@ -29,14 +30,14 @@ import { isMain } from "./is-main.mjs";
  *   - an open unport in `crates/ported-history.jsonl`, unless it retired a permanent shell hook;
  *   - R17: the last `bench:hooks --impl rust` report missing, not comparable or over its p95 budget,
  *     or `navori-rust --version` slower than 10 ms;
- *   - R18: the last `check:post-cutover` missing, red or over its host's budget (300 s on the
- *     reference machine, 600 s on CI).
+ *   - R18: the last `check:post-cutover` missing, red, or a CI run over the 900 s CI budget (a
+ *     local run over 400 s only warns since #1920).
  *
  * What the transitional delegation of `rust-areas.mjs` covers (amendment of R20 and T10, 23 Nov)
  * is reported apart as `transitional`, with its reason, and does not block: it is debt of 0.13.x.
  * Likewise, a p95 cell that `R17_DEBT` declares (24 Nov) is reported apart as `r17-debt`.
  *
- * The command tree is read from `packages/cli/src/cli.ts`, as the per-area inventory test does
+ * The command tree is read from `packages/cli/src/cli.ts` of the frozen TS (`bun run frozen-ts`), as the per-area inventory test does
  * (`dist/index.js` runs the CLI on import), so it runs under bun.
  */
 
@@ -50,22 +51,23 @@ export const HOOK_P95_BUDGET_MS = 5;
 
 /** Reason of the `session-start-context` cell: it runs once per session, not per tool call. */
 const ONCE_PER_SESSION =
-  "corre una vez por sesión, no por herramienta; bajar su latencia va en la spec de 0.13.x";
+  "corre una vez por sesión; tras 0072 quedan tres git en paralelo y el arranque del proceso (~2,5 ms)";
 /** Reason of the long-command cells of `guard-destructive`. */
 const GUARD_LONG_COMMANDS =
-  "deuda R17 conocida con comandos largos (0059 T8); re-firma de latencia en 0.13.1 (decisión del 19 nov)";
+  "comandos largos: tras los prefiltros de 0072 quedan el arranque (~2,5 ms) y el texto inerte compartido de shell/ (1-2 ms)";
 
 /**
- * R17 debt declared for the 0.13.0 cutover (decision of Ulises through S2, 24 Nov): the measured
- * cells the comparable run on H (997128b9, run 45535565662, initial load 1.50) left over
- * `HOOK_P95_BUDGET_MS`. One entry is one cell (engine, scenario and hook, exactly); `cutover:check`
- * reports a covered cell apart as `r17-debt` and does not block. Everything else of R17 still
- * blocks: no report, a report that is not comparable, `--version`, any uncovered cell, and a
- * declared cell over its own ceiling `maxMs`, so the debt cannot grow unnoticed.
+ * R17 debt, cell by cell (decision of Ulises through S2, 24 Nov; own budgets of spec 0072 R1, 7
+ * Dec). One entry is one cell (engine, scenario and hook, exactly); `cutover:check` reports a
+ * covered cell apart as `r17-debt` and does not block. Everything else of R17 still blocks: no
+ * report, a report that is not comparable, `--version`, any uncovered cell, and a declared cell
+ * over its own ceiling `maxMs`, so the debt cannot grow unnoticed.
  *
- * `maxMs` is the measured p95 × 1.5, rounded up, taking the slower scenario of each pair (Grep and
- * NoGrep of one command size share a ceiling): session-start-context 75.7 → 114; guard in claude
- * 6k 9.5 → 15 and 40k 12.7 → 19; in pi 6k 11.7 → 18 and 40k 15.1 → 23.
+ * `maxMs` is the worst p95 of six comparable CI runs after 0072 (runs 47982066028 and
+ * 47985394260, two runners, three runs each) × 1.5, rounded up, on the slower scenario of each pair
+ * (Grep and NoGrep of one command size share a ceiling): session-start-context 7.6 → 12 (75.7 on
+ * H); guard in claude 6k 8.7 → 14 and 40k 11.9 → 18; in pi 6k 8.0 → 13 and 40k 12.3 → 19. No cell
+ * measured within 5 ms in three consecutive runs (R6), so none left the list.
  * @type {ReadonlyArray<{ engine: string, scenario: string, hook: string, maxMs: number, reason: string }>}
  */
 export const R17_DEBT = [
@@ -73,14 +75,14 @@ export const R17_DEBT = [
     engine: "claude",
     scenario: "SessionStart",
     hook: "session-start-context.sh",
-    maxMs: 114,
+    maxMs: 12,
     reason: ONCE_PER_SESSION,
   },
   ...[
-    ["claude", "6k", 15],
-    ["claude", "40k", 19],
-    ["pi", "6k", 18],
-    ["pi", "40k", 23],
+    ["claude", "6k", 14],
+    ["claude", "40k", 18],
+    ["pi", "6k", 13],
+    ["pi", "40k", 19],
   ].flatMap(([engine, size, maxMs]) =>
     ["Grep", "NoGrep"].map((grep) => ({
       engine,
@@ -111,10 +113,22 @@ export function validateR17Debt(list) {
     seen.add(cell);
   }
 }
-/** R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest). */
-export const POST_CUTOVER_BUDGET_S = 300;
-/** R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), kept as a regression guard. */
-export const POST_CUTOVER_CI_BUDGET_S = 600;
+/**
+ * R18: `check:post-cutover`, in seconds, on the reference machine (a developer machine at rest).
+ * 400 since #1881. The temporary 500 of #1891 expired: with the #1901 probe fix and the oracle
+ * shard cap in, the gate full on dev 6d9b40b93 measured 391.6 s (`cargo test` 267 s). Since #1920
+ * it only warns in `check:post-cutover`: a shared machine is rarely at rest (578 s at load ~11
+ * with every step green), so the CI budget below is the one that turns the gate red.
+ */
+export const POST_CUTOVER_BUDGET_S = 400;
+/**
+ * R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces.
+ * 1300 since #1972 (900 since #1928, 600 before): on 7 Dec 2026 two runs went red at 904.9 s and
+ * 910.4 s with every step green (`cargo test` 652.5 s and 662.0 s), and 15 green runs of 9 Dec took
+ * 467.4-839.6 s. 1300 s keeps the ~1.45x margin over the worst run measured (910.4 s), so it still
+ * catches a gross regression without failing on runner variance.
+ */
+export const POST_CUTOVER_CI_BUDGET_S = 1300;
 
 /**
  * The R18 budget of the host that produced a `check:post-cutover` record.
@@ -277,10 +291,11 @@ export function cutoverFindings(input) {
     findings.push({ check: "R18", detail: "no check:post-cutover report" });
   else if (!input.postCutover.ok)
     findings.push({ check: "R18", detail: "the last check:post-cutover failed" });
-  else if (input.postCutover.seconds > postCutoverBudget(input.postCutover.host))
+  // Off CI the budget only warns (#1920), the same rule check:post-cutover applies.
+  else if (input.postCutover.host === "ci" && input.postCutover.seconds > postCutoverBudget("ci"))
     findings.push({
       check: "R18",
-      detail: `check:post-cutover took ${input.postCutover.seconds.toFixed(0)} s > ${postCutoverBudget(input.postCutover.host)} s`,
+      detail: `check:post-cutover took ${input.postCutover.seconds.toFixed(0)} s > ${postCutoverBudget("ci")} s`,
     });
   return findings;
 }
@@ -319,7 +334,13 @@ async function main(argv) {
     process.stderr.write("cutover-check: run it with bun (bun run cutover:check)\n");
     return 2;
   }
-  const { main: cli } = await import(pathToFileURL(join(REPO_ROOT, "packages/cli/src/cli.ts")).href);
+  // The inventory of what must be ported or delegated is the FROZEN command tree of the pin.
+  const cliTs = join(frozenRoot(), "packages", "cli", "src", "cli.ts");
+  if (!existsSync(cliTs)) {
+    process.stderr.write(`cutover-check: ${cliTs} not found; run bun run frozen-ts\n`);
+    return 2;
+  }
+  const { main: cli } = await import(pathToFileURL(cliTs).href);
   const historyText = readFileSync(join(REPO_ROOT, "crates", "ported-history.jsonl"), "utf8");
   const bin = rustBinary();
   const findings = cutoverFindings({

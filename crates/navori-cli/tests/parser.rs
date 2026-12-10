@@ -39,6 +39,28 @@ fn squash(text: &str) -> String {
     out
 }
 
+/// Roots that exist only in the native binary (spec 0073): the pinned TS lacks them, so the golden
+/// does not list them. The oracle declares the difference (`autonomy-help-roots`); here the actual
+/// help is compared without them.
+const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director"];
+
+/// `text` without the native-only roots: their name in the USAGE line and their row.
+fn without_native_roots(text: &str) -> String {
+    let mut out = text.to_owned();
+    for root in NATIVE_ONLY_ROOTS {
+        out = out.replace(&format!("|{root}"), "");
+    }
+    out.lines()
+        .filter(|line| {
+            !NATIVE_ONLY_ROOTS
+                .iter()
+                .any(|root| line.starts_with(&format!("  {root}  ")))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
 /// The golden `--help` stdout with the TS version swapped for the one of this binary.
 fn golden_root_help() -> Result<String, Box<dyn Error>> {
     let golden: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(GOLDEN)?)?;
@@ -67,7 +89,7 @@ fn golden_root_help() -> Result<String, Box<dyn Error>> {
 fn root_help_matches_cli_surface_golden() -> Result<(), Box<dyn Error>> {
     let expected = golden_root_help()?;
     assert_eq!(
-        squash(&navori_cli::help::root_help(navori_core::VERSION)),
+        without_native_roots(&squash(&navori_cli::help::root_help(navori_core::VERSION))),
         expected
     );
 
@@ -75,7 +97,10 @@ fn root_help_matches_cli_surface_golden() -> Result<(), Box<dyn Error>> {
         .arg("--help")
         .output()?;
     assert!(out.status.success());
-    assert_eq!(squash(&String::from_utf8(out.stdout)?), expected);
+    assert_eq!(
+        without_native_roots(&squash(&String::from_utf8(out.stdout)?)),
+        expected
+    );
     assert!(out.stderr.is_empty());
     Ok(())
 }

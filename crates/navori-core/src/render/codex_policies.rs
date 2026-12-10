@@ -14,13 +14,12 @@ const COMMON_WRITES: [&str; 1] = [".navori/state/handoffs/"];
 const SPEC_WRITES: [&str; 2] = [".navori/state/handoffs/", "{{sdd.specsDir}}/"];
 
 /// `ROSTER_AGENTS` ids with their `writes`, in order.
-const ROSTER_WRITES: [(&str, Option<&[&str]>); 8] = [
+const ROSTER_WRITES: [(&str, Option<&[&str]>); 7] = [
     ("orchestrator", None),
     ("implementer", None),
     ("reviewer", Some(&COMMON_WRITES)),
     ("scout", Some(&SPEC_WRITES)),
     ("auditor", Some(&SPEC_WRITES)),
-    ("publisher", Some(&COMMON_WRITES)),
     ("scribe", None),
     ("architect", Some(&SPEC_WRITES)),
 ];

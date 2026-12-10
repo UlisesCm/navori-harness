@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # Command extraction (payload → $cmd). Shared body, single source of truth.
-nv_payload_fields="tool_input.agent_type tool_input.command tool_input.subagent_type"
+nv_payload_fields="permission_mode tool_input.agent_type tool_input.command tool_input.subagent_type"
 payload_load() { :; }
 # navori:include extract-cmd
 

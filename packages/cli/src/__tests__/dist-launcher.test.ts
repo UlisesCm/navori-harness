@@ -1,13 +1,18 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -31,7 +36,21 @@ interface Launcher {
   ) => Step;
 }
 interface Install {
-  linkBinary: (options: { root: string; binary?: string; env: Env }) => string;
+  linkBinary: (options: {
+    root: string;
+    binary?: string;
+    env: Env;
+    ops?: Record<string, unknown>;
+  }) => string;
+}
+interface SelfLink {
+  selfLink: (options: {
+    root: string;
+    binary?: string;
+    env: Env;
+    uid?: number;
+    ops?: Record<string, unknown>;
+  }) => { code: number; message: string };
 }
 interface Assemble {
   PLATFORMS: string[];
@@ -92,6 +111,7 @@ const npmDir = join(repo, "packaging", "npm");
 const require = createRequire(import.meta.url);
 const launcher = require(join(npmDir, "lib", "launcher.js")) as Launcher;
 const install = require(join(npmDir, "lib", "install.js")) as Install;
+const selfLinkLib = require(join(npmDir, "lib", "self-link.js")) as SelfLink;
 const assemble = (await import(
   pathToFileURL(join(repo, "scripts", "js", "dist-assemble.mjs")).href
 )) as Assemble;
@@ -499,4 +519,160 @@ describe("ensamblado", () => {
       "/repo has uncommitted changes",
     );
   });
+});
+
+describe("navori self-link", () => {
+  const npmAgent = { npm_config_user_agent: "npm/11.20.0 node/v24" };
+  const versioned = (): string =>
+    'if [ "$1" = --version ]; then echo 9.9.9; else echo "binary $*"; fi';
+  const names = ["navori", "navori-native-hook", "navori-rust"];
+  const contents = (root: string): string[] =>
+    names.map((name) => readFileSync(join(root, "bin", name), "utf8"));
+  const leftovers = (root: string): string[] =>
+    readdirSync(join(root, "bin")).filter((entry) => entry.endsWith(".tmp"));
+  const binaryOf = (): string => {
+    const binary = join(scratch(), "navori");
+    executable(binary, versioned());
+    return binary;
+  };
+
+  it("linkBinary reemplaza los tres bins sin dejar temporales, o ninguno si un rename falla", () => {
+    const root = installed();
+    const binary = binaryOf();
+    const originals = contents(root);
+
+    let renames = 0;
+    const failing = {
+      copyFileSync,
+      chmodSync,
+      readFileSync,
+      rmSync,
+      renameSync: (from: string, to: string): void => {
+        renames += 1;
+        if (renames === 2) throw new Error("injected rename failure");
+        renameSync(from, to);
+      },
+    };
+    expect(() => install.linkBinary({ root, binary, env: npmAgent, ops: failing })).toThrow(
+      "injected rename failure",
+    );
+    expect(contents(root)).toEqual(originals);
+    expect(leftovers(root)).toEqual([]);
+
+    // staging fails before any rename (a name that already exists is never overwritten)
+    const noStage = {
+      ...failing,
+      renameSync,
+      copyFileSync: (from: string, to: string, mode?: number): void => {
+        if (to.includes("navori-rust")) throw new Error("injected copy failure");
+        copyFileSync(from, to, mode);
+      },
+    };
+    expect(() => install.linkBinary({ root, binary, env: npmAgent, ops: noStage })).toThrow(
+      "injected copy failure",
+    );
+    expect(contents(root)).toEqual(originals);
+    expect(leftovers(root)).toEqual([]);
+
+    expect(install.linkBinary({ root, binary, env: npmAgent })).toBe(`linked ${binary}`);
+    expect(contents(root)).toEqual(names.map(() => readFileSync(binary, "utf8")));
+    expect(leftovers(root)).toEqual([]);
+  });
+
+  it("rechaza cada precondicion con su mensaje y no toca ningun bin", () => {
+    const binary = binaryOf();
+    const env = npmAgent;
+    const refused = (root: string, extra: { uid?: number; binary?: string } = {}): string => {
+      const before = contents(root);
+      const result = selfLinkLib.selfLink({ root, binary, env, ...extra });
+      expect(result.code).toBe(1);
+      expect(contents(root)).toEqual(before);
+      return result.message;
+    };
+
+    // development checkout: no node_modules in the real path
+    const checkout = join(scratch(), "navori");
+    cpSync(npmDir, checkout, { recursive: true });
+    writeFileSync(join(checkout, "package.json"), `${JSON.stringify({ version: "9.9.9" })}\n`);
+    expect(refused(checkout)).toMatch(/development checkout/);
+
+    // pnpm layout
+    const pnpm = join(scratch(), "node_modules", ".pnpm", "navori@9", "node_modules", "navori");
+    mkdirSync(join(pnpm, ".."), { recursive: true });
+    cpSync(npmDir, pnpm, { recursive: true });
+    expect(refused(pnpm)).toMatch(/pnpm/);
+
+    // bin/ and its entries must not be symlinks
+    const linkedDir = installed();
+    const realDir = join(scratch(), "bin");
+    cpSync(join(linkedDir, "bin"), realDir, { recursive: true });
+    rmSync(join(linkedDir, "bin"), { recursive: true });
+    symlinkSync(realDir, join(linkedDir, "bin"));
+    expect(refused(linkedDir)).toMatch(/is a symlink/);
+    const linkedEntry = installed();
+    rmSync(join(linkedEntry, "bin", "navori-rust"));
+    symlinkSync(join(linkedEntry, "bin", "navori"), join(linkedEntry, "bin", "navori-rust"));
+    expect(refused(linkedEntry)).toMatch(/navori-rust is a symlink/);
+
+    // owner
+    const owned = installed();
+    expect(refused(owned, { uid: (lstatSync(join(owned, "bin")).uid ?? 0) + 1 })).toMatch(
+      /owned by another user/,
+    );
+
+    // read-only bin/ (skipped as root, which ignores the mode)
+    if (process.getuid?.() !== 0) {
+      const readOnly = installed();
+      chmodSync(join(readOnly, "bin"), 0o555);
+      try {
+        expect(refused(readOnly)).toMatch(/read-only/);
+      } finally {
+        chmodSync(join(readOnly, "bin"), 0o755);
+      }
+    }
+
+    // no binary, and a binary of another version
+    expect(refused(installed(), { binary: undefined as unknown as string })).toMatch(/no binary/);
+    const wrong = join(scratch(), "navori");
+    executable(wrong, "echo 1.0.0");
+    expect(refused(installed(), { binary: wrong })).toMatch(/answered 1\.0\.0, expected 9\.9\.9/);
+  });
+
+  it("selfLink enlaza los tres bins con el binario y nombra el paquete", () => {
+    const root = installed();
+    const binary = binaryOf();
+    const result = selfLinkLib.selfLink({ root, binary, env: npmAgent });
+    expect(result.code).toBe(0);
+    expect(result.message).toContain(`linked ${binary}`);
+    expect(contents(root)).toEqual(names.map(() => readFileSync(binary, "utf8")));
+    expect(leftovers(root)).toEqual([]);
+  });
+
+  // Covers: R22
+  it.runIf(launcher.PLATFORMS.includes(host))(
+    "solo el bin navori intercepta self-link; los de los hooks lo pasan al binario o salen con 127",
+    () => {
+      const withBinary = installed(versioned());
+      expect(bin(withBinary, "navori-rust", ["self-link"]).stdout).toBe("binary self-link\n");
+      expect(bin(withBinary, "navori-native-hook", ["self-link"]).stdout).toBe(
+        "binary self-link\n",
+      );
+      expect(contents(withBinary)[0]).toMatch(/^#!\/usr\/bin\/env node/);
+
+      const run = bin(withBinary, "navori", ["self-link"]);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toMatch(/^navori self-link: linked /);
+      const linked = contents(withBinary);
+      expect(linked.every((body) => body.startsWith("#!/bin/sh"))).toBe(true);
+      expect(leftovers(withBinary)).toEqual([]);
+
+      const without = installed();
+      const before = contents(without);
+      expect(bin(without, "navori-rust", ["self-link"]).status).toBe(launcher.NO_NATIVE_HOOK);
+      const refused = bin(without, "navori", ["self-link"]);
+      expect(refused.status).toBe(1);
+      expect(refused.stderr).toMatch(/no binary for this platform/);
+      expect(contents(without)).toEqual(before);
+    },
+  );
 });

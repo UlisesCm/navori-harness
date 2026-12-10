@@ -83,6 +83,8 @@ function plan(name, { root, binary, argv, env }) {
  * @param {string} root
  */
 function launch(name, root) {
+  // Only the `navori` bin answers it; the hooks' names (`navori-rust`, `navori-native-hook`) never do.
+  if (name === "navori" && process.argv[2] === "self-link") require("./self-link.js").run(root);
   const step = plan(name, { root, binary: findBinary(root), argv: process.argv.slice(2), env: process.env });
   if ("exit" in step) process.exit(step.exit);
   const result = spawnSync(step.program, step.args, { stdio: "inherit", env: step.env });

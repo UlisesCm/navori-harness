@@ -563,12 +563,7 @@ pub fn evaluate(
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |i: usize| fields.values.get(i).cloned().unwrap_or_default();
-    let mut stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let mut stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let engine = context.engine();
 
     // hook-input's project dir, then `navori_capture_child`.
@@ -649,7 +644,7 @@ pub fn evaluate(
     let mut total = String::new();
     if main_thread
         && threshold > 0
-        && subagent == "publisher"
+        && subagent == "reviewer"
         && read_first_line(host, &mark).is_empty()
         && host.on_path("node")
     {

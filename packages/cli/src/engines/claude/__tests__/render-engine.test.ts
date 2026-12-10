@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { renderClaudeEngine } from "../index.ts";
 import { renderAgentsMdEngine } from "../../agents-md/index.ts";
 import { claudeHookCommand } from "../build-settings.ts";
+import { loadNativeHooks } from "../../../lib/render/native-hook.ts";
 import { readTemplateFile } from "../../../lib/master/templates.ts";
 import { allTasks, parseTasks } from "../../../lib/spec/tasks.ts";
 import type { NavoriConfig } from "../../../lib/config/config.ts";
@@ -76,7 +77,8 @@ describe("renderClaudeEngine — first render with full config", () => {
       renderClaudeEngine(cwd, { ...CONFIG_FULL, prTarget });
       const target = prTarget ?? "main";
       const reviewer = readFileSync(join(cwd, ".claude/agents/reviewer.md"), "utf-8");
-      const publisher = readFileSync(join(cwd, ".claude/agents/publisher.md"), "utf-8");
+      // Spec 0075 R9: publishing is the `publish` skill, not a role.
+      const publisher = readFileSync(join(cwd, ".claude/skills/publish/SKILL.md"), "utf-8");
       const implementer = readFileSync(join(cwd, ".claude/agents/implementer.md"), "utf-8");
       const roleContracts: ReadonlyArray<readonly [string, readonly string[]]> = [
         [
@@ -97,7 +99,6 @@ describe("renderClaudeEngine — first render with full config", () => {
             `git diff origin/${target} --stat`,
             `navori receipt check --feature <feature> --target ${target} `,
             `--base ${target}`,
-            "base=main",
           ],
         ],
         [implementer, [`git diff --stat origin/${target}...HEAD`]],
@@ -137,7 +138,6 @@ describe("renderClaudeEngine — first render with full config", () => {
       ".claude/agents/auditor.md",
       ".claude/agents/implementer.md",
       ".claude/agents/orchestrator.md",
-      ".claude/agents/publisher.md",
       ".claude/agents/reviewer.md",
       ".claude/agents/scout.md",
     ]);
@@ -284,8 +284,14 @@ describe("renderClaudeEngine — settings.json coexist injection (DT-2 / #69)", 
     const commands = (settings.hooks.PreToolUse as Array<{ hooks: Array<{ command: string }> }>)
       .flatMap((e) => e.hooks)
       .map((h) => h.command);
+    // Without the tgrep plugin the guard is still signed natively (#1880).
     expect(commands).toContain(
-      claudeHookCommand("PreToolUse", ".claude/hooks/guard-destructive.sh"),
+      claudeHookCommand(
+        "PreToolUse",
+        ".claude/hooks/guard-destructive.sh",
+        undefined,
+        loadNativeHooks()["guard-destructive"],
+      ),
     );
     // deny/ask defensive rules injected.
     expect(settings.permissions.deny).toContain("Bash(rm -rf /)");
@@ -659,8 +665,8 @@ describe("renderClaudeEngine — dry-run", () => {
   });
 });
 
-describe("renderClaudeEngine — prTarget in the publisher agent", () => {
-  const pilotPath = () => join(cwd, ".claude/agents/publisher.md");
+describe("renderClaudeEngine — prTarget in the publish skill", () => {
+  const pilotPath = () => join(cwd, ".claude/skills/publish/SKILL.md");
 
   it("falls back to branchBase for --base when prTarget is unset", () => {
     renderClaudeEngine(cwd, CONFIG_FULL); // branchBase "main", no prTarget
@@ -715,11 +721,11 @@ describe("renderClaudeEngine — spec deliveries doctrine (spec 0044)", () => {
   // Covers: R16, R17, R26
   it("commit-only antes de PR flow", () => {
     renderClaudeEngine(cwd, CONFIG_FULL);
-    const publisher = readFileSync(join(cwd, ".claude/agents/publisher.md"), "utf-8");
-    const commitOnly = publisher.indexOf("mode: commit-only");
+    // Spec 0075 R9: the publish skill replaces the publisher role.
+    const publisher = readFileSync(join(cwd, ".claude/skills/publish/SKILL.md"), "utf-8");
+    const commitOnly = publisher.indexOf('"gateKind":"scoped"');
     expect(commitOnly).toBeGreaterThan(-1);
     expect(commitOnly).toBeLessThan(publisher.indexOf("\n## PR flow"));
-    expect(publisher).toContain('"gateKind":"scoped"');
     const reviewer = readFileSync(join(cwd, ".claude/agents/reviewer.md"), "utf-8");
     expect(reviewer).toContain("spec: <spec> E<n> M<n>");
     expect(reviewer).toContain("navori receipt gate");

@@ -1,8 +1,10 @@
-<!-- navori:managed id="planificacion" hash="448e766c" version="0.12.5" source="@navori/core" -->
+<!-- navori:managed id="planificacion" hash="4b0a410a" version="0.13.1" source="@navori/core" -->
 ## Planning tiers — classified, never chosen
 
-Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
+For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
+
+**Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/dev` sets the level; 2+/critical area → reviewed route before ready.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|

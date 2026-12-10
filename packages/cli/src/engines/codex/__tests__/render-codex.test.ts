@@ -211,17 +211,13 @@ describe("renderCodexEngine", () => {
       const reviewer = parse(
         readFileSync(join(cwd, ".codex/agents/reviewer.toml"), "utf-8"),
       ).developer_instructions;
-      const publisher = parse(
-        readFileSync(join(cwd, ".codex/agents/publisher.toml"), "utf-8"),
-      ).developer_instructions;
+      // Spec 0075 R9: publishing is the `publish` skill, not a role.
+      expect(existsSync(join(cwd, ".codex/agents/publisher.toml"))).toBe(false);
+      const publisher = readFileSync(join(cwd, ".agents/skills/publish/SKILL.md"), "utf-8");
       const implementer = parse(
         readFileSync(join(cwd, ".codex/agents/implementer.toml"), "utf-8"),
       ).developer_instructions;
-      if (
-        typeof reviewer !== "string" ||
-        typeof publisher !== "string" ||
-        typeof implementer !== "string"
-      ) {
+      if (typeof reviewer !== "string" || typeof implementer !== "string") {
         throw new Error("Rendered Codex roles must contain string developer instructions");
       }
       expect(reviewer).toContain(`git fetch origin ${target} --quiet`);
@@ -235,10 +231,10 @@ describe("renderCodexEngine", () => {
       expect(publisher).toContain(`HEAD..origin/${target}`);
       expect(publisher).toContain(`git log origin/${target}..HEAD --oneline`);
       expect(publisher).toContain(`git diff origin/${target} --stat`);
-      expect(publisher).toContain(`navori receipt check --feature <feature> --target ${target} `);
+      expect(publisher).toContain("navori receipt check --feature");
+      expect(publisher).toContain(`--target ${target} --dir`);
       expect(publisher).toContain(`--base ${target}`);
       expect(implementer).toContain(`git diff --stat origin/${target}...HEAD`);
-      expect(publisher).toContain("base=main");
     },
   );
 
@@ -1603,19 +1599,14 @@ describe("renderCodexEngine — master-plan in Codex (spec 0041 T15)", () => {
 it("anclas de entrega", () => {
   const cwd = tempRepo();
   renderCodexEngine(cwd, config());
-  const publisher = readFileSync(join(cwd, ".codex/agents/publisher.toml"), "utf-8");
+  // Spec 0075 R9: the publish skill replaces the publisher role and drops the Spec-Delivery anchors.
+  const publisher = readFileSync(join(cwd, ".agents/skills/publish/SKILL.md"), "utf-8");
   const reviewer = readFileSync(join(cwd, ".codex/agents/reviewer.toml"), "utf-8");
   const agentsMd = readFileSync(join(cwd, "AGENTS.md"), "utf-8");
-  for (const anchor of [
-    "Spec-Delivery: <spec> E<n>/<total>",
-    "git merge-base --is-ancestor",
-    "Refs #<issue>",
-    "Closes #<issue>",
-    "mode: commit-only",
-  ]) {
+  for (const anchor of ["Closes #<N>", '"gateKind":"scoped"', "## PR flow"]) {
     expect(publisher).toContain(anchor);
   }
-  expect(publisher.indexOf("mode: commit-only")).toBeLessThan(publisher.indexOf("## PR flow"));
+  expect(publisher.indexOf('"gateKind":"scoped"')).toBeLessThan(publisher.indexOf("## PR flow"));
   expect(reviewer).toContain("spec: <spec> E<n> M<n>");
   expect(reviewer).toContain("navori receipt gate");
   // #1525: the orchestrator's deliveries cycle is planTiers doctrine.

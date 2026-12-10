@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.13.0"
+version = "0.13.1"
 edition = "2024"
 rust-version = "1.99"
 publish = false
@@ -24,6 +24,11 @@ regex = "=1.13.1"
 toml = { version = "=1.1.8", default-features = false, features = ["std", "parse", "serde"] }
 # Local time for backup names, as `new Date()` reads it: `TZ`, then `/etc/localtime` (spec 0058 D24).
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# SIGINT/SIGTERM relay of the gate chain runner (spec 0070 A1); its safe iterator API only.
+signal-hook = "=0.4.6"
+# Terminal layer of the native prompts (spec 0067): raw key reads and cursor control only; no
+# `unicode-width` nor `ansi-parsing`, and no prompt library on top of it.
+console = { version = "=0.16.6", default-features = false, features = ["std"] }
 
 # Deviations need `#[allow(<lint>, reason = "...")]` at the same site (R16).
 [workspace.lints.rust]

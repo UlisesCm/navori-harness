@@ -21,7 +21,7 @@ There are two levels:
 - **Fast** — the versioned pre-commit hook (`bun hooks:install`) runs `bun check:fast` (dependency sync, format, jscpd, ast-grep), without tests. `qualityGate.fast` is `bun run check:fast`, so the agents' commit hook (`quality-gate-pre-commit.sh`, a PreToolUse hook on `git commit`) runs the same chain as the versioned pre-commit hook. CI runs format, jscpd and ast-grep inside the required `checks` job.
 - **Full** — `bun check`, described below. Since the 0.13 cutover (spec 0062 T10) it starts with `check:post-cutover` (cargo fmt, clippy and test of the workspace, the hook oracle and the artifact suites) and ends with `test:assets` (the asset, docs, shell-hook and tooling suites of `scripts/js/asset-suites.mjs`); in CI the required `checks` job runs `check:post-cutover` and the cheap checks, and the separate `asset-suites` job runs the asset suites. The frozen TS suite (`test:coverage`) is no longer part of the gate: the bullets about it below apply only when you run it by hand.
 
-1. **Run `bun check` from the monorepo root.** It is an alias for `qualityGate.full` in `navori.config.json`, the **only place** where the gate is defined. The managed blocks in `CLAUDE.md` and the command used by the `publisher` are generated from that configuration. Do not copy the gate into this or any other file: duplicate definitions drift out of sync. That has already happened (`repo-config-gate.test.ts` exists for this reason; see the end of this section).
+1. **Run `bun check` from the monorepo root.** It is an alias for `qualityGate.full` in `navori.config.json`, the **only place** where the gate is defined. The managed blocks in `CLAUDE.md` and the PR gate of the `publish` skill are generated from that configuration. Do not copy the gate into this or any other file: duplicate definitions drift out of sync. That has already happened (`repo-config-gate.test.ts` exists for this reason; see the end of this section).
 
    Watch out for these details:
    - **Use `bun run test:coverage`, not `bun test`.** It runs the same suite plus `check-coverage-floor.mjs`, which checks the threshold and catches stale entries in `KNOWN_ZERO` (modules navori ships without tests). Running only `bun test` misses this check; it has already caused a red CI run while the gate passed.
@@ -36,7 +36,7 @@ There are two levels:
 
    **Local prechecks: oxlint + jscpd 5.4.0 + ast-grep 0.45.3**; the latter two are root devDependencies pinned to exact versions. `check:dup` scans the entire repo against the versioned `.jscpd-baseline.json`. It is silent on success; on failure, it reruns in verbose mode and marks new findings as `[NEW]`. `check:dup:baseline` runs `jscpd --update-baseline`. `check:ast` runs `ast-grep test --skip-snapshot-tests && ast-grep scan` (rules in `ast-grep/rules`, tests in `ast-grep/rule-tests`, config in `sgconfig.yml`). A missing tool is an error; it is never skipped. The scripts call `./node_modules/.bin/jscpd` and `./node_modules/.bin/ast-grep` explicitly, so they fail without `bun install` even if global binaries are available. `report/` (jscpd's JSON reporter output) is in `.gitignore`.
 
-   The order of `qualityGate.full` (`bun check`) is: check:post-cutover, check:deps, format:check, check:dup, check:ast, check:links, check:render, check:assets, check:doc-budgets, check:blame-ignore, check:tests-preserved, test:assets. `check:scoped` is the static checks without check:post-cutover, check:tests-preserved and test:assets; `check:fast` (pre-commit) runs check:deps, format:check, check:dup, check:ast.
+   The order of `qualityGate.full` (`bun check`) is: check:post-cutover, check:deps, format:check, check:dup, check:ast, check:links, check:render, check:assets, check:doc-budgets, check:blame-ignore, check:tests-preserved, typecheck, test:assets. `check:scoped` is the static checks plus typecheck, without check:post-cutover, check:tests-preserved and test:assets; `check:fast` (pre-commit) runs check:deps, format:check, check:dup, check:ast.
 
    **Duplication baseline.** It has 22 fingerprints, and a test caps it with `DUP_BASELINE_CEILING = 22`. Regenerate it (`bun run check:dup:baseline`) only when a formatting change or jscpd upgrade moves an existing clone, and justify the change in the PR. When removing a clone, regenerate the baseline and lower the ceiling (ratchet). Tests are scanned too.
 
@@ -66,7 +66,7 @@ There are two levels:
 - **`check:assets:ci`** (in `EXEMPT_FROM_LOCAL_GATE`): it is the same check as `check:assets` with `--strict`. Strict mode depends on tags that CI intentionally provides and a fresh clone does not have, so the local gate would fail for an environmental reason rather than a code issue.
 - **`check:assets`** (in `EXEMPT_FROM_CI`): CI runs its stricter superset, `check:assets:ci`.
 
-A green CI run with the `full` label can stand in for the local full gate (#1492): the reviewer signs `--gate-ran ci`, the publisher opens a draft PR and marks it ready only when `navori receipt ci` verifies that run on the exact HEAD. Paths in `qualityGate.ci.untrustedPaths` and any `qualityGate` change still need the local gate; shell hook changes need the local `hooksCommand`.
+A green CI run with the `full` label can stand in for the local full gate (#1492): the reviewer signs `--gate-ran ci`, the main session opens a draft PR (`publish` skill) and marks it ready only when `navori receipt ci` verifies that run on the exact HEAD. Paths in `qualityGate.ci.untrustedPaths` and any `qualityGate` change still need the local gate; shell hook changes need the local `hooksCommand`.
 
 For **doc-only** changes (.md), `bun run format:check` and `bun run check:links` are enough; the full gate is not needed.
 **"Doc-only" means repo documentation, not assets.** A `.md` file under `packages/core/core-assets/` or `packages/plugins/*/` is a source for the rendered harness, so it triggers steps 2 and 3 (the mirror and golden snapshot) regardless of its extension.
@@ -95,6 +95,11 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
 - **Build and test with cargo as well as bun:** `cargo fmt --check`,
   `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace --locked`.
   The toolchain is pinned in `rust-toolchain.toml`.
+- **The cargo target stays in the worktree:** do not export `CARGO_TARGET_DIR` to a path outside
+  the checkout (such as `~/.cache/...`). `worktree-reclaim` removes a merged worktree together with
+  its `target/`, but nothing reclaims an external one, and those directories filled the disk
+  (#1917). One target per worktree also keeps the oracle on the right binary: it reads
+  `$CARGO_TARGET_DIR/debug/navori-rust`, so a target shared by two branches serves the wrong one.
 - **Hooks:** `crates/navori-hooks` is the source of a native hook. Its rendered copies in `.claude/hooks`
   and `.pi/navori/hooks`, their signed `navori:native-hook` header and the hashes in
   `crates/ported.json` are regenerated with `bun run rust:hooks-sync`, never by hand. After a merge
@@ -105,6 +110,24 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
   to a later PR.
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
+
+## Testing a locally built package
+
+Pack with `node scripts/js/dist-assemble.mjs ... --pack`, then install the packs into an empty directory:
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` and `--platform` take the two tarballs directly. The script installs both tarballs in one `npm install`,
+then fails, naming each path, unless the platform package binary and the three copies under
+`node_modules/navori/bin` (`navori`, `navori-rust`, `navori-native-hook`) are byte for byte `--binary`. Bins that
+pnpm keeps as JS launchers are skipped. The target must not have `node_modules`, a lockfile or declared dependencies.
+
+Two traps (#1950):
+
+- Installing only the main tarball pulls the registry's platform package when that version is already published, so the local binary never gets in.
+- Reinstalling over an existing `node_modules` leaves the copies stale: `navori`'s postinstall copies the binary once, npm does not reinstall an unchanged tarball, and `navori --version` cannot tell, since a registry binary of the same version passes.
 
 ## Rust migration branch (`navori-rust` local)
 
@@ -175,6 +198,8 @@ cd .claude/worktrees/<name> && bun install && claude   # or: pi
 - `worktree-reclaim` removes a worktree once it is clean, pushed and its PR is merged; the next task starts
   in a new one. Pi specifics: [docs/pi.md](docs/pi.md#parallel-sessions).
 
+Heavy local jobs share one lock per repo, across all its worktrees: `gate full` on a cache miss, `check:post-cutover`, `oracle:rust` and the hook oracle's replay. The lock is `<git common dir>/navori-heavy.lock`. A second job waits and prints `navori heavy-lock: waiting for "<job>" (pid, worktree, since)` on stderr, then starts when the holder ends. A holder whose pid is gone is taken over at once, regardless of age, but a live holder that hangs blocks its waiters. The holder exports `NAVORI_HEAVY_LOCK_HOLDER=<pid>` so its children pass through, and only while that pid matches the lock file. `gate fast`, `gate foreign` and cache hits never take the lock. To skip it, set `NAVORI_HEAVY_LOCK=off`; `GITHUB_ACTIONS=true` bypasses it automatically.
+
 ## Prose budget: what is capped and what is only reported
 
 All prose navori sends lives in each session's resident context, so it grows cumulatively: each session that learns something adds it, and nothing prunes it. There are **two startup surfaces**, deliberately treated differently.
@@ -205,7 +230,7 @@ This repo's own root `AGENTS.md` is the exception to "not capped": it is a whole
 
 The distinction that determines what to do about a warning is: **"your file is large" is not the same as "your file is stale."** A `CLAUDE.md` rendered by an older version can contain blocks that have since shrunk. In `bonum-webapp`, `navori render --apply` removes 1175 words (−37%) without requiring an owner decision. That is why `doctor` reports staleness first: it is the only fix that requires no decision.
 
-One last number in the report is worth remembering when writing managed prose: **each subagent reloads `CLAUDE.md` and the project rules from scratch** into its own context (Claude Code, "What loads at startup"; only `omitClaudeMd` prevents this). There is no fixed multiplier—the ticket determines how many agents run—but an implementer→reviewer→publisher cycle loads that file once per agent, in addition to the main session. **This is a Claude-specific fact, not portable across engines**: a Codex subagent starts from its own agent file with required `developer_instructions`, so the report omits this line when `engines` does not include `claude`.
+One last number in the report is worth remembering when writing managed prose: **each subagent reloads `CLAUDE.md` and the project rules from scratch** into its own context (Claude Code, "What loads at startup"; only `omitClaudeMd` prevents this). There is no fixed multiplier—the ticket determines how many agents run—but an implementer→reviewer cycle loads that file once per agent, in addition to the main session. **This is a Claude-specific fact, not portable across engines**: a Codex subagent starts from its own agent file with required `developer_instructions`, so the report omits this line when `engines` does not include `claude`.
 
 ## Hook partials and their behavior test
 

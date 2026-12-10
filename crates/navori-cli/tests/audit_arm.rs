@@ -24,38 +24,34 @@ const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Install `body` at `path` as an executable that this process never held open for writing.
-/// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
-/// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY
-/// ("Text file busy"). `/bin/cp` writes the file in its own process, which never forks.
-fn install_executable(path: &std::path::Path, body: &str, mode: u32) -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut staged = path.as_os_str().to_owned();
-    staged.push(".staged");
-    let staged = std::path::PathBuf::from(staged);
-    fs::write(&staged, body)?;
-    let status = std::process::Command::new("/bin/cp")
-        .arg(&staged)
-        .arg(path)
-        .status()?;
-    fs::remove_file(&staged)?;
-    if !status.success() {
-        return Err(format!("cp exited with {status}").into());
-    }
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
-}
+mod support;
+use support::install_executable;
 
 fn ts_cli() -> Option<PathBuf> {
+    // The frozen TS of the pin (`bun run frozen-ts`), unless `NAVORI_TS_CLI` names another dist.
     let path = std::env::var_os("NAVORI_TS_CLI").map_or_else(
-        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/cli/dist/index.js"),
+        || {
+            let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let root = std::env::var_os("NAVORI_FROZEN_TS").map_or_else(
+                || {
+                    let pin = std::fs::read_to_string(repo.join("packaging/legacy.json"))
+                        .unwrap_or_default();
+                    let pin: serde_json::Value =
+                        serde_json::from_str(&pin).unwrap_or(serde_json::Value::Null);
+                    repo.join("target/frozen-ts")
+                        .join(pin["commit"].as_str().unwrap_or("missing-pin"))
+                },
+                PathBuf::from,
+            );
+            root.join("packages/cli/dist/index.js")
+        },
         PathBuf::from,
     );
     if path.is_file() {
         Some(path)
     } else {
         eprintln!(
-            "audit_arm: {} missing; run `bun run ensure-dist`",
+            "audit_arm: {} missing; run `bun run frozen-ts`",
             path.display()
         );
         None

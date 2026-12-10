@@ -254,7 +254,7 @@ El harness que genera `navori` trae permisos seguros desde el arranque, para que
 - **Las lecturas no piden confirmación**: `git status/diff/log/show`, `ls`, `cat`, `grep`, `Read`/`Glob`/`Grep`, etc. corren sin interrumpirte.
 - **Lo destructivo pide confirmación** (`ask`): `rm -rf`, `git push --force`, `git reset --hard`, `git clean -f`, `chmod -R`, …
 - **Descartar trabajo sin commitear se bloquea** (`guard-destructive`, `exit 2`, sin aprobación posible): `git reset --hard`, `git checkout -f`, `git checkout -- .` (o `git checkout .`), `git restore <rutas>` sin `--staged`, y `git clean -f` (sin `-n`). El bloqueo depende del estado: si el árbol está limpio, no hay nada que perder y el comando pasa. Si el directorio destino no se puede inspeccionar (variable, sustitución o ruta inexistente), también bloquea. El mensaje indica la ruta para hacerlo de forma segura.
-- **El `publisher` no reescribe historia**: tras un commit fallido no ejecuta `git reset` ni reescribe commits. Reporta con `git status` y `git log -1 --stat`, y la recuperación queda para el orquestador o el usuario.
+- **Publicar no reescribe historia**: la skill `publish`, que sigue la sesión principal para hacer commits y abrir PRs, nunca ejecuta `--amend`, `reset`, `rebase`, `--force` ni `--no-verify`. Los archivos modificados ajenos se reportan, nunca se descartan.
 - **Lo catastrófico se rechaza** (`deny`): `rm -rf /`, `sudo rm`, `mkfs`, …
 - Un hook `guard-destructive` actúa como backstop adicional.
 
@@ -384,15 +384,23 @@ completo (preview salvo `--apply`).
 - `qualityGate.nativeHooks` (boolean): declara que el pre-commit nativo del proyecto ya corre `fast`; el hook `quality-gate-pre-commit` omite solo su paso de gate.
 - `plugins.<id>.nativeHook` (boolean): el hook git nativo corre el check de ese plugin, así que su hook no se registra (los scripts se siguen instalando).
 
+## Claves de config para el sandbox de Codex y la lectura de secretos
+
+Ambas son opt-in; sin ellas el render no cambia.
+
+- `codex.sandboxMode` (`"read-only"` | `"workspace-write"` | `"danger-full-access"`, por defecto `"danger-full-access"`): el `sandbox_mode` que se escribe en `.codex/config.toml`. `workspace-write` escribe además `[sandbox_workspace_write]` con `network_access = false`; el aviso de acceso total aparece solo con `danger-full-access`. Las reglas y los hooks de Codex siguen cubriendo solo comandos de terminal.
+- `permissions.denySecretReads` (boolean, por defecto `false`): agrega reglas `Read` de deny a `.claude/settings.json`: `Read(**/.env)` y `Read(**/.env.*)` (cubren `.env.local`, `.env.production`, `.env.*.local`), seguidas de las excepciones `!` `Read(!**/.env.example)`, `Read(!**/.env.sample)` y `Read(!**/.env.template)` que dejan legibles las plantillas. Claude Code trata un patrón de deny que empieza con `!` como una negación gitignore de las reglas `path` anteriores de la misma lista (ver [Permissions](https://code.claude.com/docs/en/permissions#special-characters-and--negation)); una regla allow no puede hacerlo. Las reglas cubren las herramientas de archivos de Claude (mejor esfuerzo en Grep/Glob) y los comandos Bash que Claude Code puede analizar; no son un límite del sistema operativo: para eso usa el sandbox. Solo Claude: Codex y Pi no tienen permiso de lectura por ruta, así que `render` avisa bajo Codex.
+
 ## Tope de `progress/current.md`
 
 `progress/current.md` se carga en cada sesión, así que tiene un tope. El hook pre-commit bloquea los commits de agente que lo dejan sobre el tope duro o lo hacen crecer estando ya sobre él (los commits humanos no se bloquean). `navori doctor` lo mide en bytes con los mismos topes y avisa; el hook de inicio de sesión advierte, sin bloquear, al pasar el tope suave.
 
 ## Migrando a 0.13
 
-- No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.0`. Node mínimo: sigue siendo >= 22.12.
+- No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.1`. Node mínimo: sigue siendo >= 22.12.
+- Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
 - El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`) y el postinstall lo pone en lugar de los bins de JS. Si el postinstall no corre (pnpm, `--ignore-scripts`), el lanzador de JS arranca el mismo binario. En otras plataformas, o si se omiten las dependencias opcionales, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
-- Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte: `master`, `codex`, `workspace`, `ticket`, `registry`, la mayor parte de `audit` y, hasta que se porten en 0.13.x, `init`, `add`, `configure`, `update`, `refresh`, `receipt` y la mayor parte de `gate` y `tools`.
+- Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte: `master`, `codex`, `workspace`, `ticket`, `registry`, la mayor parte de `audit` y, hasta que se porten en 0.13.x, `init`, `add`, `configure`, `update`, `refresh` y la mayor parte de `tools`.
 - Los hooks portados deciden de forma nativa en Claude Code y Pi cuando está instalado el binario de la plataforma; si no, corre su cuerpo shell renderizado, con los mismos veredictos. Los hooks renderizados llevan una línea de firma `navori:native-hook` antes del bloque gestionado.
 - `render`, `sync` y `remove` se niegan a escribir si un archivo gestionado tiene marcadores de conflicto de git y nombran los archivos; `--force` no lo evita. Resuelve el conflicto y vuelve a correr el comando.
 - `claudePlugins` en `navori.config.json` declara los plugins de Claude Code y `render` escribe `enabledPlugins` en `.claude/settings.json`.

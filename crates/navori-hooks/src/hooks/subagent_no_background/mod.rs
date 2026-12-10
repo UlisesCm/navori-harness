@@ -17,6 +17,7 @@ pub use crate::shell::capture::{CaptureContext, ShellDialect};
 pub use crate::shell::payload::{Extractor, Profile};
 
 use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::shell::inert::Rules;
 use crate::shell::{capture, payload};
 
 /// Hosts that register this hook: Codex has no subagent identity to gate on.
@@ -35,12 +36,14 @@ struct Fields {
     background: String,
     command: String,
     command_bytes: usize,
-    nul_substitutions: usize,
+    /// Whether every field is valid UTF-8 as the sed lane read it (`nv_payload_utf8`).
+    valid: bool,
 }
 
 /// `payload_load` over this hook's fields.
 fn extract(captured: &[u8], profile: Profile) -> Result<Fields, Failure> {
     let extracted = payload::extract(captured, &FIELDS, profile)?;
+    let valid = (0..FIELDS.len()).all(|index| extracted.utf8(index));
     let mut values = extracted.values.into_iter();
     let (Some(tool), Some(background), Some(command)) =
         (values.next(), values.next(), values.next())
@@ -52,7 +55,7 @@ fn extract(captured: &[u8], profile: Profile) -> Result<Fields, Failure> {
         background,
         command,
         command_bytes: extracted.bytes[2],
-        nul_substitutions: extracted.nul_substitutions,
+        valid,
     })
 }
 
@@ -113,8 +116,8 @@ fn skip(reason: &str) -> Evaluation {
 ///
 /// # Errors
 /// Returns an internal extraction or policy-initialization failure.
-pub fn evaluate(payload: &[u8], _engine: Engine, profile: Profile) -> Result<Evaluation, Failure> {
-    evaluate_captured(payload, profile).map(|(evaluation, _)| evaluation)
+pub fn evaluate(payload: &[u8], engine: Engine, profile: Profile) -> Result<Evaluation, Failure> {
+    evaluate_captured(payload, engine, profile)
 }
 
 /// Evaluate policy plus the original Bash command-substitution diagnostics without effects.
@@ -124,30 +127,60 @@ pub fn evaluate(payload: &[u8], _engine: Engine, profile: Profile) -> Result<Eva
 /// Propagates the same internal extraction/policy failures as `evaluate`; no error permits a call.
 pub fn evaluate_with_capture(
     payload: &[u8],
-    _engine: Engine,
+    engine: Engine,
     profile: Profile,
     context: CaptureContext<'_>,
 ) -> Result<Evaluation, Failure> {
-    let (mut evaluation, fields) = evaluate_captured(payload, profile)?;
-    evaluation.stderr = capture::prepend(context, payload.contains(&0), fields, evaluation.stderr);
+    let mut evaluation = evaluate_captured(payload, engine, profile)?;
+    evaluation.stderr = capture::prepend(context, payload.contains(&0), evaluation.stderr);
     Ok(evaluation)
 }
 
-/// Capture once and retain only the count of individual substitutions that dropped a NUL.
-fn evaluate_captured(payload: &[u8], profile: Profile) -> Result<(Evaluation, usize), Failure> {
+/// Capture once, then evaluate.
+fn evaluate_captured(
+    payload: &[u8],
+    engine: Engine,
+    profile: Profile,
+) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     if !captured
         .windows(b"\"agent_id\"".len())
         .any(|w| w == b"\"agent_id\"")
     {
-        return Ok((skip("sin agent_id (hilo principal)"), 0));
+        return Ok(skip("sin agent_id (hilo principal)"));
     }
     let fields = extract(&captured, profile)?;
-    Ok((evaluate_fields(&fields, profile)?, fields.nul_substitutions))
+    // The sed lane reads invalid bytes raw (LC_ALL=C), and `${#cmd}` and every grep/sed of the script
+    // misbehave on them: refuse, like the script's `nv_payload_utf8` (#1895).
+    if !fields.valid {
+        return Err(Failure("a payload field is not valid UTF-8".to_owned()));
+    }
+    let evaluation = evaluate_fields(&fields, profile, &captured, engine)?;
+    Ok(evaluation)
+}
+
+/// The script's `grep -qE` over the raw payload (#1918): the sed lane extracts only JSON strings, so
+/// the boolean `run_in_background` arrives empty. Per line, C-locale `[[:space:]]`, then `true` must
+/// end at a non-identifier byte or the line end. Inside a JSON string the key's quote is `\"`, so a
+/// quoted mention never matches; a crafted duplicate or nested key errs toward block.
+fn backgrounded_boolean(captured: &[u8]) -> Result<bool, Failure> {
+    let pattern = regex::bytes::RegexBuilder::new(
+        r#"(?-u)"run_in_background"[ \t\x0b\x0c\r]*:[ \t\x0b\x0c\r]*true([^A-Za-z0-9_]|$)"#,
+    )
+    .build()
+    .map_err(|error| Failure(format!("run_in_background pattern: {error}")))?;
+    Ok(captured
+        .split(|byte| *byte == b'\n')
+        .any(|line| pattern.is_match(line)))
 }
 
 /// Preserve the pure policy after extraction, independently of runtime diagnostic formatting.
-fn evaluate_fields(fields: &Fields, profile: Profile) -> Result<Evaluation, Failure> {
+fn evaluate_fields(
+    fields: &Fields,
+    profile: Profile,
+    captured: &[u8],
+    engine: Engine,
+) -> Result<Evaluation, Failure> {
     if fields.tool == "Monitor" {
         return Ok(result(Some("Monitor dentro de un subagente")));
     }
@@ -159,7 +192,23 @@ fn evaluate_fields(fields: &Fields, profile: Profile) -> Result<Evaluation, Fail
             "Bash run_in_background dentro de un subagente",
         )));
     }
+    if fields.background.is_empty() && backgrounded_boolean(captured)? {
+        return Ok(result(Some(
+            "Bash run_in_background dentro de un subagente",
+        )));
+    }
     if fields.command.is_empty() {
+        // No command is "nothing to inspect" only when the payload carries no command string; one
+        // the sed lane could not read fails safe, as the script's `nv_fail_safe` does (#1895).
+        if payload::unreadable(captured, "tool_input.command") {
+            return payload::unreadable_evaluation(
+                captured,
+                profile,
+                engine,
+                "subagent-no-background",
+                "tool_input.command",
+            );
+        }
         return Ok(result(None));
     }
     let length = match profile.locale {
@@ -173,6 +222,6 @@ fn evaluate_fields(fields: &Fields, profile: Profile) -> Result<Evaluation, Fail
         ))));
     }
     Ok(result(
-        inert::reason(&fields.command, profile.locale)?.as_deref(),
+        inert::reason(&fields.command, Rules::get(profile.locale))?.as_deref(),
     ))
 }

@@ -10,7 +10,9 @@ interface E2e {
   installPlan: (
     scenario: string,
     tarballs: string[],
-  ) => { argv: string[]; env: Record<string, string> };
+    prefix?: string,
+    npm?: string,
+  ) => { argv: string[]; env: Record<string, string>; files?: Record<string, string> };
   unexpectedWarnings: (output: string, expected?: string[]) => string[];
   launcherNote: (output: string) => string | undefined;
   median: (values: number[]) => number;
@@ -52,12 +54,34 @@ const verify = await load<Verify>("activation-verify.mjs");
 describe("dist-e2e", () => {
   it("instala con npm, pnpm y npm sin scripts", () => {
     const tgz = ["/e2e/pkg/main.tgz", "/e2e/pkg/platform.tgz"];
-    expect(e2e.SCENARIOS).toEqual(["npm", "pnpm", "npm-ignore-scripts"]);
+    expect(e2e.SCENARIOS).toEqual([
+      "npm",
+      "pnpm",
+      "npm-ignore-scripts",
+      "npm-allow-scripts-blocked",
+    ]);
+    // a global install into a throwaway prefix that does NOT skip scripts itself: npm's policy does
+    const blocked = e2e.installPlan("npm-allow-scripts-blocked", tgz, "/p", "/opt/npm12/bin/npm");
+    expect(blocked.argv.slice(0, 5)).toEqual([
+      "/opt/npm12/bin/npm",
+      "install",
+      "--global",
+      "--prefix",
+      "/p",
+    ]);
+    expect(blocked.argv).not.toContain("npx");
+    expect(blocked.argv).not.toContain("--ignore-scripts");
+    expect(blocked.argv.slice(-2)).toEqual(tgz);
     expect(e2e.installPlan("npm", tgz).argv).not.toContain("--ignore-scripts");
     expect(e2e.installPlan("npm-ignore-scripts", tgz).argv).toContain("--ignore-scripts");
     const pnpm = e2e.installPlan("pnpm", tgz);
     expect(pnpm.argv.slice(0, 2)).toEqual(["pnpm", "add"]);
     expect(pnpm.env.PNPM_CONFIG_DANGEROUSLY_ALLOW_ALL_BUILDS).toBe("true");
+    // #1933: the platform package comes from its tarball, never the registry copy of the version
+    expect(pnpm.files).toEqual({
+      "pnpm-workspace.yaml": `overrides:\n  navori-linux-x64: "file:${tgz[1]}"\n`,
+    });
+    expect(e2e.installPlan("npm", tgz)).not.toHaveProperty("files");
     expect(() => e2e.installPlan("bun", tgz)).toThrow(/unknown scenario/);
   });
 
@@ -88,6 +112,9 @@ describe("dist-e2e", () => {
     expect(text).toContain("FROM node:26.13.0-trixie-slim");
     expect(text).toMatch(/apt-get install .*\bjq\b/);
     expect(text).not.toMatch(/rustup|cargo/);
+    // the npm that blocks install scripts is provisioned beside the Node one, pinned, never through npx
+    expect(text).toMatch(/npm install --prefix \/opt\/npm-blocking npm@12\.2\.3/);
+    expect(text).toContain("ENV NAVORI_DIST_NPM=/opt/npm-blocking/node_modules/.bin/npm");
     expect(e2e.imageTag("26.13.0", text)).toMatch(/^navori-e2e:node26\.13\.0-[0-9a-f]{12}$/);
     expect(e2e.imageTag("26.13.0", `${text}#`)).not.toBe(e2e.imageTag("26.13.0", text));
   });

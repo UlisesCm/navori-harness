@@ -16,9 +16,9 @@ describe("Pi runtime version floor", () => {
       stripTypeScriptTypes(renderPiRuntimeVersionSource()) + "\nassertSupportedPiRuntime;",
     );
     if (typeof check !== "function") throw new Error("Missing standalone runtime check");
-    expect(() => check("1.1.0", "22.19.0")).not.toThrow();
-    expect(() => check("1.0.9", "22.19.0")).toThrow(/requires.*1\.1\.0/);
-    expect(() => check("1.1.0", "22.18.9")).toThrow(/requires Node\.js 22\.19\.0/);
+    expect(() => check("1.4.0", "22.19.0")).not.toThrow();
+    expect(() => check("1.3.9", "22.19.0")).toThrow(/requires.*1\.4\.0/);
+    expect(() => check("1.4.0", "22.18.9")).toThrow(/requires Node\.js 22\.19\.0/);
   });
 
   it("serializes independently of the function identifier", () => {
@@ -49,16 +49,16 @@ describe("Pi runtime version floor", () => {
 
   // Covers: R10
   it("accepts the pinned Pi and Node baselines and later stable versions", () => {
-    expect(() => assertSupportedPiRuntime("1.1.0", "22.19.0")).not.toThrow();
-    expect(() => assertSupportedPiRuntime("v1.2.0", "24.0.0")).not.toThrow();
-    expect(() => assertSupportedPiRuntime("1.1.0+build.1", "24.20.0")).not.toThrow();
+    expect(() => assertSupportedPiRuntime("1.4.0", "22.19.0")).not.toThrow();
+    expect(() => assertSupportedPiRuntime("v1.8.0", "24.0.0")).not.toThrow();
+    expect(() => assertSupportedPiRuntime("1.4.0+build.1", "24.20.0")).not.toThrow();
   });
 
   // Covers: R10
   it("rejects old, malformed, or prerelease Pi versions with upgrade guidance", () => {
-    for (const version of ["1.0.9", "1.1.0-beta", "unknown"]) {
+    for (const version of ["1.3.9", "1.4.0-beta", "unknown"]) {
       expect(() => assertSupportedPiRuntime(version, "22.19.0")).toThrow(
-        /requires @earendil-works\/pi-coding-agent 1\.1\.0 or later.*upgrade Pi/,
+        /requires @earendil-works\/pi-coding-agent 1\.4\.0 or later.*upgrade Pi/,
       );
     }
   });
@@ -66,7 +66,7 @@ describe("Pi runtime version floor", () => {
   // Covers: R10
   it("rejects old or malformed Node versions before checking Pi", () => {
     for (const version of ["22.18.9", "21.99.0", "unknown"]) {
-      expect(() => assertSupportedPiRuntime("1.1.0", version)).toThrow(
+      expect(() => assertSupportedPiRuntime("1.4.0", version)).toThrow(
         /requires Node\.js 22\.19\.0 or later/,
       );
     }
@@ -74,7 +74,7 @@ describe("Pi runtime version floor", () => {
 
   // Covers: R15
   it("registers nothing when the standalone extension sees an incompatible Node", () => {
-    const rt = load("1.1.0", "22.18.9");
+    const rt = load("1.4.0", "22.18.9");
     expect(rt.registrations).toEqual([]);
     expect(rt.diagnostics.join("")).toMatch(/requires Node\.js 22\.19\.0/);
     expect(rt.diagnostics.join("")).not.toMatch(/token|auth/i);
@@ -83,7 +83,7 @@ describe("Pi runtime version floor", () => {
   // Covers: R15
   it("unverified version blocks writes keeps reads", async () => {
     // Below the floor, a prerelease (even of a newer version) and an unparseable version are all unverified.
-    for (const version of ["0.87.1", "1.0.9", "1.1.0-rc.1", "1.2.0-beta.3", "invalid"]) {
+    for (const version of ["0.87.1", "1.3.9", "1.4.0-rc.1", "1.5.0-beta.3", "invalid"]) {
       const rt = load(version);
       // Only the write block: one tool_call handler and no navori_subagent.
       expect(rt.registrations).toEqual(["on:tool_call"]);
@@ -107,7 +107,7 @@ describe("Pi runtime version floor", () => {
 
   // Covers: R15
   it("a verified version keeps the full extension and still refuses powershell", async () => {
-    const rt = load("1.1.0");
+    const rt = load("1.4.0");
     expect(rt.registrations).toContain("tool:navori_subagent");
     expect(rt.registrations.filter((name) => name === "on:tool_call")).toHaveLength(1);
     const result = await rt.call("tool_call", { toolName: "powershell", input: {} }, rt.ctx());
@@ -121,7 +121,7 @@ describe("Pi runtime version floor", () => {
       {} as Record<string, string>,
       { NAVORI_PI_CHILD_DEPTH: "1", NAVORI_PI_CHILD_ROLE: "scout" },
     ]) {
-      const rt = load("1.1.0", "22.19.0", env);
+      const rt = load("1.4.0", "22.19.0", env);
       rt.setActive(["read", "powershell", "edit"]);
       const ctx = rt.ctx();
       await rt.callAll("session_start", { type: "session_start", reason: "startup" }, ctx);

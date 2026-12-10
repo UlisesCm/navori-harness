@@ -1,0 +1,125 @@
+[
+  {
+    "id": "retire-strip-user-text",
+    "ref": "#1610",
+    "introducedBy": "f1d3cc9ece3b75edcd8ea8eaab0716c22e56d51a",
+    "reason": "A retired or orphaned managed file with the user's text next to its block is cut around (stripped) instead of deleted, and an open block is kept; the pinned TS deletes the file. A disabled plugin script (8.5, #1929) follows the same route. retireDecision, the shared criterion, was born after the pin.",
+    "kind": "module",
+    "tests": [
+      "claude_md_parity",
+      "codex_orphans_parity",
+      "harness_files_parity",
+      "pi_engine_parity",
+      "render_claude",
+      "retirements_parity"
+    ],
+    "rustTests": [
+      "crates/navori-oracle-tests/tests/ownership_parity.rs::retire_decision_matches_the_recorded_ts_answers",
+      "crates/navori-core/src/render/removable.rs::removable_user_line_strips_and_keeps_the_text",
+      "crates/navori-core/src/render/removable.rs::removable_malformed_marker_keeps_the_file",
+      "crates/navori-core/src/render/retirements.rs::retired_files_with_the_users_text_are_stripped",
+      "crates/navori-core/src/render/retirements.rs::disabled_script_with_user_text_is_stripped_not_removed",
+      "crates/navori-core/src/render/claude_md.rs::cierre_sesion_context_file_with_a_user_line_is_stripped",
+      "crates/navori-core/src/render/codex_orphans.rs::codex_orphans_agent_toml_with_a_user_line_is_stripped",
+      "crates/navori-core/src/render/pi_engine.rs::pi_engine_orphan_hook_with_a_user_line_is_stripped"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "autonomia-block-and-director-skill",
+    "ref": "spec 0073",
+    "introducedBy": "a62af1e2084a66cddb3a7860b2cce9b9fde65a4c",
+    "reason": "With autonomy.mode orchestrated (spec 0073 E4) Rust renders the autonomia managed block (an equality condition in the core asset table, with its own doc-budget ceiling) and the director skill on every engine; the pinned TS roster and asset table have neither (its doc-budget table already carries the autonomia ceiling). Without the key, or with off or routine, the plan and the output are unchanged.",
+    "kind": "module",
+    "tests": [
+      "plan_parity",
+      "harness_plan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/plan.rs::equality_condition_matches_only_the_exact_string",
+      "crates/navori-core/src/render/plan.rs::autonomia_renders_to_every_engine_only_when_orchestrated",
+      "crates/navori-core/src/render/plan.rs::autonomia_block_stays_within_its_ceiling",
+      "crates/navori-core/src/render/harness_plan.rs::director_skill_is_planned_on_every_engine_only_when_orchestrated",
+      "crates/navori-core/src/render/retirements.rs::director_skill_is_removed_when_the_mode_drops_below_orchestrated",
+      "crates/navori-core/src/render/retirements.rs::an_edited_director_skill_stays_with_a_note",
+      "crates/navori-core/src/render/claude_md.rs::autonomia_context_file_is_retired_when_the_mode_drops",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_claude",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_codex",
+      "crates/navori-oracle-tests/tests/acceptance_0073.rs::step_9_lowering_the_mode_retires_the_doctrine_on_pi"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "uncorrelated-names-differs",
+    "ref": "#1930",
+    "introducedBy": "7b5a5fabfe92addc334f5bcccd638bde8f60ee69",
+    "reason": "A changed-after-review warning names the identity fields that changed ('; differs: base'), so the cause is not deduced by hand; the pinned TS prints the correlation only.",
+    "kind": "module",
+    "tests": [
+      "plan_resume_parity",
+      "receipt_review_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/handoff/review_evidence.rs::uncorrelated_message_names_the_fields_that_differ"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "autonomy-help-roots",
+    "ref": "spec 0073",
+    "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
+    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have.",
+    "kind": "cli",
+    "cases": {
+      "surface:--help": "sha256:3f7ef3b5d79a4aa2fe3e3cb7932be92235678f932f26fd3923febea7f01a5909"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "obsolete-publisher-keys-doctor-cli",
+    "kind": "cli",
+    "rustOnly": true,
+    "ref": "spec 0075 R9",
+    "introducedBy": "03051a25a1c4056da8278e6def1a34ec7b3e5261",
+    "reason": "doctor lists the retired publisher keys (harness.publisher and its model/effort entries) as obsolete keys with no effect; the frozen TS retired the role but never gained that note, and it will not.",
+    "rustTests": [
+      "crates/navori-core/src/diagnose/doctor_assets.rs::the_publisher_keys_are_listed_as_obsolete_and_a_clean_config_is_silent"
+    ],
+    "cases": {
+      "doctor:no-session-state-en": "sha256:5e23936c4a68a7b88d3bb54e01fbd8f14313e374dee02e9808d6804536296bf5",
+      "doctor:no-session-state-es": "sha256:93d5a44911fd5691929f7af3732aaedfd01d13eead19c20edafe4e52ea7cc8eb"
+    }
+  },
+  {
+    "id": "conflict-markers-render-all",
+    "ref": "spec 0071",
+    "introducedBy": "0ca48a360b4a72b71091985d28a5fdfa8fd65f0a",
+    "reason": "R5d: in render --all a repo whose managed files carry unresolved git conflict markers (#1660) is an error row (status error, detail 'render refused: ...' flattened to one line with the files, exit 1) and nothing is written there (the registry's cached name of that repo is not refreshed either); the pinned TS refreshes that name and renders over the markers as user text and reports written. The single-repo render already refuses.",
+    "kind": "cli",
+    "cases": {
+      "all:conflict-row": "sha256:b492b1fbaa34e58161f540118427e64cdb6edf4ea338c2460cb5781dfdcb44c1",
+      "all:conflict-row-apply": "sha256:aae23664e635c87adb18e8b53fe5c986c031ffa9b50094cec5949da6b650ff47"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/render.rs::render_all_conflict_markers_are_an_error_row_and_write_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "pi-source-hash-ownership",
+    "ref": "spec 0071 R6",
+    "introducedBy": "d158bf5f97c67493481302e4543b1a6d562b8db9",
+    "reason": "Rust decides ownership of .pi/extensions/navori.ts by its content hash alone and never spawns Node; the TS also parses the payload with Node's stripTypeScriptTypes. A source whose hash is right but that does not parse is owned by Rust and foreign for the TS. A CI test parses the rendered extension over its real input variants instead.",
+    "kind": "module",
+    "tests": [
+      "pi_owned_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
+    ],
+    "rustOnly": true
+  }
+]

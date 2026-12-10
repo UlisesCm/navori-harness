@@ -71,6 +71,10 @@ pub trait Host {
     fn list(&self, dir: &str) -> Option<Vec<Vec<u8>>>;
     /// `git args` with stderr discarded: `$?` and stdout, `None` when git cannot run.
     fn git(&self, args: &[&str]) -> Option<(i32, Vec<u8>)>;
+    /// Several read-only `git` calls, answered in order. Hosts may run them concurrently.
+    fn git_all(&self, calls: &[&[&str]]) -> Vec<Option<(i32, Vec<u8>)>> {
+        calls.iter().map(|args| self.git(args)).collect()
+    }
     /// `$(navori --version 2>/dev/null || true)`.
     fn navori_version(&self) -> Vec<u8>;
     /// The `node -e` block of the Codex resume branch, run when `node` is on `PATH`.
@@ -313,7 +317,8 @@ fn session_sections(context: &Context<'_>, host: &dyn Host) -> Result<Sections, 
         match host.session_context(&context.notice_reserve.0)? {
             Some(called) => {
                 status = called.status;
-                out = called.stdout;
+                // `$(...)` strips trailing newlines; hosts hand the bytes back raw.
+                out = substitution(called.stdout);
                 if status != 0 {
                     diag = substitution(called.stderr);
                 }
@@ -473,12 +478,7 @@ pub fn evaluate(
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |i: usize| fields.values.get(i).cloned().unwrap_or_default();
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
 
     let sections = session_sections(context, host)?;
     let notice = resolve_notice(&sections.notice, context.notice_reserve.1);
@@ -537,11 +537,20 @@ pub fn evaluate(
         ctx.add("navori: esta sesión arranca justo después de una compactación — el detalle turno-a-turno ya se resumió. Si no persististe un resumen de sesión antes de compactar, hazlo AHORA con lo que quede: guarda el resumen con tu herramienta de memoria y/o anota en progress/current.md las decisiones y los bugs con causa raíz de esta sesión.".as_bytes());
     }
 
-    if host
-        .git(&["rev-parse", "--is-inside-work-tree"])
-        .is_some_and(|(status, _)| status == 0)
-    {
-        let branch = match host.git(&["rev-parse", "--abbrev-ref", "HEAD"]) {
+    let mut facts = host
+        .git_all(&[
+            &["rev-parse", "--is-inside-work-tree"],
+            &["rev-parse", "--abbrev-ref", "HEAD"],
+            &["log", "--oneline", "-15"],
+        ])
+        .into_iter();
+    let (inside, branch_call, log_call) = (
+        facts.next().flatten(),
+        facts.next().flatten(),
+        facts.next().flatten(),
+    );
+    if inside.is_some_and(|(status, _)| status == 0) {
+        let branch = match branch_call {
             Some((0, out)) => substitution(out),
             Some((_, out)) => substitution(cat(&[&out, b"?\n"])),
             None => b"?".to_vec(),
@@ -554,11 +563,7 @@ pub fn evaluate(
         } else {
             ctx.add(format!("Branch: {branch}  (base: {base})").as_bytes());
         }
-        let log = substitution(
-            host.git(&["log", "--oneline", "-15"])
-                .map(|(_, o)| o)
-                .unwrap_or_default(),
-        );
+        let log = substitution(log_call.map(|(_, o)| o).unwrap_or_default());
         if !log.is_empty() {
             let body = fenced(
                 "Recent commits (subjects are written by whoever committed them):",

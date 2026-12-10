@@ -54,7 +54,7 @@ Hay dos niveles:
 
 1. **`bun check` desde la raíz del monorepo.** Es un alias de `qualityGate.full` en
    `navori.config.json`, que es **el único lugar** donde vive el gate: de ahí salen los bloques
-   managed de `CLAUDE.md` y el comando que corre el `publisher`. No lo transcribas aquí ni
+   managed de `CLAUDE.md` y el gate de PR de la skill `publish`. No lo transcribas aquí ni
    en ningún otro archivo — una segunda copia es una copia que se desincroniza, y ya pasó
    (`repo-config-gate.test.ts` existe por eso; ver el detalle al final de esta sección).
 
@@ -232,6 +232,12 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
 - **Build y pruebas con cargo, además de bun:** `cargo fmt --check`,
   `cargo clippy --workspace --all-targets -- -D warnings` y `cargo test --workspace --locked`.
   El toolchain está fijado en `rust-toolchain.toml`.
+- **El target de cargo se queda en el worktree:** no exportes `CARGO_TARGET_DIR` a una ruta fuera
+  del checkout (como `~/.cache/...`). `worktree-reclaim` borra un worktree mergeado junto con su
+  `target/`, pero nada reclama uno externo, y esas carpetas llenaron el disco (#1917). Un target
+  por worktree además mantiene al oráculo en el binario correcto: lee
+  `$CARGO_TARGET_DIR/debug/navori-rust`, así que un target compartido por dos ramas sirve el
+  equivocado.
 - **Hooks:** `crates/navori-hooks` es la fuente de un hook nativo. Sus copias renderizadas en
   `.claude/hooks` y `.pi/navori/hooks`, su cabecera firmada `navori:native-hook` y los hashes de
   `crates/ported.json` se regeneran con `bun run rust:hooks-sync`, nunca a mano. Después de un merge
@@ -242,6 +248,25 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
   queda para un PR posterior.
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
+
+## Probar un paquete construido localmente
+
+Empaqueta con `node scripts/js/dist-assemble.mjs ... --pack` y luego instala los paquetes en un directorio vacío:
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` y `--platform` reciben los dos tarballs directamente. El script instala ambos tarballs en un solo
+`npm install` y luego falla, nombrando cada ruta, salvo que el binario del paquete de plataforma y las tres copias en
+`node_modules/navori/bin` (`navori`, `navori-rust`, `navori-native-hook`) sean idénticas byte a byte a `--binary`.
+Los bins que pnpm deja como lanzadores JS se omiten. El destino no debe tener `node_modules`, lockfile ni
+dependencias declaradas.
+
+Dos trampas (#1950):
+
+- Instalar solo el tarball principal trae el paquete de plataforma del registro cuando esa versión ya está publicada, así que el binario local nunca entra.
+- Reinstalar sobre un `node_modules` existente deja las copias obsoletas: el postinstall de `navori` copia el binario una sola vez, npm no reinstala un tarball sin cambios y `navori --version` no lo detecta, porque un binario del registro de la misma versión pasa.
 
 ## Rama de migración a Rust (`navori-rust` local)
 
@@ -377,7 +402,7 @@ ninguna decisión.
 Un último número que el reporte nombra y conviene tener presente al escribir prosa managed: **cada
 subagente recarga `CLAUDE.md` + las project rules desde cero** en su propio contexto (Claude Code,
 "What loads at startup"; solo `omitClaudeMd` lo evita). No hay multiplicador fijo —el ticket decide
-cuántos agentes corren— pero un ciclo implementer→reviewer→publisher paga ese archivo una vez por
+cuántos agentes corren— pero un ciclo implementer→reviewer paga ese archivo una vez por
 agente, además de la sesión principal. **Es un hecho de Claude, no portable**: un subagente de
 Codex se lanza desde su propio archivo de agente con `developer_instructions` obligatorias, así que
 el reporte omite esa línea cuando `engines` no incluye `claude`.

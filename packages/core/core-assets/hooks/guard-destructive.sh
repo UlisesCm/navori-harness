@@ -41,7 +41,7 @@ set -euo pipefail
 # Command extraction (payload → $cmd). Shared body, single source of truth.
 # A missing JSON parser used to make this guard wave every command through; the
 # shared extractor falls back to sed so it still inspects the command.
-nv_payload_fields="agent_type cwd hook_event_name tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
+nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
 # navori:include extract-cmd
 payload_load
@@ -102,6 +102,47 @@ navori_audit_on_exit() {
   return 0
 }
 trap navori_audit_on_exit EXIT
+
+# UTF-8 BOUNDARY (#1874) — never evaluate a command whose bytes are not valid UTF-8. Every
+# byte-sensitive tool below misbehaves on them: BSD `grep` returns 1 on an invalid line (the rule
+# never matches), BSD `tr` truncates at the bad byte, BSD `sed` dies under `set -e` (exit 1, which
+# Claude treats as non-blocking) and GNU `sed` leaks JSON junk into the command. The native hook
+# refuses the same input (`entry.rs` "command is not valid UTF-8" -> `runner.rs` safe_failure), so
+# this answers byte for byte like it: Claude gets an `ask` on stdout (exit 0), Codex/Pi a reason on
+# stderr (exit 2). Trade-off, accepted: on invalid input a call that a rule would have blocked is
+# now an `ask` on Claude, in exchange for closing the cells where it was silently allowed.
+# `nv_utf8_valid` (the `extract-cmd` partial) does the check; this site speaks.
+if ! nv_utf8_valid "$cmd"; then
+  nv_utf8_reason="navori: guard-destructive could not evaluate this call (command is not valid UTF-8); confirm it manually"
+  if [ "$nv_engine" = claude ]; then
+    navori_audit_verdict="ask"
+    navori_audit_reason=""
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_utf8_reason"
+    exit 0
+  fi
+  echo "$nv_utf8_reason" >&2
+  navori_audit_verdict="block"
+  navori_audit_reason=""
+  exit 2
+fi
+
+# UNREADABLE COMMAND (#1895) — an empty `$cmd` is "nothing to inspect" only when the payload has no
+# command string. If it has one that this lane could not read (`\uXXXX`, an invalid escape), waving
+# it through would let any rule be bypassed with a control character. Same convention as
+# `gate-ask.sh`: ask where the host shows a hook ask, exit 2 everywhere else; the native
+# `payload::unreadable_evaluation` answers byte for byte like this.
+if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
+  nv_safe_failure_plan guard-destructive "tool_input.command could not be read without jq or node" 1
+  navori_audit_reason=""
+  if [ "$nv_sf_ask" = 1 ]; then
+    navori_audit_verdict="ask"
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
+    exit 0
+  fi
+  echo "$nv_sf_reason" >&2
+  navori_audit_verdict="block"
+  exit 2
+fi
 
 if [ -z "$cmd" ]; then
   navori_audit_verdict="skip"
@@ -451,6 +492,57 @@ if [ -n "$push_seg" ] \
   && ! printf '%s' "$push_seg" | grep -qE 'force-with-lease' \
   && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:]]|\$)"; then
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
+fi
+
+# 2b. A plain `git push` (reason `push-base`) that lands on `main` or on the base branch from it:
+#     (a) any refspec whose destination is `main` (`origin main`, `HEAD:main`, `x:refs/heads/main`);
+#     (b) no refspec, or `HEAD` as the source, while the current branch of the worktree the command
+#         acts on is `main` or the base — the case the allow rule `git push -u origin HEAD` lets by.
+#     An explicit refspec to the base from another branch (`origin dev`) is NOT blocked here: it is
+#     not allow-listed, so the host prompts. NOT covered, also left to the prompt: --force-with-lease
+#     segments (rule 2 exempts them), a `-o` option value read as the remote, and implicit pushes
+#     under push.default=upstream. Same push-segment scope as rule 2.
+if [ -n "$push_seg" ]; then
+  while IFS= read -r nv_ps; do
+    [ -n "$nv_ps" ] || continue
+    case "$nv_ps" in *force-with-lease*) continue ;; esac
+    nv_ps_rest=$(printf '%s' "$nv_ps" \
+      | sed -E 's/^git([[:space:]]+-[a-zA-Z-]+(=[^[:space:]]+)?([[:space:]]+[^-][^[:space:]]*)?)*[[:space:]]+push([[:space:]]|$)//' \
+      | tr -d "\"'")
+    nv_ps_pos=0
+    nv_ps_refs=0
+    nv_ps_head=0
+    nv_ps_hit=0
+    # One word per line: zsh does not word-split an unquoted $var, so no `for … in $var`.
+    nv_ps_words=$(printf '%s' "$nv_ps_rest" | tr -s '[:space:]' '\n')
+    while IFS= read -r nv_ps_w; do
+      case "$nv_ps_w" in -*|"") continue ;; esac
+      nv_ps_pos=$((nv_ps_pos + 1))
+      [ "$nv_ps_pos" -ge 2 ] || continue
+      nv_ps_refs=$((nv_ps_refs + 1))
+      nv_ps_dst=${nv_ps_w#+}
+      nv_ps_dst=${nv_ps_dst##*:}
+      nv_ps_dst=${nv_ps_dst#refs/heads/}
+      if [ "$nv_ps_dst" = HEAD ]; then
+        nv_ps_head=1
+      elif [ "$nv_ps_dst" = main ]; then
+        nv_ps_hit=1
+      fi
+    done <<EOF_NV_W
+$nv_ps_words
+EOF_NV_W
+    if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
+      nv_ps_wt=$(navori_worktree)
+      nv_ps_cur=""
+      if [ -n "$nv_ps_wt" ]; then nv_ps_cur=$(git -C "$nv_ps_wt" symbolic-ref --short -q HEAD 2>/dev/null || true); fi
+      if [ "$nv_ps_cur" = "$base" ] || [ "$nv_ps_cur" = main ]; then nv_ps_hit=1; fi
+    fi
+    if [ "$nv_ps_hit" = 1 ]; then
+      block "push to the base branch '${base}'" push-base "push the work branch; the base only receives merges."
+    fi
+  done <<EOF_NV_PS
+$push_seg
+EOF_NV_PS
 fi
 
 # 3. rm -rf with variable indirection or absolute home/system roots that static
@@ -869,8 +961,8 @@ if [ "$nv_engine" = pi ]; then
     block "pi --no-extensions starts an agent without Navori's guards (no extension, no bridge, no hooks)" unspecified
   fi
   if [ "$nv_pi_rules" != "-" ]; then
-    _pr_segs=$(printf '%s' "$segments" | tr -d "'\"" | tr -s '[:blank:]' ' ')
-    while IFS= read -r _seg; do
+    _pr_segs=$(printf '%s' "$segments" | LC_ALL=C tr -d "'\"" | LC_ALL=C tr -s '[:blank:]' ' ')
+    while LC_ALL=C IFS= read -r _seg; do
       _seg=${_seg# }
       _seg=${_seg% }
       [ -n "$_seg" ] || continue
@@ -1001,7 +1093,7 @@ if [ -n "$_dsc_cands" ]; then
   _dsc_home=$(payload_field cwd 2>/dev/null || true)
   [ -n "$_dsc_home" ] || _dsc_home=$PWD
   _dsc_cur=$_dsc_home
-  while IFS= read -r _seg; do
+  while LC_ALL=C IFS= read -r _seg; do
     case "$_seg" in
       'cd' | 'cd '*)
         _dsc_arg=${_seg#cd}
@@ -1016,7 +1108,7 @@ if [ -n "$_dsc_cands" ]; then
     _dsc_dir=$_dsc_cur
     _dsc_c=0 _dsc_sub="" _dsc_want="" _dsc_kind=""
     _dsc_hard=0 _dsc_staged=0 _dsc_wt=0 _dsc_force=0 _dsc_dry=0 _dsc_all=0 _dsc_dot=0
-    while IFS= read -r _t; do
+    while LC_ALL=C IFS= read -r _t; do
       [ -n "$_t" ] || continue
       _dsc_c=$((_dsc_c + 1))
       [ "$_dsc_c" -gt 1 ] || continue   # the `git` word itself

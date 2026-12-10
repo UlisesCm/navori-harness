@@ -55,11 +55,18 @@ function foreignContent(): string {
   return "# escrito a mano por el usuario\n";
 }
 
-function navoriContent(id: string, version: string): string {
-  return injectManagedSection("", id, "cuerpo\n", {
-    version,
-    source: "@navori/core",
-  }).output;
+/** An agent `.toml` carries shell-style markers, like the engine writes it (#1610 reads them by extension). */
+function navoriContent(id: string, version: string, style: "shell" | "html" = "html"): string {
+  return injectManagedSection(
+    "",
+    id,
+    "cuerpo\n",
+    {
+      version,
+      source: "@navori/core",
+    },
+    style,
+  ).output;
 }
 
 describe("collectOrphans (shared) via Codex — shape 'file': .codex/agents (R39, R41)", () => {
@@ -93,7 +100,7 @@ describe("collectOrphans (shared) via Codex — shape 'file': .codex/agents (R39
   it("SÍ borra un .toml propio de navori que ya no está en el plan (comportamiento previo, sin reporte)", () => {
     mkdirSync(join(cwd, ".codex/agents"), { recursive: true });
     const path = join(cwd, ".codex/agents", "ya-no-existe.toml");
-    writeFileSync(path, navoriContent("ya-no-existe", readCliVersion()), "utf-8");
+    writeFileSync(path, navoriContent("ya-no-existe", readCliVersion(), "shell"), "utf-8");
 
     const result = renderCodexEngine(cwd, CONFIG);
 

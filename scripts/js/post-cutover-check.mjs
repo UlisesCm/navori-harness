@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { postCutoverBudget } from "./cutover-check.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { frozenStepEnv } from "./frozen-ts.mjs";
+import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 
 /**
  * Spec 0062 T8 (R18; D17 of 0057): `bun run check:post-cutover`, the full gate with the
@@ -20,8 +22,9 @@ import { isMain } from "./is-main.mjs";
  *
  * It writes `.navori/state/bench/post-cutover-<stamp>.json` and `post-cutover-latest.json`
  * (`{ ok, host, seconds, budgetSeconds, steps }`), which `cutover:check` reads, and exits 1 when a
- * step fails or the whole run exceeds its host's R18 budget: 300 s on the reference machine, 600 s
- * on CI (`GITHUB_ACTIONS=true`).
+ * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 1300 s R18 CI budget (900 s until #1972).
+ * Locally the 400 s budget only warns (#1920): on a shared developer machine wall-clock time
+ * measures the machine's load as much as the suite, and CI enforces the budget on every PR.
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -104,8 +107,15 @@ export const STEPS = [
   { name: "check:doc-budgets", cmd: "bun", args: ["run", "check:doc-budgets"] },
 ];
 
-/** Parallel processes for the hook oracle: one per available core. */
-export const ORACLE_SHARDS = availableParallelism();
+/**
+ * Most hook-oracle shards at once. Each case also starts the native binary and its bash probes,
+ * so one shard per core (10 on the reference machine) exhausted the native host-fact probe
+ * deadline and turned cases into "native runtime deferred"; 5 shards ran clean (#1699).
+ */
+export const ORACLE_MAX_SHARDS = 5;
+
+/** Parallel processes for the hook oracle: one per available core, at most `ORACLE_MAX_SHARDS`. */
+export const ORACLE_SHARDS = Math.min(availableParallelism(), ORACLE_MAX_SHARDS);
 
 /**
  * The host whose R18 budget applies.
@@ -127,9 +137,16 @@ export function stepInvocations(step, shards = ORACLE_SHARDS) {
   return Array.from({ length: shards }, (_, i) => [...step.args, "--shard", `${i + 1}/${shards}`]);
 }
 
-/** Whether a run is within R18: every step green and the total under the budget. */
-export function postCutoverOk(steps, seconds, budget = postCutoverBudget("reference")) {
-  return steps.every((s) => s.status === 0) && seconds <= budget;
+/**
+ * Whether a run passes R18: every step green and, on CI, the total under the budget. Off CI the
+ * budget does not decide the verdict (#1920); `main` prints a warning instead.
+ * @param {{ status: number }[]} steps
+ * @param {number} seconds
+ * @param {number} budget
+ * @param {"ci" | "reference"} host
+ */
+export function postCutoverOk(steps, seconds, budget = postCutoverBudget("reference"), host = "reference") {
+  return steps.every((s) => s.status === 0) && (host !== "ci" || seconds <= budget);
 }
 
 /**
@@ -152,6 +169,14 @@ async function main(argv) {
   const keepGoing = argv.includes("--keep-going");
   const host = postCutoverHost();
   const budget = postCutoverBudget(host);
+  // Prepare the frozen TS before cargo and outside the R18 clock (CI restores it from cache).
+  let frozenEnv;
+  try {
+    frozenEnv = frozenStepEnv();
+  } catch (err) {
+    process.stderr.write(`frozen-ts: ${err instanceof Error ? err.message : String(err)}\n`);
+    return 1;
+  }
   const started = process.hrtime.bigint();
   const steps = [];
   for (const step of STEPS) {
@@ -159,7 +184,7 @@ async function main(argv) {
     const shardNote = invocations.length > 1 ? ` (${invocations.length} shards)` : "";
     process.stdout.write(`check:post-cutover: ${step.name}${shardNote}\n`);
     const t0 = process.hrtime.bigint();
-    const options = { cwd: join(REPO_ROOT, step.cwd ?? "."), env: { ...process.env, ...step.env?.() } };
+    const options = { cwd: join(REPO_ROOT, step.cwd ?? "."), env: { ...process.env, ...frozenEnv, ...step.env?.() } };
     const statuses = await Promise.all(invocations.map((args) => runOnce(step.cmd, args, options)));
     const status = statuses.find((code) => code !== 0) ?? 0;
     steps.push({ name: step.name, status, seconds: Number(process.hrtime.bigint() - t0) / 1e9 });
@@ -167,7 +192,7 @@ async function main(argv) {
   }
   const seconds = Number(process.hrtime.bigint() - started) / 1e9;
   const complete = steps.length === STEPS.length;
-  const ok = postCutoverOk(steps, seconds, budget) && complete;
+  const ok = postCutoverOk(steps, seconds, budget, host) && complete;
   const result = {
     generatedAt: new Date().toISOString(),
     ok,
@@ -186,6 +211,10 @@ async function main(argv) {
   process.stdout.write(
     `check:post-cutover: ${ok ? "green" : "red"} in ${seconds.toFixed(1)} s (budget ${budget} s)\n`,
   );
+  if (host !== "ci" && seconds > budget)
+    process.stdout.write(
+      `check:post-cutover: warning: over the ${budget} s local budget; CI enforces R18, so check the machine's load before blaming the suite\n`,
+    );
   return ok ? 0 : 1;
 }
 
@@ -193,5 +222,8 @@ const USAGE = "usage: node scripts/js/post-cutover-check.mjs [--keep-going]\n  R
 
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
-  process.exitCode = await main(process.argv.slice(2));
+  // #1944: heavy local job; the shards and the cargo steps nest under this lock.
+  process.exitCode = await withHeavyLock({ cwd: REPO_ROOT, job: "check:post-cutover" }, () =>
+    main(process.argv.slice(2)),
+  );
 }

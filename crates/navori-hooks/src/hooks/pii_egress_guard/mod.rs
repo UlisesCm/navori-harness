@@ -70,34 +70,43 @@ fn text_of<'a>(tool: &str, url: &'a str, query: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The subshell `pii_web_check` past the gate: its exit status as a [`Code`] and the number of
-/// field reads that dropped a NUL (one Bash 5 warning each). Every failure is `Unverified`.
-fn check(captured: &[u8], profile: Profile, probe: &dyn Probe) -> (Code, usize) {
+/// The subshell `pii_web_check` past the gate: its exit status as a [`Code`]. Every failure is
+/// `Unverified`.
+fn check(captured: &[u8], profile: Profile, probe: &dyn Probe) -> Code {
     let Ok(fields) = payload::extract(captured, &FIELDS, profile) else {
-        return (Code::Unverified, 0);
+        return Code::Unverified;
     };
-    let nul = fields.nul_substitutions;
     let unreadable = fields
         .values
         .iter()
-        .zip(&fields.bytes)
-        .any(|(value, bytes)| *bytes != value.len() || value.contains('\0'));
+        .enumerate()
+        .any(|(index, value)| !fields.utf8(index) || value.contains('\0'));
     if unreadable {
-        return (Code::Unverified, nul);
+        return Code::Unverified;
     }
     let field = |index: usize| fields.values.get(index).map_or("", String::as_str);
     let Some(text) = text_of(field(TOOL_NAME), field(URL), field(QUERY)) else {
-        return (Code::Clean, nul);
+        // An empty URL or query is "nothing to check" only when the payload carries none; one the
+        // sed lane could not read is "could not verify" (#1895), as `pii_web_check` exits 1.
+        let path = match field(TOOL_NAME) {
+            "WebFetch" if field(URL).is_empty() => "tool_input.url",
+            "WebSearch" if field(QUERY).is_empty() => "tool_input.query",
+            _ => return Code::Clean,
+        };
+        return if payload::unreadable(captured, path) {
+            Code::Unverified
+        } else {
+            Code::Clean
+        };
     };
     let mut matcher = probe.matcher();
-    let code = pii_egress::verdict(
+    pii_egress::verdict(
         text,
         || probe.email(),
         probe.ids(),
         profile.locale,
         &mut *matcher,
-    );
-    (code, nul)
+    )
 }
 
 /// Serializes the swap of the process-wide panic hook: two overlapping swaps would restore each
@@ -134,23 +143,20 @@ fn gated(captured: &[u8]) -> bool {
 pub fn evaluate(payload: &[u8], context: &Context<'_>, probe: &dyn Probe) -> Evaluation {
     let captured = payload::capture(payload);
     let raw_nul = payload.contains(&0);
-    let diagnostics = |substitutions: usize| {
-        capture::prepend(context.capture, raw_nul, substitutions, Vec::new())
-    };
+    let diagnostics = || capture::prepend(context.capture, raw_nul, Vec::new());
     if !gated(&captured) {
         return Evaluation {
             verdict: Verdict::Permit,
             stdout: Vec::new(),
-            stderr: diagnostics(0),
+            stderr: diagnostics(),
             audit: Some(AuditLabel {
                 verdict: "skip",
                 reason: "no network gate".to_owned(),
             }),
         };
     }
-    let (code, nul) =
-        quietly(|| check(&captured, context.profile, probe)).unwrap_or((Code::Unverified, 0));
-    let mut stderr = diagnostics(nul);
+    let code = quietly(|| check(&captured, context.profile, probe)).unwrap_or(Code::Unverified);
+    let mut stderr = diagnostics();
     let (verdict, label, reason) = match code {
         Code::Clean => (
             Verdict::Permit,

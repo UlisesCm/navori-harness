@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "cases": [
+    {"id": "cli:autonomy-root", "fixture": "empty", "args": ["autonomy", "--help"], "native": true, "note": "native-only root (0073): the pinned TS has no autonomy command", "known": {"issue": "spec 0073", "kinds": ["stdout"], "why": "navori autonomy (spec 0073) is a native-only root: Rust runs it, the frozen TS has no such command and answers with its usage."}},
+    {"id": "cli:autonomy-status", "fixture": "empty", "args": ["autonomy", "status"], "native": true, "note": "native-only command (0073): the pinned TS has no autonomy command", "known": {"issue": "spec 0073", "kinds": ["exit", "stdout", "stderr"], "why": "navori autonomy (spec 0073) is a native-only command: Rust runs it, the frozen TS answers 'Unknown command autonomy' with exit 1."}}
+  ]
+}

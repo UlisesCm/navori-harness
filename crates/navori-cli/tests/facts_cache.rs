@@ -2,7 +2,9 @@
 use navori_cli::facts_cache::{
     FactsCache, MAX_AGE_MS, jq_init_present, key, lookup, now_ms, stamp,
 };
-use navori_cli::hook_facts::{Source, collect_cached, collect_cached_traced};
+use navori_cli::hook_facts::{
+    PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR, Source, collect_cached, collect_cached_traced,
+};
 use navori_hooks::hooks::subagent_no_background;
 use navori_hooks::hooks::subagent_no_background::prepare::{Facts, Limits, Output, Request};
 use navori_hooks::runner::Engine;
@@ -17,32 +19,14 @@ use std::time::Duration;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-/// Install `body` at `path` as an executable that this process never held open for writing.
-/// Tests run on parallel threads that fork: a write descriptor open here at that moment lives
-/// on in the forked child until its exec, and running `path` in that window fails with ETXTBSY
-/// ("Text file busy"). `/bin/cp` writes the file in its own process, which never forks.
-fn install_executable(path: &std::path::Path, body: &str, mode: u32) -> TestResult {
-    use std::os::unix::fs::PermissionsExt as _;
-    let mut staged = path.as_os_str().to_owned();
-    staged.push(".staged");
-    let staged = std::path::PathBuf::from(staged);
-    fs::write(&staged, body)?;
-    let status = std::process::Command::new("/bin/cp")
-        .arg(&staged)
-        .arg(path)
-        .status()?;
-    fs::remove_file(&staged)?;
-    if !status.success() {
-        return Err(format!("cp exited with {status}").into());
-    }
-    fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
-    Ok(())
-}
+mod support;
+use support::install_executable;
 
 /// Probes that must succeed get the largest budget `prepare::plan` accepts (500 ms, spec 0060
-/// T17): the 250 ms production default expired under load and made these tests flaky. Deadline
-/// expiry itself is covered by the uncached call that passes a tight `Limits` on purpose; a
-/// cache hit is observed through [`Source`], never through a deadline no probe could meet.
+/// T17) plus [`PROBE_EXTRA_MS_VAR`] in the request env (#1910): 7 serial probes still expired
+/// inside 500 ms on loaded runners, and these tests assert eligibility and [`Source`], not
+/// latency. Deadline expiry itself is covered by the uncached call that passes a tight `Limits`
+/// and an env without the knob, on purpose.
 const PROBE_LIMITS: Limits = Limits {
     total: Duration::from_millis(500),
 };
@@ -223,12 +207,16 @@ fn a_jq_init_file_defers_the_host_before_any_probe() -> TestResult {
         .err()
         .ok_or("a host with ~/.jq must defer")?;
     assert!(error.0.contains("$HOME/.jq"), "{error}");
-    // The same host without the file is eligible (when the machine's own tools are).
+    // The same host without the file is eligible: any error fails, not only the `~/.jq` one
+    // (#1913). The knob keeps a loaded runner's probe deadline out of it, as in the other
+    // eligibility tests (#1910).
     fs::remove_file(temp.0.join(".jq"))?;
-    let deferred = collect_cached(request(&script, &source, &env), &temp.0, PROBE_LIMITS, None)
-        .err()
-        .is_some_and(|error| error.0.contains("$HOME/.jq"));
-    assert!(!deferred);
+    env.push((
+        PROBE_EXTRA_MS_VAR.into(),
+        PROBE_EXTRA_MS_CAP.to_string().into(),
+    ));
+    collect_cached(request(&script, &source, &env), &temp.0, PROBE_LIMITS, None)
+        .map_err(|error| format!("a host without ~/.jq must be eligible: {error}"))?;
     Ok(())
 }
 
@@ -334,16 +322,26 @@ fn a_cached_eligible_host_skips_every_probe_until_a_tool_changes() -> TestResult
     // An empty directory first in PATH: same key throughout, so only tool resolution can change.
     let shadowing = temp.0.join("bin");
     fs::create_dir(&shadowing)?;
-    let mut env = host_env()?;
+    let mut tight_env = host_env()?;
     let mut path = OsString::from(shadowing.as_os_str());
     path.push(":");
-    path.push(&env[0].1);
-    env[0].1 = path;
+    path.push(&tight_env[0].1);
+    tight_env[0].1 = path;
+    // The knob is not part of `facts_cache::key` (PATH, LANG, POSIXLY_CORRECT, LC_* only), so
+    // both envs share one cache key.
+    let mut env = tight_env.clone();
+    env.push((
+        PROBE_EXTRA_MS_VAR.into(),
+        PROBE_EXTRA_MS_CAP.to_string().into(),
+    ));
     let request = |env| request(&script, &source, env);
-    let traced = |env| collect_cached_traced(request(env), &temp.0, PROBE_LIMITS, Some(&cache));
-    let (probed, from) = traced(&env)?;
+    let traced = |label: &str, env| {
+        collect_cached_traced(request(env), &temp.0, PROBE_LIMITS, Some(&cache))
+            .map_err(|e| format!("{label}: {e:?}"))
+    };
+    let (probed, from) = traced("empty cache", &env)?;
     assert_eq!(from, Source::Probed, "empty cache");
-    let (replayed, from) = traced(&env)?;
+    let (replayed, from) = traced("unchanged host", &env)?;
     assert_eq!(from, Source::Cache, "unchanged host");
     for payload in [
         br#"{"agent_id":"x","tool_name":"Bash","tool_input":{"command":"sleep 1 &"}}"#.as_slice(),
@@ -355,12 +353,13 @@ fn a_cached_eligible_host_skips_every_probe_until_a_tool_changes() -> TestResult
         );
     }
     // Without a cache every call probes; one millisecond cannot fit them, so it expires.
-    let uncached = collect_cached_traced(request(&env), &temp.0, PROBE_LIMITS, None)?;
+    let uncached = collect_cached_traced(request(&env), &temp.0, PROBE_LIMITS, None)
+        .map_err(|e| format!("no cache: {e:?}"))?;
     assert_eq!(uncached.1, Source::Probed, "no cache");
     let tight = Limits {
         total: Duration::from_millis(1),
     };
-    assert!(collect_cached(request(&env), &temp.0, tight, None).is_err());
+    assert!(collect_cached(request(&tight_env), &temp.0, tight, None).is_err());
 
     // A new `cat` earlier in PATH is a different host under the same key: miss, so probes run
     // and their facts replace the entry, which the next call replays. It is a shim that execs the
@@ -372,12 +371,24 @@ fn a_cached_eligible_host_skips_every_probe_until_a_tool_changes() -> TestResult
         &format!("#!/bin/sh\nexec '{}' \"$@\"\n", cat.display()),
         0o755,
     )?;
-    assert_eq!(traced(&env)?.1, Source::Probed, "new cat");
-    assert_eq!(traced(&env)?.1, Source::Cache, "new cat, cached");
+    assert_eq!(traced("new cat", &env)?.1, Source::Probed, "new cat");
+    assert_eq!(
+        traced("new cat, cached", &env)?.1,
+        Source::Cache,
+        "new cat, cached"
+    );
     // Removing it changes the host again: the entry now describes the shadowing `cat`.
     fs::remove_file(shadowing.join("cat"))?;
-    assert_eq!(traced(&env)?.1, Source::Probed, "cat removed");
-    assert_eq!(traced(&env)?.1, Source::Cache, "cat removed, cached");
+    assert_eq!(
+        traced("cat removed", &env)?.1,
+        Source::Probed,
+        "cat removed"
+    );
+    assert_eq!(
+        traced("cat removed, cached", &env)?.1,
+        Source::Cache,
+        "cat removed, cached"
+    );
     Ok(())
 }
 

@@ -101,8 +101,8 @@ describe("engram-write-guard — role allowlists", () => {
     }
   });
 
-  it("architect, publisher and scribe get no engram tool at all, reads included", () => {
-    for (const role of ["architect", "publisher", "scribe"]) {
+  it("architect and scribe get no engram tool at all, reads included", () => {
+    for (const role of ["architect", "scribe"]) {
       for (const t of [...READS, ...WRITES]) {
         expect(run(role, `mcp__engram__${t}`).status, `${role} ${t}`).toBe(DENY);
       }

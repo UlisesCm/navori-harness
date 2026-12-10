@@ -30,6 +30,8 @@ use crate::render::removable::{Authorship, navori_authorship};
 use crate::render::retirements::{RETIRED_AGENTS, RETIRED_HOOKS, RETIRED_SKILLS};
 pub use crate::workspace::patterns::Unmodeled;
 
+pub mod autonomy;
+
 // ---------------------------------------------------------------------------------------------
 // Shared helpers
 // ---------------------------------------------------------------------------------------------
@@ -952,22 +954,41 @@ pub fn classify_local_skills(cwd: &Path, config: &Config) -> Result<LocalSkills,
         load_preset(&preset, cwd).map_err(|_| Unmodeled)?
     };
     let plan = resolve_harness_plan(&config.data, loaded.as_ref(), false, None);
+    classify_local_skill_ids(
+        &ids,
+        |id| plan.skills.iter().any(|skill| skill.id == id),
+        |id| resolve_local_skill_path(cwd, id).is_some(),
+        |id| {
+            let dest = format!(".agents/skills/{id}/SKILL.md");
+            Ok(cwd.join(&dest).exists()
+                && authorship(cwd, &dest, &format!("{id}-local-pointer"))? == Authorship::Foreign)
+        },
+    )
+}
+
+/// The loop of `classifyLocalSkills`, over whatever answers its three questions (a disk for
+/// `doctor`, the render's repo view for an engine): an id the plan already claims is skipped, one
+/// without a source is `missing`, one whose pointer destination is not navori's is `foreign`.
+///
+/// # Errors
+/// What `is_foreign` reports.
+pub fn classify_local_skill_ids<E>(
+    ids: &[String],
+    in_plan: impl Fn(&str) -> bool,
+    has_source: impl Fn(&str) -> bool,
+    is_foreign: impl Fn(&str) -> Result<bool, E>,
+) -> Result<LocalSkills, E> {
     let mut out = LocalSkills::default();
     for id in ids {
-        if plan.skills.iter().any(|skill| skill.id == id) {
+        if in_plan(id) {
             continue;
         }
-        if resolve_local_skill_path(cwd, &id).is_none() {
-            out.missing.push(id);
-            continue;
-        }
-        let dest = format!(".agents/skills/{id}/SKILL.md");
-        let foreign = cwd.join(&dest).exists()
-            && authorship(cwd, &dest, &format!("{id}-local-pointer"))? == Authorship::Foreign;
-        if foreign {
-            out.foreign.push(id);
+        if !has_source(id) {
+            out.missing.push(id.clone());
+        } else if is_foreign(id)? {
+            out.foreign.push(id.clone());
         } else {
-            out.emit.push(id);
+            out.emit.push(id.clone());
         }
     }
     Ok(out)
@@ -1511,6 +1532,17 @@ mod tests {
         assert_eq!(found[0].reason, Some("foreign"));
         assert_eq!(found[1].path, ".codex/agents/leader.toml");
         assert_eq!(found[1].reason, None);
+        Ok(())
+    }
+
+    #[test]
+    fn the_retired_publisher_agent_is_listed_on_disk() -> Result<(), Unmodeled> {
+        let t = Temp::new("retired-publisher");
+        t.write(".claude/agents/publisher.md", "hand written");
+        let found = scan_retired_assets(&t.0)?;
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, ".claude/agents/publisher.md");
+        assert_eq!(found[0].reason, Some("foreign"));
         Ok(())
     }
 

@@ -10,9 +10,10 @@ use std::process::{Command, Stdio};
 
 use navori_hooks::hooks::{comment_draft_confirm, pr_publisher_confirm};
 use navori_hooks::runner::{Engine, Evaluation, Failure, Verdict};
+use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::{CaptureContext, ShellDialect};
 use navori_hooks::shell::draft_body::DraftHost;
-use navori_hooks::shell::payload::Profile;
+use navori_hooks::shell::payload::{Extractor, Profile};
 use serde_json::Value;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -82,6 +83,14 @@ impl pr_publisher_confirm::Host for ToolHost {
             .args(["-c", "command -v \"$1\" >/dev/null", "probe", name])
             .status()
             .is_ok_and(|status| status.success())
+    }
+
+    fn full_green(&self) -> bool {
+        false
+    }
+
+    fn fast_green(&self) -> bool {
+        false
     }
 
     fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
@@ -173,7 +182,6 @@ fn comment_draft_confirm_reproduces_the_recorded_verdicts() -> TestResult {
                 shell: ShellDialect::Bash5,
                 script: &script,
                 input_line: 0,
-                fallback_line: 0,
             },
             rendered: rendered.clone(),
         };
@@ -200,7 +208,6 @@ fn pr_publisher_confirm_reproduces_the_recorded_verdicts() -> TestResult {
                 shell: ShellDialect::Bash5,
                 script: &script,
                 input_line: 0,
-                fallback_line: 0,
             },
             rendered: rendered.clone(),
         };
@@ -210,4 +217,818 @@ fn pr_publisher_confirm_reproduces_the_recorded_verdicts() -> TestResult {
     }
     assert!(cases.len() >= 30, "corpus shrank to {}", cases.len());
     Ok(())
+}
+
+/// #1896: in the C locale the sed lane reads raw bytes; `\xf0\x9f\x98` keeps its length through
+/// lossy decoding, so a command that ends in it is refused only by validity on the raw bytes.
+/// `ToolHost` with a fixed answer for the full-gate probe.
+struct GateHost(bool);
+
+impl DraftHost for GateHost {
+    fn read_head(&self, path: &str) -> Option<Vec<u8>> {
+        ToolHost.read_head(path)
+    }
+
+    fn output(&self, program: &str, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        ToolHost.output(program, args)
+    }
+}
+
+impl pr_publisher_confirm::Host for GateHost {
+    fn on_path(&self, name: &str) -> bool {
+        ToolHost.on_path(name)
+    }
+
+    fn full_green(&self) -> bool {
+        self.0
+    }
+
+    fn fast_green(&self) -> bool {
+        false
+    }
+
+    fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        ToolHost.request_approval(program, payload)
+    }
+}
+
+// Covers: spec 0075 R10. Claude arm: a main session passes on a green full gate; a miss asks where
+// the host shows a prompt and refuses where it does not; a subagent always asks.
+#[test]
+fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let payload = |mode: &str, agent: bool| {
+        let mode = if mode.is_empty() {
+            String::new()
+        } else {
+            format!(r#""permission_mode":"{mode}","#)
+        };
+        let agent = if agent { r#""agent_id":"a1","# } else { "" };
+        format!(
+            r#"{{{mode}{agent}"tool_name":"Bash","tool_input":{{"command":"gh pr create --title x"}}}}"#
+        )
+    };
+    let run = |green: bool, mode: &str, agent: bool| {
+        pr_publisher_confirm::evaluate(payload(mode, agent).as_bytes(), &context, &GateHost(green))
+    };
+    // Main session + green: no output, allowed.
+    let hit = run(true, "default", false)?;
+    assert!(hit.stdout.is_empty() && hit.stderr.is_empty());
+    assert_eq!(hit.verdict, Verdict::Permit);
+    assert_eq!(hit.audit.as_ref().map(|a| a.verdict), Some("allow"));
+    // Miss, and a subagent even with a green: ask, naming the gate and the command.
+    for (green, agent) in [(false, false), (true, true), (false, true)] {
+        for mode in ["default", "acceptEdits", "auto"] {
+            let out = run(green, mode, agent)?;
+            let text = String::from_utf8(out.stdout)?;
+            assert_eq!(out.verdict, Verdict::Permit, "{mode}");
+            assert!(text.contains(r#""permissionDecision":"ask""#), "{text}");
+            assert!(text.contains("navori gate full"), "{text}");
+            assert!(!text.contains("publisher"), "{text}");
+        }
+    }
+    // A mode that cannot show the prompt never lets a missing green through.
+    for mode in ["", "bypassPermissions", "dontAsk", "plan", "x"] {
+        for (green, agent) in [(false, false), (true, true)] {
+            let out = run(green, mode, agent)?;
+            assert_eq!(out.verdict, Verdict::Block, "{mode:?}");
+            assert!(out.stdout.is_empty());
+            assert!(String::from_utf8(out.stderr)?.contains("navori gate full"));
+        }
+    }
+    // A green still passes in those modes (the main session never needed a prompt).
+    assert_eq!(run(true, "plan", false)?.verdict, Verdict::Permit);
+    Ok(())
+}
+
+// Covers: spec 0075 R10. An explicit `--head`/`-H` publishes bytes the local tree does not describe:
+// a green never covers it, however it is spelled.
+#[test]
+fn claude_asks_on_an_explicit_head_even_with_a_green() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let run = |command: &str| {
+        let payload = format!(
+            r#"{{"permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+        );
+        pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &GateHost(true))
+    };
+    for command in [
+        "gh pr create --head other --title x",
+        "gh pr create --head=other",
+        "gh pr create -H other",
+        "gh pr create -Hother",
+        "gh pr create -dH other",
+        "gh pr create --title x --head",
+    ] {
+        let out = run(command)?;
+        let text = String::from_utf8(out.stdout)?;
+        assert!(
+            text.contains(r#""permissionDecision":"ask""#),
+            "{command}: {text}"
+        );
+    }
+    for command in [
+        "gh pr create --title x",
+        "gh pr create --headers-ok --title x",
+    ] {
+        let out = run(command)?;
+        assert!(out.stdout.is_empty(), "{command}");
+    }
+    Ok(())
+}
+
+fn truncated_command() -> Vec<u8> {
+    let mut raw = br#"{"tool_name":"Bash","tool_input":{"command":"gh pr create --title "#.to_vec();
+    raw.extend_from_slice(b"\xf0\x9f\x98");
+    raw.extend_from_slice(br#""}}"#);
+    raw
+}
+
+const C_SED: Profile = Profile {
+    extractor: Extractor::Sed,
+    locale: Locale::C,
+};
+
+#[test]
+fn comment_draft_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let context = comment_draft_confirm::Context {
+        engine: Engine::Claude,
+        profile: C_SED,
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let result = comment_draft_confirm::evaluate(&truncated_command(), &context, &ToolHost);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "command is not valid UTF-8"),
+        "not refused"
+    );
+    Ok(())
+}
+
+#[test]
+fn pr_publisher_confirm_refuses_a_truncated_four_byte_command_in_the_c_locale() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: C_SED,
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+    };
+    let result = pr_publisher_confirm::evaluate(&truncated_command(), &context, &ToolHost);
+    assert!(
+        matches!(&result, Err(failure) if failure.0 == "a payload field is not valid UTF-8"),
+        "not refused"
+    );
+    Ok(())
+}
+
+/// A hook's observable answer: exit status, stdout and stderr.
+type Answer = (i32, Vec<u8>, Vec<u8>);
+
+/// What `runner::run` answers for `result`: a failure becomes `safe_failure`, as in production.
+fn answer(result: Result<Evaluation, Failure>, engine: Engine, hook: &str) -> Answer {
+    match result {
+        Ok(evaluation) => (
+            i32::try_from(code(evaluation.verdict)).unwrap_or(-1),
+            evaluation.stdout,
+            evaluation.stderr,
+        ),
+        Err(failure) => {
+            let response = navori_hooks::runner::run(
+                navori_hooks::runner::Context {
+                    engine,
+                    hook,
+                    gating: true,
+                },
+                &mut std::io::empty(),
+                || Ok(true),
+                |_| Err(failure),
+            );
+            (
+                i32::from(response.code()),
+                response.stdout().to_vec(),
+                response.stderr().to_vec(),
+            )
+        }
+    }
+}
+
+/// The rendered copy of `hook` under `hook_dir`, run without jq or node (the sed lane).
+fn shell_sed_lane(
+    hook: &str,
+    hook_dir: &str,
+    payload: &[u8],
+    lc_all: &str,
+    project: &Path,
+) -> Result<Answer, Box<dyn Error>> {
+    let source = fs::read(repo().join(format!(".claude/hooks/{hook}.sh")))?;
+    let script = project.join(hook_dir).join(format!("{hook}.sh"));
+    fs::create_dir_all(script.parent().ok_or("hooks dir")?)?;
+    fs::write(&script, source)?;
+    let bin = project.join("bin");
+    if !bin.exists() {
+        fs::create_dir_all(&bin)?;
+        for tool in [
+            "awk", "cat", "cut", "date", "dirname", "env", "git", "grep", "head", "id", "ls",
+            "mkdir", "mv", "rm", "sed", "tail", "touch", "tr", "uname", "wc",
+        ] {
+            let located = Command::new("/bin/sh")
+                .args(["-c", "command -v \"$1\"", "lookup", tool])
+                .output()?;
+            let path = String::from_utf8(located.stdout)?.trim().to_owned();
+            if !path.is_empty() {
+                std::os::unix::fs::symlink(path, bin.join(tool))?;
+            }
+        }
+    }
+    let mut child = Command::new("/bin/bash")
+        .arg(&script)
+        .current_dir(project)
+        .env_clear()
+        .env("PATH", &bin)
+        .env("HOME", project)
+        .env("PWD", project)
+        .env("LC_ALL", lc_all)
+        .env("CLAUDE_PROJECT_DIR", project)
+        .env("NAVORI_AUDITS_ROOT", project.join("no-audits"))
+        .env("NAVORI_HOOK_IMPL", "shell")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().ok_or("stdin")?.write_all(payload)?;
+    let out = child.wait_with_output()?;
+    Ok((out.status.code().unwrap_or(-1), out.stdout, out.stderr))
+}
+
+/// A scratch directory per call, removed on drop.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Self, Box<dyn Error>> {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "navori-publish-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir(&path)?;
+        Ok(Self(path.canonicalize()?))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Payloads for a publish hook whose trigger word is `word`: the sed lane's residue, decoded
+/// escapes, absent values and raw 0xff bytes.
+fn sed_lane_payloads(word: &str) -> Vec<Vec<u8>> {
+    let call = |command: &str, mode: &str| {
+        let mode = if mode.is_empty() {
+            String::new()
+        } else {
+            format!(r#""permission_mode":"{mode}","#)
+        };
+        format!(r#"{{{mode}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#)
+            .into_bytes()
+    };
+    let mut cases = Vec::new();
+    for mode in [
+        "",
+        "default",
+        "acceptEdits",
+        "auto",
+        "bypassPermissions",
+        "dontAsk",
+        "plan",
+        "x",
+    ] {
+        cases.push(call(&format!("{word} x\\u001b"), mode));
+    }
+    // Decoded escapes and an absent or empty command keep their verdicts.
+    cases.push(call(&format!("echo \\\"{word}\\\""), "default"));
+    cases.push(call(&format!("echo a\\n{word} x"), "default"));
+    cases.push(call("", "default"));
+    cases.push(format!(r#"{{"tool_name":"Bash","tool_input":{{}},"note":"{word}"}}"#).into_bytes());
+    // A raw 0xff in the command and on an earlier line.
+    for (before, after) in [
+        (
+            format!(r#"{{"tool_name":"Bash","tool_input":{{"command":"{word} "#),
+            r#""}}"#.to_owned(),
+        ),
+        (
+            r#"{"description":""#.to_owned(),
+            format!("\",\n\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"{word} x\"}}}}"),
+        ),
+    ] {
+        let mut bytes = before.into_bytes();
+        bytes.push(0xff);
+        bytes.extend_from_slice(after.as_bytes());
+        cases.push(bytes);
+    }
+    cases
+}
+
+fn utf8_locale() -> (&'static str, Locale) {
+    if cfg!(target_os = "macos") {
+        ("en_US.UTF-8", Locale::Utf8)
+    } else {
+        ("C.UTF-8", Locale::GnuUtf8)
+    }
+}
+
+// Covers: #1895. comment-draft-confirm and pr-publisher-confirm without jq or node, in both
+// locales and for each engine's copy: the sed lane's residue (`\u001b`) fails safe by
+// `permission_mode`, a raw 0xff in the command is refused, and the shell and the native hook answer
+// the same bytes.
+#[test]
+fn the_sed_lane_fails_safe_like_the_native_hooks() -> TestResult {
+    let comment = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let pr = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let comment_rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let pr_rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let mut mismatches = Vec::new();
+    for (hook_dir, engine) in [
+        (".claude/hooks", Engine::Claude),
+        (".codex/hooks", Engine::Codex),
+        (".pi/navori/hooks", Engine::Pi),
+    ] {
+        for (lc_all, locale) in [utf8_locale(), ("C", Locale::C)] {
+            let profile = Profile {
+                extractor: Extractor::Sed,
+                locale,
+            };
+            for hook in ["comment-draft-confirm", "pr-publisher-confirm"] {
+                let word = if hook == "comment-draft-confirm" {
+                    "gh pr comment"
+                } else {
+                    "gh pr create"
+                };
+                let scratch = Scratch::new()?;
+                for payload in sed_lane_payloads(word) {
+                    let native = if hook == "comment-draft-confirm" {
+                        let context = comment_draft_confirm::Context {
+                            engine,
+                            profile,
+                            capture: CaptureContext {
+                                shell: ShellDialect::Bash5,
+                                script: &comment,
+                                input_line: 0,
+                            },
+                            rendered: comment_rendered.clone(),
+                        };
+                        comment_draft_confirm::evaluate(&payload, &context, &ToolHost)
+                    } else {
+                        let context = pr_publisher_confirm::Context {
+                            engine,
+                            profile,
+                            capture: CaptureContext {
+                                shell: ShellDialect::Bash5,
+                                script: &pr,
+                                input_line: 0,
+                            },
+                            rendered: pr_rendered.clone(),
+                        };
+                        pr_publisher_confirm::evaluate(&payload, &context, &ToolHost)
+                    };
+                    let native = answer(native, engine, hook);
+                    let shell = shell_sed_lane(hook, hook_dir, &payload, lc_all, &scratch.0)?;
+                    if native != shell {
+                        mismatches.push(format!(
+                            "{hook} {engine:?} {lc_all} {}\n  shell:  {} {:?} {:?}\n  native: {} {:?} {:?}",
+                            String::from_utf8_lossy(&payload),
+                            shell.0,
+                            String::from_utf8_lossy(&shell.1),
+                            String::from_utf8_lossy(&shell.2),
+                            native.0,
+                            String::from_utf8_lossy(&native.1),
+                            String::from_utf8_lossy(&native.2),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{} differ:\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+    Ok(())
+}
+
+// Covers: #1895. The verdicts the differential above must not agree on wrongly: an undecodable
+// command asks in `default`, exits 2 in `plan` and for Codex and Pi, in both hooks.
+#[test]
+fn an_undecodable_command_asks_in_default_and_blocks_in_plan() -> TestResult {
+    let comment = repo().join("packages/core/core-assets/hooks/comment-draft-confirm.sh");
+    let pr = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let comment_rendered =
+        comment_draft_confirm::Rendered::from_script(&expanded("comment-draft-confirm.sh")?)?;
+    let pr_rendered =
+        pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    let capture = |script| CaptureContext {
+        shell: ShellDialect::Bash5,
+        script,
+        input_line: 0,
+    };
+    for (hook, word) in [
+        ("comment-draft-confirm", "gh pr comment"),
+        ("pr-publisher-confirm", "gh pr create"),
+    ] {
+        let run = |engine: Engine, mode: &str| -> Answer {
+            let payload = format!(
+                r#"{{"permission_mode":"{mode}","tool_name":"Bash","tool_input":{{"command":"{word} x\u001b"}}}}"#
+            );
+            let result = if hook == "comment-draft-confirm" {
+                comment_draft_confirm::evaluate(
+                    payload.as_bytes(),
+                    &comment_draft_confirm::Context {
+                        engine,
+                        profile: C_SED,
+                        capture: capture(&comment),
+                        rendered: comment_rendered.clone(),
+                    },
+                    &ToolHost,
+                )
+            } else {
+                pr_publisher_confirm::evaluate(
+                    payload.as_bytes(),
+                    &pr_publisher_confirm::Context {
+                        engine,
+                        profile: C_SED,
+                        capture: capture(&pr),
+                        rendered: pr_rendered.clone(),
+                    },
+                    &ToolHost,
+                )
+            };
+            answer(result, engine, hook)
+        };
+        let asked = run(Engine::Claude, "default");
+        assert_eq!(asked.0, 0, "{hook}");
+        assert!(String::from_utf8_lossy(&asked.1).contains(r#""permissionDecision":"ask""#));
+        assert!(String::from_utf8_lossy(&asked.1).contains("tool_input.command could not be read"));
+        for mode in ["bypassPermissions", "dontAsk", "plan", ""] {
+            let blocked = run(Engine::Claude, mode);
+            assert_eq!(
+                (blocked.0, blocked.1.is_empty()),
+                (2, true),
+                "{hook} {mode}"
+            );
+        }
+        assert_eq!(run(Engine::Codex, "default").0, 2, "{hook}");
+        assert_eq!(run(Engine::Pi, "default").0, 2, "{hook}");
+    }
+    Ok(())
+}
+
+/// `ToolHost` with a fixed answer for each probe: the full gate and the fast gate.
+struct Greens {
+    full: bool,
+    fast: bool,
+}
+
+impl DraftHost for Greens {
+    fn read_head(&self, path: &str) -> Option<Vec<u8>> {
+        ToolHost.read_head(path)
+    }
+
+    fn output(&self, program: &str, args: &[&str]) -> Result<Vec<u8>, Failure> {
+        ToolHost.output(program, args)
+    }
+}
+
+impl pr_publisher_confirm::Host for Greens {
+    fn on_path(&self, name: &str) -> bool {
+        ToolHost.on_path(name)
+    }
+
+    fn full_green(&self) -> bool {
+        self.full
+    }
+
+    fn fast_green(&self) -> bool {
+        self.fast
+    }
+
+    fn request_approval(&self, program: &str, payload: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
+        ToolHost.request_approval(program, payload)
+    }
+}
+
+/// The script as `navori render` leaves it for a project: the two render-time facts filled in.
+fn rendered_for(delivery: &str, target: &str) -> Result<pr_publisher_confirm::Rendered, Failure> {
+    let source = expanded("pr-publisher-confirm.sh")
+        .map_err(|e| Failure(e.to_string()))?
+        .replace("{{shq:autonomy.delivery}}", &format!("'{delivery}'"))
+        .replace("{{shq:prTarget}}", &format!("'{target}'"));
+    pr_publisher_confirm::Rendered::from_script(&source).map_err(Failure)
+}
+
+/// Verdict of one Claude command with a PR creation in it: `allow` (no output), `ask` or `block`.
+fn verdict(
+    delivery: &str,
+    command: &str,
+    agent: bool,
+    greens: &Greens,
+) -> Result<&'static str, Box<dyn Error>> {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let context = pr_publisher_confirm::Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered: rendered_for(delivery, "dev")?,
+    };
+    let agent = if agent { r#""agent_id":"a1","# } else { "" };
+    let command = command
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('\n', "\\n");
+    let payload = format!(
+        r#"{{"permission_mode":"default",{agent}"tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+    );
+    let out = pr_publisher_confirm::evaluate(payload.as_bytes(), &context, greens)?;
+    Ok(match out.verdict {
+        Verdict::Block => "block",
+        _ if String::from_utf8_lossy(&out.stdout).contains(r#""permissionDecision":"ask""#) => {
+            "ask"
+        }
+        _ => "allow",
+    })
+}
+
+const FAST: Greens = Greens {
+    full: false,
+    fast: true,
+};
+
+// Covers: spec 0076 R3. At delivery pr or merge (or unset, which is pr) a main-session draft into
+// the PR target passes on the fast green; the base is explicit and may be spelled `dev`, `"dev"`, `-B dev`.
+#[test]
+fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
+    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+        for command in [
+            "gh pr create --draft --base dev --title x",
+            "gh pr create --draft --base dev --title \"fix: x\" --body \"y\"",
+            "gh pr create -d --base dev --title x",
+            "gh pr create --draft=true --base=dev",
+            "gh pr create --draft --base \"dev\" --title x",
+            "gh pr create -B dev -d",
+            "gh pr create --draft -Bdev",
+            "git push -u origin HEAD && gh pr create --draft --base dev --title x",
+            "git push -u origin HEAD 2>&1 | tail -3 && gh pr create --draft --base dev",
+            "gh pr create --draft --base dev --title \"t\" --body \"$(cat <<'EOF'\nbody -d --repo o/r\nEOF\n)\"",
+        ] {
+            assert_eq!(
+                verdict(delivery, command, false, &FAST)?,
+                "allow",
+                "{delivery}: {command}"
+            );
+        }
+    }
+    Ok(())
+}
+
+// Covers: spec 0076 R3, R8. Everything else keeps today's rule: another base, a repo or head flag, a
+// non-draft, delivery commit, a subagent, a missing fast green, or anything the parse cannot read.
+#[test]
+fn every_other_gh_pr_create_still_asks() -> TestResult {
+    for command in [
+        "gh pr create --draft",
+        "gh pr create --draft --title x",
+        "gh pr create -d",
+        "cd ../other && gh pr create --draft --base dev --title x",
+        "export GH_REPO=org/other; gh pr create --draft --base dev --title x",
+        "GH_REPO=org/other gh pr create --draft --base dev --title x",
+        "GIT_DIR=/x gh pr create --draft --base dev --title x",
+        "pushd ../o && gh pr create --draft --base dev",
+        "set -a; gh pr create --draft --base dev",
+        "source ./e.sh && gh pr create --draft --base dev",
+        ". ./e.sh; gh pr create --draft --base dev",
+        "gh pr create --draft --base main",
+        "gh pr create --draft --base",
+        "gh pr create --draft --base \"fix: x\"",
+        "gh pr create --draft --repo o/r",
+        "gh pr create --draft --repo=o/r",
+        "gh pr create --draft -R o/r",
+        "gh pr create --draft -Ro/r",
+        "gh pr create --draft --head x",
+        "gh pr create --draft -H x",
+        "gh pr create --draft=false",
+        "gh pr create --draft --draft=false",
+        "gh pr create --title x",
+        "gh pr create --title \"x --draft\"",
+        "gh pr create --title \"-d\" --body \"--draft\"",
+        "gh pr create --title x; echo --draft",
+        "gh pr create --draft; gh pr create --base main",
+        "gh pr create --draft && gh pr create --repo o/r",
+        "echo --draft && gh pr create --title x",
+        "gh pr create --draft $(echo -R o/r)",
+        "gh pr create --draft `echo -R o/r`",
+        "gh pr create --draft --base $B",
+        "gh pr create --draft \"unbalanced",
+        "gh pr create -dB main",
+        "gh pr create -df",
+        "env X=1 gh pr create --draft && gh pr create --draft",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+    }
+    let ok = "gh pr create --draft --base dev --title x";
+    assert_eq!(verdict("pr", ok, false, &FAST)?, "allow");
+    assert_eq!(verdict("commit", ok, false, &FAST)?, "ask");
+    assert_eq!(verdict("bogus", ok, false, &FAST)?, "ask");
+    assert_eq!(
+        verdict("{{shq:autonomy.delivery}}", ok, false, &FAST)?,
+        "ask"
+    );
+    assert_eq!(
+        verdict("pr", ok, true, &FAST)?,
+        "ask",
+        "a subagent always asks"
+    );
+    let no_fast = Greens {
+        full: false,
+        fast: false,
+    };
+    assert_eq!(verdict("pr", ok, false, &no_fast)?, "ask");
+    // A non-draft keeps the full-green rule (even at delivery commit); a fast green does not cover it.
+    let full = Greens {
+        full: true,
+        fast: false,
+    };
+    assert_eq!(
+        verdict("commit", "gh pr create --title x", false, &full)?,
+        "allow"
+    );
+    assert_eq!(
+        verdict("pr", "gh pr create --title x", false, &FAST)?,
+        "ask"
+    );
+    Ok(())
+}
+
+// Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
+// base asks too. The facts are read from the rendered script.
+#[test]
+fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
+    let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
+    let run = |rendered: pr_publisher_confirm::Rendered, command: &str| {
+        let context = pr_publisher_confirm::Context {
+            engine: Engine::Claude,
+            profile: Profile::default(),
+            capture: CaptureContext {
+                shell: ShellDialect::Bash5,
+                script: &script,
+                input_line: 0,
+            },
+            rendered,
+        };
+        let payload = format!(
+            r#"{{"permission_mode":"default","tool_name":"Bash","tool_input":{{"command":"{command}"}}}}"#
+        );
+        pr_publisher_confirm::evaluate(payload.as_bytes(), &context, &FAST)
+            .map(|out| out.stdout.is_empty())
+    };
+    let release = rendered_for("pr", "release/1.x")?;
+    assert!(run(
+        release.clone(),
+        "gh pr create --draft --base release/1.x"
+    )?);
+    assert!(!run(release, "gh pr create --draft --base dev")?);
+    let unset = rendered_for("pr", "<not configured: prTarget>")?;
+    assert!(!run(unset.clone(), "gh pr create --draft")?);
+    assert!(!run(unset, "gh pr create --draft --base dev")?);
+    let odd = rendered_for("pr", "a b")?;
+    assert!(!run(odd, "gh pr create --draft --base a")?);
+    // Unrendered (the asset as stored): the placeholder is no delivery, so the arm asks.
+    let raw = pr_publisher_confirm::Rendered::from_script(&expanded("pr-publisher-confirm.sh")?)?;
+    assert!(!run(raw, "gh pr create --draft")?);
+    Ok(())
+}
+
+// Covers: spec 0076 R9. `gh pr ready`/`gh pr edit` pass only from the main session at delivery pr or
+// merge, without a repo, a retarget or a repo/cwd-changing segment; `edit` only with title/body file.
+#[test]
+fn ready_and_edit_pass_only_when_they_retarget_nothing() -> TestResult {
+    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+        for command in [
+            "gh pr ready",
+            "gh pr ready 12",
+            "gh pr ready feat/x",
+            "gh pr ready 12 --undo",
+            "gh pr edit 12 --body-file /tmp/b",
+            "gh pr edit --body-file=/tmp/b --title \"fix: x\"",
+            "gh pr edit 12 -F /tmp/b -t \"x y\"",
+            "git push -u origin HEAD && gh pr ready",
+        ] {
+            let want = if command.contains("--undo") {
+                "ask"
+            } else {
+                "allow"
+            };
+            assert_eq!(
+                verdict(delivery, command, false, &no_greens())?,
+                want,
+                "{delivery}: {command}"
+            );
+        }
+    }
+    for command in [
+        "gh pr ready -R o/r",
+        "gh pr ready --repo o/r",
+        "gh pr ready --repo=o/r",
+        "gh pr ready https://github.com/o/r/pull/3",
+        "cd ../other && gh pr ready",
+        "export GH_REPO=org/other; gh pr ready",
+        "GH_REPO=org/other gh pr ready",
+        "gh pr edit 12 --base main",
+        "gh pr edit 12 -B main",
+        "gh pr edit 12 --add-reviewer bob",
+        "gh pr edit 12 --add-label x",
+        "gh pr edit 12 --remove-label x",
+        "gh pr edit 12 --body \"x\"",
+        "gh pr edit 12 --milestone 1",
+        "gh pr edit 12 --add-project p",
+        "gh pr edit 12 -R o/r --title x",
+        "gh pr edit 12 --repo o/r --title x",
+        "gh pr edit 12 --title x --base main",
+        "gh pr edit 12 --body-file",
+        "gh pr edit 12 --title x $(echo y)",
+        "gh pr edit 12 --title x && gh pr create --draft --base dev",
+        "gh pr ready && gh pr edit --base main",
+    ] {
+        assert_eq!(
+            verdict("pr", command, false, &no_greens())?,
+            "ask",
+            "{command}"
+        );
+    }
+    let ok = "gh pr edit 12 --title x";
+    assert_eq!(verdict("commit", ok, false, &no_greens())?, "ask");
+    assert_eq!(
+        verdict("commit", "gh pr ready", false, &no_greens())?,
+        "ask"
+    );
+    assert_eq!(
+        verdict("pr", ok, true, &no_greens())?,
+        "ask",
+        "a subagent asks"
+    );
+    assert_eq!(verdict("pr", "gh pr ready", true, &no_greens())?, "ask");
+    Ok(())
+}
+
+fn no_greens() -> Greens {
+    Greens {
+        full: false,
+        fast: false,
+    }
 }

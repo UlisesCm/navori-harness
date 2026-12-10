@@ -9,9 +9,11 @@ use crate::integrity::is_js_whitespace;
 use crate::markers::{CommentStyle, locate_managed_blocks};
 
 /// `managedBlockCeilings()`: rendered block id → word ceiling, markers included.
-pub const CEILINGS: [(&str, usize); 30] = [
+pub const CEILINGS: [(&str, usize); 31] = [
     ("navori-agents", 3142),
     ("arranque-sesion", 200),
+    // Spec 0073 E4: the TS table has it too (`doc-budgets.ts`, 300).
+    ("autonomia", 300),
     ("claude-apendice", 153),
     ("code-discovery-routing", 159),
     ("codex-cross-review", 146),
@@ -19,16 +21,17 @@ pub const CEILINGS: [(&str, usize); 30] = [
     ("idioma-rol", 134),
     ("intake-tickets", 272),
     ("operaciones-seguras", 304),
-    ("orquestacion", 640),
+    // 670 words measured → ×1.10 (#1945: wall-clock rules), as in the TS table.
+    ("orquestacion", 885),
     ("plan-maestro", 87),
-    ("planificacion", 424),
+    ("planificacion", 472),
     ("sdd", 208),
     ("tipado-fuerte", 42),
     ("acli-protocol", 74),
     ("codegraph-search-v2", 89),
     ("tgrep-search-v2", 110),
     ("stack-astro", 56),
-    ("stack-background-worker", 269),
+    ("stack-background-worker", 270),
     ("stack-bun-keystone", 241),
     ("stack-express", 153),
     ("stack-express-mongoose", 163),

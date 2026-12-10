@@ -296,6 +296,20 @@ pub fn is_safe_gate_chain(gate: &str) -> bool {
     schema::is_safe_gate_chain(gate)
 }
 
+/// `qualityGate.reuseGreen` (spec 0075): `false` only when explicitly set so; every cached green
+/// is then ignored (gate runs, probes and the review gate). Rust-only key: the frozen TS schema
+/// strips it.
+#[must_use]
+pub fn reuse_green(data: &JsValue) -> bool {
+    let JsValue::Object(root) = data else {
+        return true;
+    };
+    let Some(JsValue::Object(gate)) = root.get("qualityGate") else {
+        return true;
+    };
+    gate.get("reuseGreen") != Some(&JsValue::Bool(false))
+}
+
 /// `RETIRED_CONFIG_KEYS`: `(key, sections)`, where `None` means harness, models and effort.
 const RETIRED: &[(&str, Option<&str>)] = &[
     ("leader", None),
@@ -455,6 +469,7 @@ mod unknown_keys {
             "affected",
             "docs",
             "nativeHooks",
+            "reuseGreen",
             "ci",
         ])
     };
@@ -501,6 +516,22 @@ mod unknown_keys {
     };
     const CODEX_PROFILE: Rule = rule(&["model", "effort"]);
     const PLUGIN: Rule = rule(&["enabled", "nativeHook"]);
+    const KNOWN_RED: Rule = rule(&["workflow", "job", "issue", "expires"]);
+    const KNOWN_REDS: Rule = Rule {
+        array_items: Some(&KNOWN_RED),
+        ..rule(&[])
+    };
+    /// The `autonomy` key (spec 0073): born after the pinned TS, which warns about it.
+    const AUTONOMY: Rule = Rule {
+        children: &[("knownReds", &KNOWN_REDS)],
+        ..rule(&[
+            "mode",
+            "delivery",
+            "integrationBranches",
+            "mergeMethod",
+            "knownReds",
+        ])
+    };
     /// Open keys (plugin ids) with boolean values: nothing nested to check.
     const CLAUDE_PLUGIN_VALUE: Rule = rule(&[]);
     const ROOT: Rule = Rule {
@@ -583,8 +614,14 @@ mod unknown_keys {
                     ..rule(&[])
                 },
             ),
+            ("autonomy", &AUTONOMY),
             ("blocks", &rule(&["exclude"])),
             ("progress", &rule(&["dir", "currentFile", "historyFile"])),
+            // `codex` and `permissions` (this release): born after the pinned TS, which warns
+            // about them. They stay out of the schema below like `autonomy`: the render reads
+            // them raw and handles an invalid value itself.
+            ("codex", &rule(&["sandboxMode"])),
+            ("permissions", &rule(&["denySecretReads"])),
             (
                 "project",
                 &Rule {
@@ -645,8 +682,11 @@ mod unknown_keys {
             "claudePlugins",
             "blocks",
             "progress",
+            "codex",
+            "permissions",
             "project",
             "monorepo",
+            "autonomy",
         ])
     };
 
@@ -836,6 +876,7 @@ mod schema {
             .optional("affected", safe_gate_chain)?
             .optional("docs", safe_gate_chain)?
             .optional("nativeHooks", boolean)?
+            .optional("reuseGreen", boolean)?
             .optional("ci", quality_gate_ci)?
             .strip())
     }

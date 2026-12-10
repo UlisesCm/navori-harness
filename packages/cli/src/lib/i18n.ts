@@ -2421,7 +2421,7 @@ const CMD_ES: CmdStrings = {
       `${own} de prosa tuya (se reporta, no se capea)`,
     docBudgetSubagents: (words) =>
       `en Claude, cada subagente recarga CLAUDE.md entero (${words} palabras): un ciclo ` +
-      `implementer→reviewer→publisher lo paga una vez por agente, además de la sesión principal ` +
+      `implementer→reviewer lo paga una vez por agente, además de la sesión principal ` +
       `(no hay multiplicador fijo: los agentes los pone el ticket). No aplica a Codex, cuyos ` +
       `subagentes llevan sus propias 'developer_instructions'`,
     docBudgetUnbudgeted: (words, ids) =>
@@ -2915,13 +2915,11 @@ const CMD_ES: CmdStrings = {
         implementer:
           "Escribe código y tests para UNA tarea bien acotada. Úsalo proactivamente cuando el cambio toque 4+ archivos o 2+ no triviales.",
         reviewer:
-          "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo tras cada implementer y antes de cualquier commit, push o PR con código.",
+          "Valida un diff (APPROVED / CHANGES_REQUESTED). Úsalo en áreas críticas o nivel 2+, tras el implementer.",
         scout:
           "Reconocimiento de solo lectura: mapea un área o responde una pregunta acotada, con evidencia citada. Úsalo cuando una sub-pregunta convenga correr en paralelo, o una lectura convenga aislar del contexto de quien coordina.",
         auditor:
           "Auditoría de solo lectura con veredicto: área (seguridad, rendimiento, SOLID), ticket complejo o challenge de una propuesta, sin veredicto en el challenge. Úsalo cuando toque auditar un área o un ticket crítico, o antes de refactorizar sin ticket.",
-        publisher:
-          "Escribe commits Conventional y abre el PR. Úsalo tras la aprobación del reviewer.",
         scribe:
           "Serializa evidencia estructurada en artefactos Markdown de handoff. Úsalo después de que un productor termine y antes de que su consumidor lea el artefacto.",
         architect:
@@ -3844,7 +3842,7 @@ const CMD_EN: CmdStrings = {
       `${own} of your own prose (reported, not capped)`,
     docBudgetSubagents: (words) =>
       `on Claude, every subagent reloads the whole CLAUDE.md (${words} words): an ` +
-      `implementer→reviewer→publisher cycle pays it once per agent, on top of the main session ` +
+      `implementer→reviewer cycle pays it once per agent, on top of the main session ` +
       `(no fixed multiplier: the ticket decides how many agents run). Not true of Codex, whose ` +
       `subagents carry their own 'developer_instructions'`,
     docBudgetUnbudgeted: (words, ids) =>
@@ -4333,12 +4331,11 @@ const CMD_EN: CmdStrings = {
         implementer:
           "Writes code and tests for ONE well-scoped task. Use proactively when a change touches 4+ files or 2+ non-trivial ones.",
         reviewer:
-          "Validates a diff (APPROVED / CHANGES_REQUESTED). Use after every implementer run and before any commit, push or PR.",
+          "Validates a diff (APPROVED / CHANGES_REQUESTED). Use for critical areas or level 2+, after the implementer.",
         scout:
           "Read-only reconnaissance: maps an area or answers a scoped question, with cited evidence. Use when a sub-question is worth running in parallel, or a read is worth isolating from the coordinator context.",
         auditor:
           "Read-only audit with a verdict: an area (security, performance, SOLID), a complex ticket, or a challenge of a proposed solution, no verdict on a challenge. Use when auditing an area or a critical ticket, or before refactoring one with no ticket.",
-        publisher: "Writes Conventional commits and opens the PR. Use after the reviewer approves.",
         scribe:
           "Serializes structured evidence into Markdown handoff artifacts. Use after a producer completes and before its consumer reads the artifact.",
         architect:

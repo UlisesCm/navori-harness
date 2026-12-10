@@ -48,7 +48,6 @@ fn context(mode: &str, effort: Option<&str>) -> Context<'static> {
             shell: ShellDialect::Bash5,
             script: Path::new("/r/.claude/hooks/model-advisor.sh"),
             input_line: 8,
-            fallback_line: 1,
         },
         mode: mode.to_owned(),
         effort: effort.map(str::to_owned),

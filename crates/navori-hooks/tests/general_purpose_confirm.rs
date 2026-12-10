@@ -95,13 +95,6 @@ fn compare_shell(bytes: &[u8], engine: Engine, profile: Profile) -> TestResult {
         .position(|line| line == "payload=${payload-\"$(cat)\"}")
         .ok_or("initial capture not found in expanded oracle")?
         + 1;
-    let fallback_line = source
-        .lines()
-        .enumerate()
-        .filter(|(_, line)| line.contains("printf -v") && line.contains("$(payload_field"))
-        .map(|(index, _)| index + 1)
-        .last()
-        .ok_or("individual fallback not found in expanded oracle")?;
     fs::write(&script, source)?;
     let mut command = Command::new("/bin/bash");
     command
@@ -150,7 +143,6 @@ fn compare_shell(bytes: &[u8], engine: Engine, profile: Profile) -> TestResult {
             shell: support::bash_dialect()?,
             script: &script,
             input_line,
-            fallback_line,
         },
     )?;
     let shown = String::from_utf8_lossy(bytes)

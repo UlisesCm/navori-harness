@@ -10,10 +10,10 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Rendered, decide};
+use super::{Project, Rendered, decide_in};
 use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
-use crate::shell::hook_input::{self, Host};
+use crate::shell::hook_input::Host;
 use crate::shell::payload::{self, Profile};
 use crate::shell::pii_egress::HostProbe;
 pub use crate::shell::pii_egress::Pii;
@@ -38,6 +38,7 @@ const FIELDS: [&str; 9] = [
 ];
 const CWD: usize = 1;
 const COMMAND: usize = 4;
+const COMMAND_PATH: &str = "tool_input.command";
 
 /// Everything fixed before stdin: the accredited extraction profile and diagnostics context,
 /// the rendered values and the host facts read from the environment.
@@ -132,7 +133,6 @@ struct Owned {
     shell: capture::ShellDialect,
     script: PathBuf,
     input_line: usize,
-    fallback_line: usize,
     rendered: Rendered,
     host: Host,
     env: Vec<(OsString, OsString)>,
@@ -149,7 +149,6 @@ impl Owned {
             shell: context.capture.shell,
             script: context.capture.script.to_path_buf(),
             input_line: context.capture.input_line,
-            fallback_line: context.capture.fallback_line,
             rendered: context.rendered.clone(),
             host: context.host.clone(),
             env: context.pii.env.to_vec(),
@@ -172,7 +171,6 @@ impl Owned {
                 shell: self.shell,
                 script: &self.script,
                 input_line: self.input_line,
-                fallback_line: self.fallback_line,
             },
             rendered: self.rendered.clone(),
             host: self.host.clone(),
@@ -278,17 +276,29 @@ fn evaluate_with(
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |index: usize| fields.values.get(index).cloned().unwrap_or_default();
     let (cwd, cmd) = (field(CWD), field(COMMAND));
-    if fields.bytes.get(COMMAND).copied().unwrap_or_default() != cmd.len() {
+    if !fields.utf8(COMMAND) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
+    // An empty command is "nothing to inspect" only when the payload holds no command string; one
+    // the lane could not read (`\uXXXX`) fails safe, as the script does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, COMMAND_PATH) {
+        return payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "guard-destructive",
+            COMMAND_PATH,
+        );
+    }
     let mut host = context.host.clone();
-    host.project_dir = hook_input::project_dir(
+    // Resolved by the first rule that reads it: under Codex and Pi it runs `git rev-parse`.
+    let project = Project::lazy(
         context.engine,
-        host.claude_project_dir.as_deref(),
+        context.host.claude_project_dir.as_deref(),
         &cwd,
         repo,
     );
-    host.cwd = cwd;
+    host.cwd.clone_from(&cwd);
     let probe = HostProbe {
         env: context.pii.env,
         grep: context.pii.grep.as_deref(),
@@ -297,11 +307,12 @@ fn evaluate_with(
         ids: context.pii.ids.as_ref(),
         until,
     };
-    let decision = decide(
+    let decision = decide_in(
         &cmd,
         &context.rendered,
         context.engine,
         &host,
+        &project,
         repo,
         context.profile.locale,
         &probe,
@@ -314,12 +325,7 @@ fn evaluate_with(
             Verdict::Permit
         },
         stdout: decision.stdout.into_bytes(),
-        stderr: capture::prepend(
-            context.capture,
-            payload.contains(&0),
-            fields.nul_substitutions,
-            decision.stderr,
-        ),
+        stderr: capture::prepend(context.capture, payload.contains(&0), decision.stderr),
         audit: Some(AuditLabel {
             verdict: decision.verdict,
             reason: decision.reason,

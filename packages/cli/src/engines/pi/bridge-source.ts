@@ -15,9 +15,10 @@
  * | JSON permissionDecision allow / context / message | allow                    | warning = context      | nothing   |
  * | JSON unknown decision, updatedInput, continue=false | block                  | nothing                | nothing   |
  * | exit other than 0/2, signal, timeout, no spawn, no bash | block              | nothing                | nothing   |
+ * | exit 0, stdout over 64 KiB and no JSON in its tail | allow (by exit code)     | nothing                | nothing   |
  *
  * Only a stdout JSON object (with `hookSpecificOutput`, `systemMessage` or `continue`) is a verdict; any
- * other stdout is noise (the gate prints its whole run there) and nothing beyond 64 KiB of it is kept.
+ * other stdout is noise (the gate prints its whole run there); of it the first and last 32 KiB are kept and the verdict is read from the tail.
  * Stderr is kept as head + tail. Bash is resolved with `getShellConfig()` and no `shellPath`, so the project
  * can never choose the shell that evaluates the model's own commands; a missing bash, or the `sh` fallback,
  * blocks every `enforced` script with the action to take.
@@ -40,7 +41,7 @@ type BridgeOutcome = { code: number | null; signal: string | null; timedOut: boo
 type BridgeCall = { event: string; hookEvent: string; toolName?: string; isError?: boolean; toolCallId?: string; input?: unknown; cwd: string;
   sessionId: string; hasUI: boolean; reason?: string };
 type BridgeResult = { block?: string; asks: string[]; bodyFiles: string[]; warnings: string[] };
-const BRIDGE_STDOUT_CAP = 65_536;
+const BRIDGE_STDOUT_HALF = 32_768;
 const BRIDGE_STDERR_HALF = 2_048;
 const BRIDGE_ADVISORY_CAP = 1_024;
 const BRIDGE_KILL_GRACE_MS = 2_000;
@@ -128,7 +129,12 @@ function bridgePayload(call: BridgeCall): string {
   const input = isRecord(call.input) ? call.input : {};
   const toolInput: Record<string, unknown> = {};
   if (typeof input.command === "string") toolInput.command = input.command;
-  if (typeof input.path === "string") toolInput.file_path = input.path.replace(/^@/, "");
+  if (typeof input.path === "string") {
+    // The absolute path Pi writes, as Claude sends it. An invalid file URL makes laneExpand throw: keep the raw value,
+    // edit/write already went through managedLaneVerdict before runBridge, which blocks it.
+    try { toolInput.file_path = resolve(call.cwd, laneExpand(input.path)); }
+    catch { toolInput.file_path = input.path.replace(/^@/, ""); }
+  }
   if (call.toolName === "write" && typeof input.content === "string") toolInput.content = input.content;
   return JSON.stringify({
     hook_event_name: call.hookEvent,
@@ -251,7 +257,9 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
     try {
       child = spawn(command, args, { cwd, env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
     } catch { resolve({ ...base, failed: true }); return; }
-    let out = Buffer.alloc(0);
+    let outHead = Buffer.alloc(0);
+    let outTail = Buffer.alloc(0);
+    let outTotal = 0;
     let errHead = Buffer.alloc(0);
     let errTail = Buffer.alloc(0);
     let errTotal = 0;
@@ -283,14 +291,19 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
       const stderr = errTotal <= BRIDGE_STDERR_HALF ? errHead.toString("utf8")
         : errTotal <= 2 * BRIDGE_STDERR_HALF ? errHead.toString("utf8") + errTail.subarray(errTail.length - (errTotal - BRIDGE_STDERR_HALF)).toString("utf8")
         : errHead.toString("utf8") + "\n...[truncated]...\n" + errTail.toString("utf8");
-      const stdout = out.toString("utf8");
+      const truncated = outTotal > 2 * BRIDGE_STDOUT_HALF;
+      // Whole output when it fits; otherwise only the tail is read, where a hook prints its decision.
+      const stdout = (truncated ? outTail : Buffer.concat([outHead, outTail.subarray(outTail.length - Math.max(0, outTotal - outHead.length))])).toString("utf8");
       resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted,
         json: bridgeJson(dropNul ? stdout.replace(/\0/g, "") : stdout), stderr: stderr.trim(), rawStderr: stderr });
     };
     child.stdin!.on("error", () => {});
     child.stdin!.end(payload);
     child.stdout!.on("data", (chunk: Buffer) => {
-      if (out.length < BRIDGE_STDOUT_CAP) out = Buffer.concat([out, chunk.subarray(0, BRIDGE_STDOUT_CAP - out.length)]);
+      outTotal += chunk.length;
+      if (outHead.length < BRIDGE_STDOUT_HALF) outHead = Buffer.concat([outHead, chunk.subarray(0, BRIDGE_STDOUT_HALF - outHead.length)]);
+      outTail = Buffer.concat([outTail, chunk]);
+      if (outTail.length > BRIDGE_STDOUT_HALF) outTail = outTail.subarray(outTail.length - BRIDGE_STDOUT_HALF);
     });
     child.stderr!.on("data", (chunk: Buffer) => {
       errTotal += chunk.length;

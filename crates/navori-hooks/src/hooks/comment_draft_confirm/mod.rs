@@ -184,6 +184,63 @@ fn classify(cmd: &str, r: &Rows) -> Option<(Kind, &'static str)> {
     None
 }
 
+/// A valid `orchestrated` consent for the repo of the session (spec 0073 R5). The native hook
+/// alone reads it: the shell form never grants, so without the binary the call still asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Grant {
+    /// The consented `origin` remote, normalized as `host/owner/name`.
+    pub remote: String,
+}
+
+/// Whether `-R`/`--repo` and URL targets of `tokens` all name the granted repo.
+fn targets_own_repo(tokens: &[&str], remote: &str) -> bool {
+    let own = |value: &str| {
+        value == remote
+            || remote
+                .split_once('/')
+                .is_some_and(|(_, tail)| tail == value)
+    };
+    let mut iter = tokens.iter().copied();
+    while let Some(token) = iter.next() {
+        let value = match token {
+            "-R" | "--repo" => match iter.next() {
+                Some(value) => value,
+                None => return false,
+            },
+            _ if token.starts_with("--repo=") => &token["--repo=".len()..],
+            _ if token.starts_with("-R") => &token[2..],
+            _ if token.contains("://") => return false,
+            _ => continue,
+        };
+        if !own(value) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `cmd` is one plain `gh issue create` or `gh pr|issue comment` with a body file for
+/// the granted repo: no chaining, substitution or redirection, no inline body, no other repo.
+fn grantable(kind: Kind, cmd: &str, grant: &Grant) -> bool {
+    if !matches!(kind, Kind::GhIssueCreate | Kind::GhComment)
+        || cmd.contains(['\n', ';', '&', '|', '`', '$', '<', '>', '(', ')', '\\'])
+    {
+        return false;
+    }
+    let tokens: Vec<&str> = cmd.split_whitespace().collect();
+    let has = |names: &[&str]| {
+        tokens.iter().any(|t| {
+            names
+                .iter()
+                .any(|n| t == n || t.strip_prefix(n).is_some_and(|rest| rest.starts_with('=')))
+        })
+    };
+    tokens.first() == Some(&"gh")
+        && has(&["-F", "--body-file"])
+        && !has(&["-b", "--body", "-e", "--editor", "-w", "--web"])
+        && targets_own_repo(&tokens, &grant.remote)
+}
+
 /// Evaluate one call.
 ///
 /// # Errors
@@ -192,6 +249,21 @@ pub fn evaluate(
     payload: &[u8],
     context: &Context<'_>,
     host: &dyn DraftHost,
+) -> Result<Evaluation, Failure> {
+    evaluate_with_grant(payload, context, host, None)
+}
+
+/// [`evaluate`] with the consent of the repo. With a [`Grant`], a call of the main session (no
+/// `agent_id`) that creates an issue or comments with a body file in the granted repo gets no
+/// verdict; everything else, including reviews, `gh api`, Jira, other repos and subagents, asks.
+///
+/// # Errors
+/// The errors of [`evaluate`].
+pub fn evaluate_with_grant(
+    payload: &[u8],
+    context: &Context<'_>,
+    host: &dyn DraftHost,
+    grant: Option<&Grant>,
 ) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
     // `has_trigger_token "${payload:-}" || exit 0`: before `navori_audit_begin`, so no event.
@@ -208,15 +280,10 @@ pub fn evaluate(
     let [cmd] = fields.values.as_slice() else {
         return Err(Failure("payload extraction lost a field".to_owned()));
     };
-    if fields.bytes.first().copied().unwrap_or_default() != cmd.len() {
+    if !fields.utf8(0) {
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
-    let stderr = capture::prepend(
-        context.capture,
-        payload.contains(&0),
-        fields.nul_substitutions,
-        Vec::new(),
-    );
+    let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let done = |stdout: String, verdict: &'static str, reason: &str| Evaluation {
         verdict: Verdict::Permit,
         stdout: stdout.into_bytes(),
@@ -226,6 +293,19 @@ pub fn evaluate(
             reason: reason.to_owned(),
         }),
     };
+    // An empty command is "nothing to inspect" only when the payload carries no command string;
+    // one the sed lane could not read fails safe, as the script's `nv_fail_safe` does (#1895).
+    if cmd.is_empty() && payload::unreadable(&captured, "tool_input.command") {
+        let mut refused = payload::unreadable_evaluation(
+            &captured,
+            context.profile,
+            context.engine,
+            "comment-draft-confirm",
+            "tool_input.command",
+        )?;
+        refused.stderr = capture::prepend(context.capture, payload.contains(&0), refused.stderr);
+        return Ok(refused);
+    }
     if cmd.is_empty() {
         return Ok(done(String::new(), "skip", SKIP));
     }
@@ -233,6 +313,17 @@ pub fn evaluate(
     let Some((kind, label)) = classify(cmd, compiled(locale)?) else {
         return Ok(done(String::new(), "skip", SKIP));
     };
+    let main_session = !mentions("\"agent_id\"");
+    if main_session
+        && context.engine != Engine::Codex
+        && grant.is_some_and(|grant| grantable(kind, cmd, grant))
+    {
+        return Ok(done(
+            String::new(),
+            "skip",
+            "autonomy orchestrated: issue or comment in the own repo",
+        ));
+    }
     let decision = if context.engine == Engine::Codex {
         "deny"
     } else {

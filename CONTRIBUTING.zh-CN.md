@@ -21,7 +21,7 @@
 - **快速检查** — 已纳入版本控制的 pre-commit hook（`bun hooks:install`）运行 `bun check:fast`（依赖同步、format、jscpd、ast-grep），不运行测试。`qualityGate.fast` 是 `bun run check:fast`，因此智能体的提交 hook（`quality-gate-pre-commit.sh`，在 `git commit` 上触发的 PreToolUse）与版本化 pre-commit 执行相同的检查链。CI 在必需的 `checks` job 中运行 format、jscpd 和 ast-grep。
 - **完整检查** — 下文介绍的 `bun check`。自 0.13 切换（spec 0062 T10）起，它以 `check:post-cutover`（workspace 的 cargo fmt、clippy 和 test，钩子 oracle 以及产物测试套件）开始，以 `test:assets`（`scripts/js/asset-suites.mjs` 中的资源、文档、shell 钩子和工具测试套件）结束；在 CI 中，必需的 `checks` job 运行 `check:post-cutover` 和低成本检查，单独的 `asset-suites` job 运行资源测试套件。冻结 TS 的测试套件（`test:coverage`）不再属于质量门：下文关于它的说明仅在你手动运行时适用。
 
-1. **在 monorepo 根目录运行 `bun check`。** 它是 `navori.config.json` 中 `qualityGate.full` 的别名；该配置是质量门的**唯一事实来源**。`CLAUDE.md` 中的 managed 区块以及 `publisher` 使用的命令都由该配置生成。不要把质量门复制到本文或其他文件中，否则副本会逐渐过时。这种情况以前发生过（因此有 `repo-config-gate.test.ts`；详见本节末尾）。
+1. **在 monorepo 根目录运行 `bun check`。** 它是 `navori.config.json` 中 `qualityGate.full` 的别名；该配置是质量门的**唯一事实来源**。`CLAUDE.md` 中的 managed 区块以及 `publish` skill 的 PR 质量门都由该配置生成。不要把质量门复制到本文或其他文件中，否则副本会逐渐过时。这种情况以前发生过（因此有 `repo-config-gate.test.ts`；详见本节末尾）。
 
    这条命令有几个容易踩到的细节：
    - **使用 `bun run test:coverage`，不要只运行 `bun test`。** 前者运行同一套测试，另外还运行 `check-coverage-floor.mjs`；它不仅检查覆盖率下限，也会发现 `KNOWN_ZERO` 中的过期条目（这些是 navori 发布但没有测试的模块）。只运行 `bun test` 会漏掉这项检查；过去已经因此出现过 gate 通过但 CI 失败的情况。
@@ -89,6 +89,11 @@
 - **除 bun 外，还要用 cargo 构建和测试：** `cargo fmt --check`、
   `cargo clippy --workspace --all-targets -- -D warnings` 和 `cargo test --workspace --locked`。
   工具链固定在 `rust-toolchain.toml` 中。
+- **cargo 的 target 留在工作树内：** 不要把 `CARGO_TARGET_DIR` 导出到检出目录之外的路径
+  （例如 `~/.cache/...`）。`worktree-reclaim` 会在删除已合并的工作树时连同其 `target/` 一起删除，
+  但外部的 target 没有任何机制回收，这些目录曾占满磁盘（#1917）。每个工作树一个 target 也能让
+  oracle 使用正确的二进制：它读取 `$CARGO_TARGET_DIR/debug/navori-rust`，两个分支共用一个 target
+  时会拿到错误的那个。
 - **钩子：** `crates/navori-hooks` 是原生钩子的来源。它在 `.claude/hooks` 和
   `.pi/navori/hooks` 中的渲染副本、带签名的 `navori:native-hook` 头部以及
   `crates/ported.json` 中的哈希，都用 `bun run rust:hooks-sync` 重新生成，绝不手工修改。
@@ -97,6 +102,23 @@
   无二进制的平台。0.13 切换保留它（spec 0062 T10，方案 C）；删除其源码（产物测试套件除外）推迟到后续 PR。
 - **历史：** `crates/ported-history.jsonl` 只能追加（`rust-manifest-check.mjs`）：错误的行不会被修改，
   更正记录在后续的行或 spec 中。
+
+## 测试本地构建的包
+
+用 `node scripts/js/dist-assemble.mjs ... --pack` 打包，然后把包安装到一个空目录：
+
+```sh
+node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target/release/navori-rust --into <empty dir>
+```
+
+`--main` 和 `--platform` 直接接收两个 tarball。脚本用一次 `npm install` 安装两个 tarball，然后校验：平台包的二进制和
+`node_modules/navori/bin` 下的三个副本（`navori`、`navori-rust`、`navori-native-hook`）必须与 `--binary` 逐字节一致，
+否则失败并列出每个路径。pnpm 保留为 JS 启动器的 bin 会被跳过。目标目录不能有 `node_modules`、锁文件或已声明的依赖。
+
+两个陷阱（#1950）：
+
+- 只安装主 tarball 时，如果该版本已发布，npm 会从 registry 拉取平台包，本地二进制根本不会被装入。
+- 在已有的 `node_modules` 上重新安装会留下过期副本：`navori` 的 postinstall 只复制一次二进制，npm 不会重新安装未改变的 tarball，而 `navori --version` 无法察觉，因为同版本的 registry 二进制也能通过。
 
 ## Rust 迁移分支（`navori-rust` 本地）
 
@@ -188,7 +210,7 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 
 决定如何处理警告时，必须区分：**“文件太大”和“文件已过期”不是一回事。** 旧版本渲染的 `CLAUDE.md` 可能还保留已经缩减的区块。在 `bonum-webapp` 中，运行 `navori render --apply` 会减少 1175 个词（−37%），且不需要仓库所有者作出决定。因此 `doctor` 会优先报告过期状态：这是唯一不需要决策就能处理的问题。
 
-编写 managed 文案时，还应记住报告中提到的最后一个数字：**每个 subagent 都会在自己的上下文中重新加载 `CLAUDE.md` 和项目规则**（Claude Code 文档 "What loads at startup"；只有 `omitClaudeMd` 能阻止此行为）。没有固定的倍率，ticket 会决定启动多少个智能体；但 implementer→reviewer→publisher 流程中，每个智能体都会各自加载一次该文件，主会话还会加载一次。**这是 Claude 特有的情况，不能推广到其他 engine**：Codex subagent 从自己的 agent 文件启动，并要求提供 `developer_instructions`；所以当 `engines` 不包含 `claude` 时，报告会省略这一行。
+编写 managed 文案时，还应记住报告中提到的最后一个数字：**每个 subagent 都会在自己的上下文中重新加载 `CLAUDE.md` 和项目规则**（Claude Code 文档 "What loads at startup"；只有 `omitClaudeMd` 能阻止此行为）。没有固定的倍率，ticket 会决定启动多少个智能体；但 implementer→reviewer 流程中，每个智能体都会各自加载一次该文件，主会话还会加载一次。**这是 Claude 特有的情况，不能推广到其他 engine**：Codex subagent 从自己的 agent 文件启动，并要求提供 `developer_instructions`；所以当 `engines` 不包含 `claude` 时，报告会省略这一行。
 
 ## Hook partial 及其行为测试
 

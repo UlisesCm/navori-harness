@@ -1,10 +1,6 @@
 //! Pi's whole-file resources and their ownership validators (`engines/pi/owned-file.ts`, spec
 //! 0059 T20, D38): the extension source, each role agent and the manifest, each carrying a digest
-//! a hand edit breaks. `ownsPiSource` also parses the TypeScript with Node, as the TS does.
-
-use std::io::Write as _;
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+//! a hand edit breaks. `ownsPiSource` checks the digest only (no Node: spec 0071 R6).
 
 use sha2::{Digest as _, Sha256};
 
@@ -102,46 +98,9 @@ pub fn serialize_pi_source(source: &str) -> String {
     )
 }
 
-/// `stripTypeScriptTypes` in a Node child, with the TS limits (1 MiB, 5 s); false without Node.
-fn node_parses_typescript(content: &str) -> bool {
-    if content.len() > 1_048_576 {
-        return false;
-    }
-    let Ok(mut child) = Command::new("node")
-        .args([
-            "--input-type=commonjs",
-            "--eval",
-            "require(\"node:module\").stripTypeScriptTypes(require(\"node:fs\").readFileSync(0, \"utf8\"));",
-        ])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return false;
-    };
-    if let Some(mut stdin) = child.stdin.take()
-        && stdin.write_all(content.as_bytes()).is_err()
-    {
-        let _ = child.kill();
-        let _ = child.wait();
-        return false;
-    }
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return status.success(),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return false;
-            }
-        }
-    }
-}
-
-/// `ownsPiSource`: the header's digest matches and the payload parses as TypeScript.
+/// `ownsPiSource`: the header's digest matches the payload. The TS also parses the payload with
+/// Node; Rust does not spawn it (spec 0071 R6, divergence `pi-source-hash-ownership`): a source
+/// whose hash is right is one this binary or the TS wrote, and the CI parse test covers the render.
 #[must_use]
 pub fn owns_pi_source(content: &str) -> bool {
     let Some(rest) = content.strip_prefix("// navori:managed-file id=\"pi-extension\" hash=\"")
@@ -152,7 +111,7 @@ pub fn owns_pi_source(content: &str) -> bool {
         return false;
     };
     let hex_ok = hash.len() == 64 && hash.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    hex_ok && hash == digest(body) && node_parses_typescript(content)
+    hex_ok && hash == digest(body)
 }
 
 /// `serializePiOrchestrator` (#1617): the orchestrator doctrine Pi injects into the parent
@@ -602,4 +561,21 @@ fn parse_owned_manifest(content: &str) -> Option<()> {
         .stringify(None)
         .unwrap_or_default();
     (hash == digest(&canonical) && content == serialize_pi_manifest(&payload)).then_some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{owns_pi_source, serialize_pi_source};
+
+    // Divergence: pi-source-hash-ownership
+    #[test]
+    fn pi_source_ownership_is_the_hash_without_parsing() {
+        // The TS rejects this source (it does not parse); Rust owns it by its digest alone.
+        let broken = serialize_pi_source("export const broken = ;");
+        assert!(owns_pi_source(&broken));
+        // A changed payload or a malformed header is still foreign.
+        assert!(!owns_pi_source(&broken.replacen("broken", "other", 1)));
+        assert!(!owns_pi_source(&broken.replacen("hash=\"", "hash=\"0", 1)));
+        assert!(!owns_pi_source("export const x = 1;\n"));
+    }
 }

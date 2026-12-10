@@ -1,14 +1,16 @@
-//! Read side of the quality-gate result cache, port of `lib/gate/cache.ts` (spec 0054 D1, 0059
-//! D33): `probeGreen` and everything it reaches (`lookupSatisfying`, `lookupGreen`,
-//! `fastCoveredByFull`, `toolchainKey`). Writing a record (`recordGreen`, under `withFileLock`)
-//! stays in the TS: only `navori gate <fast|full>` records, and that command is not ported.
+//! The quality-gate result cache, port of `lib/gate/cache.ts` (spec 0054 D1, 0059 D33, 0070 R2):
+//! `probeGreen` and everything it reaches (`lookupSatisfying`, `lookupGreen`, `fastCoveredByFull`,
+//! `toolchainKey`), and `recordGreen`, which writes the record under the lock file the TS shares
+//! ([`crate::lockfile`]), so a record written by one is read by the other.
 //!
 //! A hit needs every key field equal and the recorded log to still hash to `logSha256` and end
 //! with the success sentinel. Any error is a miss. A document [`js_json::parse`] does not read is
 //! [`Probe::Delegate`]: the caller hands the invocation to the TS before writing anything.
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Duration;
 
@@ -18,13 +20,16 @@ use crate::STAMP_VERSION;
 use crate::content_identity::{self, hex};
 use crate::integrity::{is_js_whitespace, js_trim_end};
 use crate::js_json::{self, JsObject, JsString, JsValue};
+use crate::lockfile::{LockOptions, with_file_lock};
 use crate::posix::{self, js_trim};
 use crate::process::{self, Env};
-use crate::state_root::has_symlink_ancestor;
+use crate::state_root::{checkout_root, has_symlink_ancestor};
 
 /// State directory of the gate, relative to the checkout.
 pub const GATE_DIR: &str = ".navori/state/gate";
 const RESULTS_FILE: &str = "results.json";
+const LOCK_FILE: &str = "results.lock";
+const MAX_ENTRIES: usize = 16;
 const LOCKFILES: &[&str] = &[
     "bun.lock",
     "bun.lockb",
@@ -80,12 +85,60 @@ pub struct Context<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Delegate;
 
-/// The toolchain half of a key (`toolchainKey`).
+/// The toolchain half of a key (`toolchainKey`); the navori version is [`STAMP_VERSION`].
 #[derive(Debug, Clone)]
-struct Tools {
+pub struct Tools {
     lock_hash: String,
     bun_version: String,
     node_version: String,
+}
+
+/// A recorded green run that satisfies a lookup: the fields of the cached verdict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hit {
+    /// ISO timestamp of the green run.
+    pub ts: String,
+    /// The kind that was recorded (`full` can satisfy a `fast` lookup).
+    pub kind: String,
+    /// Repo-relative POSIX path of the log.
+    pub log: String,
+    /// sha256 of the log.
+    pub log_sha256: String,
+}
+
+/// Everything a green result depends on (`GateCacheKey`); a hit needs every field equal.
+#[derive(Debug, Clone)]
+pub struct Key {
+    fingerprint: String,
+    kind: String,
+    command_hash: String,
+    tools: Tools,
+}
+
+impl Key {
+    /// `gateCacheKey({ kind, command, fingerprint, tools })`.
+    #[must_use]
+    pub fn new(kind: &str, command: &str, fingerprint: &str, tools: &Tools) -> Self {
+        Self {
+            fingerprint: fingerprint.to_owned(),
+            kind: kind.to_owned(),
+            command_hash: sha256_hex(command.as_bytes()),
+            tools: tools.clone(),
+        }
+    }
+
+    /// The key's seven fields in `KEY_FIELDS` order.
+    fn fields(&self) -> [(&'static str, &str); 7] {
+        [
+            ("fingerprint", &self.fingerprint),
+            ("kind", &self.kind),
+            ("commandHash", &self.command_hash),
+            ("lockHash", &self.tools.lock_hash),
+            ("navoriVersion", STAMP_VERSION),
+            ("bunVersion", &self.tools.bun_version),
+            ("nodeVersion", &self.tools.node_version),
+        ]
+    }
 }
 
 /// A record whose fields are all strings (`isEntry`).
@@ -129,16 +182,21 @@ pub fn pass_sentinel(kind: &str, fingerprint: &str) -> String {
     format!("[navori gate] PASS {kind} {fingerprint}")
 }
 
-/// `readFileSync(path, "utf8")` then `JSON.parse`: `Ok(None)` when the read fails. Text
-/// [`js_json::parse`] refuses is [`Delegate`], invalid JSON included: telling the two apart is
-/// the TS's job, and the probe only gets slower.
+/// `readFileSync(path, "utf8")` then `JSON.parse`: `Ok(None)` when the read fails or the text is
+/// not JSON (the TS catches both). Text [`js_json::parse`] refuses for a limit of its own is
+/// [`Delegate`].
 fn read_json(path: &Path) -> Result<Option<JsValue>, Delegate> {
     let Ok(bytes) = fs::read(path) else {
         return Ok(None);
     };
-    js_json::parse(&String::from_utf8_lossy(&bytes))
-        .map(Some)
-        .ok_or(Delegate)
+    let text = String::from_utf8_lossy(&bytes);
+    match js_json::parse(&text) {
+        Some(value) => Ok(Some(value)),
+        // `JSON.parse` throws and `readEntries` catches it: an empty record (spec 0070 M5a).
+        None if crate::plan::gate_decision::json_rejected(&text) => Ok(None),
+        // A limit of the Rust parser (lone surrogate, nesting, number range): the TS reads it.
+        None => Err(Delegate),
+    }
 }
 
 /// `readEntries`' file: unreadable, or behind a symlink, is an empty record.
@@ -148,6 +206,13 @@ fn read_record(repo: &Path) -> Result<Option<JsValue>, Delegate> {
         Ok(false) => read_json(&path),
         _ => Ok(None),
     }
+}
+
+/// Whether the record is a document Rust does not read like the TS ([`Lookup::Delegate`]'s case);
+/// a run asks before it writes anything, because [`record_green`] leaves such a record alone.
+#[must_use]
+pub fn record_is_unreadable(repo: &Path) -> bool {
+    read_record(repo).is_err()
 }
 
 /// `readEntries`: a record of an unknown version holds nothing.
@@ -215,7 +280,8 @@ fn tool_version(tool: &str, ctx: &Context<'_>) -> String {
 }
 
 /// `toolchainKey(repo)`; `None` where the TS throws (a lockfile that exists but cannot be read).
-fn toolchain(ctx: &Context<'_>) -> Option<Tools> {
+#[must_use]
+pub fn toolchain(ctx: &Context<'_>) -> Option<Tools> {
     let mut hash = Sha256::new();
     for name in LOCKFILES {
         let path = ctx.repo.join(name);
@@ -246,9 +312,9 @@ impl Lazy<'_> {
     }
 }
 
-/// `lookupGreen(root, key)` for the key of `kind`/`command`; `None` is the TS throwing (a miss).
-/// Fields that need no spawn are compared first, so the toolchain is probed only when a
-/// candidate record exists.
+/// `lookupGreen(root, key)` for the key of `kind`/`command`: the newest matching record whose log
+/// still proves green. `None` is the TS throwing (a miss). Fields that need no spawn are compared
+/// first, so the toolchain is probed only when a candidate record exists.
 fn lookup_green(
     repo: &Path,
     entries: &[Entry<'_>],
@@ -256,7 +322,7 @@ fn lookup_green(
     kind: &str,
     command: &str,
     tools: &mut Lazy<'_>,
-) -> Option<bool> {
+) -> Option<Option<Hit>> {
     let command_hash = sha256_hex(command.as_bytes());
     let candidates: Vec<&Entry<'_>> = entries
         .iter()
@@ -268,15 +334,26 @@ fn lookup_green(
         })
         .collect();
     if candidates.is_empty() {
-        return Some(false);
+        return Some(None);
     }
     let tools = tools.get()?;
-    Some(candidates.into_iter().any(|e| {
-        e.is("lockHash", &tools.lock_hash)
-            && e.is("bunVersion", &tools.bun_version)
-            && e.is("nodeVersion", &tools.node_version)
-            && log_proves_green(repo, e)
-    }))
+    Some(
+        candidates
+            .into_iter()
+            .rev()
+            .find(|e| {
+                e.is("lockHash", &tools.lock_hash)
+                    && e.is("bunVersion", &tools.bun_version)
+                    && e.is("nodeVersion", &tools.node_version)
+                    && log_proves_green(repo, e)
+            })
+            .map(|e| Hit {
+                ts: e.text("ts"),
+                kind: e.text("kind"),
+                log: e.text("log"),
+                log_sha256: e.text("logSha256"),
+            }),
+    )
 }
 
 /// `stepsWithCwd`: the `&&` steps of a chain with the effective cwd of each (`cd X` updates it,
@@ -400,6 +477,66 @@ fn probe_fingerprint(mode: ProbeMode, ctx: &Context<'_>) -> Option<String> {
     index.or(working)
 }
 
+/// Answer of [`lookup_satisfying`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Lookup {
+    /// A recorded green run satisfies the kind.
+    Hit(Hit),
+    /// No usable record (also where the TS throws and the caller treats it as a miss).
+    Miss,
+    /// A document Rust does not read like the TS; the TS must answer.
+    Delegate,
+}
+
+/// `lookupSatisfying(root, { kind, fingerprint, commands, tools })`: the kind's own record first,
+/// then (for `fast`) a `full` record when `fastCoveredByFull`. `tools` is the toolchain the caller
+/// already probed; `None` probes it on first use.
+#[must_use]
+pub fn lookup_satisfying(
+    kind: &str,
+    fingerprint: &str,
+    commands: &Commands,
+    ctx: &Context<'_>,
+    tools: Option<Tools>,
+) -> Lookup {
+    let Ok(record) = read_record(ctx.repo) else {
+        return Lookup::Delegate;
+    };
+    let entries = entries(record.as_ref());
+    let mut tools = Lazy {
+        ctx: *ctx,
+        tools: tools.map(Some),
+    };
+    let own = if kind == "full" {
+        &commands.full
+    } else {
+        &commands.fast
+    };
+    if let Some(command) = own {
+        match lookup_green(ctx.repo, &entries, fingerprint, kind, command, &mut tools) {
+            Some(Some(hit)) => return Lookup::Hit(hit),
+            Some(None) => {}
+            None => return Lookup::Miss,
+        }
+    }
+    if kind != "fast" {
+        return Lookup::Miss;
+    }
+    let (Some(fast), Some(full)) = (&commands.fast, &commands.full) else {
+        return Lookup::Miss;
+    };
+    let Ok(scripts) = root_scripts(ctx.repo) else {
+        return Lookup::Delegate;
+    };
+    if !fast_covered_by_full(fast, full, scripts.as_ref()) {
+        return Lookup::Miss;
+    }
+    match lookup_green(ctx.repo, &entries, fingerprint, "full", full, &mut tools) {
+        Some(Some(hit)) => Lookup::Hit(hit),
+        _ => Lookup::Miss,
+    }
+}
+
 /// `probeGreen(root, mode, commands)`: is there a green `fast` (or a covering `full`) for the
 /// bytes about to be committed?
 #[must_use]
@@ -407,34 +544,181 @@ pub fn probe_green(mode: ProbeMode, commands: &Commands, ctx: &Context<'_>) -> P
     let Some(fingerprint) = probe_fingerprint(mode, ctx) else {
         return Probe::Miss;
     };
-    let Ok(record) = read_record(ctx.repo) else {
-        return Probe::Delegate;
+    match lookup_satisfying("fast", &fingerprint, commands, ctx, None) {
+        Lookup::Hit(_) => Probe::Hit,
+        Lookup::Miss => Probe::Miss,
+        Lookup::Delegate => Probe::Delegate,
+    }
+}
+
+/// `qualityGate.<kind>` of a parsed config, `None` unless it is a string Rust reads exactly.
+fn config_command(data: &JsValue, kind: &str) -> Option<String> {
+    let JsValue::Object(root) = data else {
+        return None;
     };
-    let entries = entries(record.as_ref());
-    let mut tools = Lazy {
-        ctx: *ctx,
-        tools: None,
+    let Some(JsValue::Object(gate)) = root.get("qualityGate") else {
+        return None;
     };
-    if let Some(fast) = &commands.fast {
-        match lookup_green(ctx.repo, &entries, &fingerprint, "fast", fast, &mut tools) {
-            Some(true) => return Probe::Hit,
-            Some(false) => {}
-            None => return Probe::Miss,
+    match gate.get(kind) {
+        Some(JsValue::String(text)) => text.to_rust(),
+        _ => None,
+    }
+}
+
+/// `gate probe --full` (spec 0075 R1): the green `full` record for the clean tree of the checkout
+/// holding `cwd` (index, working tree and record agree; never a `fast` record). Reads
+/// `navori.config.json` itself. `None` on any miss: no record, dirty tree, unreadable config or
+/// record, or `qualityGate.reuseGreen: false`. Writes nothing.
+///
+/// `env` should be [`probe_env`] of the process environment.
+#[must_use]
+pub fn probe_full_clean(cwd: &Path, process_cwd: &Path, env: &Env) -> Option<Hit> {
+    let repo = checkout_root(cwd, process_cwd, env).ok()?;
+    crate::state_root::contained_dir(&repo, GATE_DIR).ok()?;
+    let bytes = fs::read(repo.join("navori.config.json")).ok()?;
+    let config = crate::config::read(&bytes).ok()?;
+    if !crate::config::reuse_green(&config.data) {
+        return None;
+    }
+    let commands = Commands {
+        fast: config_command(&config.data, "fast"),
+        full: config_command(&config.data, "full"),
+    };
+    let ctx = Context {
+        repo: &repo,
+        process_cwd,
+        env,
+    };
+    let fingerprint = probe_fingerprint(ProbeMode::Clean, &ctx)?;
+    // A PR publishes HEAD: the gated bytes must be the committed ones, not just the staged ones.
+    if !content_identity::index_equals_head(&repo, env) {
+        return None;
+    }
+    match lookup_satisfying("full", &fingerprint, &commands, &ctx, None) {
+        Lookup::Hit(hit) => Some(hit),
+        Lookup::Miss | Lookup::Delegate => None,
+    }
+}
+
+/// `ensureStateDirectory`: creates `dir` (under `repo`) one component at a time and refuses a
+/// symlink or a non-directory in the way.
+///
+/// # Errors
+/// Wherever the TS throws.
+pub fn ensure_state_dir(repo: &Path, dir: &Path) -> io::Result<()> {
+    let unsafe_component = |path: &Path| {
+        io::Error::other(format!(
+            "state directory contains an unsafe component: {}",
+            path.display()
+        ))
+    };
+    let rest = dir
+        .strip_prefix(repo)
+        .map_err(|_| io::Error::other("state directory escapes checkout"))?;
+    let mut current = repo.to_path_buf();
+    for part in rest.components() {
+        current.push(part);
+        if fs::metadata(&current).is_err() {
+            fs::create_dir(&current)?;
+        }
+        let meta = fs::symlink_metadata(&current)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(unsafe_component(&current));
         }
     }
-    let (Some(fast), Some(full)) = (&commands.fast, &commands.full) else {
-        return Probe::Miss;
-    };
-    let Ok(scripts) = root_scripts(ctx.repo) else {
-        return Probe::Delegate;
-    };
-    if !fast_covered_by_full(fast, full, scripts.as_ref()) {
-        return Probe::Miss;
+    Ok(())
+}
+
+/// `writeStateFileAtomic(root, name, content)`: an exclusive `.<name>.tmp-<pid>` sibling, fsynced
+/// and renamed over the destination; the temporary is removed on failure.
+fn write_state_file(repo: &Path, dir: &Path, name: &str, content: &str) -> io::Result<()> {
+    ensure_state_dir(repo, dir)?;
+    let destination = dir.join(name);
+    let temporary = dir.join(format!(".{name}.tmp-{}", std::process::id()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&temporary)?;
+    let written = (|| {
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if has_symlink_ancestor(repo, &destination).unwrap_or(true) {
+            return Err(io::Error::other("state artifact escapes checkout"));
+        }
+        fs::rename(&temporary, &destination)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    match lookup_green(ctx.repo, &entries, &fingerprint, "full", full, &mut tools) {
-        Some(true) => Probe::Hit,
-        _ => Probe::Miss,
+    written
+}
+
+/// The record's new text: the entries that do not share `key`, then the new one, last
+/// [`MAX_ENTRIES`] kept, as `JSON.stringify({ v: 1, entries })` plus a newline.
+fn record_text(record: Option<&JsValue>, key: &Key, entry: JsObject) -> Option<String> {
+    let mut kept: Vec<JsValue> = entries(record)
+        .into_iter()
+        .filter(|e| !key.fields().iter().all(|(name, value)| e.is(name, value)))
+        .map(|e| JsValue::Object(e.0.clone()))
+        .collect();
+    kept.push(JsValue::Object(entry));
+    let start = kept.len().saturating_sub(MAX_ENTRIES);
+    let mut root = JsObject::new();
+    root.insert("v", JsValue::Number(1.0));
+    root.insert("entries", JsValue::Array(kept.split_off(start)));
+    JsValue::Object(root)
+        .stringify(None)
+        .map(|text| format!("{text}\n"))
+}
+
+/// `entry.ts` as `Date.prototype.toISOString` prints it.
+fn iso(now: jiff::Timestamp) -> String {
+    now.strftime("%Y-%m-%dT%H:%M:%S.%3fZ").to_string()
+}
+
+/// `recordGreen(root, key, logPath, now)`: lock + atomic write, last 16 entries, an entry with the
+/// same key replaced. Best effort like the TS: a cache that cannot be written (lock timeout
+/// included) never fails the gate. A record this port cannot read is left alone.
+pub fn record_green(
+    repo: &Path,
+    key: &Key,
+    log_path: &Path,
+    now: jiff::Timestamp,
+    options: LockOptions,
+) {
+    let _ = try_record(repo, key, log_path, now, options);
+}
+
+fn try_record(
+    repo: &Path,
+    key: &Key,
+    log_path: &Path,
+    now: jiff::Timestamp,
+    options: LockOptions,
+) -> Option<()> {
+    let bytes = fs::read(log_path).ok()?;
+    let log = log_path
+        .strip_prefix(repo)
+        .ok()?
+        .to_str()?
+        .replace('\\', "/");
+    let mut entry = JsObject::new();
+    for (name, value) in key.fields() {
+        entry.insert(name, JsValue::string(value));
     }
+    entry.insert("ts", JsValue::string(&iso(now)));
+    entry.insert("log", JsValue::string(&log));
+    entry.insert("logSha256", JsValue::string(&sha256_hex(&bytes)));
+    let dir = repo.join(GATE_DIR);
+    ensure_state_dir(repo, &dir).ok()?;
+    with_file_lock(&dir.join(LOCK_FILE), options, || {
+        let record = read_record(repo).ok()?;
+        let text = record_text(record.as_ref(), key, entry)?;
+        write_state_file(repo, &dir, RESULTS_FILE, &text).ok()
+    })
+    .ok()?
 }
 
 /// The environment `gate probe` gives its children: every `GIT_*` but `GIT_INDEX_FILE` removed,

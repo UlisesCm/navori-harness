@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "96bd9ce9098f6a9fc9fe7a08aa4e1d992804810e703626d8692225be980f26fb"
+    "hash": "b6a9600ff8e9f02e6ea19e4fc4ae8606b6f1e1f0f04b2a931b24624c9c67419c"
   },
   "schemaVersion": 2,
   "agents": [
@@ -146,7 +146,6 @@
     ".pi/agents/architect.md",
     ".pi/agents/auditor.md",
     ".pi/agents/implementer.md",
-    ".pi/agents/publisher.md",
     ".pi/agents/reviewer.md",
     ".pi/agents/scout.md",
     ".pi/agents/scribe.md",

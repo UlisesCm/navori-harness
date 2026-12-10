@@ -68,7 +68,10 @@ function runtime(depth?: string): {
   };
   const schemaType = (): object => ({});
   const Type = Object.fromEntries(
-    ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, schemaType]),
+    ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+      name,
+      schemaType,
+    ]),
   );
   const exports: Record<string, unknown> = {};
   const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
@@ -92,6 +95,8 @@ function runtime(depth?: string): {
           },
         };
       if (id === "node:path") return { join };
+      if (id === "node:url")
+        return { fileURLToPath: (url: string | URL): string => new URL(url).pathname };
       if (id === "@earendil-works/pi-ai") return { Type };
       if (id === "@earendil-works/pi-coding-agent")
         return { VERSION: PINNED_PI_VERSION, defineTool: (value: unknown): unknown => value };

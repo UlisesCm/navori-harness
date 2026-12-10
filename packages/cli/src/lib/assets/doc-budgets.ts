@@ -86,10 +86,12 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // repo's AGENTS.md shrank to the shared layer (1445 measured → ceil(1445 × 1.10) = 1590).
   "AGENTS.md": 1590,
   // Spec 0064 PR 2: the orchestrator layer Pi injects into the parent only (1251 measured → ×1.10).
-  ".pi/navori/orchestrator.md": 1377,
+  ".pi/navori/orchestrator.md": 1472, // spec 0075: routing table rewrite, 1402 measured → ceil(1402 × 1.05)
 
   // Core managed blocks — auto-discovered from `core-assets/managed/`.
   // Entries recalibrated in #955 carry `// <measured> → <headroom>` at ×1.10.
+  // Rendered only by the native CLI (spec 0073 E4); same ceiling as `render/doc_budget.rs`.
+  "packages/core/core-assets/managed/autonomia.md": 300, // 234 words at introduction
   "packages/core/core-assets/managed/arranque-sesion.md": 200, // 190 → ×1.05 (#1520: markers no longer counted)
   // Spec 0064 PR 4a: what only Claude Code can act on, moved out of the shared blocks (139 measured → ×1.10).
   "packages/core/core-assets/managed/claude-apendice.md": 153,
@@ -107,7 +109,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // Spec 0052 E1 M15 (R41): Codex note names the denying gate and one-at-a-time dispatch
   // (1124 measured → ceil(1124 × 1.05) = 1181).
   // #1331: Codex dispatch sessionId + residuals (1169 measured → ceil(1169 × 1.05) = 1228).
-  "packages/core/core-assets/managed/orquestacion.md": 640, // 581 → ×1.10 (evidence rule for recommendations)
+  "packages/core/core-assets/managed/orquestacion.md": 885, // 804 x1.10 (0076: body-file en PR, nivel de ruta directa)
   "packages/core/core-assets/managed/plan-maestro.md": 87, // 82 → ×1.05 (#1520: markers no longer counted)
   // Spec 0032 (#1011): own small ceiling (design.md "Components" targets
   // ~250 words) — the level table and the gate rule only, condition
@@ -120,7 +122,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // opening, level-0 grammar with feature, the single two-rejections rule and the Codex
   // gate text (371 measured → ceil(371 × 1.05) = 390).
   // #1331: Codex dispatch sessionId + residuals (383 measured → ceil(383 × 1.05) = 403).
-  "packages/core/core-assets/managed/planificacion.md": 424, // 403 → 5.2%; +20 words: level-0 `verify:` clause (0054 R28)
+  "packages/core/core-assets/managed/planificacion.md": 472, // 429 x1.10 (0076: nivel de ruta directa)
 
   // Spec 0041 T14: the source carries both engine branches (`if-not onCodex` /
   // `if onCodex`), so it measures more than any single render; the text
@@ -139,7 +141,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
 
   // Preset `stack.md` blocks (#917). One renders per consumer, picked by preset.
   "packages/core/core-assets/presets/astro/managed/stack.md": 56, // 53 → ×1.05 (#1520: markers no longer counted)
-  "packages/core/core-assets/presets/background-worker/managed/stack.md": 269, // 256 → ×1.05 (#1520: markers no longer counted)
+  "packages/core/core-assets/presets/background-worker/managed/stack.md": 270, // 257 → ×1.05 (spec 0075: names the `publish` skill)
   "packages/core/core-assets/presets/bun-keystone/managed/stack.md": 241, // 229 → ×1.05 (#1520: markers no longer counted)
   "packages/core/core-assets/presets/express/managed/stack.md": 153, // 145 → ×1.05 (#1520: markers no longer counted)
   "packages/core/core-assets/presets/express-mongoose/managed/stack.md": 163, // 155 → ×1.05 (#1520: markers no longer counted)

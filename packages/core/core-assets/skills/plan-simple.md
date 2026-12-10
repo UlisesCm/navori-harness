@@ -7,6 +7,8 @@ metadata:
 
 # plan-simple — level-1 workplan
 
+Only for `implementer` dispatches; the direct route (level 0/1, no critical area) has no workplan or approval, just a three-line plan in chat.
+
 ## Steps
 
 1. Draft `.navori/state/handoffs/workplan_<feature>.json`: a one-line observable goal; 1 to 5
@@ -27,7 +29,7 @@ metadata:
    ```
 
 2. Run `navori plan classify <feature>` → tell the user the level, score and breakdown in ≤ 4
-   lines. If it comes back level 2 or higher, switch to `plan-advanced`.
+   lines. At level 2 or higher, switch to `plan-advanced`.
 3. Run `navori plan render <feature>` and `navori plan check <feature>` until both are green;
    give the compact `resumen de decisión` in chat per `formato-respuesta.md`, including recommendation,
    scope, pertinent risks/blockers and verification; then
@@ -43,8 +45,7 @@ Level 2's `solution.verdict: BLOCKED` blocks dispatch; `bloqueado` means the cri
 
 ## Before declaring done
 
-- [ ] Workplan drafted with a one-line goal, 1-5 `A<n>` with `command`/`expected`, ≥1 out-of-scope
-      item, measured files, declared signals.
+- [ ] Workplan drafted per step 1.
 - [ ] `navori plan classify <feature>` ran and the level/score/breakdown went to the user in ≤ 4
       lines; a level ≥ 2 result switched to `plan-advanced`.
 - [ ] `navori plan render` and `navori plan check` both green; the user approved the rendered `.md`.

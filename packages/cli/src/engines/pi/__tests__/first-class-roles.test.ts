@@ -1,5 +1,6 @@
 import * as nodeFs from "node:fs";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { join } from "node:path";
@@ -100,10 +101,14 @@ function load(
     "node:child_process": { spawn },
     // The edit/write lane (spec 0048 T5) resolves real paths, so fs and path are the real ones.
     "node:fs": nodeFs,
+    "node:url": { fileURLToPath },
     "node:path": nodePath,
     "@earendil-works/pi-ai": {
       Type: Object.fromEntries(
-        ["Object", "Union", "Literal", "String", "Optional"].map((name) => [name, () => ({})]),
+        ["Object", "Union", "Literal", "String", "Optional", "Unsafe"].map((name) => [
+          name,
+          () => ({}),
+        ]),
       ),
     },
     "@earendil-works/pi-coding-agent": {
@@ -245,6 +250,14 @@ describe("Pi first-class roles", () => {
     const old = load({ version: "0.87.1" });
     expect(old.tool).toBeUndefined();
     expect(old.children).toEqual([]);
+  });
+
+  it("dispatches a role file saved with CRLF line endings", async () => {
+    const { dir } = project();
+    const path = join(dir, ".pi/agents/scout.md");
+    writeFileSync(path, readFileSync(path, "utf8").replace(/\r?\n/g, "\r\n"));
+    const result = await dispatch(load(), dir, "scout");
+    expect(result.details.role).toBe("scout");
   });
 
   // Covers: R3
@@ -420,20 +433,24 @@ describe("Pi first-class roles", () => {
     for (const role of ["auditor", "architect"] as const) {
       expect((await dispatch(rt, dir, role)).details.role).toBe(role);
     }
-    // The parent follows the rendered instructions; the manifest does not list it as a child.
-    expect(readFileSync(join(dir, ".pi/agents/publisher.md"), "utf8")).toContain("\ntools: []\n");
+    // Spec 0075 R9: no role file and no manifest entry; publishing is the publish skill.
+    expect(existsSync(join(dir, ".pi/agents/publisher.md"))).toBe(false);
     const manifest = JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as {
       agents: string[];
       ownedPaths: string[];
     };
     expect(manifest.agents).not.toContain("publisher");
-    expect(manifest.ownedPaths).toContain(".pi/agents/publisher.md");
+    expect(manifest.ownedPaths).not.toContain(".pi/agents/publisher.md");
     // The navori_subagent schema and description offer only child roles.
     expect(PI_EXTENSION_SOURCE).toContain("role: ROLE_SCHEMA,");
-    const union = /const ROLE_SCHEMA = Type\.Union\(\[(.+)\]\)/.exec(PI_EXTENSION_SOURCE)?.[1];
-    expect(union).toBe(PI_ROLE_NAMES.map((role) => `Type.Literal("${role}")`).join(", "));
+    // A plain string enum (no anyOf), which every provider's tool-schema validator accepts.
+    const names = PI_ROLE_NAMES.map((role) => `"${role}"`);
     expect(PI_EXTENSION_SOURCE).toContain(
-      "Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.",
+      `const ROLE_SCHEMA = Type.Unsafe<${names.join(" | ")}>({ type: "string", enum: [${names.join(", ")}] })`,
+    );
+    expect(PI_EXTENSION_SOURCE).not.toMatch(/ROLE_SCHEMA = Type\.Union/);
+    expect(PI_EXTENSION_SOURCE).toContain(
+      "Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.",
     );
   });
 

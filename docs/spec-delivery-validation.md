@@ -23,8 +23,8 @@ entry in the review report containing:
 
 An import, declaration, helper-to-helper call, test-only caller, `effect: behavior`,
 `[observable]` or `Consumes` line cannot substitute for that evidence. Missing evidence
-is `SPEC_MISS`; the publisher returns a closing delivery to review instead of opening
-its PR. Milestones remain verification/commit units and `R<n>` test traceability stays
+is `SPEC_MISS`; the reviewer returns `CHANGES_REQUESTED`, so the main session does not open
+the PR (the `publish` skill requires an `APPROVED` review). Milestones remain verification/commit units and `R<n>` test traceability stays
 required. No extra full gate per milestone is introduced.
 
 ## Regression and comparison

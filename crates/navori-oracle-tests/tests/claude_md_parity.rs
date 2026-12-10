@@ -5,6 +5,7 @@
 
 mod support;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -55,7 +56,7 @@ static NODE: Shared = Shared::new(
          removals: fin.removals.map((r) => path.relative(root, r.path)).filter(inScope),\n\
          skipped: fin.skipped.filter((s) => inScope(s.path)).map((s) => [s.path, s.reason, s.status ?? null, s.resolution ? s.resolution.content : null]),\n\
          entries: result.claudeMdEntries.map((x) => [x.asset.id, rel(x.asset.relPath), x.source, x.status, x.newContent]),\n\
-         warnings: result.warnings.filter((w) => w.startsWith('CLAUDE.md:')),\n\
+         warnings: result.warnings.filter((w) => w.startsWith('CLAUDE.md:') || /^(stripped|kept) \\.claude\\/context\\//.test(w)),\n\
          updates: result.updatesAvailable.map(u), downgrades: result.downgrades.map(u),\n\
          fallbacks: result.languageFallbacks,\n\
        };\n\
@@ -233,14 +234,11 @@ fn write(root: &Path, rel: &str, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
-/// Builds the repo under `root` and returns nothing; every file is on disk for both sides.
-fn build_repo(root: &Path, recipe: &Recipe) {
-    let _ = std::fs::remove_dir_all(root);
-    let _ = std::fs::create_dir_all(root);
-    let mut files: Vec<(String, String)> = recipe
-        .baseline
-        .as_deref()
-        .and_then(|text| config::read(text.as_bytes()).ok())
+/// The files `config_text` renders into the empty repo under `root`, as `(rel_path, content)`;
+/// empty when the config does not parse or the plan fails.
+fn pristine(root: &Path, config_text: &str) -> Vec<(String, String)> {
+    config::read(config_text.as_bytes())
+        .ok()
         .and_then(|config| {
             plan_claude_md(&DiskView(root), &config.data, root, &PlanOptions::default()).ok()
         })
@@ -250,7 +248,28 @@ fn build_repo(root: &Path, recipe: &Recipe) {
                 .map(|w| (w.rel_path, w.content))
                 .collect()
         })
+        .unwrap_or_default()
+}
+
+/// Builds the repo under `root` and returns nothing; every file is on disk for both sides.
+/// `config` is the one the plan runs with: a baseline file it retires is judged differently by
+/// the pinned TS (see `retire-strip-user-text`).
+fn build_repo(root: &Path, recipe: &Recipe, config: &str) {
+    let _ = std::fs::remove_dir_all(root);
+    let _ = std::fs::create_dir_all(root);
+    let mut files = recipe
+        .baseline
+        .as_deref()
+        .map(|text| pristine(root, text))
         .unwrap_or_default();
+    // Divergence retire-strip-user-text: a user tail on a baseline context file that `config`
+    // retires is cut around by Rust and deleted by the pinned TS; files `config` keeps live
+    // still get it.
+    let live: BTreeSet<String> = pristine(root, config)
+        .into_iter()
+        .map(|(rel, _)| rel)
+        .collect();
+    let retire_diverges = support::declared("retire-strip-user-text");
     for (rel, text) in &mut files {
         if let Some(version) = recipe.restamp {
             *text = text.replace(
@@ -263,7 +282,9 @@ fn build_repo(root: &Path, recipe: &Recipe) {
         } else {
             match recipe.context_edit {
                 0 => *text = text.replacen("-->\n", "-->\nHand edit.\n", 1),
-                1 => *text = format!("{text}\nUser tail.\n"),
+                1 if live.contains(rel.as_str()) || !retire_diverges => {
+                    *text = format!("{text}\nUser tail.\n");
+                }
                 _ => {}
             }
         }
@@ -277,9 +298,31 @@ fn build_repo(root: &Path, recipe: &Recipe) {
             version: Some(version.to_owned()),
             ..MarkerMeta::default()
         };
-        for id in ["orquestacion", "arranque-sesion", "agentes-disponibles"] {
+        for id in [
+            "orquestacion",
+            "arranque-sesion",
+            "agentes-disponibles",
+            "cierre-sesion",
+        ] {
             let body = inject_managed_section("", id, "Legacy.\n", &meta, InjectOptions::default());
-            write(root, &format!(".claude/context/{id}.md"), &body.output);
+            // #1610: the user's line next to the block is cut around, an open block is kept.
+            // Divergence retire-strip-user-text: the pinned TS deletes a context file with a user
+            // line or an open block; those two edits are not applied.
+            let edit = match recipe.context_edit {
+                2 | 3 if support::declared("retire-strip-user-text") => 0,
+                other => other,
+            };
+            let text = match edit {
+                3 => format!("{}Mine.\n", body.output),
+                2 => body
+                    .output
+                    .replace(&format!("<!-- /navori:managed id=\"{id}\" -->"), ""),
+                _ => body.output,
+            };
+            write(root, &format!(".claude/context/{id}.md"), &text);
+            if id == "cierre-sesion" {
+                write(root, ".claude/context/40-cierre-sesion.md", &text);
+            }
         }
     }
     if recipe.context_edit == 4 {
@@ -384,7 +427,7 @@ proptest! {
         } else {
             recipe
         };
-        build_repo(&root, &recipe);
+        build_repo(&root, &recipe, &config);
         write(&root, "navori.config.json", &config);
         let ts = NODE
             .ask(&json!({

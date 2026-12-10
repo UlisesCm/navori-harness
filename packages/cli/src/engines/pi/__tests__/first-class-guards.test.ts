@@ -131,6 +131,25 @@ describe("Pi guards: destructive commands, deny rules and the control plane", ()
     }
   });
 
+  // Covers: R2 — Pi >= 1.8 resolves file:// and ".." before writing; the lane must see the same path.
+  it("the control plane cannot be reached through file:// URLs or an absolute path with ..", async () => {
+    const dir = realpathSync(piProject());
+    const write = (path: string): Promise<unknown> =>
+      verdict(PARENT, dir, call("write", { path, content: "x" }));
+    const name = dir.split("/").pop()!;
+    for (const path of [
+      "file://" + dir + "/.pi/navori.json",
+      "file://" + dir + "/.pi/%6Eavori.json",
+      "file://host/x",
+      dir + "/src/../.pi/navori.json",
+      "/tmp/../" + dir.slice(1) + "/.pi/navori.json",
+      dir + "/../" + name + "/.pi/navori.json",
+    ]) {
+      expect(await write(path), path).toMatchObject({ block: true });
+    }
+    expect(await write("file://" + dir + "/src/a.ts")).toBeUndefined();
+  });
+
   // Covers: R2, R18
   it("a shared deny rule names itself; a variant it does not match is left to the numbered rules", async () => {
     const dir = piProject();
@@ -508,8 +527,13 @@ describe("Pi guards: shared implementer Markdown ownership", (): void => {
         "packages/core/core-assets/agents/new.md",
         join(realpathSync(dir), ".agents/skills/custom/SKILL.md"),
       ]) {
+        // The bridge sends the absolute path; Pi's cwd is physical, so the project is its realpath.
         expect(
-          await verdict(CHILD, dir, call(tool, { path, content: "x", oldText: "a", newText: "b" })),
+          await verdict(
+            CHILD,
+            realpathSync(dir),
+            call(tool, { path, content: "x", oldText: "a", newText: "b" }),
+          ),
           tool + " " + path,
         ).toBeUndefined();
       }
@@ -524,6 +548,25 @@ describe("Pi guards: shared implementer Markdown ownership", (): void => {
         expect(reasonOf(result)).toContain("implementer-no-markdown");
       }
     }
+  });
+
+  // Covers: R7
+  it("judges a file URL by the absolute path Pi writes", async (): Promise<void> => {
+    const dir = piProject(true);
+    const md = await verdict(
+      CHILD,
+      dir,
+      call("write", { path: "file://" + join(dir, "notes/a%2Emd"), content: "x" }),
+    );
+    expect(md).toMatchObject({ block: true });
+    expect(reasonOf(md)).toContain("implementer-no-markdown");
+    expect(
+      await verdict(
+        CHILD,
+        dir,
+        call("write", { path: "file://" + join(dir, "notes/a.ts"), content: "x" }),
+      ),
+    ).toBeUndefined();
   });
 
   // Covers: R7

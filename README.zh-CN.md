@@ -67,7 +67,7 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 
 **同步模型** — managed blocks 带有 `hash`、`version` 和 `source`。`sync` 会报告可用更新，并在替换你手动编辑过的区块前发出警告。每次写入前都会创建备份。
 
-**按 agent 配置模型** — 每个 agent 都使用自己的 `model` 和 `effort`：`orchestrator` 与 `architect` 使用 `opus`/`xhigh` 处理判断和设计；`implementer`、`reviewer`、`scout` 与 `auditor` 使用 `sonnet`/`medium` 进行综合；`publisher` 与 `scribe` 使用 `haiku`/`low` 执行机械工作。机械工作不会按判断类任务的成本计费。聚焦的输出和按事件配置的质量门（仅运行所需检查，并行执行）也能降低每次会话的成本。详见 [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.zh-CN.md)。
+**按 agent 配置模型** — 每个 agent 都使用自己的 `model` 和 `effort`：`orchestrator` 与 `architect` 使用 `opus`/`xhigh` 处理判断和设计；`implementer`、`reviewer`、`scout` 与 `auditor` 使用 `sonnet`/`medium` 进行综合；`scribe` 使用 `haiku`/`low` 执行机械工作。机械工作不会按判断类任务的成本计费。聚焦的输出和按事件配置的质量门（仅运行所需检查，并行执行）也能降低每次会话的成本。详见 [`docs/recipes/model-tiering.md`](./docs/recipes/model-tiering.zh-CN.md)。
 
 ## 分级规划
 
@@ -113,11 +113,13 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 
 ## 迁移到 0.13
 
-- 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.0`。
+- 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。
+- 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上，该包会运行随包发布的冻结 TypeScript CLI。
+- 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
-  - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及部分交互形式（不带非交互标志的 `sync`、不带 `--yes` 的 `remove` 和 `restore` 命令、`doctor --json`）；
-  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`receipt`、`gate` 与 `tools` 的大部分功能、除 `--arm`/`--disarm` 之外的 `audit`，以及 `render` 和 `sync` 的部分标志（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
+  - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及 `doctor --json`；
+  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能、除 `--arm`/`--disarm` 之外的 `audit`，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
 - 安装了平台二进制时，`crates/ported.json` 标记为 `active` 的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。其余钩子继续运行其 shell 主体。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过（#1660）。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`（#1747）。
@@ -192,7 +194,7 @@ bun run rust:hooks-sync              # cabeceras firmadas de los hooks nativos +
 
 Rust 工具链固定在 `rust-toolchain.toml` 中（1.99.1，含发布所需的四个 target）。修改 `crates/navori-hooks` 后，运行 `bun run rust:hooks-sync`：它会重写 `crates/ported.json` 中过时的哈希和原生钩子的头部，重新渲染，并运行 `cargo install`（`--no-install` 只构建不安装）。`bun run rust:hooks-sync --check` 不写入任何内容，发现过时内容时会失败。
 
-**质量门**：在仓库根目录运行 `bun check`。它是 `navori.config.json` 中 `qualityGate.full` 的别名；该配置是质量门的**唯一来源**。`CLAUDE.md` 中的 managed blocks 和 `publisher` 执行的命令都由此生成。不要复制到其他文件：副本会逐渐与原配置不一致。
+**质量门**：在仓库根目录运行 `bun check`。它是 `navori.config.json` 中 `qualityGate.full` 的别名；该配置是质量门的**唯一来源**。`CLAUDE.md` 中的 managed blocks 和 `publish` skill 的 PR 质量门都由此生成。不要复制到其他文件：副本会逐渐与原配置不一致。
 
 → 贡献方式、镜像重新渲染的触发条件和 PR 规则见 [`CONTRIBUTING.md`](./CONTRIBUTING.zh-CN.md)。项目接受与不接受的内容见 [`docs/DIRECTION.md`](./docs/DIRECTION.zh-CN.md) 和 [`docs/EXTENDING.md`](./docs/EXTENDING.zh-CN.md)。
 

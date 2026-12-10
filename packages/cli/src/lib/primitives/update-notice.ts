@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { safeHomedir } from "./home.ts";
 import { writeFileAtomic } from "./atomic.ts";
 import {
@@ -75,20 +76,54 @@ export interface InstallPlan {
   cwd?: string;
 }
 
+/**
+ * npm's global prefix: `npm_config_prefix` when npm exported it (only under npm scripts), else
+ * `npm prefix -g`. `undefined` when npm cannot answer.
+ */
+export function globalPrefix(): string | undefined {
+  const fromEnv = process.env.npm_config_prefix;
+  if (fromEnv) return resolve(fromEnv);
+  // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- fixed argv with no user input; the shell is only on Windows, where npm is npm.cmd
+  const r = spawnSync("npm", ["prefix", "-g"], {
+    encoding: "utf8",
+    shell: process.platform === "win32",
+  });
+  const out = r.status === 0 && typeof r.stdout === "string" ? r.stdout.trim() : "";
+  return out ? resolve(out) : undefined;
+}
+
+function realOrResolved(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * Whether the running entry lives in the global `navori` package. npm links the global bin
+ * (`<prefix>/bin/navori`) to the package, and Node keeps that link path in `argv[1]`, so both
+ * sides are compared after resolving links. The native binary delegates to the frozen TS shipped
+ * inside the same package (`legacy/`), which also counts as global.
+ */
+export function isGlobalEntry(entry: string, prefix: string): boolean {
+  const real = realOrResolved(entry);
+  return [join(prefix, "lib", "node_modules", "navori"), join(prefix, "node_modules", "navori")]
+    .map(realOrResolved)
+    .some((dir) => real.startsWith(dir + sep));
+}
+
 /** Detect the install method (npm only) of the running CLI. */
-export function installPlan(): InstallPlan {
+export function installPlan(prefix: () => string | undefined = globalPrefix): InstallPlan {
   const npx: InstallPlan = {
     kind: "npx",
     exec: (args) => ["npx", "navori@latest", ...args],
   };
   if (process.env.npm_command === "exec" || process.env.npm_command === "npx") return npx;
-  const prefix = process.env.npm_config_prefix;
-  if (
-    prefix &&
-    resolve(process.argv[1] ?? "").startsWith(
-      join(resolve(prefix), "lib", "node_modules", "navori"),
-    )
-  )
+  const entry = realOrResolved(process.argv[1] ?? "");
+  // Only an entry inside some `node_modules/navori` can be global: skip spawning npm otherwise.
+  const global = entry.includes(`${sep}node_modules${sep}navori${sep}`) ? prefix() : undefined;
+  if (global !== undefined && isGlobalEntry(entry, global))
     return {
       kind: "global",
       install: ["npm", "i", "-g", "navori@latest"],

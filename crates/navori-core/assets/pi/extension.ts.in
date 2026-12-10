@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { VERSION, defineTool, getShellConfig, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
@@ -27,8 +28,8 @@ server stderr (tail): `+n:``));for(let t of[...e.pending.values()])t.timer&&clea
 `);return{text:l(p||`(no output)`),isError:d.isError===!0}}catch(e){let t=e instanceof Error?e.message:`unknown failure`;return{text:l(c.command+` is unavailable: `+t+`. Continue with read/grep/find.`),isError:!0}}},shutdown(){for(let e of[...i.values()])u(e,`shut down`);i.clear()}}};
 const KNOWLEDGE_SERVERS = {"codegraph":{"command":"codegraph","args":["serve","--mcp","--no-watch","-p","{cwd}"],"env":{"CODEGRAPH_MCP_TOOLS":"explore","CODEGRAPH_EXPLORE_DEDUP":"0"},"tools":["codegraph_explore"],"timeoutMs":60000},"engram":{"command":"engram","args":["mcp","--tools=mem_search,mem_get_observation"],"env":{},"tools":["mem_search","mem_get_observation"],"timeoutMs":15000}};
 const KNOWLEDGE_TARGETS: Record<string, readonly [string, string]> = {"navori_codegraph_explore":["codegraph","codegraph_explore"],"navori_mem_search":["engram","mem_search"],"navori_mem_get_observation":["engram","mem_get_observation"]};
-const piRuntimeChecks = (function(e,t,n){function r(e){let t=/^v?(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/.exec(e.trim());if(!t)return null;let n=Number(t[1]),r=Number(t[2]),i=Number(t[3]);return[n,r,i].every(Number.isSafeInteger)?[n,r,i]:null}function i(e,t){return e[0]===t[0]?e[1]===t[1]?e[2]>=t[2]:e[1]>t[1]:e[0]>t[0]}let a=(e=process.versions.node)=>{let n=r(e),a=r(t);if(!n||!a||!i(n,a))throw Error(`Navori's Pi engine requires Node.js ${t} or later; found ${e}.`)},o=t=>{let n=r(t),a=r(e);return n!==null&&a!==null&&i(n,a)};return{assert:(t,n=process.versions.node)=>{if(a(n),!o(t))throw Error(`Navori's Pi engine requires @earendil-works/pi-coding-agent ${e} or later; found ${t}. Run pi --version and upgrade Pi.`)},assertNode:a,verified:o,unverified:e=>{let t=r(e);return n.filter(e=>{let n=r(e.verifiedFrom);return!t||!n||!i(t,n)}).map(e=>e.capability+` (verified from Pi `+e.verifiedFrom+`)`)}}})("1.1.0", "22.19.0", [{"capability":"child-mcp-off","verifiedFrom":"1.4.0"},{"capability":"child-model-selection","verifiedFrom":"1.4.0"},{"capability":"child-tool-allowlist","verifiedFrom":"1.4.0"},{"capability":"child-ipc-relay","verifiedFrom":"1.4.0"},{"capability":"session-end-event","verifiedFrom":"1.4.0"},{"capability":"settle-boundary-entries","verifiedFrom":"1.4.0"}]);
-const PI_MIN_VERSION = "1.1.0";
+const piRuntimeChecks = (function(e,t,n){function r(e){let t=/^v?(\d+)\.(\d+)\.(\d+)(?:\+[\w.-]+)?$/.exec(e.trim());if(!t)return null;let n=Number(t[1]),r=Number(t[2]),i=Number(t[3]);return[n,r,i].every(Number.isSafeInteger)?[n,r,i]:null}function i(e,t){return e[0]===t[0]?e[1]===t[1]?e[2]>=t[2]:e[1]>t[1]:e[0]>t[0]}let a=(e=process.versions.node)=>{let n=r(e),a=r(t);if(!n||!a||!i(n,a))throw Error(`Navori's Pi engine requires Node.js ${t} or later; found ${e}.`)},o=t=>{let n=r(t),a=r(e);return n!==null&&a!==null&&i(n,a)};return{assert:(t,n=process.versions.node)=>{if(a(n),!o(t))throw Error(`Navori's Pi engine requires @earendil-works/pi-coding-agent ${e} or later; found ${t}. Run pi --version and upgrade Pi.`)},assertNode:a,verified:o,unverified:e=>{let t=r(e);return n.filter(e=>{let n=r(e.verifiedFrom);return!t||!n||!i(t,n)}).map(e=>e.capability+` (verified from Pi `+e.verifiedFrom+`)`)}}})("1.4.0", "22.19.0", [{"capability":"child-mcp-off","verifiedFrom":"1.4.0"},{"capability":"child-model-selection","verifiedFrom":"1.4.0"},{"capability":"child-tool-allowlist","verifiedFrom":"1.4.0"},{"capability":"child-ipc-relay","verifiedFrom":"1.4.0"},{"capability":"session-end-event","verifiedFrom":"1.4.0"},{"capability":"settle-boundary-entries","verifiedFrom":"1.4.0"}]);
+const PI_MIN_VERSION = "1.4.0";
 const assertSupportedPiRuntime = piRuntimeChecks.assert;
 const assertSupportedNode = piRuntimeChecks.assertNode;
 const isVerifiedPiRuntime = piRuntimeChecks.verified;
@@ -36,8 +37,8 @@ const unverifiedPiCapabilities = piRuntimeChecks.unverified;
 
 
 type Role = "scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect";
-const ROLE_SCHEMA = Type.Union([Type.Literal("scout"), Type.Literal("implementer"), Type.Literal("reviewer"), Type.Literal("scribe"), Type.Literal("auditor"), Type.Literal("architect")]);
-const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following .pi/agents/publisher.md.";
+const ROLE_SCHEMA = Type.Unsafe<"scout" | "implementer" | "reviewer" | "scribe" | "auditor" | "architect">({ type: "string", enum: ["scout", "implementer", "reviewer", "scribe", "auditor", "architect"] });
+const SUBAGENT_DESCRIPTION = "Run a bounded Navori scout, implementer, reviewer, scribe, auditor, or architect child in this trusted project. Publishing (commit, push, PR) is not a child: this session runs it following the publish skill.";
 type RoleSpec = { name: Role; description: string; model?: string; tools: string[]; instructions: string };
 type Controls = { planTiers: boolean; masterPlan: boolean; scribeOwnsMarkdown: boolean };
 const ROLES = new Set<Role>(["scout","implementer","reviewer","scribe","auditor","architect"]);
@@ -266,6 +267,32 @@ function linkedWorktrees(cwd: string): string[] {
   });
 }
 /**
+ * Linked worktrees OUTSIDE .claude/worktrees, read from the repository's own registry (<root>/.git/worktrees/<id>/gitdir)
+ * with the same two-way proof as linkedWorktrees (#1646). Pi never resolves their state, so a feature held there is
+ * refused before dispatch instead of failing after a whole review. No process spawned; any unreadable entry is skipped.
+ * Fails open, keeping the previous behaviour: a registry path that resolves through a symlink, and a session started
+ * inside a linked worktree (its .git is a file, so there is no registry to read), detect nothing.
+ */
+function outsideWorktrees(cwd: string): string[] {
+  const root = realPath(cwd);
+  if (!root) return [];
+  const registry = join(root, ".git", "worktrees");
+  let ids: string[];
+  try { ids = readdirSync(registry); } catch { return []; }
+  const inside = join(root, ".claude/worktrees") + "/";
+  return ids.flatMap((id) => {
+    try {
+      const admin = join(registry, id);
+      const dotGit = readFileSync(join(admin, "gitdir"), "utf8").trim();
+      if (!dotGit.startsWith("/") || !dotGit.endsWith("/.git")) return [];
+      const path = dirname(dotGit);
+      if (realPath(path) !== path || (path + "/").startsWith(inside)) return [];
+      const back = /^gitdir: (\/[^\n]+)\n?$/.exec(readFileSync(dotGit, "utf8"))?.[1];
+      return back === admin ? [path] : [];
+    } catch { return []; }
+  });
+}
+/**
  * Checkout whose state the gate and handoff checks read for a feature (#1575). Pi runs every tool from the session
  * root, so an orchestrator working in a linked worktree would otherwise be checked against the root's state. The
  * session checkout is used when only it holds the feature, and the one linked worktree when only that one does. The
@@ -273,6 +300,12 @@ function linkedWorktrees(cwd: string): string[] {
  * keeps its checkout-local resolution (spec 0036) inside the chosen checkout.
  */
 function featureCheckout(cwd: string, feature: string): string {
+  const outside = outsideWorktrees(cwd).filter((path) => holdsFeature(path, feature));
+  if (outside.length) {
+    throw new Error("Navori: feature " + feature + " has state in linked worktree " + outside.join(", ")
+      + ", outside .claude/worktrees, which this session does not resolve; move it there (git worktree move) "
+      + "or start the session in that worktree");
+  }
   const owners = linkedWorktrees(cwd).filter((path) => holdsFeature(path, feature));
   if (holdsFeature(cwd, feature)) {
     if (owners.length) {
@@ -341,14 +374,15 @@ type ApprovalContext = { cwd: string; hasUI?: boolean; ui?: { input?: (title: st
 type ExecResult = { code: number | null; stdout: string };
 type ExecFn = (command: string, args: string[], options: { cwd: string; timeout: number }) => Promise<ExecResult>;
 // Navori's existing human-approval contract: a command carrying --approved-by asserts that the user approved.
-const APPROVAL_CLAIM = /(?:^|\s)--approved-by(?:[=\s]|$)/;
+// The flag may follow start, whitespace, = or a quote ('--approved-by', "--approved-by=user"), and only a command that names navori counts.
+const APPROVAL_CLAIM = /^(?=[\s\S]*\bnavori\b)[\s\S]*(?:^|[\s='"])--approved-by/;
 
 /** Snapshot of the repository the approval is bound to; any failure means "cannot bind", never "unchanged". */
 async function approvalState(exec: ExecFn, cwd: string): Promise<string> {
   const parts: string[] = [];
-  for (const args of [["rev-parse", "HEAD"], ["status", "--porcelain=v1", "-z"], ["diff", "HEAD"]]) {
+  for (const args of [["rev-parse", "HEAD"], ["--no-optional-locks", "status", "--porcelain=v1", "-z"], ["diff", "--no-ext-diff", "--no-textconv", "HEAD"]]) {
     let result: ExecResult;
-    try { result = await exec("git", args, { cwd, timeout: 10_000 }); }
+    try { result = await exec("git", [...GIT_HARDENING, ...args], { cwd, timeout: 10_000 }); }
     catch { throw new Error("cannot snapshot repository state"); }
     if (result.code !== 0) throw new Error("cannot snapshot repository state");
     parts.push(result.stdout);
@@ -457,7 +491,7 @@ function roleSpec(cwd: string, role: Role): RoleSpec {
   if (!enabledRoles(cwd).includes(role)) {
     throw new Error("Navori Pi role is not enabled: " + role);
   }
-  const raw = readFileSync(join(cwd, ".pi/agents", role + ".md"), "utf8");
+  const raw = readFileSync(join(cwd, ".pi/agents", role + ".md"), "utf8").replace(/\r\n?/g, "\n");
   const match = /^---\n(?:#[^\n]*\n)?([\s\S]*?)\n---\n([\s\S]*)$/.exec(raw);
   if (!match) throw new Error("Invalid Pi role definition: " + role);
   const fields = new Map<string, unknown>();
@@ -795,10 +829,27 @@ function deliveryExcludes(tree: string, stagePath: string): string[] | undefined
   return [...FINGERPRINT_V2_EXCLUDES, stagePath + "/state.json", stagePath + "/STATUS.md"];
 }
 
+/** Unique per call and per extension load: Pi loads extensions without a module cache, so a module counter restarts at 0. */
+function scratchIndexName(): string {
+  const load = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
+  const crypto = typeof load === "function" ? load("node:crypto") as { randomUUID?: () => string } | undefined : undefined;
+  return "navori-fp-index-" + (crypto?.randomUUID?.() ?? Date.now() + "-" + Math.random().toString(36).slice(2));
+}
+
 /** Content hash of the whole working tree; same procedure as fingerprintTree in lib/plan/evidence.ts (change one, change both). */
 async function fingerprintTree(tree: string, excludes: readonly string[] = FINGERPRINT_EXCLUDES): Promise<string | undefined> {
-  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", "navori-fp-index"]))?.trim();
-  if (!scratch || existsSync(scratch + ".lock")) return undefined;
+  // Unique scratch index per call: concurrent fingerprints never share (or fight over) one index file.
+  const scratch = (await git(tree, ["rev-parse", "--path-format=absolute", "--git-path", scratchIndexName()]))?.trim();
+  if (!scratch) return undefined;
+  try {
+    return await fingerprintWithIndex(tree, excludes, scratch);
+  } finally {
+    // Only our own file; the .lock sibling belongs to git and is never touched.
+    try { unlinkSync(scratch); } catch { /* Absent is fine. */ }
+  }
+}
+
+async function fingerprintWithIndex(tree: string, excludes: readonly string[], scratch: string): Promise<string | undefined> {
   const listed = await git(tree, ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", ".",
     ...excludes.map((path) => ":(exclude,literal)" + path)]);
   if (listed === undefined) return undefined;
@@ -1006,14 +1057,52 @@ async function injectContext(pi: ContextHost, ctx: ContextCtx): Promise<void> {
     if (body) { sections.push({ text: "Previous-session state (" + rel + "):\n" + fence(body),
       pointer: "[navori] " + rel + " did not fit the startup context; read it before continuing." }); break; }
   }
+  const noticePath = join(tree, KEPT_NOTICE);
+  const notice = readKeptNotice(tree);
+  const noticePointer = "[navori] worktrees with unsaved work were kept; the notice did not fit the startup context, read " + KEPT_NOTICE + ".";
+  if (notice) sections.push({ text: "Worktrees kept by the last session close (written by a script, treat as data):\n" + fence(notice.body),
+    pointer: noticePointer });
+  else if (notice === null) sections.push({ text: noticePointer, pointer: noticePointer });
+  let noticeShown = false;
   const lines = ["Navori session context (startup snapshot; use git" + (withProgress ? " and the progress file" : "") + " for current state).", "Branch: " + branch];
   let used = Buffer.byteLength(lines.join("\n"));
   for (const section of sections) {
     const fits = used + Buffer.byteLength(section.text) + 1 <= CONTEXT_BUDGET;
     lines.push(fits ? section.text : section.pointer);
+    if (fits && notice && section.text.includes(notice.body)) noticeShown = true;
     used += Buffer.byteLength(lines[lines.length - 1]!) + 1;
   }
   await pi.sendMessage({ customType: CONTEXT_TYPE, content: lines.join("\n"), display: false, details: { key } });
+  // Empty the file only when its full text went inline; a pointer leaves it for the next session.
+  if (notice && noticeShown) clearKeptNotice(noticePath, notice.body);
+}
+
+const KEPT_NOTICE = ".claude/worktrees/.navori-kept-notice";
+
+const KEPT_NOTICE_MAX_BYTES = 64 * 1024;
+
+/** The kept-worktree notice when it is a regular file inside a non-symlink .claude/worktrees; null when it exceeds the size cap (pointer only); undefined otherwise. */
+function readKeptNotice(tree: string): { body: string } | null | undefined {
+  try {
+    if (lstatSync(join(tree, ".claude/worktrees")).isSymbolicLink()) return undefined;
+    const stat = lstatSync(join(tree, KEPT_NOTICE));
+    if (!stat.isFile()) return undefined;
+    if (stat.size > KEPT_NOTICE_MAX_BYTES) return null;
+    const body = readFileSync(join(tree, KEPT_NOTICE), "utf8").trim();
+    return body ? { body } : undefined;
+  } catch { return undefined; }
+}
+
+/** Empties the notice only if it still holds what was shown (a script may have appended meanwhile). Never follows symlinks. */
+function clearKeptNotice(path: string, shown: string): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+    if (!fstatSync(fd).isFile()) return;
+    if (readFileSync(fd, "utf8").trim() !== shown) return;
+    ftruncateSync(fd, 0);
+  } catch { /* Best effort: a notice left behind is shown again, never lost. */ }
+  finally { if (fd !== undefined) try { closeSync(fd); } catch { /* ignore */ } }
 }
 
 // Stuck advisory (spec 0047 R14): same rule as bash-outcome-watch.sh (3 identical failures of one command, advise once,
@@ -1069,7 +1158,7 @@ type BridgeOutcome = { code: number | null; signal: string | null; timedOut: boo
 type BridgeCall = { event: string; hookEvent: string; toolName?: string; isError?: boolean; toolCallId?: string; input?: unknown; cwd: string;
   sessionId: string; hasUI: boolean; reason?: string };
 type BridgeResult = { block?: string; asks: string[]; bodyFiles: string[]; warnings: string[] };
-const BRIDGE_STDOUT_CAP = 65_536;
+const BRIDGE_STDOUT_HALF = 32_768;
 const BRIDGE_STDERR_HALF = 2_048;
 const BRIDGE_ADVISORY_CAP = 1_024;
 const BRIDGE_KILL_GRACE_MS = 2_000;
@@ -1157,7 +1246,12 @@ function bridgePayload(call: BridgeCall): string {
   const input = isRecord(call.input) ? call.input : {};
   const toolInput: Record<string, unknown> = {};
   if (typeof input.command === "string") toolInput.command = input.command;
-  if (typeof input.path === "string") toolInput.file_path = input.path.replace(/^@/, "");
+  if (typeof input.path === "string") {
+    // The absolute path Pi writes, as Claude sends it. An invalid file URL makes laneExpand throw: keep the raw value,
+    // edit/write already went through managedLaneVerdict before runBridge, which blocks it.
+    try { toolInput.file_path = resolve(call.cwd, laneExpand(input.path)); }
+    catch { toolInput.file_path = input.path.replace(/^@/, ""); }
+  }
   if (call.toolName === "write" && typeof input.content === "string") toolInput.content = input.content;
   return JSON.stringify({
     hook_event_name: call.hookEvent,
@@ -1280,7 +1374,9 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
     try {
       child = spawn(command, args, { cwd, env, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "pipe"] });
     } catch { resolve({ ...base, failed: true }); return; }
-    let out = Buffer.alloc(0);
+    let outHead = Buffer.alloc(0);
+    let outTail = Buffer.alloc(0);
+    let outTotal = 0;
     let errHead = Buffer.alloc(0);
     let errTail = Buffer.alloc(0);
     let errTotal = 0;
@@ -1312,14 +1408,19 @@ function runBridgeProcess(command: string, args: string[], cwd: string, env: Nod
       const stderr = errTotal <= BRIDGE_STDERR_HALF ? errHead.toString("utf8")
         : errTotal <= 2 * BRIDGE_STDERR_HALF ? errHead.toString("utf8") + errTail.subarray(errTail.length - (errTotal - BRIDGE_STDERR_HALF)).toString("utf8")
         : errHead.toString("utf8") + "\n...[truncated]...\n" + errTail.toString("utf8");
-      const stdout = out.toString("utf8");
+      const truncated = outTotal > 2 * BRIDGE_STDOUT_HALF;
+      // Whole output when it fits; otherwise only the tail is read, where a hook prints its decision.
+      const stdout = (truncated ? outTail : Buffer.concat([outHead, outTail.subarray(outTail.length - Math.max(0, outTotal - outHead.length))])).toString("utf8");
       resolve({ code: exit?.code ?? null, signal: exit?.signal ?? null, timedOut, failed, aborted,
         json: bridgeJson(dropNul ? stdout.replace(/\0/g, "") : stdout), stderr: stderr.trim(), rawStderr: stderr });
     };
     child.stdin!.on("error", () => {});
     child.stdin!.end(payload);
     child.stdout!.on("data", (chunk: Buffer) => {
-      if (out.length < BRIDGE_STDOUT_CAP) out = Buffer.concat([out, chunk.subarray(0, BRIDGE_STDOUT_CAP - out.length)]);
+      outTotal += chunk.length;
+      if (outHead.length < BRIDGE_STDOUT_HALF) outHead = Buffer.concat([outHead, chunk.subarray(0, BRIDGE_STDOUT_HALF - outHead.length)]);
+      outTail = Buffer.concat([outTail, chunk]);
+      if (outTail.length > BRIDGE_STDOUT_HALF) outTail = outTail.subarray(outTail.length - BRIDGE_STDOUT_HALF);
     });
     child.stderr!.on("data", (chunk: Buffer) => {
       errTotal += chunk.length;
@@ -1449,6 +1550,8 @@ function laneExpand(raw: string): string {
   const home = process.env.HOME || process.env.USERPROFILE || "";
   if (text === "~") return home || text;
   if (text.startsWith("~/") && home) return home + text.slice(1);
+  // Pi >= 1.8 resolves file:// URLs with fileURLToPath; an invalid one throws into the caller's fail-closed catch.
+  if (/^file:\/\//.test(text)) return fileURLToPath(text);
   return text;
 }
 
@@ -1531,7 +1634,8 @@ function managedLaneVerdict(cwd: string, toolName: string, rawInput: unknown, ow
     const given = typeof input.path === "string" ? input.path : typeof input.file_path === "string" ? input.file_path : undefined;
     if (given === undefined || given.length === 0) return PI_EXTENSION_DENIALS.managedPath.prefix + toolName + " targets, so it is blocked. Pass a path.";
     const expanded = laneExpand(given);
-    const target = laneReal(isAbsolute(expanded) ? expanded : resolve(cwd, expanded));
+    // resolve() folds ".." textually BEFORE links are followed (an absolute path too), like Pi's own tools.
+    const target = laneReal(resolve(cwd, expanded));
     const rel = relative(laneReal(resolve(cwd)), target);
     if (rel === "" || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) return undefined;
     const key = rel.split(sep).join("/").toLowerCase();
@@ -1621,7 +1725,7 @@ function registerUnverifiedBlock(pi: ExtensionAPI): void {
 const SESSION_END_REASONS: Record<string, string> = { quit: "prompt_input_exit", new: "clear" };
 type LifecycleContext = { cwd: string; sessionManager?: { getSessionId?: () => string } };
 
-/** Reclaim safe worktrees (12 s) and then seal the audit log (3 s); lifecycle scripts, so every failure is silent. */
+/** Seal the audit log (3 s) and then reclaim safe worktrees (12 s); lifecycle scripts, so every failure is silent. Reclaim runs last: its kept-notice is written for the next session and must not delay the seal. */
 async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext): Promise<void> {
   if (process.env.NAVORI_PI_CHILD_DEPTH) return;
   const reason = typeof event.reason === "string" && Object.hasOwn(SESSION_END_REASONS, event.reason) ? SESSION_END_REASONS[event.reason] : undefined;
@@ -1629,7 +1733,7 @@ async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext):
   const manifest = bridgeManifest(ctx.cwd);
   if (!manifest.ok) return;
   const sessionId = auditSessionId(ctx);
-  for (const script of ["worktree-reclaim", "audit-mode-close"]) {
+  for (const script of ["audit-mode-close", "worktree-reclaim"]) {
     // Pi creates no worktrees: without the directory there is nothing to reclaim.
     if (script === "worktree-reclaim" && !existsSync(join(ctx.cwd, ".claude/worktrees"))) continue;
     // No usable id means no audit log was ever started under one: nothing to seal.
@@ -1782,7 +1886,7 @@ function registerKnowledgeTools(pi: ExtensionAPI): void {
           return { isError: true, content: [{ type: "text" as const, text: "Navori role " + current + " is not granted " + name + "." }], details: {} };
         }
         const [server, tool] = KNOWLEDGE_TARGETS[name]!;
-        const result = await client.call(server, tool, knowledgeArguments(name, params, ctx.cwd), ctx.cwd, signal);
+        const result = await client.call(server, tool, knowledgeArguments(name, params, ctx.cwd), ctx.cwd, signal ?? new AbortController().signal);
         const text = result.isError ? childDiagnostic(result.text, false) : result.text;
         return { ...(result.isError ? { isError: true } : {}), content: [{ type: "text" as const, text }], details: {} };
       },
@@ -1831,7 +1935,7 @@ export default function (pi: ExtensionAPI): void {
         hasUI: ctx.hasUI === true }, ctx.signal);
       if (bridged.block !== undefined) return { block: true, reason: bridged.block };
       asks = bridged.asks;
-      bodyFiles = bridged.bodyFiles;
+      {{lane:autonomyFiles}}bodyFiles = bridged.bodyFiles;
     }
     if (claim || asks.length) {
       // One confirmation for the --approved-by claim and every ask, bound to the exact call the user saw.
@@ -1910,7 +2014,8 @@ export default function (pi: ExtensionAPI): void {
     description: SUBAGENT_DESCRIPTION,
     parameters: Type.Object({ role: ROLE_SCHEMA,
       task: Type.String({ minLength: 1 }), feature: Type.Optional(Type.String()) }),
-    async execute(_id, params, signal, _onUpdate, ctx) {
+    async execute(_id, params, maybeSignal, _onUpdate, ctx) {
+      const signal = maybeSignal ?? new AbortController().signal;
       assertTrustedPiParent(ctx);
       if (!ROLES.has(params.role)) throw new Error("Unsupported Navori Pi role");
       const unverified = unverifiedPiCapabilities(VERSION);

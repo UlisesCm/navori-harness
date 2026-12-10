@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ce6300a21cf0e5dc55d39a4885e2f53ac6047d3a907306da2e8556fae4a38eb3 # shrinks to config = "{\"name\":\"demo\",\"engines\":[\"claude\"],\"preset\":\"custom\"}", recipe = Recipe { baseline: Some("{\"name\":\"demo\",\"engines\":[\"claude\"],\"preset\":\"custom\",\"harness\":{\"planTiers\":true}}"), context_edit: 1, .. }

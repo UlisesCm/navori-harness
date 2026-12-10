@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -12,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { computeManagedHash } from "../lib/render/marker.ts";
 
@@ -35,6 +36,7 @@ interface OracleCase {
   id: string;
   fixture: string;
   args: string[];
+  env?: Record<string, string>;
   mask?: string[];
   native?: boolean;
   files?: Record<string, string>;
@@ -60,11 +62,11 @@ interface Oracle {
   RECORDINGS_DIR: string;
   stubEnv: (work: string, tools: string[], pathValue: string) => Record<string, string>;
   readAreaCases: (dir: string) => OracleCase[];
-  normalizeText: (text: string) => string;
+  normalizeText: (text: string, workDirs?: readonly string[]) => string;
   maskSide: (
     text: string,
     side: "ts" | "rust",
-    ctx: { tsVersion: string; rustVersion: string; tsCli: string },
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; selfCheck?: boolean },
     where: { stream: "stdout" | "stderr" | "file"; mask: string[] },
   ) => string;
   loadCases: () => OracleCase[];
@@ -72,6 +74,11 @@ interface Oracle {
   applyFixtureManifest: (fixtureDir: string, work: string, now: number) => void;
   relativeTime: (relative: string, now: number) => number;
   FIXTURE_MANIFEST: string;
+  snapshotTree: (
+    root: string,
+    skip?: (rel: string, type: "file" | "dir" | "symlink") => boolean,
+  ) => Map<string, unknown>;
+  dropEmptyCodexDir: (home: Map<string, unknown>) => Map<string, unknown>;
   antiRollbackCases: (cliVersion: string) => OracleCase[];
   ANTI_ROLLBACK_LEVELS: string[];
   ANTI_ROLLBACK_OPS: string[];
@@ -82,6 +89,8 @@ interface Oracle {
       rust: Runner;
       tsCli: string;
       base: string;
+      selfCheck?: boolean;
+      binDir?: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[]; known: Difference[] };
   runCaseOrSetupFailure: (
@@ -120,6 +129,25 @@ function stub(dir: string, name: string, body: string): Runner {
 }
 
 describe("rust oracle", () => {
+  const homeSnapshot = (home: string): string[] =>
+    [
+      ...oracle.dropEmptyCodexDir(oracle.snapshotTree(home, (rel) => rel === ".codex/tmp")).keys(),
+    ].sort();
+
+  it("un HOME con solo .codex/tmp no deja entrada .codex en el snapshot", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".codex", "tmp", "arg0-abc"), { recursive: true });
+    writeFileSync(join(home, ".codex", "tmp", "arg0-abc", "x"), "scratch");
+    expect(homeSnapshot(home)).toEqual([]);
+  });
+
+  it("un HOME con .codex/config.toml conserva .codex y el archivo", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".codex", "tmp"), { recursive: true });
+    writeFileSync(join(home, ".codex", "config.toml"), "model = 'x'\n");
+    expect(homeSnapshot(home)).toEqual([".codex", ".codex/config.toml"]);
+  });
+
   it("una falla de setup es una diferencia de ese caso y el siguiente caso corre", () => {
     const dir = tmp();
     const base = tmp();
@@ -145,6 +173,46 @@ describe("rust oracle", () => {
       opts,
     );
     expect(next.differences).toEqual([]);
+  });
+
+  it("los dos lados ven primero en el PATH el directorio del binario medido, antes del heredado", () => {
+    const dir = tmp();
+    const base = tmp();
+    const binDir = tmp();
+    // Each side prints its whole PATH on stdout: the same PATH on both sides, no difference.
+    const body = `printf '%s\\n' "$PATH"`;
+    const same = oracle.runCase(
+      { id: "path", fixture: "empty", args: [] },
+      {
+        ts: stub(dir, "ts.sh", body),
+        rust: stub(dir, "rust.sh", body),
+        tsCli: "/unused/index.js",
+        base,
+        binDir,
+      },
+    );
+    expect(same.differences).toEqual([]);
+    // What a side saw: the measured binary's directory first, then the inherited PATH intact.
+    const probe = stub(dir, "probe.sh", `printf '%s' "$PATH" > "${join(dir, "seen.txt")}"`);
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [] },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base, binDir },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(
+      `${binDir}${delimiter}${process.env.PATH ?? ""}`,
+    );
+    // Without a binary (a self-check) the inherited PATH is untouched.
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [] },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(process.env.PATH ?? "");
+    // A case that sets its own PATH (a missing-tools case) keeps the binary first, before it.
+    oracle.runCase(
+      { id: "path-probe", fixture: "empty", args: [], env: { PATH: "/usr/bin:/bin" } },
+      { ts: probe, rust: probe, tsCli: "/unused/index.js", base, binDir },
+    );
+    expect(readFileSync(join(dir, "seen.txt"), "utf8")).toBe(`${binDir}${delimiter}/usr/bin:/bin`);
   });
 
   // Covers: R8
@@ -267,7 +335,12 @@ describe("rust oracle", () => {
     const dir = tmp();
     const base = tmp();
     const known = { issue: "#1750", kinds: ["stdout"], why: "Rust is right" };
-    const run = (tsBody: string, rustBody: string, entry: OracleCase["known"] = known) =>
+    const run = (
+      tsBody: string,
+      rustBody: string,
+      entry: OracleCase["known"] = known,
+      selfCheck = false,
+    ) =>
       oracle.runCase(
         { id: "known", fixture: "empty", args: [], known: entry },
         {
@@ -275,8 +348,14 @@ describe("rust oracle", () => {
           rust: stub(dir, "rust.sh", rustBody),
           tsCli: "/unused/index.js",
           base,
+          selfCheck,
         },
       );
+
+    // --self-check runs the TS on both sides: a known TS-vs-Rust entry is not enforced there
+    const self = run(`printf 'same\\n'`, `printf 'same\\n'`, known, true);
+    expect(self.differences).toEqual([]);
+    expect(self.known).toEqual([]);
 
     const tolerated = run(`printf 'updated\\n'`, `printf 'unchanged\\n'`);
     expect(tolerated.differences).toEqual([]);
@@ -397,6 +476,13 @@ describe("rust oracle", () => {
       variantA: "log /w/tmp/navori-gate-foreign-aB3dE9/fast-2026-11-21T12:34:56.789Z.log\n",
       variantB: "log /w/tmp/navori-gate-foreign-Zy8xW2/fast-2027-12-02T01:02:03.004Z.log\n",
     },
+    GATE_LOG: {
+      a: "log .navori/state/gate/full-20261121T123456789Z.log\n",
+      b: "log .navori/state/gate/full-20271202T010203004Z.log\n",
+      outside: "log .navori/state/gate/full-20261121T123456789Z.logs\n",
+      variantA: "log .navori/state/gate/full-2026112T123456789Z.log\n",
+      variantB: "log .navori/state/gate/full-2027120T010203004Z.log\n",
+    },
   };
 
   // Covers: R8, R9
@@ -416,6 +502,42 @@ describe("rust oracle", () => {
       expect(n(m.variantA), `${rule.name}: format variant`).not.toBe(n(m.variantB));
       expect(n(m.variantA)).not.toContain(rule.token);
     }
+  });
+
+  // Covers: R8
+  it("WORKDIR oculta solo el directorio base de esta corrida, en su forma real y en la cruda", () => {
+    const real = "/private/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const raw = "/var/folders/ly/_j10/T/navori-rust-oracle-aB3dE9";
+    const dirs = [real, raw];
+    const n = (text: string): string => oracle.normalizeText(text, dirs);
+    const line = (base: string, tail: string, before = "de", dir = "backups"): string =>
+      `│  Se restaurarán 2 archivo(s) ${before} ${base}/${dir}/x en ${base}/repo:\n${tail}\n`;
+    // the exact base and its raw form are replaced: a short and a long spelling are equal
+    expect(n(line(real, "ok"))).toBe(n(line(raw, "ok")));
+    expect(n(line(real, "ok"))).toBe(
+      n(
+        line("/tmp/navori-rust-oracle-aB3dE9", "ok").replaceAll(
+          "/tmp/navori-rust-oracle-aB3dE9",
+          real,
+        ),
+      ),
+    );
+    expect(n(line(real, "ok"))).toContain("@WORK@/backups/x en @WORK@/repo:");
+    // without the run's dirs nothing is replaced
+    expect(oracle.normalizeText(line(real, "ok"))).toContain(real);
+    // another oracle-looking directory is NOT this run's: it stays visible
+    const other = "/tmp/navori-rust-oracle-Zy8xW2";
+    expect(n(`x ${other}/repo\n`)).toBe(`x ${other}/repo\n`);
+    expect(n(`x ${real}2/repo\n`)).toBe(`x ${real}2/repo\n`);
+    // a path glued before the base keeps its characters: `b=` does not disappear
+    expect(n(`a/b=${real}/repo\n`)).toBe("a/b=@WORK@/repo\n");
+    expect(n(`/pre${real}/repo\n`)).toBe(`/pre${real}/repo\n`);
+    // a real difference next to the path (before it, after it) or in the tail still shows
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "no")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "del")));
+    expect(n(line(real, "ok"))).not.toBe(n(line(raw, "ok", "de", "bkups")));
+    // text outside the work dir keeps its own path
+    expect(n("/etc/hosts\n")).toBe("/etc/hosts\n");
   });
 
   // Covers: R8
@@ -499,6 +621,24 @@ describe("rust oracle", () => {
     expect(mask(line, "rust")).toBe(line);
     expect(mask(line, "ts", { stream: "stderr", mask: ["provenance"] })).toBe(line);
     expect(mask(line, "ts", { stream: "stdout", mask: [] })).toBe(line);
+  });
+
+  // Covers: R41
+  it("en --self-check el lado rust (que es el TS) recibe la misma máscara de procedencia", () => {
+    const ctx = {
+      tsVersion: "0.12.2",
+      rustVersion: "0.12.2",
+      tsCli: "/w/dist/index.js",
+      selfCheck: true,
+    };
+    const where = { stream: "stdout" as const, mask: ["provenance"] };
+    const line = "│  core: /w/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(line, "rust", ctx, where)).toBe(`│  core: ${oracle.EMBEDDED_CORE}\n`);
+    // without self-check the rust side is untouched: a real Rust path stays a difference
+    expect(oracle.maskSide(line, "rust", { ...ctx, selfCheck: false }, where)).toBe(line);
+    // a root that is not the CLI's own stays visible even in self-check
+    const other = "│  core: /x/dist/assets/core (build copy)\n";
+    expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
   // Covers: R41, R49

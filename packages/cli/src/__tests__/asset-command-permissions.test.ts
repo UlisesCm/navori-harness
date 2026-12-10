@@ -289,6 +289,10 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "takes a PR out of draft — the step the CI evidence (`navori receipt ci`) gates; the prompt keeps the user as the last confirmation before reviewers see it",
   ],
   [
+    "gh pr merge",
+    "every `gh pr merge` asks by design (autonomy-guard `pr-merge`): the only autonomous merge is `navori merge`, bound to the head sha",
+  ],
+  [
     "git worktree remove",
     "deletes a full checkout; the orchestrator block orders asking the user first, so the prompt IS the intended gate",
   ],
@@ -304,7 +308,6 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "navori update",
     "installs a new CLI version globally; plan-gate's outdated-CLI notice addresses the human, and the update stays behind the prompt",
   ],
-  ["navori configure", "writes navori.config.json — a config mutation stays behind the prompt"],
   ["navori dominio reindex", "rewrites DOMINIO.md in the workspace — a write, not a read"],
   [
     "navori sync",

@@ -17,12 +17,14 @@ export const AREAS = {
     hooks: [
       "general-purpose-confirm",
       "comment-draft-confirm",
+      "autonomy-guard",
       "pr-publisher-confirm",
       "master-plan-context",
       "master-accept-confirm",
       "implementer-no-markdown",
       "role-guard",
       "engram-write-guard",
+      "critical-paths-guard",
     ],
   },
   E2: {
@@ -79,7 +81,7 @@ export const AREAS = {
  * manifest declares. `subtree: true` covers the path and every subcommand under it (compared by
  * whole segments, so `master` does not cover `masterx`); it cannot be combined with `flags`.
  * `unless` records a runtime delegation of a subcommand the manifest declares: it delegates only
- * when none of those flags is present (e.g. `restore` without `--yes` asks with clack's prompt).
+ * when none of those flags is present (a command that asks with clack's prompt unless a flag answers it).
  * Such an entry excuses neither the subcommand nor its flags in `cutover:check`; when the manifest
  * gates the subcommand with `requires` of single flags and `unless` names exactly those flags, it
  * excuses the `requires` finding (the invocations left to the TS are the prompt). It cannot be
@@ -118,30 +120,6 @@ export const PERMANENT_DELEGATION = [
     reason:
       "el JSON de doctor incluye datos de origen del entrypoint de Node (invokedCli, entrypointSha256, host.node/host.bun) que el binario no puede reproducir sin falsearlos; --json se queda en TS por decisión de Ulises (17 nov)",
   },
-  {
-    path: ["backup", "restore"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (T24, decisión de Ulises del 18 nov, #262)",
-  },
-  {
-    path: ["migrations", "restore"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (T24, decisión de Ulises del 18 nov, #262)",
-  },
-  {
-    path: ["sync"],
-    unless: ["apply", "yes", "dry-run", "json", "accept-new", "keep-mine", "accept-new-files"],
-    reason:
-      "prompt interactivo de clack: sin una de esas banderas el TS pregunta con p.select/p.confirm; con una es nativo (mismo motivo que restore, T24; decisión de Ulises del 22 nov)",
-  },
-  {
-    path: ["remove"],
-    unless: ["yes"],
-    reason:
-      "prompt interactivo de clack: sin --yes el TS confirma con p.confirm; con --yes es nativo (mismo motivo que restore, T24; decisión de Ulises del 22 nov)",
-  },
 ];
 validateDelegation(PERMANENT_DELEGATION);
 
@@ -161,6 +139,10 @@ export const PERMANENT_SHELL_HOOKS = [
   { hook: "role-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   { hook: "engram-write-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   {
+    hook: "critical-paths-guard",
+    reason: "shell only (spec 0076): a path guard on edit tools with no native port planned; a port is risk without gain in a critical area",
+  },
+  {
     hook: "managed-drift-watch",
     reason:
       "advisory and cheap (~15 ms); a port would duplicate the render's managed-block hash in a critical area (0.13 cutover, point 9)",
@@ -173,12 +155,12 @@ export const PERMANENT_SHELL_HOOKS = [
   {
     hook: "routing-watch",
     reason:
-      "diferido después de 0.13; routing-watch corre en cada Bash/Edit/Write/Agent (~76 ms) y portarlo exige paridad byte a byte con lib/plan/evidence.ts; revisar con los datos de R17 (#1701)",
+      "shell permanente (#1701): mide 13,5-22,9 ms por llamada (docs/research/routing-watch-costo.md), es consultivo y portarlo exige paridad byte a byte con lib/plan/evidence.ts en un área crítica; no hay ganancia que justifique el riesgo",
   },
   {
     hook: "bash-outcome-watch",
     reason:
-      "diferido después de 0.13; comparte con routing-watch el parcial bash-outcome, que exige paridad byte a byte con lib/plan/evidence.ts; revisar con los datos de R17 (#1701)",
+      "shell permanente (#1701): comparte con routing-watch el parcial bash-outcome (13,5-22,9 ms por llamada, docs/research/routing-watch-costo.md), que exige paridad byte a byte con lib/plan/evidence.ts; portarlo es riesgo sin ganancia",
   },
 ];
 
@@ -199,16 +181,14 @@ export const TRANSITIONAL_DELEGATION = {
   commands: [
     { path: ["add"], reason: NOT_PORTED },
     { path: ["configure"], subtree: true, reason: NOT_PORTED },
-    { path: ["gate"], reason: `${NOT_PORTED}; probe y foreign ya son nativos` },
     { path: ["init"], reason: NOT_PORTED },
-    { path: ["receipt"], subtree: true, reason: NOT_PORTED },
     { path: ["refresh"], reason: NOT_PORTED },
     { path: ["update"], reason: NOT_PORTED },
     { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
     {
       path: ["tools", "rust-shadow"],
       subtree: true,
-      reason: "journal de la sombra; se borra en 0.14 después de activar routing-watch y bash-outcome-watch (orden post-0.13)",
+      reason: "journal de la sombra; se borra cuando ningún hook quede en sombra (hoy autonomy-guard). routing-watch y bash-outcome-watch quedan en shell (#1701)",
     },
     {
       path: ["audit"],
@@ -244,13 +224,27 @@ export const TRANSITIONAL_DELEGATION = {
       ],
       reason: "modos de audit sin portar (decisión del 22 nov; inventario post-0.13)",
     },
-    { path: ["render"], flags: ["all", "prune", "verbose", "workspace"], reason: NOT_PORTED },
-    { path: ["sync"], flags: ["interactive", "workspace"], reason: NOT_PORTED },
+    {
+      path: ["render"],
+      flags: ["workspace"],
+      reason: "render --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
+    },
+    {
+      path: ["sync"],
+      flags: ["workspace"],
+      reason: "sync --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
+    },
   ],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
-  // one, left with its activation (Ulises, 24 Nov), so no hook is in shadow any more.
-  hooks: [],
+  // one, left with its activation (Ulises, 24 Nov). autonomy-guard (spec 0073 E2) ships in
+  // shadow and leaves this list when its activation PR merges.
+  hooks: [
+    {
+      hook: "autonomy-guard",
+      reason: "port nativo en sombra (spec 0073 E2); se activa tras el tráfico de sombra",
+    },
+  ],
 };
 validateTransitional(TRANSITIONAL_DELEGATION);
 

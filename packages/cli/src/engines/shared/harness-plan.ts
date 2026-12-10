@@ -126,6 +126,7 @@ export const GATED_HOOK_PREDICATES: Readonly<
   Record<string, (config: NavoriConfig, engine?: string) => boolean>
 > = {
   "implementer-no-markdown": (c) => c.harness?.scribeOwnsMarkdown === true,
+  "critical-paths-guard": (c) => (c.project?.criticalPaths?.length ?? 0) > 0,
   "master-plan-context": (c) => c.harness?.masterPlan === true,
   "master-accept-confirm": (c) => c.harness?.masterPlan === true,
   "routing-watch": (c) => c.harness?.planTiers === true,
@@ -353,15 +354,20 @@ export function resolveHarnessPlan(
     assetPath: join(coreAssets, "hooks/comment-draft-confirm.sh"),
     managedId: "comment-draft-confirm-base",
   });
-  // #705: only a repo that receives publisher receives its dependent
-  // routing hook. The guard stays unconditional; this hook has an owner.
-  if (isAgentEnabled(config, "publisher")) {
+  // Spec 0076 R7: only with a non-empty `project.criticalPaths` (the predicate), Claude only (HOOK_ENGINES).
+  if (inEngineScope(HOOK_ENGINES["critical-paths-guard"], options.engine)) {
     hooks.push({
-      id: "pr-publisher-confirm",
-      assetPath: join(coreAssets, "hooks/pr-publisher-confirm.sh"),
-      managedId: "pr-publisher-confirm-base",
+      id: "critical-paths-guard",
+      assetPath: join(coreAssets, "hooks/critical-paths-guard.sh"),
+      managedId: "critical-paths-guard-base",
     });
   }
+  // The PR hook no longer depends on an agent (spec 0075 R9): the main session publishes.
+  hooks.push({
+    id: "pr-publisher-confirm",
+    assetPath: join(coreAssets, "hooks/pr-publisher-confirm.sh"),
+    managedId: "pr-publisher-confirm-base",
+  });
   // Spec 0039 R40: names the scout, so it travels with that agent. Codex copies
   // the script and declares it unsupported, like `pr-publisher-confirm`.
   if (isAgentEnabled(config, "scout")) {

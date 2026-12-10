@@ -63,12 +63,13 @@ static NODE: Shared = Shared::new(
        const fin = prepared.finalize();\n\
        const result = prepared.commit();\n\
        const inScope = (rel) => /^\\.claude\\/(skills|hooks|agents|scripts)(\\/|$)/.test(rel);\n\
-       const ours = (w) => (w.startsWith('kept ') && !w.includes(' \\u2014 retired block '))\n\
+       const ours = (w) => w.startsWith('stripped ') || (w.startsWith('kept ') && !w.includes(' \\u2014 retired block '))\n\
          || w.includes('registrado en .claude/settings.json') || w.includes('registered in .claude/settings.json');\n\
        return {\n\
          settingsSkipped: fin.skipped.some((s) => s.path === '.claude/settings.json'),\n\
          report: {\n\
            removals: fin.removals.map((x) => [path.relative(root, x.path), x.recursive === true]).filter((x) => inScope(x[0])),\n\
+           strips: fin.pending.filter((p) => inScope(p.relPath) && !p.content.includes('navori:managed')).map((p) => [p.relPath, p.content]),\n\
            warnings: result.warnings.filter(ours),\n\
          },\n\
        };\n\
@@ -107,22 +108,39 @@ enum Shape {
     /// Generated JSON (`$navori.managed`).
     Json(bool, &'static str),
     /// Literal text, for marker lines the renderer never emits.
-    Raw(&'static str),
+    Raw(&'static str, bool),
     /// A symlink to a navori-looking file.
     Symlink,
     /// A directory at the path.
     Directory,
     /// `SKILL.md` with a sibling file.
     WithSibling,
+    /// navori's block plus a line of the user's after it (#1610): cut around, never deleted.
+    UserLine,
 }
 
 /// Marker lines the renderer never emits (`ID` is the checked id): an empty `version=` before
-/// a real one, an empty `hash=`, and a stale hash on another id's block.
-const RAW: [&str; 4] = [
-    "<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
-    "# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n",
+/// a real one, an empty `hash=`, and a stale hash on another id's block, plus a start line with no
+/// pairable block. The flag marks shapes Rust cannot pair (it keeps them whole, the pinned TS deletes
+/// them): the empty `hash=`, the stale hash on another id's block and the start line, swapped for their pristine twin while the divergence
+/// is declared.
+const RAW: [(&str, bool); 4] = [
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"x\" version=\"\" source=\"s\" version=\"999.0.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        false,
+    ),
+    (
+        "<!-- navori:managed id=\"ID\" hash=\"\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "<!-- navori:managed id=\"other\" hash=\"deadbeef\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"other\" -->\n<!-- navori:managed id=\"ID\" version=\"0.1.0\" -->\nBody\n<!-- /navori:managed id=\"ID\" -->\n",
+        true,
+    ),
+    (
+        "# navori:managed start id=\"ID\" hash=\"deadbeef\" version=\"0.1.0\"\necho\n# navori:managed end id=\"ID\"\n",
+        true,
+    ),
 ];
 
 /// Which marker id the block carries.
@@ -148,10 +166,11 @@ fn shape() -> BoxedStrategy<Shape> {
         1 => Just(Shape::Foreign),
         1 => (prop::bool::ANY, prop::sample::select(vec![r#","version":"0.1.0""#, r#","version":"""#, r#","version":"999.0.0""#, ""]))
             .prop_map(|(managed, version)| Shape::Json(managed, version)),
-        1 => prop::sample::select(RAW.to_vec()).prop_map(Shape::Raw),
+        1 => prop::sample::select(RAW.to_vec()).prop_map(|(text, unpairable)| Shape::Raw(text, unpairable)),
         1 => Just(Shape::Symlink),
         1 => Just(Shape::Directory),
         1 => Just(Shape::WithSibling),
+        2 => Just(Shape::UserLine),
     ]
     .boxed()
 }
@@ -200,7 +219,13 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
             rel,
             &format!(r#"{{"$navori":{{"managed":{managed}{version}}},"x":1}}"#),
         ),
-        Shape::Raw(text) => write(root, rel, &text.replace("ID", marker)),
+        // Divergence retire-strip-user-text: Rust keeps whole a file whose markers it cannot pair
+        // (the shapes the renderer never emits), the pinned TS deletes it; the pristine twin is
+        // compared instead.
+        Shape::Raw(_, true) if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
+        }
+        Shape::Raw(text, _) => write(root, rel, &text.replace("ID", marker)),
         Shape::Symlink => {
             let real = format!("{rel}.real");
             write(root, &real, &block(marker, shell, Some("0.1.0"), false));
@@ -211,6 +236,16 @@ fn place(root: &Path, rel: &str, marker: &str, shape: Shape) {
         Shape::Directory => {
             let _ = std::fs::create_dir_all(root.join(rel));
         }
+        // Divergence retire-strip-user-text: the pinned TS deletes this file; Rust cuts around the
+        // user's line. Its pristine twin is compared instead.
+        Shape::UserLine if support::declared("retire-strip-user-text") => {
+            write(root, rel, &block(marker, shell, Some("0.1.0"), false));
+        }
+        Shape::UserLine => write(
+            root,
+            rel,
+            &format!("{}# mine\n", block(marker, shell, Some("0.1.0"), false)),
+        ),
         Shape::WithSibling => {
             write(root, rel, &block(marker, shell, Some("0.1.0"), false));
             if let Some(parent) = Path::new(rel).parent() {
@@ -378,6 +413,7 @@ fn rust_plan(root: &Path, text: &str, settings_skipped: bool) -> Option<Value> {
     let out = plan_retirements(&DiskView(root), &input).ok()?;
     Some(json!({
         "removals": out.removals.iter().map(|r| json!([r.rel_path, r.recursive])).collect::<Vec<_>>(),
+        "strips": out.strips.iter().map(|s| json!([s.rel_path, s.content])).collect::<Vec<_>>(),
         "warnings": out.script_warnings.iter().chain(&out.warnings).collect::<Vec<_>>(),
     }))
 }
@@ -548,6 +584,8 @@ fn place_gated(root: &Path, rel: &str, content: &str, state: Gated) {
     match state {
         Gated::Absent => {}
         Gated::Pristine => write(root, rel, content),
+        // Divergence retire-strip-user-text: see `Shape::UserLine`.
+        Gated::Edited if support::declared("retire-strip-user-text") => write(root, rel, content),
         Gated::Edited => write(root, rel, &format!("{content}\nmine\n")),
         Gated::Newer => write(
             root,

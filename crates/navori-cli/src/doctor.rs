@@ -9,18 +9,23 @@
 //!
 //! Everything is decided before a byte is printed: the output is buffered and the TS runs instead
 //! (`Outcome::Delegate`) when ANY of these holds:
-//! - an argv shape citty could read differently, a positional, or colored human output;
+//! - an argv shape citty could read differently or a positional (presentation does not delegate:
+//!   a terminal gets the clack glyph painted, as in `render` and `status`, and notes wrap at the
+//!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
+//!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: workspaces,
 //!   Codex health, native hooks, unreadable or corrupted `settings.json`);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver, operational tools, the codegraph wiring, Pi health) or to this repo (a master plan
+//!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
 //!   registry; a git checkout, where `scanNativeHooks` always prints its note);
 //! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
 //!   any answer other than "none" sends the whole report to the TS. The other closing notes
 //!   (stale global CLI, harness `.gitignore` and `.prettierignore`, git hygiene, workspace drift,
 //!   frozen harness, flat skills, foreign skill indexes, permission mode, foreign harness, global
-//!   layer leftovers) and the machine and tools sections of 5e5b are native;
+//!   layer leftovers), the Pi health note, the hooks-in-shell warnings (native-only: printed only
+//!   when `navori-rust` or `jq` is missing from `PATH` or `NAVORI_HOOK_IMPL=shell`, never on a
+//!   delegated run) and the machine and tools sections of 5e5b are native;
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 
 use std::ffi::OsString;
@@ -30,6 +35,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
+use navori_core::diagnose::critical_coverage::{CriticalCoverage, scan_critical_coverage};
 use navori_core::diagnose::distribution::{DistributionReport, scan_distribution};
 use navori_core::diagnose::doctor_assets::{
     ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState,
@@ -42,6 +48,9 @@ use navori_core::diagnose::doctor_assets::{
     scan_missing_model_profile, scan_nested_worktrees, scan_prettier_ignore, scan_progress_size,
     scan_quality_gate_readiness, scan_stale_harness, scan_triggerless_local_skills,
     scan_workspace_full_harness,
+};
+use navori_core::diagnose::doctor_assets::{
+    scan_heavy_fast_segments, scan_obsolete_publisher_keys,
 };
 use navori_core::diagnose::doctor_local::LocalSkills;
 use navori_core::diagnose::doctor_local::{
@@ -58,22 +67,25 @@ use navori_core::diagnose::doctor_machine::{
     GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS, GlobalClaudeMdIssue, Host, MissingExternalTool,
     MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates, VersionAdvisoryHit,
     WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue, claude_user_dir,
-    scan_audit_root_permissions, scan_disk_usage, scan_external_tool_capabilities,
-    scan_global_claude_md, scan_js_launcher_on_path, scan_missing_external_tools,
-    scan_missing_optional_tools, scan_pinned_version_drift, scan_stale_global_cli,
-    scan_tool_updates, scan_version_advisories, scan_workspace_dead_repos, scan_workspace_drift,
-    scan_workspace_link,
+    host_platform_package, scan_audit_root_permissions, scan_disk_usage,
+    scan_external_tool_capabilities, scan_global_claude_md, scan_js_launcher_on_path,
+    scan_missing_external_tools, scan_missing_optional_tools, scan_pinned_version_drift,
+    scan_probe_extension, scan_stale_global_cli, scan_tool_updates, scan_version_advisories,
+    scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
-    doctor_ts_only_scans, scan_foreign_harness, scan_global_layer_leftovers,
+    MIN_PI_VERSION, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
+    scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::health::{
     DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput, Unmodeled,
     configured_engines, known_drift_sources, list_markers, read_text, scan_managed_drift,
     scan_orphaned_engine_outputs, suggest_doctor_next_steps,
 };
-use navori_core::diagnose::native_hooks::{FindingCode, FindingLevel, NativeHookFinding};
+use navori_core::diagnose::native_hooks::{
+    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding, scan_gate_repeated,
+};
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
@@ -84,7 +96,9 @@ use navori_core::render::plugins::load_enabled_plugins;
 use navori_core::tools::notice::Plugins;
 
 use crate::backup::parse_leaf;
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, paint, stdout_colors};
+use crate::hook::{Mode, NATIVE_HOOKS};
+use crate::hook_facts::command_v;
 use crate::native_io::{Output, member, read_config, specs_dir};
 use crate::render::{home, pending_changes};
 use crate::status::{kv, wrap};
@@ -120,14 +134,15 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    // A terminal (colors, spinners) delegates too: one path, so the note covers every delegation
-    // of text `doctor` (`--json` and other argv shapes return above and never print it).
-    let native = if plain_output() {
-        doctor(&cwd, options.flag("strict"), &process_cwd)
-    } else {
+    // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
+    // `TERM=linux` delegates: the TS draws clack's ASCII glyphs there and this module's `Clack`
+    // only has the Unicode ones (`doctor` is read-only, so delegating is safe).
+    let native = if std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         None
+    } else {
+        doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let Some(out) = native else {
+    let Some(mut out) = native else {
         // The frozen TS that answers instead has no such note; the binary is what knows the package.
         let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let note = js_launcher_note_before_delegating(&cwd, &env, &process_cwd);
@@ -138,6 +153,7 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         }
         return None;
     };
+    out.stdout = paint(&out.stdout, stdout_colors());
     Some(out.emit())
 }
 
@@ -164,7 +180,7 @@ fn js_launcher_note_before_delegating(
     let mut clack = Clack::default();
     clack.log(
         Symbol::Warn,
-        &Doctor(lang).js_launcher_on_path(&bins.join("', '")),
+        &Doctor(lang).js_launcher_on_path(&bins.join("', '"), host_platform_package()),
     );
     clack.out.stdout
 }
@@ -194,6 +210,92 @@ fn ascii_opt(text: Option<&str>) -> Option<Option<&str>> {
         Some(text) => ascii(text).map(Some),
         None => Some(None),
     }
+}
+
+/// The rows of the `Pi` note, one per finding (`doctor.ts`: `piHealth`); `None` delegates (a
+/// value that is not plain ASCII).
+fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    if let Some(found) = &pi.version_unverified {
+        rows.push(format!(
+            "  {update} {}",
+            td.pi_version_unverified(ascii(found)?, MIN_PI_VERSION)
+        ));
+    }
+    if pi.powershell_default {
+        rows.push(format!("  {update} {}", td.pi_powershell_default()));
+    }
+    if !pi.foreign_extensions.is_empty() {
+        let names = pi.foreign_extensions.join(", ");
+        rows.push(format!(
+            "  {update} {}",
+            td.pi_foreign_extensions(ascii(&names)?)
+        ));
+    }
+    if pi.pi_map_migration {
+        rows.push(format!("  {update} {}", td.pi_map_migration()));
+    }
+    Some(rows)
+}
+
+/// Why navori's hooks would not run natively on this machine. Native-only: the frozen TS has no
+/// such section, so a delegated run does not print it (the js-launcher note is the exception, as
+/// it explains a cost the delegation itself hides).
+struct HooksInShell {
+    /// `NAVORI_HOOK_IMPL=shell` forces the shell scripts.
+    forced: bool,
+    /// No `navori-rust` on `PATH`, the binary the hook scripts look up.
+    no_binary: bool,
+    /// No `jq` on `PATH`, which the shell scripts of some hooks need.
+    no_jq: bool,
+    /// The compiled hooks that would run as shell scripts (`NATIVE_HOOKS` ids).
+    ids: Vec<&'static str>,
+}
+
+impl HooksInShell {
+    /// The warnings to print: the shell fallback and its causes, then the missing `jq`.
+    fn messages(&self, td: Doctor) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.forced || self.no_binary {
+            let mut causes = Vec::new();
+            if self.forced {
+                causes.push(td.hooks_cause_forced_shell());
+            }
+            if self.no_binary {
+                causes.push(td.hooks_cause_no_binary());
+            }
+            out.push(td.hooks_run_in_shell(&causes.join(", "), &self.ids.join(", ")));
+        }
+        if self.no_jq {
+            out.push(td.hooks_no_jq().to_owned());
+        }
+        out
+    }
+}
+
+/// `None` when the hooks run natively; otherwise what degrades them. Reads `PATH` only
+/// (`command -v`): it never spawns Node or bash.
+fn hooks_in_shell(env: &[(OsString, OsString)], process_cwd: &Path) -> Option<HooksInShell> {
+    let mode = Mode::from_env(
+        env.iter()
+            .rev()
+            .find(|(key, _)| key == "NAVORI_HOOK_IMPL")
+            .map(|(_, value)| value.as_os_str()),
+    );
+    let forced = mode == Mode::Shell;
+    let no_binary = command_v("navori-rust", env, process_cwd).is_none();
+    let no_jq = command_v("jq", env, process_cwd).is_none();
+    if !(forced || no_binary || no_jq) {
+        return None;
+    }
+    // Every compiled hook: the manifest may select fewer, but the list stays a fact of the binary.
+    let ids = NATIVE_HOOKS.iter().map(|hook| hook.id).collect();
+    Some(HooksInShell {
+        forced,
+        no_binary,
+        no_jq,
+        ids,
+    })
 }
 
 /// `config.project?.<key> ?? []` as strings; `None` when it is not an array of strings.
@@ -259,6 +361,14 @@ struct Machine {
     optional_tools: Vec<MissingOptionalTool>,
     audit_root: Option<AuditRootOpen>,
     gate: Vec<GateReadinessIssue>,
+    /// Native-only (spec 0075 R4): repo hooks that repeat the quality gate.
+    gate_repeated: Vec<GateRepeated>,
+    /// Native-only (spec 0075 R5): `qualityGate.fast` segments that are browser tests or builds.
+    heavy_fast: Vec<String>,
+    /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
+    obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
+    critical_coverage: Option<CriticalCoverage>,
     empty_sections: Vec<EmptyUserSection>,
     triggerless: Vec<TriggerlessSkill>,
     interpolation: Vec<InterpolationArtifact>,
@@ -270,6 +380,8 @@ struct Machine {
     monorepo: Option<MonorepoDrift>,
     workspace_link: Option<WorkspaceLinkIssue>,
     dead_repos: Vec<WorkspaceDeadReposIssue>,
+    /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
+    probe_extension: Option<String>,
 }
 
 /// Every finding the native sections print, gathered (and every deferred scan confirmed empty)
@@ -308,6 +420,10 @@ struct Report {
     stale_global_cli: Option<StaleGlobalCli>,
     /// Bins whose `PATH` match is the package's Node launcher (native-only note).
     js_launchers: Vec<&'static str>,
+    /// Why the hooks would not run natively; `None` when they do (native-only note).
+    hooks: Option<HooksInShell>,
+    /// `scanPiHealth`; `None` unless the config enables the `pi` engine.
+    pi_health: Option<PiHealth>,
     gitignore: Option<IgnoreHealth>,
     prettier_ignore: Option<IgnoreHealth>,
     git_hygiene: Option<GitHygieneReport>,
@@ -401,6 +517,22 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         has_binary(&env, process_cwd, binary)
     })
     .ok()?;
+    // Native-only warnings (spec 0075 R4, R5, R13); a text clack cannot reproduce delegates.
+    let gate_repeated = match &verdict.native_hooks {
+        Some(hooks) => scan_gate_repeated(config, &hooks.detection).ok()?,
+        None => Vec::new(),
+    };
+    let heavy_fast = scan_heavy_fast_segments(config).ok()?;
+    let obsolete_publisher_keys = scan_obsolete_publisher_keys(config);
+    let critical_coverage = scan_critical_coverage(root, config, &RealRunner, &env).ok()?;
+    if gate_repeated.iter().any(|g| !g.path.is_ascii())
+        || heavy_fast.iter().any(|s| !s.is_ascii())
+        || critical_coverage
+            .as_ref()
+            .is_some_and(|c| c.top.iter().any(|(entry, _)| !entry.is_ascii()))
+    {
+        return None;
+    }
     let skill_dirs = doctor_skill_dirs(config).ok()?;
     let empty_sections = scan_empty_user_sections(root, &skill_dirs, &env).ok()?;
     let triggerless = scan_triggerless_local_skills(root, config, &env).ok()?;
@@ -429,6 +561,10 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         optional_tools,
         audit_root,
         gate,
+        gate_repeated,
+        heavy_fast,
+        obsolete_publisher_keys,
+        critical_coverage,
         empty_sections,
         triggerless,
         interpolation,
@@ -440,12 +576,15 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         monorepo,
         workspace_link,
         dead_repos,
+        probe_extension: scan_probe_extension(&host).ok()?,
     };
 
     // Closing notes (5e5c, part 1): rendered here.
     let stale_global_cli =
         scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
     let js_launchers = scan_js_launcher_on_path(&host);
+    let hooks = hooks_in_shell(&env, process_cwd);
+    let pi_health = scan_pi_health(&host, cwd, config).ok()?;
     let gitignore = scan_gitignore_harness(root, config).ok()?;
     let prettier_ignore = scan_prettier_ignore(root, config).ok()?;
     let git_hygiene = scan_git_hygiene(root, config, &RealRunner, &env).ok()?;
@@ -510,6 +649,8 @@ fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
         distribution,
         stale_global_cli,
         js_launchers,
+        hooks,
+        pi_health,
         gitignore,
         prettier_ignore,
         git_hygiene,
@@ -1092,6 +1233,14 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     .collect();
     note(&mut clack, &steps.join("\n"), td.next_steps_title())?;
 
+    // Spec 0048 D4/D10: advisory Pi runtime findings; never flips `ok` or `--strict`.
+    if let Some(pi) = &report.pi_health {
+        let rows = pi_rows(pi, td, update)?;
+        if !rows.is_empty() {
+            note(&mut clack, &lines(rows), "Pi")?;
+        }
+    }
+
     if let Some(stale) = &report.stale_global_cli {
         clack.log(
             Symbol::Warn,
@@ -1101,8 +1250,13 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.js_launchers.is_empty() {
         clack.log(
             Symbol::Warn,
-            &td.js_launcher_on_path(&report.js_launchers.join("', '")),
+            &td.js_launcher_on_path(&report.js_launchers.join("', '"), host_platform_package()),
         );
+    }
+    if let Some(hooks) = &report.hooks {
+        for message in hooks.messages(td) {
+            clack.log(Symbol::Warn, &message);
+        }
     }
     for (health, missing, drift, title) in [
         (
@@ -1160,9 +1314,16 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     }
     // Spec 0045 D3: errors flip the verdict (counted in `compute_health_verdict`).
     if let Some(hooks) = &verdict.native_hooks {
+        // The repeated-gate warning replaces `Duplicate` for the same event.
+        let commit_repeated = report
+            .machine
+            .gate_repeated
+            .iter()
+            .any(|g| g.event == NativeHookEvent::PreCommit);
         let rows = hooks
             .findings
             .iter()
+            .filter(|f| !(commit_repeated && matches!(f.code, FindingCode::Duplicate(_))))
             .map(|f| {
                 let mark = match f.level {
                     FindingLevel::Error => fail,
@@ -1276,6 +1437,34 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         let rows = foreign_harness_lines(foreign, td, update)?;
         if !rows.is_empty() {
             note(&mut clack, &lines(rows), td.foreign_harness_title())?;
+        }
+    }
+    // Only a project that declares the `autonomy` key sees this note (spec 0073 R9).
+    {
+        let home_dir = std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|h| h.is_absolute());
+        let exe = std::env::current_exe().ok();
+        let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let found = navori_core::diagnose::doctor_local::autonomy::scan(
+            Path::new(cwd),
+            &config,
+            home_dir.as_deref(),
+            exe.as_deref(),
+            &RealRunner,
+            &env,
+        );
+        if let Some(found) = found.filter(|f| !f.is_empty()) {
+            let rows = found
+                .iter()
+                .map(|f| {
+                    format!(
+                        "  {update} {}",
+                        navori_core::diagnose::doctor_local::autonomy::row(f)
+                    )
+                })
+                .collect();
+            note(&mut clack, &lines(rows), "Autonomy")?;
         }
     }
     if let Some(settings) = &report.claude_settings {
@@ -1640,6 +1829,37 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
             td.gate_not_runnable(&rows.len().to_string(), &lines(rows)),
         ));
     }
+    for repeated in &m.gate_repeated {
+        out.push((
+            Symbol::Warn,
+            td.native_hooks_gate_repeated(
+                repeated.event.as_str(),
+                Some(&repeated.path),
+                repeated.event == NativeHookEvent::PreCommit,
+            ),
+        ));
+    }
+    for segment in &m.heavy_fast {
+        out.push((Symbol::Warn, td.gate_fast_heavy(segment)));
+    }
+    if !m.obsolete_publisher_keys.is_empty() {
+        out.push((
+            Symbol::Warn,
+            td.obsolete_publisher_keys(&m.obsolete_publisher_keys.join(", ")),
+        ));
+    }
+    if let Some(coverage) = &m.critical_coverage {
+        let top = coverage
+            .top
+            .iter()
+            .map(|(entry, count)| format!("{entry} ({count})"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        out.push((
+            Symbol::Warn,
+            td.critical_coverage(&coverage.percent.to_string(), &top),
+        ));
+    }
     if !m.empty_sections.is_empty() {
         let rows: Vec<String> = m
             .empty_sections
@@ -1799,6 +2019,9 @@ fn host_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             Symbol::Warn,
             td.ws_dead_repos(&dead.workspace, &lines(rows)),
         ));
+    }
+    if let Some(value) = &m.probe_extension {
+        out.push((Symbol::Warn, td.probe_extension_set(value)));
     }
     Some(out)
 }
@@ -2176,6 +2399,112 @@ mod tests {
 
     // Covers: R73
     #[test]
+    fn the_pi_note_rows_follow_the_ts_in_both_languages() {
+        let pi = PiHealth {
+            version_unverified: Some("0.9.0".to_owned()),
+            powershell_default: true,
+            foreign_extensions: vec![".pi/extensions/a.ts".to_owned(), "npm:b".to_owned()],
+            pi_map_migration: true,
+        };
+        let en = pi_rows(&pi, Doctor(Lang::En), "\u{21e1}").unwrap_or_default();
+        assert_eq!(en.len(), 4);
+        assert_eq!(
+            en[0],
+            "  \u{21e1} pi 0.9.0 is not verified (needs a stable 1.4.0 or later): the extension blocks bash, edit, write and powershell \u{2014} run 'pi --version' and upgrade Pi"
+        );
+        assert!(en[1].starts_with("  \u{21e1} Pi defaultTools includes powershell:"));
+        assert_eq!(
+            en[2],
+            "  \u{21e1} Pi project extensions that are not Navori's (.pi/extensions/a.ts, npm:b): they can mutate a tool call after Navori's guards \u{2014} review or remove them"
+        );
+        assert!(en[3].ends_with("or {} to keep inheriting and silence this warning"));
+        let es = pi_rows(&pi, Doctor(Lang::Es), "\u{21e1}").unwrap_or_default();
+        assert!(es[0].contains("pi 0.9.0 no est\u{e1} verificado (se requiere una versi\u{f3}n estable 1.4.0 o posterior)"));
+        assert!(es[2].contains(
+            "extensiones de proyecto de Pi ajenas a Navori (.pi/extensions/a.ts, npm:b)"
+        ));
+        // Nothing to report: no rows, so no note.
+        let clean = PiHealth {
+            version_unverified: None,
+            powershell_default: false,
+            foreign_extensions: Vec::new(),
+            pi_map_migration: false,
+        };
+        assert_eq!(
+            pi_rows(&clean, Doctor(Lang::En), "\u{21e1}"),
+            Some(Vec::new())
+        );
+        // Text a note cannot carry unchanged delegates.
+        let accented = PiHealth {
+            foreign_extensions: vec!["npm:\u{f1}".to_owned()],
+            ..clean
+        };
+        assert_eq!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("navori-doctor-hooks-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let stub = |bin: &str, names: &[&str]| -> OsString {
+            let bin = dir.join(bin);
+            std::fs::create_dir_all(&bin).ok();
+            for name in names {
+                let path = bin.join(name);
+                std::fs::write(&path, "#!/bin/sh\n").ok();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).ok();
+            }
+            bin.into_os_string()
+        };
+        let env = |path: &OsString, hook_impl: Option<&str>| {
+            let mut env = vec![(OsString::from("PATH"), path.clone())];
+            if let Some(value) = hook_impl {
+                env.push((OsString::from("NAVORI_HOOK_IMPL"), OsString::from(value)));
+            }
+            env
+        };
+        let both = stub("both", &["navori-rust", "jq"]);
+        let no_jq = stub("no-jq", &["navori-rust"]);
+        let nothing = stub("nothing", &[]);
+        let en = Doctor(Lang::En);
+
+        // Healthy: nothing, including under the automatic and forced-native modes.
+        assert!(hooks_in_shell(&env(&both, None), &dir).is_none());
+        assert!(hooks_in_shell(&env(&both, Some("rust")), &dir).is_none());
+        assert!(hooks_in_shell(&env(&both, Some("auto")), &dir).is_none());
+
+        // Forced shell: names the cause and the compiled hooks.
+        let forced = hooks_in_shell(&env(&both, Some("shell")), &dir);
+        let messages = forced.as_ref().map(|h| h.messages(en)).unwrap_or_default();
+        assert_eq!(messages.len(), 1, "{messages:?}");
+        assert!(messages[0].contains("(NAVORI_HOOK_IMPL=shell forces the shell)"));
+        assert!(messages[0].contains("guard-destructive"), "{}", messages[0]);
+
+        // Forced shell and no jq: both warnings.
+        let messages = hooks_in_shell(&env(&no_jq, Some("shell")), &dir)
+            .map(|h| h.messages(en))
+            .unwrap_or_default();
+        assert_eq!(messages.len(), 2);
+        // Missing jq alone: only the jq warning, no list of hooks.
+        let jq_only = hooks_in_shell(&env(&no_jq, None), &dir);
+        assert!(jq_only.as_ref().is_some_and(|h| h.no_jq && !h.no_binary));
+        let messages = jq_only.map(|h| h.messages(en)).unwrap_or_default();
+        assert_eq!(messages, [en.hooks_no_jq().to_owned()]);
+
+        // Neither on PATH: both warnings, the binary one lists the hooks.
+        let messages = hooks_in_shell(&env(&nothing, None), &dir)
+            .map(|h| h.messages(Doctor(Lang::Es)))
+            .unwrap_or_default();
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].contains("('navori-rust' no est\u{e1} en el PATH)"));
+        assert!(messages[1].starts_with("'jq' no est\u{e1} en el PATH"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    // Covers: R73
+    #[test]
     fn argv_shapes_citty_could_read_differently_delegate() {
         let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(OsString::from).collect() };
         assert!(run_args(&args(&["doctor", "--json"])).is_none());
@@ -2195,6 +2524,10 @@ mod tests {
             optional_tools: Vec::new(),
             audit_root: None,
             gate: Vec::new(),
+            gate_repeated: Vec::new(),
+            heavy_fast: Vec::new(),
+            obsolete_publisher_keys: Vec::new(),
+            critical_coverage: None,
             empty_sections: Vec::new(),
             triggerless: Vec::new(),
             interpolation: Vec::new(),
@@ -2206,6 +2539,7 @@ mod tests {
             monorepo: None,
             workspace_link: None,
             dead_repos: Vec::new(),
+            probe_extension: None,
         }
     }
 
@@ -2227,6 +2561,27 @@ mod tests {
             audit_root_repair_command("/a b/it's"),
             "find '/a b/it'\\''s' -type d -exec chmod 700 {} + && find '/a b/it'\\''s' -type f -exec chmod 600 {} +"
         );
+    }
+
+    #[test]
+    fn probe_extension_row_only_when_set_in_both_languages() {
+        let mut m = machine();
+        assert!(
+            host_logs(&m, Doctor(Lang::En))
+                .unwrap_or_default()
+                .is_empty()
+        );
+        m.probe_extension = Some("4000".to_owned());
+        let en = host_logs(&m, Doctor(Lang::En)).unwrap_or_default();
+        assert_eq!(en.len(), 1);
+        assert!(matches!(en[0].0, Symbol::Warn));
+        assert!(en[0].1.starts_with(
+            "NAVORI_TEST_HOOK_PROBE_EXTRA_MS=4000 is set: it is a test-only variable"
+        ));
+        assert!(en[0].1.contains("should not be set in a real session"));
+        let es = host_logs(&m, Doctor(Lang::Es)).unwrap_or_default();
+        assert!(es[0].1.contains("solo de pruebas"));
+        assert!(es[0].1.contains("no debe definirse en una sesión real"));
     }
 
     // Covers: R73
@@ -2435,6 +2790,46 @@ mod tests {
 
     // Covers: R73
     #[test]
+    fn the_js_launcher_note_names_the_allow_scripts_fix_and_the_platform_package() {
+        let package = "navori-linux-x64";
+        for (lang, prefix, hooks) in [
+            (
+                Lang::En,
+                "'navori', 'navori-rust' on PATH is the package's Node launcher",
+                "the hooks look up 'navori-rust'",
+            ),
+            (
+                Lang::Es,
+                "'navori', 'navori-rust' en el PATH es el lanzador de Node del paquete",
+                "los hooks buscan 'navori-rust'",
+            ),
+        ] {
+            let note = Doctor(lang).js_launcher_on_path("navori', 'navori-rust", package);
+            assert!(note.starts_with(prefix), "{note}");
+            assert!(note.contains(hooks), "{note}");
+            for fix in [
+                "npm config set allow-scripts=navori --location=user",
+                "npm i -g navori --allow-scripts=navori",
+                "navori self-link",
+                package,
+            ] {
+                assert!(note.contains(fix), "{fix}: {note}");
+            }
+            // the old, wrong advice and the old package name are gone
+            assert!(!note.contains("npm rebuild"), "{note}");
+            assert!(!note.contains("@navori/"), "{note}");
+        }
+        // pnpm's fix names the bins the hooks look up, never a bare "put it on PATH".
+        assert!(Doctor(Lang::En).js_launcher_on_path("navori-rust", package).contains(
+            "create a symlink on PATH for each name ('navori-rust') to the 'navori-linux-x64' binary (its 'bin/navori')"
+        ));
+        assert!(Doctor(Lang::Es).js_launcher_on_path("navori-rust", package).contains(
+            "crea en el PATH un enlace simbólico por cada nombre ('navori-rust') hacia el binario de 'navori-linux-x64'"
+        ));
+    }
+
+    // Covers: R73
+    #[test]
     fn closing_note_texts_interpolate_like_the_ts_catalog() {
         let en = Doctor(Lang::En);
         let es = Doctor(Lang::Es);
@@ -2442,21 +2837,6 @@ mod tests {
             en.global_cli_stale("0.1.0", "0.2.0"),
             "the global 'navori' on PATH is 0.1.0, older than this CLI (0.2.0) and the rendered hooks run it: they would silently run old logic \u{2014} update with 'npm i -g navori@0.2.0'"
         );
-        assert!(
-            en.js_launcher_on_path("navori', 'navori-rust")
-                .starts_with("'navori', 'navori-rust' on PATH is the package's Node launcher")
-        );
-        assert!(
-            es.js_launcher_on_path("navori")
-                .contains("pnpm: sus atajos siempre ejecutan 'node <bin>'")
-        );
-        // pnpm's fix names the bins the hooks look up, never a bare "put it on PATH".
-        assert!(en.js_launcher_on_path("navori-rust").contains(
-            "create a symlink on PATH for each name ('navori-rust') to the '@navori/<platform>' binary (its 'bin/navori')"
-        ));
-        assert!(es.js_launcher_on_path("navori-rust").contains(
-            "crea en el PATH un enlace simbólico por cada nombre ('navori-rust') hacia el binario de '@navori/<plataforma>'"
-        ));
         assert_eq!(
             es.workspace_drift_sibling_row("branchBase", "main", "dev", 2, 3),
             "branchBase: main (2/3 repos usan dev)"

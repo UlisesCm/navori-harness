@@ -1,7 +1,7 @@
 {
   "guard-destructive.sh": {
-    "observed": 1246,
-    "included": 1246,
+    "observed": 1256,
+    "included": 1256,
     "excluded": {}
   },
   "audit-mode-close.sh": {
@@ -67,8 +67,8 @@
     "excluded": {}
   },
   "pr-publisher-confirm.sh": {
-    "observed": 40,
-    "included": 40,
+    "observed": 44,
+    "included": 44,
     "excluded": {}
   },
   "quality-gate-pre-commit.sh": {
@@ -114,6 +114,11 @@
   "pii-egress-guard.sh": {
     "observed": 6,
     "included": 6,
+    "excluded": {}
+  },
+  "autonomy-guard.sh": {
+    "observed": 181,
+    "included": 181,
     "excluded": {}
   }
 }
