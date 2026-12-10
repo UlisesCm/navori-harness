@@ -1126,7 +1126,8 @@ mod tests {
 
     #[test]
     fn the_critical_paths_guard_registers_before_implementer_no_markdown() {
-        let text = r#"{"project":{"criticalPaths":["src/**"]},"harness":{"scribeOwnsMarkdown":true}}"#;
+        let text =
+            r#"{"project":{"criticalPaths":["src/**"]},"harness":{"scribeOwnsMarkdown":true}}"#;
         let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
         let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
         let settings = build_claude_settings(&config, &plan, &[])
