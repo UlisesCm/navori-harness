@@ -256,12 +256,10 @@ impl Fs for RealFs {
             Ok(meta) if meta.is_dir() => {}
             _ => return Ok(()),
         }
-        // `ENOTEMPTY` is exactly right: something of the user's survived.
-        match std::fs::remove_dir(path) {
-            Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            other => other,
-        }
+        // `removeEmptyDirs` swallows every `rmdirSync` error: `ENOTEMPTY` means something of the
+        // user's survived, anything else (EACCES, EBUSY…) means the directory is not ours to drop.
+        let _ = std::fs::remove_dir(path);
+        Ok(())
     }
 }
 
