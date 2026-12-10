@@ -24,6 +24,7 @@ export const AREAS = {
       "implementer-no-markdown",
       "role-guard",
       "engram-write-guard",
+      "critical-paths-guard",
     ],
   },
   E2: {
@@ -137,6 +138,10 @@ export const PERMANENT_SHELL_HOOKS = [
   { hook: "stop-verify-reminder", reason: "frozen behind its flag in dev (#1503)" },
   { hook: "role-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   { hook: "engram-write-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
+  {
+    hook: "critical-paths-guard",
+    reason: "shell only (spec 0076): a path guard on edit tools with no native port planned; a port is risk without gain in a critical area",
+  },
   {
     hook: "managed-drift-watch",
     reason:

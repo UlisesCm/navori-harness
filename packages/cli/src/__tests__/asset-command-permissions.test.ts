@@ -289,6 +289,10 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "takes a PR out of draft — the step the CI evidence (`navori receipt ci`) gates; the prompt keeps the user as the last confirmation before reviewers see it",
   ],
   [
+    "gh pr merge",
+    "every `gh pr merge` asks by design (autonomy-guard `pr-merge`): the only autonomous merge is `navori merge`, bound to the head sha",
+  ],
+  [
     "git worktree remove",
     "deletes a full checkout; the orchestrator block orders asking the user first, so the prompt IS the intended gate",
   ],

@@ -1,4 +1,4 @@
-# navori:managed start id="critical-paths-guard-base" hash="038120ff" version="0.13.1" source="@navori/core"
+# navori:managed start id="critical-paths-guard-base" hash="9d680f0b" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PreToolUse(Edit|Write|NotebookEdit) guard, CLAUDE CODE ONLY (spec 0076 R7). The main session
@@ -24,7 +24,7 @@
 # route is named in the message: the implementer with a workplan); every other outcome allows.
 set -euo pipefail
 
-nv_payload_fields="agent_id cwd tool_input.file_path tool_input.notebook_path tool_name"
+nv_payload_fields="agent_id cwd permission_mode tool_input.command tool_input.file_path tool_input.notebook_path tool_name"
 # Shared hook boilerplate — inlined into each hook at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). Single source
 # of truth for the sibling gate scripts; DO NOT copy this body back into a hook

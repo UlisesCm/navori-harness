@@ -23,7 +23,7 @@
 # route is named in the message: the implementer with a workplan); every other outcome allows.
 set -euo pipefail
 
-nv_payload_fields="agent_id cwd tool_input.file_path tool_input.notebook_path tool_name"
+nv_payload_fields="agent_id cwd permission_mode tool_input.command tool_input.file_path tool_input.notebook_path tool_name"
 # navori:include extract-cmd
 
 navori_audit_name="critical-paths-guard"

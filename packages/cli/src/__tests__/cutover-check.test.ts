@@ -248,6 +248,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "audit-mode-close",
       "audit-mode-trigger",
       "bash-outcome-watch",
+      "critical-paths-guard",
       "engram-write-guard",
       "managed-drift-watch",
       "master-accept-confirm",
