@@ -18,6 +18,16 @@ use crate::render::plugins::LoadedPlugin;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SettingsDelegate;
 
+/// `SECRET_READ_DENY_RULES` (`engines/shared/permission-rules.ts`): order matters, the `!`
+/// entries are gitignore negations that only relax rules listed before them.
+const SECRET_READ_DENY_RULES: [&str; 5] = [
+    "Read(**/.env)",
+    "Read(**/.env.*)",
+    "Read(!**/.env.example)",
+    "Read(!**/.env.sample)",
+    "Read(!**/.env.template)",
+];
+
 const SETTINGS_BASE: &str = "core-assets/settings/settings-base.json";
 
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
@@ -1001,6 +1011,12 @@ pub fn build_claude_settings(
     let mut rules = collect_shell_permission_rules(config, plugins)?;
     // The `autonomy` key's static rules (spec 0073); nothing is added without the key.
     crate::autonomy::overlay::apply(config, &mut rules.allow, &mut rules.ask, &mut rules.deny);
+    // `permissions.denySecretReads`: appended last so its `!` carve-outs follow the `.env*` rules
+    // they relax. Claude-only, so it stays out of `collect_shell_permission_rules`.
+    let mut deny = rules.deny;
+    if flag(config, "permissions", "denySecretReads") {
+        deny.extend(SECRET_READ_DENY_RULES.iter().map(|r| JsValue::string(r)));
+    }
     merge_into(
         &mut s,
         object(vec![(
@@ -1008,7 +1024,7 @@ pub fn build_claude_settings(
             object(vec![
                 ("allow", JsValue::Array(rules.allow)),
                 ("ask", JsValue::Array(rules.ask)),
-                ("deny", JsValue::Array(rules.deny)),
+                ("deny", JsValue::Array(deny)),
             ]),
         )]),
     );

@@ -611,6 +611,11 @@ mod unknown_keys {
             ("autonomy", &AUTONOMY),
             ("blocks", &rule(&["exclude"])),
             ("progress", &rule(&["dir", "currentFile", "historyFile"])),
+            // `codex` and `permissions` (this release): born after the pinned TS, which warns
+            // about them. They stay out of the schema below like `autonomy`: the render reads
+            // them raw and handles an invalid value itself.
+            ("codex", &rule(&["sandboxMode"])),
+            ("permissions", &rule(&["denySecretReads"])),
             (
                 "project",
                 &Rule {
@@ -671,6 +676,8 @@ mod unknown_keys {
             "claudePlugins",
             "blocks",
             "progress",
+            "codex",
+            "permissions",
             "project",
             "monorepo",
             "autonomy",
