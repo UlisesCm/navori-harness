@@ -19,9 +19,6 @@ fn prelude() -> String {
     )
 }
 
-/// Ceilings spec 0076 raised after the legacy pin (`doc-budget-ceilings-0076`).
-const RAISED_0076: [(&str, u32); 2] = [("orquestacion", 885), ("planificacion", 472)];
-
 static NODE: Shared = Shared::new(
     prelude,
     "if (request.op === 'tables') return { ceilings: b.managedBlockCeilings(), computed: b.COMPUTED_BLOCK_FORMULAS };\n\
@@ -30,7 +27,6 @@ static NODE: Shared = Shared::new(
 );
 
 /// The Rust tables equal `managedBlockCeilings()` and `COMPUTED_BLOCK_FORMULAS`.
-// Divergence: doc-budget-ceilings-0076
 #[test]
 fn ceiling_tables_match_the_ts() -> Result<(), String> {
     let ts = NODE.ask(&json!({ "op": "tables" }))?;
@@ -42,14 +38,7 @@ fn ceiling_tables_match_the_ts() -> Result<(), String> {
         .iter()
         .map(|(id, base, per_row)| ((*id).to_owned(), json!({ "base": base, "perRow": per_row })))
         .collect();
-    // Divergence `doc-budget-ceilings-0076`: spec 0076 raised two doctrine ceilings after the pin.
-    let mut ts_ceilings = ts["ceilings"].clone();
-    if support::declared("doc-budget-ceilings-0076") {
-        for (id, ceiling) in RAISED_0076 {
-            ts_ceilings[id] = json!(ceiling);
-        }
-    }
-    if ts_ceilings != Value::Object(ceilings) {
+    if ts["ceilings"] != Value::Object(ceilings) {
         return Err(format!(
             "CEILINGS drifted; managedBlockCeilings() is {}",
             ts["ceilings"]
@@ -129,18 +118,6 @@ proptest! {
     fn measure_matches_the_ts(content in document()) {
         let ts = NODE.ask(&json!({ "content": content })).map_err(TestCaseError::fail)?;
         let rust = measure_doc_budget(&content);
-        // Divergence `doc-budget-ceilings-0076`: a raised block changes only ceiling and overBy.
-        let raised = support::declared("doc-budget-ceilings-0076")
-            && RAISED_0076.iter().any(|(id, _)| content.contains(&format!("id=\"{id}\"")));
-        if raised {
-            prop_assert_eq!(
-                (ts[0].clone(), ts[1].clone()),
-                (json!(rust.managed_words), json!(rust.unbudgeted_words)),
-                "{}",
-                content
-            );
-            return Ok(());
-        }
         prop_assert_eq!(
             ts,
             json!([rust.managed_words, rust.unbudgeted_words, rust.ceiling, rust.over_by]),

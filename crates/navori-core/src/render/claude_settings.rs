@@ -686,24 +686,8 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    if flag(config, "harness", "scribeOwnsMarkdown") {
-        merge_into(
-            &mut s,
-            registration(
-                pre,
-                Some("Bash|Edit|Write|NotebookEdit"),
-                vec![hook(
-                    pre,
-                    "implementer-no-markdown",
-                    None,
-                    10.0,
-                    "navori: implementer-no-markdown",
-                )],
-            ),
-        );
-    }
     // Spec 0076 R7: only with a non-empty `project.criticalPaths`, so a config without it
-    // renders byte for byte as before.
+    // renders byte for byte as before. Goes before implementer-no-markdown, as in the TS.
     if has_critical_paths(config) {
         merge_into(
             &mut s,
@@ -716,6 +700,22 @@ pub fn build_claude_settings(
                     None,
                     10.0,
                     "navori: critical-paths-guard",
+                )],
+            ),
+        );
+    }
+    if flag(config, "harness", "scribeOwnsMarkdown") {
+        merge_into(
+            &mut s,
+            registration(
+                pre,
+                Some("Bash|Edit|Write|NotebookEdit"),
+                vec![hook(
+                    pre,
+                    "implementer-no-markdown",
+                    None,
+                    10.0,
+                    "navori: implementer-no-markdown",
                 )],
             ),
         );
@@ -1087,7 +1087,6 @@ mod tests {
         }
     }
 
-    // Divergence: critical-paths-guard
     // Spec 0076 R7: the guard is registered, and installed, only with a non-empty
     // `project.criticalPaths`, so every other config renders as before.
     #[test]
@@ -1123,5 +1122,21 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn the_critical_paths_guard_registers_before_implementer_no_markdown() {
+        let text =
+            r#"{"project":{"criticalPaths":["src/**"]},"harness":{"scribeOwnsMarkdown":true}}"#;
+        let config = effective_config(&parse(text).unwrap_or(JsValue::Null));
+        let plan = filter_inventory(resolve_harness_plan(&config, None, true, Some("claude")));
+        let settings = build_claude_settings(&config, &plan, &[])
+            .ok()
+            .and_then(|s| s.stringify(Some(2)))
+            .unwrap_or_default();
+        let guard = settings.find("navori: critical-paths-guard");
+        let no_markdown = settings.find("navori: implementer-no-markdown");
+        assert!(guard.is_some() && no_markdown.is_some(), "{settings}");
+        assert!(guard < no_markdown, "{settings}");
     }
 }

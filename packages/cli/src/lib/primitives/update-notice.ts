@@ -83,6 +83,7 @@ export interface InstallPlan {
 export function globalPrefix(): string | undefined {
   const fromEnv = process.env.npm_config_prefix;
   if (fromEnv) return resolve(fromEnv);
+  // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- fixed argv with no user input; the shell is only on Windows, where npm is npm.cmd
   const r = spawnSync("npm", ["prefix", "-g"], {
     encoding: "utf8",
     shell: process.platform === "win32",
