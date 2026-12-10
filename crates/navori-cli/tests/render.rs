@@ -1163,6 +1163,29 @@ fn render_all_prune_and_name_refresh_write_the_registry_like_the_ts() -> TestRes
     Ok(())
 }
 
+// Covers: R5c
+#[test]
+fn render_all_renders_the_repo_when_the_name_refresh_cannot_write_the_registry() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let world = All::new("refresh-fails")?;
+    let drifted = world.repo("drifted", Some(CONFIG))?;
+    world.set_registry(&registry_of(&[entry_json(&drifted, Some("old"))]))?;
+    let dir = world.home.join(".navori");
+    let registry = world.registry()?;
+    // No lock file can be created: the refresh fails, like a TS `refreshRepoName` returning null.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))?;
+    let out = world.run(&["render", "--all", "--apply"], &[]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let out = out?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(drifted.join("CLAUDE.md").is_file(), "{stdout}");
+    assert!(stdout.contains("old  written"), "{stdout}");
+    assert_eq!(registry, world.registry()?, "the registry was touched");
+    assert!(!world.marker.exists(), "handed to the TS");
+    Ok(())
+}
+
 // Covers: R3
 #[test]
 fn render_all_with_an_empty_registry_prints_the_notice_and_exits_0() -> TestResult {

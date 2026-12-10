@@ -526,14 +526,10 @@ fn apply_one(
     backups: &mut BackupStore,
 ) -> Row {
     let root = Path::new(&entry.path);
-    if let Some(config_name) = config_name(&ready.config)
-        && let Err(delegate) = registry.refresh_name(&entry.path, &config_name)
-    {
-        return Row::failed(
-            name,
-            "error",
-            format!("registry name refresh declined: {}", delegate.0),
-        );
+    // `refreshRepoName` never throws: a registry the port cannot refresh (a Delegate, nothing
+    // written) or a failed write skips the refresh, never the render.
+    if let Some(config_name) = config_name(&ready.config) {
+        let _ = registry.refresh_name(&entry.path, &config_name);
     }
     match apply_render(root, &ready.config, options, backups) {
         Ok((plan, record)) => {
