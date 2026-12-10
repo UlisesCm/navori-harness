@@ -9,9 +9,10 @@
 
 use std::cmp::Ordering;
 use std::fs;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::atomic::write_file_atomic;
 use crate::collate::{compare_ascii, default_locale_modeled};
 use crate::js_json::{self, JsObject, JsValue};
 use crate::lockfile::{LockError, LockOptions, with_file_lock};
@@ -101,7 +102,7 @@ impl<'a> RepoRegistry<'a> {
     }
 
     /// `writeRegistry()`: sorted by path with `localeCompare`, `JSON.stringify(…, 2)` and a
-    /// newline, written atomically.
+    /// newline, written in place like `writeFileSync`.
     ///
     /// # Errors
     /// [`Delegate`] before writing when a path is not printable ASCII, the locale is not
@@ -137,7 +138,16 @@ impl<'a> RepoRegistry<'a> {
             .stringify(Some(2))
             .ok_or(Delegate("registry not serializable"))?;
         fs::create_dir_all(self.root()).map_err(|_| Delegate("cannot create ~/.navori"))?;
-        write_file_atomic(&self.file(), format!("{text}\n").as_bytes())
+        // `writeFileSync`: open (O_CREAT|O_TRUNC, 0o666 before the umask, following a symlink)
+        // and write in place, so the inode and the mode of an existing registry survive.
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o666)
+            .open(self.file())
+            .map_err(|_| Delegate("registry write failed"))?;
+        file.write_all(format!("{text}\n").as_bytes())
             .map_err(|_| Delegate("registry write failed"))
     }
 

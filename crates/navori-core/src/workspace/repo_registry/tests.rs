@@ -278,3 +278,48 @@ fn repo_registry_refresh_name_canonicalizes_a_symlinked_repo_path() {
     );
     let _ = Path::new(link);
 }
+
+#[test]
+fn repo_registry_write_truncates_in_place_keeping_the_mode_and_inode() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let home = Home::new(Some(
+        r#"{"repos":[{"path":"/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"}]}"#,
+    ));
+    let a = home.repo("a", true);
+    fs::set_permissions(home.registry(), fs::Permissions::from_mode(0o600)).expect("chmod");
+    let inode = fs::metadata(home.registry()).expect("meta").ino();
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    registry.write(&[entry(&a, None)]).expect("write");
+    let meta = fs::metadata(home.registry()).expect("meta");
+    assert_eq!(meta.permissions().mode() & 0o777, 0o600);
+    assert_eq!(meta.ino(), inode);
+    assert_eq!(
+        home.text(),
+        format!("{{\n  \"repos\": [\n    {{\n      \"path\": \"{a}\"\n    }}\n  ]\n}}\n")
+    );
+}
+
+#[test]
+fn repo_registry_write_goes_through_a_symlinked_registry_like_write_file_sync() {
+    let home = Home::new(None);
+    let a = home.repo("a", true);
+    let target = home.0.join("elsewhere.json");
+    fs::write(&target, "{}").expect("target");
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    std::os::unix::fs::symlink(&target, home.registry()).expect("symlink");
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    registry.write(&[entry(&a, Some("x"))]).expect("write");
+    assert!(
+        fs::symlink_metadata(home.registry())
+            .expect("meta")
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::read_to_string(&target)
+            .expect("target text")
+            .contains(&a)
+    );
+}
