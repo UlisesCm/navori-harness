@@ -7,6 +7,7 @@
 //! owns (core provenance, `.gitignore`, `.prettierignore`, the outro) live in `render::command`.
 
 use crate::i18n;
+use crate::render::block_plan::UpdateAvailable;
 use crate::render::claude::ClaudeEnginePlan;
 use crate::render::context::Lang;
 
@@ -215,18 +216,27 @@ pub fn lang_fallback_section(clack: Clack, plan: &ClaudeEnginePlan, lang: Lang) 
 /// `formatDowngradeWarning(downgrades, lang)` as a warning.
 #[must_use]
 pub fn downgrade_section(clack: Clack, plan: &ClaudeEnginePlan, lang: Lang) -> Option<String> {
-    if plan.downgrades.is_empty() {
+    downgrades_section(clack, &plan.downgrades.iter().collect::<Vec<_>>(), lang)
+}
+
+/// The same warning over the downgrades of the root and every workspace together.
+#[must_use]
+pub fn downgrades_section(
+    clack: Clack,
+    downgrades: &[&UpdateAvailable],
+    lang: Lang,
+) -> Option<String> {
+    if downgrades.is_empty() {
         return None;
     }
     // `.sort().at(-1)`: the default sort compares UTF-16 code units.
-    let newest = plan
-        .downgrades
+    let newest = downgrades
         .iter()
         .map(|d| d.from_version.as_str())
         .max_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()))
         .unwrap_or_default();
     let mut ids: Vec<&str> = Vec::new();
-    for d in &plan.downgrades {
+    for d in downgrades {
         if !ids.contains(&d.id.as_str()) {
             ids.push(&d.id);
         }
@@ -239,7 +249,7 @@ pub fn downgrade_section(clack: Clack, plan: &ClaudeEnginePlan, lang: Lang) -> O
     };
     Some(clack.warn(&i18n::render_downgrade_warning(
         lang,
-        plan.downgrades.len(),
+        downgrades.len(),
         newest,
         &format!("{shown}{more}"),
     )))

@@ -964,6 +964,31 @@ pub fn render_lang_fallback(lang: Lang, list: &str) -> String {
     }
 }
 
+/// `render.rootLabel`: the same word in both languages.
+pub const RENDER_ROOT_LABEL: &str = "root";
+
+/// `render.workspaceLabel`: the same word in both languages.
+pub const RENDER_WORKSPACE_LABEL: &str = "workspace";
+
+/// `render.langFallbackWs(ws, list)`.
+#[must_use]
+pub fn render_lang_fallback_ws(lang: Lang, workspace: &str, list: &str) -> String {
+    format!("[{workspace}] {}", render_lang_fallback(lang, list))
+}
+
+/// `render.orphanedWorkspaces(count, list)`.
+#[must_use]
+pub fn render_orphaned_workspaces(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Workspaces declarados en config pero ausentes en disco ({count}) \u{2014} no se renderizaron (evita resucitar dirs borrados). Corre 'navori scan' o quita del config:\n{list}"
+        ),
+        Lang::En => format!(
+            "Workspaces declared in config but missing on disk ({count}) \u{2014} not rendered (avoids resurrecting deleted dirs). Run 'navori scan' or remove them from config:\n{list}"
+        ),
+    }
+}
+
 /// `render.downgradeWarning({ count, newest, ids })`.
 #[must_use]
 pub fn render_downgrade_warning(lang: Lang, count: usize, newest: &str, ids: &str) -> String {

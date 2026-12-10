@@ -55,7 +55,7 @@ use crate::render::prose::{
 };
 use crate::render::prune::{PrunePlan, plan_prune, remove_empty_dirs};
 use crate::render::report::{
-    Clack, claude_md_section, downgrade_section, engine_files_section, lang_fallback_section,
+    Clack, claude_md_section, downgrades_section, engine_files_section, lang_fallback_section,
     status_symbol, unchanged_engine_files, written,
 };
 use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
@@ -317,7 +317,15 @@ impl RenderPlan {
     #[must_use]
     pub fn has_pending_writes(&self) -> bool {
         self.claude_changed()
+            || self
+                .workspaces
+                .iter()
+                .any(|w| w.claude.as_ref().is_some_and(|c| !written(c).is_empty()))
             || self.extra_engines.iter().any(|e| !e.written().is_empty())
+            || self
+                .workspaces
+                .iter()
+                .any(|w| w.extra_engines.iter().any(|e| !e.written().is_empty()))
             || self
                 .ignore_files()
                 .into_iter()
@@ -333,6 +341,17 @@ impl RenderPlan {
                 .extra_engines
                 .iter()
                 .map(|e| e.skipped().len())
+                .sum::<usize>()
+            + self
+                .workspaces
+                .iter()
+                .map(|w| {
+                    w.claude.as_ref().map_or(0, |c| c.skipped.len())
+                        + w.extra_engines
+                            .iter()
+                            .map(|e| e.skipped().len())
+                            .sum::<usize>()
+                })
                 .sum::<usize>()
             + self
                 .ignore_files()
@@ -355,20 +374,27 @@ impl RenderPlan {
                 None => counts.push((status, n)),
             }
         };
-        if let Some(claude) = &self.claude {
-            for (_, status) in &claude.claude_md_entries {
-                bump(status.as_str(), 1);
+        let scopes = std::iter::once((&self.claude, &self.extra_engines)).chain(
+            self.workspaces
+                .iter()
+                .map(|w| (&w.claude, &w.extra_engines)),
+        );
+        for (claude, extra_engines) in scopes {
+            if let Some(claude) = claude {
+                for (_, status) in &claude.claude_md_entries {
+                    bump(status.as_str(), 1);
+                }
+                for (path, status) in written(claude) {
+                    if path != "CLAUDE.md" {
+                        bump(status, 1);
+                    }
+                }
+                bump("unchanged", unchanged_engine_files(claude));
             }
-            for (path, status) in written(claude) {
-                if path != "CLAUDE.md" {
+            for engine in extra_engines {
+                for (_, status) in engine.written() {
                     bump(status, 1);
                 }
-            }
-            bump("unchanged", unchanged_engine_files(claude));
-        }
-        for engine in &self.extra_engines {
-            for (_, status) in engine.written() {
-                bump(status, 1);
             }
         }
         for file in self.ignore_files().into_iter().flatten() {
@@ -1429,28 +1455,10 @@ fn kept_section(clack: Clack, pruned: &PrunePlan, preview: bool, lang: Lang) -> 
     })
 }
 
-/// The stdout of `navori render` (without `--json`) on `cwd`, colorless.
-#[must_use]
-pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
-    let lang = plan.lang;
-    let mut out = clack.intro("navori render");
-    out.push_str(&clack.message(&format!("core: {EMBEDDED_CORE}")));
-    if let Some(claude) = &plan.claude {
-        out.push_str(&claude_md_section(
-            clack,
-            &format!("{cwd}/CLAUDE.md"),
-            claude,
-            plan.applied.is_none(),
-            lang,
-        ));
-        out.extend(engine_files_section(clack, claude));
-        out.extend(lang_fallback_section(clack, claude, lang));
-    }
-    if let Some(backup) = plan.applied.as_ref().and_then(|a| a.backup_path.as_ref()) {
-        out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
-    }
-    // `reportExtraEngines`.
-    for engine in &plan.extra_engines {
+/// `reportExtraEngines`.
+fn extra_engines_section(clack: Clack, engines: &[ExtraEngine]) -> String {
+    let mut out = String::new();
+    for engine in engines {
         out.push_str(&clack.message(&format!("engine {}", engine.engine)));
         for (path, status) in engine.written() {
             out.push_str(
@@ -1467,6 +1475,77 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             out.push_str(&clack.message(&format!("  {} {backup}", i18n::BACKUP_LABEL)));
         }
     }
+    out
+}
+
+/// The stdout of `navori render` (without `--json`) on `cwd`, colorless.
+#[must_use]
+pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
+    let lang = plan.lang;
+    let mut out = clack.intro("navori render");
+    out.push_str(&clack.message(&format!("core: {EMBEDDED_CORE}")));
+    if !plan.workspaces.is_empty() && plan.claude.is_some() {
+        out.push_str(&clack.message(i18n::RENDER_ROOT_LABEL));
+    }
+    if let Some(claude) = &plan.claude {
+        out.push_str(&claude_md_section(
+            clack,
+            &format!("{cwd}/CLAUDE.md"),
+            claude,
+            plan.applied.is_none(),
+            lang,
+        ));
+        out.extend(engine_files_section(clack, claude));
+        out.extend(lang_fallback_section(clack, claude, lang));
+    }
+    if let Some(backup) = plan.applied.as_ref().and_then(|a| a.backup_path.as_ref()) {
+        out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
+    }
+    for ws in &plan.workspaces {
+        out.push_str(&clack.message(&format!(
+            "{} {} ({})",
+            i18n::RENDER_WORKSPACE_LABEL,
+            ws.name,
+            ws.path
+        )));
+        if let Some(claude) = &ws.claude {
+            out.push_str(&claude_md_section(
+                clack,
+                &ws.file_path,
+                claude,
+                plan.applied.is_none(),
+                lang,
+            ));
+            out.extend(engine_files_section(clack, claude));
+        }
+        out.push_str(&extra_engines_section(clack, &ws.extra_engines));
+        if let Some(claude) = &ws.claude {
+            if !claude.language_fallbacks.is_empty() {
+                out.push_str(&clack.warn(&i18n::render_lang_fallback_ws(
+                    lang,
+                    &ws.name,
+                    &claude.language_fallbacks.join(", "),
+                )));
+            }
+        }
+        if let Some(backup) = &ws.backup_path {
+            out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
+        }
+    }
+    if !plan.orphaned_workspaces.is_empty() {
+        let list = plan
+            .orphaned_workspaces
+            .iter()
+            .map(|w| format!("  \u{21e1} {w}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push_str(&clack.warn(&i18n::render_orphaned_workspaces(
+            lang,
+            plan.orphaned_workspaces.len(),
+            &list,
+        )));
+    }
+    out.push_str(&extra_engines_section(clack, &plan.extra_engines));
     let gitignore_title = i18n::render_gitignore_title(lang);
     for file in [
         &plan.gitignore,
@@ -1509,9 +1588,13 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
     if let Some(pruned) = &plan.pruned {
         out.push_str(&kept_section(clack, pruned, plan.applied.is_none(), lang));
     }
-    if let Some(claude) = &plan.claude {
-        out.extend(downgrade_section(clack, claude, lang));
-    }
+    let downgrades: Vec<_> = plan
+        .claude
+        .iter()
+        .chain(plan.workspaces.iter().filter_map(|w| w.claude.as_ref()))
+        .flat_map(|c| &c.downgrades)
+        .collect();
+    out.extend(downgrades_section(clack, &downgrades, lang));
     if let Some(after) = plan.applied.as_ref().and_then(|a| a.budget_crossed) {
         out.push_str(&clack.warn(&i18n::render_doc_budget_crossed(
             lang,
@@ -1576,13 +1659,16 @@ fn nullable(text: Option<&str>) -> JsValue {
     text.map_or(JsValue::Null, JsValue::string)
 }
 
-/// `buildRenderJson(result, preview, provenance)` on `cwd`, the value `--json` prints.
-#[must_use]
-pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
-    let claude = plan.claude.as_ref();
-    let root = object(vec![
-        ("filePath", JsValue::string(&format!("{cwd}/CLAUDE.md"))),
-        ("changed", JsValue::Bool(plan.claude_changed())),
+/// The keys a root and a workspace share: `filePath` to `backupPath`.
+fn scope_json<'a>(
+    file_path: &str,
+    claude: Option<&'a ClaudeEnginePlan>,
+    changed: bool,
+    backup: Option<&str>,
+) -> Vec<(&'static str, JsValue)> {
+    vec![
+        ("filePath", JsValue::string(file_path)),
+        ("changed", JsValue::Bool(changed)),
         (
             "entries",
             JsValue::Array(
@@ -1630,24 +1716,14 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
                     .map(String::as_str),
             ),
         ),
-        (
-            "backupPath",
-            nullable(plan.applied.as_ref().and_then(|a| a.backup_path.as_deref())),
-        ),
-    ]);
-    let orphaned = JsValue::Array(
-        plan.orphaned_engine_outputs
-            .iter()
-            .map(|(engine, paths)| {
-                object(vec![
-                    ("engine", JsValue::string(engine)),
-                    ("paths", strings(paths.iter().map(String::as_str))),
-                ])
-            })
-            .collect(),
-    );
-    let extra_engines = JsValue::Array(
-        plan.extra_engines
+        ("backupPath", nullable(backup)),
+    ]
+}
+
+/// `extraEngines.map(engineJson)`.
+fn extra_engines_json(engines: &[ExtraEngine]) -> JsValue {
+    JsValue::Array(
+        engines
             .iter()
             .map(|engine| {
                 object(vec![
@@ -1676,10 +1752,58 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
                 ])
             })
             .collect(),
+    )
+}
+
+/// `buildRenderJson(result, preview, provenance)` on `cwd`, the value `--json` prints.
+#[must_use]
+pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
+    let claude = plan.claude.as_ref();
+    let root = object(scope_json(
+        &format!("{cwd}/CLAUDE.md"),
+        claude,
+        plan.claude_changed(),
+        plan.applied.as_ref().and_then(|a| a.backup_path.as_deref()),
+    ));
+    let workspaces = JsValue::Array(
+        plan.workspaces
+            .iter()
+            .map(|w| {
+                let mut entries = vec![
+                    ("name", JsValue::string(&w.name)),
+                    ("path", JsValue::string(&w.path)),
+                ];
+                let changed = w.claude.as_ref().is_some_and(|c| !written(c).is_empty());
+                entries.extend(scope_json(
+                    &w.file_path,
+                    w.claude.as_ref(),
+                    changed,
+                    w.backup_path.as_deref(),
+                ));
+                entries.push(("extraEngines", extra_engines_json(&w.extra_engines)));
+                // `trimmed`/`trimmedKept` stay empty: only `workspaceHarness: "full"` renders here.
+                entries.push(("trimmed", JsValue::Array(Vec::new())));
+                entries.push(("trimmedKept", JsValue::Array(Vec::new())));
+                object(entries)
+            })
+            .collect(),
     );
+    let orphaned = JsValue::Array(
+        plan.orphaned_engine_outputs
+            .iter()
+            .map(|(engine, paths)| {
+                object(vec![
+                    ("engine", JsValue::string(engine)),
+                    ("paths", strings(paths.iter().map(String::as_str))),
+                ])
+            })
+            .collect(),
+    );
+    let extra_engines = extra_engines_json(&plan.extra_engines);
     let downgrades = JsValue::Array(
         claude
             .into_iter()
+            .chain(plan.workspaces.iter().filter_map(|w| w.claude.as_ref()))
             .flat_map(|c| &c.downgrades)
             .map(|d| {
                 object(vec![
@@ -1711,9 +1835,12 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("bundled", JsValue::Bool(true)),
         ("staleCore", JsValue::Null),
         ("root", root),
-        ("workspaces", JsValue::Array(Vec::new())),
+        ("workspaces", workspaces),
         ("extraEngines", extra_engines),
-        ("orphanedWorkspaces", JsValue::Array(Vec::new())),
+        (
+            "orphanedWorkspaces",
+            strings(plan.orphaned_workspaces.iter().map(String::as_str)),
+        ),
         ("orphanedEngineOutputs", orphaned),
         (
             "prunedEngineOutputs",
