@@ -35,6 +35,7 @@ pub mod library_skills;
 pub mod local_skill_pointer;
 pub mod managed_file;
 pub mod mcp_file;
+pub mod monorepo;
 pub mod native_hook;
 pub mod native_hooks;
 pub mod nested_gitignore;
