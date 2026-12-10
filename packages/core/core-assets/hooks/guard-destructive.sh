@@ -510,9 +510,10 @@ if [ -n "$push_seg" ]; then
     nv_ps_refs=0
     nv_ps_head=0
     nv_ps_hit=0
-    set -f
-    for nv_ps_w in $nv_ps_rest; do
-      case "$nv_ps_w" in -*) continue ;; esac
+    # One word per line: zsh does not word-split an unquoted $var, so no `for … in $var`.
+    nv_ps_words=$(printf '%s' "$nv_ps_rest" | tr -s '[:space:]' '\n')
+    while IFS= read -r nv_ps_w; do
+      case "$nv_ps_w" in -*|"") continue ;; esac
       nv_ps_pos=$((nv_ps_pos + 1))
       [ "$nv_ps_pos" -ge 2 ] || continue
       nv_ps_refs=$((nv_ps_refs + 1))
@@ -524,8 +525,9 @@ if [ -n "$push_seg" ]; then
       elif [ "$nv_ps_dst" = "$base" ] || [ "$nv_ps_dst" = main ]; then
         nv_ps_hit=1
       fi
-    done
-    set +f
+    done <<EOF_NV_W
+$nv_ps_words
+EOF_NV_W
     if [ "$nv_ps_hit" = 0 ] && { [ "$nv_ps_refs" = 0 ] || [ "$nv_ps_head" = 1 ]; }; then
       nv_ps_wt=$(navori_worktree)
       nv_ps_cur=""

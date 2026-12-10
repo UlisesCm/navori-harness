@@ -137,7 +137,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:c8833e57cf98ffcda911ac07461d9d9cec2ce5aca97fbb57a3ef7802389af0e8",
+        "guard-destructive-base": "sha256:260b2ec020c82635e7905a61ea3b8d9ca8e10baf7539482405c8b6ca68219971",
         "tgrep-search-lane": "sha256:40c5028ff66f79e674daa948e7ad0c5e5a21fe1001cdcd8054179b3a66d0d484"
       },
       "deps": {
