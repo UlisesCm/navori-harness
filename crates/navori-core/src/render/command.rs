@@ -21,7 +21,7 @@ use jiff::Zoned;
 
 use crate::backup::{BackupStore, MAX_TOTAL_BYTES, RETENTION_DAYS, purge_old_backups};
 use crate::commit::{CommitError, CommitInput, commit_writes};
-use crate::config::{Config, HarnessRecord, record_harness_version};
+use crate::config::{Config, HarnessRecord, effective_config, record_harness_version};
 use crate::fs::{Fs, FsError, Syscall, node_message, write_file_atomic};
 use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
@@ -41,17 +41,20 @@ use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
 use crate::render::native_hooks::embedded_native_hooks;
-use crate::render::nested_gitignore::{NESTED_GITIGNORE_DIRS, plan_nested_gitignore};
+use crate::render::nested_gitignore::{
+    EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
+};
 use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
 use crate::render::plugins::load_enabled_plugins;
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, plan_agents_md_engine, plan_prose_file, prose_spec,
 };
+use crate::render::prune::{PrunePlan, plan_prune, remove_empty_dirs};
 use crate::render::report::{
     Clack, claude_md_section, downgrade_section, engine_files_section, lang_fallback_section,
     status_symbol, unchanged_engine_files, written,
 };
-use crate::render::retirements::PendingRemoval;
+use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
 
 /// What Rust prints where the TS names the `core-assets` root it read.
 pub const EMBEDDED_CORE: &str = "(embedded)";
@@ -252,6 +255,8 @@ pub struct RenderPlan {
     pub prettierignore: Option<IgnoreResult>,
     /// `scanOrphanedEngineOutputs`: `(engine, paths)`.
     pub orphaned_engine_outputs: Vec<(String, Vec<String>)>,
+    /// `--prune` ran and the orphan scan found something: the file-by-file verdict.
+    pub pruned: Option<PrunePlan>,
     /// `Some` for a real render.
     pub applied: Option<Applied>,
 }
@@ -367,6 +372,8 @@ pub struct RenderOptions {
     pub force: bool,
     /// `CLAUDE.md` block ids to overwrite despite a hand edit (`sync --accept-new`).
     pub force_ids: BTreeSet<String>,
+    /// `--prune`: plan (and, with apply, carry out) the removal of disabled engines' outputs.
+    pub prune: bool,
 }
 
 /// `runRenderCore(cwd, { dryRun: true, force })` on the root at `repo_root`, read through
@@ -889,6 +896,73 @@ pub fn append_codex_trust_hints(
     Ok(())
 }
 
+/// The paths `scanOrphanedEngineOutputs` reports, flattened.
+fn orphan_paths(orphans: &[(String, Vec<String>)]) -> Vec<String> {
+    orphans
+        .iter()
+        .flat_map(|(_, paths)| paths.iter().cloned())
+        .collect()
+}
+
+/// The `--prune` plan of `runRenderCore`: pure, so a preview computes what an apply acts on.
+fn prune_plan(
+    repo_root: &Path,
+    config: &Config,
+    paths: &[String],
+    engines: &[String],
+) -> Result<PrunePlan, RenderError> {
+    let mut ctx = RetiredAssetContext::new(
+        repo_root,
+        &config.data,
+        vec![repo_root.join(".claude/settings.local.json")],
+    );
+    plan_prune(
+        repo_root,
+        paths,
+        &effective_config(&config.data),
+        engines,
+        &EPHEMERAL_HARNESS_PATHS,
+        &mut |abs| retired_asset_keep_reason(abs, &mut ctx),
+    )
+    .map_err(|_| RenderError::Delegate)
+}
+
+/// Back up, then delete the navori files and cut the managed blocks out of the mixed ones, both
+/// through `commitWrites` (it backs up without the ephemerals and purges old backups), then sweep
+/// the directories that were emptied. Returns the real writes.
+fn commit_prune(
+    apply: &mut Apply<'_>,
+    repo_root: &Path,
+    plan: &PrunePlan,
+    roots: &[String],
+    lang: Lang,
+) -> Result<usize, RenderError> {
+    let mut pending = plan.strip_writes();
+    let removals: Vec<PendingRemoval> = plan
+        .remove
+        .iter()
+        .map(|rel| PendingRemoval {
+            rel_path: rel.clone(),
+            recursive: false,
+        })
+        .collect();
+    let input = CommitInput {
+        cwd: repo_root,
+        backup_exclude: &[],
+        dry_run: false,
+        write_last: None,
+        engine_label: None,
+        removals_best_effort: false,
+        lang,
+        now: apply.now,
+    };
+    let committed = commit_writes(apply.fs, apply.backups, &mut pending, &removals, &input)
+        .map_err(RenderError::Commit)?;
+    remove_empty_dirs(apply.fs, repo_root, roots)
+        .map_err(|e| RenderError::Thrown(e.to_string()))?;
+    Ok(committed.real_writes)
+}
+
 /// `runRender(cwd, { dryRun: apply.is_none() })` on the root at `repo_root`, read through
 /// `view`, which must show the disk `apply` writes to.
 ///
@@ -905,6 +979,14 @@ pub fn run_render(
     let floor = config.harness_version();
     let force = options.force;
     let budget_before = apply.is_some().then(|| claude_md_budget(view));
+    // A prune the port cannot judge must delegate before the first commit.
+    if options.prune && apply.is_some() {
+        let orphans = scan_orphaned_engine_outputs(view, &config.data);
+        if !orphans.is_empty() {
+            let paths = orphan_paths(&orphans);
+            prune_plan(repo_root, config, &paths, &engines(&config.data))?;
+        }
+    }
     let mut target = plan_target(view, config, repo_root, options)?;
     let engines = engines(&config.data);
     let mut applied = None;
@@ -970,6 +1052,17 @@ pub fn run_render(
         .map(IgnoreResult::from_ignore_file);
     let prettierignore = ignore(prettierignore, &mut applied)?;
     let orphaned_engine_outputs = scan_orphaned_engine_outputs(view, &config.data);
+    let mut pruned = None;
+    if options.prune && !orphaned_engine_outputs.is_empty() {
+        let paths = orphan_paths(&orphaned_engine_outputs);
+        let plan = prune_plan(repo_root, config, &paths, &engines)?;
+        if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut())
+            && (!plan.remove.is_empty() || !plan.strip.is_empty())
+        {
+            applied.real_writes += commit_prune(apply, repo_root, &plan, &paths, lang)?;
+        }
+        pruned = Some(plan);
+    }
     if let (Some(apply), Some(applied)) = (apply, applied.as_mut()) {
         if applied.real_writes > 0 {
             let record = view
@@ -998,6 +1091,7 @@ pub fn run_render(
         navori_gitignore,
         prettierignore,
         orphaned_engine_outputs,
+        pruned,
         applied,
     })
 }
@@ -1109,6 +1203,76 @@ fn outro(clack: Clack, plan: &RenderPlan) -> String {
     clack.outro(&message)
 }
 
+/// The deleted and stripped lists of a prune (`result.prunedEngineOutputs` present).
+fn prune_section(clack: Clack, pruned: &PrunePlan, preview: bool, lang: Lang) -> String {
+    let mark = if preview { "-" } else { "\u{2713}" };
+    let lines = |paths: &[String]| -> String {
+        paths
+            .iter()
+            .map(|path| format!("  {mark} {path}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut out = String::new();
+    let stripped = pruned.stripped();
+    if !stripped.is_empty() {
+        if preview {
+            out.push_str(&clack.warn(&i18n::render_prune_preview_stripped_outputs(
+                lang,
+                stripped.len(),
+                &lines(&stripped),
+            )));
+        } else {
+            out.push_str(&clack.info(&i18n::render_pruned_stripped_outputs(
+                lang,
+                stripped.len(),
+                &lines(&stripped),
+            )));
+        }
+    }
+    if !pruned.remove.is_empty() {
+        let list = lines(&pruned.remove);
+        if preview {
+            out.push_str(&clack.warn(&i18n::render_prune_preview_engine_outputs(
+                lang,
+                pruned.remove.len(),
+                &list,
+            )));
+        } else {
+            out.push_str(&clack.info(&i18n::render_pruned_engine_outputs(
+                lang,
+                pruned.remove.len(),
+                &list,
+            )));
+        }
+    }
+    out
+}
+
+/// What the prune deliberately did NOT delete (#496), even when nothing was deleted.
+fn kept_section(clack: Clack, pruned: &PrunePlan, preview: bool, lang: Lang) -> String {
+    if pruned.keep.is_empty() {
+        return String::new();
+    }
+    let list = pruned
+        .keep
+        .iter()
+        .map(|(path, reason)| {
+            format!(
+                "  \u{21e1} {path} ({})",
+                i18n::kept_engine_output_reason(lang, *reason)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let count = pruned.keep.len();
+    clack.info(&if preview {
+        i18n::render_kept_engine_outputs_preview(lang, count, &list)
+    } else {
+        i18n::render_kept_engine_outputs(lang, count, &list)
+    })
+}
+
 /// The stdout of `navori render` (without `--json`) on `cwd`, colorless.
 #[must_use]
 pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
@@ -1168,7 +1332,9 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             lang,
         ));
     }
-    if !plan.orphaned_engine_outputs.is_empty() {
+    if let Some(pruned) = &plan.pruned {
+        out.push_str(&prune_section(clack, pruned, plan.applied.is_none(), lang));
+    } else if !plan.orphaned_engine_outputs.is_empty() {
         let lines: Vec<String> = plan
             .orphaned_engine_outputs
             .iter()
@@ -1183,6 +1349,9 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             lines.len(),
             &lines.join("\n"),
         )));
+    }
+    if let Some(pruned) = &plan.pruned {
+        out.push_str(&kept_section(clack, pruned, plan.applied.is_none(), lang));
     }
     if let Some(claude) = &plan.claude {
         out.extend(downgrade_section(clack, claude, lang));
@@ -1390,11 +1559,38 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("extraEngines", extra_engines),
         ("orphanedWorkspaces", JsValue::Array(Vec::new())),
         ("orphanedEngineOutputs", orphaned),
-        ("prunedEngineOutputs", JsValue::Array(Vec::new())),
+        (
+            "prunedEngineOutputs",
+            strings(
+                plan.pruned
+                    .iter()
+                    .flat_map(|p| p.remove.iter().map(String::as_str)),
+            ),
+        ),
         // #1604 (`commands/render.ts:1847`): files a prune kept without their managed blocks.
-        // Empty here: `--prune` delegates to the TS.
-        ("strippedEngineOutputs", JsValue::Array(Vec::new())),
-        ("keptEngineOutputs", JsValue::Array(Vec::new())),
+        (
+            "strippedEngineOutputs",
+            strings(
+                plan.pruned
+                    .iter()
+                    .flat_map(|p| p.strip.iter().map(|(rel, _)| rel.as_str())),
+            ),
+        ),
+        (
+            "keptEngineOutputs",
+            JsValue::Array(
+                plan.pruned
+                    .iter()
+                    .flat_map(|p| &p.keep)
+                    .map(|(path, reason)| {
+                        object(vec![
+                            ("path", JsValue::string(path)),
+                            ("reason", JsValue::string(reason.as_str())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
         ("gitignore", ignore_json(plan.gitignore.as_ref(), false)),
         (
             "claudeGitignore",

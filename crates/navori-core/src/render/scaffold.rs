@@ -1,17 +1,23 @@
 //! What navori itself writes OUTSIDE its managed blocks, for the file kinds a retire path can reach
 //! (#1610). A bounded port of `lib/render/scaffold.ts` (#1604): hook/script `.sh`, agent `.toml`,
 //! `openai.yaml`, and the `.md` of skills, agents and context. The prose files (`CLAUDE.md`,
-//! `AGENTS.md`, copilot, cursor, `config.toml`, `navori.rules`, `.gitignore`) are NOT ported: no
-//! retire path reaches them, and a kind without scaffold treats every non-blank line as the user's,
-//! which is the safe direction.
+//! `AGENTS.md`, copilot, cursor, `config.toml`, `navori.rules`, `.gitignore`) are ported as the seed
+//! lines `render --prune` recognises in an orphaned engine output; any other kind has no scaffold
+//! and treats every non-blank line as the user's, which is the safe direction.
 
+use crate::i18n::gitignore_header;
 use crate::integrity::{is_js_whitespace, js_trim_end};
 use crate::js_json::{JsObject, JsValue};
 use crate::markers::CommentStyle;
+use crate::markers::{USER_SECTION_END, USER_SECTION_START, user_section_placeholder};
 use crate::posix::js_trim;
 use crate::render::assets;
+use crate::render::codex_agents_md::{AGENTS_MD_HEADER, AGENTS_MD_TRAILER};
+use crate::render::codex_engine::{CODEX_CONFIG_HEADER, CODEX_RULES_HEADER};
+use crate::render::context::Lang;
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::managed_file::parse_asset;
+use crate::render::prose;
 
 /// Which pool of bundled extension zones a file kind compares against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,8 +28,8 @@ pub enum ZonePool {
     Markdown,
 }
 
-/// `ScaffoldKind`, without the prose `lines` (see the module docs).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `ScaffoldKind`.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScaffoldKind {
     /// Marker syntax of the writer of this kind, by extension; `None` keeps the file whole.
     pub style: Option<CommentStyle>,
@@ -33,6 +39,8 @@ pub struct ScaffoldKind {
     pub shebang: bool,
     /// The kind ends with an extension zone the bundled assets seed.
     pub seeded_zone: Option<ZonePool>,
+    /// Seeds of a prose file: every trimmed non-blank line of them is navori's (`lines`).
+    pub seeds: Vec<&'static str>,
 }
 
 const FRONTMATTER_DIRS: [&str; 4] = [
@@ -59,12 +67,41 @@ pub fn scaffold_kind_of(rel: &str) -> ScaffoldKind {
         _ => "",
     };
     let mut kind = ScaffoldKind {
-        style: style_of_extension(ext),
+        style: if base == ".gitignore" {
+            Some(CommentStyle::Shell)
+        } else {
+            style_of_extension(ext)
+        },
         frontmatter: false,
         shebang: false,
         seeded_zone: None,
+        seeds: Vec::new(),
     };
-    if ext == ".sh" {
+    if base == "CLAUDE.md" {
+        kind.seeds = vec![
+            USER_SECTION_START,
+            USER_SECTION_END,
+            user_section_placeholder(Lang::Es),
+            user_section_placeholder(Lang::En),
+        ];
+    } else if rel == "AGENTS.md" {
+        kind.seeds = vec![
+            AGENTS_MD_HEADER,
+            prose::AGENTS_MD.user_section,
+            AGENTS_MD_HEADER,
+            AGENTS_MD_TRAILER,
+        ];
+    } else if rel == ".github/copilot-instructions.md" {
+        kind.seeds = vec![prose::COPILOT.header, prose::COPILOT.user_section];
+    } else if rel == ".cursor/rules/navori.mdc" {
+        kind.seeds = vec![prose::CURSOR.header, prose::CURSOR.user_section];
+    } else if rel == ".codex/config.toml" {
+        kind.seeds = vec![CODEX_CONFIG_HEADER];
+    } else if rel == ".codex/rules/navori.rules" {
+        kind.seeds = vec![CODEX_RULES_HEADER];
+    } else if base == ".gitignore" {
+        kind.seeds = vec![gitignore_header(Lang::Es), gitignore_header(Lang::En)];
+    } else if ext == ".sh" {
         kind.shebang = true;
         kind.seeded_zone = Some(ZonePool::Script);
     } else if ext == ".md" && FRONTMATTER_DIRS.iter().any(|dir| rel.starts_with(dir)) {
@@ -192,7 +229,14 @@ pub fn has_user_text_outside(rel: &str, stripped: &str, config: &JsValue) -> boo
         stripped
     };
     let Some(pool) = kind.seeded_zone else {
-        return !js_trim(body).is_empty();
+        return body.split('\n').any(|line| {
+            let line = js_trim(line);
+            !line.is_empty()
+                && !kind
+                    .seeds
+                    .iter()
+                    .any(|seed| seed.split('\n').any(|s| js_trim(s) == line))
+        });
     };
     let body = if kind.shebang {
         strip_shebang(body)

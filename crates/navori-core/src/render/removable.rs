@@ -41,6 +41,55 @@ impl Authorship {
     }
 }
 
+/// `KeepReason`: why a path survived a prune. Each answers a different question for the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepReason {
+    /// Nothing says navori wrote it.
+    Foreign,
+    /// A newer navori wrote it.
+    Newer,
+    /// Navori's file, edited by the user.
+    Modified,
+    /// Machine-local state navori never versions.
+    Ephemeral,
+    /// A symlink: not followed, not unlinked.
+    Symlink,
+    /// A hook source still calls a retired script.
+    HookReferenced,
+    /// A hook config this render left alone still registers it.
+    SettingsReferenced,
+    /// `plugins.<id>.nativeHook` is declared.
+    NativeHookDeclared,
+}
+
+impl KeepReason {
+    /// The TS string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Foreign => "foreign",
+            Self::Newer => "newer",
+            Self::Modified => "modified",
+            Self::Ephemeral => "ephemeral",
+            Self::Symlink => "symlink",
+            Self::HookReferenced => "hook-referenced",
+            Self::SettingsReferenced => "settings-referenced",
+            Self::NativeHookDeclared => "native-hook-declared",
+        }
+    }
+
+    /// The non-`ours` authorship verdicts are keep reasons; `Ours` is none.
+    #[must_use]
+    pub const fn of_authorship(authorship: Authorship) -> Option<Self> {
+        match authorship {
+            Authorship::Ours => None,
+            Authorship::Newer => Some(Self::Newer),
+            Authorship::Foreign => Some(Self::Foreign),
+            Authorship::Modified => Some(Self::Modified),
+        }
+    }
+}
+
 /// `openingTagFor`: the opening marker line of `id`, html or shell.
 fn opening_tag_for<'a>(content: &'a str, id: &str) -> Option<&'a str> {
     [
@@ -472,6 +521,30 @@ mod tests {
             retire_decision(".claude/hooks/h.sh", "echo\n", &config),
             RetireDecision::Remove
         );
+    }
+
+    /// Prose outputs: only navori's own seed lines are removable; any other line is the user's.
+    #[test]
+    fn removable_prose_scaffold_goes_and_user_lines_stay() {
+        let config = config(CONFIGS[0]);
+        let block = "<!-- navori:managed id=\"x\" hash=\"h\" version=\"0.1.0\" -->\nbody\n<!-- /navori:managed id=\"x\" -->\n";
+        let seeded = format!(
+            "# AGENTS.md\n{block}\n<!-- navori:user-section -->\n<!-- user: additional rules for Codex -->\n"
+        );
+        assert_eq!(
+            retire_decision("AGENTS.md", &seeded, &config),
+            RetireDecision::Remove
+        );
+        let edited = format!("{seeded}my own rule\n");
+        assert!(matches!(
+            retire_decision("AGENTS.md", &edited, &config),
+            RetireDecision::Strip(_)
+        ));
+        // A line equal to another kind's scaffold is still the user's here.
+        assert!(matches!(
+            retire_decision("CLAUDE.md", &seeded, &config),
+            RetireDecision::Strip(_)
+        ));
     }
 
     #[test]

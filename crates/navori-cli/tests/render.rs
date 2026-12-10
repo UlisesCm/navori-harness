@@ -57,6 +57,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             json: false,
             apply: false,
             force: false,
+            prune: false,
         })
     );
     assert_eq!(
@@ -67,6 +68,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             json: true,
             apply: false,
             force: false,
+            prune: false,
         })
     );
     // `--apply` writes; `--dry-run` wins over it, as in the TS.
@@ -77,6 +79,13 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
     assert!(parsed(&["render"]).ok_or("plain")?.preview());
     let forced = parsed(&["render", "--force", "--apply"]).ok_or("force")?;
     assert!(forced.force && !forced.preview());
+    // `--prune` is native for one repo (spec 0071); `--all` keeps its own meaning for it.
+    let embedded = Manifest::embedded()?;
+    let prune_args = argv(&["render", "--prune", "--apply"]);
+    let (_, wide) = dispatch(&embedded, &parser::parse(&prune_args)).ok_or("embedded render")?;
+    let pruned = parse_args(&prune_args, wide, base);
+    assert!(pruned.ok_or("prune")?.prune);
+    assert!(!parsed(&["render"]).ok_or("plain")?.prune);
     assert_eq!(
         parsed(&["render", "--cwd=/abs"]).map(|a| a.cwd),
         Some(PathBuf::from("/abs"))
@@ -86,7 +95,6 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
         &["render", "--apply", "--apply"],
         &["render", "--force=1"],
         &["render", "--all"],
-        &["render", "--prune"],
         &["render", "--verbose"],
         &["render", "--workspace", "web"],
         &["render", "--no-json"],
@@ -126,6 +134,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         json: false,
         apply: false,
         force: false,
+        prune: false,
     };
     // No config, or one readConfig rejects: the TS reports it.
     assert!(admit(args(), e).is_none());
@@ -182,6 +191,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         json: false,
         apply: false,
         force: false,
+        prune: false,
     };
     assert!(admit(missing, e).is_none());
     Ok(())
@@ -195,10 +205,14 @@ fn render_is_dispatched_only_when_an_entry_lists_it() -> TestResult {
     assert!(dispatch(&m, &inv).is_some());
     let embedded = Manifest::embedded()?;
     let (_, selected) = dispatch(&embedded, &inv).ok_or("embedded manifest lacks render")?;
-    assert_eq!(selected, entry(&m)?);
+    assert_eq!(selected.path, entry(&m)?.path);
+    // `--all`, `--prune` and `--verbose` are in the embedded entry; the narrow test entry and
+    // `--workspace` (spec 0078) are not.
     let prune = parser::parse(&argv(&["render", "--prune"]));
     assert!(dispatch(&m, &prune).is_none());
-    assert!(dispatch(&embedded, &prune).is_none());
+    assert!(dispatch(&embedded, &prune).is_some());
+    let workspace = parser::parse(&argv(&["render", "--workspace", "web"]));
+    assert!(dispatch(&embedded, &workspace).is_none());
     Ok(())
 }
 
@@ -828,6 +842,516 @@ fn render_with_term_linux_stays_native_with_ascii_glyphs() -> TestResult {
     assert!(
         !text.contains(['\u{2502}', '\u{25c7}', '\u{250c}', '\u{2514}']),
         "Unicode glyphs under TERM=linux: {text}"
+    );
+    Ok(())
+}
+
+// --- render --all (spec 0071) -------------------------------------------------------------------
+
+/// A scratch world for `render --all`: repos under `repos/`, a home with the global registry and a
+/// decoy TS CLI that records any invocation in `marker`.
+struct All {
+    repos: PathBuf,
+    home: PathBuf,
+    backups: PathBuf,
+    decoy: PathBuf,
+    marker: PathBuf,
+}
+
+const CONFIG: &str = r#"{"name":"NAME","preset":"custom","engines":["claude"],"language":"en"}"#;
+
+impl All {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let dir = fs::canonicalize(scratch(&format!("all-{name}"))?)?;
+        let world = Self {
+            repos: dir.join("repos"),
+            home: dir.join("home"),
+            backups: dir.join("backups"),
+            decoy: dir.join("decoy.sh"),
+            marker: dir.join("marker"),
+        };
+        for path in [&world.repos, &world.home.join(".navori"), &world.backups] {
+            fs::create_dir_all(path)?;
+        }
+        fs::write(&world.decoy, "#!/bin/sh\necho hit > \"$MARKER\"\nexit 97\n")?;
+        fs::set_permissions(
+            &world.decoy,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )?;
+        Ok(world)
+    }
+
+    /// A repo directory `rel` under `repos/` with `config` (`NAME` becomes its last component).
+    fn repo(&self, rel: &str, config: Option<&str>) -> Result<PathBuf, Box<dyn Error>> {
+        let path = self.repos.join(rel);
+        fs::create_dir_all(&path)?;
+        if let Some(text) = config {
+            let name = rel.rsplit('/').next().unwrap_or(rel);
+            fs::write(path.join("navori.config.json"), text.replace("NAME", name))?;
+        }
+        Ok(path)
+    }
+
+    fn registry_file(&self) -> PathBuf {
+        self.home.join(".navori/registry.json")
+    }
+
+    fn set_registry(&self, text: &str) -> TestResult {
+        fs::write(self.registry_file(), text)?;
+        Ok(())
+    }
+
+    fn registry(&self) -> Result<String, Box<dyn Error>> {
+        Ok(fs::read_to_string(self.registry_file())?)
+    }
+
+    fn run(&self, args: &[&str], env: &[(&str, &str)]) -> std::io::Result<std::process::Output> {
+        Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(args)
+            .current_dir(&self.repos)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &self.home)
+            .env("NAVORI_BACKUP_ROOT", &self.backups)
+            .env("NAVORI_TS_CLI", &self.decoy)
+            .env("MARKER", &self.marker)
+            .env("NO_COLOR", "1")
+            .envs(env.iter().copied())
+            .stdin(Stdio::null())
+            .output()
+    }
+
+    /// Repos, home and backups together.
+    fn state(&self) -> Result<[Tree; 3], Box<dyn Error>> {
+        Ok([
+            snapshot(&self.repos)?,
+            snapshot(&self.home)?,
+            snapshot(&self.backups)?,
+        ])
+    }
+
+    /// Runs `args`, asserts the TS got the whole run before any output or effect.
+    fn assert_delegated(&self, args: &[&str], env: &[(&str, &str)]) -> TestResult {
+        let before = self.state()?;
+        let out = self.run(args, env)?;
+        assert!(self.marker.exists(), "{args:?} was not handed to the TS");
+        assert_eq!(out.status.code(), Some(97), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} printed before delegating");
+        assert_eq!(before, self.state()?, "{args:?} wrote before delegating");
+        fs::remove_file(&self.marker)?;
+        Ok(())
+    }
+}
+
+fn entry_json(path: &Path, name: Option<&str>) -> String {
+    match name {
+        Some(name) => format!(r#"{{"path":{:?},"name":{name:?}}}"#, path.to_string_lossy()),
+        None => format!(r#"{{"path":{:?}}}"#, path.to_string_lossy()),
+    }
+}
+
+fn registry_of(entries: &[String]) -> String {
+    format!(r#"{{"repos":[{}]}}"#, entries.join(","))
+}
+
+// Covers: R5b
+#[test]
+fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResult {
+    let world = All::new("delegates")?;
+    let good = world.repo("good", Some(CONFIG))?;
+    let mono = world.repo(
+        "mono",
+        Some(
+            r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"minimal"}}"#,
+        ),
+    )?;
+    let gone = world.repos.join("gone");
+    let bare = world.repo("bare", None)?;
+    world.set_registry(&registry_of(&[
+        entry_json(&good, Some("good")),
+        entry_json(&gone, None),
+        entry_json(&bare, None),
+        entry_json(&mono, Some("mono")),
+    ]))?;
+    for args in [
+        &["render", "--all", "--apply"][..],
+        &["render", "--all"],
+        &["render", "--all", "--json"],
+        // `--prune` would drop `gone` and `bare`: the registry must not be rewritten first.
+        &["render", "--all", "--prune", "--apply"],
+    ] {
+        world.assert_delegated(args, &[])?;
+    }
+
+    // A zod-invalid config is the TS's too (its flattened reason is not reproduced).
+    world.repo("mono", Some(r#"{"name":"mono"}"#))?;
+    world.assert_delegated(&["render", "--all"], &[])?;
+    world.repo("mono", Some(CONFIG))?;
+    world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
+
+    // An unreadable or misshaped registry reads as empty in the TS, which then overwrites it.
+    for text in ["not json", r#"{"repos":{}}"#] {
+        world.set_registry(text)?;
+        world.assert_delegated(&["render", "--all"], &[])?;
+    }
+    world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
+
+    // An unusable HOME, and a form of the flags the port does not model.
+    world.assert_delegated(&["render", "--all"], &[("HOME", "relative/home")])?;
+    for args in [
+        &["render", "--all=yes"][..],
+        &["render", "--all", "--all"],
+        &["render", "--all", "--apply=1"],
+        &["render", "--all", "--workspace", "web"],
+        &["render", "--all", "extra"],
+        &["render", "--verbose"],
+    ] {
+        world.assert_delegated(args, &[])?;
+    }
+    Ok(())
+}
+
+// Covers: R3
+#[test]
+fn render_all_walks_every_repo_and_exits_1_on_a_failed_row() -> TestResult {
+    let world = All::new("rows")?;
+    let good = world.repo("good", Some(CONFIG))?;
+    let gone = world.repos.join("gone");
+    let bare = world.repo("bare", None)?;
+    world.set_registry(&registry_of(&[
+        entry_json(&good, Some("good")),
+        entry_json(&gone, None),
+        entry_json(&bare, Some("bare")),
+    ]))?;
+    let before = world.state()?;
+    let out = world.run(&["render", "--all"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(!world.marker.exists(), "handed to the TS");
+    assert_eq!(before, world.state()?, "a preview wrote something");
+    assert!(
+        stdout.starts_with("\u{250c}  navori render --all\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "3 repo(s) from {} \u{b7} preview (no files touched)",
+            world.registry_file().display()
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("\u{b7} good  would-write  "), "{stdout}");
+    assert!(
+        stdout.contains(&format!("\u{2717} {}  missing", gone.display())),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains(&format!(
+            "\u{2717} bare  error  No navori.config.json at {}/navori.config.json",
+            bare.display()
+        )),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("Done with errors 1/3 ok \u{b7} 1 would change \u{b7} 0 conflict \u{b7} 1 warning \u{b7} 2 failed"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+// Covers: R3
+#[test]
+fn render_all_applies_the_valid_repos_and_json_is_one_object() -> TestResult {
+    let world = All::new("apply-json")?;
+    let good = world.repo("good", Some(CONFIG))?;
+    let gone = world.repos.join("gone");
+    world.set_registry(&registry_of(&[
+        entry_json(&good, Some("good")),
+        entry_json(&gone, None),
+    ]))?;
+    let out = world.run(
+        &["render", "--all", "--apply", "--json", "--cwd", "/nowhere"],
+        &[],
+    )?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(!world.marker.exists(), "handed to the TS");
+    assert!(
+        good.join("CLAUDE.md").is_file(),
+        "the valid repo was not rendered"
+    );
+    let parsed = navori_core::js_json::parse(stdout.trim()).ok_or("not one JSON object")?;
+    assert!(matches!(parsed, navori_core::js_json::JsValue::Object(_)));
+    assert!(stdout.starts_with("{\n  \"command\": \"render\",\n  \"scope\": \"all\",\n  \"ok\": false,\n  \"mode\": \"apply\","), "{stdout}");
+    assert!(stdout.contains("\"status\": \"written\""), "{stdout}");
+    assert!(stdout.contains("\"status\": \"missing\""), "{stdout}");
+    assert!(stdout.contains("\"failed\": 1"), "{stdout}");
+    assert!(stdout.ends_with("}\n"), "{stdout}");
+    Ok(())
+}
+
+// Covers: R4
+#[test]
+fn render_all_verbose_lists_each_changed_block_under_its_repo() -> TestResult {
+    let world = All::new("verbose")?;
+    let good = world.repo("good", Some(CONFIG))?;
+    world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
+    let quiet = String::from_utf8(world.run(&["render", "--all"], &[])?.stdout)?;
+    let loud = String::from_utf8(world.run(&["render", "--all", "--verbose"], &[])?.stdout)?;
+    assert!(!quiet.contains("(created)"), "{quiet}");
+    assert!(loud.contains("      + "), "{loud}");
+    assert!(loud.contains(" (created)\n"), "{loud}");
+    assert!(loud.contains("\u{b7} good  would-write  "), "{loud}");
+    Ok(())
+}
+
+// Covers: R5c
+#[test]
+fn render_all_prune_and_name_refresh_write_the_registry_like_the_ts() -> TestResult {
+    let world = All::new("registry")?;
+    let zed = world.repo("zed", Some(CONFIG))?;
+    let alpha = world.repo("alpha", Some(CONFIG))?;
+    let bare = world.repo("bare", None)?;
+    let gone = world.repos.join("gone");
+    // Unsorted, with an extra key on the file and on an entry, and a drifted name.
+    world.set_registry(&format!(
+        r#"{{"version":2,"repos":[{},{},{},{{"path":{:?},"name":"old","extra":1}}]}}"#,
+        entry_json(&zed, Some("zed")),
+        entry_json(&bare, Some("bare")),
+        entry_json(&gone, None),
+        alpha.to_string_lossy()
+    ))?;
+
+    // `--prune` without `--apply` still prunes (and sorts); it renders nothing.
+    let before = snapshot(&world.repos)?;
+    let out = world.run(&["render", "--all", "--prune"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(before, snapshot(&world.repos)?);
+    assert!(
+        stdout.contains("Pruned 2 missing repo(s) from the registry."),
+        "{stdout}"
+    );
+    assert_eq!(
+        world.registry()?,
+        format!(
+            "{{\n  \"repos\": [\n    {{\n      \"path\": {:?},\n      \"name\": \"old\"\n    }},\n    {{\n      \"path\": {:?},\n      \"name\": \"zed\"\n    }}\n  ]\n}}\n",
+            alpha.to_string_lossy(),
+            zed.to_string_lossy()
+        )
+    );
+    // Rows follow the pruned, sorted registry: the drifted row keeps its registry name.
+    let old = stdout.find("old  would-write").ok_or("no old row")?;
+    let zed_row = stdout.find("zed  would-write").ok_or("no zed row")?;
+    assert!(old < zed_row, "{stdout}");
+
+    // `--apply` corrects the cached name; a second run has nothing left to write.
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert!(world.registry()?.contains("\"name\": \"alpha\""));
+    assert!(!world.registry()?.contains("old"));
+    let settled = world.registry()?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(settled, world.registry()?);
+    assert!(!world.marker.exists(), "handed to the TS");
+    Ok(())
+}
+
+// Covers: R5c
+#[test]
+fn render_all_renders_the_repo_when_the_name_refresh_cannot_write_the_registry() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+    let world = All::new("refresh-fails")?;
+    let drifted = world.repo("drifted", Some(CONFIG))?;
+    world.set_registry(&registry_of(&[entry_json(&drifted, Some("old"))]))?;
+    let dir = world.home.join(".navori");
+    let registry = world.registry()?;
+    // No lock file can be created: the refresh fails, like a TS `refreshRepoName` returning null.
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))?;
+    let out = world.run(&["render", "--all", "--apply"], &[]);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let out = out?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(drifted.join("CLAUDE.md").is_file(), "{stdout}");
+    assert!(stdout.contains("old  written"), "{stdout}");
+    assert_eq!(registry, world.registry()?, "the registry was touched");
+    assert!(!world.marker.exists(), "handed to the TS");
+    Ok(())
+}
+
+// Covers: R3
+#[test]
+fn render_all_with_an_empty_registry_prints_the_notice_and_exits_0() -> TestResult {
+    let world = All::new("empty")?;
+    for registry in [None, Some(r#"{"repos":[]}"#)] {
+        match registry {
+            Some(text) => world.set_registry(text)?,
+            None => {
+                let _ = fs::remove_file(world.registry_file());
+            }
+        }
+        let before = world.state()?;
+        let out = world.run(&["render", "--all", "--apply"], &[])?;
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(!world.marker.exists(), "handed to the TS");
+        assert_eq!(
+            stdout,
+            "\u{250c}  navori render --all\n\u{2502}\n\u{25cf}  No repos registered. Bootstrap with 'navori registry scan <dir>' or run 'navori init' in a repo.\n\u{2502}\n\u{2514}  Done\n\n"
+        );
+        assert_eq!(before, world.state()?, "an empty run wrote something");
+
+        let out = world.run(&["render", "--all", "--json"], &[])?;
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(out.status.code(), Some(0), "{stdout}");
+        assert!(stdout.contains("\"repos\": []"), "{stdout}");
+        assert!(stdout.contains("\"mode\": \"preview\""), "{stdout}");
+    }
+    Ok(())
+}
+
+/// R5d, a declared divergence: the pinned TS renders over conflict markers; `--all` marks the
+/// repo's row as an error, writes nothing there and goes on with the others.
+// Divergence: conflict-markers-render-all
+// Covers: R5d
+#[test]
+fn render_all_conflict_markers_are_an_error_row_and_write_nothing() -> TestResult {
+    let world = All::new("conflict")?;
+    let clash = world.repo("clash", Some(CONFIG))?;
+    let fine = world.repo("fine", Some(CONFIG))?;
+    let marked = "<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> branch\n";
+    fs::write(clash.join("CLAUDE.md"), marked)?;
+    world.set_registry(&registry_of(&[
+        entry_json(&clash, Some("old-name")),
+        entry_json(&fine, Some("fine")),
+    ]))?;
+    let registry = world.registry()?;
+    let clash_before = snapshot(&clash)?;
+    for args in [&["render", "--all"][..], &["render", "--all", "--apply"]] {
+        let out = world.run(args, &[])?;
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stdout}");
+        assert!(!world.marker.exists(), "handed to the TS");
+        assert!(
+            stdout.contains("\u{2717} old-name  error  render refused"),
+            "{args:?}: {stdout}"
+        );
+        assert!(stdout.contains("; CLAUDE.md:1"), "{args:?}: {stdout}");
+        assert!(stdout.contains("1 failed"), "{args:?}: {stdout}");
+        assert_eq!(
+            clash_before,
+            snapshot(&clash)?,
+            "{args:?} wrote into the repo"
+        );
+        assert_eq!(registry, world.registry()?, "{args:?} refreshed its name");
+    }
+    assert!(
+        fine.join("CLAUDE.md").is_file(),
+        "the other repo was not rendered"
+    );
+    Ok(())
+}
+
+/// #82: two repos with the same directory name share one `BackupStore`, so their snapshots land in
+/// two folders instead of one mixed folder.
+// Covers: R5
+#[test]
+fn render_all_apply_shares_one_backup_store_across_the_batch() -> TestResult {
+    let world = All::new("backups")?;
+    let first = world.repo("x/app", Some(CONFIG))?;
+    let second = world.repo("y/app", Some(CONFIG))?;
+    world.set_registry(&registry_of(&[
+        entry_json(&first, Some("app")),
+        entry_json(&second, Some("app")),
+    ]))?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    // A second render finds a changed file in each repo and backs both up.
+    for repo in [&first, &second] {
+        fs::write(repo.join(".claude/settings.json"), "{}\n")?;
+    }
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    let mut folders: Vec<String> = fs::read_dir(&world.backups)?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("app-"))
+        .collect();
+    folders.sort();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    assert!(
+        folders[0].ends_with("-0") && folders[1].ends_with("-1"),
+        "{folders:?}"
+    );
+    Ok(())
+}
+
+/// A single-repo `--verbose` is ignored as in the TS (it reads it only under `--all`): native.
+#[test]
+fn single_repo_verbose_is_ignored_natively() -> TestResult {
+    let world = All::new("single")?;
+    let good = world.repo("good", Some(CONFIG))?;
+    {
+        let args = ["render", "--verbose"];
+        let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(args)
+            .current_dir(&good)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &world.home)
+            .env("NAVORI_TS_CLI", &world.decoy)
+            .env("MARKER", &world.marker)
+            .stdin(Stdio::null())
+            .output()?;
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(!world.marker.exists(), "{args:?}");
+    }
+    Ok(())
+}
+
+// Covers: R5
+#[test]
+fn render_all_apply_keeps_blocks_stamped_by_a_newer_navori_byte_for_byte() -> TestResult {
+    let world = All::new("newer-markers")?;
+    let newer = world.repo("newer", Some(CONFIG))?;
+    let plain = world.repo("plain", Some(CONFIG))?;
+    let claude = "# Notes\n\n<!-- navori:managed id=\"tipado-fuerte\" hash=\"f79c1fb7\" version=\"999.0.0\" source=\"@navori/core\" -->\nFrom a newer navori.\n<!-- /navori:managed id=\"tipado-fuerte\" -->\n";
+    fs::write(newer.join("CLAUDE.md"), claude)?;
+    world.set_registry(&registry_of(&[
+        entry_json(&newer, Some("newer")),
+        entry_json(&plain, Some("plain")),
+    ]))?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(!world.marker.exists(), "handed to the TS");
+    let after = fs::read_to_string(newer.join("CLAUDE.md"))?;
+    assert!(
+        after.contains(
+            "<!-- navori:managed id=\"tipado-fuerte\" hash=\"f79c1fb7\" version=\"999.0.0\" source=\"@navori/core\" -->\nFrom a newer navori.\n<!-- /navori:managed id=\"tipado-fuerte\" -->\n"
+        ),
+        "the newer block was rewritten: {after}"
+    );
+    assert!(
+        plain.join("CLAUDE.md").is_file(),
+        "the normal repo was not rendered"
     );
     Ok(())
 }

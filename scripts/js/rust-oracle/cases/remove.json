@@ -6,6 +6,7 @@
     { "id": "remove-plugin:remove-unrendered", "fixture": "remove-plugin", "args": ["remove", "tgrep", "--yes"] },
     { "id": "remove-plugin:remove-not-declared", "fixture": "remove-plugin", "args": ["remove", "gh", "--yes"] },
     { "id": "fresh-init:remove-not-declared", "fixture": "fresh-init", "args": ["remove", "tgrep", "--yes"] },
+    { "id": "prune:remove-not-declared", "fixture": "prune", "args": ["remove", "tgrep", "--yes"] },
     { "id": "claude-en:remove-yes", "fixture": "claude-en", "args": ["remove", "tgrep", "--yes"] },
     { "id": "adopt:remove-not-declared", "fixture": "adopt", "args": ["remove", "tgrep", "--yes"] },
     { "id": "sync-conflicts:remove-not-declared", "fixture": "sync-conflicts", "args": ["remove", "gh", "--yes"] },
