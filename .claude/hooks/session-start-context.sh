@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:c0281c3728fd46a6da5ddaec6cc7b20e23bb21fce7a8d267f5810b43a420f197 impl=sha256:4ebb9ab2c666b4f20dc6132490d89ecd14e05aae9864d297c76473a4ac5189e6
-# navori:managed start id="session-start-context-base" hash="21c66a33" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:12aa2ae52ca6647c4220d8418996beb071e2f91d7430e4d02f0359c0ccce745d impl=sha256:4ebb9ab2c666b4f20dc6132490d89ecd14e05aae9864d297c76473a4ac5189e6
+# navori:managed start id="session-start-context-base" hash="2317ad67" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -712,7 +712,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0

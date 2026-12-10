@@ -109,7 +109,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // Spec 0052 E1 M15 (R41): Codex note names the denying gate and one-at-a-time dispatch
   // (1124 measured → ceil(1124 × 1.05) = 1181).
   // #1331: Codex dispatch sessionId + residuals (1169 measured → ceil(1169 × 1.05) = 1228).
-  "packages/core/core-assets/managed/orquestacion.md": 737, // 670 → ×1.10 (#1945: wall-clock rules)
+  "packages/core/core-assets/managed/orquestacion.md": 885, // 804 x1.10 (0076: body-file en PR, nivel de ruta directa)
   "packages/core/core-assets/managed/plan-maestro.md": 87, // 82 → ×1.05 (#1520: markers no longer counted)
   // Spec 0032 (#1011): own small ceiling (design.md "Components" targets
   // ~250 words) — the level table and the gate rule only, condition
@@ -122,7 +122,7 @@ export const DOC_BUDGETS: Readonly<Record<string, number>> = {
   // opening, level-0 grammar with feature, the single two-rejections rule and the Codex
   // gate text (371 measured → ceil(371 × 1.05) = 390).
   // #1331: Codex dispatch sessionId + residuals (383 measured → ceil(383 × 1.05) = 403).
-  "packages/core/core-assets/managed/planificacion.md": 424, // 403 → 5.2%; +20 words: level-0 `verify:` clause (0054 R28)
+  "packages/core/core-assets/managed/planificacion.md": 472, // 429 x1.10 (0076: nivel de ruta directa)
 
   // Spec 0041 T14: the source carries both engine branches (`if-not onCodex` /
   // `if onCodex`), so it measures more than any single render; the text

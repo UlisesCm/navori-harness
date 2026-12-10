@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7feff091b62204618a2d79780c8dcf53f98ad883c16e6aa05c996bf8a1a78254 impl=sha256:2605ab7bb8308ccf47150db87828e25ad51e44ae4a4e7b22bff207d5dd6dd78e
-# navori:managed start id="pr-publisher-confirm-base" hash="57cbd75a" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:e923209de923e95d252af79a4f35b1f6573efedd42095a52635a34a4dcac0de6 impl=sha256:2605ab7bb8308ccf47150db87828e25ad51e44ae4a4e7b22bff207d5dd6dd78e
+# navori:managed start id="pr-publisher-confirm-base" hash="8860eda4" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -762,7 +762,7 @@ navori_audit_log() {
      + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
      + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
      + (if $reason == "" then {}
-        elif (["oversize","no-verify","force-push-base","push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
+        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
         else {reason:"unspecified"} end)
      + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
         | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
@@ -1238,7 +1238,7 @@ navori_pr_changes_context() {
 $1
 EOF
   case "$nv_cw" in
-    cd | pushd | popd | export | env | set | source | . | eval | exec | '{') return 0 ;;
+    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
     *=*)
       nv_cn=${nv_cw%%=*}
       case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac

@@ -381,7 +381,11 @@ describe("hook wiring — matcher vs. what the script accepts (#767, #775)", () 
       "pr-publisher-confirm.sh",
       "quality-gate-pre-commit.sh",
     ]);
-    expect(hooks.find((h) => h.script === "pr-publisher-confirm.sh")?.triggers).toEqual(["create"]);
+    expect(hooks.find((h) => h.script === "pr-publisher-confirm.sh")?.triggers).toEqual([
+      "create",
+      "ready",
+      "edit",
+    ]);
 
     // The third claim shape (#796), read off the state auditor that declares it.
     const auditors = hooks.filter((h) => h.covered !== null);

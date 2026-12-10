@@ -320,7 +320,7 @@ navori_pr_changes_context() {
 $1
 EOF
   case "$nv_cw" in
-    cd | pushd | popd | export | env | set | source | . | eval | exec | '{') return 0 ;;
+    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
     *=*)
       nv_cn=${nv_cw%%=*}
       case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac

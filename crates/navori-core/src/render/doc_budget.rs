@@ -22,9 +22,9 @@ pub const CEILINGS: [(&str, usize); 31] = [
     ("intake-tickets", 272),
     ("operaciones-seguras", 304),
     // 670 words measured → ×1.10 (#1945: wall-clock rules), as in the TS table.
-    ("orquestacion", 737),
+    ("orquestacion", 885),
     ("plan-maestro", 87),
-    ("planificacion", 424),
+    ("planificacion", 472),
     ("sdd", 208),
     ("tipado-fuerte", 42),
     ("acli-protocol", 74),
