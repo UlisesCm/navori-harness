@@ -910,8 +910,15 @@ pub fn plan_target(
             entry.plan = plan_agents_md_engine(view, &config.data, scope.repo_root, prose_options)
                 .map_err(|_| RenderError::Delegate)?;
         } else if let Some(spec) = prose_spec(engine) {
-            entry.plan = plan_prose_file(view, &config.data, scope.repo_root, spec, prose_options, None)
-                .map_err(|_| RenderError::Delegate)?;
+            entry.plan = plan_prose_file(
+                view,
+                &config.data,
+                scope.repo_root,
+                spec,
+                prose_options,
+                None,
+            )
+            .map_err(|_| RenderError::Delegate)?;
         }
         extra_engines.push(entry);
     }
@@ -1133,8 +1140,7 @@ pub fn run_render(
                 workspace: Some(&ws.workspace),
                 context: Some(&ws.context),
             };
-            let (backup, writes) =
-                commit_target(apply, &scope, &mut ws.target, ws.config.lang())?;
+            let (backup, writes) = commit_target(apply, &scope, &mut ws.target, ws.config.lang())?;
             backup_path = backup;
             applied.real_writes += writes;
         }

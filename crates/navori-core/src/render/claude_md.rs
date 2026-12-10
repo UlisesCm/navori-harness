@@ -590,7 +590,7 @@ pub fn plan_claude_md(
         options.omit_root_only,
         &CLAUDE_COMPUTED_BLOCK_IDS,
     )
-        .map_err(|_| ClaudeMdDelegate)?;
+    .map_err(|_| ClaudeMdDelegate)?;
     let order: Vec<&str> = order.iter().map(String::as_str).collect();
     let reorder = reorder_managed_blocks(&content, &order, CommentStyle::Html);
     content = reorder.output;
