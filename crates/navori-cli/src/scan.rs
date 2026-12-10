@@ -5,7 +5,7 @@
 //! non-interactive path: no config, no `monorepo`, no workspace patterns, the summary with its
 //! new and orphan lists, a current config, and `--yes` writing the new workspaces. A run that
 //! would prompt (new workspaces without `--yes`), colored output, a config Rust does not model,
-//! and any workspace input [`detect_project`] or the patterns port do not model, are handed to the
+//! and any workspace input [`detect_scan`] or the patterns port do not model, are handed to the
 //! TS before any output or effect. The one exception is the `--yes` config write: it is the only
 //! boundary after an attempted effect, and a failed write (atomic rename, config untouched) also
 //! delegates, since the output is buffered and nothing has been emitted.
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 
 use navori_core::collate::{compare_ascii, default_locale_modeled};
 use navori_core::config::{Config, write_config};
-use navori_core::diagnose::detect::detect_project;
+use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::js_json::{JsObject, JsValue};
 use navori_core::process::RealRunner;
@@ -181,7 +181,7 @@ fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
             if !abs.join("package.json").exists() {
                 continue;
             }
-            let project = detect_project(&abs, &RealRunner, &env).ok()?;
+            let project = detect_scan(&abs, &RealRunner, &env).ok()?;
             let name = match project.name {
                 Some(name) => name,
                 None => rel.rsplit('/').next().unwrap_or_default().to_owned(),
