@@ -643,7 +643,7 @@ Use for `criticalAreas`, high-blast-radius changes, or user-requested cross-chec
 name: reviewer
 description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
 tools: Read, Glob, Grep, Bash, Write, mcp__engram__mem_search, mcp__engram__mem_get_observation
-maxWords: 2979
+maxWords: 3066
 ---
 
 <!-- navori:managed id="reviewer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxWords" -->
@@ -654,6 +654,10 @@ Review; **approve or reject**, never edit code.
 ## Protocol
 
 Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `main`. Substitute it for every target reference below, including fallback examples; never infer it from the fork point or `branchBase`.
+
+### Background mode (direct route)
+
+Level 0/1 without critical area: you run in the background over the delivered commit, never blocking the draft PR. No `impl_<feature>` exists: judge the diff against the encargo; both passes apply. Delivery `merge`: full protocol (seal, receipt). Otherwise skip `begin`, `seal`, `sign` and every handoff file; reply with the verdict and each finding (severity, `file:line`) for the PR body. A high or critical finding keeps the PR draft until the corrected sha reviews clean.
 
 ### Setup (common to both passes)
 
@@ -668,7 +672,7 @@ Before Setup, set `reviewTarget` once to the explicitly approved PR base, else `
      printf 'ABORT: branch is %s commit(s) behind origin/main; integrate the target before reviewing.\n' "$behind" >&2
      exit 1
    fi
-   # keep the nonce; mandatory every round, whatever the task says
+   # keep the nonce; mandatory every round, except background mode without merge
    navori receipt review begin <feature> --target main --dir .navori/state/handoffs --json
    git diff --stat
    git diff "origin/main"               # two-dot: committed AND uncommitted, what the receipt fingerprints
@@ -837,7 +841,7 @@ navori receipt review seal <feature> --nonce <nonce> --target main --dir .navori
 navori handoff log-review <feature> --dir .navori/state/handoffs
 ```
 
-`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; no task waives them). Failed: report the verdict; `sign` refuses it.
+`seal` exit 2 = content changed during review: restart from `begin`; never report that verdict as the final diff's. Never edit the sidecar after `seal`. `begin`/`seal`/`log-review` are mandatory every round (neither edits nor signing; only background mode without `merge` waives them). Failed: report the verdict; `sign` refuses it.
 
 ## Chat reply
 
@@ -1063,9 +1067,9 @@ Route by `navori plan classify <feature>` (level) and critical areas (`auth, per
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
@@ -17389,9 +17393,19 @@ metadata:
 
 The main session publishes; there is no publisher agent. Never edit project code here.
 
+## Delivery level
+
+`autonomy.delivery` (`jq -r '.autonomy.delivery // "pr"' navori.config.json`) sets how far you publish without asking; each level includes the previous one:
+
+- `commit`: stop after the commit; no push, no PR.
+- `pr` (default, also without the key): commit, push, draft PR, CI and review in the background, then ready.
+- `merge`: needs `autonomy.mode: orchestrated` with valid consent (`navori autonomy status`); without it, deliver up to `pr` and name what is missing. Deliver the PR ready with a sealed review and receipt, then report to the director, who merges with `navori merge` after its second review.
+
+Up to the level, nothing asks. A failed condition stops delivery at the level reached and names it; no retry.
+
 ## Routes
 
-- **Direct** (level 0/1, no critical area): the full gate or the focused check is green for these bytes, and the PR body carries the evidence (route, level, commands run). No receipt, no handoff files. Such a PR is not eligible for `navori merge`.
+- **Direct** (level 0/1, no critical area): commit on the fast gate, open the draft, then run the background `reviewer` (PR flow step 5). The PR body carries the evidence (route, level, commands run). No workplan or handoff files; with `merge`, the reviewer seals its review and leaves the receipt. Before ready, confirm the level on the diff: `navori plan classify <feature> --diff origin/main --json` with `level` ≥ 2 or a `critical-area:` signal turns the review blocking, with receipt, before ready.
 - **Reviewed** (critical area or level ≥ 2): `.navori/state/handoffs/review_<feature>.md` is `APPROVED` for this feature (never a glob) and the receipt check below passes.
 
 ## Pre-flight (stop on any failure)
@@ -17430,7 +17444,7 @@ A real PR base other than `main` goes in `--target`. If `navori plan classify <f
 
 ## Gate
 
-The PR gate is `navori gate full`, not `pnpm lint`; a cached green for the same bytes (probe hit) counts. Its first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `pnpm lint` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with base `main` (or no `--base`), no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 
@@ -17438,6 +17452,7 @@ The PR gate is `navori gate full`, not `pnpm lint`; a cached green for the same 
 2. Sensitive files (`.env*`, credentials) → flag the user before staging.
 3. `git add <explicit files>` (never `-A`, never an ignored path), then `git commit` (HEREDOC for a body); confirm with `git status`.
 4. Reviewed route: consume the receipt with `mv -f .navori/state/handoffs/receipt.txt .navori/state/handoffs/receipt.consumed.txt`.
+5. Delivery `commit`: stop here and go to the final stop.
 
 Foreign modified files are reported, never discarded. Never `--amend`, `reset`, `rebase`, `--force` or `--no-verify`.
 
@@ -17447,18 +17462,19 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`main`) is not the PR target, count `git rev-list --count origin/<target>..origin/main`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Create with an explicit base:
+4. Create as a draft, with an explicit base (and `--label <label>` if the pre-flight printed one):
 
    ```bash
-   gh pr create --base main --title "<title>" --body "$(cat <<'EOF'
+   gh pr create --draft --base main --title "<title>" --body "$(cat <<'EOF'
    <body>
    EOF
    )"
    ```
 
-   `"gateKind":"ci"`: add `--draft` and, if the pre-flight printed a label, `--label <label>`. Then `navori receipt ci --feature <feature> --pr <N> --target main --dir .navori/state/handoffs --json` (waits up to 20 min): `ok` → `gh pr ready <N>` and add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
-5. **Checks, read ONCE:** `gh pr checks <N> --json name,bucket,state,link,workflow`. Never `--watch`. `bucket: pending` → one line and stop; `fail` → name the check and use `follow-up-prs`. Never hold or revert a PR over a red check.
-6. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
+5. **Background, never blocking:** wait for CI with `run_in_background` in the main thread (never in a subagent): `gh pr checks <N> --watch`, or on the reviewed route with `"gateKind":"ci"`, `navori receipt ci --feature <feature> --pr <N> --target main --dir .navori/state/handoffs --json`. On the direct route, dispatch the `reviewer` with the Agent tool in the background over the delivered commit.
+6. **Checks, read ONCE** when the wait ends: `gh pr checks <N> --json name,bucket,state,link,workflow`; `pending` → stay draft. `receipt ci`: `ok` → add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
+7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file <path>` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
+8. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
 
 ## Body template
 
@@ -17497,9 +17513,13 @@ Every comment, review or ticket update has its body in a file, never inline. Con
 
 Report the resulting URL or id, not a guess.
 
+## Final stop
+
+One message, the only stop of the delivery: URL (or commit sha at `commit`), level reached, verdict, CI state, and what is above the level for the user to decide: merge, tracker comment, ticket move. Those ask as before.
+
 ## Worktree left behind (report, never remove)
 
-After the PR URL:
+In the final stop:
 
 ```bash
 [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && echo main-checkout || echo worktree
@@ -17512,7 +17532,7 @@ Report `worktree: none`, `worktree: <abs-path> — safe to remove (clean, pushed
 ## Hard rules
 
 - A stop report is the last action: no more investigating or `git`/`gh` after it.
-- Never write project files through Bash; never ask for a merge or approve the PR yourself — the work ends with the URL.
+- Never write project files through Bash; never merge (`gh pr merge` asks; `merge` goes through the director) or approve the PR yourself — the work ends with the final stop.
 - More than 25 unrelated files in `--stat` → ask before one mixed PR. Never `gh pr create --web`.
 <!-- /navori:managed id="publish-base" -->
 
@@ -17608,7 +17628,7 @@ Agents and skills chained by objective gates: what one phase pays for in tokens 
 | 3 · Design | `solution-design` skill + ONE fresh-context `auditor` challenge | Only on an architectural signal (orchestration table), a `proceed-differently` verdict. Produces `solution_<scope>.md` + `solution_review_<scope>.md`. **Gate: your verdict READY / CONCERNS / BLOCKED** — `CONCERNS` records the risk and moves on, only `BLOCKED` stops. No signal → straight to 4. |
 | 4 · Implementation | ONE `implementer` agent, `verify-before-done` inside it | Reads audit (if 2 ran) → solution (if 3 ran) → applicable skill. Produces `impl_<feature>.md` with fresh evidence at exit 0. **Gate: `pnpm lint` green in the turn.** No evidence → back here. |
 | 5 · Review | `reviewer` agent + `review-diff` skill | `review_<feature>.md`. Two-pass; Pass 1 fails → `CHANGES_REQUESTED`, back to 4. `APPROVED` → continue. |
-| 6 · Publish | you, following the `publish` skill | PR created and its URL to the user; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
+| 6 · Publish | you, following the `publish` skill | Delivered up to `autonomy.delivery`, ending in its single final stop; a tracker comment only when the user asks for one — not a default step of the cycle. Then close the session per `verify-before-done` Session close. |
 
 ## Phase 2 fan-out
 
@@ -17628,13 +17648,13 @@ A ticket (bug or feature, from any board) describes a SYMPTOM and often ships a 
 - For `proceed` or `proceed-differently`, give the compact `resumen de decisión` in chat per
   `formato-respuesta.md` before asking approval; no-work verdicts close with evidence, without approval.
 - **Phase 2 fires only on its disparadores** — never skipped because you "already understood the ticket" when it does fire, and never invented when it doesn't: the audit is for the implementer, and for you in 3 days.
-- **No PR without `APPROVED`.**
+- **No ready PR without a clean review.** Reviewed route: no PR without `APPROVED`. Level 0/1 direct route: the draft opens before the background `reviewer` finishes; ready waits for its clean verdict.
 - **A verdict that opens no work doesn't wait for approval:** report it with its evidence, leave `progress/current.md` at `idle`, stop — asking permission to do nothing turns a finished pipeline into a stalled one. Only `proceed` / `proceed-differently` hold for the user, right before code gets written.
 - **A tracker comment is opt-in, per cycle, on request** — the `publish` skill drafts and posts it only when the user asks; the pipeline never assumes one is wanted.
 
 ## Before declaring done
 
-- A cycle that proceeded ends with a PR via the `publish` skill and its URL to the user.
+- A cycle that proceeded ends at the `publish` skill's final stop.
 - A cycle closed at phase 2 ends with its verdict + evidence and no PR.
 - Either way, `progress/current.md` at `idle`.
 <!-- /navori:managed id="resolve-ticket" -->
@@ -18305,7 +18325,7 @@ BEFORE claiming "done / ready / approved" (`implementer`: `done -> impl_<feature
 | `pnpm lint` / `pnpm test && pnpm lint` green | Full command run for these bytes (or its cached green, reported as cached), exit 0; reviewed route at session close, `navori receipt check --feature <feature> --include-consumed --json` with `"status":"ok"` and `"fresh":true` | "ran it before" |
 | Gate answered `PASS (cached <date> … sha256 <hash>)` | Report it as cached, with date and log hash: a time shortcut, never review evidence | Claiming it as a fresh run |
 | Bug fixed | Reproduce the original symptom and see it NOT happen | "code changed, assumed fixed" |
-| PR creatable | Pre-flight THIS TURN: not on the protected base branch, `gh auth status`, receipt `"status":"ok"` (`navori receipt check …`; if the installed CLI lacks it, use the repository-built CLI); direct change, your own run. No clean working tree required | "the branch has commits" |
+| PR creatable | Pre-flight THIS TURN: not on the protected base branch, `gh auth status`, receipt `"status":"ok"` (`navori receipt check …`; if the installed CLI lacks it, use the repository-built CLI); direct change, your own run (draft; ready after clean review). No clean working tree required | "the branch has commits" |
 | A shell edit landed (`sed -i`, `>`) | Re-read the changed span | The exit code |
 | Suites, builds or coverage in the same checkout | One at a time: parallel runs fight over `dist` and shared artifacts. Worktrees with their own `dist` may run together | Parallel runs |
 | Active `dist` lock | Identify the owner, wait. Only a verified-dead owner's lock may be reclaimed | Deleting the lock, killing another session's process |
@@ -18322,7 +18342,7 @@ A failure is **introduced (demonstrated)**, **pre-existing (demonstrated)**, or 
 
 ## Session close (session owner only)
 
-A subagent's `done -> <file>` closes no session. **Direct path** (level 0/1, no critical area, no receipt): no `progress/` or history write-up; the evidence lives in the PR body, so steps 2-4 do not apply. Reviewed route, owner, before closing:
+A subagent's `done -> <file>` closes no session. **Direct path** (level 0/1, no critical area): no `progress/` or history write-up, evidence in the PR body; steps 2-4 do not apply. Reviewed route, owner, before closing:
 
 1. **Gate**: cite a fresh receipt, else rerun the full gate or record the debt.
 2. **History**: `progress/history.md` entry `## YYYY-MM-DD HH:MM <agent> — <summary>` + changes + gate status; one redaction for every destination (memory included).

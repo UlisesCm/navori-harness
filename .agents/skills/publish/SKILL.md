@@ -7,14 +7,24 @@ metadata:
   maxWordsComposed: 1500
 ---
 
-<!-- navori:managed id="publish-base" hash="ecd943a4" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="publish-base" hash="86133188" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # publish — commit, PR and comments from the main session
 
 The main session publishes; there is no publisher agent. Never edit project code here.
 
+## Delivery level
+
+`autonomy.delivery` (`jq -r '.autonomy.delivery // "pr"' navori.config.json`) sets how far you publish without asking; each level includes the previous one:
+
+- `commit`: stop after the commit; no push, no PR.
+- `pr` (default, also without the key): commit, push, draft PR, CI and review in the background, then ready.
+- `merge`: needs `autonomy.mode: orchestrated` with valid consent (`navori autonomy status`); without it, deliver up to `pr` and name what is missing. Deliver the PR ready with a sealed review and receipt, then report to the director, who merges with `navori merge` after its second review.
+
+Up to the level, nothing asks. A failed condition stops delivery at the level reached and names it; no retry.
+
 ## Routes
 
-- **Direct** (level 0/1, no critical area): the full gate or the focused check is green for these bytes, and the PR body carries the evidence (route, level, commands run). No receipt, no handoff files. Such a PR is not eligible for `navori merge`.
+- **Direct** (level 0/1, no critical area): commit on the fast gate, open the draft, then run the background `reviewer` (PR flow step 5). The PR body carries the evidence (route, level, commands run). No workplan or handoff files; with `merge`, the reviewer seals its review and leaves the receipt. Before ready, confirm the level on the diff: `navori plan classify <feature> --diff origin/dev --json` with `level` ≥ 2 or a `critical-area:` signal turns the review blocking, with receipt, before ready.
 - **Reviewed** (critical area or level ≥ 2): `.navori/state/handoffs/review_<feature>.md` is `APPROVED` for this feature (never a glob) and the receipt check below passes.
 
 ## Pre-flight (stop on any failure)
@@ -53,7 +63,7 @@ A real PR base other than `dev` goes in `--target`. If `navori plan classify <fe
 
 ## Gate
 
-The PR gate is `navori gate full`, not `bun run check:fast`; a cached green for the same bytes (probe hit) counts. Its first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
+A draft PR is decided by the fast gate: `bun run check:fast` green and `navori gate probe --clean` exit 0 on the clean tree. At delivery `pr` or `merge`, a main-session `gh pr create --draft` with base `dev` (or no `--base`), no `-R/--repo` and no `--head` then passes without a dialog; anything else asks, and a subagent always asks. CI is the draft's full gate. A PR opened ready needs `navori gate full` green; a cached green for the same bytes (probe hit) counts. The gate's first stdout line is `navori gate <kind>: exit <N> — log <path>`; missing means it did not run. Never open a PR with the gate red.
 
 ## Commit
 
@@ -61,6 +71,7 @@ The PR gate is `navori gate full`, not `bun run check:fast`; a cached green for 
 2. Sensitive files (`.env*`, credentials) → flag the user before staging.
 3. `git add <explicit files>` (never `-A`, never an ignored path), then `git commit` (HEREDOC for a body); confirm with `git status`.
 4. Reviewed route: consume the receipt with `mv -f .navori/state/handoffs/receipt.txt .navori/state/handoffs/receipt.consumed.txt`.
+5. Delivery `commit`: stop here and go to the final stop.
 
 Foreign modified files are reported, never discarded. Never `--amend`, `reset`, `rebase`, `--force` or `--no-verify`.
 
@@ -70,18 +81,19 @@ Foreign modified files are reported, never discarded. Never `--amend`, `reset`, 
    When the fork point (`dev`) is not the PR target, count `git rev-list --count origin/<target>..origin/dev`; above 0, foreign commits ride along, so warn and suggest a rebase.
 2. Title in `conventional-es`, at most 70 chars. Body from the template below; every claim traces to the diff, the spec or the handoffs; no emojis, no AI attribution.
 3. `git push -u origin HEAD` (never force; a rejection is a stop report).
-4. Create with an explicit base:
+4. Create as a draft, with an explicit base (and `--label <label>` if the pre-flight printed one):
 
    ```bash
-   gh pr create --base dev --title "<title>" --body "$(cat <<'EOF'
+   gh pr create --draft --base dev --title "<title>" --body "$(cat <<'EOF'
    <body>
    EOF
    )"
    ```
 
-   `"gateKind":"ci"`: add `--draft` and, if the pre-flight printed a label, `--label <label>`. Then `navori receipt ci --feature <feature> --pr <N> --target dev --dir .navori/state/handoffs --json` (waits up to 20 min): `ok` → `gh pr ready <N>` and add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
-5. **Checks, read ONCE:** `gh pr checks <N> --json name,bucket,state,link,workflow`. Never `--watch`. `bucket: pending` → one line and stop; `fail` → name the check and use `follow-up-prs`. Never hold or revert a PR over a red check.
-6. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
+5. **Background, never blocking:** CI and, on the direct route, the `reviewer` over the delivered commit run while you take other work; never watch CI in the foreground.
+6. **Checks, read ONCE** when the wait ends: `gh pr checks <N> --json name,bucket,state,link,workflow`; `pending` → stay draft. `receipt ci`: `ok` → add `CI run <runId> attempt <runAttempt>` to the body; `refused` → run the full gate green first; `no-evidence` or `error` → stay draft and report.
+7. **Ready:** write the reviewer's verdict into the body file and run `gh pr edit <N> --body-file <path>` (never a comment). Then `gh pr ready <N>` only with no red check outside `knownReds` and no open high or critical finding; otherwise stay draft and say why (`fail` → `follow-up-prs`); never revert over a red check. Delivery `merge`: report to the director.
+8. Close link, only if the body declares one: `gh pr view <N> --json closingIssuesReferences --jq '[.closingIssuesReferences[].number]'`; empty next to `Closes #<N>` → one line naming it, then stop.
 
 ## Body template
 
@@ -120,9 +132,13 @@ Every comment, review or ticket update has its body in a file, never inline. Con
 
 Report the resulting URL or id, not a guess.
 
+## Final stop
+
+One message, the only stop of the delivery: URL (or commit sha at `commit`), level reached, verdict, CI state, and what is above the level for the user to decide: merge, tracker comment, ticket move. Those ask as before.
+
 ## Worktree left behind (report, never remove)
 
-After the PR URL:
+In the final stop:
 
 ```bash
 [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ] && echo main-checkout || echo worktree
@@ -135,7 +151,7 @@ Report `worktree: none`, `worktree: <abs-path> — safe to remove (clean, pushed
 ## Hard rules
 
 - A stop report is the last action: no more investigating or `git`/`gh` after it.
-- Never write project files through Bash; never ask for a merge or approve the PR yourself — the work ends with the URL.
+- Never write project files through Bash; never merge (`gh pr merge` asks; `merge` goes through the director) or approve the PR yourself — the work ends with the final stop.
 - More than 25 unrelated files in `--stat` → ask before one mixed PR. Never `gh pr create --web`.
 <!-- /navori:managed id="publish-base" -->
 

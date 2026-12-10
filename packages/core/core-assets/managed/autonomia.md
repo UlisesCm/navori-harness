@@ -2,7 +2,8 @@
 
 This project declares `autonomy.mode: orchestrated`. The effect (what asks, what blocks, what merges) exists only on Claude Code and Pi and only while the owner's consent is valid (`navori autonomy status`); elsewhere this is doctrine. Without valid consent, nothing here changes what asks.
 
-- **Roles.** One session is the **director**: the main checkout, named `director`. It assigns work, asks for reviews and merges; it **does not write code**. The other sessions are work sessions: inside each, the cycle follows the `orquestacion` routing table (no publisher; a level 0/1 direct PR is not eligible for `navori merge`).
+- **Roles.** One session is the **director**: the main checkout, named `director`. It assigns work, asks for reviews and merges; it **does not write code**. The other sessions are work sessions: inside each, the cycle follows the `orquestacion` routing table (no publisher).
+- **Delivery.** `autonomy.delivery` (`commit` | `pr`, the default | `merge`) sets how far a work session publishes without asking (`publish`). With `merge`, it delivers a ready PR, sealed review and receipt (level 0/1 too) and reports; the director merges after its second review. Without valid consent, `merge` delivers up to `pr`.
 - **Merge.** The only autonomous merge is `navori merge`, bound to the PR's head sha. `gh pr merge` in any form (`--auto`, `gh api`, `-R`) still asks.
 - **Do not trust reports.** The director verifies every report against GitHub and git (`navori director verify`) before deciding. An unverified report is not a fact.
 - **Stops.** A block names its rule: do not retry it. Retry only after a timeout.

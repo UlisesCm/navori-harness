@@ -18,6 +18,7 @@ about gaps in it (see "Merge and director log, E3").
   "mode": "orchestrated",            // "off" | "routine" | "orchestrated"
   "integrationBranches": ["dev"],    // exact names, no wildcards, never "main"
   "mergeMethod": "merge",            // "merge" | "squash" | "rebase"; default "merge"
+  "delivery": "pr",                  // "commit" | "pr" | "merge"; default "pr" (see "Delivery")
   "knownReds": [
     { "workflow": "CI", "job": "e2e-macos", "issue": 1234, "expires": "2026-12-31" }
   ]
@@ -32,6 +33,38 @@ about gaps in it (see "Merge and director log, E3").
   below) act on this level.
 - The effective level is the consented level while consent is `Valid`. Otherwise it is `off`
   (`crates/navori-core/src/autonomy/consent.rs:263-264` for the level check, `:290-297` for the valid result).
+
+## Delivery
+
+`autonomy.delivery` sets how far a session publishes a change without asking (spec 0076). Each
+level includes the previous ones:
+
+- `commit`: the session stops after the local commit. No push, no PR.
+- `pr`: the default, also when the key or the whole `autonomy` key is absent
+  (`effective_delivery`, `crates/navori-core/src/autonomy/mod.rs:372`). Commit, push and a draft PR;
+  the PR turns ready when CI and the review finish clean.
+- `merge`: the PR is also merged, but only through the director. It needs `mode: orchestrated` and a
+  valid consent; without them the session delivers up to `pr` and says what is missing.
+
+Any other value fails and names `autonomy.delivery`.
+
+At `pr` or `merge`, the `pr-publisher-confirm` hook lets a main-session `gh pr create --draft` pass
+without a dialog when the fast gate is green for the clean tree (`navori gate probe --clean`), the
+base is `prTarget` or absent, and the command names no `-R`/`--repo` and no `--head`. A PR opened
+ready still needs the full gate green. Anything else asks, and a subagent always asks.
+`guard-destructive` blocks a plain (non-force) push to the base branch or to `main`, and the `gh`
+plugin allows `gh pr ready` and `gh pr edit`, which flip the draft and write the review verdict
+into its body.
+
+With `merge`, the work session delivers the PR ready, with a sealed review and its receipt. A
+level 0/1 PR from the direct route qualifies once its background review is sealed. The session
+reports to the director, which runs its second review and merges with `navori merge` (see "Merge
+and director log, E3"). There is no merge without the director.
+
+The consent hash covers `delivery` only when the key declares it (`hash_autonomy`,
+`crates/navori-core/src/autonomy/mod.rs:424`): consents given before the key existed keep their
+hash. Declaring it, or changing it, makes the consent `Stale` until `navori autonomy consent` runs
+again.
 
 ## Repo identity
 
@@ -54,7 +87,8 @@ Store: `~/.navori/autonomy/<repoId>/consent.json`.
 
 Hashes:
 
-- `autonomy`: canonical JSON of the `autonomy` subtree without `knownReds`.
+- `autonomy`: canonical JSON of the `autonomy` subtree without `knownReds`; `delivery` enters it
+  only when declared (see "Delivery").
 - `knownReds`: canonical JSON of the list read from `origin/<integration branch>:navori.config.json`.
   The `knownReds` in the local checkout does not count.
 - `flightRules`: bytes of `.navori/flight-rules.json`.

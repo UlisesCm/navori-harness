@@ -1,8 +1,10 @@
-<!-- navori:managed id="planificacion" hash="448e766c" version="0.12.5" source="@navori/core" -->
+<!-- navori:managed id="planificacion" hash="6d202f97" version="0.13.1" source="@navori/core" -->
 ## Planning tiers — classified, never chosen
 
-Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
+For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
+
+**Direct route** (level 0/1, no critical area): three-line chat plan, no workplan or approval.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|

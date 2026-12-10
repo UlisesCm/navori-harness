@@ -1,8 +1,10 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="f453216a4427ae4c5a834e1a0d80434c1973ffc9daf8a492d42d01fc1a6d6acc" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="6e163f37e0044dc8f32fd813376321058aaa3a79ff6e687c99a61df68bc06cac" -->
 ## Planning tiers — classified, never chosen
 
-Before planning, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
+For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
 run `navori plan classify <feature>`. The level comes from that command, never judgement.
+
+**Direct route** (level 0/1, no critical area): three-line chat plan, no workplan or approval.
 
 | Level | When | Before dispatching the `implementer` |
 |---|---|---|
@@ -33,9 +35,9 @@ Route by `navori plan classify <feature>` (level) and critical areas (`render/sy
 
 | Change | Route |
 |---|---|
-| level 0, no critical area | direct: you implement, review your own diff once, publish (`publish` skill); no `implementer`, `reviewer`, receipt or handoff files; evidence in the PR body; not eligible for `navori merge` |
+| level 0, no critical area | direct: 3-line chat plan, implement, publish up to `autonomy.delivery` (`publish`) with a non-blocking background `reviewer`; no `implementer` or handoffs; `merge`: sealed review and receipt for the director's `navori merge` |
 | level 1, no critical area | same direct route, or `implementer` at scale (4+ files, parallel work) |
-| critical area or level ≥ 2 | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration command before review, one after) |
+| critical area or level ≥ 2 (`criticalPaths` edits: hook-blocked) | `implementer` → independent `reviewer` with receipt; paperwork is one report plus one verdict (one registration each) |
 | answer, investigate, plan, probe | yourself |
 
 - **Evidence in recommendations:** a repo, config or infrastructure claim cites `file:line` or this turn's command, else it is "unverified" with the reason; a negative names the scope searched; a subagent's report is unverified until its load-bearing claims are checked (`verify-before-done`).
