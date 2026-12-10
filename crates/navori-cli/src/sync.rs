@@ -2,8 +2,9 @@
 //! spec 0067 M3).
 //!
 //! Native inside the manifest entry: its flags, `when.engines`, no enabled monorepo workspaces, a
-//! config `readConfig` accepts, a usable backup root and a report without `FORCE_COLOR`, `CI` or
-//! `TERM=linux` (the terminal itself no longer decides: Q3). `--accept-new` with `--keep-mine`,
+//! config `readConfig` accepts and a usable backup root. Presentation never decides the route:
+//! `FORCE_COLOR`, `CI`, `TERM=linux` and a terminal stay native, the clack glyph painted when
+//! stdout is a colour terminal (#1965). `--accept-new` with `--keep-mine`,
 //! `--interactive` with a bulk flag (the TS's contradiction errors), a render step the engines
 //! delegate, an accepted file the TS cannot bind to its apply and every other form are handed to
 //! the TS before any output, question or effect (B1).
@@ -36,7 +37,7 @@ use navori_core::sync::{
 
 use crate::clack::{paint, stdout_colors};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
-use crate::render::{colorless, configured_engines, refuse_conflicts, resolve};
+use crate::render::{configured_engines, refuse_conflicts, resolve};
 use crate::{NativeCall, Outcome};
 
 /// What R4 names as the way to continue without asking: `--apply`/`--yes`, and the bulk flags
@@ -149,8 +150,6 @@ impl Sink for Process {
 
 /// What the host decides for a run, apart from `execute` so a test states each case.
 struct Host {
-    /// `FORCE_COLOR`, `CI` and `TERM=linux` leave the report colorless (Q3: no TTY condition).
-    plain: bool,
     /// Stdout is a terminal that takes colour: the clack glyphs are painted.
     colors: bool,
     /// The backup root, or why it does not resolve.
@@ -160,7 +159,6 @@ struct Host {
 impl Host {
     fn from_env() -> Self {
         Self {
-            plain: colorless(|name| std::env::var_os(name), false),
             colors: stdout_colors(),
             root: backup_root(),
         }
@@ -293,9 +291,6 @@ fn execute(
             args.flags.json,
             &conflicts,
         ));
-    }
-    if !args.flags.json && !host.plain {
-        return Err(Outcome::Delegate);
     }
     if (args.flags.apply || args.flags.yes) && host.root.is_err() {
         return Err(Outcome::Delegate);
@@ -464,7 +459,6 @@ mod tests {
             entry.requires = None;
             entry.flags.push("interactive".to_owned());
             let host = Host {
-                plain: true,
                 colors: false,
                 root: Ok(dir.join("backups")),
             };

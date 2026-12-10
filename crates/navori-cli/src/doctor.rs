@@ -9,7 +9,10 @@
 //!
 //! Everything is decided before a byte is printed: the output is buffered and the TS runs instead
 //! (`Outcome::Delegate`) when ANY of these holds:
-//! - an argv shape citty could read differently, a positional, or colored human output;
+//! - an argv shape citty could read differently or a positional (presentation does not delegate:
+//!   a terminal gets the clack glyph painted, as in `render` and `status`, and notes wrap at the
+//!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
+//!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: workspaces,
 //!   Codex health, native hooks, unreadable or corrupted `settings.json`);
@@ -93,7 +96,7 @@ use navori_core::render::plugins::load_enabled_plugins;
 use navori_core::tools::notice::Plugins;
 
 use crate::backup::parse_leaf;
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
 use crate::native_io::{Output, member, read_config, specs_dir};
@@ -131,14 +134,15 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    // A terminal (colors, spinners) delegates too: one path, so the note covers every delegation
-    // of text `doctor` (`--json` and other argv shapes return above and never print it).
-    let native = if plain_output() {
-        doctor(&cwd, options.flag("strict"), &process_cwd)
-    } else {
+    // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
+    // `TERM=linux` delegates: the TS draws clack's ASCII glyphs there and this module's `Clack`
+    // only has the Unicode ones (`doctor` is read-only, so delegating is safe).
+    let native = if std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         None
+    } else {
+        doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let Some(out) = native else {
+    let Some(mut out) = native else {
         // The frozen TS that answers instead has no such note; the binary is what knows the package.
         let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let note = js_launcher_note_before_delegating(&cwd, &env, &process_cwd);
@@ -149,6 +153,7 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         }
         return None;
     };
+    out.stdout = paint(&out.stdout, stdout_colors());
     Some(out.emit())
 }
 

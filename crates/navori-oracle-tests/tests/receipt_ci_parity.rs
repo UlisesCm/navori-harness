@@ -979,6 +979,44 @@ fn the_run_listing_decides_the_verdict() {
     );
 }
 
+/// Divergence from the frozen TS (#1968): Rust passes over a cancelled run while another run of
+/// the SHA is not cancelled; the TS answers "cancelled" from the newest run.
+#[test]
+fn a_cancelled_run_gives_way_to_another_run_of_the_sha() {
+    let t = signed_branch(&plain_ci(), &[]);
+    let head = t.head();
+    let rules = |listed: &[Value]| vec![good_pr(&t), runs(listed), green(100, 1)];
+    let native = |listed: &[Value]| {
+        rust(&t, &plain_ci(), &rules(listed), 0.0, 30_000.0).expect("Rust answers natively")
+    };
+    let cancelled = run(&head, 200, 1, "completed", json!("cancelled"));
+    // The other run passed: it decides.
+    let passed = native(&[
+        cancelled.clone(),
+        run(&head, 100, 1, "completed", json!("success")),
+    ]);
+    assert_eq!(passed.exit, 0, "{}", passed.text);
+    assert!(passed.json.contains("\"runId\":100"), "{}", passed.json);
+    // The other run is still going: it is awaited, not reported as cancelled.
+    let pending = native(&[
+        cancelled.clone(),
+        run(&head, 100, 1, "in_progress", Value::Null),
+    ]);
+    assert_eq!(
+        pending.text,
+        "no-evidence: the CI run is still pending past the deadline"
+    );
+    // Every run cancelled: still cancelled.
+    let all = native(&[
+        cancelled,
+        run(&head, 100, 1, "completed", json!("cancelled")),
+    ]);
+    assert_eq!(
+        all.text,
+        "no-evidence: the CI run was cancelled or superseded"
+    );
+}
+
 #[test]
 fn gh_failures_in_the_listings_carry_their_reason() {
     let t = signed_branch(&plain_ci(), &[]);
