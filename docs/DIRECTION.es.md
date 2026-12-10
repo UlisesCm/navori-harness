@@ -148,7 +148,17 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    trae su propia config navori y nunca degrada lo que el repo ya trae. *Por qué*: instalar base
    por-workspace no debe romper repos existentes.
 9. **navori genera, no ejecuta** — el harness enseña al agente qué herramienta usar; navori no
-   corre esas herramientas. La regla sigue siendo una decisión humana por cada publicación.
+   corre esas herramientas. La regla sigue siendo una decisión humana por cada publicación por
+   encima del nivel de entrega del proyecto. `autonomy.delivery`
+   ([Spec 0076](../specs/0076-una-parada/spec.md)) fija hasta dónde entrega sin preguntar la
+   sesión principal de Claude Code: `commit`, `pr` (por defecto, también sin la clave) o `merge`.
+   Con `pr` hace commit, empuja la rama de trabajo y abre un PR en borrador hacia `prTarget` de su
+   propio repo cuando `qualityGate.fast` está verde para esos bytes; lo marca listo solo cuando el
+   CI no tiene rojos fuera de `knownReds` y una revisión independiente en segundo plano no deja
+   hallazgos altos o críticos abiertos. Un PR hacia otra base u otro repo, un PR que nace listo sin
+   gate completo en verde, un subagente y todo merge siguen preguntando. `merge` exige
+   `autonomy.mode: "orchestrated"` con consentimiento vigente, y mergea el director como se
+   describe abajo.
    Excepción opt-in por proyecto: una integración nativa de Codex
    puede observar perfiles y evaluación del host y autorizar una sola publicación fija de PR,
    con decisión humana autenticada y alcance inmutable. El engine conserva la ejecución normal;
@@ -169,8 +179,8 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    instalado, las extensiones de Pi del host o el binario `navori-rust`. El merge y toda otra
    publicación conservan la decisión por operación; con la clave presente, publicar paquetes,
    releases, tags, merges de administrador y escrituras a `main` se bloquean. El proyecto fija su
-   nivel por proyecto, en `autonomy.mode` de su propio `navori.config.json`: `off` (por defecto,
-   nada cambia), `routine` u `orchestrated`. El usuario da el consentimiento una vez con
+   nivel por proyecto, en `autonomy.mode` de su propio `navori.config.json`: `off` (por defecto:
+   sin director ni merge autónomo), `routine` u `orchestrated`. El usuario da el consentimiento una vez con
    `navori autonomy consent`, solo desde una terminal interactiva y solo en el checkout principal.
    El consentimiento se guarda fuera del árbol, ligado al common dir de git y al remoto origin, y a
    los hashes de `autonomy`, de los `knownReds` leídos de las ramas de integración, de

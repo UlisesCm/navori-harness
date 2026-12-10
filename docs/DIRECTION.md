@@ -154,7 +154,15 @@ plane" no longer applies. These rules hold after the cutover:
    repository has its own Navori config and never degrades what that repository already has.
    *Why*: a workspace-level foundation must not disrupt existing repositories.
 9. **Navori generates; it does not execute** — the harness teaches agents which tools to use.
-   A human decision for each publication remains the rule.
+   A human decision for each publication remains the rule above the project's delivery level.
+   `autonomy.delivery` ([Spec 0076](../specs/0076-una-parada/spec.md)) sets how far the main
+   session of Claude Code delivers without asking: `commit`, `pr` (the default, also without the
+   key) or `merge`. With `pr` it commits, pushes the work branch and opens a draft PR into
+   `prTarget` of its own repository once `qualityGate.fast` is green for those bytes; it marks the
+   PR ready only when CI has no red outside `knownReds` and an independent background review has
+   no open high or critical finding. A PR into another base or repository, a PR born ready
+   without a full green, a subagent and every merge still ask. `merge` requires
+   `autonomy.mode: "orchestrated"` with valid consent, and the director merges as below.
    A project may opt into a narrowly scoped native Codex integration that observes host profiles
    and evaluations and can authorize one fixed PR publication, following an authenticated human
    decision and immutable scope. The engine retains its normal execution model. This exception
@@ -175,7 +183,7 @@ plane" no longer applies. These rules hold after the cutover:
    Merging and every other publication keep the per-operation decision; with the key present,
    publishing packages, releases, tags, administrator merges and writes to `main` are blocked.
    The project sets its level per project, in `autonomy.mode` of its own `navori.config.json`:
-   `off` (the default, nothing changes), `routine` or `orchestrated`. The user gives consent once
+   `off` (the default: no director and no autonomous merge), `routine` or `orchestrated`. The user gives consent once
    with `navori autonomy consent`, only from an interactive terminal and only in the main checkout.
    The consent is stored outside the tree, bound to the git common directory and the origin
    remote, and to hashes of `autonomy`, of the `knownReds` read from the integration branches, of
