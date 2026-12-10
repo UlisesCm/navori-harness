@@ -80,6 +80,7 @@ pub fn normalize_claude_skill(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use std::collections::BTreeMap;
 

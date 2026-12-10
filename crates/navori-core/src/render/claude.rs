@@ -527,6 +527,7 @@ pub fn plan_claude_engine(
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use std::collections::BTreeSet;
 
