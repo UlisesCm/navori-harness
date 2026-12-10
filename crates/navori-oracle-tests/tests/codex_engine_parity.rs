@@ -120,6 +120,8 @@ fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
     let input = CodexEngineInput {
         config: &read.data,
         repo_root: root,
+        cwd: root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
         catalog: Some(home.join("models_cache.json")),

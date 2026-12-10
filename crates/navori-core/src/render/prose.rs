@@ -88,6 +88,8 @@ pub fn prose_spec(engine: &str) -> Option<ProseSpec> {
 /// `buildHarnessProse` options.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProseOptions<'a> {
+    /// `isWorkspace`: the target is a monorepo workspace.
+    pub is_workspace: bool,
     /// Keep the `orquestacion` block (Codex has native subagents).
     pub include_orchestration: bool,
     /// Keep plugin protocol blocks (Pi backs them with MCP).

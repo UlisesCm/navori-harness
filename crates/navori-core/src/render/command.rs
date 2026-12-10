@@ -40,6 +40,7 @@ use crate::render::doc_budget::{DocBudget, measure_doc_budget};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
+use crate::render::monorepo::{Workspace, WorkspaceMode};
 use crate::render::native_hooks::embedded_native_hooks;
 use crate::render::nested_gitignore::{
     EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
@@ -374,6 +375,37 @@ pub struct RenderOptions {
     pub force_ids: BTreeSet<String>,
     /// `--prune`: plan (and, with apply, carry out) the removal of disabled engines' outputs.
     pub prune: bool,
+    /// How a monorepo with workspaces is treated; every caller but `render` keeps `Refuse`.
+    pub workspaces: WorkspaceMode,
+}
+
+/// Where a target renders: the root, or one workspace of the monorepo at `repo_root`.
+#[derive(Debug, Clone, Copy)]
+pub struct TargetScope<'a> {
+    /// The directory the target writes under: `repo_root`, or the workspace's directory.
+    pub cwd: &'a Path,
+    /// The monorepo root.
+    pub repo_root: &'a Path,
+    /// The workspace being rendered; `None` for the root.
+    pub workspace: Option<&'a Workspace>,
+}
+
+impl<'a> TargetScope<'a> {
+    /// The root target at `repo_root`.
+    #[must_use]
+    pub fn root(repo_root: &'a Path) -> Self {
+        Self {
+            cwd: repo_root,
+            repo_root,
+            workspace: None,
+        }
+    }
+
+    /// `isWorkspace`.
+    #[must_use]
+    pub fn is_workspace(&self) -> bool {
+        self.workspace.is_some()
+    }
 }
 
 /// `runRenderCore(cwd, { dryRun: true, force })` on the root at `repo_root`, read through
@@ -697,9 +729,11 @@ pub struct TargetPlan {
 pub fn plan_target(
     view: &dyn RepoView,
     config: &Config,
-    repo_root: &Path,
+    scope: &TargetScope<'_>,
     options: &RenderOptions,
 ) -> Result<TargetPlan, RenderError> {
+    let repo_root = scope.cwd;
+    let is_workspace = scope.is_workspace();
     let lang = config.lang();
     let floor = config.harness_version();
     // `prepareRenderTarget`: every engine is planned before the first write, so a delegate can
@@ -725,7 +759,9 @@ pub fn plan_target(
         .unwrap_or_else(embedded_native_hooks);
     let codex_input = CodexEngineInput {
         config: &config.data,
-        repo_root,
+        repo_root: scope.repo_root,
+        cwd: scope.cwd,
+        is_workspace,
         ambient_floor: floor.as_deref(),
         native_manifest: &native_manifest,
         catalog: default_codex_catalog_path(),
@@ -742,7 +778,9 @@ pub fn plan_target(
     }
     let pi_input = PiEngineInput {
         config: &config.data,
-        repo_root,
+        repo_root: scope.repo_root,
+        cwd: scope.cwd,
+        is_workspace,
         ambient_floor: floor.as_deref(),
         native_manifest: &native_manifest,
     };
@@ -761,6 +799,8 @@ pub fn plan_target(
         extra_observed: extra_observed.clone(),
         extra_classified: pi_classified.clone(),
         extra_excluded: pi_excluded.clone(),
+        omit_root_only: is_workspace,
+        workspaces: options.workspaces.clone(),
         ..PlanOptions::default()
     };
     // The target's seal without Claude: every other engine's observations.
@@ -788,6 +828,7 @@ pub fn plan_target(
     };
     let prose_options = ProseOptions {
         ambient_floor: floor.as_deref(),
+        is_workspace,
         ..ProseOptions::default()
     };
     let mut extra_engines = Vec::with_capacity(engines.len());
@@ -853,10 +894,11 @@ pub fn plan_target(
 /// [`RenderError::Commit`] where the TS throws.
 pub fn commit_target(
     apply: &mut Apply<'_>,
-    repo_root: &Path,
+    scope: &TargetScope<'_>,
     target: &mut TargetPlan,
     lang: Lang,
 ) -> Result<(Option<String>, usize), RenderError> {
+    let repo_root = scope.cwd;
     let (backup_path, mut real_writes) = match target.claude.as_mut() {
         Some(claude) => commit_claude(apply, repo_root, claude, lang)?,
         None => (None, 0),
@@ -987,11 +1029,12 @@ pub fn run_render(
             prune_plan(repo_root, config, &paths, &engines(&config.data))?;
         }
     }
-    let mut target = plan_target(view, config, repo_root, options)?;
+    let mut target = plan_target(view, config, &TargetScope::root(repo_root), options)?;
     let engines = engines(&config.data);
     let mut applied = None;
     if let Some(apply) = apply.as_deref_mut() {
-        let (backup_path, real_writes) = commit_target(apply, repo_root, &mut target, lang)?;
+        let (backup_path, real_writes) =
+            commit_target(apply, &TargetScope::root(repo_root), &mut target, lang)?;
         applied = Some(Applied {
             backup_path,
             real_writes,

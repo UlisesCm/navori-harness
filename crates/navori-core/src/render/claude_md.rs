@@ -27,6 +27,7 @@ use crate::render::context::Lang;
 use crate::render::harness_plan::{ROSTER_AGENTS, is_agent_enabled};
 use crate::render::interpolate::sanitize_project_value;
 use crate::render::managed_file::RenderManagedFileInput;
+use crate::render::monorepo::WorkspaceMode;
 use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, resolve_asset_path};
 use crate::render::removable::{
     RetireDecision, is_removable_navori_file, retire_decision_of, strip_write, stripped_warning,
@@ -278,7 +279,7 @@ pub fn plan_claude_md(
     options: &ClaudeMdOptions,
 ) -> Result<ClaudeMdPlan, ClaudeMdDelegate> {
     let config = effective_config(input_config);
-    if has_monorepo_workspaces(&config) {
+    if options.workspaces == WorkspaceMode::Refuse && has_monorepo_workspaces(&config) {
         return Err(ClaudeMdDelegate);
     }
     let lang = Lang::resolve(text(get(&config, "language")).as_deref());

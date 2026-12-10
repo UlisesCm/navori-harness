@@ -86,8 +86,12 @@ pub struct CodexEnginePlan {
 pub struct CodexEngineInput<'a> {
     /// The configured config.
     pub config: &'a JsValue,
-    /// The repo root (also the render's cwd).
+    /// The repo root (also the render's cwd for a root target).
     pub repo_root: &'a Path,
+    /// The target's cwd: `repo_root` for the root, the workspace's directory otherwise.
+    pub cwd: &'a Path,
+    /// `isWorkspace`: the target is a monorepo workspace.
+    pub is_workspace: bool,
     /// `setMarkerFloorVersion`.
     pub ambient_floor: Option<&'a str>,
     /// The ported hooks (`loadNativeHooks()`).

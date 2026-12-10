@@ -254,6 +254,8 @@ pub struct PlanOptions {
     /// `options.transform`: rewrites navori's asset text before `{{...}}` interpolation, so the
     /// `project.*` values reach the output verbatim (Pi's vocabulary adapter).
     pub transform: Option<fn(&str) -> String>,
+    /// How a monorepo with workspaces is treated; [`WorkspaceMode::Refuse`] delegates it.
+    pub workspaces: crate::render::monorepo::WorkspaceMode,
 }
 
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {

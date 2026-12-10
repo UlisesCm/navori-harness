@@ -93,8 +93,12 @@ pub struct PiEnginePlan {
 pub struct PiEngineInput<'a> {
     /// The configured config.
     pub config: &'a JsValue,
-    /// The repo root (the render's cwd).
+    /// The repo root (the render's cwd for a root target).
     pub repo_root: &'a Path,
+    /// The target's cwd: `repo_root` for the root, the workspace's directory otherwise.
+    pub cwd: &'a Path,
+    /// `isWorkspace`: Pi renders a workspace target.
+    pub is_workspace: bool,
     /// `setMarkerFloorVersion`.
     pub ambient_floor: Option<&'a str>,
     /// The ported hooks (`loadNativeHooks()`).
