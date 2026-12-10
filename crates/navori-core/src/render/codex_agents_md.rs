@@ -25,8 +25,8 @@ use crate::render::plugins::LoadedPlugin;
 use crate::render::prose::{ProseOptions, build_harness_prose};
 
 /// `firstRenderSeed` of `AGENTS.md`.
-const AGENTS_MD_HEADER: &str = "# AGENTS.md\n";
-const AGENTS_MD_TRAILER: &str =
+pub(crate) const AGENTS_MD_HEADER: &str = "# AGENTS.md\n";
+pub(crate) const AGENTS_MD_TRAILER: &str =
     "\n<!-- navori:user-section -->\n<!-- user: additional rules for Codex -->\n";
 
 /// `compactAgentDescription`: the "Use ..." trigger clause cut at its first comma, else the first

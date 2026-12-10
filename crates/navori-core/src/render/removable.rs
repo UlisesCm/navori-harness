@@ -523,6 +523,30 @@ mod tests {
         );
     }
 
+    /// Prose outputs: only navori's own seed lines are removable; any other line is the user's.
+    #[test]
+    fn removable_prose_scaffold_goes_and_user_lines_stay() {
+        let config = config(CONFIGS[0]);
+        let block = "<!-- navori:managed id=\"x\" hash=\"h\" version=\"0.1.0\" -->\nbody\n<!-- /navori:managed id=\"x\" -->\n";
+        let seeded = format!(
+            "# AGENTS.md\n{block}\n<!-- navori:user-section -->\n<!-- user: additional rules for Codex -->\n"
+        );
+        assert_eq!(
+            retire_decision("AGENTS.md", &seeded, &config),
+            RetireDecision::Remove
+        );
+        let edited = format!("{seeded}my own rule\n");
+        assert!(matches!(
+            retire_decision("AGENTS.md", &edited, &config),
+            RetireDecision::Strip(_)
+        ));
+        // A line equal to another kind's scaffold is still the user's here.
+        assert!(matches!(
+            retire_decision("CLAUDE.md", &seeded, &config),
+            RetireDecision::Strip(_)
+        ));
+    }
+
     #[test]
     fn removable_managed_file_marker_is_not_a_block_marker() {
         assert!(!has_managed_marker("# navori:managed-file x"));
