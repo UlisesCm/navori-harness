@@ -158,6 +158,8 @@ export const HOOK_ENGINES: Readonly<Record<string, readonly string[]>> = {
   // #1445: Claude's WebFetch/WebSearch only. The Bash half rides inside `guard-destructive` on every engine
   // (spec 0039 R28 forbids a second Bash hook); Codex and Pi have no hook on a web tool.
   "pii-egress-guard": ["claude"],
+  // Spec 0076 R7: Claude only, and only with a non-empty `project.criticalPaths` (see GATED_HOOK_PREDICATES).
+  "critical-paths-guard": ["claude"],
 };
 
 /**

@@ -97,6 +97,7 @@ const GUARD_HOOK_DEST = ".claude/hooks/guard-destructive.sh";
 const IMPLEMENTER_NO_MD_HOOK_DEST = ".claude/hooks/implementer-no-markdown.sh";
 const SUBAGENT_NO_BACKGROUND_HOOK_DEST = ".claude/hooks/subagent-no-background.sh";
 const PII_EGRESS_HOOK_DEST = ".claude/hooks/pii-egress-guard.sh";
+const CRITICAL_PATHS_HOOK_DEST = ".claude/hooks/critical-paths-guard.sh";
 const PLAN_GATE_HOOK_DEST = ".claude/hooks/plan-gate.sh";
 const MASTER_PLAN_CONTEXT_HOOK_DEST = ".claude/hooks/master-plan-context.sh";
 const MASTER_ACCEPT_CONFIRM_HOOK_DEST = ".claude/hooks/master-accept-confirm.sh";
@@ -380,6 +381,28 @@ export function buildClaudeSettings(
       ],
     },
   });
+
+  // Spec 0076 R7: deny the main session's edits on `project.criticalPaths` without a plan.
+  // Registered only with a non-empty list, so every other config renders as before.
+  if ((config.project?.criticalPaths?.length ?? 0) > 0) {
+    settings = deepMerge(settings, {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Edit|Write|NotebookEdit",
+            hooks: [
+              {
+                type: "command",
+                command: claudeHookCommand("PreToolUse", CRITICAL_PATHS_HOOK_DEST),
+                timeout: 10,
+                statusMessage: "navori: critical-paths-guard",
+              },
+            ],
+          },
+        ],
+      },
+    });
+  }
 
   // Spec 0030 (#985), R3/R4/R13: the mechanical half of "the implementer does
   // not write Markdown" — registered only when `harness.scribeOwnsMarkdown`
