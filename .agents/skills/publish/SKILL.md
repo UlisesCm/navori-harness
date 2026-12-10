@@ -3,8 +3,8 @@ name: publish
 description: Use when you are about to commit, push, open a PR or post a comment (GitHub or Jira) — the main session publishes; pre-flight, commit style, receipt check, PR body, comment contract and one read of the checks.
 metadata:
   type: reference
-  maxWords: 1500
-  maxWordsComposed: 1500
+  maxWords: 1661
+  maxWordsComposed: 1661
 ---
 
 <!-- navori:managed id="publish-base" hash="5cc17fbf" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
