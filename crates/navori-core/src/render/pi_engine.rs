@@ -156,7 +156,6 @@ struct Request {
 
 /// The shared prepare of `pi_observed` and `plan_pi_engine`.
 struct Prepared<'a> {
-    cwd: &'a Path,
     config: JsValue,
     lang: Lang,
     floor: Option<&'a str>,
@@ -779,7 +778,6 @@ fn prepare<'a>(
         ));
     }
     Ok(Prepared {
-        cwd,
         config,
         lang,
         floor: input.ambient_floor,
@@ -1147,12 +1145,13 @@ pub fn plan_pi_engine(
             plan_prose_file(
                 view,
                 input.config,
-                p.cwd,
+                input.repo_root,
                 ProseSpec {
                     engine: "pi",
                     ..AGENTS_MD
                 },
                 ProseOptions {
+                    is_workspace: input.is_workspace,
                     include_plugin_blocks: true,
                     omit_skills_index: true,
                     omit_asset_ids: &orchestrator_ids,

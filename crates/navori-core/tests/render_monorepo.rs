@@ -98,8 +98,45 @@ fn full_delegates_a_trimmed_workspace_harness() {
 }
 
 #[test]
-fn full_delegates_a_workspace_with_codex() {
-    let config = CONFIG.replace("[\"claude\"]", "[\"claude\", \"codex\"]");
-    let root = fixture("codex", &config);
-    assert!(render(&root, WorkspaceMode::Full).is_err());
+fn full_renders_codex_and_pi_inside_each_workspace() {
+    let config = CONFIG.replace("[\"claude\"]", "[\"claude\", \"codex\", \"pi\"]");
+    let root = fixture("codex-pi", &config);
+    let plan = render(&root, WorkspaceMode::Full).expect("renders natively");
+    for ws in &plan.workspaces {
+        let engines: Vec<&str> = ws.extra_engines.iter().map(|e| e.engine.as_str()).collect();
+        assert_eq!(engines, ["codex", "pi"], "{}", ws.path);
+        let codex = ws.extra_engines[0].codex.as_ref().expect("codex plan");
+        assert!(
+            codex
+                .pending
+                .iter()
+                .any(|w| w.rel_path == ".codex/config.toml")
+        );
+    }
+    // Nothing was written.
+    assert!(!root.join("apps/api/.codex").exists());
+}
+
+#[test]
+fn full_delegates_when_a_root_skill_dir_could_be_a_prune_candidate() {
+    let config = CONFIG
+        .replace("[\"claude\"]", "[\"claude\", \"codex\"]")
+        .replace(
+            "\"name\": \"api\", \"path\": \"apps/api\", \"preset\": \"custom\"",
+            "\"name\": \"api\", \"path\": \"apps/api\", \"preset\": \"custom\", \"libraries\": [\"hono\"]",
+        );
+    let root = fixture("prune-guard", &config);
+    assert!(render(&root, WorkspaceMode::Full).is_ok());
+    for shape in [
+        ".claude/skills/hono/SKILL.md",
+        ".claude/skills/hono.md",
+        ".agents/skills/api-hono/SKILL.md",
+        ".agents/skills/hono.md",
+    ] {
+        let path = root.join(shape);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+        std::fs::write(&path, "x").expect("skill");
+        assert!(render(&root, WorkspaceMode::Full).is_err(), "{shape}");
+        std::fs::remove_file(&path).expect("cleanup");
+    }
 }
