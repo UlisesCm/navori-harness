@@ -113,13 +113,13 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 
 ## 迁移到 0.13
 
-- 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.0`。
+- 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上，该包会运行随包发布的冻结 TypeScript CLI。
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
-  - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及部分交互形式（不带非交互标志的 `sync`、不带 `--yes` 的 `remove` 和 `restore` 命令、`doctor --json`）；
-  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`receipt`、`gate` 与 `tools` 的大部分功能、除 `--arm`/`--disarm` 之外的 `audit`，以及 `render` 和 `sync` 的部分标志（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
+  - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及 `doctor --json`；
+  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能、除 `--arm`/`--disarm` 之外的 `audit`，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
 - 安装了平台二进制时，`crates/ported.json` 标记为 `active` 的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。其余钩子继续运行其 shell 主体。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过（#1660）。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`（#1747）。
