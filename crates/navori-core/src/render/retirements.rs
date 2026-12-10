@@ -259,6 +259,8 @@ fn pristine_for(
 struct Planner<'a> {
     view: &'a dyn RepoView,
     config: &'a JsValue,
+    /// Skills a workspace render leaves to the root: their flat twin is not this render's to cut.
+    omitted: Option<&'a std::collections::BTreeSet<String>>,
     out: Retirements,
 }
 
@@ -461,6 +463,9 @@ impl Planner<'_> {
 
         // 8.8: the flat twin of every skill this render writes in directory form.
         for skill in &input.plan.skills {
+            if self.omitted.is_some_and(|ids| ids.contains(&skill.id)) {
+                continue;
+            }
             self.flat_skill(&skill.id, &skill.managed_id, None)?;
         }
         Ok(())
@@ -585,9 +590,23 @@ pub fn plan_retirements(
     view: &dyn RepoView,
     input: &RetirementInput<'_>,
 ) -> Result<Retirements, RetirementsDelegate> {
+    plan_retirements_scoped(view, input, None)
+}
+
+/// [`plan_retirements`] for a workspace render that leaves `omitted` skills to the root (8.8 walks
+/// `harnessPlan.skills`, which those ids are out of).
+///
+/// # Errors
+/// As [`plan_retirements`].
+pub fn plan_retirements_scoped(
+    view: &dyn RepoView,
+    input: &RetirementInput<'_>,
+    omitted: Option<&std::collections::BTreeSet<String>>,
+) -> Result<Retirements, RetirementsDelegate> {
     let mut planner = Planner {
         view,
         config: input.config,
+        omitted,
         out: Retirements::default(),
     };
     planner.disabled_scripts(input);

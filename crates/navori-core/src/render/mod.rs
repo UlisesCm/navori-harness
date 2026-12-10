@@ -7,6 +7,7 @@ pub mod claude;
 pub mod claude_files;
 pub mod claude_md;
 pub mod claude_settings;
+pub mod claude_skill;
 pub mod codex_agents;
 pub mod codex_agents_md;
 pub mod codex_catalog;

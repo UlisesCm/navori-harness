@@ -47,6 +47,15 @@ impl WorkspaceHarness {
     }
 }
 
+/// `options.workspaceSkills` of the engines: what a workspace render leaves to the root.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WorkspaceSkillsOption {
+    /// Ids of planned skills this workspace does not write.
+    pub omitted: BTreeSet<String>,
+    /// `render` (never `sync`) also removes the pristine copies of those skills.
+    pub prune: bool,
+}
+
 /// An engine of the workspace-skill decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkillEngine {

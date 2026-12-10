@@ -4442,6 +4442,44 @@ pub fn workspace_skills_trimmed(
     }
 }
 
+/// `blocks.monorepo.livesAtRoot`: the line a `root` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_lives_at_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace solo tiene su archivo de contexto: **las skills, los agentes, los hooks y la configuraci\u{f3}n viven en la ra\u{ed}z del repo** y se cargan desde all\u{ed}, no falta nada. Arranca Claude Code desde la ra\u{ed}z. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace holds only its context file: **the skills, agents, hooks and configuration live at the repo root** and load from there, nothing is missing. Start Claude Code from the root. Don't copy them back."
+        }
+    }
+}
+
+/// `blocks.monorepo.ownGate`: the workspace's own gate commands, named when they differ.
+#[must_use]
+pub fn monorepo_own_gate(lang: Lang, fast: Option<&str>, full: Option<&str>) -> String {
+    let (lead, fast_word, full_word) = match lang {
+        Lang::Es => (
+            "El gate de calidad de este workspace difiere del de la ra\u{ed}z, y las skills de la ra\u{ed}z mencionan el de la ra\u{ed}z. Para este workspace usa: ",
+            "r\u{e1}pido",
+            "completo",
+        ),
+        Lang::En => (
+            "This workspace's quality gate differs from the root's, and the root's skills mention the root's. For this workspace use: ",
+            "fast",
+            "full",
+        ),
+    };
+    let parts: Vec<String> = [(fast_word, fast), (full_word, full)]
+        .into_iter()
+        .filter_map(|(word, cmd)| {
+            cmd.filter(|c| !c.is_empty())
+                .map(|c| format!("{word} `{c}`"))
+        })
+        .collect();
+    format!("{lead}{}.", parts.join(", "))
+}
+
 /// `blocks.monorepo.inheritsFromRoot`: the line a `minimal` workspace's `CLAUDE.md` carries.
 #[must_use]
 pub const fn monorepo_inherits_from_root(lang: Lang) -> &'static str {

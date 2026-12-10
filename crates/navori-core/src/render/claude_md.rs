@@ -32,6 +32,7 @@ use crate::render::plan::{Audience, CORE_MANAGED_ASSETS, CORE_SOURCE_ID, resolve
 use crate::render::removable::{
     RetireDecision, is_removable_navori_file, retire_decision_of, strip_write, stripped_warning,
 };
+use crate::render::workspace_skills::WorkspaceHarness;
 
 pub use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
 
@@ -227,6 +228,28 @@ pub(crate) fn contexto_proyecto_body(
     Ok(Some(lines.join("\n")))
 }
 
+/// `ownGateParts`: the workspace's own `qualityGate` commands, when they differ from the root's.
+fn own_gate_parts(
+    config: &JsValue,
+    root: Option<&JsValue>,
+) -> Option<(Option<String>, Option<String>)> {
+    let own = get(config, "qualityGate").filter(|g| matches!(g, JsValue::Object(_)))?;
+    let pick = |gate: &JsValue, key: &str| text(get(gate, key));
+    let same = |key: &str| pick(own, key) == root.and_then(|r| pick(r, key));
+    if same("fast") && same("full") {
+        return None;
+    }
+    let clean = |value: Option<String>| {
+        value
+            .filter(|v| !v.is_empty())
+            .map(|v| sanitize_project_value(&v))
+            .filter(|v| !v.is_empty())
+    };
+    let fast = clean(pick(own, "fast"));
+    let full = clean(pick(own, "full"));
+    (fast.is_some() || full.is_some()).then_some((fast, full))
+}
+
 /// `buildContextoMonorepoBody` under `workspaceHarness: "full"`: at the root the workspace list,
 /// inside a workspace (`is_workspace`) the current app and its siblings; `None` strips the block.
 fn contexto_monorepo_body(
@@ -234,6 +257,7 @@ fn contexto_monorepo_body(
     mono: Option<&MonorepoContext>,
     is_workspace: bool,
     lang: Lang,
+    scope: Option<WorkspaceHarness>,
 ) -> Option<String> {
     let entry = |name: &str, path: &str, preset: Option<&str>| {
         let preset = preset
@@ -264,6 +288,27 @@ fn contexto_monorepo_body(
         }
         lines.push(String::new());
         lines.push(hint);
+        match scope {
+            // Spec 0018 R7: say the workspace inherits, or its harness reads as broken.
+            Some(WorkspaceHarness::Minimal) => {
+                lines.push(String::new());
+                lines.push(i18n::monorepo_inherits_from_root(lang).to_owned());
+            }
+            // Spec 0043 R12: the workspace holds only its context file; its own gate is named.
+            Some(WorkspaceHarness::Root) => {
+                lines.push(String::new());
+                lines.push(i18n::monorepo_lives_at_root(lang).to_owned());
+                if let Some((fast, full)) = own_gate_parts(config, mono.root_quality_gate.as_ref())
+                {
+                    lines.push(i18n::monorepo_own_gate(
+                        lang,
+                        fast.as_deref(),
+                        full.as_deref(),
+                    ));
+                }
+            }
+            Some(WorkspaceHarness::Full) | None => {}
+        }
         lines.push(String::new());
         return Some(lines.join("\n"));
     }
@@ -350,6 +395,9 @@ pub fn plan_claude_md(
     let lang = Lang::resolve(text(get(&config, "language")).as_deref());
     let language = text(get(&config, "language")).unwrap_or_else(|| "es".to_owned());
     let ambient_floor = options.ambient_floor.as_deref();
+    let trimmed = options
+        .harness_scope
+        .is_some_and(WorkspaceHarness::is_trimmed);
 
     let existing = read_if_exists(view, "CLAUDE.md")
         .map_err(|_| ClaudeMdDelegate)?
@@ -381,7 +429,8 @@ pub fn plan_claude_md(
         let PlanAsset::Core(asset) = &entry.asset else {
             continue;
         };
-        if asset.audience != Audience::Orchestrator {
+        // `.claude/context/` is read by a hook that only runs from the repo root (0018 R2).
+        if asset.audience != Audience::Orchestrator || trimmed {
             continue;
         }
         let dest = format!("{CONTEXT_DIR}/{}", context_file_name(asset.id));
@@ -438,7 +487,8 @@ pub fn plan_claude_md(
     // context file is retired here when consent or the mode went away.
     for asset in CORE_MANAGED_ASSETS.iter() {
         let native_only = asset.condition.is_some_and(|c| c.contains('='));
-        if !native_only
+        if trimmed
+            || !native_only
             || asset.audience != Audience::Orchestrator
             || plan.entries.iter().any(|e| e.asset.id() == asset.id)
         {
@@ -460,7 +510,7 @@ pub fn plan_claude_md(
         }
     }
     for (id, names) in RETIRED_CONTEXT_FILES {
-        for name in names {
+        for name in names.iter().filter(|_| !trimmed) {
             let path = format!("{CONTEXT_DIR}/{name}");
             retire_context(
                 view,
@@ -490,7 +540,7 @@ pub fn plan_claude_md(
     }
 
     // 1b-bis: the agents index lives in its own context file.
-    if let Some(body) = agents_index_body(&config, lang) {
+    if let Some(body) = agents_index_body(&config, lang).filter(|_| !trimmed) {
         inspected += 1;
         let file = inject_managed_section(
             "",
@@ -561,6 +611,7 @@ pub fn plan_claude_md(
         options.monorepo_context.as_ref(),
         options.omit_root_only,
         lang,
+        options.harness_scope,
     ) {
         observed.push(("CLAUDE.md".to_owned(), CONTEXTO_MONOREPO_ID.to_owned()));
         let result = inject_managed_section(
