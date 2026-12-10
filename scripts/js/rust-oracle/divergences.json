@@ -101,7 +101,7 @@
     "kind": "cli",
     "cases": {
       "plan-gate:render": "sha256:e701093881c6f81816d815f10d3f4f2139d9a5c6c64692148f21681e5f408a8a",
-      "plan-gate:render-apply-json": "sha256:3135c19c707e4e9f225b6e806519577b9aca2714e09d588ba2c3ec13c74d6f06",
+      "plan-gate:render-apply-json": "sha256:d3beb6a8d3ea8dcacff2167ef94d707efa28ffa0901b740bfd7dd42e716b1e78",
       "plan-gate:sync-dry-run": "sha256:7311533b61320805c9dbf699da0808a05cdd6de099033f3658c20a0b3b73f19a",
       "plan-gate:sync-json": "sha256:c6f9e070c7c86c88ac9aa8038c88fbcb1350b1e1bb555e0ee76c512212766af2"
     },
