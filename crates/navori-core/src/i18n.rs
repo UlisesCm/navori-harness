@@ -4397,3 +4397,60 @@ pub fn monorepo_workspace_block(
         ),
     }
 }
+
+/// `workspaceTrimmed`: files a `minimal` render removed from a workspace.
+#[must_use]
+pub fn workspace_trimmed(lang: Lang, workspace: &str, removed: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} archivo(s) retirados \u{2014} el workspace hereda agentes, hooks y settings de la ra\u{ed}z"
+        ),
+        Lang::En => format!(
+            "{workspace}: {removed} file(s) removed \u{2014} the workspace inherits agents, hooks and settings from the root"
+        ),
+    }
+}
+
+/// `workspaceTrimmedKept`: files in a trimmed path that navori did not write.
+#[must_use]
+pub fn workspace_trimmed_kept(lang: Lang, workspace: &str, kept: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {kept} archivo(s) conservados por no ser de navori \u{2014} rev\u{ed}salos, son tuyos"
+        ),
+        Lang::En => format!(
+            "{workspace}: {kept} file(s) kept because navori did not write them \u{2014} review them, they are yours"
+        ),
+    }
+}
+
+/// `workspaceSkillsTrimmed`: skill copies a workspace no longer writes.
+#[must_use]
+pub fn workspace_skills_trimmed(
+    lang: Lang,
+    workspace: &str,
+    removed: usize,
+    kept: usize,
+) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} skill(s) duplicadas de la ra\u{ed}z quitadas, {kept} conservadas"
+        ),
+        Lang::En => {
+            format!("{workspace}: {removed} skill(s) duplicated from the root removed, {kept} kept")
+        }
+    }
+}
+
+/// `blocks.monorepo.inheritsFromRoot`: the line a `minimal` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_inherits_from_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace tiene su `CLAUDE.md` y sus skills; **los agentes, los hooks y los permisos son los de la ra\u{ed}z del repo**, no falta nada. Es deliberado: el motor los descubre hacia arriba desde donde arranca la sesi\u{f3}n, as\u{ed} que una copia aqu\u{ed} nunca se leer\u{ed}a. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace has its `CLAUDE.md` and its skills; **the agents, hooks and permissions are the repo root's**, nothing is missing. It is deliberate: the engine discovers them by walking up from where the session started, so a copy here would never be read. Don't copy them back."
+        }
+    }
+}
