@@ -94,22 +94,6 @@
     }
   },
   {
-    "id": "critical-paths-guard",
-    "ref": "spec 0076 R7",
-    "introducedBy": "53e51ec302fc3326ef9f6f7affc1d14c8fd16eee",
-    "reason": "With a non-empty project.criticalPaths Rust installs .claude/hooks/critical-paths-guard.sh and registers it on PreToolUse Edit|Write|NotebookEdit (Claude only); the pinned (frozen) TS has no such hook; the in-tree TS mirrors the registration (bdbaafce6), so a re-pin absorbs this entry and it is then removed. A config without criticalPaths renders as before. Only the plan-gate fixture sets criticalPaths.",
-    "kind": "cli",
-    "cases": {
-      "plan-gate:render": "sha256:e701093881c6f81816d815f10d3f4f2139d9a5c6c64692148f21681e5f408a8a",
-      "plan-gate:render-apply-json": "sha256:d3beb6a8d3ea8dcacff2167ef94d707efa28ffa0901b740bfd7dd42e716b1e78",
-      "plan-gate:sync-dry-run": "sha256:7311533b61320805c9dbf699da0808a05cdd6de099033f3658c20a0b3b73f19a",
-      "plan-gate:sync-json": "sha256:c6f9e070c7c86c88ac9aa8038c88fbcb1350b1e1bb555e0ee76c512212766af2"
-    },
-    "rustTests": [
-      "crates/navori-core/src/render/claude_settings.rs::the_critical_paths_guard_needs_a_non_empty_critical_paths"
-    ]
-  },
-  {
     "id": "conflict-markers-render-all",
     "ref": "spec 0071",
     "introducedBy": "0ca48a360b4a72b71091985d28a5fdfa8fd65f0a",
@@ -137,18 +121,5 @@
       "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
     ],
     "rustOnly": true
-  },
-  {
-    "id": "doc-budget-ceilings-0076",
-    "ref": "spec 0076",
-    "introducedBy": "c0174e5e2fc4a275fb2dc9d951db477237903a74",
-    "reason": "Spec 0076 grew the orquestacion and planificacion doctrine, so their word ceilings rise to 885 and 472 (ceil(actual x 1.10)) in the Rust table and the in-tree TS; the pinned TS keeps 737 and 424 until the next legacy pin.",
-    "kind": "module",
-    "tests": [
-      "doc_budget_parity"
-    ],
-    "rustTests": [
-      "crates/navori-oracle-tests/tests/doc_budget_parity.rs::ceiling_tables_match_the_ts"
-    ]
   }
 ]
