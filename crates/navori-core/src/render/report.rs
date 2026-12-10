@@ -129,11 +129,17 @@ pub fn written(plan: &ClaudeEnginePlan) -> Vec<(&str, &'static str)> {
     plan.pending
         .iter()
         .map(|w| (w.rel_path.as_str(), w.status.as_str()))
-        .chain(
-            plan.removals
-                .iter()
-                .map(|r| (r.rel_path.as_str(), "removed-condition-false")),
-        )
+        .chain(plan.removals.iter().map(|r| {
+            let trimmed = plan.trimmed_removed.contains(&r.rel_path);
+            (
+                r.rel_path.as_str(),
+                if trimmed {
+                    "removed-trimmed"
+                } else {
+                    "removed-condition-false"
+                },
+            )
+        }))
         .collect()
 }
 

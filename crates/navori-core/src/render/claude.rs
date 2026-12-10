@@ -82,6 +82,9 @@ pub struct ClaudeEnginePlan {
     /// `kept` of the omitted-skill removal (8.9): copies of skills this workspace no longer writes
     /// that stay, with the repo-relative path and the reason.
     pub trimmed_kept: Vec<(String, KeepReason)>,
+    /// Paths of `removals` that are copies of skills the workspace no longer writes: their status
+    /// is `removed-trimmed`, not `removed-condition-false`.
+    pub trimmed_removed: Vec<String>,
 }
 
 fn text(config: &JsValue, key: &str) -> Option<String> {
@@ -388,6 +391,7 @@ pub fn plan_claude_engine(
     // 8.9: copies of the skills this workspace no longer writes (spec 0043 R3). Only `render`
     // asks; `sync` never deletes. Judged by the single pristine criterion.
     let mut trimmed_kept = Vec::new();
+    let mut trimmed_removed = Vec::new();
     let mut omitted_removals = 0;
     if options.workspace_skills.as_ref().is_some_and(|w| w.prune) {
         for skill in plan
@@ -414,6 +418,7 @@ pub fn plan_claude_engine(
                 Some(&normalize),
             );
             omitted_removals += result.removals.len();
+            trimmed_removed.extend(result.removals.iter().map(|r| r.rel_path.clone()));
             removals.extend(result.removals);
             trimmed_kept.extend(result.kept);
         }
@@ -523,6 +528,57 @@ pub fn plan_claude_engine(
         claude_md_plan: step1.plan.entries.clone(),
         language_fallbacks: step1.plan.language_fallbacks,
         trimmed_kept,
+        trimmed_removed,
+    })
+}
+
+/// What `planClaudeSkills` returns: the skills a Claude render of one config plans.
+#[derive(Debug, Clone)]
+pub struct ClaudeSkillPlan {
+    /// The planned skills, after the native-overlap filter.
+    pub skills: Vec<crate::render::harness_plan::PlannedUnit>,
+    /// False when the declared preset failed to load.
+    pub preset_loaded: bool,
+    /// The enabled plugins, which a skill's fresh bytes include.
+    pub plugins: Vec<crate::render::plugins::LoadedPlugin>,
+}
+
+/// `planClaudeSkills(cwd, config, { repoRoot })`: the skills a Claude render would plan, without
+/// rendering anything.
+///
+/// # Errors
+/// [`ClaudeEngineDelegate`] where a preset or plugin cannot be loaded.
+pub fn plan_claude_skills(
+    input_config: &JsValue,
+    repo_root: &Path,
+) -> Result<ClaudeSkillPlan, ClaudeEngineDelegate> {
+    let config = effective_config(input_config);
+    let preset_id = text(&config, "preset");
+    let preset = match preset_id.as_deref() {
+        None | Some("" | "custom") => None,
+        Some(id) => delegate(load_preset(id, repo_root))?,
+    };
+    let preset_loaded = match preset_id.as_deref() {
+        None | Some("" | "custom") => true,
+        Some(id) => preset
+            .as_ref()
+            .is_some_and(|p| text(&p.def, "id").as_deref() == Some(id)),
+    };
+    let plugins = match &config {
+        JsValue::Object(object) => object.get("plugins").cloned(),
+        _ => None,
+    };
+    let plugins = delegate(load_enabled_plugins(plugins.as_ref()))?.loaded;
+    let plan = filter_inventory(resolve_harness_plan(
+        &config,
+        preset.as_ref(),
+        true,
+        Some("claude"),
+    ));
+    Ok(ClaudeSkillPlan {
+        skills: plan.skills,
+        preset_loaded,
+        plugins,
     })
 }
 

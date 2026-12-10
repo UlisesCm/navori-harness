@@ -27,7 +27,8 @@ use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
 use crate::markers::InjectStatus;
 use crate::render::block_plan::PlanOptions;
-use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine};
+use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine, plan_claude_skills};
+use crate::render::claude_skill::compose_fresh_claude_skill;
 use crate::render::codex_catalog::default_codex_catalog_path;
 use crate::render::codex_engine::{
     CodexEngineInput, CodexEnginePlan, MIN_CODEX_VERSION, codex_observed, plan_codex_engine,
@@ -37,7 +38,9 @@ use crate::render::codex_trust::{default_codex_home_config_path, read_codex_trus
 use crate::render::collect::{DiskView, PendingWrite, RepoView, SkippedFile};
 use crate::render::context::Lang;
 use crate::render::doc_budget::{DocBudget, measure_doc_budget};
-use crate::render::harness_plan::{CORE_SKILLS, WORKFLOW_SKILLS, resolve_harness_plan};
+use crate::render::harness_plan::{
+    CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS, resolve_harness_plan,
+};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
@@ -51,16 +54,23 @@ use crate::render::nested_gitignore::{
 };
 use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
 use crate::render::plugins::load_enabled_plugins;
-use crate::render::presets::load_preset;
+use crate::render::presets::{AssetRoot, load_preset};
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, plan_agents_md_engine, plan_prose_file, prose_spec,
 };
 use crate::render::prune::{PrunePlan, plan_prune, remove_empty_dirs};
+use crate::render::removable::KeepReason;
 use crate::render::report::{
     Clack, claude_md_section, downgrades_section, engine_files_section, lang_fallback_section,
     status_symbol, unchanged_engine_files, written,
 };
 use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
+use crate::render::trimmed::{empty_dirs_to_sweep, plan_trimmed_workspace, present_trimmed_paths};
+use crate::render::workspace_skills::{
+    DecideInput, DecisionRoot, DecisionWorkspace, PlannedSkill, SkillEngine, SkillKind,
+    WorkspaceHarness, WorkspaceSkillsOption, WsRef, decide_workspace_skills, disk_root_authorship,
+    disk_root_has,
+};
 
 /// What Rust prints where the TS names the `core-assets` root it read.
 pub const EMBEDDED_CORE: &str = "(embedded)";
@@ -286,6 +296,11 @@ pub struct WorkspacePlan {
     pub extra_engines: Vec<ExtraEngine>,
     /// The Claude commit's backup.
     pub backup_path: Option<String>,
+    /// `trimmed`: files `workspaceHarness: "minimal"` no longer writes here, removed (or to be).
+    pub trimmed: Vec<String>,
+    /// `trimmedKept`: files in the trimmed paths that navori did not write, then the engine's
+    /// kept skill copies.
+    pub trimmed_kept: Vec<(String, KeepReason)>,
 }
 
 /// A declared workspace planned before the first write.
@@ -376,12 +391,12 @@ impl RenderPlan {
                 None => counts.push((status, n)),
             }
         };
-        let scopes = std::iter::once((&self.claude, &self.extra_engines)).chain(
+        let scopes = std::iter::once((&self.claude, &self.extra_engines, 0)).chain(
             self.workspaces
                 .iter()
-                .map(|w| (&w.claude, &w.extra_engines)),
+                .map(|w| (&w.claude, &w.extra_engines, w.trimmed.len())),
         );
-        for (claude, extra_engines) in scopes {
+        for (claude, extra_engines, trimmed) in scopes {
             if let Some(claude) = claude {
                 for (_, status) in &claude.claude_md_entries {
                     bump(status.as_str(), 1);
@@ -398,6 +413,8 @@ impl RenderPlan {
                     bump(status, 1);
                 }
             }
+            // What the trim reconciliation would remove (or just removed) is pending work too.
+            bump("removed-trimmed", trimmed);
         }
         for file in self.ignore_files().into_iter().flatten() {
             if !file.skipped() {
@@ -438,6 +455,10 @@ pub struct RenderOptions {
     pub prune: bool,
     /// How a monorepo with workspaces is treated; every caller but `render` keeps `Refuse`.
     pub workspaces: WorkspaceMode,
+    /// `harnessScope` of a workspace target; `None` for the root.
+    pub harness_scope: Option<WorkspaceHarness>,
+    /// `workspaceSkills` of a workspace target; `None` for the root.
+    pub workspace_skills: Option<WorkspaceSkillsOption>,
 }
 
 /// Where a target renders: the root, or one workspace of the monorepo at `repo_root`.
@@ -874,6 +895,8 @@ pub fn plan_target(
         omit_root_only: is_workspace,
         workspaces: options.workspaces.clone(),
         monorepo_context: scope.context.cloned(),
+        harness_scope: options.harness_scope,
+        workspace_skills: options.workspace_skills.clone(),
         ..PlanOptions::default()
     };
     // The target's seal without Claude: every other engine's observations.
@@ -969,6 +992,109 @@ pub fn plan_target(
         extra_engines,
         extra_destinations,
     })
+}
+
+/// `decideClaudeWorkspaceSkills(cwd, config, { rootRendered: true })` under `minimal`: per
+/// workspace path, the planned skills it must not write because the root writes the same bytes.
+/// The root plan answers "will the root hold it"; the rest of the root is read from the disk.
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced.
+fn decide_minimal_omissions(
+    view: &dyn RepoView,
+    config: &Config,
+    repo_root: &Path,
+    existing: &[(Workspace, PathBuf, Config, MonorepoContext)],
+    all_declared: &[Workspace],
+) -> Result<Vec<(String, BTreeSet<String>)>, RenderError> {
+    let delegate = |_| RenderError::Delegate;
+    let floor = config.harness_version();
+    let root_plan = plan_claude_skills(&config.data, repo_root).map_err(delegate)?;
+    let mut ws_plans = Vec::with_capacity(existing.len());
+    for (_, _, ws_config, _) in existing {
+        ws_plans.push(plan_claude_skills(&ws_config.data, repo_root).map_err(delegate)?);
+    }
+    // `assetPath`: a bundled asset by its path under `core-assets/`, a local preset's by its folder.
+    let key = |unit: &PlannedUnit| match &unit.asset.root {
+        AssetRoot::Bundled => unit.asset.rel.clone(),
+        AssetRoot::Local(dir) => format!("{}/{}", dir.display(), unit.asset.rel),
+    };
+    let planned = |unit: &PlannedUnit| PlannedSkill {
+        id: unit.id.clone(),
+        asset_path: key(unit),
+        managed_id: unit.managed_id.clone(),
+    };
+    let pool: Vec<&PlannedUnit> = root_plan
+        .skills
+        .iter()
+        .chain(ws_plans.iter().flat_map(|p| &p.skills))
+        .collect();
+    let failed = std::cell::Cell::new(false);
+    let render = |skill: &PlannedSkill, skill_config: &JsValue| -> String {
+        pool.iter()
+            .find(|u| u.id == skill.id && key(u) == skill.asset_path)
+            .and_then(|u| {
+                compose_fresh_claude_skill(u, skill_config, &root_plan.plugins, floor.as_deref())
+            })
+            .unwrap_or_else(|| {
+                failed.set(true);
+                String::new()
+            })
+    };
+    let kind_of = |skill: &PlannedSkill| {
+        if CORE_SKILLS.contains(&skill.id.as_str()) {
+            SkillKind::Core
+        } else if WORKFLOW_SKILLS.contains(&skill.id.as_str()) {
+            SkillKind::Workflow
+        } else if skill.asset_path == format!("lib-skills/{}.md", skill.id) {
+            SkillKind::Library
+        } else {
+            SkillKind::Preset
+        }
+    };
+    let root_ids: Vec<String> = root_plan.skills.iter().map(|s| s.id.clone()).collect();
+    let root_has = |name: &str| disk_root_has(view, SkillEngine::Claude, true, &root_ids, name);
+    let root_authorship = |name: &str| disk_root_authorship(view, SkillEngine::Claude, name);
+    let root = DecisionRoot {
+        config: config.data.clone(),
+        skills: root_plan.skills.iter().map(planned).collect(),
+        preset_loaded: root_plan.preset_loaded,
+    };
+    let workspaces: Vec<DecisionWorkspace<JsValue>> = existing
+        .iter()
+        .zip(&ws_plans)
+        .map(|((ws, _, ws_config, _), plan)| DecisionWorkspace {
+            ws: WsRef {
+                name: ws.name.clone(),
+                path: ws.path.clone(),
+            },
+            config: ws_config.data.clone(),
+            skills: plan.skills.iter().map(planned).collect(),
+            preset_loaded: plan.preset_loaded,
+        })
+        .collect();
+    let all: Vec<WsRef> = all_declared
+        .iter()
+        .map(|ws| WsRef {
+            name: ws.name.clone(),
+            path: ws.path.clone(),
+        })
+        .collect();
+    let decision = decide_workspace_skills(&DecideInput {
+        mode: WorkspaceHarness::Minimal,
+        root: &root,
+        workspaces: &workspaces,
+        all_workspaces: &all,
+        root_rendered: true,
+        kind_of: &kind_of,
+        render: &render,
+        root_has: &root_has,
+        root_authorship: &root_authorship,
+    });
+    if failed.get() {
+        return Err(RenderError::Delegate);
+    }
+    Ok(decision.omitted)
 }
 
 /// A superset of the TS's `rootPruneCandidates` under `workspaceHarness: "full"`: true when a root
@@ -1198,19 +1324,22 @@ pub fn run_render(
             prune_plan(repo_root, config, &paths, &engines(&config.data))?;
         }
     }
-    // `workspaceHarness: "full"` is the only harness a workspace is rendered under here.
+    // `full` and `minimal` are the harnesses a workspace is rendered under here; `root` delegates.
     let declared = if options.workspaces == WorkspaceMode::Full {
         enabled_workspaces(&config.data)
     } else {
         Vec::new()
     };
-    if !declared.is_empty() && workspace_harness(&config.data) != "full" {
+    let mode = workspace_harness(&config.data);
+    if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal") {
         return Err(RenderError::Delegate);
     }
+    let minimal = mode == "minimal";
+    let all_declared = declared.clone();
     let mut target = plan_target(view, config, &TargetScope::root(repo_root), options)?;
     // Every workspace is planned before the root's first write, so a delegate leaves the disk
     // untouched. A workspace reads only its own directory, which the root never writes.
-    let mut planned = Vec::new();
+    let mut existing = Vec::new();
     let mut orphaned_workspaces = Vec::new();
     for workspace in declared {
         let cwd = repo_root.join(&workspace.path);
@@ -1224,13 +1353,47 @@ pub fn run_render(
             warnings: Vec::new(),
         };
         let context = build_monorepo_context(&config.data, &workspace);
+        existing.push((workspace, cwd, ws_config, context));
+    }
+    // Spec 0043: taken ONCE, before anything is written; the root's plan answers "will the root
+    // hold this skill". Codex leaves `minimal` as it was, so only Claude decides.
+    let has_claude = engines(&config.data).iter().any(|e| e == "claude");
+    let omissions = if minimal && has_claude && !existing.is_empty() {
+        decide_minimal_omissions(view, config, repo_root, &existing, &all_declared)?
+    } else {
+        Vec::new()
+    };
+    let mut planned = Vec::new();
+    for (workspace, cwd, ws_config, context) in existing {
+        let ws_options = if minimal {
+            RenderOptions {
+                harness_scope: Some(WorkspaceHarness::Minimal),
+                workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: omissions
+                        .iter()
+                        .find(|(path, _)| *path == workspace.path)
+                        .map(|(_, ids)| ids.clone())
+                        .unwrap_or_default(),
+                    prune: true,
+                }),
+                ..options.clone()
+            }
+        } else {
+            options.clone()
+        };
         let scope = TargetScope {
             cwd: &cwd,
             repo_root,
             workspace: Some(&workspace),
             context: Some(&context),
         };
-        let target = plan_target(&DiskView(&cwd), &ws_config, &scope, options)?;
+        let target = plan_target(&DiskView(&cwd), &ws_config, &scope, &ws_options)?;
+        if minimal {
+            // A verdict the port cannot give delegates while the disk is untouched.
+            let present = present_trimmed_paths(&cwd);
+            plan_trimmed_workspace(&cwd, &present, &ws_config.data)
+                .map_err(|_| RenderError::Delegate)?;
+        }
         planned.push(PlannedWorkspace {
             workspace,
             cwd,
@@ -1269,6 +1432,26 @@ pub fn run_render(
             applied.real_writes += writes;
         }
         append_codex_trust_hints_at(&ws.config, repo_root, &ws.cwd, &mut ws.target.extra_engines)?;
+        // AFTER every engine rendered, so a run that fails to write never deletes (0018 R4).
+        let mut trimmed = Vec::new();
+        let mut trimmed_kept = Vec::new();
+        if minimal {
+            let present = present_trimmed_paths(&ws.cwd);
+            let plan = plan_trimmed_workspace(&ws.cwd, &present, &ws.config.data)
+                .map_err(|_| RenderError::Delegate)?;
+            if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut()) {
+                if !plan.remove.is_empty() {
+                    applied.real_writes += commit_prune(apply, &ws.cwd, &plan, &present, lang)?;
+                }
+                remove_empty_dirs(apply.fs, &ws.cwd, &empty_dirs_to_sweep(&config.data))
+                    .map_err(|e| RenderError::Thrown(e.to_string()))?;
+            }
+            trimmed = plan.remove;
+            trimmed_kept = plan.keep;
+        }
+        if let Some(claude) = &ws.target.claude {
+            trimmed_kept.extend(claude.trimmed_kept.iter().cloned());
+        }
         workspaces.push(WorkspacePlan {
             file_path: format!("{}/CLAUDE.md", ws.cwd.display()),
             path: ws.workspace.path,
@@ -1276,6 +1459,8 @@ pub fn run_render(
             claude: ws.target.claude,
             extra_engines: ws.target.extra_engines,
             backup_path,
+            trimmed,
+            trimmed_kept,
         });
     }
     append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
@@ -1632,6 +1817,39 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
         if let Some(backup) = &ws.backup_path {
             out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
         }
+        // Spec 0043 F8: one count line; only what was kept names paths.
+        let skills_removed = ws.claude.as_ref().map_or(0, |c| {
+            written(c)
+                .iter()
+                .filter(|(_, status)| *status == "removed-trimmed")
+                .count()
+        });
+        let skills_kept = ws.claude.as_ref().map_or(0, |c| c.trimmed_kept.len());
+        if skills_removed > 0 || skills_kept > 0 {
+            out.push_str(&clack.message(&i18n::workspace_skills_trimmed(
+                lang,
+                &ws.name,
+                skills_removed,
+                skills_kept,
+            )));
+        }
+        if !ws.trimmed.is_empty() {
+            out.push_str(&clack.message(&i18n::workspace_trimmed(
+                lang,
+                &ws.name,
+                ws.trimmed.len(),
+            )));
+        }
+        if !ws.trimmed_kept.is_empty() {
+            out.push_str(&clack.warn(&i18n::workspace_trimmed_kept(
+                lang,
+                &ws.name,
+                ws.trimmed_kept.len(),
+            )));
+            for (path, reason) in &ws.trimmed_kept {
+                out.push_str(&clack.message(&format!("  {path} \u{2014} {}", reason.as_str())));
+            }
+        }
     }
     if !plan.orphaned_workspaces.is_empty() {
         let list = plan
@@ -1882,9 +2100,21 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
                     w.backup_path.as_deref(),
                 ));
                 entries.push(("extraEngines", extra_engines_json(&w.extra_engines)));
-                // `trimmed`/`trimmedKept` stay empty: only `workspaceHarness: "full"` renders here.
-                entries.push(("trimmed", JsValue::Array(Vec::new())));
-                entries.push(("trimmedKept", JsValue::Array(Vec::new())));
+                entries.push(("trimmed", strings(w.trimmed.iter().map(String::as_str))));
+                entries.push((
+                    "trimmedKept",
+                    JsValue::Array(
+                        w.trimmed_kept
+                            .iter()
+                            .map(|(path, reason)| {
+                                object(vec![
+                                    ("path", JsValue::string(path)),
+                                    ("reason", JsValue::string(reason.as_str())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ));
                 object(entries)
             })
             .collect(),

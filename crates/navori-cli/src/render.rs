@@ -211,8 +211,8 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
     admit_with(args, entry, false)
 }
 
-/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full`: its root and
-/// workspaces render together (a Codex or Pi target still delegates, from the plan).
+/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full` or `minimal`:
+/// its root and workspaces render together (`root` still delegates, from the plan).
 fn admit_with(args: RenderArgs, entry: &Command, full_workspaces: bool) -> Option<Admitted> {
     if !args.cwd.is_dir() {
         return None;
@@ -226,7 +226,8 @@ fn admit_with(args: RenderArgs, entry: &Command, full_workspaces: bool) -> Optio
         }
     }
     if has_monorepo_workspaces(&config.data)
-        && !(full_workspaces && workspace_harness(&config.data) == "full")
+        && !(full_workspaces
+            && matches!(workspace_harness(&config.data).as_str(), "full" | "minimal"))
     {
         return None;
     }

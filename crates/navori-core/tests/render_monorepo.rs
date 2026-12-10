@@ -91,9 +91,9 @@ fn refuse_still_delegates_a_monorepo_with_workspaces() {
 }
 
 #[test]
-fn full_delegates_a_trimmed_workspace_harness() {
-    let config = CONFIG.replace("\"full\"", "\"minimal\"");
-    let root = fixture("minimal", &config);
+fn full_delegates_the_root_workspace_harness() {
+    let config = CONFIG.replace("\"full\"", "\"root\"");
+    let root = fixture("root-harness", &config);
     assert!(render(&root, WorkspaceMode::Full).is_err());
 }
 
@@ -139,4 +139,26 @@ fn full_delegates_when_a_root_skill_dir_could_be_a_prune_candidate() {
         assert!(render(&root, WorkspaceMode::Full).is_err(), "{shape}");
         std::fs::remove_file(&path).expect("cleanup");
     }
+}
+
+#[test]
+fn minimal_trims_a_workspace_and_keeps_what_is_not_navoris() {
+    let config = CONFIG.replace("\"full\"", "\"minimal\"");
+    let root = fixture("minimal", &config);
+    let agents = root.join("apps/web/.claude/agents");
+    std::fs::create_dir_all(&agents).expect("agents dir");
+    std::fs::write(agents.join("mine.txt"), "mine\n").expect("user file");
+    let plan = render(&root, WorkspaceMode::Full).expect("renders natively");
+    let web = plan
+        .workspaces
+        .iter()
+        .find(|w| w.path == "apps/web")
+        .expect("web");
+    // Only the user's file sits in a trimmed path: nothing to remove, one kept with its reason.
+    assert!(web.trimmed.is_empty());
+    assert_eq!(web.trimmed_kept.len(), 1);
+    assert_eq!(web.trimmed_kept[0].0, ".claude/agents/mine.txt");
+    // A preview writes nothing.
+    assert!(agents.join("mine.txt").exists());
+    assert!(!root.join("apps/web/CLAUDE.md").exists());
 }
