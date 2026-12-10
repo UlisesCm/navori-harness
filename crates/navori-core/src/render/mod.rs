@@ -58,3 +58,4 @@ pub mod retirements;
 pub mod scaffold;
 pub mod settings_file;
 pub mod sub_blocks;
+pub mod workspace_skills;
