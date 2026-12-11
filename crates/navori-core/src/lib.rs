@@ -40,6 +40,7 @@ pub mod markers;
 pub mod plan;
 pub mod posix;
 pub mod process;
+pub mod refresh;
 pub mod remove;
 pub mod render;
 pub mod semver;
