@@ -179,7 +179,11 @@ const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-
  */
 export const TRANSITIONAL_DELEGATION = {
   commands: [
-    { path: ["configure"], subtree: true, reason: NOT_PORTED },
+    {
+      path: ["configure"],
+      reason:
+        "los nueve subcomandos de configure son nativos (0079); solo `configure` sin subcomando (el uso de citty) sigue en el TS",
+    },
     { path: ["init"], reason: NOT_PORTED },
     {
       path: ["init"],
