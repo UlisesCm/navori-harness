@@ -14,7 +14,9 @@
 //! Declared divergences: the plan is read once and applied as computed (the TS reads the file a
 //! second time to apply and then reports success whatever that read found), and the file is
 //! compared with the plan after the backup (a change in between is an error row, nothing is
-//! written). Without a terminal a question exits 1 naming the flag that avoids it, `--yes`
+//! written). Under `--all --apply`, a repo whose file changed between the validation pre-pass
+//! and its write gets an error row the TS never prints ("could not be read back" or the
+//! validation message) and is not written. Without a terminal a question exits 1 naming the flag that avoids it, `--yes`
 //! included for the confirmation, as 0067 R4; `harness.scout` has no flag and says so.
 
 use std::ffi::OsString;
