@@ -42,7 +42,6 @@ pub mod process;
 pub mod refresh;
 pub mod remove;
 pub mod render;
-pub mod repo_name;
 pub mod semver;
 pub mod spec;
 pub mod state_files;

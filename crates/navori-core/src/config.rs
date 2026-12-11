@@ -956,8 +956,7 @@ mod schema {
     }
 
     /// A retired key (`audit`, `hooks.auditMode`): accepted with any value, returned untouched.
-    /// The render still reads `audit.mode === "always"` and `hooks.auditMode === true`; every
-    /// other value counts as off.
+    /// Nothing reads it any more; it is kept only so a config that still carries it round-trips.
     fn retired_key(value: &JsValue) -> Parsed {
         Ok(value.clone())
     }
