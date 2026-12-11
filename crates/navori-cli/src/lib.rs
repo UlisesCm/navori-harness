@@ -9,6 +9,7 @@ pub mod autonomy_guard_hook;
 pub mod backup;
 pub(crate) mod clack;
 pub mod commands;
+pub mod configure;
 pub mod delegate;
 pub mod director;
 pub mod doctor;
@@ -47,6 +48,7 @@ pub mod receipt_gate;
 pub mod receipt_review;
 pub mod receipt_sign;
 pub mod receipt_usage;
+pub mod refresh;
 pub mod remove;
 pub mod render;
 pub mod render_all;
@@ -277,8 +279,16 @@ pub const NATIVE: &[NativeCommand] = &[
         run: tools::session_context_command,
     },
     NativeCommand {
+        path: &["tools"],
+        run: tools::run_group,
+    },
+    NativeCommand {
         path: &["init"],
         run: init::run,
+    },
+    NativeCommand {
+        path: &["refresh"],
+        run: refresh::run,
     },
     NativeCommand {
         path: &["render"],
@@ -415,6 +425,42 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["remove"],
         run: remove::run,
+    },
+    NativeCommand {
+        path: &["configure", "quality-gate"],
+        run: configure::run_quality_gate,
+    },
+    NativeCommand {
+        path: &["configure", "language"],
+        run: configure::run_language,
+    },
+    NativeCommand {
+        path: &["configure", "branch-base"],
+        run: configure::run_branch_base,
+    },
+    NativeCommand {
+        path: &["configure", "pr-target"],
+        run: configure::run_pr_target,
+    },
+    NativeCommand {
+        path: &["configure", "workspace"],
+        run: configure::run_workspace,
+    },
+    NativeCommand {
+        path: &["configure", "plugins"],
+        run: configure::run_plugins,
+    },
+    NativeCommand {
+        path: &["configure", "engines"],
+        run: configure::run_engines,
+    },
+    NativeCommand {
+        path: &["configure", "blocks"],
+        run: configure::run_blocks,
+    },
+    NativeCommand {
+        path: &["configure", "migrate"],
+        run: configure::run_migrate,
     },
     NativeCommand {
         path: &["add"],

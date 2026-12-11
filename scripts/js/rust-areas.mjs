@@ -164,9 +164,6 @@ export const PERMANENT_SHELL_HOOKS = [
   },
 ];
 
-/** Reason shared by the commands the 0.13.0 cutover leaves on the frozen TS until they are ported. */
-const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-0.13)";
-
 /**
  * Amendment of R20 and T10 (0062; decision of 23 Nov 2026, 16:30): what the 0.13.0 cutover leaves
  * on the frozen TS (`commands`, with the semantics of {@link Delegation}) or in shadow (`hooks`)
@@ -179,16 +176,11 @@ const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-
  */
 export const TRANSITIONAL_DELEGATION = {
   commands: [
-    { path: ["configure"], subtree: true, reason: NOT_PORTED },
-    { path: ["init"], reason: NOT_PORTED },
     {
-      path: ["init"],
-      unless: ["yes", "recommended", "full"],
+      path: ["configure"],
       reason:
-        "el wizard interactivo es nativo (0068 M3); solo un monorepo con workspaces detectables delega en el TS hasta 0078",
+        "los nueve subcomandos de configure son nativos (0079); solo `configure` sin subcomando (el uso de citty) sigue en el TS",
     },
-    { path: ["refresh"], reason: NOT_PORTED },
-    { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
     {
       path: ["tools", "rust-shadow"],
       subtree: true,

@@ -1316,3 +1316,140 @@ fn init_wizard_project_prompts_match_the_ts() {
         rust.tree
     );
 }
+
+// --- refresh (spec 0068 M4): the apply confirm -------------------------------------------------
+
+const REFRESH_Q: &str = "Apply config changes and re-render?";
+
+/// A config with an unknown key (a stderr warning) and gate commands detection will not replace
+/// (an info), over a repo whose `package.json` says TypeScript (a config diff, so a question).
+const REFRESH_CONFIG: &str = "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\"claude\"],\n  \"preset\": \"custom\",\n  \"language\": \"en\",\n  \"branchBase\": \"main\",\n  \"qualityGate\": { \"fast\": \"custom.sh\", \"full\": \"custom.sh\" },\n  \"mystery\": 1\n}\n";
+
+/// What one refresh run left: the exit code, the repo's tree and the merged stream.
+struct RefreshRun {
+    code: i32,
+    tree: Vec<String>,
+    seen: String,
+}
+
+/// Runs `refresh` on `side` in a repo that drifts, sends `keys` at the question.
+fn refresh_with(side: Side, keys: &[u8]) -> RefreshRun {
+    let world = World::new("refresh", side);
+    fs::write(world.repo().join("navori.config.json"), REFRESH_CONFIG).expect("config");
+    fs::write(
+        world.repo().join("package.json"),
+        "{\"name\":\"x\",\"version\":\"1.0.0\",\"scripts\":{\"lint\":\"eslint .\",\"test\":\"vitest\"},\"devDependencies\":{\"typescript\":\"5.0.0\"}}\n",
+    )
+    .expect("package");
+    let mut pty = world.spawn(side, &["refresh"]);
+    pty.expect(REFRESH_Q);
+    pty.ready();
+    pty.send(keys);
+    let code = pty.finish();
+    RefreshRun {
+        code,
+        tree: world.tree(),
+        seen: pty.seen,
+    }
+}
+
+/// The same keys on both sides must leave the same exit code and tree.
+fn refresh_parity(keys: &[u8]) -> RefreshRun {
+    let ts = refresh_with(Side::Ts, keys);
+    let rust = refresh_with(Side::Rust, keys);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "refresh {keys:?}:\nTS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    rust
+}
+
+fn refresh_applied(tree: &[String]) -> bool {
+    tree.iter()
+        .any(|l| l.starts_with("navori.config.json=") && l.contains("\"codeLanguage\": \"ts\""))
+}
+
+/// `y` and Enter (the default is yes) apply, with the TS's tree.
+#[test]
+fn refresh_confirm_yes_and_enter_match_the_ts() {
+    for keys in [&b"y"[..], b"\r"] {
+        let run = refresh_parity(keys);
+        assert_eq!(run.code, 0, "{keys:?}:\n{}", run.seen);
+        assert!(refresh_applied(&run.tree), "{keys:?}: {:?}", run.tree);
+        assert!(run.seen.contains("Done"), "{}", run.seen);
+    }
+}
+
+/// `n`, Esc and Ctrl-C write nothing and exit 0, as the TS does.
+#[test]
+fn refresh_confirm_cancel_keys_match_the_ts() {
+    for keys in [&b"n"[..], b"\x1b", b"\x03"] {
+        let run = refresh_parity(keys);
+        assert_eq!(run.code, 0, "{keys:?}:\n{}", run.seen);
+        assert!(!refresh_applied(&run.tree), "{keys:?}: {:?}", run.tree);
+        assert!(run.seen.contains("Aborted"), "{}", run.seen);
+    }
+}
+
+/// Without a terminal the question is the R4 error naming `--yes`, and nothing is written
+/// (divergence `refresh-no-tty`); `--dry-run` asks nothing and works on a pipe.
+#[test]
+fn refresh_without_a_terminal_names_yes() {
+    assert!(support::declared("refresh-no-tty"));
+    // A tree that changes during the question is not reachable through a PTY (the answer is the
+    // only moment it can change); its unit test pins the cancel.
+    assert!(support::declared("refresh-tree-changed"));
+    let world = World::new("refresh-notty", Side::Rust);
+    fs::write(world.repo().join("navori.config.json"), REFRESH_CONFIG).expect("config");
+    fs::write(
+        world.repo().join("package.json"),
+        "{\"name\":\"x\",\"version\":\"1.0.0\",\"devDependencies\":{\"typescript\":\"5.0.0\"}}\n",
+    )
+    .expect("package");
+    let before = world.tree();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(rust_bin());
+        world.configure(&mut command, args);
+        command
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("run")
+    };
+    let out = run(&["refresh"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("use --yes"));
+    assert_eq!(world.tree(), before);
+    assert_eq!(run(&["refresh", "--dry-run"]).status.code(), Some(0));
+    assert_eq!(world.tree(), before);
+}
+
+/// The merged stream keeps the TS order: the first warning batch, the notice, the second batch,
+/// then the report (F1).
+#[test]
+fn refresh_warning_batches_keep_the_ts_order_on_the_merged_stream() {
+    let order = |seen: &str| -> Vec<&'static str> {
+        let mut found: Vec<(usize, &'static str)> = Vec::new();
+        for (marker, name) in [
+            ("mystery", "warning"),
+            ("keeping your value", "notice"),
+            ("Config drift detected", "drift"),
+        ] {
+            found.extend(seen.match_indices(marker).map(|(at, _)| (at, name)));
+        }
+        found.sort_by_key(|(at, _)| *at);
+        found.into_iter().map(|(_, name)| name).collect()
+    };
+    let ts = refresh_with(Side::Ts, b"n");
+    let rust = refresh_with(Side::Rust, b"n");
+    assert_eq!(
+        order(&rust.seen),
+        order(&ts.seen),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert_eq!(order(&rust.seen), ["warning", "notice", "warning", "drift"]);
+}
