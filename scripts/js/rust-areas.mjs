@@ -182,6 +182,12 @@ export const TRANSITIONAL_DELEGATION = {
     { path: ["add"], reason: NOT_PORTED },
     { path: ["configure"], subtree: true, reason: NOT_PORTED },
     { path: ["init"], reason: NOT_PORTED },
+    {
+      path: ["init"],
+      unless: ["yes", "recommended", "full"],
+      reason:
+        "solo init --yes, --recommended y --full son nativos (0068 M2); el wizard interactivo es M3 y --no-render y --pre-commit-hook siguen en el TS",
+    },
     { path: ["refresh"], reason: NOT_PORTED },
     { path: ["update"], reason: NOT_PORTED },
     { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },

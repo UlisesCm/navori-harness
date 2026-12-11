@@ -1241,8 +1241,12 @@ pub fn scan_monorepo_drift(config: &Config) -> Result<Option<MonorepoDrift>, Unm
 /// `PROVIDERS_WITH_SETUP_RECIPE`.
 pub const PROVIDERS_WITH_SETUP_RECIPE: [&str; 2] = ["codegraph", "tgrep"];
 
+/// `EXTERNAL_PROVIDER_SETUP_RECIPE_URL`.
+pub const EXTERNAL_PROVIDER_SETUP_RECIPE_URL: &str = "https://github.com/UlisesCm/navori-harness/blob/main/docs/recipes/setup-proveedores-externos.md";
+
 /// `listKnownPluginIds()`: the bundled ids (libuv order), else `KNOWN_PLUGINS`.
-fn known_plugin_ids() -> Vec<String> {
+#[must_use]
+pub fn known_plugin_ids() -> Vec<String> {
     let bundled = bundled_plugin_ids();
     if bundled.is_empty() {
         KNOWN_PLUGINS.iter().map(|id| (*id).to_owned()).collect()
