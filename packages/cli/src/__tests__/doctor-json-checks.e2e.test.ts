@@ -384,13 +384,14 @@ describe("doctor --json — available external providers, not enabled (#981)", (
     expect(doctorJson(repo).availableExternalProviders).toContain("codegraph");
     expect(doctorJson(repo).ok).toBe(true);
 
-    // `add codegraph --skip-install` left this package; all it wrote was the plugin flag.
+    // `add codegraph --skip-install` left this package: it set the plugin flag and rendered.
     const configPath = join(repo, "navori.config.json");
     const config = JSON.parse(readFileSync(configPath, "utf8")) as {
       plugins?: Record<string, unknown>;
     };
     config.plugins = { ...config.plugins, codegraph: { enabled: true } };
     writeFileSync(configPath, JSON.stringify(config, null, 2));
+    expect(runCli(["render", "--apply", "--cwd", repo]).status).toBe(0);
 
     const after = doctorJson(repo);
     expect(after.availableExternalProviders).not.toContain("codegraph");

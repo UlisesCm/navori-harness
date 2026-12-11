@@ -613,6 +613,15 @@
           "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the `remove` cases of the same file stay."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/command-tree.test.ts",
+      "removedCases": [
+        {
+          "title": "every default names one of the command's own subcommands",
+          "reason": "Its only default was `migrations`, deleted in wave 2 of the TS retirement; no live command declares a default, so the case would assert nothing."
+        }
+      ]
     }
   ],
   "merges": [
