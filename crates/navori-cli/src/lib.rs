@@ -7,6 +7,7 @@ pub(crate) mod audit_target;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;
+pub mod citty_args;
 pub(crate) mod clack;
 pub mod commands;
 pub mod configure;
@@ -62,6 +63,7 @@ pub mod subagent_stop;
 pub mod sync;
 pub mod tools;
 pub mod update;
+pub mod workspace;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
