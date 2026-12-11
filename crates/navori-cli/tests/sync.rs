@@ -37,8 +37,8 @@ fn sync_parses_the_flags_that_answer_and_the_ones_that_ask() -> TestResult {
     // A bare sync (or only --cwd) asks natively: the manifest no longer gates it with `requires`.
     assert!(selected(&["sync"]).is_some());
     assert!(selected(&["sync", "--cwd", "x"]).is_some());
-    // `--workspace` stays the TS's (transitional list), whatever else is on the line.
-    assert!(selected(&["sync", "--apply", "--workspace"]).is_none());
+    // `--workspace` is native since spec 0078 E2: the manifest entry carries it.
+    assert!(selected(&["sync", "--apply", "--workspace", "web"]).is_some());
     let entry = selected(&["sync"]).ok_or("entry")?;
     assert!(entry.requires.is_none());
     let base = Path::new("/repo");
@@ -50,6 +50,11 @@ fn sync_parses_the_flags_that_answer_and_the_ones_that_ask() -> TestResult {
     assert!(parsed(&["sync", "--cwd", "x"]).is_some());
     let args = parsed(&["sync", "--interactive"]).ok_or("interactive")?;
     assert!(args.flags.interactive);
+    assert_eq!(args.workspace, None);
+    let args = parsed(&["sync", "--workspace", "web", "--apply"]).ok_or("workspace")?;
+    assert_eq!(args.workspace.as_deref(), Some("web"));
+    let args = parsed(&["sync", "--workspace=api"]).ok_or("workspace=")?;
+    assert_eq!(args.workspace.as_deref(), Some("api"));
     for args in [
         &["sync", "--accept-new", "--keep-mine"][..],
         &["sync", "--accept-new-files", "--keep-mine"],
@@ -59,6 +64,10 @@ fn sync_parses_the_flags_that_answer_and_the_ones_that_ask() -> TestResult {
         &["sync", "--apply=1"],
         &["sync", "--apply", "--apply"],
         &["sync", "--workspace"],
+        // An empty name is falsy in the TS: it syncs the whole monorepo, a run left to the TS.
+        &["sync", "--workspace", ""],
+        &["sync", "--workspace", "-x"],
+        &["sync", "--workspace", "a", "--workspace", "b"],
         &["sync", "-y"],
         &["sync", "extra"],
     ] {
@@ -112,6 +121,15 @@ fn snapshot(root: &Path) -> Result<Tree, Box<dyn Error>> {
 
 impl Fixture {
     fn rendered(name: &str) -> Result<Self, Box<dyn Error>> {
+        Self::with_config(
+            name,
+            r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
+            &[],
+        )
+    }
+
+    /// A repo with `config` and the directories `dirs`, rendered natively by `render --apply`.
+    fn with_config(name: &str, config: &str, dirs: &[&str]) -> Result<Self, Box<dyn Error>> {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("{CMD}-{name}-{}", std::process::id()));
         if dir.exists() {
@@ -139,10 +157,10 @@ impl Fixture {
             &fixture.decoy,
             std::os::unix::fs::PermissionsExt::from_mode(0o755),
         )?;
-        fs::write(
-            fixture.repo.join("navori.config.json"),
-            r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-        )?;
+        for dir in dirs {
+            fs::create_dir_all(fixture.repo.join(dir))?;
+        }
+        fs::write(fixture.repo.join("navori.config.json"), config)?;
         let canonical = fs::canonicalize(&fixture.repo)?;
         fs::write(
             fixture.home.join(".navori/registry.json"),
@@ -293,5 +311,109 @@ fn force_color_and_ci_do_not_delegate_sync() -> TestResult {
             "{label}: tree changed"
         );
     }
+    Ok(())
+}
+
+/// A `claude` monorepo of the workspaces `api` and `web` under `workspaceHarness: harness`.
+fn monorepo_config(harness: &str) -> String {
+    format!(
+        r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{{"tgrep":{{"enabled":true}}}},"monorepo":{{"enabled":true,"tool":"npm","workspaces":[{{"name":"api","path":"apps/api"}},{{"name":"web","path":"apps/web"}}],"workspaceHarness":"{harness}"}}}}"#
+    )
+}
+
+const WEB_HOOK: &str = "apps/web/.claude/hooks/subagent-stop-handoff.sh";
+const ROOT_HOOK: &str = ".claude/hooks/subagent-stop-handoff.sh";
+
+/// A monorepo syncs natively, workspaces included: the decoy TS never runs, a file deleted in a
+/// workspace comes back, and `--workspace` reaches that one workspace alone.
+// Covers: spec 0078 R2
+#[test]
+fn a_monorepo_and_its_workspace_flag_sync_without_the_ts() -> TestResult {
+    let fixture = Fixture::with_config(
+        "monorepo",
+        &monorepo_config("full"),
+        &["apps/api", "apps/web"],
+    )?;
+    fs::remove_file(fixture.repo.join(WEB_HOOK))?;
+    let out = fixture.run(&["sync", "--apply"], &[("NO_COLOR", "1")])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("[workspace:web]"), "{stdout}");
+    assert!(fixture.repo.join(WEB_HOOK).is_file());
+    fs::remove_file(fixture.repo.join(WEB_HOOK))?;
+    fs::remove_file(fixture.repo.join(ROOT_HOOK))?;
+    let out = fixture.run(
+        &["sync", "--workspace", "web", "--apply"],
+        &[("NO_COLOR", "1")],
+    )?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(
+        fixture.repo.join(WEB_HOOK).is_file(),
+        "the named workspace was not synced"
+    );
+    assert!(
+        !fixture.repo.join(ROOT_HOOK).exists(),
+        "--workspace rendered the root"
+    );
+    assert!(
+        !fixture.marker.exists(),
+        "a monorepo handed the run to the TS"
+    );
+    Ok(())
+}
+
+/// `--workspace` that names nothing declared is the TS's error, natively, writing nothing.
+// Covers: spec 0078 R2
+#[test]
+fn an_unknown_workspace_is_the_error_of_the_ts_and_writes_nothing() -> TestResult {
+    let fixture = Fixture::with_config(
+        "unknown",
+        &monorepo_config("minimal"),
+        &["apps/api", "apps/web"],
+    )?;
+    let before = fixture.state()?;
+    let out = fixture.run(&["sync", "--workspace", "nada", "--json"], &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(out.stdout)?,
+        "{\"command\":\"sync\",\"ok\":false,\"reason\":\"workspace-not-found\",\"detail\":\"Workspace 'nada' not found. Known: api, web\"}\n"
+    );
+    let out = fixture.run(&["sync", "--workspace", "nada"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stdout)?.contains("Workspace 'nada' not found"));
+    let plain = Fixture::rendered("no-monorepo")?;
+    let out = plain.run(&["sync", "--workspace", "api", "--json"], &[])?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8(out.stdout)?.contains(r#""reason":"workspace-requires-monorepo""#));
+    assert_eq!(before, fixture.state()?, "an error wrote something");
+    assert!(!fixture.marker.exists() && !plain.marker.exists());
+    Ok(())
+}
+
+/// A bare `sync` that would ask over several targets is the TS's until F5: it delegates before
+/// any output; with one target (`--workspace`) it asks natively.
+// Covers: spec 0078 R2
+#[test]
+fn a_bare_monorepo_sync_that_would_ask_delegates_and_one_workspace_asks() -> TestResult {
+    let fixture = Fixture::with_config("ask", &monorepo_config("full"), &["apps/api", "apps/web"])?;
+    fs::remove_file(fixture.repo.join(WEB_HOOK))?;
+    let before = fixture.state()?;
+    let out = fixture.run(&["sync"], &[("NO_COLOR", "1")])?;
+    assert_eq!(
+        out.status.code(),
+        Some(97),
+        "the decoy TS answers the delegation"
+    );
+    assert!(fixture.marker.exists());
+    assert!(out.stdout.is_empty());
+    fs::remove_file(&fixture.marker)?;
+    let out = fixture.run(&["sync", "--workspace", "web"], &[("NO_COLOR", "1")])?;
+    assert!(
+        !fixture.marker.exists(),
+        "one target asks natively: {:?}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    assert_eq!(before, fixture.state()?, "asking wrote something");
     Ok(())
 }

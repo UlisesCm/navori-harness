@@ -1,8 +1,9 @@
 //! `navori sync` (spec 0058 T29, R48; every engine since spec 0059 T21, R63; asks natively since
 //! spec 0067 M3).
 //!
-//! Native inside the manifest entry: its flags, `when.engines`, no enabled monorepo workspaces, a
-//! config `readConfig` accepts and a usable backup root. Presentation never decides the route:
+//! Native inside the manifest entry: its flags (`--workspace` included), `when.engines`, a
+//! config `readConfig` accepts, a monorepo with any workspace layout `workspaceHarness` allows and a
+//! usable backup root. Presentation never decides the route:
 //! `FORCE_COLOR`, `CI`, `TERM=linux` and a terminal stay native, the clack glyph painted when
 //! stdout is a colour terminal (#1965). `--accept-new` with `--keep-mine`,
 //! `--interactive` with a bulk flag (the TS's contradiction errors), a render step the engines
@@ -26,7 +27,6 @@ use navori_core::conflict_markers;
 use navori_core::fs::RealFs;
 use navori_core::i18n;
 use navori_core::manifest::Command;
-use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{Apply, RenderError};
 use navori_core::render::report::Clack;
@@ -50,6 +50,8 @@ const NO_TERMINAL_FLAGS: &str =
 pub struct SyncArgs {
     /// `resolve(args.cwd ?? process.cwd())`.
     pub cwd: PathBuf,
+    /// `--workspace <name>`: sync only that workspace of a monorepo.
+    pub workspace: Option<String>,
     /// The boolean flags.
     pub flags: SyncFlags,
 }
@@ -65,6 +67,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
         _ => return None,
     }
     let mut cwd: Option<OsString> = None;
+    let mut workspace: Option<String> = None;
     let mut flags = SyncFlags::default();
     while let Some(arg) = parser.next().ok()? {
         let Arg::Long(name) = arg else {
@@ -77,6 +80,17 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
                 return None;
             }
             cwd = Some(value);
+            continue;
+        }
+        // An empty name is falsy in the TS (`if (workspaceFilter)`): the whole monorepo syncs, a
+        // run this parser leaves to it.
+        if name == "workspace" && declared("workspace") && workspace.is_none() {
+            let value = parser.value().ok()?;
+            let text = value.to_str()?;
+            if text.is_empty() || text.starts_with('-') {
+                return None;
+            }
+            workspace = Some(text.to_owned());
             continue;
         }
         let slot = match name {
@@ -107,10 +121,15 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
         Some(value) => resolve(base, Path::new(&value)),
         None => base.to_path_buf(),
     };
-    Some(SyncArgs { cwd, flags })
+    Some(SyncArgs {
+        cwd,
+        workspace,
+        flags,
+    })
 }
 
-/// A config inside the entry's subset, or `None` to delegate.
+/// A config inside the entry's subset, or `None` to delegate. A monorepo is inside it: `run_sync`
+/// decides its workspaces.
 fn admit(cwd: &Path, entry: &Command) -> Option<Config> {
     if !cwd.is_dir() {
         return None;
@@ -122,7 +141,7 @@ fn admit(cwd: &Path, entry: &Command) -> Option<Config> {
             return None;
         }
     }
-    (!has_monorepo_workspaces(&config.data)).then_some(config)
+    Some(config)
 }
 
 /// Where a run prints: the process in the binary, a buffer in the tests. Stdout is flushed on
@@ -279,7 +298,7 @@ fn execute(
     let Some(args) = parse_args(argv, entry, base) else {
         return Err(Outcome::Delegate);
     };
-    // Only after admission: a root that delegates earlier (monorepo workspaces) is the TS's.
+    // Only after admission: a root that delegates earlier is the TS's.
     let Some(config) = admit(&args.cwd, entry) else {
         return Err(Outcome::Delegate);
     };
@@ -309,7 +328,15 @@ fn execute(
     let view = DiskView(&args.cwd);
     // Printed once, before the first byte of stdout of a run that stays native.
     let mut warnings: String = config.warnings.iter().map(|w| format!("{w}\n")).collect();
-    let run = run_sync(&view, &config, &args.cwd, args.flags, clack, &mut apply);
+    let run = run_sync(
+        &view,
+        &config,
+        &args.cwd,
+        args.flags,
+        args.workspace.as_deref(),
+        clack,
+        &mut apply,
+    );
     let (stdout, questions, back) = match run {
         Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => return Err(Outcome::Delegate),
         Ok(SyncRun::Done {

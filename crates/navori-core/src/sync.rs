@@ -1,26 +1,30 @@
-//! `navori sync` without prompts over a root without workspaces (`commands/sync.ts`, spec 0058
-//! T29, spec 0059 T21).
+//! `navori sync` (`commands/sync.ts`, spec 0058 T29, spec 0059 T21, spec 0078 E2 F4), over a root
+//! and, in a monorepo, every workspace that exists on disk, or only the one `--workspace` names.
 //!
-//! The run plans every configured engine in preview through the render's shared target
-//! ([`plan_target`]), reports it, and with `--apply`/`--yes` plans again with the bulk resolution
-//! (`--accept-new` overwrites every conflicting `CLAUDE.md` block through `forceIds`; `--keep-mine`
-//! keeps them, which is what the engine does anyway) and commits it as `render` does: Claude, then
-//! each other engine in config order. `--accept-new-files` first writes the rendered version of
-//! every whole file that kept its marker (`applyFileResolutions`, with its own backup), each
-//! recomposed with the plugin hook extensions that target it. Sync writes no ignore file and
-//! touches no registry.
+//! The run resolves its targets once (`resolveSyncTargets`): the root labelled `root` and each
+//! workspace labelled `workspace:<name>`, a declared workspace missing on disk going to
+//! `orphanedWorkspaces` (#230). It plans every configured engine of every target in preview through
+//! the render's shared target ([`plan_target`]), reports it, and with `--apply`/`--yes` plans again
+//! with the bulk resolution (`--accept-new` overwrites every conflicting `CLAUDE.md` block through
+//! `forceIds`; `--keep-mine` keeps them, which is what the engine does anyway) and commits it as
+//! `render` does: Claude, then each other engine in config order, target after target. The apply is
+//! split in two (B2): [`prepare_all`] plans every target and decides every delegation, and only then
+//! does [`commit_all`] write, so a target that delegates leaves the disk as it was.
+//! `--accept-new-files` first writes the rendered version of every whole file that kept its marker
+//! (`applyFileResolutions`, with its own backup per target), each recomposed with the plugin hook
+//! extensions that target it. Sync writes no ignore file and touches no registry, never prunes
+//! the copies of a workspace's omitted skills and never hands the root's Claude a prune candidate.
 //!
 //! Accepting a file the TS cannot bind to its prepared apply (a prose engine's file, or one that is
 //! not an observed destination) makes the TS throw; that run is the TS's, decided before any
 //! output.
 //!
-//! Every branch that would prompt (`p.select`, `p.confirm`) is unreachable natively: the manifest
-//! entry `requires` one of `apply`, `yes`, `dry-run`, `json`, `accept-new`, `keep-mine` or
-//! `accept-new-files`, and a run that still reaches a prompt returns [`SyncRun::Delegate`] before
-//! any output.
+//! A run that reaches a prompt (`p.select`, `p.confirm`) returns [`SyncRun::Ask`] with the questions
+//! as data when it has one target; with several, the conflicts of every target are not asked yet
+//! (F5) and it returns [`SyncRun::Delegate`] before any output.
 
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
 use crate::commit::{CommitInput, commit_writes};
 use crate::config::{Config, HarnessRecord, effective_config, record_harness_version};
@@ -31,16 +35,27 @@ use crate::js_json::{JsObject, JsValue};
 use crate::markers::{CommentStyle, InjectStatus, extract_managed_content};
 use crate::render::block_plan::{AssetStatus, PlanAsset};
 use crate::render::claude::ClaudeEnginePlan;
+use crate::render::claude_md::has_monorepo_workspaces;
 use crate::render::codex_hooks::codex_hook_extension_target;
+use crate::render::collect::DiskView;
 use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
 use crate::render::command::{
-    Apply, RenderError, RenderOptions, TargetPlan, TargetScope, append_codex_trust_hints,
-    commit_target, plan_target,
+    Apply, RenderError, RenderOptions, TargetPlan, TargetScope, WorkspaceTarget,
+    append_codex_trust_hints_at, commit_target, decide_engine_skills, plan_target,
+    workspace_target,
 };
 use crate::render::context::Lang;
+use crate::render::monorepo::{
+    FilterError, MonorepoContext, Workspace, WorkspaceMode, enabled_workspaces, find_workspace,
+    workspace_harness,
+};
 use crate::render::plugins::load_enabled_plugins;
 use crate::render::report::{Clack, status_symbol, written};
 use crate::render::sub_blocks::{SubBlockCtx, SubBlocks, apply_hook_extension};
+use crate::render::trimmed::is_trimmed_harness;
+use crate::render::workspace_skills::{
+    RootHoist, SkillEngine, WorkspaceHarness, WorkspaceSkillsOption,
+};
 
 /// `CONFLICT_DIFF_MAX_LINES`.
 pub const CONFLICT_DIFF_MAX_LINES: usize = 6;
@@ -83,7 +98,9 @@ impl SyncFlags {
 /// One conflict (`Conflict`) with the bodies the interactive resolver shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncConflict {
-    /// `CLAUDE.md (<id>)` or the file's path.
+    /// The target the conflict belongs to: `root` or `workspace:<name>`.
+    pub label: String,
+    /// `CLAUDE.md (<id>)` or the file's path, behind `[label] ` outside the root.
     pub path: String,
     /// Why.
     pub reason: String,
@@ -184,6 +201,8 @@ pub struct SyncAnswers {
 pub struct SyncResume {
     flags: SyncFlags,
     conflicts: Vec<SyncConflict>,
+    /// `--workspace`, so the way back resolves the same targets.
+    workspace: Option<String>,
 }
 
 /// What a native `sync` printed and how it ended, or the TS's turn.
@@ -212,17 +231,357 @@ pub enum SyncRun {
     },
 }
 
-fn plan(
+/// `SyncTarget`: one directory the run renders, with the options its engines are planned under.
+struct SyncTarget {
+    /// `root` or `workspace:<name>`.
+    label: String,
+    /// The directory the target writes under.
+    cwd: PathBuf,
+    /// The workspace and its place in the tree; `None` for the root.
+    workspace: Option<(Workspace, MonorepoContext)>,
+    /// The root's config, or the workspace's effective one.
+    config: Config,
+    /// What the engines are planned with, without the blocks to force.
+    options: RenderOptions,
+}
+
+impl SyncTarget {
+    /// `target.label === "root"`.
+    fn is_root(&self) -> bool {
+        self.workspace.is_none()
+    }
+
+    /// The target's place for [`plan_target`] and [`commit_target`].
+    fn scope<'a>(&'a self, repo_root: &'a Path) -> TargetScope<'a> {
+        TargetScope {
+            cwd: &self.cwd,
+            repo_root,
+            workspace: self.workspace.as_ref().map(|(w, _)| w),
+            context: self.workspace.as_ref().map(|(_, c)| c),
+        }
+    }
+
+    /// Runs `f` over what the target sees on disk: the run's view for the root, the workspace's
+    /// own directory for a workspace.
+    fn read<R>(&self, root: &dyn RepoView, f: impl FnOnce(&dyn RepoView) -> R) -> R {
+        if self.is_root() {
+            f(root)
+        } else {
+            f(&DiskView(&self.cwd))
+        }
+    }
+
+    /// `[label] ` outside the root (`collectTargetConflicts`).
+    fn prefix(&self) -> String {
+        if self.is_root() {
+            String::new()
+        } else {
+            format!("[{}] ", self.label)
+        }
+    }
+}
+
+/// `resolveSyncTargets`' answer.
+enum Resolved {
+    /// The targets, root first, and the declared workspaces missing on disk (#230).
+    Targets {
+        targets: Vec<SyncTarget>,
+        orphaned: Vec<String>,
+    },
+    /// `--workspace` that cannot match.
+    Refused(FilterError),
+}
+
+/// What a run holds once its targets are resolved.
+struct Run<'a> {
+    view: &'a dyn RepoView,
+    config: &'a Config,
+    repo_root: &'a Path,
+    targets: Vec<SyncTarget>,
+    orphaned: Vec<String>,
+}
+
+/// `resolveSyncTargets(cwd, config, workspaceFilter)` (`sync.ts:534-643`): the root plus every
+/// declared workspace that exists, or the one workspace `--workspace` names. Taken once, before any
+/// target is planned, so the preview and the apply start from the same decisions.
+///
+/// The root's Claude receives what the workspaces hand up but no prune candidate (`sync.ts:607`):
+/// deleting is `render`'s, with a preview. Codex does receive them, which only makes its own orphan
+/// scan pristine-gated. A workspace never deletes the copies of the skills it omits (`prune:
+/// false`).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a decision cannot be given (the config's `workspaceHarness` is
+/// unknown, a hoist's source is not in the pool of plans, a skill's bytes cannot be rebuilt).
+fn resolve_targets(
     view: &dyn RepoView,
     config: &Config,
     repo_root: &Path,
-    force_ids: BTreeSet<String>,
-) -> Result<TargetPlan, RenderError> {
-    let options = RenderOptions {
-        force_ids,
-        ..RenderOptions::default()
+    workspace: Option<&str>,
+) -> Result<Resolved, RenderError> {
+    let declared = enabled_workspaces(&config.data);
+    let only = match workspace {
+        Some(name) => match find_workspace(&config.data, name) {
+            Ok(found) => Some(found),
+            Err(error) => return Ok(Resolved::Refused(error)),
+        },
+        None => None,
     };
-    plan_target(view, config, &TargetScope::root(repo_root), &options)
+    let root = SyncTarget {
+        label: "root".to_owned(),
+        cwd: repo_root.to_path_buf(),
+        workspace: None,
+        config: config.clone(),
+        options: RenderOptions::default(),
+    };
+    // Without workspaces the run is the root alone, as it always was.
+    if !has_monorepo_workspaces(&config.data) && only.is_none() {
+        return Ok(Resolved::Targets {
+            targets: vec![root],
+            orphaned: Vec::new(),
+        });
+    }
+    let mode = workspace_harness(&config.data);
+    if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal" | "root") {
+        return Err(RenderError::Delegate);
+    }
+    let trimmed_mode = is_trimmed_harness(&config.data);
+    let harness_scope = WorkspaceHarness::parse(&mode);
+    let workspaces = match &only {
+        Some(found) => WorkspaceMode::Only(found.name.clone()),
+        None => WorkspaceMode::Full,
+    };
+    let mut existing: Vec<WorkspaceTarget> = Vec::new();
+    let mut orphaned = Vec::new();
+    for ws in declared.iter().cloned() {
+        // #230: a declared workspace missing on disk is reported, never recreated.
+        if !repo_root.join(&ws.path).exists() {
+            if only.is_none() {
+                orphaned.push(ws.path);
+            }
+            continue;
+        }
+        existing.push(workspace_target(config, repo_root, ws));
+    }
+    // Spec 0043: decided once. Under `--workspace` no root is rendered, so only what the root has
+    // on disk counts (`rootRendered: false`). Claude acts on `minimal` and `root`, and under `full`
+    // nothing is omitted or hoisted; Codex leaves `minimal` as it was, but names the root dirs a
+    // previous hoist may have left in every mode a root is rendered.
+    let engines = engines_of(&config.data);
+    let has_claude = engines.iter().any(|e| e == "claude");
+    let has_codex = engines.iter().any(|e| e == "codex");
+    let root_rendered = only.is_none();
+    let claude = if has_claude && !existing.is_empty() && trimmed_mode {
+        Some(decide_engine_skills(
+            SkillEngine::Claude,
+            view,
+            config,
+            repo_root,
+            &existing,
+            &declared,
+            root_rendered,
+        )?)
+    } else {
+        None
+    };
+    let codex = if has_codex && !existing.is_empty() && (root_rendered || mode == "root") {
+        Some(decide_engine_skills(
+            SkillEngine::Codex,
+            view,
+            config,
+            repo_root,
+            &existing,
+            &declared,
+            root_rendered,
+        )?)
+    } else {
+        None
+    };
+    let workspace_target_of = |(ws, cwd, ws_config, context): WorkspaceTarget| {
+        let omitted = |decision: &Option<crate::render::command::EngineDecision>| {
+            decision
+                .as_ref()
+                .map(|d| d.omitted_of(&ws.path))
+                .unwrap_or_default()
+        };
+        let options = if trimmed_mode {
+            RenderOptions {
+                workspaces: workspaces.clone(),
+                harness_scope,
+                workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: omitted(&claude),
+                    prune: false,
+                }),
+                codex_workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: omitted(&codex),
+                    prune: false,
+                }),
+                ..RenderOptions::default()
+            }
+        } else {
+            RenderOptions {
+                workspaces: workspaces.clone(),
+                ..RenderOptions::default()
+            }
+        };
+        SyncTarget {
+            label: format!("workspace:{}", ws.name),
+            cwd,
+            workspace: Some((ws, context)),
+            config: ws_config,
+            options,
+        }
+    };
+    let targets = match only {
+        // `--workspace` is rendered even when its directory is gone: asking by name is on purpose.
+        Some(found) => vec![workspace_target_of(workspace_target(
+            config, repo_root, found,
+        ))],
+        None => {
+            let root = SyncTarget {
+                options: RenderOptions {
+                    workspaces: workspaces.clone(),
+                    root_hoist: Some(RootHoist {
+                        skills: claude
+                            .as_ref()
+                            .map(|d| d.root_hoist.skills.clone())
+                            .unwrap_or_default(),
+                        // C5: `pruneCandidates: []`, whatever the decision found.
+                        prune_candidates: Vec::new(),
+                    }),
+                    codex_root_hoist: Some(
+                        codex
+                            .as_ref()
+                            .map(|d| d.root_hoist.clone())
+                            .unwrap_or_default(),
+                    ),
+                    ..RenderOptions::default()
+                },
+                ..root
+            };
+            std::iter::once(root)
+                .chain(existing.into_iter().map(workspace_target_of))
+                .collect()
+        }
+    };
+    Ok(Resolved::Targets { targets, orphaned })
+}
+
+/// The engines a config enables, `claude` alone by default.
+fn engines_of(config: &JsValue) -> Vec<String> {
+    match config {
+        JsValue::Object(root) => match root.get("engines") {
+            Some(JsValue::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    JsValue::String(s) => s.to_rust(),
+                    _ => None,
+                })
+                .collect(),
+            _ => vec!["claude".to_owned()],
+        },
+        _ => vec!["claude".to_owned()],
+    }
+}
+
+/// The blocks each target overwrites (`forceIds` of `buildBulkResolutions`), by label.
+type Forced = BTreeMap<String, BTreeSet<String>>;
+
+impl<'a> Run<'a> {
+    /// Resolves the targets of `workspace` (`--workspace`), or the whole monorepo.
+    fn resolve(
+        view: &'a dyn RepoView,
+        config: &'a Config,
+        repo_root: &'a Path,
+        workspace: Option<&str>,
+    ) -> Result<Result<Self, FilterError>, RenderError> {
+        Ok(match resolve_targets(view, config, repo_root, workspace)? {
+            Resolved::Refused(error) => Err(error),
+            Resolved::Targets { targets, orphaned } => Ok(Self {
+                view,
+                config,
+                repo_root,
+                targets,
+                orphaned,
+            }),
+        })
+    }
+
+    /// `renderSyncTarget`'s plan of one target: nothing is written.
+    fn plan_one(
+        &self,
+        target: &SyncTarget,
+        force_ids: BTreeSet<String>,
+    ) -> Result<TargetPlan, RenderError> {
+        let options = RenderOptions {
+            force_ids,
+            ..target.options.clone()
+        };
+        let scope = target.scope(self.repo_root);
+        target.read(self.view, |view| {
+            plan_target(view, &target.config, &scope, &options)
+        })
+    }
+
+    /// Every target planned, in order, with the blocks it forces.
+    fn plan_all(&self, forced: &Forced) -> Result<Vec<TargetPlan>, RenderError> {
+        self.targets
+            .iter()
+            .map(|t| self.plan_one(t, forced.get(&t.label).cloned().unwrap_or_default()))
+            .collect()
+    }
+
+    /// `renderSyncTarget(target, true)` for every target: the dry-run commit appends the Codex
+    /// trust hint too.
+    fn preview(&self) -> Result<Vec<TargetPlan>, RenderError> {
+        let mut plans = self.plan_all(&Forced::new())?;
+        for (target, plan) in self.targets.iter().zip(&mut plans) {
+            append_codex_trust_hints_at(
+                &target.config,
+                self.repo_root,
+                &target.cwd,
+                &mut plan.extra_engines,
+            )?;
+        }
+        Ok(plans)
+    }
+
+    /// Runs `f` over what the target `label` sees on disk.
+    fn read_at<R>(&self, label: &str, f: impl FnOnce(&dyn RepoView) -> R) -> Option<R> {
+        let target = self.targets.iter().find(|t| t.label == label)?;
+        Some(target.read(self.view, f))
+    }
+
+    /// `buildBulkResolutions(plans, "accept-new")`.
+    fn accept_new(&self, plans: &[TargetPlan]) -> Forced {
+        self.targets
+            .iter()
+            .zip(plans)
+            .filter_map(|(target, plan)| {
+                let ids = accept_new_ids(plan);
+                (!ids.is_empty()).then(|| (target.label.clone(), ids))
+            })
+            .collect()
+    }
+
+    /// `collectAllConflicts`.
+    fn conflicts(&self, plans: &[TargetPlan]) -> Vec<SyncConflict> {
+        self.targets
+            .iter()
+            .zip(plans)
+            .flat_map(|(target, plan)| {
+                target.read(self.view, |view| {
+                    conflicts(&target.label, &target.prefix(), plan, view)
+                })
+            })
+            .collect()
+    }
+
+    /// `stillMatchesBasis` of the conflict's target.
+    fn still_matches(&self, conflict: &SyncConflict) -> bool {
+        self.read_at(&conflict.label, |view| still_matches(view, conflict))
+            .unwrap_or(false)
+    }
 }
 
 /// `countTargetWrites(plan)`.
@@ -235,11 +594,18 @@ fn target_writes(plan: &TargetPlan) -> usize {
             .sum::<usize>()
 }
 
-fn file_conflict(skip: &SkippedFile, view: &dyn RepoView, engine: Option<&str>) -> SyncConflict {
+fn file_conflict(
+    label: &str,
+    prefix: &str,
+    skip: &SkippedFile,
+    view: &dyn RepoView,
+    engine: Option<&str>,
+) -> SyncConflict {
     SyncConflict {
+        label: label.to_owned(),
         path: engine.map_or_else(
-            || skip.rel_path.clone(),
-            |engine| format!("[{engine}] {}", skip.rel_path),
+            || format!("{prefix}{}", skip.rel_path),
+            |engine| format!("{prefix}[{engine}] {}", skip.rel_path),
         ),
         reason: skip.reason.clone(),
         block: false,
@@ -258,12 +624,16 @@ fn file_conflict(skip: &SkippedFile, view: &dyn RepoView, engine: Option<&str>) 
     }
 }
 
-/// `collectTargetConflicts` of the root target.
-#[must_use]
-pub fn conflicts(target: &TargetPlan, view: &dyn RepoView) -> Vec<SyncConflict> {
+/// `collectTargetConflicts` of one target, `prefix` being `[label] ` outside the root.
+fn conflicts(
+    label: &str,
+    prefix: &str,
+    target: &TargetPlan,
+    view: &dyn RepoView,
+) -> Vec<SyncConflict> {
     let mut out = Vec::new();
     let Some(plan) = &target.claude else {
-        return extra_conflicts(target, view, out);
+        return extra_conflicts(label, prefix, target, view, out);
     };
     let on_disk = view.read("CLAUDE.md").unwrap_or_default();
     for (id, status) in &plan.claude_md_entries {
@@ -275,7 +645,8 @@ pub fn conflicts(target: &TargetPlan, view: &dyn RepoView) -> Vec<SyncConflict> 
                 .and_then(|e| e.new_content.clone())
                 .unwrap_or_default();
             out.push(SyncConflict {
-                path: format!("CLAUDE.md ({id})"),
+                label: label.to_owned(),
+                path: format!("{prefix}CLAUDE.md ({id})"),
                 reason: "managed block edited".to_owned(),
                 block: true,
                 bulk: true,
@@ -294,13 +665,15 @@ pub fn conflicts(target: &TargetPlan, view: &dyn RepoView) -> Vec<SyncConflict> 
     }
     for skip in &plan.skipped {
         if skip.status == Some(InjectStatus::UserModifiedSkipped) {
-            out.push(file_conflict(skip, view, None));
+            out.push(file_conflict(label, prefix, skip, view, None));
         }
     }
-    extra_conflicts(target, view, out)
+    extra_conflicts(label, prefix, target, view, out)
 }
 
 fn extra_conflicts(
+    label: &str,
+    prefix: &str,
     target: &TargetPlan,
     view: &dyn RepoView,
     mut out: Vec<SyncConflict>,
@@ -308,7 +681,13 @@ fn extra_conflicts(
     for engine in &target.extra_engines {
         for skip in engine.skipped() {
             if skip.status == Some(InjectStatus::UserModifiedSkipped) {
-                out.push(file_conflict(skip, view, Some(&engine.engine)));
+                out.push(file_conflict(
+                    label,
+                    prefix,
+                    skip,
+                    view,
+                    Some(&engine.engine),
+                ));
             }
         }
     }
@@ -402,9 +781,15 @@ fn unresolvable(skip: &SkippedFile) -> bool {
         && skip.markerless_resolution.is_none()
 }
 
-/// `reportTargetPlan` of the root target, uncolored.
-fn report(clack: Clack, lang: Lang, target: &TargetPlan, view: &dyn RepoView) -> String {
-    let mut lines = vec![i18n::sync_plan_title("root")];
+/// `reportTargetPlan` of one target, uncolored.
+fn report(
+    clack: Clack,
+    lang: Lang,
+    label: &str,
+    target: &TargetPlan,
+    view: &dyn RepoView,
+) -> String {
+    let mut lines = vec![i18n::sync_plan_title(label)];
     if let Some(plan) = &target.claude {
         claude_report_lines(lang, plan, view, &mut lines);
     }
@@ -503,17 +888,19 @@ fn claude_report_lines(
 /// What the apply pass did: writes, backups, the accepted files, `recordHarnessVersionIfWritten`'s
 /// stderr.
 struct Applied {
-    /// The engines' writes (`countTargetWrites` of the committed target).
+    /// The engines' writes (`countTargetWrites` of every committed target).
     written: usize,
-    /// `collectTargetBackups`: `(<engine>, path)` of each engine that took one.
+    /// `collectTargetBackups`: `(<label>:<engine>, path)` of each engine that took one.
     backups: Vec<(String, String)>,
-    /// `applyFileResolutions`: files written (relative paths), files dropped because they
-    /// changed (display paths), the backup.
-    files_applied: Vec<String>,
+    /// `applyFileResolutions`: the files written as `(label, relative path)`, the files dropped
+    /// because they changed (display paths) and the backup of each target that wrote
+    /// (`<label>:sync`).
+    files_applied: Vec<(String, String)>,
     files_dropped: Vec<String>,
-    files_backup: Option<String>,
+    files_backups: Vec<(String, String)>,
     /// `applyFileResolutions`' `error`: the accepted files failed to write, so the run stops
-    /// before the engine commit, as the TS does.
+    /// before the engine commit, as the TS does. The targets already written stay in
+    /// `files_applied` and `files_backups`.
     files_error: Option<String>,
     stderr: String,
 }
@@ -613,38 +1000,101 @@ fn refresh_accepted(
     Ok(refreshed)
 }
 
-/// `prepareSyncApply(targets, accepted, resolutions)`, `applyFileResolutions` and `commit()`,
-/// plus `recordHarnessVersionIfWritten`.
-fn apply_pass(
+/// What [`prepare_all`] leaves ready for [`commit_all`]: every target planned and finalized, and
+/// every accepted file with its forced render.
+struct Prepared<'c> {
+    /// One plan per target, in order, with the accepted files taken out of their pending writes.
+    plans: Vec<TargetPlan>,
+    /// The accepted whole files, in the order they were answered, with the write each stands for.
+    files: Vec<(&'c SyncConflict, PendingWrite)>,
+}
+
+/// The first half of `prepareSyncApply(targets, accepted, resolutions)` (B2): every target planned
+/// with the blocks it forces and every accepted file bound to its prepared apply. Everything that
+/// can delegate or throw before the first write happens here, for ALL targets, so the disk is
+/// untouched when it does.
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a target's plan or a hook extension delegates;
+/// [`RenderError::Thrown`] where an accepted file changed since the preview.
+fn prepare_all<'c>(
+    run: &Run<'_>,
+    forced: &Forced,
+    accepted: &[&'c SyncConflict],
+) -> Result<Prepared<'c>, RenderError> {
+    let mut plans = Vec::with_capacity(run.targets.len());
+    let mut files = Vec::new();
+    for target in &run.targets {
+        let mine: Vec<&'c SyncConflict> = accepted
+            .iter()
+            .filter(|c| c.label == target.label)
+            .copied()
+            .collect();
+        let mut plan = run.plan_one(
+            target,
+            forced.get(&target.label).cloned().unwrap_or_default(),
+        )?;
+        let refreshed = target.read(run.view, |view| {
+            refresh_accepted(view, &target.config, &mut plan, &mine)
+        })?;
+        files.extend(mine.into_iter().zip(refreshed));
+        plans.push(plan);
+    }
+    Ok(Prepared { plans, files })
+}
+
+/// `applyFileResolutions`, `commit()` of every target and `recordHarnessVersionIfWritten`: the
+/// second half of the apply, where the writes start. Nothing here delegates (B2).
+fn commit_all(
     apply: &mut Apply<'_>,
-    view: &dyn RepoView,
-    config: &Config,
-    repo_root: &Path,
-    force_ids: BTreeSet<String>,
-    accepted: &[&SyncConflict],
+    run: &Run<'_>,
+    prepared: Prepared<'_>,
 ) -> Result<Applied, RenderError> {
-    let lang = config.lang();
-    let mut target = plan(view, config, repo_root, force_ids)?;
-    let refreshed = refresh_accepted(view, config, &mut target, accepted)?;
-    // `applyFileResolutions`: re-checked right before the write; a changed file is dropped.
-    let mut files_applied = Vec::new();
-    let mut files_dropped = Vec::new();
-    let mut pending: Vec<PendingWrite> = Vec::new();
-    for (conflict, write) in accepted.iter().zip(refreshed) {
-        if !still_matches(view, conflict) {
-            files_dropped.push(conflict.path.clone());
-            continue;
-        }
-        files_applied.push(conflict.rel_path.clone());
-        if !pending.iter().any(|w| w.rel_path == write.rel_path) {
-            pending.push(write);
+    let lang = run.config.lang();
+    let Prepared { mut plans, files } = prepared;
+    let mut applied = Applied {
+        written: 0,
+        backups: Vec::new(),
+        files_applied: Vec::new(),
+        files_dropped: Vec::new(),
+        files_backups: Vec::new(),
+        files_error: None,
+        stderr: String::new(),
+    };
+    // One group per target, in the order the files were answered.
+    let mut groups: Vec<(&str, Vec<(&SyncConflict, PendingWrite)>)> = Vec::new();
+    for (conflict, write) in files {
+        match groups
+            .iter_mut()
+            .find(|(label, _)| *label == conflict.label)
+        {
+            Some((_, group)) => group.push((conflict, write)),
+            None => groups.push((conflict.label.as_str(), vec![(conflict, write)])),
         }
     }
-    let mut files_backup = None;
     let mut real_writes = 0;
-    if !pending.is_empty() {
+    for (label, group) in groups {
+        let Some(target) = run.targets.iter().find(|t| t.label == label) else {
+            continue;
+        };
+        // Re-checked right before the write; a changed file is dropped.
+        let mut pending: Vec<PendingWrite> = Vec::new();
+        let mut writable: Vec<&SyncConflict> = Vec::new();
+        for (conflict, write) in group {
+            if !run.still_matches(conflict) {
+                applied.files_dropped.push(conflict.path.clone());
+                continue;
+            }
+            writable.push(conflict);
+            if !pending.iter().any(|w| w.rel_path == write.rel_path) {
+                pending.push(write);
+            }
+        }
+        if writable.is_empty() {
+            continue;
+        }
         let input = CommitInput {
-            cwd: repo_root,
+            cwd: &target.cwd,
             backup_exclude: &[],
             dry_run: false,
             write_last: None,
@@ -653,66 +1103,82 @@ fn apply_pass(
             lang,
             now: apply.now,
         };
-        let committed = match commit_writes(apply.fs, apply.backups, &mut pending, &[], &input) {
-            Ok(committed) => committed,
-            Err(error) => {
-                return Ok(Applied {
-                    written: 0,
-                    backups: Vec::new(),
-                    files_applied: Vec::new(),
-                    files_dropped,
-                    files_backup: None,
-                    files_error: Some(RenderError::Commit(error).message()),
-                    stderr: String::new(),
-                });
+        match commit_writes(apply.fs, apply.backups, &mut pending, &[], &input) {
+            Ok(committed) => {
+                applied.files_applied.extend(
+                    writable
+                        .iter()
+                        .map(|c| (c.label.clone(), c.rel_path.clone())),
+                );
+                applied.files_backups.extend(
+                    committed
+                        .backup_path
+                        .map(|p| (format!("{label}:sync"), p.display().to_string())),
+                );
+                real_writes += committed.real_writes;
             }
-        };
-        files_backup = committed.backup_path.map(|p| p.display().to_string());
-        real_writes += committed.real_writes;
+            // Targets already written stay written; later ones are not attempted.
+            Err(error) => {
+                applied.files_error = Some(RenderError::Commit(error).message());
+                return Ok(applied);
+            }
+        }
     }
-    let (claude_backup, engine_writes) =
-        commit_target(apply, &TargetScope::root(repo_root), &mut target, lang)?;
-    real_writes += engine_writes;
-    let backups = claude_backup
-        .map(|path| ("claude".to_owned(), path))
-        .into_iter()
-        .chain(
-            target
-                .extra_engines
-                .iter()
-                .filter_map(|e| e.backup_path.clone().map(|path| (e.engine.clone(), path))),
-        )
-        .collect();
-    let mut stderr = String::new();
+    for (target, plan) in run.targets.iter().zip(&mut plans) {
+        let (claude_backup, engine_writes) = commit_target(
+            apply,
+            &target.scope(run.repo_root),
+            plan,
+            target.config.lang(),
+        )?;
+        real_writes += engine_writes;
+        applied
+            .backups
+            .extend(claude_backup.map(|path| (format!("{}:claude", target.label), path)));
+        applied
+            .backups
+            .extend(plan.extra_engines.iter().filter_map(|e| {
+                e.backup_path
+                    .clone()
+                    .map(|path| (format!("{}:{}", target.label, e.engine), path))
+            }));
+    }
+    // `recordHarnessVersionIfWritten(cwd)`: the root's config, whichever target wrote.
     if real_writes > 0 {
-        let record = view
+        let record = run
+            .view
             .read("navori.config.json")
             .map_or(HarnessRecord::Unreadable, |text| {
                 record_harness_version(&text, crate::STAMP_VERSION)
             });
         match &record {
             HarnessRecord::Recorded(text) => {
-                write_file_atomic(apply.fs, &repo_root.join("navori.config.json"), text)
+                write_file_atomic(apply.fs, &run.repo_root.join("navori.config.json"), text)
                     .map_err(RenderError::Record)?;
             }
             HarnessRecord::NonCanonical | HarnessRecord::Unreadable => {
-                stderr = format!("{}\n", i18n::harness_version_not_recorded(record.as_str()));
+                applied.stderr =
+                    format!("{}\n", i18n::harness_version_not_recorded(record.as_str()));
             }
             HarnessRecord::Unchanged => {}
         }
     }
-    Ok(Applied {
-        written: target_writes(&target),
-        backups,
-        files_applied,
-        files_dropped,
-        files_backup,
-        files_error: None,
-        stderr,
-    })
+    applied.written = plans.iter().map(target_writes).sum();
+    Ok(applied)
 }
 
-/// `buildBulkResolutions(plans, "accept-new")`: every conflicting block id.
+/// `prepareSyncApply` and its `commit()`: [`prepare_all`], then [`commit_all`].
+fn apply_pass(
+    apply: &mut Apply<'_>,
+    run: &Run<'_>,
+    forced: &Forced,
+    accepted: &[&SyncConflict],
+) -> Result<Applied, RenderError> {
+    let prepared = prepare_all(run, forced, accepted)?;
+    commit_all(apply, run, prepared)
+}
+
+/// `buildBulkResolutions(plans, "accept-new")` of one target: every conflicting block id.
 fn accept_new_ids(target: &TargetPlan) -> BTreeSet<String> {
     target
         .claude
@@ -736,35 +1202,99 @@ fn number(n: usize) -> JsValue {
     JsValue::Number(n as f64)
 }
 
-/// `buildSyncJson` for the root target.
+/// `{ label, path }` of each backup, in order.
+fn backups_json(backups: &[(String, String)]) -> JsValue {
+    JsValue::Array(
+        backups
+            .iter()
+            .map(|(label, path)| {
+                object(vec![
+                    ("label", JsValue::string(label)),
+                    ("path", JsValue::string(path)),
+                ])
+            })
+            .collect(),
+    )
+}
+
+/// `{ command: "sync", ok: false, reason, detail }`, compact, as one line.
+fn json_failure(
+    reason: &str,
+    detail: &str,
+    backups: Option<&[(String, String)]>,
+) -> Result<String, RenderError> {
+    let mut entries = vec![
+        ("command", JsValue::string("sync")),
+        ("ok", JsValue::Bool(false)),
+        ("reason", JsValue::string(reason)),
+        ("detail", JsValue::string(detail)),
+    ];
+    if let Some(backups) = backups {
+        entries.push(("backups", backups_json(backups)));
+    }
+    let text = object(entries).stringify(None).ok_or_else(|| {
+        RenderError::Thrown("sync: cannot serialize the --json result".to_owned())
+    })?;
+    Ok(format!("{text}\n"))
+}
+
+/// `--workspace` that cannot match (`sync.ts:196-211`): the localized text in the human mode (after
+/// the intro) or `{ command, ok: false, reason, detail }` in JSON, exit 1, nothing written.
+fn refuse_workspace(
+    json: bool,
+    clack: Clack,
+    lang: Lang,
+    name: &str,
+    error: &FilterError,
+) -> Result<SyncRun, RenderError> {
+    let reason = match error {
+        FilterError::RequiresMonorepo => i18n::workspace_requires_monorepo(lang).to_owned(),
+        FilterError::NotFound { known } => i18n::workspace_not_found(lang, name, known),
+    };
+    let stdout = if json {
+        json_failure(error.code(), &reason, None)?
+    } else {
+        format!("{}{}", clack.intro("navori sync"), clack.cancel(&reason))
+    };
+    Ok(SyncRun::Done {
+        stdout,
+        stderr: String::new(),
+        code: 1,
+    })
+}
+
+/// `buildSyncJson`: one entry per target, the conflicts of all of them, the declared workspaces
+/// missing on disk (#230) and the backups labelled `<label>:<engine>`.
 #[allow(
     clippy::too_many_arguments,
     reason = "the meta object of `buildSyncJson`, field for field"
 )]
 fn sync_json(
-    target: &TargetPlan,
+    run: &Run<'_>,
+    plans: &[TargetPlan],
     conflicts: &[SyncConflict],
-    resolved: &[String],
+    resolved: &[(String, String)],
     flags: SyncFlags,
     ok: bool,
     mode: &str,
     written_total: usize,
     backups: &[(String, String)],
 ) -> JsValue {
-    let pending = target_writes(target);
+    let pending: usize = plans.iter().map(target_writes).sum();
     // A skip (or conflict) whose file `--accept-new-files` just wrote is no longer one.
-    let still_skipped =
-        |rel: &str, resolvable: bool| !resolvable || !resolved.iter().any(|r| r == rel);
+    let still_skipped = |label: &str, rel: &str, resolvable: bool| {
+        !resolvable || !resolved.iter().any(|(l, r)| l == label && r == rel)
+    };
     let pair = |path: &str, status: &str| {
         object(vec![
             ("path", JsValue::string(path)),
             ("status", JsValue::string(status)),
         ])
     };
-    let skips = |skipped: &mut dyn Iterator<Item = &SkippedFile>| {
+    let skips = |label: &str, skipped: &mut dyn Iterator<Item = &SkippedFile>| {
         JsValue::Array(
             skipped
-                .filter(|s| still_skipped(&s.rel_path, s.resolution.is_some()))
+                .filter(|s| still_skipped(label, &s.rel_path, s.resolution.is_some()))
                 .map(|s| {
                     object(vec![
                         ("path", JsValue::string(&s.rel_path)),
@@ -779,88 +1309,99 @@ fn sync_json(
                 .collect(),
         )
     };
-    let engines = target
-        .extra_engines
+    let targets = run
+        .targets
         .iter()
-        .map(|engine| {
+        .zip(plans)
+        .map(|(target, plan)| {
+            let label = target.label.as_str();
+            let engines = plan
+                .extra_engines
+                .iter()
+                .map(|engine| {
+                    object(vec![
+                        ("engine", JsValue::string(&engine.engine)),
+                        (
+                            "written",
+                            JsValue::Array(
+                                engine
+                                    .written()
+                                    .into_iter()
+                                    .map(|(path, status)| pair(path, status))
+                                    .collect(),
+                            ),
+                        ),
+                        ("skipped", skips(label, &mut engine.skipped().into_iter())),
+                        (
+                            "warnings",
+                            JsValue::Array(
+                                engine
+                                    .warnings()
+                                    .iter()
+                                    .map(|w| JsValue::string(w))
+                                    .collect(),
+                            ),
+                        ),
+                    ])
+                })
+                .collect();
+            let claude = plan.claude.as_ref();
             object(vec![
-                ("engine", JsValue::string(&engine.engine)),
+                ("label", JsValue::string(label)),
+                (
+                    "claudeMd",
+                    JsValue::Array(
+                        claude
+                            .iter()
+                            .flat_map(|plan| plan.claude_md_entries.iter())
+                            .map(|(id, status)| {
+                                object(vec![
+                                    ("id", JsValue::string(id)),
+                                    ("status", JsValue::string(status.as_str())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ),
                 (
                     "written",
                     JsValue::Array(
-                        engine
-                            .written()
+                        claude
+                            .map(written)
+                            .unwrap_or_default()
                             .into_iter()
+                            .filter(|(path, _)| *path != "CLAUDE.md")
                             .map(|(path, status)| pair(path, status))
                             .collect(),
                     ),
                 ),
-                ("skipped", skips(&mut engine.skipped().into_iter())),
                 (
-                    "warnings",
+                    "skipped",
+                    skips(
+                        label,
+                        &mut claude.iter().flat_map(|plan| plan.skipped.iter()),
+                    ),
+                ),
+                (
+                    "updatesAvailable",
                     JsValue::Array(
-                        engine
-                            .warnings()
+                        claude
                             .iter()
-                            .map(|w| JsValue::string(w))
+                            .flat_map(|plan| plan.updates_available.iter())
+                            .map(|u| {
+                                object(vec![
+                                    ("id", JsValue::string(&u.id)),
+                                    ("fromVersion", JsValue::string(&u.from_version)),
+                                    ("toVersion", JsValue::string(&u.to_version)),
+                                ])
+                            })
                             .collect(),
                     ),
                 ),
+                ("engines", JsValue::Array(engines)),
             ])
         })
         .collect();
-    let claude = target.claude.as_ref();
-    let target = object(vec![
-        ("label", JsValue::string("root")),
-        (
-            "claudeMd",
-            JsValue::Array(
-                claude
-                    .iter()
-                    .flat_map(|plan| plan.claude_md_entries.iter())
-                    .map(|(id, status)| {
-                        object(vec![
-                            ("id", JsValue::string(id)),
-                            ("status", JsValue::string(status.as_str())),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "written",
-            JsValue::Array(
-                claude
-                    .map(written)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|(path, _)| *path != "CLAUDE.md")
-                    .map(|(path, status)| pair(path, status))
-                    .collect(),
-            ),
-        ),
-        (
-            "skipped",
-            skips(&mut claude.iter().flat_map(|plan| plan.skipped.iter())),
-        ),
-        (
-            "updatesAvailable",
-            JsValue::Array(
-                claude
-                    .iter()
-                    .flat_map(|plan| plan.updates_available.iter())
-                    .map(|u| {
-                        object(vec![
-                            ("id", JsValue::string(&u.id)),
-                            ("fromVersion", JsValue::string(&u.from_version)),
-                            ("toVersion", JsValue::string(&u.to_version)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        ("engines", JsValue::Array(engines)),
-    ]);
     let mut entries = vec![
         ("command", JsValue::string("sync")),
         ("ok", JsValue::Bool(ok)),
@@ -875,13 +1416,13 @@ fn sync_json(
             flags.bulk().map_or(JsValue::Null, JsValue::string),
         ),
         ("acceptNewFiles", JsValue::Bool(flags.accept_new_files)),
-        ("targets", JsValue::Array(vec![target])),
+        ("targets", JsValue::Array(targets)),
         (
             "conflicts",
             JsValue::Array(
                 conflicts
                     .iter()
-                    .filter(|c| c.block || still_skipped(&c.rel_path, c.bulk))
+                    .filter(|c| c.block || still_skipped(&c.label, &c.rel_path, c.bulk))
                     .map(|c| {
                         object(vec![
                             ("path", JsValue::string(&c.path)),
@@ -899,29 +1440,45 @@ fn sync_json(
                     .collect(),
             ),
         ),
-        ("orphanedWorkspaces", JsValue::Array(Vec::new())),
+        (
+            "orphanedWorkspaces",
+            JsValue::Array(run.orphaned.iter().map(|w| JsValue::string(w)).collect()),
+        ),
         ("pending", number(pending)),
         ("written", number(written_total)),
-        (
-            "backups",
-            JsValue::Array(
-                backups
-                    .iter()
-                    .map(|(label, path)| {
-                        object(vec![
-                            ("label", JsValue::string(label)),
-                            ("path", JsValue::string(path)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
+        ("backups", backups_json(backups)),
     ]);
     object(entries)
 }
 
-/// `syncCommand.run` on a solo-Claude root without workspaces, after the config was read.
-/// `apply` is used only when the run writes.
+/// `p.log.warn(orphanedWorkspaces(...))` of the human mode (#230); empty when none is missing.
+fn orphaned_warning(clack: Clack, lang: Lang, orphaned: &[String]) -> String {
+    if orphaned.is_empty() {
+        return String::new();
+    }
+    let list = orphaned
+        .iter()
+        .map(|w| format!("  \u{21e1} {w}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    clack.warn(&i18n::render_orphaned_workspaces(
+        lang,
+        orphaned.len(),
+        &list,
+    ))
+}
+
+/// Whether `prepareSyncApply` can bind the accepted whole file to its target's prepared apply.
+fn bindable_in(run: &Run<'_>, plans: &[TargetPlan], conflict: &SyncConflict) -> bool {
+    run.targets
+        .iter()
+        .position(|t| t.label == conflict.label)
+        .and_then(|i| plans.get(i))
+        .is_some_and(|plan| bindable(plan, conflict))
+}
+
+/// `syncCommand.run` over a root, and over its workspaces in a monorepo, after the config was
+/// read. `workspace` is `--workspace`. `apply` is used only when the run writes.
 ///
 /// # Errors
 /// [`RenderError`] where a step delegates before any write, or the TS throws.
@@ -934,32 +1491,44 @@ pub fn run_sync(
     config: &Config,
     repo_root: &Path,
     flags: SyncFlags,
+    workspace: Option<&str>,
     clack: Clack,
     apply: &mut Apply<'_>,
 ) -> Result<SyncRun, RenderError> {
     let lang = config.lang();
-    // `renderSyncTarget(target, true)`: the dry-run commit appends the Codex trust hint too.
-    let mut preview = plan(view, config, repo_root, BTreeSet::new())?;
-    append_codex_trust_hints(config, repo_root, &mut preview.extra_engines)?;
-    let conflicts = conflicts(&preview, view);
-    let pending = target_writes(&preview);
+    let run = match Run::resolve(view, config, repo_root, workspace)? {
+        Ok(run) => run,
+        Err(error) => {
+            return refuse_workspace(
+                flags.json,
+                clack,
+                lang,
+                workspace.unwrap_or_default(),
+                &error,
+            );
+        }
+    };
+    // `renderSyncTarget(target, true)` of every target, before anything is decided.
+    let preview = run.preview()?;
+    let conflicts = run.conflicts(&preview);
+    let pending: usize = preview.iter().map(target_writes).sum();
     let accept_files = flags.accept_new_files;
     // Accepting a file `prepareSyncApply` cannot bind throws in the TS: its run, before any output.
     if accept_files
         && (flags.apply || flags.yes)
         && conflicts
             .iter()
-            .any(|c| !c.block && c.bulk && !bindable(&preview, c))
+            .any(|c| !c.block && c.bulk && !bindable_in(&run, &preview, c))
     {
         return Ok(SyncRun::Delegate);
     }
     // `conflictsBlockYes`: a bulk mode answers everything; `--accept-new-files` only the files.
     let blocked_yes =
         flags.yes && flags.bulk().is_none() && conflicts.iter().any(|c| c.block || !accept_files);
-    let force_ids = if flags.accept_new {
-        accept_new_ids(&preview)
+    let forced = if flags.accept_new {
+        run.accept_new(&preview)
     } else {
-        BTreeSet::new()
+        Forced::new()
     };
     let resolvable_files: Vec<&SyncConflict> =
         conflicts.iter().filter(|c| !c.block && c.bulk).collect();
@@ -972,32 +1541,17 @@ pub fn run_sync(
         let mut stderr = String::new();
         if auto_apply && !blocked_yes {
             let accepted: &[&SyncConflict] = if accept_files { &resolvable_files } else { &[] };
-            let applied = apply_pass(apply, view, config, repo_root, force_ids, accepted)?;
+            let applied = apply_pass(apply, &run, &forced, accepted)?;
+            backups.extend(applied.files_backups);
             if let Some(detail) = applied.files_error {
                 // `{ command, ok: false, reason: "write-failed", detail, backups }`, compact.
-                let value = object(vec![
-                    ("command", JsValue::string("sync")),
-                    ("ok", JsValue::Bool(false)),
-                    ("reason", JsValue::string("write-failed")),
-                    ("detail", JsValue::string(&detail)),
-                    ("backups", JsValue::Array(Vec::new())),
-                ]);
-                let text = value.stringify(None).ok_or_else(|| {
-                    RenderError::Thrown("sync: cannot serialize the --json result".to_owned())
-                })?;
                 return Ok(SyncRun::Done {
-                    stdout: format!("{text}\n"),
+                    stdout: json_failure("write-failed", &detail, Some(&backups))?,
                     stderr: String::new(),
                     code: 1,
                 });
             }
-            backups.extend(applied.files_backup.map(|p| ("root:sync".to_owned(), p)));
-            backups.extend(
-                applied
-                    .backups
-                    .into_iter()
-                    .map(|(engine, p)| (format!("root:{engine}"), p)),
-            );
+            backups.extend(applied.backups);
             written_total = applied.files_applied.len() + applied.written;
             resolved = applied.files_applied;
             stderr = applied.stderr;
@@ -1010,6 +1564,7 @@ pub fn run_sync(
             "plan"
         };
         let value = sync_json(
+            &run,
             &preview,
             &conflicts,
             &resolved,
@@ -1032,7 +1587,11 @@ pub fn run_sync(
     }
 
     let mut out = clack.intro("navori sync");
-    out.push_str(&report(clack, lang, &preview, view));
+    for (target, plan) in run.targets.iter().zip(&preview) {
+        out.push_str(&target.read(view, |v| report(clack, lang, &target.label, plan, v)));
+    }
+    // #230: declared-but-deleted workspaces are reported before the up-to-date short-circuit.
+    out.push_str(&orphaned_warning(clack, lang, &run.orphaned));
     let done = |stdout: String, stderr: String, code: u8| {
         Ok(SyncRun::Done {
             stdout,
@@ -1103,24 +1662,24 @@ pub fn run_sync(
             )));
         }
         None if !auto_apply => {
-            return ask(
-                view, config, repo_root, flags, clack, out, &conflicts, &preview,
-            );
+            // F5 asks across targets; until then a run that would ask over several is the TS's.
+            if run.targets.len() > 1 {
+                return Ok(SyncRun::Delegate);
+            }
+            return ask(&run, flags, workspace, clack, out, &conflicts, &preview);
         }
         None => {}
     }
     let resolvable = conflicts.iter().filter(|c| !c.block && c.bulk).count();
     finish(
-        view,
-        config,
-        repo_root,
+        &run,
         apply,
         clack,
         out,
         Finish {
             flags,
             conflicts: &conflicts,
-            force_ids,
+            forced,
             accepted,
             answerable: resolvable,
             went_interactive: false,
@@ -1133,22 +1692,17 @@ pub fn run_sync(
 /// step that could still delegate has run before this returns (B1): the preview, the render with
 /// every block forced (the widest plan the answers can ask for) and the invariants of the
 /// questions. A late failure is an error that wrote nothing, never a delegation.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "the run's context, field for field, handed to the question builder"
-)]
 fn ask(
-    view: &dyn RepoView,
-    config: &Config,
-    repo_root: &Path,
+    run: &Run<'_>,
     flags: SyncFlags,
+    workspace: Option<&str>,
     clack: Clack,
     out: String,
     conflicts: &[SyncConflict],
-    preview: &TargetPlan,
+    preview: &[TargetPlan],
 ) -> Result<SyncRun, RenderError> {
-    let lang = config.lang();
-    plan(view, config, repo_root, accept_new_ids(preview))?;
+    let lang = run.config.lang();
+    run.plan_all(&run.accept_new(preview))?;
     let blocks: Vec<&SyncConflict> = conflicts.iter().filter(|c| c.block).collect();
     // `isInteractiveResolvableFile`: bulk-resolvable (`resolution`) or markerless replace.
     let files: Vec<&SyncConflict> = conflicts
@@ -1195,7 +1749,7 @@ fn ask(
         .iter()
         .map(|c| ResolverQuestion {
             preamble: preamble(
-                i18n::sync_conflict_header("root", &c.id),
+                i18n::sync_conflict_header(&c.label, &c.id),
                 format_line_diff(c.actual.as_deref(), c.proposed.as_deref()),
             ),
             message: i18n::sync_conflict_choice(lang, &c.id),
@@ -1211,7 +1765,7 @@ fn ask(
                 text.push_str(&clack.warn(&i18n::sync_markerless_file_warning(lang, &c.path)));
             }
             text.push_str(&preamble(
-                i18n::sync_file_conflict_header(lang, "root", &c.path),
+                i18n::sync_file_conflict_header(lang, &c.label, &c.path),
                 format_line_diff(c.basis.as_deref(), c.proposed.as_deref()),
             ));
             ResolverQuestion {
@@ -1236,6 +1790,7 @@ fn ask(
         resume: Box::new(SyncResume {
             flags,
             conflicts: conflicts.to_vec(),
+            workspace: workspace.map(str::to_owned),
         }),
     })
 }
@@ -1257,7 +1812,11 @@ pub fn resume(
     answers: &SyncAnswers,
 ) -> Result<SyncRun, RenderError> {
     let lang = config.lang();
-    let SyncResume { flags, conflicts } = resume;
+    let SyncResume {
+        flags,
+        conflicts,
+        workspace,
+    } = resume;
     if answers.gate == GateAnswer::Abort {
         return Ok(done(
             clack.cancel(i18n::common_aborted(lang)),
@@ -1271,7 +1830,7 @@ pub fn resume(
         .filter(|c| !c.block && c.proposed.is_some())
         .collect();
     let went_interactive = answers.gate == GateAnswer::Interactive;
-    let mut force_ids = BTreeSet::new();
+    let mut forced = Forced::new();
     let mut accepted: Vec<&SyncConflict> = Vec::new();
     let answerable = if went_interactive {
         if answers.accept_blocks.len() != blocks.len() || answers.accept_files.len() != files.len()
@@ -1281,13 +1840,16 @@ pub fn resume(
             ));
         }
         // Keep needs no instruction: the engine already refuses a hand-edited block.
-        force_ids.extend(
-            blocks
-                .iter()
-                .zip(&answers.accept_blocks)
-                .filter(|(_, accept)| **accept)
-                .map(|(c, _)| c.id.clone()),
-        );
+        for (conflict, _) in blocks
+            .iter()
+            .zip(&answers.accept_blocks)
+            .filter(|(_, accept)| **accept)
+        {
+            forced
+                .entry(conflict.label.clone())
+                .or_default()
+                .insert(conflict.id.clone());
+        }
         accepted.extend(
             files
                 .iter()
@@ -1299,17 +1861,21 @@ pub fn resume(
     } else {
         conflicts.iter().filter(|c| !c.block && c.bulk).count()
     };
+    // The targets the questions were asked over: the same inputs resolve the same ones.
+    let Ok(run) = Run::resolve(view, config, repo_root, workspace.as_deref())? else {
+        return Err(RenderError::Thrown(
+            "sync: the targets changed since the questions".to_owned(),
+        ));
+    };
     finish(
-        view,
-        config,
-        repo_root,
+        &run,
         apply,
         clack,
         String::new(),
         Finish {
             flags,
             conflicts: &conflicts,
-            force_ids,
+            forced,
             accepted,
             answerable,
             went_interactive,
@@ -1330,8 +1896,8 @@ fn done(stdout: String, stderr: String, code: u8) -> SyncRun {
 struct Finish<'a> {
     flags: SyncFlags,
     conflicts: &'a [SyncConflict],
-    /// The `CLAUDE.md` blocks to overwrite (`forceIds`).
-    force_ids: BTreeSet<String>,
+    /// The `CLAUDE.md` blocks to overwrite per target (`forceIds`).
+    forced: Forced,
     /// The whole files to replace, written with a backup before the engines commit.
     accepted: Vec<&'a SyncConflict>,
     /// How many whole files an answer was offered for (`answerableFiles`).
@@ -1350,24 +1916,22 @@ struct Finish<'a> {
     reason = "one function per tail of `syncCommand.run`, line for line"
 )]
 fn finish(
-    view: &dyn RepoView,
-    config: &Config,
-    repo_root: &Path,
+    run: &Run<'_>,
     apply: &mut Apply<'_>,
     clack: Clack,
     mut out: String,
-    run: Finish<'_>,
+    tail: Finish<'_>,
 ) -> Result<SyncRun, RenderError> {
-    let lang = config.lang();
+    let lang = run.config.lang();
     let Finish {
         flags,
         conflicts,
-        force_ids,
+        forced,
         accepted,
         answerable,
         went_interactive,
         asked,
-    } = run;
+    } = tail;
     let file_conflicts: Vec<&SyncConflict> = conflicts.iter().filter(|c| !c.block).collect();
     let remain = file_conflicts.len() - answerable;
     if remain > 0 {
@@ -1387,7 +1951,7 @@ fn finish(
     if kept_resolvable > 0 {
         out.push_str(&clack.warn(&i18n::sync_file_conflicts_kept(lang, kept_resolvable)));
     }
-    let applied = match apply_pass(apply, view, config, repo_root, force_ids, &accepted) {
+    let applied = match apply_pass(apply, run, &forced, &accepted) {
         Ok(applied) => applied,
         // Before any write and before any question: still the TS's run.
         Err(RenderError::Delegate) if !asked => return Ok(SyncRun::Delegate),
@@ -1407,23 +1971,24 @@ fn finish(
     for path in &applied.files_dropped {
         out.push_str(&clack.warn(&i18n::sync_file_changed_since_diff(lang, path)));
     }
+    for (label, backup) in &applied.files_backups {
+        out.push_str(&clack.message(&format!("{} [{label}] {backup}", i18n::BACKUP_LABEL)));
+    }
+    // A replaced markerless file survives only in the backup: say where.
+    if file_conflicts.iter().filter(|c| c.markerless).any(|c| {
+        applied
+            .files_applied
+            .iter()
+            .any(|(label, rel)| *label == c.label && *rel == c.rel_path)
+    }) {
+        out.push_str(&clack.message(i18n::sync_markerless_backup_hint(lang)));
+    }
     if let Some(error) = &applied.files_error {
         out.push_str(&clack.cancel(error));
         return Ok(done(out, String::new(), 1));
     }
-    if let Some(backup) = &applied.files_backup {
-        out.push_str(&clack.message(&format!("{} [root:sync] {backup}", i18n::BACKUP_LABEL)));
-    }
-    // A replaced markerless file survives only in the backup: say where.
-    if file_conflicts
-        .iter()
-        .filter(|c| c.markerless)
-        .any(|c| applied.files_applied.contains(&c.rel_path))
-    {
-        out.push_str(&clack.message(i18n::sync_markerless_backup_hint(lang)));
-    }
-    for (engine, backup) in &applied.backups {
-        out.push_str(&clack.message(&format!("{} [root:{engine}] {backup}", i18n::BACKUP_LABEL)));
+    for (label, backup) in &applied.backups {
+        out.push_str(&clack.message(&format!("{} [{label}] {backup}", i18n::BACKUP_LABEL)));
     }
     let written_total = applied.files_applied.len() + applied.written;
     let kept = if flags.accept_new {
@@ -1574,6 +2139,7 @@ mod tests {
                 &self.config,
                 &self.root,
                 flags,
+                None,
                 CLACK,
                 &mut apply,
             )
@@ -1929,6 +2495,459 @@ mod tests {
             repo.tree()?,
             "a run decided before the question wrote"
         );
+        Ok(())
+    }
+
+    /// A rendered monorepo with the workspaces `api` (Express and Hono) and `web`.
+    struct Mono {
+        dir: PathBuf,
+        root: PathBuf,
+        config: Config,
+    }
+
+    impl Mono {
+        fn config_text(harness: &str, engines: &str) -> String {
+            format!(
+                r#"{{"name":"demo","preset":"custom","engines":[{engines}],"language":"en","harnessVersion":"0.11.0","plugins":{{"tgrep":{{"enabled":true}}}},"monorepo":{{"enabled":true,"tool":"npm","workspaces":[{{"name":"api","path":"apps/api","libraries":["hono"],"preset":"express"}},{{"name":"web","path":"apps/web"}}],"workspaceHarness":"{harness}"}}}}"#
+            )
+        }
+
+        /// The text in the shape `navori` writes it (2 spaces, a final newline), the one
+        /// `recordHarnessVersion` edits in place.
+        fn canonical(text: &str) -> Result<String, Box<dyn std::error::Error>> {
+            let value = crate::js_json::parse(text).ok_or("config json")?;
+            Ok(format!(
+                "{}\n",
+                value.stringify(Some(2)).ok_or("stringify")?
+            ))
+        }
+
+        fn rendered(
+            name: &str,
+            harness: &str,
+            engines: &str,
+        ) -> Result<Self, Box<dyn std::error::Error>> {
+            let dir = std::env::temp_dir().join(format!(
+                "navori-core-sync-mono-{name}-{}",
+                std::process::id()
+            ));
+            if dir.exists() {
+                std::fs::remove_dir_all(&dir)?;
+            }
+            let root = dir.join("repo");
+            for ws in ["apps/api", "apps/web"] {
+                std::fs::create_dir_all(root.join(ws))?;
+            }
+            let bytes = Self::canonical(&Self::config_text(harness, engines))?;
+            std::fs::write(root.join("navori.config.json"), &bytes)?;
+            let config = config::read(bytes.as_bytes()).map_err(|_| "config")?;
+            let mono = Self { dir, root, config };
+            let mut fs = RealFs::default();
+            let mut backups = BackupStore::new(Ok(mono.dir.join("backups")), 1);
+            let now = local_now();
+            let mut apply = Apply {
+                fs: &mut fs,
+                backups: &mut backups,
+                now: &now,
+            };
+            let options = RenderOptions {
+                workspaces: WorkspaceMode::Full,
+                ..RenderOptions::default()
+            };
+            run_render(
+                &DiskView(&mono.root),
+                &mono.config,
+                &mono.root,
+                &options,
+                Some(&mut apply),
+            )
+            .map_err(|e| e.message())?;
+            Ok(mono)
+        }
+
+        fn read(&self, rel: &str) -> Result<String, Box<dyn std::error::Error>> {
+            Ok(std::fs::read_to_string(self.root.join(rel))?)
+        }
+
+        fn tree(&self) -> Result<Tree, Box<dyn std::error::Error>> {
+            let mut out = Tree::new();
+            let mut stack = vec![self.dir.clone()];
+            while let Some(dir) = stack.pop() {
+                for entry in std::fs::read_dir(&dir)? {
+                    let path = entry?.path();
+                    if path.is_dir() {
+                        stack.push(path);
+                    } else {
+                        out.insert(path.clone(), std::fs::read(&path)?);
+                    }
+                }
+            }
+            Ok(out)
+        }
+
+        fn run(&self, flags: SyncFlags, workspace: Option<&str>) -> Result<SyncRun, String> {
+            let mut fs = RealFs::default();
+            let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
+            let now = local_now();
+            let mut apply = Apply {
+                fs: &mut fs,
+                backups: &mut backups,
+                now: &now,
+            };
+            run_sync(
+                &DiskView(&self.root),
+                &self.config,
+                &self.root,
+                flags,
+                workspace,
+                CLACK,
+                &mut apply,
+            )
+            .map_err(err)
+        }
+    }
+
+    impl Drop for Mono {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn settled(run: SyncRun) -> Result<(String, String, u8), String> {
+        match run {
+            SyncRun::Done {
+                stdout,
+                stderr,
+                code,
+            } => Ok((stdout, stderr, code)),
+            other => Err(format!("expected Done, got {other:?}")),
+        }
+    }
+
+    fn err(error: RenderError) -> String {
+        format!("{error:?}")
+    }
+
+    const PLAN: SyncFlags = SyncFlags {
+        dry_run: false,
+        apply: false,
+        yes: false,
+        json: false,
+        accept_new: false,
+        keep_mine: false,
+        accept_new_files: false,
+        interactive: false,
+    };
+    const APPLY: SyncFlags = SyncFlags {
+        apply: true,
+        ..PLAN
+    };
+    const JSON: SyncFlags = SyncFlags { json: true, ..PLAN };
+
+    // Covers: R2 (B2)
+    #[test]
+    fn a_target_that_delegates_in_the_apply_leaves_the_disk_intact() -> TestResult {
+        let mono = Mono::rendered("b2", "full", r#""claude""#)?;
+        // The root has a write pending; the last workspace is handed the root's config with its
+        // monorepo still in it and no workspaces mode, a step only the TS answers that the root
+        // and the first workspace do not share.
+        std::fs::remove_file(mono.root.join(FILE_MISSING))?;
+        let view = DiskView(&mono.root);
+        let mut run = match Run::resolve(&view, &mono.config, &mono.root, None).map_err(err)? {
+            Ok(run) => run,
+            Err(_) => return Err("the targets did not resolve".into()),
+        };
+        assert_eq!(run.targets.len(), 3, "root and two workspaces");
+        let healthy = (
+            run.targets[2].config.clone(),
+            run.targets[2].options.clone(),
+        );
+        run.targets[2].config = mono.config.clone();
+        run.targets[2].options.workspaces = WorkspaceMode::Refuse;
+        let before = mono.tree()?;
+        let mut fs = RealFs::default();
+        let mut backups = BackupStore::new(Ok(mono.dir.join("backups")), 1);
+        let now = local_now();
+        let mut apply = Apply {
+            fs: &mut fs,
+            backups: &mut backups,
+            now: &now,
+        };
+        let result = apply_pass(&mut apply, &run, &Forced::new(), &[]);
+        assert!(
+            matches!(result, Err(RenderError::Delegate)),
+            "the second workspace must delegate"
+        );
+        assert_eq!(
+            before,
+            mono.tree()?,
+            "the root was written before the workspace delegated"
+        );
+        // The same run with that workspace as it is writes what is pending.
+        (run.targets[2].config, run.targets[2].options) = healthy;
+        let applied =
+            apply_pass(&mut apply, &run, &Forced::new(), &[]).map_err(|e| format!("{e:?}"))?;
+        assert!(applied.written >= 1, "{}", applied.written);
+        assert!(mono.root.join(FILE_MISSING).is_file());
+        Ok(())
+    }
+
+    // Covers: R2
+    #[test]
+    fn the_root_claude_gets_the_hoists_but_no_prune_candidate_and_workspaces_never_prune()
+    -> TestResult {
+        let mono = Mono::rendered("targets", "root", r#""claude","codex""#)?;
+        let view = DiskView(&mono.root);
+        let Ok(run) = Run::resolve(&view, &mono.config, &mono.root, None).map_err(err)? else {
+            return Err("the targets did not resolve".into());
+        };
+        let labels: Vec<&str> = run.targets.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["root", "workspace:api", "workspace:web"]);
+        let root = &run.targets[0].options;
+        let claude = root.root_hoist.as_ref().ok_or("no Claude hoist")?;
+        let codex = root.codex_root_hoist.as_ref().ok_or("no Codex hoist")?;
+        assert!(
+            !claude.skills.is_empty(),
+            "the root hoists for the workspaces"
+        );
+        assert!(
+            claude.prune_candidates.is_empty(),
+            "sync never prunes the root's Claude"
+        );
+        assert!(
+            !codex.prune_candidates.is_empty(),
+            "Codex receives the candidates of its own scan"
+        );
+        for target in &run.targets[1..] {
+            let options = &target.options;
+            assert!(!options.workspace_skills.as_ref().ok_or("claude")?.prune);
+            assert!(
+                !options
+                    .codex_workspace_skills
+                    .as_ref()
+                    .ok_or("codex")?
+                    .prune
+            );
+            assert!(options.root_hoist.is_none());
+        }
+        // `--workspace` renders no root, and a name that is not declared is not a target.
+        let Ok(one) = Run::resolve(&view, &mono.config, &mono.root, Some("web")).map_err(err)?
+        else {
+            return Err("web did not resolve".into());
+        };
+        assert_eq!(one.targets.len(), 1);
+        assert_eq!(one.targets[0].label, "workspace:web");
+        assert!(matches!(
+            Run::resolve(&view, &mono.config, &mono.root, Some("nada")).map_err(err)?,
+            Err(FilterError::NotFound { .. })
+        ));
+        Ok(())
+    }
+
+    // Covers: R2
+    #[test]
+    fn a_declared_workspace_missing_on_disk_is_reported_and_never_resurrected() -> TestResult {
+        let mono = Mono::rendered("orphan", "full", r#""claude""#)?;
+        std::fs::remove_dir_all(mono.root.join("apps/web"))?;
+        let before = mono.tree()?;
+        let (stdout, _, code) = match mono.run(
+            SyncFlags {
+                dry_run: true,
+                ..APPLY
+            },
+            None,
+        )? {
+            SyncRun::Done {
+                stdout,
+                stderr,
+                code,
+            } => (stdout, stderr, code),
+            other => return Err(format!("expected Done, got {other:?}").into()),
+        };
+        assert_eq!(code, 0);
+        assert!(stdout.contains("apps/web"), "{stdout}");
+        assert!(stdout.contains("missing on disk"), "{stdout}");
+        assert!(!stdout.contains("workspace:web"), "{stdout}");
+        let SyncRun::Done { stdout: json, .. } = mono.run(JSON, None)? else {
+            return Err("expected Done".into());
+        };
+        assert!(
+            json.contains("\"orphanedWorkspaces\": [\n    \"apps/web\"\n  ]"),
+            "{json}"
+        );
+        assert!(json.contains("\"label\": \"workspace:api\""), "{json}");
+        assert!(!json.contains("workspace:web"), "{json}");
+        assert_eq!(before, mono.tree()?, "a sync recreated what was deleted");
+        Ok(())
+    }
+
+    // Covers: R2
+    #[test]
+    fn workspace_errors_match_the_ts_in_human_and_json() -> TestResult {
+        let mono = Mono::rendered("errors", "full", r#""claude""#)?;
+        let before = mono.tree()?;
+        let SyncRun::Done {
+            stdout,
+            stderr,
+            code,
+        } = mono.run(APPLY, Some("nada"))?
+        else {
+            return Err("expected Done".into());
+        };
+        assert_eq!((code, stderr.as_str()), (1, ""));
+        assert!(stdout.contains("navori sync"), "{stdout}");
+        assert!(
+            stdout.contains("Workspace 'nada' not found. Known: api, web"),
+            "{stdout}"
+        );
+        let SyncRun::Done { stdout, code, .. } = mono.run(JSON, Some("nada"))? else {
+            return Err("expected Done".into());
+        };
+        assert_eq!(code, 1);
+        assert_eq!(
+            stdout,
+            "{\"command\":\"sync\",\"ok\":false,\"reason\":\"workspace-not-found\",\"detail\":\"Workspace 'nada' not found. Known: api, web\"}\n"
+        );
+        // A repo with no monorepo has no workspace to name.
+        let repo = Repo::rendered("no-monorepo")?;
+        let outcome = {
+            let mut fs = RealFs::default();
+            let mut backups = BackupStore::new(Ok(repo.dir.join("backups")), 1);
+            let now = local_now();
+            let mut apply = Apply {
+                fs: &mut fs,
+                backups: &mut backups,
+                now: &now,
+            };
+            run_sync(
+                &DiskView(&repo.root),
+                &repo.config,
+                &repo.root,
+                JSON,
+                Some("api"),
+                CLACK,
+                &mut apply,
+            )
+            .map_err(err)?
+        };
+        let (stdout, _, code) = settled(outcome)?;
+        assert_eq!(code, 1);
+        assert!(
+            stdout.contains("\"reason\":\"workspace-requires-monorepo\""),
+            "{stdout}"
+        );
+        assert_eq!(before, mono.tree()?, "an error wrote something");
+        Ok(())
+    }
+
+    // Covers: R2 (C1)
+    #[test]
+    fn harness_version_is_recorded_on_the_root_when_only_a_workspace_writes() -> TestResult {
+        let mono = Mono::rendered("record", "full", r#""claude""#)?;
+        let web_hook = "apps/web/.claude/hooks/subagent-stop-handoff.sh";
+        std::fs::remove_file(mono.root.join(web_hook))?;
+        // The render recorded the current version; an older one is what a sync must bring up.
+        let recorded = mono.read("navori.config.json")?;
+        std::fs::write(
+            mono.root.join("navori.config.json"),
+            recorded.replace(crate::STAMP_VERSION, "0.11.0"),
+        )?;
+        let before = mono.read("navori.config.json")?;
+        assert!(before.contains("0.11.0"), "{before}");
+        let (stdout, _, code) = settled(mono.run(APPLY, Some("web"))?)?;
+        assert_eq!(code, 0, "{stdout}");
+        assert!(
+            mono.root.join(web_hook).is_file(),
+            "the workspace was not synced"
+        );
+        let after = mono.read("navori.config.json")?;
+        assert_ne!(before, after, "the version was not recorded");
+        assert!(after.contains(crate::STAMP_VERSION), "{after}");
+        // Nothing written: nothing recorded.
+        let again = mono.read("navori.config.json")?;
+        let (_, _, code) = settled(mono.run(APPLY, Some("web"))?)?;
+        assert_eq!(code, 0);
+        assert_eq!(again, mono.read("navori.config.json")?);
+        Ok(())
+    }
+
+    // Covers: R2
+    #[test]
+    fn conflicts_carry_their_target_and_the_prefix_outside_the_root() -> TestResult {
+        let mono = Mono::rendered("labels", "full", r#""claude""#)?;
+        // `idioma-rol` is the root's; the workspace's own context block is `contexto-monorepo`.
+        for (rel, id) in [
+            ("CLAUDE.md", "idioma-rol"),
+            ("apps/web/CLAUDE.md", "contexto-monorepo"),
+        ] {
+            let close = format!("<!-- /navori:managed id=\"{id}\" -->");
+            let text = mono.read(rel)?;
+            std::fs::write(
+                mono.root.join(rel),
+                text.replacen(&close, &format!("mine in {rel}\n{close}"), 1),
+            )?;
+        }
+        let SyncRun::Done { stdout, .. } = mono.run(JSON, None)? else {
+            return Err("expected Done".into());
+        };
+        assert!(
+            stdout.contains("\"path\": \"CLAUDE.md (idioma-rol)\""),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("\"path\": \"[workspace:web] CLAUDE.md (contexto-monorepo)\""),
+            "{stdout}"
+        );
+        let human = SyncFlags {
+            dry_run: true,
+            ..APPLY
+        };
+        let SyncRun::Done { stdout, .. } = mono.run(human, None)? else {
+            return Err("expected Done".into());
+        };
+        for title in [
+            "Plan [root]:",
+            "Plan [workspace:api]:",
+            "Plan [workspace:web]:",
+        ] {
+            assert!(stdout.contains(title), "{title}: {stdout}");
+        }
+        assert!(stdout.contains("2 conflict(s)"), "{stdout}");
+        // `--yes` stops on the unanswered conflicts of both targets.
+        let yes = SyncFlags {
+            yes: true,
+            apply: false,
+            ..APPLY
+        };
+        let (stdout, _, code) = settled(mono.run(yes, None)?)?;
+        assert_eq!(code, 1);
+        assert!(
+            stdout
+                .contains("- [workspace:web] CLAUDE.md (contexto-monorepo): managed block edited"),
+            "{stdout}"
+        );
+        Ok(())
+    }
+
+    // Covers: R2 (C2)
+    #[test]
+    fn a_run_that_would_ask_over_several_targets_delegates_before_any_output() -> TestResult {
+        let mono = Mono::rendered("ask", "full", r#""claude""#)?;
+        std::fs::remove_file(mono.root.join(FILE_MISSING))?;
+        std::fs::remove_file(
+            mono.root
+                .join("apps/web/.claude/hooks/subagent-stop-handoff.sh"),
+        )?;
+        let before = mono.tree()?;
+        let bare = SyncFlags::default();
+        assert_eq!(mono.run(bare, None)?, SyncRun::Delegate);
+        assert_eq!(before, mono.tree()?);
+        // One target asks natively, labelled with its own target.
+        let SyncRun::Ask { questions, .. } = mono.run(bare, Some("web"))? else {
+            return Err("expected the single target to ask".into());
+        };
+        assert!(matches!(questions.gate, SyncGate::Confirm { .. }));
+        assert_eq!(before, mono.tree()?);
         Ok(())
     }
 }

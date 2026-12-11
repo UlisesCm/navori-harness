@@ -591,4 +591,57 @@ mod tests {
         );
         assert_eq!(placed[1].1, "api-manual-openai-policy");
     }
+
+    /// `sub_block_body` leaves out what `codexSubBlockBody` applies besides the interpolation:
+    /// `conditionOrchestration` and `pluginExtraVars`. The second returns `{}` in the TS
+    /// (`plugin-extra-vars.ts:18`); the first changes bytes only for a `navori:if` marker, and
+    /// plugins are embedded, so what could reach a skill's sub-block is the bundled set. If a
+    /// plugin skill aimed at a skill ever carries a marker, port `conditionOrchestration` into
+    /// `sub_block_body` before it ships, or a pristine copy would be judged modified.
+    #[test]
+    fn no_bundled_plugin_skill_aimed_at_a_skill_carries_condition_markers() {
+        let mut checked = 0;
+        for (path, bytes) in crate::render::assets::under("packages/plugins/") {
+            let Some(id) = path
+                .strip_prefix("packages/plugins/")
+                .and_then(|rest| rest.strip_suffix("/plugin.json"))
+            else {
+                continue;
+            };
+            let manifest = std::str::from_utf8(bytes)
+                .ok()
+                .and_then(crate::js_json::parse)
+                .expect("a plugin manifest parses");
+            let JsValue::Object(manifest) = manifest else {
+                continue;
+            };
+            let Some(JsValue::Array(skills)) = manifest.get("skills") else {
+                continue;
+            };
+            for skill in skills {
+                let JsValue::Object(skill) = skill else {
+                    continue;
+                };
+                let (Some(JsValue::String(file)), Some(JsValue::String(into))) =
+                    (skill.get("file"), skill.get("injectInto"))
+                else {
+                    continue;
+                };
+                let (Some(file), Some(into)) = (file.to_rust(), into.to_rust()) else {
+                    continue;
+                };
+                if skill_inject_target(&into).is_none() {
+                    continue;
+                }
+                let text = crate::render::assets::plugin(id, &file).expect("the asset is bundled");
+                let text = std::str::from_utf8(text).expect("utf-8");
+                assert!(
+                    !text.contains("navori:if"),
+                    "{id}/{file} is aimed at {into} and carries a condition marker"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no plugin skill is aimed at a skill");
+    }
 }

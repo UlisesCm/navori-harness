@@ -1091,18 +1091,37 @@ fn plan_engine_skills(
     })
 }
 
+/// A declared workspace ready to plan: the entry, its directory, its effective config and its
+/// place in the tree (`effectiveConfigForWorkspace`, `buildMonorepoContext`).
+pub(crate) type WorkspaceTarget = (Workspace, PathBuf, Config, MonorepoContext);
+
+/// The [`WorkspaceTarget`] of `workspace` in the monorepo at `repo_root`.
+pub(crate) fn workspace_target(
+    config: &Config,
+    repo_root: &Path,
+    workspace: Workspace,
+) -> WorkspaceTarget {
+    let cwd = repo_root.join(&workspace.path);
+    let ws_config = Config {
+        data: effective_config_for_workspace(&config.data, &workspace),
+        warnings: Vec::new(),
+    };
+    let context = build_monorepo_context(&config.data, &workspace);
+    (workspace, cwd, ws_config, context)
+}
+
 /// What an engine's workspace-skill decision hands the run: the pure decision, and the root's
 /// hoists and prune candidates resolved to the units the root renders.
-struct EngineDecision {
+pub(crate) struct EngineDecision {
     /// `decideEngineWorkspaceSkills`: omissions per workspace path, the blocked hoists, …
     decision: WorkspaceSkillDecision<JsValue>,
     /// `rootHoist` of the root target.
-    root_hoist: RootHoist,
+    pub(crate) root_hoist: RootHoist,
 }
 
 impl EngineDecision {
     /// The ids a workspace must not write.
-    fn omitted_of(&self, path: &str) -> BTreeSet<String> {
+    pub(crate) fn omitted_of(&self, path: &str) -> BTreeSet<String> {
         self.decision.omitted_of(path).cloned().unwrap_or_default()
     }
 }
@@ -1118,12 +1137,12 @@ impl EngineDecision {
 /// # Errors
 /// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced, or a hoist's
 /// source skill is not in the pool of plans.
-fn decide_engine_skills(
+pub(crate) fn decide_engine_skills(
     engine: SkillEngine,
     view: &dyn RepoView,
     config: &Config,
     repo_root: &Path,
-    existing: &[(Workspace, PathBuf, Config, MonorepoContext)],
+    existing: &[WorkspaceTarget],
     all_declared: &[Workspace],
     root_rendered: bool,
 ) -> Result<EngineDecision, RenderError> {
@@ -1496,15 +1515,7 @@ pub fn run_render(
     } else {
         Vec::new()
     };
-    let make_target = |workspace: Workspace| {
-        let cwd = repo_root.join(&workspace.path);
-        let ws_config = Config {
-            data: effective_config_for_workspace(&config.data, &workspace),
-            warnings: Vec::new(),
-        };
-        let context = build_monorepo_context(&config.data, &workspace);
-        (workspace, cwd, ws_config, context)
-    };
+    let make_target = |workspace: Workspace| workspace_target(config, repo_root, workspace);
     // The match of `--workspace`, which the TS renders even when its directory is gone.
     let only_target = match only {
         Some(name) => Some(
