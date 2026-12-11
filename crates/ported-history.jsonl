@@ -79,3 +79,4 @@
 {"date":"2026-12-10","op":"port","id":"init","reason":"init --yes, --recommended y --full nativos; el wizard, --no-render y --pre-commit-hook siguen delegando (0068 M2)","pr":2005}
 {"date":"2026-12-10","op":"port","id":"init","reason":"init interactivo nativo (wizard, adopcion coexist/replace con backup, --no-render, --render y --pre-commit-hook); delega solo un monorepo con workspaces hasta 0078 (0068 M3)","pr":2011}
 {"date":"2026-12-10","op":"resign","id":"plan-gate","reason":"retiro de audit: el gate decide nativo con identidad de sesión y log viejo, sin delegar al TS","pr":2018}
+{"date":"2026-12-10","op":"unport","id":"audit","reason":"audit retirado: navori audit con cualquier argv responde nativo (exit 1, una linea en stderr) antes del manifiesto y ya no delega al TS","pr":2018}

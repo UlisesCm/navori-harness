@@ -41,8 +41,6 @@
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["update"], "flags": ["cwd", "yes", "dry-run", "config-only", "cli-only"] },
-    { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
-    { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["gate", "full"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["gate", "foreign"], "flags": ["cwd"] },
