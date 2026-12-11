@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:e1212ad799c5b80f09d6c282f0cb6e46926c3215a3ed4aa3842a9e547ebb759d impl=sha256:d6bd9c9b65f5e811cf7a3815cd8c50c482484361c2c0b740a71b8d6509089a39
-# navori:managed start id="model-advisor-base" hash="f63ffced" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:9ff1f483b4553bfa9aa225ad7175107a22a6d53bb715d0ae4b23232a76870580 impl=sha256:bc1ad2101a8d70de11ed0e14be4f88bba2a83dcb4f83537822700c1ad6d4229c
+# navori:managed start id="model-advisor-base" hash="74d7ae9a" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -16,104 +16,13 @@ fi
 # navori:native-runtime end
 #
 # Startup/lifecycle modes advise the main session; `/model` remains the user's
-# explicit switch path. The fixed Codex PreToolUse mode rewrites future child
-# arguments or denies recoverable failures. No mode writes project config or profiles.
+# explicit switch path. No mode writes project config or profiles.
 set -euo pipefail
 
 payload=$(cat 2>/dev/null) || payload=""
 mode=${1:-}
 
 nv_payload_fields=""
-
-# Fixed native argument rewrite, before the advisory subagent skip. Recoverable
-# failures deny; an outer host timeout/crash can fail open and remains uncertain.
-if [ "$mode" = "codex-pretool-profile" ]; then
-  if [ "${#payload}" -gt 1048576 ]; then
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"profile-hook-input-too-large; effective-selection-pending"}}'
-    exit 0
-  fi
-  profile_exit=0
-  profile_output=$(node 3<<<"$payload" <<'PROFILE_NODE'
-const { spawn } = require("node:child_process");
-const rawPayload = require("node:fs").readFileSync(3, "utf8");
-const deny = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "profile-hook-cli-unavailable-or-invalid; effective-selection-pending" } };
-let child;
-let timer;
-let finished = false;
-const finish = (value, code) => {
-  if (finished) return;
-  finished = true;
-  clearTimeout(timer);
-  if (child?.pid) {
-    try { process.kill(-child.pid, "SIGKILL"); } catch { child.kill("SIGKILL"); }
-  }
-  process.stdout.write(JSON.stringify(value) + "\n");
-  process.exitCode = code;
-};
-let original;
-try { original = JSON.parse(rawPayload); }
-catch { finish(deny, 2); }
-if (!finished) {
-  const bytes = Buffer.byteLength(rawPayload);
-  if (bytes > 1024 * 1024) finish(deny, 2);
-  else {
-    child = spawn("navori", ["codex", "profile", "hook"], { detached: true, stdio: ["pipe", "pipe", "pipe"] });
-    const chunks = [];
-    let size = 0;
-    timer = setTimeout(() => finish(deny, 2), 11_000);
-    child.once("error", () => finish(deny, 2));
-    child.stdin.on("error", () => finish(deny, 2));
-    child.stdout.on("data", chunk => {
-      size += chunk.length;
-      if (size > 1024 * 1024) finish(deny, 2);
-      else chunks.push(chunk);
-    });
-    // Audit belongs on stderr; do not forward untrusted CLI diagnostics/payloads.
-    child.stderr.on("data", () => {});
-    child.once("close", (code, signal) => {
-      if (finished) return;
-      if (code !== 0 || signal) return finish(deny, 2);
-      try {
-        const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-        if (result !== null && typeof result === "object" && !Array.isArray(result) && Object.getPrototypeOf(result) === Object.prototype && Object.keys(result).length === 0) return finish({}, 3);
-        const output = result?.hookSpecificOutput;
-        if (output?.hookEventName !== "PreToolUse") return finish(deny, 2);
-        if (output.permissionDecision === "deny" && typeof output.permissionDecisionReason === "string") return finish({ hookSpecificOutput: output }, 2);
-        const updated = output.updatedInput;
-        const input = original?.tool_input;
-        const plain = value => value !== null && typeof value === "object" && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
-        const exact = (value, keys) => plain(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-        const profile = result.navoriProfile;
-        if (output.permissionDecision !== "allow" || !plain(output) || Object.keys(output).some(key => !["hookEventName", "permissionDecision", "permissionDecisionReason", "updatedInput", "additionalContext"].includes(key)) || (output.additionalContext !== undefined && typeof output.additionalContext !== "string") || (output.permissionDecisionReason !== undefined && typeof output.permissionDecisionReason !== "string") || !plain(updated) || !plain(input) || !exact(result, ["hookSpecificOutput", "navoriProfile"]) || !exact(profile, ["version", "role", "model", "effort"]) || profile.version !== 1 || typeof profile.role !== "string" || !profile.role || profile.role !== input.agent_type) return finish(deny, 2);
-        for (const [field, key] of [["model", "model"], ["effort", "reasoning_effort"]]) {
-          const choice = profile[field];
-          if (choice?.kind === "set") {
-            if (!exact(choice, ["kind", "value"]) || typeof choice.value !== "string" || !choice.value || updated[key] !== choice.value) return finish(deny, 2);
-          } else if (!exact(choice, ["kind"]) || choice.kind !== "inherit" || Object.hasOwn(input, key) || Object.hasOwn(updated, key)) return finish(deny, 2);
-        }
-        const keys = new Set([...Object.keys(input), ...Object.keys(updated)]);
-        for (const key of keys) {
-          if (key === "model" || key === "reasoning_effort") continue;
-          if (JSON.stringify(input[key]) !== JSON.stringify(updated[key])) return finish(deny, 2);
-        }
-        finish({ hookSpecificOutput: output }, 0);
-      } catch { finish(deny, 2); }
-    });
-    child.stdin.end(rawPayload);
-  }
-}
-PROFILE_NODE
-  ) || profile_exit=$?
-  # Capture first: a missing/fatal/signaled supervisor cannot leak a partial
-  # response or append a second JSON document after an already valid denial.
-  if [ -n "$profile_output" ] && { [ "$profile_exit" -eq 0 ] || [ "$profile_exit" -eq 2 ] || [ "$profile_exit" -eq 3 ]; }; then
-    printf '%s\n' "$profile_output"
-  else
-    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"profile-hook-supervisor-unavailable; effective-selection-pending"}}'
-    profile_exit=2
-  fi
-  exit 0
-fi
 
 # `Stop` fires for the main agent, but a session started with `--agent` carries
 # `agent_type`, and any payload with `agent_id` belongs to a subagent: neither
