@@ -4827,6 +4827,44 @@ impl Init {
         }
     }
 
+    /// `monorepoDetectedTitle`.
+    #[must_use]
+    pub fn monorepo_detected_title(self) -> &'static str {
+        self.pick(
+            "Workspaces detectados en el monorepo:",
+            "Workspaces detected in the monorepo:",
+        )
+    }
+
+    /// `monorepoAddPrompt`.
+    #[must_use]
+    pub fn monorepo_add_prompt(self, count: usize) -> String {
+        if self.es() {
+            format!("¿Agregar {count} workspace(s) a monorepo.workspaces[]?")
+        } else {
+            format!("Add {count} workspace(s) to monorepo.workspaces[]?")
+        }
+    }
+
+    /// `monorepoUseSuggested`.
+    #[must_use]
+    pub fn monorepo_use_suggested(self) -> &'static str {
+        self.pick(
+            "¿Usar el preset sugerido en cada workspace?",
+            "Use the suggested preset for every workspace?",
+        )
+    }
+
+    /// `monorepoPresetFor`.
+    #[must_use]
+    pub fn monorepo_preset_for(self, path: &str) -> String {
+        if self.es() {
+            format!("Preset para {path}")
+        } else {
+            format!("Preset for {path}")
+        }
+    }
+
     /// `claudeEngineMissingWarning`.
     #[must_use]
     pub fn claude_engine_missing_warning(self) -> &'static str {
@@ -6819,8 +6857,8 @@ pub fn configure_needs_terminal(lang: Lang, sub: &str) -> String {
 }
 
 /// The strings of `refresh` (`tc(lang).update` in `lib/i18n.ts`), each one byte-identical to its
-/// twin. `rehomedLibraries`, `renderFailed` and `doneRenderFailed` are not here: they belong to
-/// the monorepo-workspace and `ok: false` paths, which delegate or cannot happen natively.
+/// twin. `renderFailed` and `doneRenderFailed` are not here: they belong to the `ok: false` path,
+/// which cannot happen natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RefreshText(pub Lang);
 
@@ -6910,6 +6948,15 @@ impl RefreshText {
         self.pick(
             "El config está sincronizado con el repo",
             "Config is in sync with the repo",
+        )
+    }
+
+    /// `rehomedLibraries`.
+    #[must_use]
+    pub fn rehomed_libraries(self) -> &'static str {
+        self.pick(
+            "Moví las library skills por workspace a monorepo.workspaces[] (migración de scope)",
+            "Re-homed per-workspace library skills onto monorepo.workspaces[] (scoping migration)",
         )
     }
 

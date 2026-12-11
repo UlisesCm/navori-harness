@@ -26,7 +26,28 @@ const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as { cases: Surface
  * binary). The golden keeps them because `crates/navori-cli` checks its parser against it, and the
  * cases that print the whole command list (`--help`, unknown command) differ by design.
  */
-const LEFT_TS = new Set(["master", "codex", "workspace", "ticket", "registry"]);
+const LEFT_TS = new Set([
+  "master",
+  "codex",
+  "workspace",
+  "ticket",
+  "registry",
+  "add",
+  "backup",
+  "migrations",
+  "preset",
+  "scan",
+  "status",
+  "update",
+  "plan",
+  "spec",
+  "handoff",
+  "receipt",
+  "init",
+  "doctor",
+  "refresh",
+  "configure",
+]);
 const PRINTS_COMMAND_LIST = new Set(["--help", "no-such-command"]);
 
 describe("cli surface", () => {

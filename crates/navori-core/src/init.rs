@@ -117,6 +117,8 @@ pub struct ScannedWorkspace {
     pub path: String,
     /// `suggestedPreset`.
     pub suggested_preset: String,
+    /// `framework`, shown by the interactive overview.
+    pub framework: Option<&'static str>,
     /// `libraries`.
     pub libraries: Vec<String>,
     /// `migrations`.
@@ -504,13 +506,15 @@ pub fn full_project(d: &DetectedProject, tests_for_new_code: Option<&str>) -> Js
     project
 }
 
-/// `buildWorkspaceEntry(detected, rootPreset, detected.suggestedPreset)`.
-fn workspace_entry(scanned: &ScannedWorkspace, root_preset: &str) -> JsValue {
+/// `buildWorkspaceEntry(detected, rootPreset, preset)`: the preset is stored only when it differs
+/// from the root's.
+#[must_use]
+pub fn workspace_entry(scanned: &ScannedWorkspace, root_preset: &str, preset: &str) -> JsValue {
     let mut entry = JsObject::new();
     entry.insert("name", JsValue::string(&scanned.name));
     entry.insert("path", JsValue::string(&scanned.path));
-    if !scanned.suggested_preset.is_empty() && scanned.suggested_preset != root_preset {
-        entry.insert("preset", JsValue::string(&scanned.suggested_preset));
+    if !preset.is_empty() && preset != root_preset {
+        entry.insert("preset", JsValue::string(preset));
     }
     if !scanned.libraries.is_empty() {
         entry.insert(
@@ -670,7 +674,7 @@ fn monorepo_block(
     if let Some(found) = scanned.filter(|found| !found.is_empty()) {
         workspaces = found
             .iter()
-            .map(|w| workspace_entry(w, &d.suggested_preset))
+            .map(|w| workspace_entry(w, &d.suggested_preset, &w.suggested_preset))
             .collect();
         says.push(Say::Info(
             Init(lang).monorepo_detected_yes(found.len(), &scanned_paths(found)),

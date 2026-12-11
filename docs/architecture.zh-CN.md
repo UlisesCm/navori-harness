@@ -67,7 +67,7 @@ flowchart TD
 
 `root` 适用于总是在仓库根目录启动会话的团队。该决定（`engines/shared/workspace-engine-decision.ts`）在写入前只计算一次，由 `render`、`sync` 和 `doctor` 共用，因此 preview、apply 和诊断都采用同一计划。对于 Claude，`sync` 不会删除（`prune: false`），只有 `render` 会清理。Codex 的 `sync` 根目录目标保留了 Codex 原有的按 marker 清理孤儿文件行为。精简时删除的内容会先备份（`navori backup`）。
 
-`navori doctor` 和过时 harness 诊断（`lib/diagnose/stale-harness.ts`）会把 `minimal` 和 `root` 视为精简 harness 模式：模式省略的内容不会被报告为缺失；navori 生成但模式不再写入的残留内容会被报告。在 `full` 下，`doctor` 会添加一条提示：如果会话从根目录启动，workspace 的 hooks、agents、settings 和 `.mcp.json` 不会使用；这不会改变健康判定。
+`navori doctor` 和过时 harness 诊断（`crates/navori-core/src/diagnose/doctor_assets.rs`）会把 `minimal` 和 `root` 视为精简 harness 模式：模式省略的内容不会被报告为缺失；navori 生成但模式不再写入的残留内容会被报告。在 `full` 下，`doctor` 会添加一条提示：如果会话从根目录启动，workspace 的 hooks、agents、settings 和 `.mcp.json` 不会使用；这不会改变健康判定。
 
 使用 `root` 时的操作警告：
 
@@ -129,11 +129,11 @@ flowchart LR
     WORK -.-> INSPECT
     INSPECT -.-> EDIT
 
-    click INIT "../packages/cli/src/commands/init.ts" "init"
-    click EDIT "../packages/cli/src/commands/add.ts" "add / configure"
+    click INIT "../crates/navori-cli/src/init.rs" "init"
+    click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
     click RENDER "../packages/cli/src/commands/render.ts" "render"
     click SYNC "../packages/cli/src/commands/sync.ts" "sync"
-    click INSPECT "../packages/cli/src/commands/status.ts" "status / doctor"
+    click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
 ## 4. Master plan — 由 slice 组成的 PLAN.md（v2）

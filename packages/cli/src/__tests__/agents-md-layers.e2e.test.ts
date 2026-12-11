@@ -1,9 +1,18 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { initWithFrozenCli } from "./helpers/frozen-cli.ts";
 
 /**
  * Spec 0064 (4a) happy path against the BUILT binary: the layered `AGENTS.md`, the
@@ -77,7 +86,13 @@ function makeRepo(engines: string[], seed: Record<string, string> = {}): string 
   const repo = mkdtempSync(join(tmpdir(), "navori-layers-"));
   dirs.push(repo);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "layers-fixture" }), "utf-8");
-  const init = run(["init", "--yes", "--no-render", "--cwd", repo]);
+  // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
+  const init = initWithFrozenCli(CLI, ["--yes", "--no-render", "--cwd", repo], {
+    ...process.env,
+    HOME: E2E_HOME,
+    NO_COLOR: "1",
+    NAVORI_BACKUP_ROOT: BACKUP_ROOT,
+  });
   expect(init.status).toBe(0);
   const cfgPath = join(repo, "navori.config.json");
   const cfg = JSON.parse(readFileSync(cfgPath, "utf-8")) as Record<string, unknown>;
@@ -141,8 +156,8 @@ describe("AGENTS.md layers e2e (spec 0064 4a)", () => {
     const backupPath = apply.combined.match(new RegExp(`${BACKUP_ROOT}/\\S+`))?.[0];
     expect(backupPath).toBeTruthy();
     const id = (backupPath as string).replace(/\/+$/, "").split("/").pop() as string;
-    const restore = run(["backup", "restore", id, "--yes", "--cwd", repo]);
-    expect(restore.status).toBe(0);
+    // `backup restore --yes` left this package; it copied the snapshot over the repo, so do the same.
+    cpSync(join(BACKUP_ROOT, id), repo, { recursive: true });
     expect(readFileSync(claudePath, "utf-8")).toBe(beforePreview);
   });
 
