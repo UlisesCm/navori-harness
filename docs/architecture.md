@@ -110,7 +110,7 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
     click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
     click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
     click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
@@ -138,8 +138,8 @@ flowchart LR
 
     click INIT "../crates/navori-cli/src/init.rs" "init"
     click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
     click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
@@ -187,7 +187,7 @@ A complete managed file (agent, skill, hook, plugin script, `AGENTS.md`, etc.) e
 - **`sync --json`** adds `acceptNewFiles` and, per conflict, `resolvable` (`bulk` | `none`), never `basis` or content. It reports the post-resolution state: resolved files leave `conflicts[]` and `targets[].skipped`, and enter `written`/`backups`.
 - **`resolution` and `markerlessResolution`:** a file retaining its complete marker has `resolution` (bulk-resolvable). One with no `navori:managed` text (plugin scripts that #1242 does not adopt, `foreign` assets) has `markerlessResolution`: complete-file replacement available only with `--interactive`, using a fresh render (`existingContent` null, #637), a neutral warning, default “keep,” and backup under `~/.navori/backups` (30 days; `navori backup restore`). Bulk flags (`--accept-new-files`, `--yes`, `--json`, `--dry-run`) never read it: `resolvable` stays `none` and the JSON shape does not change; without an interactive answer, a `sync.markerlessFilesInteractiveOnly` warning appears. A partial marker or a mention of `navori:managed` in a comment has neither field: resolve manually, move it aside, and run `navori render --apply`.
 
-See [sync.ts](../packages/cli/src/commands/sync.ts) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
+See [sync.rs](../crates/navori-core/src/sync.rs) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
 
 ## 6. Claude Code permission modes — reference table
 

@@ -33,9 +33,7 @@ interface EngineAdapter {
 
 Adapter 不声明备份范围：`commitWrites` 会根据将要写入或删除的文件推导备份内容（#405）。这样可以避免某个引擎备份不足（例如漏掉 `.mcp.json`）或过多（例如仅改 1 字节却备份整个 `.claude/`）。
 
-这条规则不只适用于 engines：**render 的每次写入都必须经过这个统一入口**，包括不属于任何引擎的写入。`.gitignore`（仓库级，`shared/gitignore-harness.ts`）过去会直接写入，是最后一个绕过备份的地方——而这恰好是 Navori 不会新建、只会向用户已有文件注入区块的文件（#458）。新增写入时必须经过 `commitWrites`；`shared/__tests__/render-writes-backed-up.test.ts` 中的 guard 会检查这一点。
-
-该 guard 有两个明确的限制，不能把上面的规则误读成比实现更广泛的保证。它会扫描 `src/engines/**` 和 `commands/render.ts`，因此从 render 调用的 `src/lib/**` 新写入会漏检（目前 render 的四个写入位置都在扫描范围内）。它还按**模块**判断：只要一个文件在任意位置调用 `commitWrites`/`createBackup`，即使旁边新增了原始写入也会通过。该测试的行为部分只覆盖 fixture 实际执行的路径。若要检查到语句级别，需要 ast-grep。
+这条规则不只适用于 engines：**render 的每次写入都必须经过这个统一入口**，包括不属于任何引擎的写入。`.gitignore`（仓库级，`shared/gitignore-harness.ts`）过去会直接写入，是最后一个绕过备份的地方——而这恰好是 Navori 不会新建、只会向用户已有文件注入区块的文件（#458）。现在执行写入的是 Rust 二进制（`crates/navori-core/src/render/`）；在这里强制执行这条规则的 TS guard（`render-writes-backed-up.test.ts`）已随 TS render 一起退役。
 
 `PlacementRequest` 有两种形式：asset（`assetPath`，由 `renderManagedFile` 渲染）或已由 adapter 序列化的 `body`（`config.toml`、agent `.toml`）。`firstRenderSeed` 仅在首次 render 时初始化 header/trailer。
 
