@@ -159,12 +159,18 @@ impl Stop {
     #[must_use]
     pub fn stderr(&self) -> String {
         match self {
-            Self::Refused(refusal) => format!(
-                "navori: {} ({})\n{}\n",
-                refusal.message,
-                refusal.id.as_str(),
-                refusal.advice
-            ),
+            Self::Refused(refusal) => {
+                let advice = if refusal.advice.is_empty() {
+                    String::new()
+                } else {
+                    format!("{}\n", refusal.advice)
+                };
+                format!(
+                    "navori: {} ({})\n{advice}",
+                    refusal.message,
+                    refusal.id.as_str()
+                )
+            }
             Self::Unmodeled(id) => format!(
                 "navori: this version does not implement this case ({}); exit {EXIT_UNMODELED}\n",
                 id.as_str()
@@ -183,7 +189,9 @@ impl Stop {
             Self::Refused(refusal) => {
                 object.insert("error", JsValue::string(refusal.id.as_str()));
                 object.insert("message", JsValue::string(&refusal.message));
-                object.insert("advice", JsValue::string(&refusal.advice));
+                if !refusal.advice.is_empty() {
+                    object.insert("advice", JsValue::string(&refusal.advice));
+                }
             }
             Self::Unmodeled(id) => {
                 object.insert("error", JsValue::string("unmodeled"));

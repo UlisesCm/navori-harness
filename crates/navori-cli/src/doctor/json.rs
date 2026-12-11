@@ -29,7 +29,7 @@ use navori_core::diagnose::operational_tools::{
     CodegraphIndexState, EngramDiagnostic, Observation, OperationalTools, SearchDiagnostic,
 };
 use navori_core::diagnose::provenance_probes::{CliObservation, describe_entrypoint};
-use navori_core::js_json::{JsObject, JsValue};
+use navori_core::js_json::{self, JsObject, JsValue};
 
 use super::facts::Facts;
 use crate::cause::{Cause, CauseId, Refusal, Stop};
@@ -1405,8 +1405,8 @@ fn read_config_or_stop(config_path: &str) -> Result<Config, Stop> {
     let bytes = std::fs::read(config_path).map_err(|error| {
         Stop::Refused(Refusal {
             id: CauseId::ConfigUnreadable,
-            message: format!("cannot read {config_path}: {}", error.kind()),
-            advice: "Check the file permissions and that it is a regular file.".to_owned(),
+            message: format!("Cannot read {config_path}: {}", error.kind()),
+            advice: String::new(),
             code: 1,
         })
     })?;
@@ -1415,18 +1415,28 @@ fn read_config_or_stop(config_path: &str) -> Result<Config, Stop> {
         Delegate::NotUtf8 => Stop::Unmodeled(CauseId::ConfigEncoding),
         Delegate::Json | Delegate::RetiredKeys | Delegate::Schema => Stop::Refused(Refusal {
             id: CauseId::ConfigInvalid,
-            message: format!(
-                "{config_path} is not a valid navori config ({})",
-                match why {
-                    Delegate::Json => "not valid JSON",
-                    Delegate::RetiredKeys => "it uses a retired key",
-                    _ => "it does not match the schema",
-                }
-            ),
-            advice: "Fix the file and run `navori doctor` again.".to_owned(),
+            message: match why {
+                Delegate::Json => json_error(config_path, &bytes),
+                Delegate::RetiredKeys => format!("Retired config key in {config_path}"),
+                _ => format!("Validation failed for {config_path}"),
+            },
+            advice: String::new(),
             code: 1,
         }),
     })
+}
+
+/// `Invalid JSON in <path>: <message>`: the parser's own text follows the colon (V8's in the TS,
+/// serde's here; not contract).
+fn json_error(config_path: &str, bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    match js_json::parse_checked(text) {
+        Err(js_json::ParseFailure::Invalid(message)) => {
+            format!("Invalid JSON in {config_path}: {message}")
+        }
+        _ => format!("Invalid JSON in {config_path}"),
+    }
 }
 
 #[cfg(test)]
@@ -1630,6 +1640,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Divergence: doctor-json-config-invalid-issues
     #[test]
     fn an_invalid_config_is_a_refusal_and_never_a_delegation() {
         let process_cwd = std::env::current_dir().expect("cwd");
@@ -1639,10 +1650,11 @@ mod tests {
         };
         assert_eq!(refusal.id, CauseId::ConfigInvalid);
         assert_eq!(refusal.code, 1);
-        assert!(refusal.message.contains("not valid JSON"));
+        assert!(refusal.message.starts_with("Invalid JSON in "));
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Divergence: doctor-json-master-registry-unmodeled
     #[test]
     fn a_master_plan_registry_stops_the_run_before_any_output() {
         let process_cwd = std::env::current_dir().expect("cwd");
@@ -1657,6 +1669,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    // Divergence: doctor-json-codex-home-relative
     #[test]
     fn a_relative_codex_home_is_refused_with_exit_1() {
         let health = CodexHealth {

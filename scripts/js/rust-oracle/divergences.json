@@ -207,5 +207,48 @@
       "crates/navori-core/src/init/tests.rs::claude_worktrees_are_neither_backed_up_nor_removed"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "doctor-json-config-invalid-issues",
+    "ref": "spec 0080",
+    "introducedBy": "231adcf071de1702764488779a728e01c46bca22",
+    "kind": "cli",
+    "rustOnly": true,
+    "reason": "doctor --json on an invalid config prints the TS message (`Validation failed for <path>`) but not the schema `issues` array of the TS body: Rust has no zod issue list. Exit code 1 and the other keys are the same.",
+    "rustTests": [
+      "crates/navori-cli/src/doctor/json.rs::an_invalid_config_is_a_refusal_and_never_a_delegation"
+    ],
+    "cases": {
+      "doctor:json-refused-config-invalid": "sha256:844f17103a501875a1de87705bbb2240ce19a6b8eea2e5d99dd0a7726e7857b3"
+    }
+  },
+  {
+    "id": "doctor-json-codex-home-relative",
+    "ref": "spec 0080",
+    "introducedBy": "231adcf071de1702764488779a728e01c46bca22",
+    "kind": "cli",
+    "rustOnly": true,
+    "reason": "With a relative CODEX_HOME on a codex repo whose registration is rendered, the TS doctor throws (empty stdout, a stack trace, exit 1) while it reads the Codex trust state; the native one refuses with exit 1 and a JSON body {ok:false,error:codex-home-relative,message}. No TS fallback exists to reproduce the crash.",
+    "rustTests": [
+      "crates/navori-cli/src/doctor/json.rs::a_relative_codex_home_is_refused_with_exit_1"
+    ],
+    "cases": {
+      "doctor:json-refused-codex-home-relative": "sha256:02de2fae289555d10724d51aa9b78bf6907789baebb7c97ef97b834ea45b91ee",
+      "doctor:json-codex-relative-home-rendered": "sha256:02de2fae289555d10724d51aa9b78bf6907789baebb7c97ef97b834ea45b91ee"
+    }
+  },
+  {
+    "id": "doctor-json-master-registry-unmodeled",
+    "ref": "spec 0080",
+    "introducedBy": "231adcf071de1702764488779a728e01c46bca22",
+    "kind": "cli",
+    "rustOnly": true,
+    "reason": "A repo with a master plan registry (specs/_master/index.json): the TS doctor answers with the full report (scanMasterPlan); this version does not port that scan, so --json stops with exit 69 and {ok:false,error:unmodeled,cause:doctor-master-registry} instead of delegating to the TS.",
+    "rustTests": [
+      "crates/navori-cli/src/doctor/json.rs::a_master_plan_registry_stops_the_run_before_any_output"
+    ],
+    "cases": {
+      "doctor:json-unmodeled-master-registry": "sha256:df60a21f503778efc2356ff25b3ae5176d0cda5dcc4b3e92ddce9300388dcb7a"
+    }
   }
 ]
