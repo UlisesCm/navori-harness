@@ -298,7 +298,7 @@ describe("daily update notice", () => {
   ] as const) {
     it(`${runtime} parent launches its actual detached worker and exits before fetch completes`, async () => {
       const { env, events } = processFixture(runtime);
-      await invoke(runtime, [entry, "status", "--cwd", home], env);
+      await invoke(runtime, [entry, "doctor", "--cwd", home], env);
       await vi.waitFor(() => expect(state("latest.json")).toMatchObject({ version: "999.0.0" }), {
         timeout: 8_000,
         interval: 100,

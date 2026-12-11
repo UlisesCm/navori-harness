@@ -39,14 +39,4 @@ describe("command tree", () => {
       .map((n) => n.path);
     expect(offenders).toEqual([]);
   });
-
-  // Covers: R4
-  it("every default names one of the command's own subcommands", async () => {
-    const nodes = await walk(main, "navori");
-    const defaults = nodes.filter((n) => n.command.default !== undefined);
-    expect(defaults.map((n) => n.path)).toContain("navori migrations");
-    for (const n of defaults) {
-      expect(Object.keys(n.subs), n.path).toContain(n.command.default);
-    }
-  });
 });

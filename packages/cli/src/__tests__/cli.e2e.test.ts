@@ -7,7 +7,6 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { join, resolve, dirname } from "node:path";
@@ -18,6 +17,7 @@ import { listKnownPluginIds } from "../lib/config/plugins.ts";
 import { scanMissingExternalTools } from "../commands/doctor.ts";
 import type { NavoriConfig } from "../lib/config/config.ts";
 import { runCliInProcess } from "./helpers/cli-in-process.ts";
+import { tc } from "../lib/i18n.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CLI = resolve(__dirname, "..", "..", "dist", "index.js");
@@ -64,6 +64,56 @@ function runSpawned(args: string[], envOverrides: Record<string, string> = {}): 
  */
 function runCli(args: string[], envOverrides: Record<string, string> = {}): Promise<CliResult> {
   return runCliInProcess(args, { env: { HOME: E2E_HOME, ...envOverrides } });
+}
+
+/** Enables a plugin in the repo's config, which is all `navori add <id> --skip-install` wrote. */
+function enablePlugin(repo: string, id: string): void {
+  const path = join(repo, "navori.config.json");
+  const config = JSON.parse(readFileSync(path, "utf-8")) as { plugins?: Record<string, unknown> };
+  config.plugins = { ...config.plugins, [id]: { enabled: true } };
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+}
+
+/**
+ * Scaffolds a local preset under `.navori/presets/<id>/` and wires it into the config, as the
+ * retired `preset init` did: a manifest, a stack block and an example skill.
+ */
+function scaffoldLocalPreset(repo: string, id: string): void {
+  const tr = tc("es").preset;
+  const skillId = `${id}-example`;
+  const dir = join(repo, ".navori/presets", id);
+  mkdirSync(join(dir, "managed"), { recursive: true });
+  mkdirSync(join(dir, "skills"), { recursive: true });
+  writeFileSync(
+    join(dir, `${id}.json`),
+    `${JSON.stringify(
+      {
+        id,
+        displayName: id,
+        extends: "core",
+        extras: {
+          managed: [{ id: `stack-${id}`, relPath: "managed/stack.md" }],
+          agents: [],
+          skills: [
+            {
+              id: skillId,
+              relPath: `skills/${skillId}.md`,
+              destRelPath: `.claude/skills/${skillId}/SKILL.md`,
+            },
+          ],
+          hooks: [],
+        },
+        invariants: [],
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  writeFileSync(join(dir, "managed", "stack.md"), tr.stackTemplate(id));
+  writeFileSync(join(dir, "skills", `${skillId}.md`), tr.skillTemplate(skillId));
+  const path = join(repo, "navori.config.json");
+  const config = JSON.parse(readFileSync(path, "utf-8")) as Record<string, unknown>;
+  writeFileSync(path, `${JSON.stringify({ ...config, preset: id }, null, 2)}\n`);
 }
 
 function makeTmpRepo(seedFiles: Record<string, string> = {}): string {
@@ -616,72 +666,6 @@ describe("CLI e2e — happy paths", () => {
     expect(after).toContain("USER-EDIT — Your only job as orchestrator is to");
   });
 
-  it("status reports a clean snapshot after init (spec 0003 §3.5.3)", async () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    await runCli(["init", "--recommended", "--cwd", repo]);
-
-    const r = await runCli(["status", "--json", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    const report = JSON.parse(r.stdout);
-    expect(report.ok).toBe(true);
-    expect(report.claudeMdExists).toBe(true);
-    expect(report.enabledPlugins).toContain("engram");
-    expect(report.drift).toBe(0);
-    // --json prose is a machine contract: stable in English regardless of
-    // config.language (default repo is es, but nextSteps stays English).
-    expect(report.nextSteps).toEqual(
-      expect.arrayContaining([expect.stringMatching(/up to date/i)]),
-    );
-  });
-
-  // #244: status --json's `ok` must agree with doctor over the same repo. A hard
-  // issue (corrupted settings.json) makes doctor exit 2 / ok:false — status must
-  // now too, instead of the old `ok: missingPlugins.length === 0` (which stayed
-  // true here) and its always-0 exit code.
-  it("status --json agrees with doctor on a hard issue (spec 0003 §3.5.3, #244)", () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    runSpawned(["init", "--recommended", "--cwd", repo]);
-    writeFileSync(join(repo, ".claude/settings.json"), "{ not valid json", "utf-8");
-
-    const doc = runSpawned(["doctor", "--json", "--cwd", repo]);
-    const st = runSpawned(["status", "--json", "--cwd", repo]);
-    expect(doc.status).toBe(2);
-    expect(st.status).toBe(2);
-    expect(JSON.parse(doc.stdout).ok).toBe(false);
-    expect(JSON.parse(st.stdout).ok).toBe(false);
-  });
-
-  it("add --suggest recommends available external providers when none are enabled (#981)", () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    // --yes (not --recommended/--full) → engram is always-on (init.ts), but no
-    // external-tool plugin is ever enabled by this mode.
-    runSpawned(["init", "--yes", "--no-render", "--cwd", repo]);
-
-    const r = runSpawned(["add", "--suggest", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    expect(r.combined).toMatch(/codegraph/);
-  });
-
-  // Covers: R34
-  it("add --suggest offers codegraph after --full, then is quiet after opt-in (spec 0003 §3.5.2)", async () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    expect((await runCli(["init", "--full", "--no-render", "--cwd", repo])).status).toBe(0);
-
-    const available = await runCli(["add", "--suggest", "--cwd", repo]);
-    expect(available.status).toBe(0);
-    expect(available.combined).toContain("codegraph");
-
-    expect((await runCli(["add", "codegraph", "--skip-install", "--cwd", repo])).status).toBe(0);
-
-    const r = await runCli(["add", "--suggest", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    expect(r.combined).toContain("Nada que sugerir");
-  });
-
   it("sync --apply --yes fails with exit 1 when user modified a managed block", () => {
     const repo = makeTmpRepo();
     dirs.push(repo);
@@ -753,7 +737,7 @@ describe("CLI e2e — happy paths", () => {
     // engram carries no CLAUDE.md-wide managed block anymore (#814; its doctrine
     // is a skill injected straight into the agents that hold `mem_*` tools) —
     // add a plugin that still does, to keep covering the "source: plugin" case.
-    await runCli(["add", "tgrep", "--skip-install", "--yes", "--cwd", repo]);
+    enablePlugin(repo, "tgrep");
     await runCli(["render", "--apply", "--cwd", repo]);
 
     const r = await runCli(["doctor", "--cwd", repo]);
@@ -1113,68 +1097,6 @@ describe("CLI e2e — happy paths", () => {
     expect(config.language).toBe("en");
   });
 
-  it("update --dry-run reports drift without writing", () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    runSpawned(["init", "--recommended", "--cwd", repo]);
-
-    // Add deps that shift the preset to a real, shipped preset (nextjs). Using
-    // a phantom candidate like nextjs-apollo would now resolve to "custom" and
-    // report no drift (F1).
-    writeFileSync(
-      join(repo, "package.json"),
-      JSON.stringify({
-        name: "my-app",
-        dependencies: { next: "^15" },
-      }),
-    );
-
-    const r = runSpawned(["update", "--dry-run", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    // Default repo is es → the drift banner is Spanish.
-    expect(r.combined).toContain("Drift de config detectado");
-    expect(r.combined).toContain("nextjs");
-
-    const config = JSON.parse(readFileSync(join(repo, "navori.config.json"), "utf-8"));
-    expect(config.preset).toBe("custom"); // not changed by dry-run
-  });
-
-  it("update --yes refreshes project.libraries and materializes the library skill", async () => {
-    // Upgrade scenario: a config written before the library-skills layer existed
-    // (no project.libraries). `update` must re-detect from deps, add them, AND
-    // run the full engine so the skill file lands — not just re-render CLAUDE.md.
-    const repo = makeTmpRepo({
-      "package.json": JSON.stringify({
-        name: "evals-svc",
-        dependencies: { express: "^4", mongoose: "^8", typescript: "^5" },
-      }),
-      "tsconfig.json": "{}",
-      "pnpm-lock.yaml": "lockfileVersion: '9.0'\n",
-    });
-    dirs.push(repo);
-
-    expect((await runCli(["init", "--recommended", "--cwd", repo])).status).toBe(0);
-
-    // Simulate a pre-library-skills config: strip project.libraries.
-    const cfgPath = join(repo, "navori.config.json");
-    const cfg = JSON.parse(readFileSync(cfgPath, "utf-8"));
-    delete cfg.project.libraries;
-    writeFileSync(cfgPath, JSON.stringify(cfg, null, 2), "utf-8");
-
-    const r = await runCli(["update", "--yes", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    expect(r.combined).toContain("project.libraries");
-
-    // Config regained the detected library skill...
-    const after = JSON.parse(readFileSync(cfgPath, "utf-8"));
-    expect(after.project.libraries).toContain("mongoose");
-    // ...and the engine materialized its skill file (the gap: update used to
-    // re-render CLAUDE.md only, never the .claude/ tree).
-    expect(existsSync(join(repo, ".claude/skills/mongoose/SKILL.md"))).toBe(true);
-    // express-mongoose stays put even though we could add a worker — no churn here.
-    expect(after.preset).toBe("express-mongoose");
-  });
-
   it("render dispatches the agents-md engine alongside claude (#9)", async () => {
     const repo = makeTmpRepo({
       "package.json": JSON.stringify({ name: "multi-engine", dependencies: { next: "^15" } }),
@@ -1409,30 +1331,9 @@ describe("CLI e2e — happy paths", () => {
     const doc = runSpawned(["doctor", "--cwd", repo]);
     expect(doc.combined).toContain("Next steps");
 
-    // The remaining commands (#110/#144) honor config.language too. Each has a
-    // repo config to read the locale from, so all speak English here.
-    const status = runSpawned(["status", "--cwd", repo]);
-    expect(status.combined).toContain("Next steps");
-    expect(status.combined).not.toContain("Próximos pasos");
-
-    // --recommended enables engram but no other external provider (#981) — the
-    // provider list itself is the language-bearing content here.
-    const suggestions = runSpawned(["add", "--suggest", "--cwd", repo]);
-    expect(suggestions.combined).toContain("Available external provider");
-    expect(suggestions.combined).not.toContain("Proveedor externo disponible");
-
-    const update = runSpawned(["update", "--dry-run", "--cwd", repo]);
-    expect(update.combined).toMatch(/Up to date|Files that would be updated/);
-    expect(update.combined).not.toContain("Archivos que se actualizarían");
-
+    // The remaining commands (#110/#144) honor config.language too.
     const configured = runSpawned(["configure", "branch-base", "develop", "--cwd", repo]);
     expect(configured.combined).toContain("update the gate scripts");
-
-    // Single-repo → scan errors out, in English.
-    const scan = runSpawned(["scan", "--cwd", repo]);
-    expect(scan.status).toBe(1);
-    expect(scan.combined).toContain("does not declare 'monorepo'");
-    expect(scan.combined).not.toContain("no declara 'monorepo'");
   });
 });
 
@@ -1610,28 +1511,6 @@ describe("CLI e2e — monorepo init + scan (spec 0001 fase 3)", () => {
     expect(config.monorepo).toBeUndefined();
   });
 
-  it("scan fails with helpful message when navori.config.json is missing", () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-
-    const r = runSpawned(["scan", "--yes", "--cwd", repo]);
-    expect(r.status).not.toBe(0);
-    expect(r.combined).toContain("navori.config.json");
-    expect(r.combined).toContain("navori init");
-  });
-
-  it("scan fails with helpful message when config has no 'monorepo' field", async () => {
-    const repo = makeTmpRepo({
-      "package.json": JSON.stringify({ name: "single-app" }),
-    });
-    dirs.push(repo);
-    await runCli(["init", "--recommended", "--no-render", "--cwd", repo]);
-
-    const r = await runCli(["scan", "--yes", "--cwd", repo]);
-    expect(r.status).not.toBe(0);
-    expect(r.combined).toContain("no declara 'monorepo'");
-  });
-
   it("sync default itera root + workspaces en un monorepo", async () => {
     const repo = seedMonorepo();
     dirs.push(repo);
@@ -1677,164 +1556,6 @@ describe("CLI e2e — monorepo init + scan (spec 0001 fase 3)", () => {
     expect(leader).not.toContain("<not configured: qualityGate");
     expect(leader).toContain("quality gate sin configurar");
   });
-
-  it("'navori migrations' with no subcommand defaults to list instead of erroring (F10)", async () => {
-    // Was citty's bare "No command specified." Now it lists (exit 0).
-    const r = await runCli(["migrations"]);
-    expect(r.status).toBe(0);
-    expect(r.combined).not.toContain("No command specified");
-  });
-
-  // Covers: R17
-  it("'migrations --json' (boolean parent mirror) still emits JSON (#282)", async () => {
-    // The boolean flag mirror works because it consumes no value token, so no
-    // spurious positional is read as a subcommand.
-    const r = await runCli(["migrations", "--json"]);
-    expect(r.status).toBe(0);
-    const parsed = JSON.parse(r.stdout);
-    expect(parsed).toHaveProperty("migrations");
-    expect(parsed).toHaveProperty("totalAvailable");
-  });
-
-  // Covers: R17
-  it("'migrations list --limit 5' truncates without crashing (#282 supported form)", async () => {
-    // `migrations --limit N` cannot work (citty reads N as a subcommand); the
-    // truncation flag lives on the `list` subcommand instead.
-    const r = await runCli(["migrations", "list", "--limit", "5"]);
-    expect(r.status).toBe(0);
-  });
-});
-
-/**
- * Seeds a throwaway HOME with two migrations under `~/.navori/migrations/` so
- * the list output is non-trivial (a real repo tree would be empty here) and
- * deterministic: `repo-new` is always the most recent.
- */
-function seedMigrationsHome(): string {
-  const home = mkdtempSync(join(tmpdir(), "navori-migrations-home-"));
-  const root = join(home, ".navori", "migrations");
-
-  const older = join(root, "2026-01-01T00-00-00", "repo-old");
-  mkdirSync(older, { recursive: true });
-  writeFileSync(join(older, "CLAUDE.md"), "previous CLAUDE.md", "utf-8");
-
-  const newer = join(root, "2026-01-02T00-00-00", "repo-new");
-  mkdirSync(join(newer, ".claude", "agents"), { recursive: true });
-  writeFileSync(
-    join(newer, ".claude", "agents", "orchestrator.md"),
-    "previous orchestrator",
-    "utf-8",
-  );
-  writeFileSync(join(newer, "navori.config.json"), "{}", "utf-8");
-
-  // `migrations list` sorts by the repo dir's mtime: pin both so "most recent"
-  // never depends on how fast the two dirs happened to be created.
-  utimesSync(older, new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
-  utimesSync(newer, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
-
-  return home;
-}
-
-describe("CLI e2e — migrations parent/subcommand dispatch (#466)", () => {
-  let dirs: string[] = [];
-
-  afterEach(() => {
-    for (const d of dirs) {
-      try {
-        rmSync(d, { recursive: true, force: true });
-      } catch {
-        // best-effort
-      }
-    }
-    dirs = [];
-  });
-
-  // Covers: R17
-  it("'migrations list' prints its output exactly once", async () => {
-    // citty runs the parent's `run` even after dispatching a subcommand, so the
-    // parent's default-to-list used to print the whole list a second time.
-    const home = seedMigrationsHome();
-    dirs.push(home);
-
-    const r = await runCli(["migrations", "list", "--json"], { HOME: home });
-    expect(r.status).toBe(0);
-    expect(r.stdout.match(/"totalAvailable"/g) ?? []).toHaveLength(1);
-    expect(JSON.parse(r.stdout).migrations).toHaveLength(2);
-  });
-
-  it("'migrations restore' does not dump the list on top of the restore", async () => {
-    const home = seedMigrationsHome();
-    dirs.push(home);
-    const target = makeTmpRepo();
-    dirs.push(target);
-
-    const r = await runCli(
-      ["migrations", "restore", "2026-01-02T00-00-00", "repo-new", "--cwd", target, "--yes"],
-      { HOME: home },
-    );
-    expect(r.status).toBe(0);
-    expect(existsSync(join(target, "navori.config.json"))).toBe(true);
-    expect(existsSync(join(target, ".claude/agents/orchestrator.md"))).toBe(true);
-    // Markers that only the list prints: its intro and the per-entry repo tag.
-    expect(r.combined).not.toContain("migrations list");
-    expect(r.combined).not.toContain("repo='");
-  });
-
-  it("'migrations' with no subcommand still lists once (the parent run is the default)", async () => {
-    const home = seedMigrationsHome();
-    dirs.push(home);
-
-    const r = await runCli(["migrations", "--json"], { HOME: home });
-    expect(r.status).toBe(0);
-    expect(r.stdout.match(/"totalAvailable"/g) ?? []).toHaveLength(1);
-    const parsed = JSON.parse(r.stdout);
-    expect(parsed.totalAvailable).toBe(2);
-    expect(parsed.migrations).toHaveLength(2);
-  });
-
-  it("'migrations --limit=N' truncates: the parent forwards its undeclared limit", async () => {
-    // Only the `=` form reaches the parent's run — `--limit N` makes `N` a
-    // positional and citty reads it as a subcommand name (#282). `limit` is not
-    // in the parent's arg schema; citty's catch-all still parses it, and the
-    // parent forwards it. Dropping that forward would silently ignore the flag.
-    const home = seedMigrationsHome();
-    dirs.push(home);
-
-    const r = await runCli(["migrations", "--json", "--limit=1"], { HOME: home });
-    expect(r.status).toBe(0);
-    const parsed = JSON.parse(r.stdout);
-    expect(parsed.totalAvailable).toBe(2);
-    expect(parsed.migrations).toHaveLength(1);
-    expect(parsed.migrations[0].repoName).toBe("repo-new");
-  });
-});
-
-describe("CLI e2e — numeric flag validation (#283)", () => {
-  let dirs: string[] = [];
-
-  afterEach(() => {
-    for (const d of dirs) {
-      try {
-        rmSync(d, { recursive: true, force: true });
-      } catch {
-        // best-effort
-      }
-    }
-    dirs = [];
-  });
-
-  // Covers: R17
-  it("'migrations list --limit abc' errors instead of silently emptying the list", () => {
-    const r = runSpawned(["migrations", "list", "--limit", "abc"]);
-    expect(r.status).not.toBe(0);
-    expect(r.combined).toMatch(/non-negative integer/);
-  });
-
-  it("'backup list --limit abc' errors instead of silently emptying the list", () => {
-    const r = runSpawned(["backup", "list", "--limit", "abc"]);
-    expect(r.status).not.toBe(0);
-    expect(r.combined).toMatch(/non-negative integer/);
-  });
 });
 
 describe("CLI e2e — local presets (fase 2)", () => {
@@ -1851,27 +1572,11 @@ describe("CLI e2e — local presets (fase 2)", () => {
     dirs = [];
   });
 
-  it("preset init scaffolds .navori/presets/<id>/ and wires preset into config", async () => {
-    const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-app" }) });
-    dirs.push(repo);
-    expect((await runCli(["init", "--yes", "--cwd", repo])).status).toBe(0);
-
-    const r = await runCli(["preset", "init", "mistack", "--cwd", repo]);
-    expect(r.status).toBe(0);
-
-    expect(existsSync(join(repo, ".navori/presets/mistack/mistack.json"))).toBe(true);
-    expect(existsSync(join(repo, ".navori/presets/mistack/managed/stack.md"))).toBe(true);
-    expect(existsSync(join(repo, ".navori/presets/mistack/skills/mistack-example.md"))).toBe(true);
-
-    const cfg = JSON.parse(readFileSync(join(repo, "navori.config.json"), "utf-8"));
-    expect(cfg.preset).toBe("mistack");
-  });
-
   it("render --apply materializes a local preset's skill + stack block", async () => {
     const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-render" }) });
     dirs.push(repo);
     await runCli(["init", "--yes", "--cwd", repo]);
-    await runCli(["preset", "init", "mistack", "--cwd", repo]);
+    scaffoldLocalPreset(repo, "mistack");
 
     expect((await runCli(["render", "--apply", "--cwd", repo])).status).toBe(0);
 
@@ -1887,7 +1592,7 @@ describe("CLI e2e — local presets (fase 2)", () => {
     const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-doctor" }) });
     dirs.push(repo);
     await runCli(["init", "--yes", "--cwd", repo]);
-    await runCli(["preset", "init", "mistack", "--cwd", repo]);
+    scaffoldLocalPreset(repo, "mistack");
     await runCli(["render", "--apply", "--cwd", repo]);
 
     const r = await runCli(["doctor", "--cwd", repo]);
@@ -1899,43 +1604,13 @@ describe("CLI e2e — local presets (fase 2)", () => {
     const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-missing" }) });
     dirs.push(repo);
     await runCli(["init", "--yes", "--cwd", repo]);
-    await runCli(["preset", "init", "mistack", "--cwd", repo]);
+    scaffoldLocalPreset(repo, "mistack");
     // Remove the example skill the manifest still references.
     rmSync(join(repo, ".navori/presets/mistack/skills/mistack-example.md"));
 
     const r = await runCli(["doctor", "--strict", "--cwd", repo]);
     expect(r.status).not.toBe(0);
     expect(r.combined).toMatch(/sin archivo/);
-  });
-
-  it("preset init refuses to overwrite an existing local preset", () => {
-    const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-dup" }) });
-    dirs.push(repo);
-    runSpawned(["init", "--yes", "--cwd", repo]);
-    expect(runSpawned(["preset", "init", "mistack", "--cwd", repo]).status).toBe(0);
-
-    const second = runSpawned(["preset", "init", "mistack", "--cwd", repo]);
-    expect(second.status).not.toBe(0);
-    expect(second.combined).toMatch(/[Yy]a existe/);
-  });
-
-  it("preset init rejects the reserved id 'custom' and non-kebab ids", async () => {
-    const repo = makeTmpRepo({ "package.json": JSON.stringify({ name: "lp-bad" }) });
-    dirs.push(repo);
-    await runCli(["init", "--yes", "--cwd", repo]);
-
-    expect((await runCli(["preset", "init", "custom", "--cwd", repo])).status).not.toBe(0);
-    expect((await runCli(["preset", "init", "BadId", "--cwd", repo])).status).not.toBe(0);
-    expect(existsSync(join(repo, ".navori/presets/custom"))).toBe(false);
-  });
-
-  it("preset init without a config scaffolds and tells the user to run init", async () => {
-    const repo = makeTmpRepo();
-    dirs.push(repo);
-    const r = await runCli(["preset", "init", "mistack", "--cwd", repo]);
-    expect(r.status).toBe(0);
-    expect(existsSync(join(repo, ".navori/presets/mistack/mistack.json"))).toBe(true);
-    expect(r.combined).toMatch(/navori init/);
   });
 
   it("doctor warns when a local preset shadows a bundled one of the same id", async () => {
@@ -1952,7 +1627,7 @@ describe("CLI e2e — local presets (fase 2)", () => {
     expect(cfg.preset).toBe("express-mongoose");
 
     // Scaffold a local preset with the same id → it shadows the bundled one.
-    expect((await runCli(["preset", "init", "express-mongoose", "--cwd", repo])).status).toBe(0);
+    scaffoldLocalPreset(repo, "express-mongoose");
     await runCli(["render", "--apply", "--cwd", repo]);
 
     const r = await runCli(["doctor", "--cwd", repo]);
@@ -2263,17 +1938,10 @@ describe("CLI e2e — exit-code coverage after the R9 dedupe", () => {
   // case that asserts the real process exit code. Pairs are [subcommand, kept case title].
   const KEPT: ReadonlyArray<readonly [string, string]> = [
     ["init", "init aborts if navori.config.json already exists"],
-    ["add", "add --suggest recommends available external providers when none are enabled (#981)"],
-    ["backup", "'backup list --limit abc' errors instead of silently emptying the list"],
     ["configure", "configure language changes the config field"],
     ["doctor", "doctor exits 2 on hard issues (corrupted settings.json) regardless of --strict"],
-    ["migrations", "'migrations list --limit abc' errors instead of silently emptying the list"],
-    ["preset", "preset init refuses to overwrite an existing local preset"],
     ["render", "render --json on a repo with no config emits reason:config-missing (#84)"],
-    ["scan", "scan fails with helpful message when navori.config.json is missing"],
-    ["status", "status --json agrees with doctor on a hard issue (spec 0003 §3.5.3, #244)"],
     ["sync", "sync --apply --yes fails with exit 1 when user modified a managed block"],
-    ["update", "update --dry-run reports drift without writing"],
   ];
 
   // Covers: R17

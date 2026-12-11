@@ -93,6 +93,90 @@
         {
           "title": "'registry prune' drops a repo whose directory is gone",
           "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "status reports a clean snapshot after init (spec 0003 §3.5.3)",
+          "reason": "The TypeScript `navori status` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "status --json agrees with doctor on a hard issue (spec 0003 §3.5.3, #244)",
+          "reason": "The TypeScript `navori status` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "add --suggest recommends available external providers when none are enabled (#981)",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "add --suggest offers codegraph after --full, then is quiet after opt-in (spec 0003 §3.5.2)",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "update --dry-run reports drift without writing",
+          "reason": "The TypeScript `navori update` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "update --yes refreshes project.libraries and materializes the library skill",
+          "reason": "The TypeScript `navori update` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "scan fails with helpful message when navori.config.json is missing",
+          "reason": "The TypeScript `navori scan` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "scan fails with helpful message when config has no 'monorepo' field",
+          "reason": "The TypeScript `navori scan` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'navori migrations' with no subcommand defaults to list instead of erroring (F10)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations --json' (boolean parent mirror) still emits JSON (#282)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list --limit 5' truncates without crashing (#282 supported form)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list' prints its output exactly once",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations restore' does not dump the list on top of the restore",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations' with no subcommand still lists once (the parent run is the default)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations --limit=N' truncates: the parent forwards its undeclared limit",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list --limit abc' errors instead of silently emptying the list",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'backup list --limit abc' errors instead of silently emptying the list",
+          "reason": "The TypeScript `navori backup` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init scaffolds .navori/presets/<id>/ and wires preset into config",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init refuses to overwrite an existing local preset",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init rejects the reserved id 'custom' and non-kebab ids",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init without a config scaffolds and tells the user to run init",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
         }
       ]
     },
@@ -493,6 +577,51 @@
           "reason": "Carried only by the removed host-observation case; the codex integration it described left the TypeScript package (wave 1)."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/diagnose/__tests__/receipt.test.ts",
+      "removedCases": [
+        {
+          "title": "receipt gate prints the decision as JSON without writing anything",
+          "reason": "Its subject is the `receipt gate` command, deleted in wave 2; `receipt` runs from the frozen navori-legacy and the Rust binary."
+        },
+        {
+          "title": "rejects scoped flags without all three and bad --gate-ran values (exit 1)",
+          "reason": "It asserted the flag validation of the deleted `receipt sign` command; signReceipt itself keeps its cases."
+        },
+        {
+          "title": "workplan scoped y full",
+          "reason": "It drove the workplan gate decision (lib/plan/gate-decision.ts) through the deleted `receipt gate` and `receipt sign` commands; both are deleted in wave 2."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R10",
+          "reason": "Carried only by the removed \"workplan scoped y full\" case."
+        },
+        {
+          "token": "R11",
+          "reason": "Carried only by the removed \"workplan scoped y full\" case."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/commands/__tests__/retired-plugin-cli.test.ts",
+      "removedCases": [
+        {
+          "title": "says the plugin was retired (not 'unknown') and exits 1",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the `remove` cases of the same file stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/command-tree.test.ts",
+      "removedCases": [
+        {
+          "title": "every default names one of the command's own subcommands",
+          "reason": "Its only default was `migrations`, deleted in wave 2 of the TS retirement; no live command declares a default, so the case would assert nothing."
+        }
+      ]
     }
   ],
   "merges": [
@@ -634,6 +763,68 @@
       "paths": [
         "packages/cli/src/lib/workspace/__tests__/tickets.test.ts",
         "packages/cli/src/lib/workspace/__tests__/workspace-defaults.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement (owner decision of 2 Dec 2026): the add, update, scan, status and backup commands are deleted from cli.ts with their modules; they run from the frozen navori-legacy and the Rust binary. Their tests asserted only those commands.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/add.test.ts",
+        "packages/cli/src/commands/__tests__/update.test.ts",
+        "packages/cli/src/commands/__tests__/scan.test.ts",
+        "packages/cli/src/commands/__tests__/status-render-pending.test.ts",
+        "packages/cli/src/commands/__tests__/backup-restore.test.ts"
+      ],
+      "uncovered": [
+        "R3",
+        "A1",
+        "A2",
+        "R9",
+        "R4"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement: the plan, spec, handoff and receipt commands are deleted from cli.ts with the modules only they reached (receipt-ci, review-check, plan gate-decision and resume); they run from the frozen navori-legacy and the Rust binary. Their tests asserted only those commands and modules.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/plan.test.ts",
+        "packages/cli/src/commands/__tests__/spec.test.ts",
+        "packages/cli/src/commands/__tests__/receipt-review-preflight.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/receipt-ci.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-check.test.ts",
+        "packages/cli/src/lib/plan/__tests__/codex-resume.test.ts",
+        "packages/cli/src/lib/plan/__tests__/gate-decision.test.ts"
+      ],
+      "uncovered": [
+        "R1",
+        "R11",
+        "R12",
+        "R15",
+        "R6",
+        "#1067",
+        "R17",
+        "R21",
+        "R18",
+        "R29",
+        "0045:R15",
+        "R10",
+        "R16",
+        "R7",
+        "R8",
+        "R9",
+        "0045:R20",
+        "R20",
+        "R19",
+        "R4",
+        "R3"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement: the `handoff` command is deleted from cli.ts; its parallel-worker boundary (help, request JSON, run binding) is the command itself and runs from the frozen navori-legacy and the Rust binary.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/handoff-parallel.test.ts"
       ],
       "uncovered": [],
       "wasInCi": []
