@@ -4,7 +4,6 @@ import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acquireDistLock, distLockPath } from "../../vitest.distLock.ts";
-import { checkRenderLocked } from "../../scripts/check-render-locked.ts";
 import { computeFingerprint, ensureDist } from "../../scripts/ensure-dist.ts";
 
 const roots: string[] = [];
@@ -160,36 +159,5 @@ describe("dist lock with ensureDist", () => {
       ).rejects.toThrow(/timed out waiting/);
       rmSync(path, { recursive: true, force: true });
     }
-  });
-});
-
-describe("checkRenderLocked", () => {
-  // Covers: R6
-  it("check:render reutiliza dist con sello vigente", async () => {
-    const { pkg } = fixture();
-    const b = stubBuild(pkg);
-    const ensure = (o: Parameters<typeof ensureDist>[0]): ReturnType<typeof ensureDist> =>
-      ensureDist({ ...o, build: b.run, versions: V });
-    let lockedDuringCheck = false;
-    const runCheck = (): number => {
-      lockedDuringCheck = existsSync(distLockPath(pkg));
-      return 0;
-    };
-
-    expect(await checkRenderLocked({ packageRoot: pkg, ensure, runCheck })).toBe(0);
-    expect(await checkRenderLocked({ packageRoot: pkg, ensure, runCheck })).toBe(0);
-    // Sealed by the first call (or a suite run before it): the second one built nothing.
-    expect(b.calls()).toBe(1);
-    // dist/ is read under the lock, which is released afterwards.
-    expect(lockedDuringCheck).toBe(true);
-    expect(existsSync(distLockPath(pkg))).toBe(false);
-    // The check's own status propagates.
-    expect(await checkRenderLocked({ packageRoot: pkg, ensure, runCheck: () => 3 })).toBe(3);
-
-    // The root script wires the check to this entry point.
-    const root = JSON.parse(
-      readFileSync(join(import.meta.dirname, "../../../../package.json"), "utf8"),
-    ) as { scripts: Record<string, string> };
-    expect(root.scripts["check:render"]).toContain("scripts/check-render-locked.ts");
   });
 });

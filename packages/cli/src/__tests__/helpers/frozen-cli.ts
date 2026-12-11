@@ -50,32 +50,49 @@ export interface InitResult {
 }
 
 /**
+ * Absolute path of the Rust binary (`navori-rust`): `$NAVORI_RUST_BIN` (set by the artifact
+ * suites' runner) or the debug build `cargo build -p navori-cli` leaves at the repo root.
+ */
+export const RUST_BIN: string =
+  process.env.NAVORI_RUST_BIN ??
+  resolve(
+    fileURLToPath(new URL(".", import.meta.url)),
+    "..",
+    "..",
+    "..",
+    "..",
+    "..",
+    "target",
+    "debug",
+    "navori-rust",
+  );
+
+/**
  * `navori init` is retired from this package's TS, so a suite that only needs a repo prepared by it
- * runs it from the frozen CLI. The frozen CLI is an older build than the one under test, so its
- * own render would write older assets: this runs it with `--no-render` and renders afterwards with
- * `currentCli`, which is what `init` without `--no-render` did before the retirement.
+ * runs it from the frozen CLI with `--no-render` and renders afterwards with the Rust binary
+ * ({@link RUST_BIN}), the render the product ships; `init` without `--no-render` did both before
+ * the retirement.
  *
- * @param currentCli Absolute path of the built CLI (`dist/index.js`) that renders.
  * @param args The `init` arguments, without the command name; `--cwd` is required.
  * @param env Environment for both runs.
  * @returns the last run's status and the output of both
  */
-export function initWithFrozenCli(
-  currentCli: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv,
-): InitResult {
-  const run = (cli: string, argv: readonly string[]): InitResult => {
-    const r = spawnSync(process.execPath, [cli, ...argv], { encoding: "utf-8", env });
+export function initWithFrozenCli(args: readonly string[], env: NodeJS.ProcessEnv): InitResult {
+  const run = (command: string, argv: readonly string[]): InitResult => {
+    const r = spawnSync(command, argv, { encoding: "utf-8", env });
     const stdout = r.stdout ?? "";
     const stderr = r.stderr ?? "";
     return { status: r.status ?? -1, stdout, stderr, combined: stdout + stderr };
   };
   const wantsRender = !args.includes("--no-render");
-  const init = run(FROZEN_CLI, ["init", ...(wantsRender ? [...args, "--no-render"] : args)]);
+  const init = run(process.execPath, [
+    FROZEN_CLI,
+    "init",
+    ...(wantsRender ? [...args, "--no-render"] : args),
+  ]);
   const cwd = args[args.indexOf("--cwd") + 1];
   if (!wantsRender || init.status !== 0 || cwd === undefined) return init;
-  const render = run(currentCli, ["render", "--apply", "--cwd", cwd]);
+  const render = run(RUST_BIN, ["render", "--apply", "--cwd", cwd]);
   return {
     status: render.status,
     stdout: init.stdout + render.stdout,
@@ -98,7 +115,7 @@ export function runCliWithFrozenInit(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
 ): InitResult {
-  if (args[0] === "init") return initWithFrozenCli(currentCli, args.slice(1), env);
+  if (args[0] === "init") return initWithFrozenCli(args.slice(1), env);
   const r = spawnSync(process.execPath, [currentCli, ...args], { encoding: "utf-8", env });
   const stdout = r.stdout ?? "";
   const stderr = r.stderr ?? "";

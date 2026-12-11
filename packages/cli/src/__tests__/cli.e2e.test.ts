@@ -37,7 +37,7 @@ interface CliResult {
 function runSpawned(args: string[], envOverrides: Record<string, string> = {}): CliResult {
   // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
   if (args[0] === "init") {
-    return initWithFrozenCli(CLI, args.slice(1), {
+    return initWithFrozenCli(args.slice(1), {
       ...process.env,
       HOME: E2E_HOME,
       NO_COLOR: "1",

@@ -87,7 +87,7 @@ function makeRepo(engines: string[], seed: Record<string, string> = {}): string 
   dirs.push(repo);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "layers-fixture" }), "utf-8");
   // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
-  const init = initWithFrozenCli(CLI, ["--yes", "--no-render", "--cwd", repo], {
+  const init = initWithFrozenCli(["--yes", "--no-render", "--cwd", repo], {
     ...process.env,
     HOME: E2E_HOME,
     NO_COLOR: "1",

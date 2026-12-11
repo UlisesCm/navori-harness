@@ -2,6 +2,21 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/__tests__/ensure-dist.test.ts",
+      "removedCases": [
+        {
+          "title": "check:render reutiliza dist con sello vigente",
+          "reason": "Wave 4 of the TypeScript retirement: check:render renders with the Rust binary (`cargo build` then check-render.mjs), so it no longer takes the dist lock or reads dist/; check-render-locked.ts is deleted."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R6",
+          "reason": "Spec 0054 R6 was check:render reusing a sealed dist/; check:render no longer reads dist/. The lock and the seal keep their own cases in this file."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/ci-workflow.test.ts",
       "removedCases": [
         {

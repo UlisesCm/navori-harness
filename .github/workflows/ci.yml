@@ -364,6 +364,11 @@ jobs:
       - name: Frozen TS
         run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
 
+      # render-drift-check renders its fixtures with the Rust binary (the shipped render).
+      - run: rustup show active-toolchain
+      - name: Rust binary
+        run: cargo build -p navori-cli --locked
+
       - name: Asset and docs suites
         run: bun run test:assets
 
