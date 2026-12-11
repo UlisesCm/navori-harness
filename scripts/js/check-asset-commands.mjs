@@ -112,8 +112,9 @@ function workingTreeCommands() {
   const names = new Set(Object.values(AREAS).flatMap((area) => area.commands));
   try {
     for (const name of portedRoots(readFileSync(join(REPO_ROOT, PORTED), "utf-8"))) names.add(name);
-  } catch {
-    // no manifest in this layout: AREAS alone is the inventory
+  } catch (error) {
+    // No manifest in this layout: AREAS alone is the inventory. A malformed one must fail.
+    if (error?.code !== "ENOENT") fail(`could not read ${PORTED}: ${error instanceof Error ? error.message : String(error)}`);
   }
   return names;
 }

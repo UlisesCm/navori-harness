@@ -273,6 +273,24 @@ describe("asset subcommand check — the published side after the TS is deleted"
   });
 });
 
+describe("asset subcommand check — the manifest", () => {
+  it("a malformed crates/ported.json fails instead of dropping its commands", () => {
+    const repo = makeFixture({ published: ["render"], registered: ["render"], cites: ["render"] });
+    write(repo, "crates/ported.json", "{ not json");
+
+    const { status, stderr } = runFixture(repo);
+
+    expect(status).toBe(1);
+    expect(stderr).toContain("could not read crates/ported.json");
+  });
+
+  it("an absent crates/ported.json leaves AREAS as the inventory", () => {
+    const repo = makeFixture({ published: ["render"], registered: ["render"], cites: ["render"] });
+
+    expect(runFixture(repo).status).toBe(0);
+  });
+});
+
 describe("asset subcommand check — against this repo", () => {
   it("never blocks the build — a pending release is not a failure", () => {
     // Blocking would invert the order: you'd have to publish before merging.
