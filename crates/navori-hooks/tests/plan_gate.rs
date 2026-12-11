@@ -136,6 +136,27 @@ fn context(codex: bool) -> Context<'static> {
 
 /// One case through the whole script in a fresh project, with `navori` at `version`.
 fn run_case(case: &Case, version: &str) -> Result<(Evaluation, Lane, bool), Box<dyn Error>> {
+    let run = run_case_with(case, version, false)?;
+    Ok((run.evaluation, run.lane, run.claimed))
+}
+
+/// What a case left behind.
+struct CaseRun {
+    evaluation: Evaluation,
+    lane: Lane,
+    claimed: bool,
+    /// The `navori` of `PATH` was asked to run `plan ...`.
+    stub_called: bool,
+}
+
+/// [`run_case`] with `retired_audit_state`: a session identity in the environment and a
+/// pre-existing `session-old.log` in the project's audit directory (audit is retired; neither
+/// may change the verdict or the lane).
+fn run_case_with(
+    case: &Case,
+    version: &str,
+    retired_audit_state: bool,
+) -> Result<CaseRun, Box<dyn Error>> {
     let root = scratch()?;
     let proj = root.join("proj");
     // A repository, so the audit directory of the project is derivable (and holds no log).
@@ -165,15 +186,21 @@ fn run_case(case: &Case, version: &str) -> Result<(Evaluation, Lane, bool), Box<
     }
     let exe = std::env::current_exe()?;
     let navori = root.join("bin/navori");
+    let called = root.join("navori-plan-called");
     install_executable(
         &navori,
         &format!(
-            "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"navori {OTHER_VERSION}\" ;;\n  plan) exec '{}' --exact navori_helper --quiet --test-threads=1 >/dev/null ;;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"navori {OTHER_VERSION}\" ;;\n  plan) : > '{}'; exec '{}' --exact navori_helper --quiet --test-threads=1 >/dev/null ;;\nesac\n",
+            called.display(),
             exe.display()
         ),
         0o755,
     )?;
-    let env: Vec<(OsString, OsString)> = vec![
+    if retired_audit_state {
+        fs::create_dir_all(root.join("audits/proj"))?;
+        fs::write(root.join("audits/proj/session-old.log"), "old session\n")?;
+    }
+    let mut env: Vec<(OsString, OsString)> = vec![
         (
             "PATH".into(),
             format!("{}:/usr/bin:/bin", root.join("bin").display()).into(),
@@ -182,6 +209,9 @@ fn run_case(case: &Case, version: &str) -> Result<(Evaluation, Lane, bool), Box<
         ("NAVORI_AUDITS_ROOT".into(), root.join("audits").into()),
         (HELPER_ENV.into(), "1".into()),
     ];
+    if retired_audit_state {
+        env.push(("CLAUDE_CODE_SESSION_ID".into(), "s1".into()));
+    }
     let context = context(case.codex);
     let Step::Call(pending, request) = evaluate(case.payload.as_bytes(), &context, || true)? else {
         return Err(format!("{}: stopped before navori plan gate", case.name).into());
@@ -203,6 +233,7 @@ fn run_case(case: &Case, version: &str) -> Result<(Evaluation, Lane, bool), Box<
         )
     })?;
     let claimed = case.marker && !marker.exists();
+    let stub_called = called.exists();
     fs::remove_dir_all(&root)?;
     // Each lane runs in its own project: compare messages without the scratch path.
     let stderr =
@@ -211,7 +242,12 @@ fn run_case(case: &Case, version: &str) -> Result<(Evaluation, Lane, bool), Box<
         stderr: stderr.into_bytes(),
         ..evaluation
     };
-    Ok((evaluation, answer.lane, claimed))
+    Ok(CaseRun {
+        evaluation,
+        lane: answer.lane,
+        claimed,
+        stub_called,
+    })
 }
 
 // Covers: R53
@@ -339,6 +375,78 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
 }
 
 // Covers: R50
+/// Audit is retired: a session identity and an old `session-old.log` leave the in-process
+/// verdict, stderr, claim and lane exactly as without them, and `navori` is never asked to run.
+#[test]
+fn con_identidad_y_log_viejo_decide_en_proceso_igual_que_sin_log() -> TestResult {
+    let cases = [
+        Case {
+            name: "allow",
+            codex: false,
+            payload: r#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"implementer","prompt":"workplan: wp-ok\nresto"}}"#,
+            plan_tiers: true,
+            harness: "0.0.1",
+            marker: false,
+            verdict: Verdict::Permit,
+            audit: ("allow", ""),
+            hint: false,
+        },
+        Case {
+            name: "deny",
+            codex: false,
+            payload: r#"{"session_id":"s1","hook_event_name":"PreToolUse","tool_name":"Agent","tool_input":{"subagent_type":"implementer","prompt":"workplan: missing"}}"#,
+            plan_tiers: true,
+            harness: "0.0.1",
+            marker: false,
+            verdict: Verdict::Block,
+            audit: ("block", "plan-denied"),
+            hint: false,
+        },
+        Case {
+            name: "codex claim",
+            codex: true,
+            payload: r#"{"hook_event_name":"PreToolUse","tool_name":"spawn_agent","tool_input":{"agent_type":"default","message":"gAAAAAxyz"},"session_id":"s1"}"#,
+            plan_tiers: true,
+            harness: "0.0.1",
+            marker: true,
+            verdict: Verdict::Permit,
+            audit: ("allow", ""),
+            hint: false,
+        },
+    ];
+    let mut failures = Vec::new();
+    for case in &cases {
+        let without = run_case_with(case, navori_core::STAMP_VERSION, false)?;
+        let with = run_case_with(case, navori_core::STAMP_VERSION, true)?;
+        if with.lane != Lane::InProcess
+            || without.lane != Lane::InProcess
+            || with.stub_called
+            || with.evaluation.verdict != case.verdict
+            || with.evaluation.verdict != without.evaluation.verdict
+            || with.evaluation.stderr != without.evaluation.stderr
+            || with.evaluation.stdout != without.evaluation.stdout
+            || with.claimed != case.marker
+            || with.claimed != without.claimed
+        {
+            failures.push(format!(
+                "{}: lanes {:?}/{:?}, stub called {}, verdicts {:?}/{:?}, claim {}/{}\n  with stderr    {:?}\n  without stderr {:?}",
+                case.name,
+                with.lane,
+                without.lane,
+                with.stub_called,
+                with.evaluation.verdict,
+                without.evaluation.verdict,
+                with.claimed,
+                without.claimed,
+                String::from_utf8_lossy(&with.evaluation.stderr),
+                String::from_utf8_lossy(&without.evaluation.stderr),
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
 #[test]
 fn sin_veredicto_pregunta_en_claude_y_bloquea_en_codex_o_sin_prompt() -> TestResult {
     let payload = |mode: &str| {
