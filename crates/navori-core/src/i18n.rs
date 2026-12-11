@@ -2773,11 +2773,11 @@ impl Doctor {
     pub fn audit_root_open(self, a: &str, b: &str) -> String {
         if self.es() {
             format!(
-                "El audit root tiene directorios abiertos a otros usuarios; 'navori audit' los rechaza ('unsafe-audit-target'):\n{a}\nVerifica la ruta y repáralo con: {b}"
+                "El audit root tiene directorios abiertos a otros usuarios:\n{a}\nVerifica la ruta y repáralo con: {b}"
             )
         } else {
             format!(
-                "The audit root has directories open to other users; 'navori audit' refuses them ('unsafe-audit-target'):\n{a}\nVerify the path, then repair with: {b}"
+                "The audit root has directories open to other users:\n{a}\nVerify the path, then repair with: {b}"
             )
         }
     }
@@ -4263,8 +4263,8 @@ impl Doctor {
     #[must_use]
     pub fn global_layer_step_audit_always(self) -> &'static str {
         self.pick(
-            "     (si usas audit.mode: always, el bootout detiene su receptor: corre 'navori audit --collect' con tu propio supervisor)",
-            "     (if you use audit.mode: always, the bootout stops its receiver: run 'navori audit --collect' under your own supervisor)",
+            "     (si usas audit.mode: always, el bootout detiene su receptor)",
+            "     (if you use audit.mode: always, the bootout stops its receiver)",
         )
     }
 
