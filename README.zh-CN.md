@@ -92,7 +92,6 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 | `refresh` | 重新检测仓库、刷新配置并运行完整引擎——让项目保持最新状态。 |
 | `update` | 从 npm 更新 Navori，并使用新二进制运行 `refresh`（`--cli-only` 会在更新 CLI 后停止）。 |
 | `render` | 为每个已配置引擎生成原生文件（默认预览；`--apply` 写入文件）。`--all` 一次性渲染全局注册表中的**所有**仓库，可用一条命令在 Navori 版本升级后完成推广。 |
-| `registry` | 管理 Navori 仓库的全局注册表（`ls` / `scan <dir>` / `add` / `remove` / `prune`）。`init` 和 `refresh` 会自动注册仓库；`scan` 会加入已有仓库。 |
 | `sync` | 通过冲突解决和备份刷新所有已配置的引擎。 |
 | `add` / `remove` / `configure` | 启用插件 / 停用插件并清理其区块和脚本 / 无需重新初始化即可调整配置。`configure migrate` 会重命名已弃用且导致配置无法加载的键（`--all` 会处理整个注册表）。 |
 | `doctor` / `status` | 检查配置和漂移，并提示外部工具版本（仅供参考，不影响 `--strict`）/ 快速快照。 |
@@ -118,7 +117,7 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 - CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上，该包会运行随包发布的冻结 TypeScript CLI。
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
-  - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及 `doctor --json`；
+  - 永久委托：`master` 和 `codex`，以及 `doctor --json`；
   - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
 - 安装了平台二进制时，`crates/ported.json` 标记为 `active` 的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。其余钩子继续运行其 shell 主体。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过（#1660）。
