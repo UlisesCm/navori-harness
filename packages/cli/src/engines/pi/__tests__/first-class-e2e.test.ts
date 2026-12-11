@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
+import { FROZEN_CLI, writeFrozenShim } from "../../../__tests__/helpers/frozen-cli.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
   createAgentSession,
@@ -197,11 +198,7 @@ describe("Pi process parent plan diagnostics", () => {
       );
       chmodSync(join(bin, "pi"), 0o755);
       if (available) {
-        writeFileSync(
-          join(bin, "navori"),
-          `#!/bin/sh\nexec "${process.execPath}" "${NAVORI_CLI}" "$@"\n`,
-        );
-        chmodSync(join(bin, "navori"), 0o755);
+        writeFrozenShim(bin);
       }
       const script = join(root, "script.json");
       const log = join(root, "model.log");
@@ -225,7 +222,7 @@ describe("Pi process parent plan diagnostics", () => {
         const decision = spawnSync(
           process.execPath,
           [
-            NAVORI_CLI,
+            FROZEN_CLI,
             "plan",
             "update",
             FEATURE,
@@ -399,7 +396,7 @@ describe("Pi credential-free first-class cycle", () => {
     // Shims: the extension spawns `navori` and `pi` by name; point them at this checkout and the pinned Pi.
     for (const [name, entry] of [
       ["pi", PI_CLI],
-      ["navori", NAVORI_CLI],
+      ["navori", FROZEN_CLI],
     ] as const) {
       writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`);
       chmodSync(join(bin, name), 0o755);
@@ -431,6 +428,9 @@ describe("Pi credential-free first-class cycle", () => {
       });
     const navori = (args: string[], env: NodeJS.ProcessEnv = {}) =>
       sh(process.execPath, [NAVORI_CLI, ...args], env);
+    // `plan`, `handoff` and `receipt` left this package: they run from the frozen CLI.
+    const frozen = (args: string[], env: NodeJS.ProcessEnv = {}) =>
+      sh(process.execPath, [FROZEN_CLI, ...args], env);
     const git = (...args: string[]): string =>
       execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -496,7 +496,7 @@ describe("Pi credential-free first-class cycle", () => {
     writeFileSync(join(cwd, DIR, "impl_stale.json"), JSON.stringify({ feature: "stale" }));
     await phase("approved plan (acceptance index)", diagnostic, () => {
       // `plan update` is the CLI write path that refreshes the acceptance index the extension reads.
-      const planned = navori([
+      const planned = frozen([
         "plan",
         "update",
         FEATURE,
@@ -969,13 +969,13 @@ describe("Pi credential-free first-class cycle", () => {
       // ---- 7. Receipt: the shared closure accepts the exact run and rejects the failing one --------------
       const piSession = { PI_SESSION_ID: active.sessionId };
       await phase("receipt", diagnostic, () => {
-        const bad = navori(
+        const bad = frozen(
           ["plan", "update", FEATURE, "--progress", "A2=cumplido", "--json", "--cwd", cwd],
           piSession,
         );
         expect(bad.status).toBe(1);
         expect(bad.stderr + bad.stdout).toContain(A2);
-        const good = navori(
+        const good = frozen(
           ["plan", "update", FEATURE, "--progress", "A1=cumplido", "--json", "--cwd", cwd],
           piSession,
         );
