@@ -6,6 +6,7 @@ use super::*;
 use crate::prompt::Scripted;
 use navori_core::backup::local_now;
 use navori_core::render::command::{Apply, run_render};
+use std::os::unix::fs::PermissionsExt;
 
 #[derive(Default)]
 struct Buffer {
@@ -109,7 +110,7 @@ impl World {
         }
     }
 
-    fn run(&self, flags: &[&str], ask: &mut Scripted) -> (Result<u8, Outcome>, Buffer) {
+    fn run(&self, flags: &[&str], ask: &mut dyn Ask) -> (Result<u8, Outcome>, Buffer) {
         let mut argv = vec![OsString::from("refresh")];
         argv.extend(flags.iter().map(OsString::from));
         let mut sink = Buffer::default();
@@ -317,6 +318,118 @@ fn a_corrupt_registry_delegates_an_apply_but_not_a_dry_run() {
     assert_eq!(world.snapshot(), before);
     let (code, _) = world.run(&["--dry-run"], &mut Scripted::new(Vec::new()));
     assert_eq!(code.expect("native"), 0);
+}
+
+/// Makes `dir` read-only until dropped, so a write into it fails for real (and the world's
+/// cleanup can still walk it).
+struct ReadOnly(PathBuf);
+
+impl ReadOnly {
+    fn new(dir: PathBuf) -> Self {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
+        Self(dir)
+    }
+}
+
+impl Drop for ReadOnly {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// Registers the repo under `name` in the world's registry, as `init` would have.
+fn register(world: &World, name: &str) {
+    let canonical = std::fs::canonicalize(&world.repo).expect("canonical");
+    std::fs::create_dir_all(world.dir.join("home/.navori")).expect("mkdir");
+    let path = canonical.display().to_string();
+    std::fs::write(
+        world.dir.join("home/.navori/registry.json"),
+        format!("{{\"repos\":[{{\"path\":{path:?},\"name\":{name:?}}}]}}"),
+    )
+    .expect("registry");
+}
+
+fn registry_text(world: &World) -> String {
+    std::fs::read_to_string(world.dir.join("home/.navori/registry.json")).expect("registry")
+}
+
+#[test]
+fn a_render_that_fails_after_the_config_write_keeps_the_config_and_exits_one() {
+    let world = World::new("renderfail", CONFIG);
+    register(&world, "stale");
+    // A drift whose render writes files (a library skill), so the read-only directory bites.
+    std::fs::write(
+        world.repo.join("package.json"),
+        r#"{"name":"demo","scripts":{"lint":"eslint .","test":"vitest"},"devDependencies":{"typescript":"5.0.0","vitest":"1.0.0"}}"#,
+    )
+    .expect("package");
+    let _readonly = ReadOnly::new(world.repo.join(".claude"));
+    let (code, out) = world.run(&["--yes"], &mut Scripted::new(Vec::new()));
+    assert_eq!(code.expect("native"), 1);
+    // The config is written before the render runs, and stays.
+    assert!(world.config_text().contains("\"codeLanguage\": \"ts\""));
+    let stdout = out.stdout();
+    assert!(
+        stdout.contains(&format!(
+            "Updated {}/navori.config.json",
+            world.repo.display()
+        )),
+        "{stdout}"
+    );
+    assert!(stdout.contains("■  "), "no error line: {stdout}");
+    assert!(
+        stdout.ends_with(
+            "└  Render failed after updating the config — inspect the backup and run 'navori render --apply'\n\n"
+        ),
+        "{stdout}"
+    );
+    // `runRenderCore` refreshed the cached name of a registered repo before the render failed.
+    let registry = registry_text(&world);
+    assert!(registry.contains("\"demo\""), "{registry}");
+    assert!(!registry.contains("stale"), "{registry}");
+}
+
+/// An `Ask` that runs `change` while the question is open, then answers yes.
+struct ChangesTheTree<F: FnMut()>(F);
+
+impl<F: FnMut()> Ask for ChangesTheTree<F> {
+    fn confirm(&mut self, _message: &str, _default: bool) -> Result<Answer<bool>, PromptError> {
+        (self.0)();
+        Ok(Answer::Picked(true))
+    }
+
+    fn select(
+        &mut self,
+        _message: &str,
+        _labels: &[&str],
+        _default: usize,
+    ) -> Result<Answer<usize>, PromptError> {
+        Err(PromptError::NotInteractive)
+    }
+}
+
+// Divergence: refresh-tree-changed
+#[test]
+fn a_tree_that_changes_during_the_question_cancels_before_the_write() {
+    let world = World::new("changed", CONFIG);
+    let claude_md = world.repo.join("CLAUDE.md");
+    let config_before = world.config_text();
+    let mut ask = ChangesTheTree(|| {
+        let text = std::fs::read_to_string(&claude_md).expect("CLAUDE.md");
+        std::fs::write(
+            &claude_md,
+            format!("<<<<<<< HEAD\n{text}=======\nx\n>>>>>>> b\n"),
+        )
+        .expect("write");
+    });
+    let (code, out) = world.run(&[], &mut ask);
+    assert_eq!(code.expect("native"), 1);
+    let stdout = out.stdout();
+    assert!(
+        stdout.ends_with("The repo changed while waiting for your answer; nothing was written. Run 'navori refresh' again.\n\n"),
+        "{stdout}"
+    );
+    assert_eq!(world.config_text(), config_before);
 }
 
 #[test]

@@ -2,6 +2,35 @@
   "schema": 1,
   "cases": [
     {
+      "id": "write-failure:refresh-render-after-config",
+      "fixture": "empty",
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        },
+        {
+          "write": ".navori/registry.json",
+          "in": "home",
+          "content": "{\"repos\":[{\"path\":\"@REPO@\",\"name\":\"stale\"}]}\n"
+        }
+      ],
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "readonly": [
+        ".claude"
+      ]
+    },
+    {
       "id": "adopt:refresh-dry-run",
       "fixture": "adopt",
       "args": [

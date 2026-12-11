@@ -1399,6 +1399,9 @@ fn refresh_confirm_cancel_keys_match_the_ts() {
 #[test]
 fn refresh_without_a_terminal_names_yes() {
     assert!(support::declared("refresh-no-tty"));
+    // A tree that changes during the question is not reachable through a PTY (the answer is the
+    // only moment it can change); its unit test pins the cancel.
+    assert!(support::declared("refresh-tree-changed"));
     let world = World::new("refresh-notty", Side::Rust);
     fs::write(world.repo().join("navori.config.json"), REFRESH_CONFIG).expect("config");
     fs::write(

@@ -151,6 +151,20 @@
     "rustOnly": true
   },
   {
+    "id": "refresh-tree-changed",
+    "ref": "spec 0068",
+    "introducedBy": "02fb76bfe69674dff61f5c49ab5e9b84d7016cc6",
+    "reason": "After the apply answer Rust plans the render again before writing anything; when the tree changed during the question (for example conflict markers in a managed file) it cancels with exit 1 and writes nothing. The pinned TS goes on to write the config and render over the changed tree.",
+    "kind": "module",
+    "tests": [
+      "prompts_pty"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/refresh/tests.rs::a_tree_that_changes_during_the_question_cancels_before_the_write"
+    ],
+    "rustOnly": true
+  },
+  {
     "id": "init-wizard-render-unmodeled",
     "ref": "spec 0068",
     "introducedBy": "a36f6a2ed23df4f45c1881be5fc7089ec82d0faf",

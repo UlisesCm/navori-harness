@@ -6246,8 +6246,9 @@ impl RefreshText {
         self.pick("Listo", "Done")
     }
 
-    /// The failure of the render planned before the config write that the apply planned again
-    /// after it: a state change during the question. New in the port; the TS has no such seam.
+    /// The cancel when the apply render, planned again after the answer and before the config
+    /// write, no longer holds: the tree changed during the question, nothing was written. New in
+    /// the port; the TS has no such seam.
     #[must_use]
     pub fn tree_changed(self) -> &'static str {
         self.pick(

@@ -477,6 +477,12 @@ fn commit(ready: Ready, host: &Host, ask: &mut dyn Ask, sink: &mut dyn Sink) -> 
             rendered
         }
         Err(message) => {
+            if let Some(home) = &home {
+                // `runRenderCore` refreshes an ALREADY registered repo's cached name from the
+                // new config before it renders, so a render that then fails keeps it (#589).
+                let _ = RepoRegistry::new(home, &host.env)
+                    .refresh_name(&cwd_text, &config_name(&next_config));
+            }
             p.say(Say::Error(message));
             p.say(Say::Outro(tu.render_after_config_failed().to_owned()));
             return 1;
