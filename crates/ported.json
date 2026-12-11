@@ -26,6 +26,15 @@
       "flags": ["cwd", "yes"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
+    { "path": ["configure", "quality-gate"], "flags": ["cwd", "fast", "full"] },
+    { "path": ["configure", "language"], "flags": ["cwd"] },
+    { "path": ["configure", "branch-base"], "flags": ["cwd"] },
+    { "path": ["configure", "pr-target"], "flags": ["cwd"] },
+    { "path": ["configure", "workspace"], "flags": ["cwd", "yes"] },
+    { "path": ["configure", "plugins"], "flags": ["cwd"] },
+    { "path": ["configure", "engines"], "flags": ["cwd"] },
+    { "path": ["configure", "blocks"], "flags": ["cwd"] },
+    { "path": ["configure", "migrate"], "flags": ["cwd", "all", "apply", "dry-run", "yes", "scout", "scout-effort"] },
     {
       "path": ["add"],
       "flags": ["cwd", "yes", "skip-install", "suggest"],
