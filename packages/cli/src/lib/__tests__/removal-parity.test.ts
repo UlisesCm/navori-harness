@@ -452,17 +452,6 @@ describe("the inventory of delete paths is complete (#496)", () => {
     "lib/primitives/state-root.ts":
       "removes only its own exclusively created state temporary after a failed atomic write; " +
       "an existing temporary (including a symlink) is never removed",
-    "lib/codex/host-observation.ts":
-      "finally unlinks the per-call catalog-${randomUUID()}.json projection input, " +
-      "at stateArtifactPath(root, name), after projection succeeds or throws. " +
-      "The final path is installed by atomic rename; deletion does not check inode identity",
-    "lib/codex/native-integration.ts":
-      "fixed live probe unlinks only `${path}.lock` after this invocation acquired it with wx; " +
-      "finally removes only its own mkdtemp-created navori-profile-live-* root after bounded " +
-      "owned-process shutdown/drain (uncertain cleanup stays pending). Hook accounting requires " +
-      "a canonical private root and matching probe nonce; target/global homes are preserved. " +
-      "Behavioral coverage: native-integration.test.ts owner interruption, fixture cleanup, " +
-      "target/auth preservation and aggregate-budget cases",
     "lib/audit/paths.ts":
       "cleans only its exclusively created, identity-checked atomic-write temporary; " +
       "removes consumed spool files after successful absorption and identity checks, or the " +
@@ -489,8 +478,6 @@ describe("the inventory of delete paths is complete (#496)", () => {
       "releases only its exclusively acquired empty lock directory with nonrecursive rmdirSync, and removes a lock directory orphaned for over a minute",
     "lib/bench/live.ts":
       "non-recursive rmdirSync releases only the empty launch.lock directory this invocation created with mkdirSync, under the validated private run root",
-    "lib/workspace/tickets.ts":
-      "deletes a ticket from navori's workspace store on an explicit command",
 
     // ── Deletes the USER's files on purpose, after copying them. ──
     "lib/diagnose/migrate.ts":
@@ -510,19 +497,6 @@ describe("the inventory of delete paths is complete (#496)", () => {
       .map((f) => f.slice(SRC.length + 1))
       .sort();
     expect(found).toEqual(Object.keys(DELETE_SITES).sort());
-  });
-
-  // Covers: R13
-  it("bounds the observation exception to one generated catalog projection path", () => {
-    const source = readFileSync(join(SRC, "lib/codex/host-observation.ts"), "utf-8");
-    expect(source.match(/\bunlinkSync\s*\([^)]*\)/g)).toEqual(["unlinkSync(path)"]);
-    expect(source).toContain("const name = `catalog-${randomUUID()}.json`;");
-    expect(source).toContain("const path = stateArtifactPath(root, name);");
-    expect(source).toMatch(
-      /try\s*\{\s*rows = projectCodexProfiles\(root\.cwd, config, \{ catalogPath: path \}\);\s*\}\s*finally\s*\{\s*unlinkSync\(path\);\s*\}/,
-    );
-    expect(DELETES.test("unlinkSync(unexpectedUserPath)")).toBe(true);
-    expect(DELETE_SITES["lib/codex/unexpected-observer.ts"]).toBeUndefined();
   });
 
   it("bounds escalation cleanup to its exclusively created private publication temporary", () => {
