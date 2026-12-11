@@ -28,6 +28,15 @@
     {"id":"tools-session-context:reserva-invalida","fixture":"tools","args":["tools","session-context","--notice-reserve","99999999999999999999"],"env":{"NAVORI_NO_UPDATE_NOTIFIER":"","PATH":"@REPO@/bin:@NODE_DIR@:/usr/bin:/bin"},"setup":[{"write":".navori/tool-versions/attempts.json","in":"home","content":"{\"engram\":{\"at\":@NOW_MS@,\"token\":null}}"},{"write":".navori/tool-versions/latest.json","in":"home","content":"{\"tools\":{\"engram\":{\"at\":@NOW_MS@,\"source\":\"github\",\"id\":\"Gentleman-Programming/engram\",\"status\":\"ok\",\"version\":\"9.9.9\"}}}"}]},
     {"id":"tools-session-context:sin-config","fixture":"empty","args":["tools","session-context"],"env":{"NAVORI_NO_UPDATE_NOTIFIER":"","PATH":"@REPO@/bin:@NODE_DIR@:/usr/bin:/bin"},"setup":[]},
     {"id":"tools-session-context:sin-config-apagado","fixture":"empty","args":["tools","session-context"],"env":{},"setup":[{"write":".navori/workspaces/acme/workspace.json","in":"home","content":"{\"name\":\"acme\",\"repos\":[{\"name\":\"repo\",\"path\":\"@REPO@\"}]}"},{"write":".navori/workspaces/acme/dominio/a.md","in":"home","content":"---\ntitle: A\n---\na\n"}]},
-    {"id":"tools-session-context:dominio-roto","fixture":"tools","args":["tools","session-context"],"env":{"NAVORI_NO_UPDATE_NOTIFIER":"","PATH":"@REPO@/bin:@NODE_DIR@:/usr/bin:/bin"},"setup":[{"write":".navori/tool-versions/attempts.json","in":"home","content":"{\"engram\":{\"at\":@NOW_MS@,\"token\":null}}"},{"write":".navori/tool-versions/latest.json","in":"home","content":"{\"tools\":{\"engram\":{\"at\":@NOW_MS@,\"source\":\"github\",\"id\":\"Gentleman-Programming/engram\",\"status\":\"ok\",\"version\":\"9.9.9\"}}}"},{"write":".navori/workspaces","in":"home","content":"file\n"}]}
+    {"id":"tools-session-context:dominio-roto","fixture":"tools","args":["tools","session-context"],"env":{"NAVORI_NO_UPDATE_NOTIFIER":"","PATH":"@REPO@/bin:@NODE_DIR@:/usr/bin:/bin"},"setup":[{"write":".navori/tool-versions/attempts.json","in":"home","content":"{\"engram\":{\"at\":@NOW_MS@,\"token\":null}}"},{"write":".navori/tool-versions/latest.json","in":"home","content":"{\"tools\":{\"engram\":{\"at\":@NOW_MS@,\"source\":\"github\",\"id\":\"Gentleman-Programming/engram\",\"status\":\"ok\",\"version\":\"9.9.9\"}}}"},{"write":".navori/workspaces","in":"home","content":"file\n"}]},
+    {"id":"tools:group-no-command","fixture":"tools","args":["tools"],"mask":["version"],"native":true},
+    {"id":"tools:group-help","fixture":"tools","args":["tools","--help"],"mask":["version"],"native":true},
+    {"id":"tools:group-unknown","fixture":"tools","args":["tools","nope"],"mask":["version"],"native":true},
+    {"id":"tools:notice-help","fixture":"tools","args":["tools","notice","--help"],"native":true},
+    {"id":"tools:session-context-help","fixture":"tools","args":["tools","session-context","-h"],"native":true},
+    {"id":"tools:notice-positional","fixture":"tools","args":["tools","notice","extra"],"native":true},
+    {"id":"tools:notice-ack-inline","fixture":"tools","args":["tools","notice","--ack=engram@9.9.9"],"native":true},
+    {"id":"tools:session-context-inline","fixture":"tools","args":["tools","session-context","--notice-reserve=512"],"native":true},
+    {"id":"tools:rust-shadow-no-command-delegates","fixture":"tools","args":["tools","rust-shadow"]}
   ]
 }
