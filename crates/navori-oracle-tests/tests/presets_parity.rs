@@ -5,7 +5,7 @@ mod support;
 
 use std::path::PathBuf;
 
-use navori_core::diagnose::detect::detect_project;
+use navori_core::diagnose::detect::{DetectedProject, detect_project};
 use navori_core::process::RealRunner;
 use navori_core::render::library_skills::{
     LIBRARY_SKILL_SIGNALS, LIBRARY_SKILLS, MIGRATION_PAIRS, MIN_ADOPTION_FILES,
@@ -25,7 +25,8 @@ fn prelude() -> String {
     detect
         + &format!(
             "const p = await import({:?});\nconst l = await import({:?});\nconst b = await import({:?});\n\
-         const fs = await import('node:fs');\nconst path = await import('node:path');",
+         const fs = await import('node:fs');\nconst path = await import('node:path');\n\
+         const cp = await import('node:child_process');",
             cli_module("lib/config/presets.ts"),
             cli_module("lib/assets/library-skills.ts"),
             cli_module("lib/render/bundled-assets.ts"),
@@ -41,8 +42,8 @@ static NODE: Shared = Shared::new(
          fs.mkdirSync(path.dirname(path.join(request.dir, rel)), { recursive: true });\n\
          fs.writeFileSync(path.join(request.dir, rel), text);\n\
        }\n\
-       const r = d.detectProject(request.dir);\n\
-       return { name: r.name, framework: r.stack.framework, libraries: r.libraries, migrations: r.migrations, preset: r.suggestedPreset, gap: r.suggestedPresetGap };\n\
+       for (const args of request.git) cp.spawnSync('git', ['-C', request.dir, ...args], { stdio: 'ignore' });\n\
+       return d.detectProject(request.dir);\n\
      }\n\
      if (request.op === 'registry') return [l.LIBRARY_SKILLS.map((s) => [s.id, s.label]), l.REMOVED_LIB_SKILLS, Object.entries(l.REMOVED_LIB_SKILL_SUCCESSORS)];\n\
      if (request.op === 'bundled') return fs.readdirSync(path.join(b.getCoreRoot(), 'core-assets/presets')).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();\n\
@@ -221,19 +222,37 @@ fn detection_signals_and_migration_tables_match() -> Result<(), String> {
     Ok(())
 }
 
-/// One `detectProject` case: a directory name, its `package.json` and any further files.
+/// One `detectProject` case: a directory name, its `package.json` (none for a Python or Rust
+/// repo), any further files and the `git` invocations that turn it into a repository.
 struct DetectCase {
     dir: &'static str,
-    package_json: Value,
+    package_json: Option<Value>,
     files: Vec<(String, String)>,
+    git: Vec<Vec<&'static str>>,
 }
 
 fn case(dir: &'static str, package_json: Value) -> DetectCase {
     DetectCase {
         dir,
-        package_json,
+        package_json: Some(package_json),
         files: Vec::new(),
+        git: Vec::new(),
     }
+}
+
+/// A case without `package.json`.
+fn bare(dir: &'static str) -> DetectCase {
+    DetectCase {
+        dir,
+        package_json: None,
+        files: Vec::new(),
+        git: Vec::new(),
+    }
+}
+
+fn with_git(mut c: DetectCase, steps: &[&[&'static str]]) -> DetectCase {
+    c.git.extend(steps.iter().map(|s| s.to_vec()));
+    c
 }
 
 fn with_files(mut c: DetectCase, files: &[(&str, &str)]) -> DetectCase {
@@ -500,36 +519,456 @@ fn detect_cases() -> Vec<DetectCase> {
         }
         cases.push(c);
     }
+    cases.extend(manifest_cases());
     cases
 }
 
-// Covers: R41
+/// A case with `package.json`, a `scripts` object and an optional lockfile.
+fn scripts_case(dir: &'static str, scripts: Value, lock: Option<&str>) -> DetectCase {
+    let mut c = case(dir, json!({ "name": "s", "scripts": scripts }));
+    if let Some(lock) = lock {
+        c.files.push((lock.to_owned(), String::new()));
+    }
+    c
+}
+
+/// Python, Rust, package manager, quality gate, harness inventory and git cases: the fields of
+/// `DetectedProject` beyond what `scan` reads.
+fn manifest_cases() -> Vec<DetectCase> {
+    let mut cases = Vec::new();
+    let py = |dir: &'static str, files: &[(&str, &str)]| with_files(bare(dir), files);
+
+    // pyproject.toml: PEP 621, poetry tables, dependency groups, inline tables and comments.
+    cases.push(py(
+        "py-fastapi",
+        &[(
+            "pyproject.toml",
+            "[project]\nname = \"My_API\"\ndependencies = [\n  \"fastapi[standard]>=0.100\",  # web\n  'pydantic>=2',\n  \"uvicorn ; python_version > '3'\",\n]\n\n[project.optional-dependencies]\ndev = [\"pytest>=8\", \"ruff\"]\n",
+        )],
+    ));
+    cases.push(py(
+        "py-django-poetry",
+        &[(
+            "pyproject.toml",
+            "[tool.poetry]\nname = \"shop\"\n\n[tool.poetry.dependencies]\npython = \"^3.11\"\nDjango = \"^5\"\ncelery = { version = \"5\", extras = [\"redis\"] }\n\n[tool.poetry.group.test.dependencies]\npytest = \"*\"\n\n[tool.poetry.dev-dependencies]\nblack = \"*\"\n",
+        )],
+    ));
+    cases.push(py(
+        "py-flask-groups",
+        &[(
+            "pyproject.toml",
+            "[project]\nname = \"svc\"\ndependencies = [\"flask\"]\n\n[dependency-groups]\ndev = [\"pytest\", {include-group = \"lint\"}, \"rq\"]\nlint = [\n  \"ruff\", # fast\n]\n\"quoted\" = ['apscheduler']\n",
+        )],
+    ));
+    cases.push(py(
+        "py-starlette-dup-sections",
+        &[(
+            "pyproject.toml",
+            "[tool.x]\nname = \"other\"\n[dependencies]\nstarlette = \"*\"\n[[tool.y]]\nz = 1\n[dependencies]\nDramatiq = \"*\"\nPython = \"3\"\n",
+        )],
+    ));
+    // A comment ending in CR defeats the header regex; a BOM is whitespace to `\s`.
+    cases.push(py(
+        "py-crlf-header-comment",
+        &[(
+            "pyproject.toml",
+            "\u{feff}[project] # c\r\nname = \"crlf\"\r\ndependencies = [\"flask\"]\r\n[project.optional-dependencies] # c\r\ndev = [\"pytest\"]\r\n",
+        )],
+    ));
+    cases.push(py(
+        "py-extra-requirements",
+        &[
+            ("pyproject.toml", "[project]\nname = \"extras\"\n"),
+            ("requirements-b.txt", "pytest\n"),
+            ("requirements-a.txt", "Flask>=2\r\n-r other.txt\n# c\n"),
+            ("requirements/x.txt", "celery\n"),
+            ("requirements/y.md", "django\n"),
+        ],
+    ));
+    cases.push(py("py-empty-pyproject", &[("pyproject.toml", "")]));
+    // Python wins over package.json, and the node ranges still gate a library skill.
+    cases.push(with_files(
+        case(
+            "py-beside-package-json",
+            json!({ "name": "web", "dependencies": { "tailwindcss": "^3.4.0", "react": "18" }, "scripts": { "test": "x" } }),
+        ),
+        &[(
+            "pyproject.toml",
+            "[project]\ndependencies = [\"tailwindcss\", \"fastapi\"]\n",
+        )],
+    ));
+    cases.push(with_files(
+        case("py-and-cargo", json!(null)),
+        &[
+            ("pyproject.toml", "[project]\nname = \"p\"\n"),
+            ("Cargo.toml", "[package]\nname = \"c\"\n"),
+        ],
+    ));
+    // The fallbacks: only without a package.json.
+    cases.push(py(
+        "py-req-fallback",
+        &[(
+            "requirements.txt",
+            "Flask>=2.0\n-e .\n\n# comment\n  celery[redis]==5\npytest ; python_version>'3'\n",
+        )],
+    ));
+    cases.push(py(
+        "py-pipfile",
+        &[(
+            "Pipfile",
+            "[[source]]\nurl = \"x\"\n\n[packages]\nDjango = \"*\"\n\"pytest-cov\" = {version = \"1\"}\n\n[dev-packages]\npytest = \"*\"\n",
+        )],
+    ));
+    cases.push(py(
+        "py-setup",
+        &[(
+            "setup.py",
+            "setup(name='x', install_requires=['Starlette>=0.1', \"pydantic ~= 2\", ''], x=1)\n",
+        )],
+    ));
+    cases.push(py("py-loose", &[("report.py", "print(1)\n")]));
+    cases.push(py("py-signal-only-extra", &[("requirements-dev.txt", "")]));
+    cases.push(py("py-nothing", &[("README.txt", "x")]));
+    cases.push(with_files(
+        case("py-blocked-by-package-json", json!({ "name": "j" })),
+        &[("requirements.txt", "flask\n"), ("tool.py", "")],
+    ));
+    // package.json values the TS reads as no manifest, or as an object without properties.
+    for (dir, value) in [
+        ("pkg-null", json!(null)),
+        ("pkg-zero", json!(0)),
+        ("pkg-false", json!(false)),
+        ("pkg-array", json!([1])),
+        ("pkg-string", json!("x")),
+    ] {
+        cases.push(with_files(
+            case(dir, value),
+            &[("requirements.txt", "django\n")],
+        ));
+    }
+    cases.push(bare("empty"));
+
+    // Cargo.toml.
+    cases.push(with_files(
+        bare("rust-only"),
+        &[("Cargo.toml", "[package]\nname = \"Crate_X\"\n")],
+    ));
+    cases.push(with_files(
+        bare("rust-nameless"),
+        &[("Cargo.toml", "[workspace]\nmembers = []\n")],
+    ));
+    cases.push(with_files(
+        case("rust-empty-pkg-name", json!({ "name": "" })),
+        &[("Cargo.toml", "[package]\nname = \"c\"\n")],
+    ));
+    cases.push(case("pkg-name-not-a-string", json!({ "name": 5 })));
+    cases.push(case("pkg-name-scoped", json!({ "name": "@Org/Pkg_Name" })));
+
+    // Package manager and its source, without a monorepo.
+    for (dir, pm, lock) in [
+        ("pm-field-only", Some("bun@1.2"), None),
+        ("pm-field-npm", Some("npm@10"), None),
+        ("pm-field-empty", Some(""), Some("yarn.lock")),
+        ("pm-field-bare-name", Some("pnpm"), None),
+        ("pm-field-unknown", Some("deno@1"), None),
+        ("pm-field-unknown-lock", Some("deno@1"), Some("bun.lockb")),
+        ("pm-lock-only-pnpm", None, Some("pnpm-lock.yaml")),
+        ("pm-lock-only-yarn", None, Some("yarn.lock")),
+        ("pm-lock-only-bun", None, Some("bun.lock")),
+        ("pm-lock-only-bunb", None, Some("bun.lockb")),
+        ("pm-lock-only-npm", None, Some("package-lock.json")),
+        ("pm-none", None, None),
+    ] {
+        let mut pkg = json!({ "name": "p", "dependencies": { "react": "18" } });
+        if let Some(pm) = pm {
+            pkg["packageManager"] = json!(pm);
+        }
+        let mut c = case(dir, pkg);
+        if let Some(lock) = lock {
+            c.files.push((lock.to_owned(), String::new()));
+        }
+        cases.push(c);
+    }
+    // Lockfile priority.
+    cases.push(with_files(
+        case("pm-lock-priority", json!({ "name": "p" })),
+        &[
+            ("package-lock.json", ""),
+            ("yarn.lock", ""),
+            ("bun.lock", ""),
+        ],
+    ));
+    // A pnpm-workspace.yaml is monorepo evidence and pnpm evidence for the preset, not for the manager.
+    cases.push(with_files(
+        case(
+            "mono-pnpm-ws-turbo-yarn",
+            json!({ "name": "r", "packageManager": "yarn@4" }),
+        ),
+        &[
+            ("pnpm-workspace.yaml", "packages:\n  - 'a/*'\n"),
+            ("turbo.json", "{}"),
+        ],
+    ));
+    cases.push(with_files(
+        case("mono-turbo-only", json!({ "name": "r" })),
+        &[("turbo.json", "{}")],
+    ));
+    cases.push(with_files(
+        case("mono-pnpm-empty-then-nx", json!({ "name": "r" })),
+        &[
+            ("pnpm-workspace.yaml", "onlyBuiltDependencies: []\n"),
+            ("nx.json", "{}"),
+        ],
+    ));
+    cases.push(with_files(
+        case(
+            "mono-workspaces-object",
+            json!({ "name": "r", "workspaces": { "packages": ["a/*"] } }),
+        ),
+        &[],
+    ));
+    cases.push(case(
+        "mono-workspaces-empty",
+        json!({ "name": "r", "workspaces": [] }),
+    ));
+
+    // TypeScript and the remaining pick lists.
+    cases.push(with_files(
+        case("ts-tsconfig", json!({ "name": "t" })),
+        &[("tsconfig.json", "{}")],
+    ));
+    cases.push(case(
+        "ts-dep-picks",
+        json!({ "name": "t", "devDependencies": { "typescript": "5", "jest": "29", "cypress": "13", "react-hook-form": "7", "vee-validate": "4" }, "dependencies": { "vue": "3" } }),
+    ));
+    cases.push(case(
+        "picks-late",
+        json!({ "devDependencies": { "@playwright/test": "1", "@mantine/form": "7" } }),
+    ));
+    cases.push(case(
+        "deps-numeric-keys-dup",
+        json!({ "dependencies": { "b": "1", "2": "1", "a": "1", "1": "1" }, "devDependencies": { "a": "2", "c": "1" }, "peerDependencies": { "c": "2", "react": "*" } }),
+    ));
+
+    // Quality gate guessed from the scripts that exist.
+    cases.push(scripts_case(
+        "gate-all",
+        json!({ "check": "x", "lint": "x", "test": "x", "test:unit": "x" }),
+        None,
+    ));
+    cases.push(scripts_case(
+        "gate-validate-typecheck",
+        json!({ "validate": "x", "typecheck": "x", "lint": "x" }),
+        Some("pnpm-lock.yaml"),
+    ));
+    cases.push(scripts_case(
+        "gate-validate-alone",
+        json!({ "validate": "x" }),
+        None,
+    ));
+    cases.push(scripts_case(
+        "gate-check-all",
+        json!({ "check:all": "x", "check": "x", "compile": "x" }),
+        Some("yarn.lock"),
+    ));
+    cases.push(scripts_case(
+        "gate-type-check",
+        json!({ "type-check": "x", "compile": "x" }),
+        None,
+    ));
+    cases.push(scripts_case(
+        "gate-compile",
+        json!({ "compile": "x", "test": "x" }),
+        Some("bun.lock"),
+    ));
+    cases.push(scripts_case("gate-lint-only", json!({ "lint": "x" }), None));
+    cases.push(scripts_case("gate-test-only", json!({ "test": "x" }), None));
+    cases.push(scripts_case(
+        "gate-non-strings",
+        json!({ "lint": 1, "test": null, "check": {} }),
+        None,
+    ));
+    cases.push(scripts_case("gate-empty-scripts", json!({}), None));
+    cases.push(scripts_case("gate-scripts-string", json!("lint"), None));
+    cases.push(scripts_case("gate-scripts-array", json!(["lint"]), None));
+    cases.push(case("gate-no-scripts", json!({ "name": "s" })));
+
+    // A foreign harness, and the other engines.
+    cases.push(with_files(
+        case("infra-foreign", json!({ "name": "h" })),
+        &[
+            (".claude/agents/a.md", ""),
+            (".claude/agents/b.txt", ""),
+            (".claude/agents/sub/c.md", ""),
+            (".claude/skills/one/SKILL.md", ""),
+            (".claude/skills/empty/x.txt", ""),
+            (".claude/skills/flat.md", ""),
+            (".claude/skills/flat.txt", ""),
+            (".claude/settings.json", "{}"),
+            (".claude/settings.local.json", "{}"),
+            ("CLAUDE.md", ""),
+            ("AGENTS.md", ""),
+            ("CHECKPOINTS.md", ""),
+            ("feature_list.json", "[]"),
+            ("progress/a.md", ""),
+            ("progress/b.md", ""),
+            ("progress/sub/c.md", ""),
+            ("specs/one/spec.md", ""),
+            ("specs/two/spec.md", ""),
+            ("specs/loose.md", ""),
+            ("navori.config.json", "{}"),
+            (".cursor/rules/r.mdc", ""),
+            (".github/copilot-instructions.md", ""),
+            (".codex/config.toml", ""),
+        ],
+    ));
+    cases.push(with_files(
+        case("infra-merge-safe", json!({ "name": "h" })),
+        &[
+            ("CLAUDE.md", ""),
+            (".claude/settings.json", "{}"),
+            ("progress/a.md", ""),
+        ],
+    ));
+    cases.push(with_files(
+        case("infra-progress-only", json!({ "name": "h" })),
+        &[("progress/a.md", "")],
+    ));
+    cases.push(with_files(
+        case("infra-empty-dirs", json!({ "name": "h" })),
+        &[(".claude/agents/x.txt", ""), ("specs/f.md", "")],
+    ));
+
+    // Git: the origin remote names an unnamed package, and the base branch comes from
+    // origin/HEAD, else the first of main/master/develop/dev.
+    let init = |branch: &'static str| -> [&'static str; 4] { ["init", "-q", "-b", branch] };
+    let remote: [&str; 4] = [
+        "remote",
+        "add",
+        "origin",
+        "git@github.com:acme/Repo_Name.git",
+    ];
+    let commit: [&str; 11] = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+    ];
+    let head: [&str; 3] = [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+    ];
+    let git_case =
+        |dir: &'static str, steps: &[&[&'static str]]| with_git(case(dir, json!({})), steps);
+    cases.push(git_case(
+        "git-remote-main",
+        &[&init("main"), &remote, &commit],
+    ));
+    cases.push(git_case(
+        "git-origin-head",
+        &[&init("main"), &remote, &commit, &head],
+    ));
+    cases.push(git_case("git-dev-only", &[&init("dev"), &commit]));
+    cases.push(git_case("git-master", &[&init("master"), &commit]));
+    cases.push(git_case("git-no-commit", &[&init("main"), &remote]));
+    cases.push(with_git(
+        with_files(bare("git-py-remote"), &[("requirements.txt", "flask\n")]),
+        &[&init("develop"), &remote, &commit],
+    ));
+    cases.push(with_git(
+        case("git-named-pkg", json!({ "name": "named" })),
+        &[&init("main"), &remote, &commit],
+    ));
+    cases
+}
+
+/// The `DetectedProject` as the TS serializes it.
+fn detected_json(project: &DetectedProject) -> Value {
+    let stack = &project.stack;
+    let migrations: Vec<Value> = project
+        .migrations
+        .iter()
+        .map(|m| json!({ "legacy": m.legacy, "preferred": m.preferred, "domain": m.domain }))
+        .collect();
+    let infra = &project.claude_infra;
+    json!({
+        "name": project.name,
+        "branchBase": project.branch_base,
+        "existingEngines": project.existing_engines,
+        "packageManager": project.package_manager,
+        "monorepo": project.monorepo.map(|m| json!({ "tool": m.tool, "source": m.source })),
+        "stack": {
+            "language": stack.language.as_str(),
+            "framework": stack.framework,
+            "ui": stack.ui,
+            "forms": stack.forms,
+            "state": stack.state,
+            "test": stack.test,
+            "worker": stack.worker,
+            "deps": stack.deps,
+        },
+        "libraries": project.libraries,
+        "migrations": migrations,
+        "suggestedPreset": project.suggested_preset,
+        "suggestedPresetGap": project.suggested_preset_gap,
+        "qualityGate": project
+            .quality_gate
+            .as_ref()
+            .map(|g| json!({ "fast": g.fast, "full": g.full })),
+        "claudeInfra": {
+            "present": infra.present,
+            "foreignHarness": infra.foreign_harness,
+            "agentFiles": infra.agent_files,
+            "skillFiles": infra.skill_files,
+            "hasSettings": infra.has_settings,
+            "hasLocalSettings": infra.has_local_settings,
+            "hasClaudeMd": infra.has_claude_md,
+            "hasAgentsMd": infra.has_agents_md,
+            "hasCheckpointsMd": infra.has_checkpoints_md,
+            "hasFeatureList": infra.has_feature_list,
+            "progressFiles": infra.progress_files,
+            "specsDirs": infra.specs_dirs,
+            "hasNavoriConfig": infra.has_navori_config,
+        },
+        "sources": {
+            "name": project.sources.name,
+            "branchBase": project.sources.branch_base,
+            "packageManager": project.sources.package_manager,
+        },
+    })
+}
+
+// Covers: R41, R5
 #[test]
 fn detect_project_matches_for_every_modeled_stack() -> Result<(), String> {
     let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
     let base = temp_root("detect").join("cases");
     for c in detect_cases() {
         let dir = base.join(c.dir);
-        let mut files = vec![("package.json".to_owned(), c.package_json.to_string())];
+        let mut files: Vec<(String, String)> = c
+            .package_json
+            .iter()
+            .map(|pkg| ("package.json".to_owned(), pkg.to_string()))
+            .collect();
         files.extend(c.files.iter().cloned());
-        let ts = NODE.ask(&json!({ "op": "detect", "dir": dir, "files": files }))?;
+        let ts = NODE.ask(&json!({ "op": "detect", "dir": dir, "files": files, "git": c.git }))?;
         let project = detect_project(&dir, &RealRunner, &env)
             .map_err(|_| format!("{}: detect.rs declined (Unmodeled)", c.dir))?;
-        let migrations: Vec<Value> = project
-            .migrations
-            .iter()
-            .map(|m| json!({ "legacy": m.legacy, "preferred": m.preferred, "domain": m.domain }))
-            .collect();
-        let rust = json!({
-            "name": project.name,
-            "framework": project.framework,
-            "libraries": project.libraries,
-            "migrations": migrations,
-            "preset": project.suggested_preset,
-            "gap": project.suggested_preset_gap,
-        });
+        let rust = detected_json(&project);
         if ts != rust {
-            return Err(format!("{}:\nts   {ts}\nrust {rust}", c.dir));
+            return Err(format!(
+                "{}: {}\nts   {ts}\nrust {rust}",
+                c.dir,
+                support::first_difference(&ts, &rust)
+            ));
         }
     }
     Ok(())
