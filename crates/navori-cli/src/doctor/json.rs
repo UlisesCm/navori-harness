@@ -19,6 +19,7 @@ use navori_core::diagnose::doctor_local::McpCoherenceIssue;
 use navori_core::diagnose::doctor_machine::{DiskUsageTarget, WorkspaceLinkIssue};
 use navori_core::diagnose::doctor_user_scope::GlobalLeftoverKind;
 use navori_core::diagnose::health::{DriftKind, MarkerInfo};
+use navori_core::diagnose::model_profile_provenance::scan_model_profile_provenance;
 use navori_core::diagnose::native_hooks::{
     FindingCode, FindingLevel, NativeHookState, NativeHooksDetection, NativeHooksReport,
 };
@@ -29,7 +30,7 @@ use navori_core::diagnose::provenance_probes::{CliObservation, describe_entrypoi
 use navori_core::js_json::{JsObject, JsValue};
 
 use super::facts::Facts;
-use crate::cause::{CauseId, Refusal, Stop};
+use crate::cause::{Cause, CauseId, Refusal, Stop};
 use crate::native_io::{Output, member, object};
 
 /// An object under construction: members in insertion order, `undefined` ones skipped.
@@ -111,19 +112,29 @@ pub(super) struct Finished {
 
 /// The keys of the report that are not a field of [`Facts`]. Any of them a version cannot produce
 /// is a [`Stop`], never a partial document.
-fn pending(facts: &Facts, cwd: &str) -> Result<Pending, Stop> {
+fn pending(
+    facts: &Facts,
+    config: &Config,
+    cwd: &str,
+    env: &[(OsString, OsString)],
+) -> Result<Pending, Stop> {
     let invoked = std::env::current_exe().ok();
     let provenance = provenance(facts, cwd, invoked.as_deref());
     Ok(Pending {
-        model_profile_provenance: model_profile_provenance(facts)?,
+        model_profile_provenance: model_profile_provenance(config, cwd, env)?,
         engine_inventory: engine_inventory(facts)?,
         provenance,
         engine_evidence: engine_evidence(facts)?,
     })
 }
 
-fn model_profile_provenance(_facts: &Facts) -> Result<JsValue, Stop> {
-    Err(Stop::Unmodeled(CauseId::DoctorModelProfileProvenance))
+fn model_profile_provenance(
+    config: &Config,
+    cwd: &str,
+    env: &[(OsString, OsString)],
+) -> Result<JsValue, Stop> {
+    scan_model_profile_provenance(Path::new(cwd), config, env)
+        .cause(CauseId::DoctorModelProfileProvenance)
 }
 
 fn engine_inventory(_facts: &Facts) -> Result<JsValue, Stop> {
@@ -1329,7 +1340,7 @@ pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Outp
     let config = read_config_or_stop(&config_path)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let facts = Facts::gather(cwd, &config, process_cwd, &env)?;
-    let pending = pending(&facts, cwd)?;
+    let pending = pending(&facts, &config, cwd, &env)?;
     let finished = run(&facts, &config, cwd, strict, pending)?;
     // `readConfig` warns on the doctor read and again inside the render dry run.
     let mut stderr = String::new();

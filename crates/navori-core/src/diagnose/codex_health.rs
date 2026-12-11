@@ -27,7 +27,7 @@ use crate::posix::{self, js_trim};
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::codex_engine::MIN_CODEX_VERSION;
 use crate::render::codex_hooks::{ResolvedCodexHook, resolve_codex_hooks};
-use crate::render::codex_profile::{ProfileRowOrigin, project_codex_profiles};
+use crate::render::codex_profile::{ProfileRow, ProfileRowOrigin, project_codex_profiles};
 use crate::render::codex_trust::{CodexTrustState, TrustStatus, trust_state_from};
 use crate::render::harness_plan::resolve_harness_plan;
 use crate::render::plugins::PluginsLoadResult;
@@ -434,14 +434,13 @@ impl Probe<'_> {
     }
 }
 
-/// `scanStaleCodexModels(cwd, config)`: rendered agent models older than their family's current
-/// resolution. A pinned model, a project-native agent and an agent without a rendered model are
-/// silent.
-fn scan_stale_codex_models(
+/// `projectCodexProfiles` over the plan of a codex repo, with the catalog path it read (`None`
+/// where `codexHome()` throws): what the stale-model scan and the doctor report both need.
+pub(crate) fn codex_profile_rows(
     cwd: &Path,
     config: &Config,
     env: &Env,
-) -> Result<Vec<StaleCodexModel>, Unmodeled> {
+) -> Result<(Vec<ProfileRow>, Option<String>), Unmodeled> {
     // `defaultCodexCatalogPath()`: null where `codexHome()` throws.
     let catalog = match codex_home(env)? {
         Ok(home) => Some(posix::join(&[&home, "models_cache.json"])),
@@ -464,6 +463,18 @@ fn scan_stale_codex_models(
         &plan.agents,
     )
     .map_err(|_| Unmodeled)?;
+    Ok((rows, catalog))
+}
+
+/// `scanStaleCodexModels(cwd, config)`: rendered agent models older than their family's current
+/// resolution. A pinned model, a project-native agent and an agent without a rendered model are
+/// silent.
+fn scan_stale_codex_models(
+    cwd: &Path,
+    config: &Config,
+    env: &Env,
+) -> Result<Vec<StaleCodexModel>, Unmodeled> {
+    let (rows, _) = codex_profile_rows(cwd, config, env)?;
     let mut stale = Vec::new();
     for row in rows {
         if row.origin == ProfileRowOrigin::Local {
