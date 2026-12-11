@@ -37,7 +37,7 @@ that separate behavioral evidence.
 
 ```sh
 cd packages/cli
-bun run test src/commands/__tests__/spec.test.ts src/lib/spec/__tests__/classify.test.ts src/engines/__tests__/functional-delivery.test.ts
+bun run test src/lib/spec/__tests__/classify.test.ts src/engines/__tests__/functional-delivery.test.ts
 ```
 
 The engine comparison renders the current checkout's shared assets through both

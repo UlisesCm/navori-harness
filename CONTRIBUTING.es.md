@@ -127,7 +127,7 @@ Hay dos niveles:
    `no-bare-ast-grep-ignore`) y `// any justified: <razón>` justo encima de la sentencia, que
    silencia únicamente `no-unjustified-double-cast` (`as unknown as`); **no** silencia
    `no-explicit-any` de oxlint. Cuando una línea se suprime para ambas herramientas (hoy
-   `packages/cli/src/lib/gate/run.ts` y `packages/cli/src/commands/add.ts`), lleva
+   `packages/cli/src/lib/gate/run.ts`), lleva
    `// ast-grep-ignore: no-shell-exec` encima de la llamada y
    `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true` al final de su
    primera línea, más `// prettier-ignore` para que oxfmt no mueva ese comentario. Conserva ambos
