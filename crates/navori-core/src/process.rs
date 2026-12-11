@@ -125,13 +125,16 @@ fn exec(
         })
         .spawn()
         .map_err(Failure::Spawn)?;
-    // Drained on its own thread so a chatty child cannot block on a full pipe.
+    // Drained on its own thread so a chatty child cannot block on a full pipe; the result comes
+    // back over a channel so waiting for it honours the deadline too.
     let stderr_reader = child.stderr.take().map(|mut stderr| {
+        let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             let mut bytes = Vec::new();
             let _ = stderr.read_to_end(&mut bytes);
-            bytes
-        })
+            let _ = sender.send(bytes);
+        });
+        receiver
     });
     let writer = child.stdin.take().zip(input).map(|(mut stdin, bytes)| {
         let bytes = bytes.to_vec();
@@ -166,9 +169,19 @@ fn exec(
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    let stderr = stderr_reader
-        .and_then(|reader| reader.join().ok())
-        .unwrap_or_default();
+    // A grandchild can close stdout and keep stderr open: the deadline still applies.
+    let stderr = match stderr_reader {
+        Some(receiver) => {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if let Ok(bytes) = receiver.recv_timeout(remaining) {
+                bytes
+            } else {
+                stop(&mut child);
+                return Err(Failure::Timeout);
+            }
+        }
+        None => Vec::new(),
+    };
     Ok(Captured {
         status,
         stdout,
@@ -436,5 +449,46 @@ impl ProcessRunner for RecordedRunner {
             stdout: recording.stdout.clone().into_bytes(),
             stderr: recording.stderr.clone().into_bytes(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> Vec<(OsString, OsString)> {
+        vec![("PATH".into(), "/usr/bin:/bin".into())]
+    }
+
+    #[test]
+    fn captured_stderr_comes_back_with_the_status() -> Result<(), Failure> {
+        let out = run_captured(
+            "sh",
+            &["-c", "echo out; echo err >&2; exit 3"],
+            Path::new("/"),
+            &env(),
+            None,
+            Duration::from_secs(5),
+        )?;
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.stdout, b"out\n");
+        assert_eq!(out.stderr, b"err\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_grandchild_holding_stderr_cannot_outlive_the_deadline() {
+        // The shell exits and closes stdout; the orphaned `sleep` keeps stderr open for 3 s.
+        let started = Instant::now();
+        let result = run_captured(
+            "sh",
+            &["-c", "sleep 3 >/dev/null </dev/null & exit 0"],
+            Path::new("/"),
+            &env(),
+            None,
+            Duration::from_millis(300),
+        );
+        assert!(matches!(result, Err(Failure::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
