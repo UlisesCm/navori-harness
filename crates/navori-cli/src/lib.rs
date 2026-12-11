@@ -2,8 +2,7 @@
 
 pub mod add;
 pub mod adopt;
-pub mod audit_arm;
-pub(crate) mod audit_target;
+mod argv;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;
@@ -53,6 +52,7 @@ pub mod refresh;
 pub mod remove;
 pub mod render;
 pub mod render_all;
+pub mod retired_audit;
 pub mod scan;
 pub mod self_link;
 pub mod session_start;
@@ -128,10 +128,6 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["--help"],
         run: print_root_help,
-    },
-    NativeCommand {
-        path: &["audit"],
-        run: audit_arm::run,
     },
     NativeCommand {
         path: &["autonomy", "init"],
@@ -533,6 +529,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // Internal hooks never delegate, but still obey the global same-process loop guard.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
+    }
+    // `navori audit`, with any argv, is answered here: before the manifest (no delegation to the TS,
+    // which would record) and before stdin, notices and the update worker (no side effect at all).
+    if retired_audit::selects(args) {
+        return retired_audit::run();
     }
     // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
     if self_link::selects(args) {

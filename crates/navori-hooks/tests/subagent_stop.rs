@@ -69,14 +69,6 @@ impl Host for Run {
     fn tail(&self, path: &str, _: u64) -> Option<Vec<u8>> {
         self.read(path)
     }
-    fn toplevel(&self, _: &str) -> Option<String> {
-        Some("/w/repo".to_owned())
-    }
-    fn capture_child(&self, child: &str, root: &str, rollout: &str, cwd: &str) {
-        self.log
-            .borrow_mut()
-            .push(format!("capture {child} {root} {rollout} {cwd}"));
-    }
     fn write(&self, path: &str, content: &[u8]) -> Option<String> {
         self.log
             .borrow_mut()
@@ -117,7 +109,6 @@ fn context(codex_engine: bool, mode: &str) -> Context<'static> {
         pwd: "/w/repo".to_owned(),
         tmpdir: "/t".to_owned(),
         claude_project_dir: "/w/repo".to_owned(),
-        audits_root: Some("/a".to_owned()),
     }
 }
 
@@ -127,7 +118,6 @@ struct Case {
     mode: &'static str,
     payload: &'static str,
     stub: Stub,
-    verdict: &'static str,
     /// Substrings stdout must hold; empty means no output.
     stdout: &'static [&'static str],
     /// `write <path> …` and `capture …` entries, by prefix, in order.
@@ -167,7 +157,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             mode: "",
             payload: IMPLEMENTER,
             stub: stub(|s| put(s, ".navori/state/handoffs/impl_a.json", FULL)),
-            verdict: "clean",
             stdout: &[],
             log: &["write /t/navori-handoff-repo-anon "],
             stderr: "",
@@ -192,7 +181,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 put(s, ".navori/state/handoffs/impl_d.json", "\"text\"");
                 put(s, ".navori/state/handoffs/impl_e.md", "sin status");
             }),
-            verdict: "dirty",
             stdout: &[
                 "impl_a.json sin clave 'status,worktree,branch,commits,filesTouched,verification,markdownRequests'",
                 "impl_b.json con 'status' inválido (no DONE/BLOCKED)",
@@ -217,16 +205,11 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                     ".navori/state/handoffs/impl_a.json",
                     &FULL.replace("\"DONE\"", "\"done\""),
                 );
-                put(s, "/a/repo/session-s1.log", "");
             }),
-            verdict: "dirty",
             stdout: &[
                 "{\n  \"systemMessage\": \"navori: handoff(s) de subagente incompletos — .navori/state/handoffs/impl_a.json con 'status' inválido",
             ],
-            log: &[
-                "capture c1 s1 /x.jsonl /w/repo",
-                "write /t/navori-handoff-repo-s1 ",
-            ],
+            log: &["write /t/navori-handoff-repo-s1 "],
             stderr: "",
         },
         Case {
@@ -247,7 +230,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 put(s, "progress/review_c.md", "**Final verdict:** APPROVED");
                 s.unreadable.insert("progress/review_z.md");
             }),
-            verdict: "dirty",
             stdout: &[
                 "progress/review_a.md sin veredicto (APPROVED/CHANGES_REQUESTED); progress/review_b.md vacío; progress/review_z.md vacío",
             ],
@@ -296,7 +278,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                     "*\t**status:** blocked\n",
                 );
             }),
-            verdict: "dirty",
             stdout: &[
                 "incompletos — .navori/state/handoffs/impl_dash.md sin línea 'Status:'; .navori/state/handoffs/impl_indent.md sin línea 'Status:'; .navori/state/handoffs/impl_none.md sin línea 'Status:'. Revisa",
             ],
@@ -312,7 +293,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 put(s, "/tr.jsonl", &usage(5000));
                 s.write_error = Some("No such file or directory");
             }),
-            verdict: "compact-advice",
             stdout: &["el contexto del hilo principal va en 5001 tokens (umbral 1000)"],
             log: &[
                 "write /t/navori-handoff-repo-anon ",
@@ -329,7 +309,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 put(s, "/tr.jsonl", &usage(5000));
                 put(s, MARK, "1\n");
             }),
-            verdict: "clean",
             stdout: &[],
             log: &["write /t/navori-handoff-repo-anon "],
             stderr: "",
@@ -340,7 +319,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             mode: "",
             payload: r#"{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"subagent_type":"implementer"},"tool_response":{"content":[{"type":"text","text":"Agent stopped at its 25-turn limit."}]}}"#,
             stub: stub(|_| {}),
-            verdict: "partial",
             stdout: &["navori: handoff PARCIAL de implementer — alcanzó su límite de turnos."],
             log: &["write /t/navori-handoff-repo-anon "],
             stderr: "",
@@ -351,7 +329,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             mode: "",
             payload: r#"{"hook_event_name":"PostToolUse","tool_name":"Agent","tool_input":{"run_in_background":true},"tool_response":{"content":[{"type":"text","text":"stopped at its 25-turn limit"}]}}"#,
             stub: stub(|_| {}),
-            verdict: "clean",
             stdout: &[],
             log: &["write /t/navori-handoff-repo-anon "],
             stderr: "",
@@ -377,7 +354,6 @@ fn veredictos_del_corpus_en_claude_y_codex() {
         let stdout = String::from_utf8_lossy(&evaluation.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&evaluation.stderr).into_owned();
         let log = run.log.borrow().clone();
-        let verdict = evaluation.audit.as_ref().map_or("", |a| a.verdict);
         let stdout_ok = if case.stdout.is_empty() {
             stdout.is_empty()
         } else {
@@ -388,9 +364,9 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 .iter()
                 .zip(case.log)
                 .all(|(got, want)| got.starts_with(want));
-        if verdict != case.verdict || !stdout_ok || !log_ok || stderr != case.stderr {
+        if !stdout_ok || !log_ok || stderr != case.stderr {
             failures.push(format!(
-                "{}: verdict {verdict}\n  stdout {stdout:?}\n  stderr {stderr:?}\n  log {log:?}",
+                "{}: stdout {stdout:?}\n  stderr {stderr:?}\n  log {log:?}",
                 case.name
             ));
         }
@@ -413,7 +389,7 @@ fn el_sello_silencia_la_repeticion_y_un_cambio_vuelve_a_avisar() {
         log: RefCell::new(Vec::new()),
     };
     let evaluation = evaluate(IMPLEMENTER.as_bytes(), &context(false, ""), &first);
-    assert!(evaluation.is_ok_and(|e| e.audit.is_some_and(|a| a.verdict == "dirty")));
+    assert!(evaluation.is_ok());
     let written = first.log.borrow()[0]
         .strip_prefix(&format!("write {STAMP} "))
         .unwrap_or_default()
@@ -428,17 +404,13 @@ fn el_sello_silencia_la_repeticion_y_un_cambio_vuelve_a_avisar() {
         ".navori/state/handoffs/impl_a.json",
         r#"{"feature":"g"}"#,
     );
-    for (name, stub, verdict, writes) in [
-        ("same", stamped, "repeat", 0),
-        ("rewritten", changed, "dirty", 1),
-    ] {
+    for (name, stub, writes) in [("same", stamped, 0), ("rewritten", changed, 1)] {
         let run = Run {
             stub,
             log: RefCell::new(Vec::new()),
         };
         let evaluation = evaluate(IMPLEMENTER.as_bytes(), &context(false, ""), &run);
-        let got = evaluation.ok().and_then(|e| e.audit).map(|a| a.verdict);
-        assert_eq!(got, Some(verdict), "{name}");
+        assert!(evaluation.is_ok(), "{name}");
         assert_eq!(run.log.borrow().len(), writes, "{name}");
     }
 }

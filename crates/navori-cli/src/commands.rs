@@ -69,7 +69,6 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
         "dominio",
         "Manage the workspace knowledge base (canonical cross-repo facts)",
     ),
-    ("audit", "Report harness tokens and adherence gaps"),
     ("receipt", "Sign or check the reviewed content receipt"),
     (
         "plan",

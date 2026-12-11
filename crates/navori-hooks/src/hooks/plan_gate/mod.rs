@@ -7,7 +7,7 @@ pub mod rendered;
 
 pub use rendered::Rendered;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::gate_ask::{ask_answer, can_ask};
@@ -70,13 +70,7 @@ pub enum Step {
     Call(Pending, Call),
 }
 
-fn finish(
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
-    status: u8,
-    verdict: &'static str,
-    reason: &str,
-) -> Evaluation {
+fn finish(stdout: Vec<u8>, stderr: Vec<u8>, status: u8) -> Evaluation {
     Evaluation {
         verdict: if status == 2 {
             Verdict::Block
@@ -85,10 +79,6 @@ fn finish(
         },
         stdout,
         stderr,
-        audit: Some(AuditLabel {
-            verdict,
-            reason: reason.to_owned(),
-        }),
     }
 }
 
@@ -97,16 +87,15 @@ fn no_verdict(
     mut stderr: Vec<u8>,
     can_ask: bool,
     codex_copy: bool,
-    code: &str,
     hard: &str,
     ask: &str,
 ) -> Evaluation {
     if !codex_copy && can_ask {
-        return finish(ask_answer(ask).into_bytes(), stderr, 0, "ask", code);
+        return finish(ask_answer(ask).into_bytes(), stderr, 0);
     }
     stderr.extend_from_slice(hard.as_bytes());
     stderr.push(b'\n');
-    finish(Vec::new(), stderr, 2, "block", code)
+    finish(Vec::new(), stderr, 2)
 }
 
 /// Bytes after the first `needle` (`${hay#*needle}`), `None` when it does not occur.
@@ -232,13 +221,7 @@ pub fn evaluate(
     let raw_nul = payload.contains(&0);
     if fast_allow(&captured, &context.rendered.roles, context.profile.locale) {
         let stderr = capture::prepend(context.capture, raw_nul, Vec::new());
-        return Ok(Step::Done(finish(
-            Vec::new(),
-            stderr,
-            0,
-            "allow",
-            "rol no implementer",
-        )));
+        return Ok(Step::Done(finish(Vec::new(), stderr, 0)));
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let field = |index: usize| fields.values.get(index).map_or("", String::as_str);
@@ -257,7 +240,6 @@ pub fn evaluate(
             pending.stderr,
             pending.can_ask,
             pending.codex_copy,
-            "binary-missing",
             "[navori] BLOCKED by plan-gate: navori is not installed or not on PATH — install it before dispatching a planned implementer.",
             "[navori] plan-gate could not check the workplan: navori is not on PATH, so there is no verdict. Approve to dispatch the implementer WITHOUT the plan gate, or deny and install navori. If you are an agent, report this to the user and wait.",
         )));
@@ -297,18 +279,17 @@ pub fn after_call(
         stderr.push(b'\n');
     }
     Ok(match status {
-        0 => finish(Vec::new(), stderr, 0, "allow", ""),
+        0 => finish(Vec::new(), stderr, 0),
         2 => {
             if let Some(line) = hint()? {
                 stderr.extend_from_slice(line.as_bytes());
             }
-            finish(Vec::new(), stderr, 2, "block", "plan-denied")
+            finish(Vec::new(), stderr, 2)
         }
         code => no_verdict(
             stderr,
             can_ask,
             codex_copy,
-            "subcommand-unavailable",
             &format!(
                 "[navori] BLOCKED by plan-gate: this navori build has no working 'plan' subcommand (exit {code}) — update navori (or run 'navori render --apply' after updating) before dispatching a planned implementer."
             ),

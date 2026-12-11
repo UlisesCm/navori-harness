@@ -35,6 +35,18 @@ interface Frozen {
   prepare: (opts?: { commit?: string; dir?: string; repo?: string }) => Prepared;
   formatEnv: (result: { root: string; cli: string }) => string;
   frozenStepEnv: (prepareFn?: () => { root: string; cli: string }) => Record<string, string>;
+  PATCH_FILE: string;
+  PATCH_DECLARATION: string;
+  patchedFiles: (patch: string) => string[];
+  validatePatch: (decl: PatchDeclaration, ctx: { pin: string; patch: string }) => string[];
+  readPatch: (repo: string) => { decl: PatchDeclaration; patch: string; hash: string } | null;
+  applyPatch: (root: string, patch: string) => void;
+}
+interface PatchDeclaration {
+  pin: string;
+  introducedBy: string;
+  reason: string;
+  files: string[];
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -323,5 +335,142 @@ describe("formatEnv", () => {
     expect(frozen.formatEnv({ root: "/r", cli: "/r/packages/cli/dist/index.js" })).toBe(
       "NAVORI_FROZEN_TS=/r\nNAVORI_TS_CLI=/r/packages/cli/dist/index.js\n",
     );
+  });
+});
+
+/** A one-file git patch that turns `before` into `after` in `path`. */
+const onePatch = (path: string, before: string, after: string): string =>
+  [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    "@@ -1 +1 @@",
+    `-${before}`,
+    `+${after}`,
+    "",
+  ].join("\n");
+
+const SRC = "packages/cli/src/index.ts";
+const decl = (extra: Partial<PatchDeclaration> = {}): PatchDeclaration => ({
+  pin: sha("a"),
+  introducedBy: "test",
+  reason: "a retirement after the pin",
+  files: [SRC],
+  ...extra,
+});
+
+/** A repo whose pin has `packages/cli/src/index.ts` = "a" and declares `patch` for `pinFor(commit)`. */
+function repoWithPatch(
+  patch: string,
+  pinFor: (commit: string) => string = (c) => c,
+): { repo: string; commit: string } {
+  const repo = fakeRepo();
+  write(join(repo, SRC), "a\n");
+  const commit = commitAll(repo);
+  write(join(repo, "packaging", "legacy.json"), JSON.stringify({ version: "9.9.9", commit }));
+  write(join(repo, frozen.PATCH_FILE), patch);
+  write(join(repo, frozen.PATCH_DECLARATION), JSON.stringify(decl({ pin: pinFor(commit) })));
+  return { repo, commit };
+}
+
+describe("declared patch", () => {
+  it("the repo's own declaration is valid against the pin of packaging/legacy.json", () => {
+    const declared = frozen.readPatch(repoRoot);
+    if (declared === null) throw new Error("the repo declares no frozen-ts patch");
+    const pin = frozen.readPin(join(repoRoot, "packaging", "legacy.json"));
+    expect(frozen.validatePatch(declared.decl, { pin, patch: declared.patch })).toEqual([]);
+  });
+
+  it("expires when the pin moves", () => {
+    const patch = onePatch(SRC, "a", "b");
+    expect(frozen.validatePatch(decl(), { pin: sha("a"), patch })).toEqual([]);
+    expect(frozen.validatePatch(decl(), { pin: sha("b"), patch }).join("\n")).toMatch(
+      /the patch expired/,
+    );
+  });
+
+  it("is a closed list: no undeclared, missing or outside file, and a reason", () => {
+    const patch = onePatch(SRC, "a", "b");
+    const errors = (d: PatchDeclaration, text = patch): string =>
+      frozen.validatePatch(d, { pin: sha("a"), patch: text }).join("\n");
+    expect(errors(decl({ files: [] }))).toMatch(/touches packages\/cli\/src\/index\.ts/);
+    expect(errors(decl({ files: [SRC, "packages/cli/src/x.ts"] }))).toMatch(
+      /declares packages\/cli\/src\/x\.ts, which the patch does not touch/,
+    );
+    expect(errors(decl({ files: ["scripts/x.mjs"] }), onePatch("scripts/x.mjs", "a", "b"))).toMatch(
+      /outside packages\/cli\/src/,
+    );
+    expect(errors(decl({ files: ["packages/cli/src/z.ts", SRC] }))).toMatch(/not sorted/);
+    expect(errors(decl({ reason: " " }))).toMatch(/"reason" is empty/);
+  });
+
+  it("applies cleanly to a plain tree and fails, naming the patch, when it does not apply", () => {
+    const root = tmp();
+    write(join(root, SRC), "a\n");
+    frozen.applyPatch(root, onePatch(SRC, "a", "b"));
+    expect(readFileSync(join(root, SRC), "utf8")).toBe("b\n");
+    expect(() => frozen.applyPatch(root, onePatch(SRC, "a", "c"))).toThrow(
+      /frozen-ts\.patch does not apply/,
+    );
+    expect(readFileSync(join(root, SRC), "utf8")).toBe("b\n");
+  });
+
+  it("prepare refuses an expired declaration before touching the tree", () => {
+    const { repo, commit } = repoWithPatch(onePatch(SRC, "a", "b"), () => sha("b"));
+    const dir = tmp();
+    expect(() => frozen.prepare({ commit, dir, repo })).toThrow(/the patch expired/);
+    expect(existsSync(join(dir, commit))).toBe(false);
+  });
+
+  it("prepare fails when the declared patch does not apply to the pin", () => {
+    const { repo, commit } = repoWithPatch(onePatch(SRC, "z", "b"));
+    expect(() => frozen.prepare({ commit, dir: tmp(), repo })).toThrow(
+      /frozen-ts\.patch does not apply/,
+    );
+  });
+
+  it("prepare reuses only a tree stamped with the patch's hash", () => {
+    const { repo, commit } = repoWithPatch(onePatch(SRC, "z", "b"));
+    const declared = frozen.readPatch(repo);
+    if (declared === null) throw new Error("no declaration");
+    const dir = tmp();
+    const root = join(dir, commit);
+    const bunVersion = spawnSync("bun", ["--version"], { encoding: "utf8" }).stdout.trim();
+    const nodeMajor = Number(process.versions.node.split(".")[0]);
+    write(join(root, "packages", "cli", "scripts", "copy-assets.mjs"), "");
+    write(
+      join(root, "packages", "cli", "package.json"),
+      JSON.stringify({ name: "navori", version: "9.9.9" }),
+    );
+    const ready = (extra: object): void =>
+      write(
+        join(root, ".ready"),
+        `${JSON.stringify({ commit, bunVersion, nodeMajor, ...extra })}\n`,
+      );
+    ready({ patch: declared.hash });
+    expect(frozen.prepare({ commit, dir, repo }).built).toBe(false);
+    // Stamped without it (built before the patch): rebuilt, so the patch is applied, and this one fails.
+    ready({});
+    expect(() => frozen.prepare({ commit, dir, repo })).toThrow(/does not apply/);
+  });
+
+  const pin = frozen.readPin(join(repoRoot, "packaging", "legacy.json"));
+  const hasPin =
+    spawnSync("git", ["cat-file", "-e", `${pin}^{commit}`], { cwd: repoRoot }).status === 0;
+  it.runIf(hasPin)("the repo's patch applies cleanly to the files of the pin", () => {
+    const declared = frozen.readPatch(repoRoot);
+    if (declared === null) throw new Error("the repo declares no frozen-ts patch");
+    const present = declared.decl.files.filter(
+      (f) => spawnSync("git", ["cat-file", "-e", `${pin}:${f}`], { cwd: repoRoot }).status === 0,
+    );
+    const tar = join(tmp(), "pin.tar");
+    const archive = spawnSync("git", ["archive", `--output=${tar}`, pin, "--", ...present], {
+      cwd: repoRoot,
+    });
+    expect(archive.status).toBe(0);
+    const root = tmp();
+    expect(spawnSync("tar", ["-x", "-f", tar, "-C", root]).status).toBe(0);
+    expect(() => frozen.applyPatch(root, declared.patch)).not.toThrow();
+    expect(frozen.patchedFiles(declared.patch)).toEqual(declared.decl.files);
   });
 });
