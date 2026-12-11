@@ -97,6 +97,8 @@ interface Oracle {
     skip?: (rel: string, type: "file" | "dir" | "symlink") => boolean,
   ) => Map<string, unknown>;
   dropEmptyCodexDir: (home: Map<string, unknown>) => Map<string, unknown>;
+  skipHomeNoise: (rel: string) => boolean;
+  dropEmptyHomeDirs: (home: Map<string, unknown>) => Map<string, unknown>;
   antiRollbackCases: (cliVersion: string) => OracleCase[];
   ANTI_ROLLBACK_LEVELS: string[];
   ANTI_ROLLBACK_OPS: string[];
@@ -164,6 +166,27 @@ describe("rust oracle", () => {
     mkdirSync(join(home, ".codex", "tmp"), { recursive: true });
     writeFileSync(join(home, ".codex", "config.toml"), "model = 'x'\n");
     expect(homeSnapshot(home)).toEqual([".codex", ".codex/config.toml"]);
+  });
+
+  it("un HOME con solo el estado de gh no deja .local en el snapshot", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ];
+    expect(keys).toEqual([]);
+  });
+
+  it("un HOME con otro archivo bajo .local/state lo sigue comparando", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    writeFileSync(join(home, ".local", "state", "navori.log"), "x");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ].sort();
+    expect(keys).toEqual([".local", ".local/state", ".local/state/navori.log"]);
   });
 
   it("una falla de setup es una diferencia de ese caso y el siguiente caso corre", () => {
