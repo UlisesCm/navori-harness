@@ -20,7 +20,6 @@ export const ASSET_SUITES = [
   "src/__tests__/asset-command-permissions.test.ts",
   "src/__tests__/asset-commands-check.test.ts",
   "src/__tests__/audit-gating.test.ts",
-  "src/__tests__/audit-hooks.test.ts",
   "src/__tests__/catalog.test.ts",
   "src/__tests__/command-docs-inventory.test.ts",
   "src/__tests__/direction-claude-first.test.ts",
@@ -71,7 +70,6 @@ export const ASSET_SUITES = [
   // The shell bodies of the shipped hooks: they still decide in Codex, for the permanent shell
   // hooks, on platforms without a binary and when the native runtime falls through (R83).
   "src/__tests__/hook-audit-instrumentation.test.ts",
-  "src/__tests__/hook-context-noise.test.ts",
   "src/__tests__/hook-matcher-wiring.test.ts",
   "src/__tests__/hook-output-contract.test.ts",
   "src/__tests__/quality-gate-native.test.ts",

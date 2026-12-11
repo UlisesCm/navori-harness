@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:1edd0a90d451b949848945ac1389b1b933c9e5ae0362efa29628169fe8d9a7ca impl=sha256:5a69336ced4ffc9a762a010e124a84b0c02f338de41040680fc32ec0c0a9d269
-# navori:managed start id="guard-destructive-base" hash="1834fce4" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:5d4f83008daf57ce67bad207aae56e1c92c9d262bc1b69a4c67106d193187516 impl=sha256:5a69336ced4ffc9a762a010e124a84b0c02f338de41040680fc32ec0c0a9d269
+# navori:managed start id="guard-destructive-base" hash="0242e0df" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1043,8 +1043,6 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .claude/context/10-orquestacion.md
 .claude/context/20-agentes-disponibles.md
 .claude/context/30-arranque-sesion.md
-.claude/hooks/audit-mode-close.sh
-.claude/hooks/audit-mode-trigger.sh
 .claude/hooks/bash-outcome-watch.sh
 .claude/hooks/comment-draft-confirm.sh
 .claude/hooks/critical-paths-guard.sh
@@ -1096,7 +1094,6 @@ nv_owned_paths='.agents/skills/author-agent/SKILL.md
 .pi/agents/scribe.md
 .pi/extensions/navori.ts
 .pi/navori.json
-.pi/navori/hooks/audit-mode-close.sh
 .pi/navori/hooks/comment-draft-confirm.sh
 .pi/navori/hooks/guard-destructive.sh
 .pi/navori/hooks/implementer-no-markdown.sh

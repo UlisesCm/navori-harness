@@ -571,10 +571,7 @@ describe("contrato JSON de salida — por evento, con cita (#774)", () => {
    */
   it("los hooks de SessionEnd no emiten JSON, porque el host lo descarta", () => {
     const sessionEnd = hooks.filter((h) => h.event === "SessionEnd");
-    expect(sessionEnd.map((h) => h.script).sort()).toEqual([
-      "audit-mode-close.sh",
-      "worktree-reclaim.sh",
-    ]);
+    expect(sessionEnd.map((h) => h.script).sort()).toEqual(["worktree-reclaim.sh"]);
     for (const hook of sessionEnd) {
       expect(hook.emissions, `${hook.script} — ${CITE.sessionEndDiscards}`).toEqual([]);
     }

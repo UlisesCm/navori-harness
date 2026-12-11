@@ -708,8 +708,6 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
       "implementer-no-markdown",
       "managed-drift-watch",
       "routing-watch",
-      "audit-mode-trigger",
-      "audit-mode-close",
       "stop-verify-reminder",
     ]),
     [

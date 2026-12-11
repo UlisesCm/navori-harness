@@ -275,22 +275,6 @@ const hookEntries = (): Array<[string, PiParity]> => {
       ),
     ),
     h(
-      "audit-mode-trigger",
-      advisory(
-        "the extension's session_start and before_agent_start handlers (parent only) consume a pending `navori audit --arm` (untagged or `--host pi`) or, with `audit.mode: always`, start the log on the first user prompt, then tell the model audit mode is active",
-        "the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent",
-        "pi-extension:before_agent_start",
-      ),
-    ),
-    h(
-      "audit-mode-close",
-      advisory(
-        "the extension's session_shutdown handler (parent only, reason quit or new) runs the shared script after the reclaim, 3 s, with a SessionEnd payload",
-        "seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent",
-        "pi-extension:session_shutdown",
-      ),
-    ),
-    h(
       "comment-draft-confirm",
       seatbelt(
         "the extension's tool_call handler runs the Pi copy of the script for the parent and every child: a comment, review, issue, GraphQL/REST comment write or `acli` comment asks for confirmation showing the draft, bound to the sha256 of the body file (re-checked right before the call is allowed; a changed body is refused). Without UI or on denial it is refused; a child is refused and the exact command is relayed to the parent",

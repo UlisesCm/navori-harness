@@ -1,7 +1,7 @@
-// navori:managed-file id="pi-extension" hash="c69c9852f30d1a9c05d19b2d718f740f912bb8ea23e4f468ee08da41f8cb522a"
+// navori:managed-file id="pi-extension" hash="0bf95f6e5d5d84b27f2e9a94d6c1be05b57c7d0b61cf03c9059d00f56de7d473"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { VERSION, defineTool, getShellConfig, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -677,8 +677,7 @@ function runChild(cwd: string, role: RoleSpec, model: string, task: string, pare
   return new Promise<ChildRun>((resolve, reject) => {
     // The "ipc" stdio slot is the D6 relay channel; the child's model-run bash does not inherit it.
     const childEnv: NodeJS.ProcessEnv = { ...process.env, NAVORI_PI_CHILD_DEPTH: "1", NAVORI_PI_CHILD_ROLE: role.name,
-      NAVORI_PI_PARENT_SESSION: parentSession, NAVORI_PI_CHILD_ID: agentId,
-      NAVORI_AUDIT_HOST: "pi", NAVORI_AUDIT_SESSION_ID: parentSession, NAVORI_AUDIT_AGENT_ID: agentId };
+      NAVORI_PI_PARENT_SESSION: parentSession, NAVORI_PI_CHILD_ID: agentId };
     // An outer host's identity cannot describe this Pi child. Correlation never grants actor authority.
     delete childEnv.CLAUDE_CODE_SESSION_ID;
     delete childEnv.CLAUDE_CODE_CHILD_SESSION;
@@ -906,10 +905,10 @@ function piSessionId(ctx: EvidenceContext): string {
     ? parentSession : (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9._-]/g, "");
 }
 /**
- * Audit-mode session id: the Pi id with every character outside the CLI's session-id charset dropped
- * (so no "."), capped at its 256 limit. One value for start AND close so both name the same log; "" = unusable.
+ * Session id handed to the close-time lifecycle script: the Pi id with every character outside the
+ * session-id charset dropped (so no "."), capped at 256; "" = unusable.
  */
-function auditSessionId(ctx: LifecycleContext): string {
+function closeSessionId(ctx: LifecycleContext): string {
   return (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 256);
 }
 type ToolRegistry = { getAllTools?: () => Array<{ name: string; sourceInfo?: { path?: string; source?: string } }> };
@@ -1726,46 +1725,20 @@ function registerUnverifiedBlock(pi: ExtensionAPI): void {
 const SESSION_END_REASONS: Record<string, string> = { quit: "prompt_input_exit", new: "clear" };
 type LifecycleContext = { cwd: string; sessionManager?: { getSessionId?: () => string } };
 
-/** Seal the audit log (3 s) and then reclaim safe worktrees (12 s); lifecycle scripts, so every failure is silent. Reclaim runs last: its kept-notice is written for the next session and must not delay the seal. */
+/** Reclaim safe worktrees (12 s); a lifecycle script, so every failure is silent. */
 async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext): Promise<void> {
   if (process.env.NAVORI_PI_CHILD_DEPTH) return;
   const reason = typeof event.reason === "string" && Object.hasOwn(SESSION_END_REASONS, event.reason) ? SESSION_END_REASONS[event.reason] : undefined;
   if (reason === undefined) return;
   const manifest = bridgeManifest(ctx.cwd);
   if (!manifest.ok) return;
-  const sessionId = auditSessionId(ctx);
-  for (const script of ["audit-mode-close", "worktree-reclaim"]) {
-    // Pi creates no worktrees: without the directory there is nothing to reclaim.
-    if (script === "worktree-reclaim" && !existsSync(join(ctx.cwd, ".claude/worktrees"))) continue;
-    // No usable id means no audit log was ever started under one: nothing to seal.
-    if (script === "audit-mode-close" && !sessionId) continue;
-    try {
-      await runBridge(manifest.hooks.filter((hook) => hook.script === script), { event: "session_shutdown", hookEvent: "SessionEnd", reason,
-        cwd: ctx.cwd, sessionId, hasUI: false }, undefined);
-    } catch { /* Closing must never fail the session. */ }
-  }
-}
-
-// ---- Audit-mode trigger (spec pi-audit-mode), parent thread only: the Pi counterpart of Claude's audit-mode-trigger hook.
-/** Session ids this process already started a log for, and the ones where "always" was already attempted (once each). */
-const auditStarted = new Set<string>();
-const auditAlwaysTried = new Set<string>();
-/** Started sessions whose notice the model has not seen yet (session_start cannot return a message). */
-const auditNoticeOwed = new Map<string, string>();
-
-/** Same root the CLI resolves ($NAVORI_AUDITS_ROOT or ~/.navori/audits); "" when it cannot be absolute. */
-function piAuditsRoot(): string {
-  const override = (process.env.NAVORI_AUDITS_ROOT ?? "").trim();
-  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
-  const root = override || (home ? join(home, ".navori", "audits") : "");
-  return root && isAbsolute(root) ? resolve(root) : "";
-}
-
-/** True when any repo under the audit root holds a pending .armed flag: one cheap scan instead of a spawn per prompt. */
-function auditArmPending(root: string): boolean {
+  const sessionId = closeSessionId(ctx);
+  // Pi creates no worktrees: without the directory there is nothing to reclaim.
+  if (!existsSync(join(ctx.cwd, ".claude/worktrees"))) return;
   try {
-    return readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory() && existsSync(join(root, entry.name, ".armed")));
-  } catch { return false; }
+    await runBridge(manifest.hooks.filter((hook) => hook.script === "worktree-reclaim"), { event: "session_shutdown", hookEvent: "SessionEnd", reason,
+      cwd: ctx.cwd, sessionId, hasUI: false }, undefined);
+  } catch { /* Closing must never fail the session. */ }
 }
 
 /** Session state is on unless the manifest carries controls.sessionState === false; a missing, unreadable or invalid manifest means on. */
@@ -1774,58 +1747,6 @@ function sessionStateOn(cwd: string): boolean {
     const manifest: unknown = JSON.parse(readFileSync(join(cwd, ".pi/navori.json"), "utf8"));
     return !(isRecord(manifest) && isRecord(manifest.controls) && manifest.controls.sessionState === false);
   } catch { return true; }
-}
-
-/** Optional controls.auditMode === "always" in the manifest; a missing, unreadable or invalid manifest means off. */
-function auditAlways(cwd: string): boolean {
-  try {
-    const manifest: unknown = JSON.parse(readFileSync(join(cwd, ".pi/navori.json"), "utf8"));
-    return isRecord(manifest) && isRecord(manifest.controls) && manifest.controls.auditMode === "always";
-  } catch { return false; }
-}
-
-/** Run navori audit for this Pi session (runNavori enforces its own 10 s deadline); true only when the CLI started the log. */
-async function runAuditStart(cwd: string, args: string[]): Promise<boolean> {
-  try { return (await runNavori(cwd, ["audit", ...args], "", new AbortController().signal)).code === 0; }
-  catch { return false; }
-}
-
-/** Consume a pending arm for this session; the CLI only honors untagged or pi-tagged arms. Fail-open. */
-async function consumeAuditArm(ctx: LifecycleContext): Promise<boolean> {
-  const id = auditSessionId(ctx);
-  const root = piAuditsRoot();
-  if (!id || !root || auditStarted.has(id) || !auditArmPending(root)) return false;
-  const started = await runAuditStart(ctx.cwd, ["--consume-arm", "--start", id, "--host", "pi", "--cwd", ctx.cwd, "--root", root]);
-  if (started) {
-    auditStarted.add(id);
-    auditNoticeOwed.set(id, "navori: audit-mode ACTIVE from this message on (armed via navori audit --arm; the Pi extension ran --start " + id + ").");
-  }
-  return started;
-}
-
-/** audit.mode = always: start the log on the first user prompt of this session id; arm consumption has already been tried. */
-async function startAuditAlways(ctx: LifecycleContext): Promise<boolean> {
-  const id = auditSessionId(ctx);
-  if (!id || auditStarted.has(id) || auditAlwaysTried.has(id)) return false;
-  auditAlwaysTried.add(id);
-  if (!auditAlways(ctx.cwd)) return false;
-  if (!(await runAuditStart(ctx.cwd, ["--start", id, "--host", "pi", "--cwd", ctx.cwd]))) return false;
-  auditStarted.add(id);
-  auditNoticeOwed.set(id, "navori: audit-mode ACTIVE from this message on (audit.mode=always; no --arm needed).");
-  return true;
-}
-
-/** before_agent_start, user runs only: consume a pending arm or honor "always", then hand the model the one-time notice. Fail-open. */
-async function auditBeforeAgentStart(event: { messageType?: unknown }, ctx: LifecycleContext): Promise<{ message: { customType: string; content: string; display: boolean } } | undefined> {
-  try {
-    if (event.messageType !== "user") return undefined;
-    if (!(await consumeAuditArm(ctx))) await startAuditAlways(ctx);
-    const id = auditSessionId(ctx);
-    const content = auditNoticeOwed.get(id);
-    if (content === undefined) return undefined;
-    auditNoticeOwed.delete(id);
-    return { message: { customType: "navori-audit-mode", content, display: false } };
-  } catch { return undefined; /* A recorder is never the reason a prompt fails. */ }
 }
 
 /** The verification reminder as ONE visible custom_message entry; never sets continue, so no extra model request. */
@@ -1990,9 +1911,8 @@ export default function (pi: ExtensionAPI): void {
     // The draft is the exact CustomMessageEntryDraft shape; the cast only bridges unknown[] to the Pi entry union.
     try { return (await settleReminder(event, ctx)) as never; } catch { return undefined; }
   });
-  pi.on("session_start", async (event, ctx) => {
+  pi.on("session_start", async (_event, ctx) => {
     try { await injectContext(pi, ctx); } catch { /* Context is a convenience; session start must continue. */ }
-    try { if (event.reason === "startup" || event.reason === "new") await consumeAuditArm(ctx); } catch { /* Recording never blocks a session. */ }
   });
   pi.on("before_agent_start", async (event, ctx) => {
     try { injectOrchestrator(event, ctx); } catch { /* Advisory only; the user's prompt must continue. */ }
@@ -2006,7 +1926,6 @@ export default function (pi: ExtensionAPI): void {
         }
       }
     } catch { /* Advisory only; the user's prompt must continue. */ }
-    return await auditBeforeAgentStart(event, ctx);
   });
   let active = 0;
   pi.registerTool(defineTool({

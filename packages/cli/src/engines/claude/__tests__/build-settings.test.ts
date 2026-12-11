@@ -1112,14 +1112,13 @@ describe("buildClaudeSettings — commands the harness itself orders (#506)", ()
     (buildClaudeSettings(config, []).permissions as { allow: string[] }).allow;
 
   it("pre-approves the read-only navori subcommands the assets order", () => {
-    // `navori doctor` is the session-startup block's first instruction and
-    // `navori audit --start/--stop` is what audit-mode-trigger.sh orders. Without
-    // these, the circuit-breaker rule ("permission not pre-approved → stop")
+    // `navori doctor` is the session-startup block's first instruction. Without
+    // it, the circuit-breaker rule ("permission not pre-approved → stop")
     // tells the agent to abandon the very flow the harness just ordered.
     const allow = allowOf(MINIMAL_CONFIG);
     expect(allow).toContain("Bash(navori doctor:*)");
     expect(allow).toContain("Bash(navori status:*)");
-    expect(allow).toContain("Bash(navori audit:*)");
+    expect(allow).not.toContain("Bash(navori audit:*)");
     expect(allow).toContain("Bash(navori dominio list:*)");
     expect(allow).toContain("Bash(navori dominio show:*)");
     expect(allow).toContain("Bash(navori dominio doctor:*)");

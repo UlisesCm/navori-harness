@@ -103,8 +103,6 @@ const MASTER_PLAN_CONTEXT_HOOK_DEST = ".claude/hooks/master-plan-context.sh";
 const MASTER_ACCEPT_CONFIRM_HOOK_DEST = ".claude/hooks/master-accept-confirm.sh";
 const SESSION_START_HOOK_DEST = ".claude/hooks/session-start-context.sh";
 const MODEL_ADVISOR_HOOK_DEST = ".claude/hooks/model-advisor.sh";
-const AUDIT_TRIGGER_HOOK_DEST = ".claude/hooks/audit-mode-trigger.sh";
-const AUDIT_CLOSE_HOOK_DEST = ".claude/hooks/audit-mode-close.sh";
 const SUBAGENT_STOP_HOOK_DEST = ".claude/hooks/subagent-stop-handoff.sh";
 const MANAGED_DRIFT_HOOK_DEST = ".claude/hooks/managed-drift-watch.sh";
 const ROUTING_WATCH_HOOK_DEST = ".claude/hooks/routing-watch.sh";
@@ -621,38 +619,6 @@ export function buildClaudeSettings(
     });
   }
 
-  // The OTel events environment (#0021, R10/R11) — the third audit source.
-  //
-  // Tied to `audit.mode`, not to a per-session flag, because of WHEN the host
-  // reads it: the OTel environment is read when the Claude Code process starts,
-  // and `--arm`'s central case (#599) is arming the session ALREADY RUNNING.
-  // A flag therefore cannot turn exporting on for a live session, so the only
-  // honest place for this is a declaration the repo makes before the session
-  // opens.
-  //
-  // `opt-in` emits NOTHING: there, most sessions are not audited, and a repo
-  // that audits by session must not pay an export attempt every second in the
-  // ones it did not ask to record.
-  //
-  // Metrics and raw API bodies stay OFF — `OTEL_METRICS_EXPORTER=none` says so
-  // explicitly rather than by omission, since the metrics exporter is a
-  // separate signal with a separate default, and this spec reads events only.
-  // The protocol and endpoint variables are the PER-SIGNAL ones (`_LOGS_`) so
-  // enabling this never drags along traces or metrics for an operator who
-  // already configured OTel for something else.
-  if (config.audit?.mode === "always") {
-    settings = deepMerge(settings, {
-      env: {
-        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
-        OTEL_LOGS_EXPORTER: "otlp",
-        OTEL_METRICS_EXPORTER: "none",
-        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "http/json",
-        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:4318/v1/logs",
-        OTEL_LOGS_EXPORT_INTERVAL: "1000",
-      },
-    });
-  }
-
   // #530: the drift watcher, the first of the harness's two PostToolUse hooks
   // (the routing watcher below is the other). The guard
   // above decides by the SHAPE of the command, so it covers the write verbs
@@ -661,8 +627,8 @@ export function buildClaudeSettings(
   // write, a `perl -i`, or a formatter surfaces too. Unconditional like the
   // guard: the freeze it detects is silent, and a defense that ships off
   // protects nobody. The "a PostToolUse hook would fire thousands of times"
-  // note further down still holds for audit-mode, which does real work per
-  // call; this one costs one shasum pass against a stamp file (~35ms, the
+  // note further down still holds for the other hooks; this one costs one
+  // shasum pass against a stamp file (~35ms, the
   // median of 13,692 recorded runs) unless a managed file actually changed.
   // (It was a find/mtime probe at ~10ms until that proved unreliable in CI and
   // was redesigned — see the COST section of the script's header.)
@@ -828,60 +794,20 @@ export function buildClaudeSettings(
     },
   });
 
-  // Audit-mode hooks. Registered only with `hooks.auditMode` or `audit.mode: "always"` (#1484), and INERT until a session
-  // opts in by phrase — and even then the trigger only ASKS Claude to confirm
-  // with the user; it never activates recording on its own, so a spurious
-  // phrase match costs one question and leaves nothing on disk.
-  //
-  // Deliberately confined to UserPromptSubmit + SessionEnd. A PostToolUse hook
-  // would fire thousands of times per session; these fire once per typed
-  // prompt and once at the end. Both are fail-open: any error exits 0.
-  if (isHookEnabled(config, "audit-mode-trigger")) {
-    settings = deepMerge(settings, {
-      hooks: {
-        UserPromptSubmit: [
-          {
-            hooks: [
-              {
-                type: "command",
-                command: claudeHookCommand("UserPromptSubmit", AUDIT_TRIGGER_HOOK_DEST),
-                timeout: 10,
-                statusMessage: "navori: audit-mode",
-              },
-            ],
-          },
-        ],
-      },
-    });
-  }
   settings = deepMerge(settings, {
     hooks: {
       SessionEnd: [
         {
           hooks: [
-            ...(isHookEnabled(config, "audit-mode-close")
-              ? [
-                  {
-                    type: "command",
-                    command: claudeHookCommand("SessionEnd", AUDIT_CLOSE_HOOK_DEST),
-                    timeout: 10,
-                    statusMessage: "navori: audit-mode close",
-                  },
-                ]
-              : []),
             // #527: sweep agent worktrees whose work provably survived. It
             // shares this event because the answer only exists at the end —
             // when a subagent stops its PR usually does not exist yet, so
             // nothing could prove the branch was safe to drop.
             //
-            // #805: the two `timeout` values below are NOT independent lanes.
-            // Per the official docs, SessionEnd hooks share a single execution
-            // budget (1.5s by default) that Claude Code raises to match the
-            // highest per-hook `timeout` declared here, capped at 60s — so
-            // `audit-mode-close` (10) and this hook (30) share 30s TOTAL, not
-            // 10+30 in series. The 30 exists to raise that shared ceiling high
-            // enough for this hook's `gh` calls; `audit-mode-close` free-rides
-            // on it and does not get 10 extra seconds of its own.
+            // #805: SessionEnd hooks share a single execution budget (1.5s by
+            // default) that Claude Code raises to match the highest per-hook
+            // `timeout` declared here, capped at 60s. The 30 exists to raise that
+            // ceiling high enough for this hook's `gh` calls.
             {
               type: "command",
               command: claudeHookCommand("SessionEnd", WORKTREE_RECLAIM_HOOK_DEST),

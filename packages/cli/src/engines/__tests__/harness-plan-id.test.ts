@@ -143,8 +143,6 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       "implementer-no-markdown",
       "routing-watch",
       "model-advisor",
-      "audit-mode-trigger",
-      "audit-mode-close",
       "master-plan-context",
       "master-accept-confirm",
     ]) {
@@ -168,12 +166,11 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       expect.arrayContaining(["master-plan-context", "master-accept-confirm"]),
     );
     expect(ids({}, { modelAdvisor: true }).hooks).toContain("model-advisor");
-    expect(ids({}, { auditMode: true }).hooks).toEqual(
-      expect.arrayContaining(["audit-mode-trigger", "audit-mode-close"]),
-    );
+    // `hooks.auditMode` is retired: tolerated by the schema, plans nothing.
+    expect(ids({}, { auditMode: true }).hooks).not.toContain("audit-mode-trigger");
   });
 
-  it("audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only", () => {
+  it("audit.mode always plans no audit hooks; codexIntegration keeps model-advisor on Codex only", () => {
     const always = resolveHarnessPlan(
       NavoriConfigSchema.parse({
         name: "gates",
@@ -185,9 +182,8 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       null,
       { engine: "claude" },
     );
-    expect(always.hooks.map((h) => h.id)).toEqual(
-      expect.arrayContaining(["audit-mode-trigger", "audit-mode-close"]),
-    );
+    expect(always.hooks.map((h) => h.id)).not.toContain("audit-mode-trigger");
+    expect(always.hooks.map((h) => h.id)).not.toContain("audit-mode-close");
     const integration = NavoriConfigSchema.parse({
       name: "gates",
       engines: ["codex"],

@@ -840,26 +840,6 @@ pub fn build_claude_settings(
             ),
         );
     }
-    if text(get(config, "audit").and_then(|a| get(a, "mode"))).as_deref() == Some("always") {
-        let env = [
-            ("CLAUDE_CODE_ENABLE_TELEMETRY", "1"),
-            ("OTEL_LOGS_EXPORTER", "otlp"),
-            ("OTEL_METRICS_EXPORTER", "none"),
-            ("OTEL_EXPORTER_OTLP_LOGS_PROTOCOL", "http/json"),
-            (
-                "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-                "http://127.0.0.1:4318/v1/logs",
-            ),
-            ("OTEL_LOGS_EXPORT_INTERVAL", "1000"),
-        ];
-        merge_into(
-            &mut s,
-            object(vec![(
-                "env",
-                object(env.iter().map(|(k, v)| (*k, JsValue::string(v))).collect()),
-            )]),
-        );
-    }
     let post = "PostToolUse";
     merge_into(
         &mut s,
@@ -946,42 +926,20 @@ pub fn build_claude_settings(
             )],
         ),
     );
-    // build-settings.ts:818
-    if is_hook_enabled(config, "audit-mode-trigger", None) {
-        merge_into(
-            &mut s,
-            registration(
-                "UserPromptSubmit",
-                None,
-                vec![hook(
-                    "UserPromptSubmit",
-                    "audit-mode-trigger",
-                    None,
-                    10.0,
-                    "navori: audit-mode",
-                )],
-            ),
-        );
-    }
-    // build-settings.ts:841: only `audit-mode-close` is gated; `worktree-reclaim` stays.
-    let mut session_end = Vec::new();
-    if is_hook_enabled(config, "audit-mode-close", None) {
-        session_end.push(hook(
+    merge_into(
+        &mut s,
+        registration(
             "SessionEnd",
-            "audit-mode-close",
             None,
-            10.0,
-            "navori: audit-mode close",
-        ));
-    }
-    session_end.push(hook(
-        "SessionEnd",
-        "worktree-reclaim",
-        None,
-        30.0,
-        "navori: reclaim worktrees",
-    ));
-    merge_into(&mut s, registration("SessionEnd", None, session_end));
+            vec![hook(
+                "SessionEnd",
+                "worktree-reclaim",
+                None,
+                30.0,
+                "navori: reclaim worktrees",
+            )],
+        ),
+    );
     merge_into(
         &mut s,
         registration(

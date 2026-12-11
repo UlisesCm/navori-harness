@@ -36,7 +36,7 @@ function manifestScripts(cwd: string): string[] {
   return manifest.hooks.map((h) => h.script);
 }
 
-const GATED = ["master-accept-confirm", "routing-watch", "audit-mode-close"];
+const GATED = ["master-accept-confirm", "routing-watch"];
 
 describe("Pi hook bindings behind an opt-in flag", () => {
   it("omits the script and the manifest binding by default", () => {
@@ -51,7 +51,6 @@ describe("Pi hook bindings behind an opt-in flag", () => {
   it("writes both once each flag is on", () => {
     const { cwd } = render({
       harness: { masterPlan: true, planTiers: true },
-      hooks: { auditMode: true },
     });
     const scripts = manifestScripts(cwd);
     for (const id of GATED) {
@@ -60,9 +59,9 @@ describe("Pi hook bindings behind an opt-in flag", () => {
     }
   });
 
-  it("audit.mode always keeps audit-mode-close without hooks.auditMode", () => {
-    const { cwd } = render({ audit: { mode: "always" } });
-    expect(manifestScripts(cwd)).toContain("audit-mode-close");
+  it("audit.mode always and hooks.auditMode no longer bind audit-mode-close", () => {
+    const { cwd } = render({ audit: { mode: "always" }, hooks: { auditMode: true } });
+    expect(manifestScripts(cwd)).not.toContain("audit-mode-close");
   });
 
   it("still warns when scribeOwnsMarkdown is on but the scribe role is disabled", () => {

@@ -26,8 +26,8 @@ import { compareSemver } from "../../lib/primitives/semver.ts";
  * NEW group that lands `Untrusted` until `navori codex trust` approves it,
  * never renumbers an existing one.
  *
- * #1484: `model-advisor` (first SessionStart row), `routing-watch`, and the two
- * `audit-mode-*` rows now carry a `when`. With the flags off they are absent, so
+ * #1484: `model-advisor` (first SessionStart row) and `routing-watch` now carry a
+ * `when`. With the flags off they are absent, so
  * the rows after them in the same event shift position and need a one-time
  * re-approval in `/hooks`; turning the flag on restores the old positions.
  */
@@ -162,26 +162,6 @@ export const CODEX_HOOK_REGISTRATIONS: readonly CodexHookRow[] = [
       timeout: 15,
       statusMessage: "navori: handoff check",
       minVersion: "0.133.0",
-    },
-  },
-  {
-    script: "audit-mode-trigger",
-    registration: {
-      event: "UserPromptSubmit",
-      timeout: 10,
-      statusMessage: "navori: audit-mode",
-      minVersion: "0.129.0",
-      when: (config) => isHookEnabled(config, "audit-mode-trigger"),
-    },
-  },
-  {
-    script: "audit-mode-close",
-    registration: {
-      event: "SessionEnd",
-      timeout: 3,
-      statusMessage: "navori: audit-mode close",
-      minVersion: "0.145.0",
-      when: (config) => isHookEnabled(config, "audit-mode-close"),
     },
   },
   {
@@ -320,20 +300,6 @@ export const CODEX_HOOK_REGISTRATIONS: readonly CodexHookRow[] = [
       timeout: 10,
       statusMessage: "navori: engram-write-guard",
       minVersion: "0.134.0",
-      late: true,
-    },
-  },
-  {
-    // Spec 0042 R8/R9: additive observation-only startup, never a handoff scan.
-    // Append after every published core/plugin group to preserve trust indexes.
-    // This new group remains untrusted until the operator approves it.
-    script: "subagent-stop-handoff",
-    registration: {
-      event: "SubagentStart",
-      args: "codex capture-start",
-      timeout: 15,
-      statusMessage: "navori: child capture",
-      minVersion: "0.160.0",
       late: true,
     },
   },

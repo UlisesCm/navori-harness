@@ -246,26 +246,26 @@ fn config_write_keeps_an_existing_retired_audit_key_as_it_was() {
 
 // Covers: R32
 #[test]
-fn config_render_gates_still_read_only_always_and_true_until_the_hooks_are_retired() {
-    use navori_core::render::harness_plan::is_hook_enabled;
-    let enabled = |config: &str| {
-        let config = parsed(config);
-        ["audit-mode-trigger", "audit-mode-close"]
-            .iter()
-            .all(|id| is_hook_enabled(&config, id, Some("claude")))
-    };
-    assert!(enabled(r#"{"audit":{"mode":"always"}}"#));
-    assert!(enabled(r#"{"hooks":{"auditMode":true}}"#));
-    for off in [
-        r#"{}"#,
-        r#"{"audit":{"mode":"opt-in"}}"#,
-        r#"{"audit":{"mode":"banana"}}"#,
-        r#"{"audit":"always"}"#,
-        r#"{"audit":null}"#,
-        r#"{"hooks":{"auditMode":false}}"#,
-        r#"{"hooks":{"auditMode":"true"}}"#,
-        r#"{"hooks":{"auditMode":1}}"#,
+fn the_retired_audit_keys_no_longer_plan_or_register_anything() {
+    use navori_core::render::claude_settings::build_claude_settings;
+    use navori_core::render::harness_plan::resolve_harness_plan;
+    for text in [
+        r#"{"audit":{"mode":"always"}}"#,
+        r#"{"hooks":{"auditMode":true}}"#,
+        r#"{"audit":{"mode":"always"},"hooks":{"auditMode":true}}"#,
     ] {
-        assert!(!enabled(off), "{off}");
+        let config = parsed(text);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        assert!(
+            plan.hooks.iter().all(|h| !h.id.starts_with("audit-")),
+            "{text}"
+        );
+        let settings = build_claude_settings(&config, &plan, &[]);
+        let rendered = settings
+            .map(|s| s.stringify(Some(2)).unwrap_or_default())
+            .unwrap_or_default();
+        assert!(!rendered.contains("audit-mode"), "{text}: {rendered}");
+        assert!(!rendered.contains("navori audit"), "{text}: {rendered}");
+        assert!(!rendered.contains("OTEL"), "{text}: {rendered}");
     }
 }

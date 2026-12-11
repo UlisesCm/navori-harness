@@ -648,6 +648,110 @@
           "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts",
+      "removedCases": [
+        {
+          "title": "a pending arm is consumed once at session_start and announced at the first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "an arm set mid-session is consumed by the next user prompt, but not by a custom run",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "reload and resume never consume an arm",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "audit.mode=always starts the session once, on its first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a missing, invalid or default manifest means always is off and never throws",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a child never starts or consumes anything",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "uses one sanitized id and skips a session whose id sanitizes to nothing",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "emits auditMode only for a non-default audit.mode and keeps both shapes owned",
+          "reason": "retire-audit: rewritten as 'never emits auditMode (retired) whatever audit.mode says'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-lifecycle.test.ts",
+      "removedCases": [
+        {
+          "title": "shutdown seals the audit log before reclaiming worktrees",
+          "reason": "retire-audit: session close no longer seals an audit log; only the reclaim runs."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/gated-units.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always keeps audit-mode-close without hooks.auditMode",
+          "reason": "retire-audit: rewritten as 'audit.mode always and hooks.auditMode no longer bind audit-mode-close'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/session-state-manifest.test.ts",
+      "removedCases": [
+        {
+          "title": "emits sessionState: false after auditMode and keeps all four shapes owned",
+          "reason": "retire-audit: renamed: auditMode is no longer emitted, the shapes are still owned."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/harness-plan-id.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only",
+          "reason": "retire-audit: renamed: audit.mode always plans no hook any more."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/claude/__tests__/render-engine.test.ts",
+      "removedCases": [
+        {
+          "title": "emite el entorno OTel con audit.mode always",
+          "reason": "retire-audit: rewritten: the OTLP environment is no longer emitted."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/codex/__tests__/render-codex.test.ts",
+      "removedCases": [
+        {
+          "title": "registers model-advisor, routing-watch and audit-mode only behind their flags (#1484)",
+          "reason": "retire-audit: renamed: audit-mode is never registered."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-context-noise.test.ts",
+      "removedCases": [
+        {
+          "title": "sin señal no hay additionalContext",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        },
+        {
+          "title": "pins the always policy in the sandbox hook and keeps the activation signal",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        }
+      ]
     }
   ],
   "merges": [
@@ -668,6 +772,32 @@
         "equivalenceCase": "cada token afirmado antes de la fusión sigue afirmado"
       },
       "removedCases": []
+    }
+  ],
+  "retired": [
+    {
+      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; this suite tested only those scripts.",
+      "paths": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "uncovered": [
+        "R4",
+        "R5",
+        "R8",
+        "R9",
+        "R3",
+        "R10",
+        "R11",
+        "R6",
+        "R22",
+        "R7",
+        "R21",
+        "R1",
+        "R26"
+      ]
     }
   ]
 }

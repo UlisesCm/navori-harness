@@ -161,7 +161,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     skipOnError: true,
     when: (config) => isHookEnabled(config, "routing-watch"),
   },
-  // Spec 0048 R10 (D8): parent session close, 15 s in total. Runtime order is fixed in closeSession: audit seal (3 s) first, then reclaim (12 s).
+  // Spec 0048 R10 (D8): parent session close, 12 s in total (worktree reclaim, run by closeSession).
   {
     script: "worktree-reclaim",
     on: "session_shutdown",
@@ -169,15 +169,6 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
     class: "lifecycle",
     interactive: false,
     timeoutMs: 12_000,
-  },
-  {
-    script: "audit-mode-close",
-    on: "session_shutdown",
-    scope: "parent",
-    class: "lifecycle",
-    interactive: false,
-    timeoutMs: 3_000,
-    when: (config) => isHookEnabled(config, "audit-mode-close"),
   },
   // Spec 0048 R11 (D8): advisory (its text is appended, never blocks); opt-in like Claude's Stop hook.
   {

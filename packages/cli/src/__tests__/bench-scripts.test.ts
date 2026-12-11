@@ -1477,7 +1477,7 @@ describe("bench scripts", () => {
       }
       for (const engine of ["claude", "pi"] as const) {
         const close = selectHooks(registrations, "SessionEnd", engine).find((reg) =>
-          reg.command.includes("audit-mode-close.sh"),
+          reg.command.includes("worktree-reclaim.sh"),
         )!;
         expect(close).toBeDefined();
         const payload = JSON.parse(

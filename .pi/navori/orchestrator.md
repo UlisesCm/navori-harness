@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="1d4f63029252bc82520c66f4d223b1d6ea3b4bb93cc1b7f32e038c48b643b29b" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="a983322f0c1e4e35dbf0212f02718e9968f25d0eeffb19d84c5081142b638cc2" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -70,8 +70,6 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.pi/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
-
-**Audit mode on request**: when the user asks for it in any wording ("audit mode", "con auditoría", "navori audit"), run `navori audit --start <this session's id>` as that turn's FIRST action, before any skill or pipeline, and confirm the log path it prints. The phrase alone activates nothing; the command is the only switch. If the injected context says audit-mode is ACTIVE (`navori audit --arm`, which also reaches a RUNNING session on its next message), do not start it again or ask the user to reopen the session.
 
 ## Agentes disponibles
 

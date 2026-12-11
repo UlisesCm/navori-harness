@@ -148,14 +148,12 @@ fn is_workflow_skill_enabled(config: &JsValue, id: &str) -> bool {
 
 /// The keys of `GATED_HOOK_PREDICATES` (`harness-plan.ts:124-136`), in declaration order: the
 /// hooks [`is_hook_enabled`] gates. The retirement of step 8.7f walks them.
-pub const GATED_HOOK_IDS: [&str; 7] = [
+pub const GATED_HOOK_IDS: [&str; 5] = [
     "implementer-no-markdown",
     "master-plan-context",
     "master-accept-confirm",
     "routing-watch",
     "model-advisor",
-    "audit-mode-trigger",
-    "audit-mode-close",
 ];
 
 /// `isHookEnabled` (`harness-plan.ts:124-142`, `GATED_HOOK_PREDICATES`): whether hook `id` is
@@ -163,10 +161,6 @@ pub const GATED_HOOK_IDS: [&str; 7] = [
 /// `harness.codexIntegration`.
 #[must_use]
 pub fn is_hook_enabled(config: &JsValue, id: &str, engine: Option<&str>) -> bool {
-    let audit = || {
-        is_true(config, "hooks", "auditMode")
-            || text(get(config, "audit").and_then(|a| get(a, "mode"))).as_deref() == Some("always")
-    };
     match id {
         "implementer-no-markdown" => is_true(config, "harness", "scribeOwnsMarkdown"),
         "master-plan-context" | "master-accept-confirm" => is_true(config, "harness", "masterPlan"),
@@ -175,7 +169,6 @@ pub fn is_hook_enabled(config: &JsValue, id: &str, engine: Option<&str>) -> bool
             is_true(config, "hooks", "modelAdvisor")
                 || (engine == Some("codex") && is_true(config, "harness", "codexIntegration"))
         }
-        "audit-mode-trigger" | "audit-mode-close" => audit(),
         _ => true,
     }
 }
@@ -450,8 +443,6 @@ pub fn resolve_harness_plan(
         "routing-watch",
         "bash-outcome-watch",
         "worktree-reclaim",
-        "audit-mode-trigger",
-        "audit-mode-close",
     ];
     hooks.extend(
         [
@@ -535,7 +526,7 @@ mod tests {
         listed.sort_unstable();
         assert_eq!(gated, listed);
         let on = config(
-            r#"{"harness":{"scribeOwnsMarkdown":true,"masterPlan":true,"planTiers":true},"hooks":{"modelAdvisor":true,"auditMode":true}}"#,
+            r#"{"harness":{"scribeOwnsMarkdown":true,"masterPlan":true,"planTiers":true},"hooks":{"modelAdvisor":true}}"#,
         );
         for id in GATED_HOOK_IDS {
             assert!(

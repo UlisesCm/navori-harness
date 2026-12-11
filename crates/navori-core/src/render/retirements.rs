@@ -104,6 +104,14 @@ pub const RETIRED_HOOKS: &[Retired] = &[
     ),
 ];
 
+/// Hooks retired with the audit mode (no TS twin). Unlike [`RETIRED_HOOKS`] they leave only
+/// when the managed block still hashes to what navori stamped: a user could have enabled them
+/// through `hooks.auditMode` and edited them. A file edited anywhere stays whole, with a note.
+pub const RETIRED_HOOKS_VERIFIED: &[Retired] = &[
+    retired("audit-mode-trigger", None, "audit-mode-trigger-base"),
+    retired("audit-mode-close", None, "audit-mode-close-base"),
+];
+
 /// `RETIRED_AGENTS`.
 pub const RETIRED_AGENTS: &[Retired] = &[
     retired("leader", Some("orchestrator"), "leader-base"),
@@ -206,7 +214,7 @@ fn spread(base: Option<&JsValue>) -> JsObject {
 
 /// The `flagsOn` config of step 8.7f (`claude/index.ts:1535-1545`): every opt-in the gated
 /// units hang on is true, so the pristine render is what a flags-on render wrote. `hooks`
-/// is `{ verifyOnStop: false, ...config.hooks, modelAdvisor: true, auditMode: true }`.
+/// is `{ verifyOnStop: false, ...config.hooks, modelAdvisor: true }`.
 fn flags_on(config: &JsValue) -> JsValue {
     let JsValue::Object(root) = config else {
         return config.clone();
@@ -223,7 +231,6 @@ fn flags_on(config: &JsValue) -> JsValue {
         hooks.insert(key.clone(), value.clone());
     }
     hooks.insert("modelAdvisor", JsValue::Bool(true));
-    hooks.insert("auditMode", JsValue::Bool(true));
     out.insert("hooks", JsValue::Object(hooks));
     effective_config(&JsValue::Object(out))
 }
@@ -364,12 +371,47 @@ impl Planner<'_> {
             if authorship == Authorship::Ours {
                 continue;
             }
-            self.out.warnings.push(format!(
-                "kept {path} \u{2014} retired id \"{}\" (successor: {}), {} file, not navori's to remove",
-                retired.id,
-                retired.successor.unwrap_or("none"),
-                authorship.as_str(),
-            ));
+            self.kept_note(path, retired, authorship);
+        }
+    }
+
+    fn kept_note(&mut self, path: &str, retired: &Retired, authorship: Authorship) {
+        self.out.warnings.push(format!(
+            "kept {path} \u{2014} retired id \"{}\" (successor: {}), {} file, not navori's to remove",
+            retired.id,
+            retired.successor.unwrap_or("none"),
+            authorship.as_str(),
+        ));
+    }
+
+    /// A retired file that goes only when it is whole: marker, version and block hash must
+    /// verify and nothing may sit outside the block. Anything else stays untouched (never cut
+    /// around, unlike [`Planner::whole_file`]), with a note.
+    fn verified_file(&mut self, rel: String, marker: &str) {
+        if navori_authorship(self.view, &rel, Some(marker), true) != Authorship::Ours {
+            return;
+        }
+        if matches!(
+            retire_decision_of(self.view, &rel, self.config),
+            RetireDecision::Remove
+        ) {
+            self.remove(rel, false);
+        } else {
+            self.out.inspected += 1;
+            self.out
+                .warnings
+                .push(format!("kept {rel} \u{2014} modified file"));
+        }
+    }
+
+    /// [`Planner::report_kept`] for a [`Planner::verified_file`]: the hash is part of the test.
+    fn report_kept_verified(&mut self, path: &str, retired: &Retired) {
+        if !self.view.exists(path) {
+            return;
+        }
+        let authorship = navori_authorship(self.view, path, Some(retired.claude_marker), true);
+        if authorship != Authorship::Ours {
+            self.kept_note(path, retired, authorship);
         }
     }
 
@@ -452,6 +494,11 @@ impl Planner<'_> {
             let path = format!(".claude/hooks/{}.sh", unit.id);
             self.whole_file(path.clone(), unit.claude_marker, None);
             self.report_kept(&[path], unit.claude_marker, unit, None);
+        }
+        for unit in RETIRED_HOOKS_VERIFIED {
+            let path = format!(".claude/hooks/{}.sh", unit.id);
+            self.verified_file(path.clone(), unit.claude_marker);
+            self.report_kept_verified(&path, unit);
         }
         for unit in RETIRED_AGENTS {
             let path = format!(".claude/agents/{}.md", unit.id);
@@ -879,7 +926,7 @@ mod tests {
     #[test]
     fn flags_on_retire_nothing_gated() {
         let config = config(
-            r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"harness":{"planTiers":true,"authoring":true,"scribeOwnsMarkdown":true,"masterPlan":true},"hooks":{"modelAdvisor":true,"auditMode":true}}"#,
+            r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"harness":{"planTiers":true,"authoring":true,"scribeOwnsMarkdown":true,"masterPlan":true},"hooks":{"modelAdvisor":true}}"#,
         );
         let skill = pristine(&config, "skills/dominio.md", "dominio", CommentStyle::Html);
         let files = BTreeMap::from([(".claude/skills/dominio/SKILL.md".to_owned(), skill)]);
@@ -1000,6 +1047,138 @@ mod tests {
         assert!(out.removals.is_empty());
         assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
         assert!(out.warnings[0].contains("newer file"), "{:?}", out.warnings);
+    }
+
+    /// A rendered `audit-mode-*` hook as 0.13.1 wrote it: one managed block holding the script.
+    fn audit_hook(id: &str) -> String {
+        use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some(STAMP_VERSION.to_owned()),
+            ..MarkerMeta::default()
+        };
+        let body = format!("#!/usr/bin/env bash\n# navori \u{2014} {id}\nexit 0");
+        inject_managed_section(
+            "",
+            &format!("{id}-base"),
+            &body,
+            &meta,
+            InjectOptions {
+                shell: true,
+                ..InjectOptions::default()
+            },
+        )
+        .output
+    }
+
+    const AUDIT_HOOKS: [&str; 2] = ["audit-mode-trigger", "audit-mode-close"];
+
+    /// The configs of a repo that had the retired audit mode on.
+    const AUDIT_ON: [&str; 3] = [
+        r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"audit":{"mode":"always"}}"#,
+        r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"hooks":{"auditMode":true}}"#,
+        OFF,
+    ];
+
+    fn audit_files(edit: impl Fn(&str, String) -> String) -> BTreeMap<String, String> {
+        AUDIT_HOOKS
+            .iter()
+            .map(|id| (format!(".claude/hooks/{id}.sh"), edit(id, audit_hook(id))))
+            .collect()
+    }
+
+    #[test]
+    fn untouched_audit_hooks_are_removed_quietly_whatever_the_retired_keys_say() {
+        for text in AUDIT_ON {
+            let out = run(audit_files(|_, content| content), &config(text));
+            let paths: Vec<&str> = out.removals.iter().map(|r| r.rel_path.as_str()).collect();
+            assert_eq!(
+                paths,
+                [
+                    ".claude/hooks/audit-mode-trigger.sh",
+                    ".claude/hooks/audit-mode-close.sh"
+                ],
+                "{text}"
+            );
+            assert!(out.warnings.is_empty(), "{text}: {:?}", out.warnings);
+            assert!(out.strips.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_audit_hook_edited_inside_its_block_is_kept_with_a_note() {
+        let files = audit_files(|_, content| content.replace("exit 0", "exit 1"));
+        let out = run(files, &config(AUDIT_ON[0]));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.strips.is_empty());
+        assert_eq!(
+            out.warnings,
+            [
+                "kept .claude/hooks/audit-mode-trigger.sh \u{2014} retired id \"audit-mode-trigger\" (successor: none), modified file, not navori's to remove",
+                "kept .claude/hooks/audit-mode-close.sh \u{2014} retired id \"audit-mode-close\" (successor: none), modified file, not navori's to remove",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_audit_hook_edited_outside_its_block_is_kept_whole_with_a_note() {
+        let files = audit_files(|_, content| format!("{content}\n# mine\n"));
+        let out = run(files, &config(AUDIT_ON[0]));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.strips.is_empty(), "the file is not cut around");
+        assert_eq!(
+            out.warnings,
+            [
+                "kept .claude/hooks/audit-mode-trigger.sh \u{2014} modified file",
+                "kept .claude/hooks/audit-mode-close.sh \u{2014} modified file",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_newer_or_foreign_audit_hook_is_never_removed() {
+        let newer = audit_files(|_, content| {
+            content.replace(
+                &format!("version=\"{STAMP_VERSION}\""),
+                "version=\"999.0.0\"",
+            )
+        });
+        let out = run(newer, &config(OFF));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.warnings.iter().all(|w| w.contains("newer file")));
+        assert_eq!(out.warnings.len(), 2);
+
+        let foreign = audit_files(|_, _| "#!/bin/sh\necho mine\n".to_owned());
+        let out = run(foreign, &config(OFF));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.warnings.iter().all(|w| w.contains("foreign file")));
+    }
+
+    /// The hooks retired before the audit ones keep the unverified path.
+    #[test]
+    fn the_already_retired_hooks_still_go_without_a_hash_check() {
+        use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some(STAMP_VERSION.to_owned()),
+            ..MarkerMeta::default()
+        };
+        let block = inject_managed_section(
+            "",
+            "pr-pilot-confirm-base",
+            "#!/usr/bin/env bash\nexit 0",
+            &meta,
+            InjectOptions {
+                shell: true,
+                ..InjectOptions::default()
+            },
+        )
+        .output
+        .replace("exit 0", "exit 1");
+        let files = BTreeMap::from([(".claude/hooks/pr-pilot-confirm.sh".to_owned(), block)]);
+        let out = run(files, &config(OFF));
+        let paths: Vec<&str> = out.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(paths, [".claude/hooks/pr-pilot-confirm.sh"]);
     }
 
     #[test]

@@ -495,6 +495,28 @@ mod tests {
         assert_eq!(found.strips[0].content, "# mine\n");
     }
 
+    /// The Codex copies of the retired `audit-mode-*` hooks have no asset left: an untouched one
+    /// is an orphan that goes, one edited inside its block (hash mismatch) is kept.
+    #[test]
+    fn codex_orphans_retired_audit_hooks_are_hash_verified() {
+        let untouched = |id: &str| block(&format!("{id}-base"), true);
+        let (found, _) = scan(&[
+            (
+                ".codex/hooks/audit-mode-trigger.sh",
+                untouched("audit-mode-trigger"),
+            ),
+            (
+                ".codex/hooks/audit-mode-close.sh",
+                untouched("audit-mode-close").replace("Body.", "Body, edited."),
+            ),
+        ]);
+        let removed: Vec<&str> = found.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(removed, [".codex/hooks/audit-mode-trigger.sh"]);
+        assert_eq!(found.kept.len(), 1);
+        assert_eq!(found.kept[0].rel_path, ".codex/hooks/audit-mode-close.sh");
+        assert_eq!(found.kept[0].reason, Authorship::Modified);
+    }
+
     #[test]
     fn codex_orphans_open_block_is_kept_as_modified() {
         let open = block("gone", true).replace("# navori:managed end id=\"gone\"\n", "");

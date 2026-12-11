@@ -31,8 +31,6 @@ export const AREAS = {
     // `bench` left the default CLI behind a flag in `dev` (#1502) and stays with the TS (#1503).
     commands: ["audit", "receipt", "gate", "tools"],
     hooks: [
-      "audit-mode-trigger",
-      "audit-mode-close",
       "bash-outcome-watch",
       "routing-watch",
       "stop-verify-reminder",
@@ -138,8 +136,6 @@ validateDelegation(PERMANENT_DELEGATION);
 export const PERMANENT_SHELL_HOOKS = [
   { hook: "master-plan-context", reason: "master plan frozen in dev; permanent delegation (#1503)" },
   { hook: "master-accept-confirm", reason: "master plan frozen in dev; permanent delegation (#1503)" },
-  { hook: "audit-mode-trigger", reason: "audit frozen in dev; permanent delegation (#1503)" },
-  { hook: "audit-mode-close", reason: "audit frozen in dev; permanent delegation (#1503)" },
   { hook: "stop-verify-reminder", reason: "frozen behind its flag in dev (#1503)" },
   { hook: "role-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   { hook: "engram-write-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },

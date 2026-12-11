@@ -249,8 +249,6 @@ describe("cutover-check (spec 0062 T8)", () => {
     // kept in shell for good by the cutover's point 9 and the two deferred past 0.13 (#1701),
     // every one a real core hook with a reason.
     expect(areas.PERMANENT_SHELL_HOOKS.map((e) => e.hook).sort()).toEqual([
-      "audit-mode-close",
-      "audit-mode-trigger",
       "bash-outcome-watch",
       "critical-paths-guard",
       "engram-write-guard",

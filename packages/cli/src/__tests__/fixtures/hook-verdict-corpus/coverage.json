@@ -4,16 +4,6 @@
     "included": 1256,
     "excluded": {}
   },
-  "audit-mode-close.sh": {
-    "observed": 4,
-    "included": 4,
-    "excluded": {}
-  },
-  "audit-mode-trigger.sh": {
-    "observed": 18,
-    "included": 18,
-    "excluded": {}
-  },
   "bash-outcome-watch.sh": {
     "observed": 18,
     "included": 18,

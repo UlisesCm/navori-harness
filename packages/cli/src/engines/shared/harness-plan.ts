@@ -91,9 +91,9 @@ export interface PlannedHook {
  *     which is work, not a no-op.
  *   - `pr-publisher-confirm` reads it to decide, and records the `allow` it
  *     decided (`pr-publisher-confirm.sh:98-104`) — an observable, not nothing.
- *   - The lifecycle hooks (`session-start-context`, `worktree-reclaim`,
- *     `audit-mode-*`) ride events neither host fires for subagents, so they
- *     cannot misfire and an entry would only add noise.
+ *   - The lifecycle hooks (`session-start-context`, `worktree-reclaim`) ride
+ *     events neither host fires for subagents, so they cannot misfire and an
+ *     entry would only add noise.
  */
 export const MAIN_THREAD_ONLY_HOOKS: ReadonlySet<string> = new Set(["model-advisor"]);
 
@@ -133,8 +133,6 @@ export const GATED_HOOK_PREDICATES: Readonly<
   // Codex also keeps the script for its `harness.codexIntegration` PreToolUse row.
   "model-advisor": (c, engine) =>
     c.hooks?.modelAdvisor === true || (engine === "codex" && c.harness?.codexIntegration === true),
-  "audit-mode-trigger": (c) => c.hooks?.auditMode === true || c.audit?.mode === "always",
-  "audit-mode-close": (c) => c.hooks?.auditMode === true || c.audit?.mode === "always",
 };
 
 /** Whether hook `id` is written for `config` (ungated hooks always are). */
@@ -304,21 +302,6 @@ export function resolveHarnessPlan(
       id: "worktree-reclaim",
       assetPath: join(coreAssets, "hooks/worktree-reclaim.sh"),
       managedId: "worktree-reclaim-base",
-    },
-    // Audit-mode (UserPromptSubmit + SessionEnd). Shipped unconditionally but
-    // INERT until a session opts in by phrase: distribution is global so the
-    // feature is versioned with the harness, activation stays per session.
-    // Both run on rare events only — never PostToolUse — so an inactive repo
-    // pays one cheap spawn per typed prompt.
-    {
-      id: "audit-mode-trigger",
-      assetPath: join(coreAssets, "hooks/audit-mode-trigger.sh"),
-      managedId: "audit-mode-trigger-base",
-    },
-    {
-      id: "audit-mode-close",
-      assetPath: join(coreAssets, "hooks/audit-mode-close.sh"),
-      managedId: "audit-mode-close-base",
     },
   ];
   // #1445: `pii-egress-guard` (WebFetch/WebSearch; Claude-only through HOOK_ENGINES) is unconditional like

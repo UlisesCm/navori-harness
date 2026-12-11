@@ -512,14 +512,12 @@ proptest! {
 const GATED_SKILLS: [&str; 4] = ["plan-simple", "plan-advanced", "dominio", "author-skill"];
 
 /// The gated hooks (`GATED_HOOK_PREDICATES`).
-const GATED_HOOKS: [&str; 7] = [
+const GATED_HOOKS: [&str; 5] = [
     "implementer-no-markdown",
     "master-plan-context",
     "master-accept-confirm",
     "routing-watch",
     "model-advisor",
-    "audit-mode-trigger",
-    "audit-mode-close",
 ];
 
 /// What sits at a gated unit's path.
