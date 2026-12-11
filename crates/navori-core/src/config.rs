@@ -310,28 +310,66 @@ pub fn reuse_green(data: &JsValue) -> bool {
     gate.get("reuseGreen") != Some(&JsValue::Bool(false))
 }
 
-/// `RETIRED_CONFIG_KEYS`: `(key, sections)`, where `None` means harness, models and effort.
-const RETIRED: &[(&str, Option<&str>)] = &[
-    ("leader", None),
-    ("researcher", None),
-    ("explorer", None),
-    ("ticketAudit", None),
-    ("commitPrPilot", None),
-    ("architect", Some("harness")),
+/// One entry of `RETIRED_CONFIG_KEYS`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Retired {
+    /// The retired key.
+    pub key: &'static str,
+    /// The key it migrates onto; `None` means the key is deleted outright (spec 0032, R33).
+    pub replacement: Option<&'static str>,
+    /// The only section it retires in; `None` means harness, models and effort.
+    pub only: Option<&'static str>,
+}
+
+/// `RETIRED_CONFIG_KEYS`, in the TS's order (the order `migrateRetiredConfigKeys` reports in).
+pub const RETIRED: &[Retired] = &[
+    Retired {
+        key: "leader",
+        replacement: Some("orchestrator"),
+        only: None,
+    },
+    Retired {
+        key: "researcher",
+        replacement: Some("scout"),
+        only: None,
+    },
+    Retired {
+        key: "explorer",
+        replacement: Some("scout"),
+        only: None,
+    },
+    Retired {
+        key: "ticketAudit",
+        replacement: Some("auditor"),
+        only: None,
+    },
+    Retired {
+        key: "commitPrPilot",
+        replacement: Some("publisher"),
+        only: None,
+    },
+    Retired {
+        key: "architect",
+        replacement: None,
+        only: Some("harness"),
+    },
 ];
+
+/// The three sections that share the agent-role keys (`CONFIG_ROLE_SECTIONS`).
+pub const ROLE_SECTIONS: [&str; 3] = ["harness", "models", "effort"];
 
 /// `checkRetiredConfigKeys` throws for any of these; the message is the TS's to print.
 fn has_retired_keys(raw: &JsValue) -> bool {
     let JsValue::Object(root) = raw else {
         return false;
     };
-    ["harness", "models", "effort"].iter().any(|section| {
+    ROLE_SECTIONS.iter().any(|section| {
         let Some(JsValue::Object(values)) = root.get(section) else {
             return false;
         };
         RETIRED
             .iter()
-            .any(|(key, only)| only.is_none_or(|only| only == *section) && values.has(key))
+            .any(|r| r.only.is_none_or(|only| only == *section) && values.has(r.key))
     })
 }
 

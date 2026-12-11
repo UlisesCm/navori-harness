@@ -62,6 +62,26 @@ pub(crate) fn paint(text: &str, on: bool) -> String {
     out
 }
 
+/// picocolors' `open text close` when `on`, the text itself otherwise.
+#[must_use]
+pub(crate) fn sgr(on: bool, open: &str, close: &str, text: &str) -> String {
+    if on {
+        format!("\x1b[{open}m{text}\x1b[{close}m")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `brand(suffix)` (`primitives/style.ts`): bold cyan "navori", then the suffix dimmed.
+#[must_use]
+pub(crate) fn brand(on: bool, suffix: &str) -> String {
+    format!(
+        "{} {}",
+        sgr(on, "1", "22", &sgr(on, "36", "39", "navori")),
+        sgr(on, "2", "22", suffix)
+    )
+}
+
 /// Whether stdout takes colour as picocolors decides it: a terminal, no `NO_COLOR`, `TERM` not
 /// `dumb`. `FORCE_COLOR` and `CI` are not read: on a terminal they paint like any other run, and
 /// without one the output stays plain.
