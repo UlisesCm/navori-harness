@@ -18,6 +18,7 @@ pub mod accept;
 pub mod git;
 pub mod plan;
 pub mod state;
+pub mod v1;
 
 #[cfg(test)]
 mod tests;

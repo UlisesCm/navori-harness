@@ -42,12 +42,31 @@
 //!   local branch named `origin/<b>` cannot shadow it.
 //! - **Heading** `\p{Diacritic}` also strips ``^`´¨¯·¸`` from headings, as the pin does; the
 //!   rest of that property (spacing modifier letters) is not reproduced.
+//! - **D3** `migrate` puts the slice table into the template literally; the pin's
+//!   `replace(…, "$1${table}")` reads `$&` and friends inside an outcome.
+//! - **D4** `migrate` reads v1 with a tolerant reader (`core::masterplan::v1`): it checks only the
+//!   fields it uses, so a document the pin rejects over another field can be rescued; a folder
+//!   with no entry (or an entry with no folder) is a warning, not an error. Unknown versions and
+//!   two active stages still fail.
+//! - **D5** `init` fails naming `_master/index.json` when it exists and cannot be read; the pin
+//!   took it for "no stage" and went on.
+//! - **D8** `init` and `migrate --write` re-render natively; a repo the native render cannot plan
+//!   is an error naming `navori render --apply`, never a delegate to the TS.
+//! - **C5** `migrate --write` turns the flag on first, writes the plan last and atomically, then
+//!   renders; running it again with the plan it would write finishes the pending step (exit 0).
+//!   A hand-formatted config still gets the plan written, as the message says.
+//! - **C6** turning the flag on in a repo with the `codex` engine prints
+//!   `aviso: Codex: corre \`navori codex trust\``, from `init` and `migrate --write`.
+//! - **Symlinks** `init` and `migrate --write` refuse (`symlink_metadata`) when `PLAN.md` or its
+//!   folder is a symlink.
+//! - **Stage** `migrate --stage` takes decimal forms only (`Number("0x10")` would give 16).
 //! - **Wip** a `WIP:` beyond 2^53 loses the digits JS keeps no better.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-use navori_core::js_json::{JsValue, number_to_js};
+use navori_core::backup::{BackupStore, backup_root};
+use navori_core::js_json::{self, JsValue, number_to_js};
 use navori_core::masterplan::Result;
 use navori_core::masterplan::accept::{Recorded, VerdictOptions, record_verdicts};
 use navori_core::masterplan::plan::{PlanFinding, Severity, canonical_slice_id, check_plan};
@@ -55,7 +74,10 @@ use navori_core::masterplan::state::{
     Fetch, IncomingOptions, LOG_BRANCH, PlanState, ReadOptions, SliceState, SliceStatus, Verdict,
     check_incoming, has_plan, plan_path, read_config, read_plan, read_plan_state,
 };
+use navori_core::masterplan::v1;
 use navori_core::posix;
+use navori_core::render::collect::DiskView;
+use navori_core::render::command::plan_render;
 use navori_core::render::context::Lang;
 
 use crate::citty_args::{self, Arg, Command, Parsed, Resolved, Target, Value};
@@ -69,6 +91,20 @@ mod text;
 // The command tree, as `commands/master.ts` declares it (without the retired leaves).
 
 const CWD: Arg = Arg::string("cwd", "Repo root");
+
+const INIT_ARGS: &[Arg] = &[
+    Arg::positional("slug", "Ignored by the v2 plan").optional(),
+    CWD,
+    Arg::string("workflow", "v1 only: refused, run navori master migrate"),
+];
+const MIGRATE_ARGS: &[Arg] = &[
+    Arg::string("stage", "Stage number (default: the active one)"),
+    Arg::boolean(
+        "write",
+        "Write PLAN.md, enable harness.masterPlan, re-render",
+    ),
+    CWD,
+];
 
 const STATUS_ARGS: &[Arg] = &[
     Arg::positional("id", "v2: one slice in detail").optional(),
@@ -115,6 +151,16 @@ pub const GROUP: Command = Command {
     version: None,
     args: &[],
     subs: &[
+        leaf(
+            "init",
+            "Create the master plan (PLAN.md); v1 stages (--workflow) are read-only",
+            INIT_ARGS,
+        ),
+        leaf(
+            "migrate",
+            "Turn a v1 stage into the v2 PLAN.md (one release); prints it without --write",
+            MIGRATE_ARGS,
+        ),
         leaf(
             "check",
             "Validate the master plan, or with --incoming the WIP gate of a PR",
@@ -241,6 +287,8 @@ pub fn execute(argv: &[String], process_cwd: &Path, usage_color: bool) -> Ran {
                 Err(message) => return fail(&message),
             };
             match cmd.name {
+                "init" => init(&args, &cwd),
+                "migrate" => migrate(&args, &cwd),
                 "status" => status(&args, &cwd),
                 "check" => check(&args, &cwd),
                 "accept" => verdict_command("accept", Verdict::Accepted, &args, &cwd),
@@ -436,7 +484,7 @@ fn status(args: &Parsed, cwd: &Path) -> Ran {
                 ..Ran::default()
             }
         } else {
-            fail(text::NO_PLAN_INIT)
+            no_plan(cwd)
         };
     }
     let lang = lang_of(cwd);
@@ -535,7 +583,7 @@ fn check(args: &Parsed, cwd: &Path) -> Ran {
         Err(error) => return fail(&error.0),
     };
     if !planned && incoming.is_none() {
-        return fail(text::NO_PLAN_INIT);
+        return no_plan(cwd);
     }
     let fetch = args.flag("fetch");
     let mode = if fetch { Fetch::Required } else { Fetch::No };
@@ -675,6 +723,374 @@ fn notes_of(raw: &[String]) -> Vec<String> {
             }
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// `init` and `migrate`.
+
+/// The language template of the plan, as the bundled assets carry it (not `PLAN.md`: it would
+/// collide with v1's `plan.md` on a case-insensitive filesystem).
+fn plan_template(lang: Lang) -> Option<String> {
+    let path = match lang {
+        Lang::En => "core-assets/master-plan/en/plan-v2.md",
+        Lang::Es => "core-assets/master-plan/plan-v2.md",
+    };
+    navori_core::render::assets::core(path).map(|b| String::from_utf8_lossy(b).into_owned())
+}
+
+/// A key of an object value.
+fn member<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
+    match value {
+        JsValue::Object(object) => object.get(key),
+        _ => None,
+    }
+}
+
+/// `config.branchBase ?? "main"`.
+fn branch_base(data: &JsValue) -> String {
+    match member(data, "branchBase") {
+        Some(JsValue::String(s)) => s.to_rust().unwrap_or_else(|| "main".to_owned()),
+        _ => "main".to_owned(),
+    }
+}
+
+/// Whether `config.engines` names `engine`.
+fn has_engine(data: &JsValue, engine: &str) -> bool {
+    matches!(member(data, "engines"), Some(JsValue::Array(items))
+        if items.iter().any(|e| matches!(e, JsValue::String(s) if s.is(engine))))
+}
+
+/// `PLAN.md` or the folder it lives in is a symlink (`symlink_metadata`): nothing is written.
+fn plan_symlink(file: &Path) -> bool {
+    let link = |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink());
+    link(file) || file.parent().is_some_and(link)
+}
+
+/// No plan: `migrate` when a v1 stage is active (or the registry cannot be read: `migrate` says
+/// why), `init` otherwise (D7).
+fn no_plan(cwd: &Path) -> Ran {
+    let specs = read_config(cwd).map(|c| navori_core::masterplan::state::specs_dir(&c.data));
+    let migrate = specs.is_ok_and(|dir| v1::has_active_stage(cwd, &dir).unwrap_or(true));
+    fail(if migrate {
+        text::NO_PLAN_MIGRATE
+    } else {
+        text::NO_PLAN_INIT
+    })
+}
+
+/// What `enableFlag` did to the config.
+enum Flag {
+    Set,
+    Unchanged,
+    NonCanonical,
+}
+
+/// `enableFlag(configPath)`: sets `harness.masterPlan` with a raw JSON round trip, only when the
+/// file is in the canonical shape `writeConfig` produces; a hand-formatted file stays
+/// byte-identical.
+fn enable_flag(path: &Path) -> std::result::Result<Flag, ()> {
+    let bytes = std::fs::read(path).map_err(|_| ())?;
+    let text = String::from_utf8(bytes).map_err(|_| ())?;
+    let Some(JsValue::Object(raw)) = js_json::parse(&text) else {
+        return Err(());
+    };
+    let mut harness = match raw.get("harness") {
+        None => js_json::JsObject::new(),
+        Some(JsValue::Object(h)) => h.clone(),
+        Some(_) => return Err(()),
+    };
+    if matches!(harness.get("masterPlan"), Some(JsValue::Bool(true))) {
+        return Ok(Flag::Unchanged);
+    }
+    let canonical = JsValue::Object(raw.clone()).stringify(Some(2));
+    if canonical.is_none_or(|c| format!("{c}\n") != text) {
+        return Ok(Flag::NonCanonical);
+    }
+    harness.insert("masterPlan", JsValue::Bool(true));
+    let mut next = raw;
+    next.insert("harness", JsValue::Object(harness));
+    let out = JsValue::Object(next).stringify(Some(2)).ok_or(())?;
+    navori_core::atomic::write_file_atomic(path, format!("{out}\n").as_bytes()).map_err(|_| ())?;
+    Ok(Flag::Set)
+}
+
+/// `runRender(cwd)` through the native render: the flag changed what the harness projects, so the
+/// repo is rendered again. A repo the native render cannot plan is an error, never a delegate
+/// (D8). Returns the stderr of the apply.
+fn rerender(cwd: &Path) -> std::result::Result<String, String> {
+    let config = read_config(cwd).map_err(|e| e.0)?;
+    let options = crate::init::render_options();
+    if navori_core::diagnose::health::existing_workspaces(cwd, &config.data).is_err()
+        || plan_render(&DiskView(cwd), &config, cwd, &options).is_err()
+    {
+        return Err(text::RENDER_NOT_PLANNABLE.to_owned());
+    }
+    let mut backups = BackupStore::new(backup_root(), std::process::id());
+    crate::render::apply_render(cwd, &config, &options, &mut backups).map(|(_, stderr)| stderr)
+}
+
+/// The path of `file` relative to the repo, as `file.slice(cwd.length + 1)`.
+fn relative(cwd: &Path, file: &Path) -> String {
+    file.strip_prefix(cwd)
+        .unwrap_or(file)
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn valid_slug(slug: &str) -> bool {
+    let mut bytes = slug.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// A v1 writing leaf points to `migrate` and writes nothing.
+fn v1_refused(name: &str) -> Ran {
+    fail(&text::v1_read_only(name))
+}
+
+/// `navori master init [slug]`: creates the one-page plan from the language template, turns
+/// `harness.masterPlan` on and re-renders. It never overwrites a plan and never reformats the
+/// config.
+fn init(args: &Parsed, cwd: &Path) -> Ran {
+    let config_path = cwd.join("navori.config.json");
+    let default_lang = Lang::resolve(None);
+    let config = read_config(cwd).ok();
+    let specs = config
+        .as_ref()
+        .map(|c| navori_core::masterplan::state::specs_dir(&c.data));
+    if flag_text(args, "workflow").is_some_and(|w| !w.is_empty()) {
+        return v1_refused("init");
+    }
+    if let Some(dir) = &specs {
+        match v1::has_active_stage(cwd, dir) {
+            Ok(true) => return v1_refused("init"),
+            Ok(false) => {}
+            // D5: an unreadable registry is not "no stage": the pin resumed nothing and went on.
+            Err(error) => return fail(&error.0),
+        }
+    }
+    let Some(config) = config else {
+        return fail(&text::init_no_config(
+            default_lang,
+            &config_path.to_string_lossy(),
+        ));
+    };
+    let lang = config.lang();
+    if matches!(
+        member(&config.data, "sdd").and_then(|s| member(s, "enabled")),
+        Some(JsValue::Bool(false))
+    ) {
+        return fail(text::init_needs_sdd(lang));
+    }
+    let file = match navori_core::masterplan::state::plan_path(cwd) {
+        Ok(file) => file,
+        Err(error) => return fail(&error.0),
+    };
+    let rel = relative(cwd, &file);
+    let existed = file.exists();
+    if !existed {
+        let slug = flag_text(args, "slug")
+            .map(str::to_owned)
+            .or_else(|| args.positionals().first().cloned())
+            .unwrap_or_default();
+        if slug.is_empty() {
+            return fail(text::init_needs_slug(lang));
+        }
+        if !valid_slug(&slug) {
+            return fail(&text::init_bad_slug(lang, &slug));
+        }
+        if plan_symlink(&file) {
+            return fail(&text::symlink(&rel));
+        }
+        let Some(template) = plan_template(lang) else {
+            return fail("falta la plantilla del plan en los assets");
+        };
+        let body = template
+            .replace("{{slug}}", &slug)
+            .replace("{{target}}", &branch_base(&config.data));
+        if let Some(parent) = file.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return fail(&format!("no puedo crear {}", parent.display()));
+        }
+        if navori_core::atomic::write_file_atomic(&file, body.as_bytes()).is_err() {
+            return fail(&format!("no puedo escribir {rel}"));
+        }
+    }
+    let flag = match enable_flag(&config_path) {
+        Ok(Flag::NonCanonical) => {
+            return fail(&text::init_flag_edit(
+                lang,
+                &rel,
+                &config_path.to_string_lossy(),
+            ));
+        }
+        Ok(flag) => flag,
+        Err(()) => {
+            return fail(&text::init_no_config(lang, &config_path.to_string_lossy()));
+        }
+    };
+    let mut stderr = match rerender(cwd) {
+        Ok(stderr) => stderr,
+        Err(reason) => return fail(&text::init_render_failed(lang, &reason)),
+    };
+    if matches!(flag, Flag::Set) && has_engine(&config.data, "codex") {
+        stderr.push_str(&format!("aviso: {}\n", text::CODEX_TRUST));
+    }
+    if !existed {
+        return Ran {
+            stdout: format!("{}\n", text::init_created(lang, &rel)),
+            stderr,
+            code: 0,
+        };
+    }
+    // A status failure (no remote yet) is reported, but the flag work above succeeded.
+    let status = execute(
+        &[
+            "master".to_owned(),
+            "status".to_owned(),
+            "--no-fetch".to_owned(),
+            "--cwd".to_owned(),
+            cwd.to_string_lossy().into_owned(),
+        ],
+        cwd,
+        false,
+    );
+    Ran {
+        stdout: format!("{}\n{}", text::init_kept(lang, &rel), status.stdout),
+        stderr: format!("{stderr}{}", status.stderr),
+        code: 0,
+    }
+}
+
+/// `Number(text)` kept to the decimal forms: `Some` only for a positive integer.
+fn stage_number(args: &Parsed) -> std::result::Result<Option<u64>, String> {
+    let received = match args.get("stage") {
+        None => return Ok(None),
+        Some(Value::Str(text)) => text.clone(),
+        Some(Value::Bool(b)) => b.to_string(),
+    };
+    let trimmed = posix::js_trim(&received);
+    let number = match trimmed {
+        "true" => 1.0,
+        "false" | "" => 0.0,
+        other => other.parse::<f64>().unwrap_or(f64::NAN),
+    };
+    if number.is_finite()
+        && number.fract() == 0.0
+        && (1.0..=9_007_199_254_740_991.0).contains(&number)
+    {
+        #[expect(clippy::cast_possible_truncation, reason = "checked above")]
+        #[expect(clippy::cast_sign_loss, reason = "checked above")]
+        return Ok(Some(number as u64));
+    }
+    Err(text::bad_stage(&received))
+}
+
+/// `navori master migrate`: turns a v1 stage into the v2 plan. Prints the plan and the mapping
+/// without `--write`. With it, the flag goes on first, the plan is written last and atomically
+/// (C5), and the repo is rendered again; running it again with the plan it would write completes
+/// the step that was left pending.
+fn migrate(args: &Parsed, cwd: &Path) -> Ran {
+    let stage = match stage_number(args) {
+        Ok(stage) => stage,
+        Err(message) => {
+            return Ran {
+                stderr: format!("{message}\n"),
+                code: 1,
+                ..Ran::default()
+            };
+        }
+    };
+    let config_path = cwd.join("navori.config.json");
+    let Ok(config) = read_config(cwd) else {
+        return fail(&text::init_no_config(
+            Lang::resolve(None),
+            &config_path.to_string_lossy(),
+        ));
+    };
+    let lang = config.lang();
+    let specs = navori_core::masterplan::state::specs_dir(&config.data);
+    let Some(template) = plan_template(lang) else {
+        return fail("falta la plantilla del plan en los assets");
+    };
+    let built = match v1::migrate(&v1::MigrateInput {
+        cwd,
+        specs_dir: &specs,
+        branch_base: &branch_base(&config.data),
+        stage,
+        template: &template,
+    }) {
+        Ok(built) => built,
+        Err(error) => return fail(&error.0),
+    };
+    let mut stderr: String = built
+        .warnings
+        .iter()
+        .map(|w| format!("aviso: {w}\n"))
+        .collect();
+    let mapping = built.mapping.join("\n");
+    if !args.flag("write") {
+        return Ran {
+            stdout: format!("{}\nMapeo:\n{mapping}\n{}", built.text, built.tail),
+            stderr,
+            code: 0,
+        };
+    }
+    let file = match navori_core::masterplan::state::plan_path(cwd) {
+        Ok(file) => file,
+        Err(error) => return fail(&error.0),
+    };
+    let rel = relative(cwd, &file);
+    if plan_symlink(&file) {
+        return fail(&text::symlink(&rel));
+    }
+    let resume = match std::fs::read(&file) {
+        Ok(existing) if existing == built.text.as_bytes() => true,
+        Ok(_) => return fail(&format!("{rel} ya existe: no se sobreescribe")),
+        Err(_) if file.exists() => return fail(&format!("no puedo leer {rel}")),
+        Err(_) => false,
+    };
+    let flag = enable_flag(&config_path);
+    if !resume {
+        if let Some(parent) = file.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return fail(&format!("no puedo crear {}", parent.display()));
+        }
+        if navori_core::atomic::write_file_atomic(&file, built.text.as_bytes()).is_err() {
+            return fail(&format!("no puedo escribir {rel}"));
+        }
+    }
+    let flag = match flag {
+        Ok(Flag::NonCanonical) => {
+            return fail(&text::init_flag_edit(
+                lang,
+                &rel,
+                &config_path.to_string_lossy(),
+            ));
+        }
+        Ok(flag) => flag,
+        Err(()) => return fail(&text::init_no_config(lang, &config_path.to_string_lossy())),
+    };
+    match rerender(cwd) {
+        Ok(render_stderr) => stderr.push_str(&render_stderr),
+        Err(reason) => return fail(&text::init_render_failed(lang, &reason)),
+    }
+    if matches!(flag, Flag::Set) && has_engine(&config.data, "codex") {
+        stderr.push_str(&format!("aviso: {}\n", text::CODEX_TRUST));
+    }
+    Ran {
+        stdout: format!(
+            "{}\nMapeo:\n{mapping}\n{}",
+            text::init_created(lang, &rel),
+            built.tail
+        ),
+        stderr,
+        code: 0,
+    }
 }
 
 fn recorded_output(recorded: &Recorded, lang: Lang) -> Ran {

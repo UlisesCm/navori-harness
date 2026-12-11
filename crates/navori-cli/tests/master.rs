@@ -762,3 +762,398 @@ fn the_group_answers_help_and_unknown_commands_itself() {
         bare.stderr
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// `migrate` and `init`.
+
+const CANONICAL: &str = "{\n  \"name\": \"demo\",\n  \"preset\": \"custom\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"language\": \"es\"\n}\n";
+const CANONICAL_CODEX: &str = "{\n  \"name\": \"demo\",\n  \"preset\": \"custom\",\n  \"engines\": [\n    \"claude\",\n    \"codex\"\n  ],\n  \"language\": \"es\"\n}\n";
+const INDEX_V1: &str = r#"{"version":1,"stages":[{"number":1,"slug":"demo","dir":"01-demo","state":"activa","openedAt":"2026-01-01","closedAt":null,"spec":null}]}"#;
+
+/// A clone with no plan, a `config` and a legacy v1 stage whose first part names a marked commit.
+fn v1_repo(config: &str) -> (World, PathBuf, String) {
+    let world = World::new(PLAN, config);
+    let a = world.root.join("a");
+    fs::remove_dir_all(a.join("specs/_plan")).expect("rm plan");
+    fs::write(a.join("navori.config.json"), config).expect("config");
+    git(
+        &a,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "feat: pay\n\nSlice: S3",
+        ],
+    );
+    let sha = git(&a, &["rev-parse", "HEAD"]);
+    let stage = a.join("specs/_master/01-demo");
+    fs::create_dir_all(&stage).expect("stage");
+    fs::write(a.join("specs/_master/index.json"), INDEX_V1).expect("index");
+    let parts = format!(
+        r#"{{"version":1,"parts":[
+        {{"id":"P1","objective":"Cliente → paga","spec":"specs/pay/spec.md","state":"hecho","acceptance":[{{"id":"A1","evidence":{{"kind":"run","commit":"{sha}"}}}}]}},
+        {{"id":"P2","objective":"ve pedidos | todos","state":"pendiente","acceptance":[]}},
+        {{"id":"P3","objective":"x","state":"descartada","acceptance":[]}}]}}"#
+    );
+    fs::write(stage.join("parts.json"), parts).expect("parts");
+    (world, a, sha)
+}
+
+fn plan_file(dir: &Path) -> PathBuf {
+    dir.join("specs/_plan/PLAN.md")
+}
+
+#[test]
+fn migrate_previews_a_legacy_stage_and_writes_nothing() {
+    let (_world, a, sha) = v1_repo(CANONICAL);
+    let ran = run(&a, &["master", "migrate"]);
+    ok(&ran);
+    assert!(ran.stdout.starts_with("# Plan: demo\n"), "{}", ran.stdout);
+    assert!(
+        ran.stdout
+            .contains("|---|---|---|---|\n| S3 | Cliente → paga | specs/pay/spec.md | |\n| S4 | ve pedidos / todos |  | |\n"),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout.ends_with(&format!(
+            "\nMapeo:\nP1 → S3 (marca del commit {})\nP2 → S4 (siguiente libre)\n",
+            &sha[..7]
+        )),
+        "{}",
+        ran.stdout
+    );
+    for warning in [
+        "aviso: P3: descartada, no se migra\n",
+        "aviso: S4: sin \"actor → resultado\"; edítalo en PLAN.md\n",
+        "aviso: revisa Entorno y Rama de aceptación de PLAN.md (valores de la plantilla)\n",
+    ] {
+        assert!(ran.stderr.contains(warning), "{}", ran.stderr);
+    }
+    assert!(!plan_file(&a).exists());
+    assert_eq!(
+        fs::read_to_string(a.join("navori.config.json")).expect("config"),
+        CANONICAL
+    );
+    // The stage is left exactly as it was.
+    assert!(a.join("specs/_master/01-demo/parts.json").exists());
+}
+
+#[test]
+fn migrate_write_creates_the_plan_turns_the_flag_on_and_renders() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    let preview = run(&a, &["master", "migrate"]);
+    let ran = run(&a, &["master", "migrate", "--write"]);
+    ok(&ran);
+    assert!(
+        ran.stdout
+            .starts_with("Creado specs/_plan/PLAN.md. Siguiente:"),
+        "{}",
+        ran.stdout
+    );
+    assert!(ran.stdout.contains("\nMapeo:\nP1 → S3"), "{}", ran.stdout);
+    let plan = fs::read_to_string(plan_file(&a)).expect("plan");
+    assert!(preview.stdout.starts_with(&plan), "the preview is the plan");
+    let config = fs::read_to_string(a.join("navori.config.json")).expect("config");
+    assert!(
+        config.contains("\"harness\": {\n    \"masterPlan\": true\n  }"),
+        "{config}"
+    );
+    assert!(config.ends_with("}\n"));
+    // The render ran: the harness of the flag is on disk.
+    assert!(a.join("CLAUDE.md").exists(), "no render");
+    // The new plan reads like any other.
+    let status = run(&a, &["master", "status", "--no-fetch"]);
+    ok(&status);
+    assert!(
+        status.stdout.contains("S4   pendiente"),
+        "{}",
+        status.stdout
+    );
+    // The v1 stage stays.
+    assert!(a.join("specs/_master/01-demo/parts.json").exists());
+}
+
+#[test]
+fn migrate_write_again_finishes_a_pending_step_and_never_overwrites() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    ok(&run(&a, &["master", "migrate", "--write"]));
+    // The step that was cut: the flag is off again, the plan is the one migrate would write.
+    fs::write(a.join("navori.config.json"), CANONICAL).expect("config");
+    let again = run(&a, &["master", "migrate", "--write"]);
+    ok(&again);
+    assert!(
+        fs::read_to_string(a.join("navori.config.json"))
+            .expect("config")
+            .contains("\"masterPlan\": true")
+    );
+    // An edited plan is never replaced.
+    let plan = plan_file(&a);
+    fs::write(&plan, "# Plan: mine\n").expect("edit");
+    let refused = run(&a, &["master", "migrate", "--write"]);
+    refused_with(
+        &refused,
+        "specs/_plan/PLAN.md ya existe: no se sobreescribe",
+    );
+    assert_eq!(fs::read_to_string(&plan).expect("plan"), "# Plan: mine\n");
+}
+
+fn refused_with(ran: &Ran, needle: &str) {
+    assert_eq!(
+        ran.code, 1,
+        "stdout {:?} stderr {:?}",
+        ran.stdout, ran.stderr
+    );
+    assert!(
+        ran.stderr.contains(needle),
+        "{:?} lacks {needle:?}",
+        ran.stderr
+    );
+}
+
+#[test]
+fn migrate_write_leaves_a_hand_formatted_config_alone_and_says_how_to_finish() {
+    let (_world, a, _sha) = v1_repo(CONFIG_OFF);
+    let ran = run(&a, &["master", "migrate", "--write"]);
+    refused_with(&ran, "no reformateo");
+    assert!(
+        ran.stderr.contains(r#""harness": { "masterPlan": true }"#),
+        "{}",
+        ran.stderr
+    );
+    assert_eq!(
+        fs::read_to_string(a.join("navori.config.json")).expect("config"),
+        CONFIG_OFF
+    );
+    // The plan is in place, as the message says.
+    assert!(plan_file(&a).exists());
+}
+
+#[test]
+fn migrate_refuses_to_write_through_a_symlink() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    let elsewhere = a.join("elsewhere");
+    fs::create_dir_all(&elsewhere).expect("dir");
+    std::os::unix::fs::symlink(&elsewhere, a.join("specs/_plan")).expect("link");
+    let ran = run(&a, &["master", "migrate", "--write"]);
+    refused_with(&ran, "es un enlace simbólico");
+    assert!(!elsewhere.join("PLAN.md").exists());
+    assert_eq!(
+        fs::read_to_string(a.join("navori.config.json")).expect("config"),
+        CANONICAL
+    );
+    fs::remove_file(a.join("specs/_plan")).expect("unlink");
+    fs::create_dir_all(a.join("specs/_plan")).expect("dir");
+    std::os::unix::fs::symlink(a.join("navori.config.json"), plan_file(&a)).expect("link");
+    refused_with(
+        &run(&a, &["master", "migrate", "--write"]),
+        "es un enlace simbólico",
+    );
+}
+
+#[test]
+fn migrate_warns_about_codex_only_when_the_flag_turns_on() {
+    let (_world, a, _sha) = v1_repo(CANONICAL_CODEX);
+    let first = run(&a, &["master", "migrate", "--write"]);
+    ok(&first);
+    assert!(
+        first
+            .stderr
+            .contains("aviso: Codex: corre `navori codex trust`\n"),
+        "{}",
+        first.stderr
+    );
+    let second = run(&a, &["master", "migrate", "--write"]);
+    ok(&second);
+    assert!(
+        !second.stderr.contains("navori codex trust"),
+        "{}",
+        second.stderr
+    );
+}
+
+#[test]
+fn migrate_reads_a_deliveries_stage_and_suggests_its_acceptances() {
+    let world = World::new(PLAN, CANONICAL);
+    let a = world.root.join("a");
+    fs::remove_dir_all(a.join("specs/_plan")).expect("rm plan");
+    let stage = a.join("specs/_master/02-jey");
+    fs::create_dir_all(&stage).expect("stage");
+    fs::write(
+        a.join("specs/_master/index.json"),
+        r#"{"version":2,"stages":[{"number":2,"slug":"jey","dir":"02-jey","state":"activa","openedAt":"2026-01-01","closedAt":null,"spec":null,"workflow":"deliveries"}]}"#,
+    )
+    .expect("index");
+    fs::write(
+        stage.join("parts.json"),
+        r#"{"deliveries":[
+        {"id":"E1","outcome":"Cliente → paga","git":{"branch":"slice/s05-pay","integrationTarget":"main"}},
+        {"id":"E2","outcome":"Cliente → ve","git":{"branch":"feature/see","integrationTarget":"main"}}],
+        "parts":[{"deliveryId":"E1","spec":"specs/a/spec.md"},{"deliveryId":"E1","spec":"specs/b/spec.md"}]}"#,
+    )
+    .expect("parts");
+    fs::write(
+        stage.join("state.json"),
+        r#"{"decisions":[{"deliveryId":"E1","decision":"accepted"},{"deliveryId":"E2","decision":"declined"}]}"#,
+    )
+    .expect("state");
+    let ran = run(&a, &["master", "migrate"]);
+    ok(&ran);
+    assert!(
+        ran.stdout
+            .contains("| S5 | Cliente → paga | specs/a/spec.md | |\n| S6 | Cliente → ve |  | |\n"),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout
+            .contains("E1 → S5 (rama slice/s05-pay)\nE2 → S6 (siguiente libre)\n"),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stdout.ends_with(
+            "\nAceptaciones de la v1 (hazlas tú):\nnavori master accept S5 --approved-by user   # aceptada en la v1 (E1)\n"
+        ),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        ran.stderr.contains("aviso: E1: 2 specs; uso la primera\n"),
+        "{}",
+        ran.stderr
+    );
+}
+
+#[test]
+fn migrate_rescues_a_registry_with_an_orphan_folder_and_names_what_it_cannot_do() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    fs::create_dir_all(a.join("specs/_master/07-ghost")).expect("orphan");
+    let ran = run(&a, &["master", "migrate"]);
+    ok(&ran);
+    assert!(
+        ran.stderr
+            .contains("aviso: 07-ghost/ no tiene entrada en index.json\n"),
+        "{}",
+        ran.stderr
+    );
+
+    refused_with(
+        &run(&a, &["master", "migrate", "--stage", "9"]),
+        "no hay etapa v1 activa que migrar",
+    );
+    for bad in ["x", "0", "-1", "1.5", ""] {
+        let ran = run(&a, &["master", "migrate", "--stage", bad]);
+        assert_eq!(ran.code, 1, "{bad:?}");
+        assert_eq!(
+            ran.stderr,
+            format!("--stage debe ser un número de etapa (recibí \"{bad}\")\n")
+        );
+    }
+    fs::write(
+        a.join("specs/_master/index.json"),
+        INDEX_V1
+            .replace("\"activa\"", "\"cerrada\"")
+            .replace("null,\"spec\"", "\"2026-02-01\",\"spec\""),
+    )
+    .expect("index");
+    refused_with(
+        &run(&a, &["master", "migrate", "--stage", "1"]),
+        "01-demo está cerrada: no se migra",
+    );
+    fs::write(a.join("specs/_master/index.json"), "{").expect("index");
+    refused_with(&run(&a, &["master", "migrate"]), "no pude leer la etapa v1");
+}
+
+#[test]
+fn migrate_without_a_v1_stage_says_so() {
+    let world = World::new(PLAN, CANONICAL);
+    let a = world.root.join("a");
+    refused_with(
+        &run(&a, &["master", "migrate"]),
+        "no hay etapa v1 activa que migrar (usa --stage <n>)",
+    );
+}
+
+#[test]
+fn status_and_check_without_a_plan_point_to_migrate_when_a_v1_stage_is_active() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    refused_with(
+        &run(&a, &["master", "status"]),
+        "corre 'navori master migrate'",
+    );
+    refused_with(
+        &run(&a, &["master", "check"]),
+        "corre 'navori master migrate'",
+    );
+}
+
+#[test]
+fn init_creates_the_plan_and_the_flag_then_keeps_it() {
+    let world = World::new(PLAN, CANONICAL);
+    let a = world.root.join("a");
+    fs::remove_dir_all(a.join("specs/_plan")).expect("rm plan");
+    refused_with(&run(&a, &["master", "init"]), "requiere un slug");
+    refused_with(
+        &run(&a, &["master", "init", "Bad Slug"]),
+        "slug inválido \"Bad Slug\"",
+    );
+    assert!(!plan_file(&a).exists());
+    let ran = run(&a, &["master", "init", "pagos"]);
+    ok(&ran);
+    assert!(
+        ran.stdout.starts_with("Creado specs/_plan/PLAN.md."),
+        "{}",
+        ran.stdout
+    );
+    assert!(
+        fs::read_to_string(plan_file(&a))
+            .expect("plan")
+            .starts_with("# Plan: pagos\n")
+    );
+    assert!(
+        fs::read_to_string(a.join("navori.config.json"))
+            .expect("config")
+            .contains("\"masterPlan\": true")
+    );
+    let again = run(&a, &["master", "init", "otro"]);
+    ok(&again);
+    assert!(
+        again
+            .stdout
+            .starts_with("specs/_plan/PLAN.md ya existe: no se sobreescribe. Estado actual:\n"),
+        "{}",
+        again.stdout
+    );
+    assert!(
+        again.stdout.contains("aceptación en qa"),
+        "{}",
+        again.stdout
+    );
+    assert!(
+        fs::read_to_string(plan_file(&a))
+            .expect("plan")
+            .starts_with("# Plan: pagos\n")
+    );
+}
+
+#[test]
+fn init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    refused_with(
+        &run(&a, &["master", "init", "x"]),
+        "ya no escribe: la v1 del plan maestro es de solo lectura",
+    );
+    refused_with(
+        &run(&a, &["master", "init", "x", "--workflow", "deliveries"]),
+        "ya no escribe",
+    );
+    fs::write(a.join("specs/_master/index.json"), "not json").expect("index");
+    refused_with(&run(&a, &["master", "init", "x"]), "index.json");
+    assert!(!plan_file(&a).exists());
+    assert_eq!(
+        fs::read_to_string(a.join("navori.config.json")).expect("config"),
+        CANONICAL
+    );
+}

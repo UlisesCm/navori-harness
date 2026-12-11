@@ -76,12 +76,121 @@ pub(super) fn line_tasks(lang: Lang, n: usize, ids: &str) -> String {
     }
 }
 
+/// `initCreated(path)`.
+pub(super) fn init_created(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Creado {path}. Siguiente: llena el índice de slices con el agente y corre navori master check."
+        ),
+        Lang::En => format!(
+            "Created {path}. Next: fill the slice index with the agent and run navori master check."
+        ),
+    }
+}
+
+/// `initKept(path)`.
+pub(super) fn init_kept(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("{path} ya existe: no se sobreescribe. Estado actual:"),
+        Lang::En => format!("{path} already exists: not overwritten. Current state:"),
+    }
+}
+
+/// `initNeedsSlug`.
+pub(super) const fn init_needs_slug(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "navori master init requiere un slug para crear el plan",
+        Lang::En => "navori master init needs a slug to create the plan",
+    }
+}
+
+/// `initBadSlug(slug)`.
+pub(super) fn init_bad_slug(lang: Lang, slug: &str) -> String {
+    match lang {
+        Lang::Es => format!("slug inválido \"{slug}\": usa kebab-case (a-z, 0-9 y guiones)"),
+        Lang::En => format!("invalid slug \"{slug}\": use kebab-case (a-z, 0-9 and hyphens)"),
+    }
+}
+
+/// `initNeedsSdd`.
+pub(super) const fn init_needs_sdd(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "navori master init requiere sdd.enabled (navori.config.json): actívalo para usar el plan maestro"
+        }
+        Lang::En => {
+            "navori master init requires sdd.enabled (navori.config.json): enable it to use the master plan"
+        }
+    }
+}
+
+/// `initNoConfig(path)`.
+pub(super) fn init_no_config(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "no puedo leer {path}: corre 'navori init' o corrige el JSON, y vuelve a correr navori master init"
+        ),
+        Lang::En => format!(
+            "cannot read {path}: run 'navori init' or fix the JSON, then re-run navori master init"
+        ),
+    }
+}
+
+/// `initFlagEdit(plan, path, edit, render)`.
+pub(super) fn init_flag_edit(lang: Lang, plan: &str, path: &str) -> String {
+    let edit = r#""harness": { "masterPlan": true }"#;
+    let render = "navori render --apply";
+    match lang {
+        Lang::Es => format!(
+            "{plan} ya está creado, pero no reformateo {path} (formato manual): agrega {edit} y corre {render}; luego repite navori master init"
+        ),
+        Lang::En => format!(
+            "{plan} is in place, but not reformatting {path} (hand-formatted): add {edit} and run {render}; then re-run navori master init"
+        ),
+    }
+}
+
+/// `initRenderFailed(reason)`.
+pub(super) fn init_render_failed(lang: Lang, reason: &str) -> String {
+    match lang {
+        Lang::Es => format!("falló el render: {reason}"),
+        Lang::En => format!("render failed: {reason}"),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Fixed-language texts (the pin prints them in Spanish whatever `config.language` says).
 
 /// No `PLAN.md`: `status` and `check` have nothing to read (D7).
 pub(super) const NO_PLAN_INIT: &str =
     "no hay plan maestro (specs/_plan/PLAN.md): corre 'navori master init <slug>' para crearlo";
+
+/// No `PLAN.md` but an active v1 stage: the way out is `migrate` (D7).
+pub(super) const NO_PLAN_MIGRATE: &str = "no hay plan maestro (specs/_plan/PLAN.md) y hay una etapa v1 activa: corre 'navori master migrate' para pasarla al plan v2";
+
+/// A v1 writing leaf: the v1 flow is read only.
+pub(super) fn v1_read_only(name: &str) -> String {
+    format!(
+        "'navori master {name}' ya no escribe: la v1 del plan maestro es de solo lectura. Corre 'navori master migrate' para pasar la etapa al plan v2 (specs/_plan/PLAN.md)."
+    )
+}
+
+/// A `PLAN.md` or its folder is a symlink: `migrate` / `init` do not write through it.
+pub(super) fn symlink(path: &str) -> String {
+    format!("{path} es un enlace simbólico: no escribo a través de él")
+}
+
+/// `--stage` is no stage number.
+pub(super) fn bad_stage(received: &str) -> String {
+    format!("--stage debe ser un número de etapa (recibí \"{received}\")")
+}
+
+/// The rerender cannot be planned natively (D8).
+pub(super) const RENDER_NOT_PLANNABLE: &str =
+    "el render nativo no puede planificar este repo: corre 'navori render --apply'";
+
+/// The flag turned on and Codex is an engine of the repo (C6).
+pub(super) const CODEX_TRUST: &str = "Codex: corre `navori codex trust`";
 
 /// `accept` / `reject` without a plan.
 pub(super) fn needs_plan(name: &str) -> String {
