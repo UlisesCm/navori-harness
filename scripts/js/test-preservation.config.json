@@ -2,6 +2,39 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/lib/__tests__/gate-exit-contract.test.ts",
+      "removedCases": [
+        {
+          "title": "a guard block records kind hard and an allowlisted reason code",
+          "reason": "retire-audit: asserted the kind and reason code the audit log recorded; the exit 2 of guard-destructive is asserted by guard-destructive.test.ts."
+        },
+        {
+          "title": "derives the kind from the verdict only for block and ask; deny and explicit kinds are untouched",
+          "reason": "retire-audit: tested the audit-log partial alone, which left the harness."
+        },
+        {
+          "title": "records the ask outcome in the audit log with its reason",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        },
+        {
+          "title": "the ask record carries kind=ask",
+          "reason": "retire-audit: renamed, the case keeps the Claude ask decision and no longer reads the audit log."
+        },
+        {
+          "title": "a red gate records its own block reason with kind=hard",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "a missing runner outside an ask-capable context records a distinct block reason",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "plan subcommand unavailable → ask, recorded as verdict ask kind ask",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/ci-workflow.test.ts",
       "removedCases": [
         {
