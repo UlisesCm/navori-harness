@@ -53,10 +53,14 @@
       "args": ["init", "--yes"],
       "native": true
     },
-    { "id": "init-delegates:monorepo-scan-yes", "fixture": "init-monorepo", "args": ["init", "--yes", "--scan-monorepo"] },
-    { "id": "init-delegates:interactive-monorepo", "fixture": "init-monorepo", "args": ["init"] },
+    { "id": "init:monorepo-scan-yes", "fixture": "init-monorepo", "args": ["init", "--yes", "--scan-monorepo"], "native": true },
+    { "id": "init:monorepo-scan-yes-lang-en", "fixture": "init-monorepo", "args": ["init", "--yes", "--scan-monorepo", "--lang", "en"], "native": true },
+    { "id": "init:recommended-scan-monorepo", "fixture": "init-monorepo", "args": ["init", "--recommended", "--scan-monorepo"], "native": true },
     { "id": "init:yes-no-render", "fixture": "init-python", "args": ["init", "--yes", "--no-render"], "native": true },
-    { "id": "init-delegates:full-monorepo", "fixture": "init-monorepo", "args": ["init", "--full"] },
+    { "id": "init:full-monorepo", "fixture": "init-monorepo", "args": ["init", "--full"], "native": true },
+    { "id": "init:full-monorepo-git", "fixture": "init-monorepo", "files": { ".git/hooks/.keep": "" }, "args": ["init", "--full"], "native": true },
+    { "id": "init:full-monorepo-lang-en", "fixture": "init-monorepo", "args": ["init", "--full", "--lang", "en"], "native": true },
+    { "id": "init:monorepo-scan-yes-coexist", "fixture": "init-monorepo", "files": { ".claude/agents/mia.md": "# Mia\n\nHand-made agent.\n", "CLAUDE.md": "# Mine\n\nMy notes.\n" }, "args": ["init", "--yes", "--scan-monorepo"], "native": true },
     { "id": "init-delegates:husky-file", "fixture": "init-node-foreign", "files": { ".husky": "not a directory\n" }, "args": ["init", "--full"] },
     { "id": "init-delegates:conflict-markers", "fixture": "init-python", "files": { "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n" }, "args": ["init", "--yes"] },
     { "id": "init-delegates:corrupt-registry", "fixture": "init-python", "setup": [{ "write": ".navori/registry.json", "in": "home", "content": "{not json" }], "args": ["init", "--yes"] }

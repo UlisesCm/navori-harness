@@ -6,10 +6,10 @@
 //! keys of `prompts_pty.rs`.
 //!
 //! THE NODE REPO IS A MONOREPO WITHOUT DETECTABLE WORKSPACES, ON PURPOSE. Its `turbo.json` makes
-//! detection report a monorepo, but no `package.json` workspace pattern matches anything. `init`
-//! and `refresh` hand a monorepo WITH workspaces to the TS until spec 0078 ports the workspace
-//! render: that run needs Node, which this script proves absent. Do not "fix" the fixture by
-//! giving it workspaces; the day 0078 lifts that delegation, this script can.
+//! detection report a monorepo, but no `package.json` workspace pattern matches anything. Since
+//! spec 0078 `init` and `refresh` render a monorepo WITH workspaces natively too (the oracle
+//! cases `init:full-monorepo` and `refresh:monorepo-*` cover it); this fixture keeps the script
+//! on the empty-scan path, which it was written for.
 //!
 //! The four repos: the Node monorepo (a foreign harness of its own, or none), a Python repo
 //! without harness, an already initialized repo and a repo whose name cannot be detected.

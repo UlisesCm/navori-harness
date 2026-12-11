@@ -318,9 +318,10 @@ mod wizard_parts {
     use crate::init::wizard::{
         AdjustContext, AdoptionNeed, PreviewState, WizardAnswers, adjust_options, adoption_need,
         apply_gate_answers, config_preview, edit_options, empty_monorepo_block,
-        fast_gate_suggestion, is_kebab, merged_plugins, monorepo_needs_the_ts, name_error,
-        plugins_config, wizard_config,
+        fast_gate_suggestion, is_kebab, merged_plugins, monorepo_block, monorepo_overview,
+        name_error, plugins_config, wizard_config,
     };
+    use crate::init::{ScannedWorkspace, workspace_entry};
     use crate::js_json::{JsObject, JsValue};
     use crate::process::RealRunner;
     use crate::render::context::Lang;
@@ -542,9 +543,53 @@ mod wizard_parts {
         assert_eq!(adoption_need(&infra), AdoptionNeed::Merge);
         infra.foreign_harness = true;
         assert_eq!(adoption_need(&infra), AdoptionNeed::Choose);
-        assert!(monorepo_needs_the_ts(true, 2));
-        assert!(!monorepo_needs_the_ts(true, 0));
-        assert!(!monorepo_needs_the_ts(false, 2));
+    }
+
+    fn scanned(path: &str, framework: Option<&'static str>, preset: &str) -> ScannedWorkspace {
+        ScannedWorkspace {
+            name: path.to_owned(),
+            path: path.to_owned(),
+            suggested_preset: preset.to_owned(),
+            framework,
+            libraries: vec!["zod".to_owned()],
+            migrations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_monorepo_overview_lists_each_workspace_with_its_framework_and_preset() {
+        let found = [
+            scanned("apps/web", Some("next"), "nextjs"),
+            scanned("apps/api", None, "custom"),
+        ];
+        assert_eq!(
+            monorepo_overview(&found, Lang::En),
+            "Workspaces detected in the monorepo:\n  · apps/web [next] → nextjs\n  · apps/api → custom"
+        );
+        assert!(
+            monorepo_overview(&found, Lang::Es)
+                .starts_with("Workspaces detectados en el monorepo:\n")
+        );
+    }
+
+    #[test]
+    fn a_workspace_entry_keeps_the_preset_only_when_it_differs_from_the_root() {
+        let w = scanned("apps/web", None, "nextjs");
+        let keys = |preset: &str| {
+            let entry = workspace_entry(&w, "custom", preset);
+            let JsValue::Object(entry) = entry else {
+                panic!("object")
+            };
+            keys_of(&entry)
+        };
+        assert_eq!(keys("nextjs"), ["name", "path", "preset", "libraries"]);
+        assert_eq!(keys("custom"), ["name", "path", "libraries"]);
+        assert_eq!(keys(""), ["name", "path", "libraries"]);
+        let block = monorepo_block("pnpm", vec![workspace_entry(&w, "custom", "custom")]);
+        let JsValue::Object(block) = block else {
+            panic!("object")
+        };
+        assert_eq!(keys_of(&block), ["enabled", "tool", "workspaces"]);
     }
 
     fn prompt(key: &str, phase: Option<Phase>, kind: Kind) -> LoadedPrompt {
