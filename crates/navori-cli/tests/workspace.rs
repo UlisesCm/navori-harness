@@ -184,6 +184,7 @@ fn no_argv_of_workspace_reaches_the_ts_cli() -> TestResult {
     Ok(())
 }
 
+// Divergence: workspace-group-description
 #[test]
 fn the_group_without_a_leaf_lists_the_five_ported_commands_only() -> TestResult {
     let world = World::new("usage")?;

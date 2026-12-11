@@ -207,5 +207,64 @@
       "crates/navori-core/src/init/tests.rs::claude_worktrees_are_neither_backed_up_nor_removed"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "workspace-group-description",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "The workspace group description no longer says '+ tickets': navori ticket was retired after the pin, so its group usage lists only the five ported subcommands.",
+    "kind": "cli",
+    "cases": {
+      "workspace:group-no-command": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906",
+      "workspace:group-help": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906",
+      "workspace:group-unknown": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/workspace.rs::the_group_without_a_leaf_lists_the_five_ported_commands_only"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-init-no-tickets-line",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "workspace init does not print the tickets directory nor recommend workspace show: both belong to retired commands. It still creates the folder.",
+    "kind": "cli",
+    "cases": {
+      "workspace:init-yes": "sha256:30778f39ac330b7b43db8f2a643b06ab079537e940867a280998d6deb3159e7d",
+      "workspace:init-description": "sha256:30778f39ac330b7b43db8f2a643b06ab079537e940867a280998d6deb3159e7d"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::init_yes_writes_the_manifest_and_the_tickets_directory"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-keeps-unknown-keys",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "add-repo keeps the keys of workspace.json that the schema does not know; the pinned TS drops them when it rewrites the file.",
+    "kind": "cli",
+    "cases": {
+      "workspace:add-repo-unknown-key": "sha256:e8c9ae6280d611edc2f19e2596ef899d3ef3a8bc0e28bf8436b49dc73e990bcd"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::add_repo_keeps_unknown_keys_and_the_own_schema"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-render-missing-names-link",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "workspace render names the repo path that is gone and says it can be relinked with navori workspace link or removed from workspace.json.",
+    "kind": "cli",
+    "cases": {
+      "workspace:render-missing-repo": "sha256:bf3f6a6aa98e5fd7102f416093f3299c8650a0741251805f84e035823d06952a"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::render_reports_a_missing_path_as_a_row_and_keeps_going"
+    ],
+    "rustOnly": true
   }
 ]
