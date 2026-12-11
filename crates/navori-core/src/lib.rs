@@ -40,6 +40,7 @@ pub mod lockfile;
 pub mod manifest;
 pub mod markers;
 pub mod plan;
+pub mod platform;
 pub mod posix;
 pub mod process;
 pub mod refresh;
