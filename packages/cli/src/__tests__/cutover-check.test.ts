@@ -68,6 +68,8 @@ interface PostCutover {
   stepInvocations: (step: { args: string[]; sharded?: boolean }, shards: number) => string[][];
   TS_ORACLE_CRATE: string;
   cargoTestArgs: (env: Record<string, string | undefined>) => string[];
+  SKIP_CARGO_TEST_ENV: string;
+  runSteps: (env: Record<string, string | undefined>) => PostCutover["STEPS"];
   ORACLE_SHARDS: number;
   ORACLE_MAX_SHARDS: number;
   postCutoverOk: (
@@ -718,19 +720,38 @@ describe("cutover-check (spec 0062 T8)", () => {
       expect(text).not.toMatch(/test:coverage/);
     }
 
-    // (c) The required `checks` job runs the Rust gate (C1) and none of the TS-only gates (C3).
-    const checks = /\n {2}checks:\n((?:(?: {3,}.*)?\n)+)/.exec(ci)?.[1] ?? "";
-    expect(checks).toContain("run: bun run check:post-cutover");
-    expect(checks).toContain("run: bun run check:tests-preserved");
-    expect(checks).not.toMatch(/check:size|typecheck|\bbun run --filter navori lint/);
+    // (c) The required `checks` runs the Rust gate (C1) and none of the TS-only gates (C3). It
+    // aggregates `gate` (the post-cutover gate minus cargo test, and the cheap checks) and
+    // `rust-tests` (the cargo tests, in nextest partitions), failing unless both succeeded.
+    const jobText = (name: string): string =>
+      new RegExp(`\\n {2}${name}:\\n((?:(?: {3,}.*)?\\n)+)`).exec(ci)?.[1] ?? "";
+    const checks = jobText("checks");
+    const gate = jobText("gate");
+    const rustTests = jobText("rust-tests");
+    expect(checks).toMatch(/^ {4}if: always\(\)$/m);
+    expect(checks).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    expect(checks).toContain('[ "$result" = success ] || exit 1');
+    expect(gate).toContain("run: bun run check:post-cutover");
+    expect(gate).toContain("run: bun run check:tests-preserved");
+    for (const job of [checks, gate, rustTests])
+      expect(job).not.toMatch(/check:size|typecheck|\bbun run --filter navori lint/);
     const cargoTest = post.STEPS.find((s) => s.name === "cargo test");
     expect(cargoTest?.args).toEqual(expect.arrayContaining(["test", "--workspace", "--locked"]));
-    // CI opts into nextest for the same scope; the job sets the flag on the post-cutover step.
-    expect(post.cargoTestArgs({ NAVORI_NEXTEST: "1" })).toEqual([
-      "nextest",
-      "run",
-      ...post.cargoTestArgs({}).slice(1),
-    ]);
-    expect(checks).toMatch(/NAVORI_NEXTEST: "1"\n\s+run: bun run check:post-cutover/);
+    // CI runs the same scope under nextest, split across the `rust-tests` partitions, and `gate`
+    // leaves the cargo test step out of its post-cutover run; locally nothing is skipped.
+    const nextest = post.cargoTestArgs({ NAVORI_NEXTEST: "1" });
+    expect(nextest).toEqual(["nextest", "run", ...post.cargoTestArgs({}).slice(1)]);
+    expect(rustTests).toContain(
+      `run: cargo ${nextest.join(" ")} --partition hash:\${{ matrix.partition }}/3`,
+    );
+    expect(rustTests).toContain("partition: [1, 2, 3]");
+    expect(gate).toMatch(
+      /NAVORI_POST_CUTOVER_SKIP_CARGO_TEST: "1"\n\s+run: bun run check:post-cutover/,
+    );
+    expect(post.SKIP_CARGO_TEST_ENV).toBe("NAVORI_POST_CUTOVER_SKIP_CARGO_TEST");
+    expect(post.runSteps({})).toBe(post.STEPS);
+    expect(post.runSteps({ NAVORI_POST_CUTOVER_SKIP_CARGO_TEST: "1" }).map((s) => s.name)).toEqual(
+      post.STEPS.map((s) => s.name).filter((name) => name !== "cargo test"),
+    );
   });
 });

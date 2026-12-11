@@ -25,6 +25,11 @@ import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.
  * step fails, or on CI (`GITHUB_ACTIONS=true`) when the whole run exceeds the 1300 s R18 CI budget (900 s until #1972).
  * Locally the 400 s budget only warns (#1920): on a shared developer machine wall-clock time
  * measures the machine's load as much as the suite, and CI enforces the budget on every PR.
+ *
+ * With NAVORI_POST_CUTOVER_SKIP_CARGO_TEST=1 the `cargo test` step is left out: CI's `gate` job
+ * sets it because the `rust-tests` jobs run the same tests in parallel partitions, and the
+ * required `checks` needs both. The record names the step in `skipped`; the rest of the run, the
+ * budget included, is judged the same. Without the flag (the local default) nothing changes.
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -115,6 +120,18 @@ export const STEPS = [
   { name: "check:doc-budgets", cmd: "bun", args: ["run", "check:doc-budgets"] },
 ];
 
+/** The env flag that leaves `cargo test` out of the run (CI runs it in the `rust-tests` jobs). */
+export const SKIP_CARGO_TEST_ENV = "NAVORI_POST_CUTOVER_SKIP_CARGO_TEST";
+
+/**
+ * The steps a run executes: every step, or all but `cargo test` when SKIP_CARGO_TEST_ENV is "1".
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {typeof STEPS}
+ */
+export function runSteps(env = process.env) {
+  return env[SKIP_CARGO_TEST_ENV] === "1" ? STEPS.filter((s) => s.name !== "cargo test") : STEPS;
+}
+
 /**
  * Most hook-oracle shards at once. Each case also starts the native binary and its bash probes,
  * so one shard per core (10 on the reference machine) exhausted the native host-fact probe
@@ -185,9 +202,11 @@ async function main(argv) {
     process.stderr.write(`frozen-ts: ${err instanceof Error ? err.message : String(err)}\n`);
     return 1;
   }
+  const plan = runSteps();
+  const skipped = STEPS.filter((s) => !plan.includes(s)).map((s) => s.name);
   const started = process.hrtime.bigint();
   const steps = [];
-  for (const step of STEPS) {
+  for (const step of plan) {
     const invocations = stepInvocations(step);
     const shardNote = invocations.length > 1 ? ` (${invocations.length} shards)` : "";
     process.stdout.write(`check:post-cutover: ${step.name}${shardNote}\n`);
@@ -199,7 +218,7 @@ async function main(argv) {
     if (status !== 0 && !keepGoing) break;
   }
   const seconds = Number(process.hrtime.bigint() - started) / 1e9;
-  const complete = steps.length === STEPS.length;
+  const complete = steps.length === plan.length;
   const ok = postCutoverOk(steps, seconds, budget, host) && complete;
   const result = {
     generatedAt: new Date().toISOString(),
@@ -208,6 +227,7 @@ async function main(argv) {
     seconds,
     budgetSeconds: budget,
     steps,
+    skipped,
   };
   const dir = join(REPO_ROOT, ".navori", "state", "bench");
   mkdirSync(dir, { recursive: true });
@@ -216,6 +236,7 @@ async function main(argv) {
   copyFileSync(stamped, join(dir, "post-cutover-latest.json"));
   for (const s of steps)
     process.stdout.write(`  ${s.status === 0 ? "ok  " : "FAIL"} ${s.name} ${s.seconds.toFixed(1)} s\n`);
+  for (const name of skipped) process.stdout.write(`  skip ${name} (${SKIP_CARGO_TEST_ENV}=1)\n`);
   process.stdout.write(
     `check:post-cutover: ${ok ? "green" : "red"} in ${seconds.toFixed(1)} s (budget ${budget} s)\n`,
   );
@@ -226,7 +247,7 @@ async function main(argv) {
   return ok ? 0 : 1;
 }
 
-const USAGE = "usage: node scripts/js/post-cutover-check.mjs [--keep-going]\n  Runs the post-cutover gate (cargo, hook oracle, artifact suites, docs checks), timed.\n  --keep-going  keep running after a red step\n  -h, --help    print this text and exit";
+const USAGE = "usage: node scripts/js/post-cutover-check.mjs [--keep-going]\n  Runs the post-cutover gate (cargo, hook oracle, artifact suites, docs checks), timed.\n  --keep-going  keep running after a red step\n  NAVORI_POST_CUTOVER_SKIP_CARGO_TEST=1 leaves out the cargo test step (CI runs it apart)\n  -h, --help    print this text and exit";
 
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);

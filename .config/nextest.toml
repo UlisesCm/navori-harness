@@ -1,7 +1,7 @@
 # cargo-nextest runs every test in its own process and every test binary at once, where `cargo test`
 # runs the binaries one after another (24 min of the 27 in Rust/quality, 10 of the 13 in `checks`).
-# CI opts in (it installs nextest; NAVORI_NEXTEST=1 for check:post-cutover); `cargo test` keeps
-# working locally.
+# CI opts in (it installs nextest; ci.yml's `rust-tests` splits the workspace into `--partition`s,
+# and NAVORI_NEXTEST=1 switches check:post-cutover to it); `cargo test` keeps working locally.
 
 [profile.default]
 fail-fast = false
