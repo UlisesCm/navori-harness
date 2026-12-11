@@ -330,6 +330,33 @@ fn the_exit_code_of_refresh_is_the_commands_own() -> TestResult {
 
 // Covers: R5
 #[test]
+fn a_refresh_that_delegates_gets_the_flags_and_its_exit_code_is_the_commands_own() -> TestResult {
+    let w = World::new("refresh-delegates", CONFIG_EN, None)?;
+    // Conflict markers: `refresh` hands over to the TS in every mode.
+    fs::write(
+        w.repo.join("CLAUDE.md"),
+        "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",
+    )?;
+    let registry = Registry::version(CURRENT)?;
+    let run = w.run(
+        &["update", "--yes", "--dry-run", "--config-only"],
+        &registry.url,
+        &[("TS_EXIT", "7")],
+    )?;
+    assert_eq!(run.code, 7, "{}", run.stdout);
+    assert!(!run.stdout.contains("navori refresh"), "{}", run.stdout);
+    assert_eq!(
+        w.calls(),
+        [format!(
+            "decoy.sh refresh --cwd {0} --yes --dry-run --config-only | cwd={0} reexec=",
+            w.cwd_arg()
+        )]
+    );
+    Ok(())
+}
+
+// Covers: R5
+#[test]
 fn offline_says_so_in_the_repos_language_and_refreshes() -> TestResult {
     for (config, line) in [
         (
