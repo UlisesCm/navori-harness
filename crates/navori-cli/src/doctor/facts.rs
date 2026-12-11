@@ -55,7 +55,7 @@ use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
 use navori_core::diagnose::operational_tools::{
     CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
 };
-use navori_core::diagnose::provenance_probes::run_provenance_probes;
+use navori_core::diagnose::provenance_probes::{ProvenanceProbes, run_provenance_probes};
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -133,6 +133,8 @@ pub(super) struct Facts {
     pub(super) monorepo: Option<MonorepoDrift>,
     pub(super) workspace_link: Option<WorkspaceLinkIssue>,
     pub(super) dead_repos: Vec<WorkspaceDeadReposIssue>,
+    /// `buildDoctorProvenance`'s probes; only `--json` prints them.
+    pub(super) probes: ProvenanceProbes,
 }
 
 /// What only the text presentation needs: native-only warnings, notes the TS prints but its
@@ -305,7 +307,7 @@ impl Facts {
         let workspace_full_harness = scan_workspace_full_harness(config);
         // `buildDoctorProvenance` runs on the text report too: its child processes are repeated, its
         // results (only `--json` prints them) dropped.
-        run_provenance_probes(&host, cwd);
+        let probes = run_provenance_probes(&host, cwd);
         let flat_skills = scan_flat_skills(root, &home().cause(CauseId::DoctorMachineScans)?, env)
             .cause(CauseId::DoctorAssetScans)?;
         let foreign_indexes = scan_foreign_skill_indexes(root).cause(CauseId::DoctorAssetScans)?;
@@ -382,6 +384,7 @@ impl Facts {
             monorepo,
             workspace_link,
             dead_repos,
+            probes,
         })
     }
 }

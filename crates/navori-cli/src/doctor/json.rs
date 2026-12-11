@@ -25,6 +25,7 @@ use navori_core::diagnose::native_hooks::{
 use navori_core::diagnose::operational_tools::{
     CodegraphIndexState, EngramDiagnostic, Observation, OperationalTools, SearchDiagnostic,
 };
+use navori_core::diagnose::provenance_probes::{CliObservation, describe_entrypoint};
 use navori_core::js_json::{JsObject, JsValue};
 
 use super::facts::Facts;
@@ -108,10 +109,29 @@ pub(super) struct Finished {
     pub(super) code: u8,
 }
 
-/// The pieces of `doctor --json` the report does not carry: the three scans still to be ported
-/// are a [`Stop`], never a partial document.
-fn pending(_facts: &Facts) -> Result<Pending, Stop> {
+/// The keys of the report that are not a field of [`Facts`]. Any of them a version cannot produce
+/// is a [`Stop`], never a partial document.
+fn pending(facts: &Facts, cwd: &str) -> Result<Pending, Stop> {
+    let invoked = std::env::current_exe().ok();
+    let provenance = provenance(facts, cwd, invoked.as_deref());
+    Ok(Pending {
+        model_profile_provenance: model_profile_provenance(facts)?,
+        engine_inventory: engine_inventory(facts)?,
+        provenance,
+        engine_evidence: engine_evidence(facts)?,
+    })
+}
+
+fn model_profile_provenance(_facts: &Facts) -> Result<JsValue, Stop> {
     Err(Stop::Unmodeled(CauseId::DoctorModelProfileProvenance))
+}
+
+fn engine_inventory(_facts: &Facts) -> Result<JsValue, Stop> {
+    Err(Stop::Unmodeled(CauseId::DoctorEngineInventory))
+}
+
+fn engine_evidence(_facts: &Facts) -> Result<JsValue, Stop> {
+    Err(Stop::Unmodeled(CauseId::DoctorEngineEvidence))
 }
 
 /// `doctorCommand.run` with `--json`, after the facts: the document and its exit code.
@@ -1220,6 +1240,74 @@ fn codex_health(h: &CodexHealth, cwd: &str) -> JsValue {
         .done()
 }
 
+fn cli_observation(cli: &CliObservation) -> JsValue {
+    Obj::new()
+        .put("status", s(cli.status))
+        .put("invoked", nullable(cli.invoked.as_deref()))
+        .put("resolved", nullable(cli.resolved.as_deref()))
+        .put("version", nullable(cli.version.as_deref()))
+        .put_some("reason", cli.reason.as_deref().map(s))
+        .done()
+}
+
+/// Node's `process.platform` name for this OS.
+fn node_platform() -> &'static str {
+    match std::env::consts::OS {
+        "macos" => "darwin",
+        other => other,
+    }
+}
+
+/// Node's `process.arch` name for this CPU.
+fn node_arch() -> &'static str {
+    match std::env::consts::ARCH {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        "x86" => "ia32",
+        other => other,
+    }
+}
+
+/// `buildDoctorProvenance`: where the report came from. The entrypoint is the running binary, not
+/// a Node script, and `host` carries no `node` / `bun` (declared change): `invokedCli`,
+/// `resolvedCli` and `entrypointSha256` describe the file that answered.
+pub(super) fn provenance(facts: &Facts, cwd: &str, invoked: Option<&Path>) -> JsValue {
+    let probes = &facts.probes;
+    let entry = describe_entrypoint(invoked);
+    Obj::new()
+        .put("cwd", s(cwd))
+        .put("checkoutSha", nullable(probes.checkout_sha.as_deref()))
+        .put_some(
+            "checkoutReason",
+            probes
+                .checkout_sha
+                .is_none()
+                .then(|| s("git HEAD unavailable")),
+        )
+        .put("invokedCli", nullable(entry.invoked.as_deref()))
+        .put("resolvedCli", nullable(entry.resolved.as_deref()))
+        .put_some("cliReason", entry.reason.as_deref().map(s))
+        .put("cliVersion", s(navori_core::STAMP_VERSION))
+        .put("entrypointSha256", nullable(entry.sha256.as_deref()))
+        .put_some("entrypointReason", entry.reason.as_deref().map(s))
+        .put("pathCli", cli_observation(&probes.path_cli))
+        .put(
+            "engineClis",
+            Obj::new()
+                .put("claude", cli_observation(&probes.claude))
+                .put("codex", cli_observation(&probes.codex))
+                .done(),
+        )
+        .put(
+            "host",
+            Obj::new()
+                .put("platform", s(node_platform()))
+                .put("arch", s(node_arch()))
+                .done(),
+        )
+        .done()
+}
+
 /// `doctorCommand.run` with `--json` for `cwd`: everything is decided before the first byte, so
 /// a [`Stop`] leaves nothing printed and the caller renders its own body.
 pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Output, Stop> {
@@ -1241,7 +1329,7 @@ pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Outp
     let config = read_config_or_stop(&config_path)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let facts = Facts::gather(cwd, &config, process_cwd, &env)?;
-    let pending = pending(&facts)?;
+    let pending = pending(&facts, cwd)?;
     let finished = run(&facts, &config, cwd, strict, pending)?;
     // `readConfig` warns on the doctor read and again inside the render dry run.
     let mut stderr = String::new();
@@ -1431,6 +1519,46 @@ mod tests {
         let text = report.stringify(Some(2)).expect("serializes") + "\n";
         assert!(text.starts_with("{\n  \"ok\": "));
         assert!(text.ends_with("}\n"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn provenance_describes_the_binary_and_carries_no_node_or_bun() {
+        let dir = repo("provenance", Some(CONFIG));
+        let cwd = cwd_of(&dir);
+        let config = read_config_or_stop(&format!("{cwd}/navori.config.json")).expect("config");
+        let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+        let process_cwd = std::env::current_dir().expect("cwd");
+        let facts = Facts::gather(&cwd, &config, &process_cwd, &env).expect("facts");
+        let exe = std::env::current_exe().expect("exe");
+        let JsValue::Object(object) = provenance(&facts, &cwd, Some(&exe)) else {
+            panic!("an object");
+        };
+        let keys: Vec<String> = object
+            .entries()
+            .iter()
+            .map(|(key, _)| key.to_rust().unwrap_or_default())
+            .collect();
+        // Not a git repo: `checkoutReason` follows `checkoutSha`; no reason for a resolved binary.
+        assert_eq!(
+            keys,
+            [
+                "cwd",
+                "checkoutSha",
+                "checkoutReason",
+                "invokedCli",
+                "resolvedCli",
+                "cliVersion",
+                "entrypointSha256",
+                "pathCli",
+                "engineClis",
+                "host"
+            ]
+        );
+        let host = object.get("host").and_then(|h| h.stringify(None));
+        assert!(host.is_some_and(|h| !h.contains("node") && !h.contains("bun")));
+        let sha = object.get("entrypointSha256");
+        assert!(matches!(sha, Some(JsValue::String(text)) if text.units().len() == 64));
         std::fs::remove_dir_all(&dir).ok();
     }
 
