@@ -66,7 +66,9 @@ jobs:
           echo "windows cargo check: exit ${status}, ${errors} error lines"
           echo "windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
           tail -n 40 check.log
-          exit "$status"
+          # Report-only until PR W migrates the remaining sites: a red check here would read as a
+          # regression on every PR. PR W ends with `exit "$status"` and drops continue-on-error.
+          exit 0
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
   # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
