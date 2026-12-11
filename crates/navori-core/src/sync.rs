@@ -20,8 +20,11 @@
 //! output.
 //!
 //! A run that reaches a prompt (`p.select`, `p.confirm`) returns [`SyncRun::Ask`] with the questions
-//! as data when it has one target; with several, the conflicts of every target are not asked yet
-//! (F5) and it returns [`SyncRun::Delegate`] before any output.
+//! as data, over one target or several: the conflicts of every target in one flat list, each labelled
+//! with its target (`root`, `workspace:<name>`) in its header (`sync.ts:1050`, `:1094`), and
+//! [`resume`] plans every target again and forces the answered blocks per label
+//! (`buildBulkResolutions`). Every target is planned and every delegation decided before the first
+//! question, so a delegation never follows a question.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1662,10 +1665,6 @@ pub fn run_sync(
             )));
         }
         None if !auto_apply => {
-            // F5 asks across targets; until then a run that would ask over several is the TS's.
-            if run.targets.len() > 1 {
-                return Ok(SyncRun::Delegate);
-            }
             return ask(&run, flags, workspace, clack, out, &conflicts, &preview);
         }
         None => {}
@@ -2605,6 +2604,31 @@ mod tests {
             )
             .map_err(err)
         }
+
+        fn resume(
+            &self,
+            resume_with: SyncResume,
+            answers: &SyncAnswers,
+        ) -> Result<SyncRun, String> {
+            let mut fs = RealFs::default();
+            let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
+            let now = local_now();
+            let mut apply = Apply {
+                fs: &mut fs,
+                backups: &mut backups,
+                now: &now,
+            };
+            resume(
+                &DiskView(&self.root),
+                &self.config,
+                &self.root,
+                &mut apply,
+                CLACK,
+                resume_with,
+                answers,
+            )
+            .map_err(err)
+        }
     }
 
     impl Drop for Mono {
@@ -2929,25 +2953,57 @@ mod tests {
         Ok(())
     }
 
-    // Covers: R2 (C2)
+    // Covers: R2 (F5)
     #[test]
-    fn a_run_that_would_ask_over_several_targets_delegates_before_any_output() -> TestResult {
+    fn a_run_that_asks_over_several_targets_labels_each_question_and_resolves_its_own_target()
+    -> TestResult {
         let mono = Mono::rendered("ask", "full", r#""claude""#)?;
-        std::fs::remove_file(mono.root.join(FILE_MISSING))?;
-        std::fs::remove_file(
-            mono.root
-                .join("apps/web/.claude/hooks/subagent-stop-handoff.sh"),
-        )?;
+        let edits = [
+            ("CLAUDE.md", "idioma-rol"),
+            ("apps/web/CLAUDE.md", "contexto-monorepo"),
+        ];
+        for (rel, id) in edits {
+            let close = format!("<!-- /navori:managed id=\"{id}\" -->");
+            let text = mono.read(rel)?;
+            std::fs::write(
+                mono.root.join(rel),
+                text.replacen(&close, &format!("mine in {rel}\n{close}"), 1),
+            )?;
+        }
         let before = mono.tree()?;
-        let bare = SyncFlags::default();
-        assert_eq!(mono.run(bare, None)?, SyncRun::Delegate);
-        assert_eq!(before, mono.tree()?);
-        // One target asks natively, labelled with its own target.
-        let SyncRun::Ask { questions, .. } = mono.run(bare, Some("web"))? else {
-            return Err("expected the single target to ask".into());
+        let SyncRun::Ask {
+            stdout,
+            questions,
+            resume: resume_with,
+        } = mono.run(SyncFlags::default(), None)?
+        else {
+            return Err("expected the run over several targets to ask".into());
         };
-        assert!(matches!(questions.gate, SyncGate::Confirm { .. }));
-        assert_eq!(before, mono.tree()?);
+        assert_eq!(before, mono.tree()?, "asking wrote something");
+        assert!(stdout.contains("Plan [workspace:web]:"), "{stdout}");
+        // The conflicts of every target, in target order, each under its own label.
+        let preambles: Vec<&str> = questions
+            .blocks
+            .iter()
+            .map(|q| q.preamble.as_str())
+            .collect();
+        assert_eq!(preambles.len(), 2);
+        assert!(preambles[0].contains("Conflict [root] CLAUDE.md:idioma-rol"));
+        assert!(preambles[1].contains("Conflict [workspace:web] CLAUDE.md:contexto-monorepo"));
+        // The root keeps its edit, the workspace accepts the new block.
+        let answered = SyncAnswers {
+            gate: GateAnswer::Interactive,
+            accept_blocks: vec![false, true],
+            accept_files: vec![],
+        };
+        let (_, _, code) = settled(mono.resume(*resume_with, &answered)?)?;
+        assert_eq!(code, 0);
+        assert!(mono.read("CLAUDE.md")?.contains("mine in CLAUDE.md"));
+        assert!(
+            !mono
+                .read("apps/web/CLAUDE.md")?
+                .contains("mine in apps/web/CLAUDE.md")
+        );
         Ok(())
     }
 }

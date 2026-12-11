@@ -391,29 +391,27 @@ fn an_unknown_workspace_is_the_error_of_the_ts_and_writes_nothing() -> TestResul
     Ok(())
 }
 
-/// A bare `sync` that would ask over several targets is the TS's until F5: it delegates before
-/// any output; with one target (`--workspace`) it asks natively.
+/// A bare `sync` that would ask, over several targets or one, asks natively: without a terminal it
+/// is the R4 refusal (exit 1, nothing written), never a delegation to the TS.
 // Covers: spec 0078 R2
 #[test]
-fn a_bare_monorepo_sync_that_would_ask_delegates_and_one_workspace_asks() -> TestResult {
+fn a_bare_monorepo_sync_that_would_ask_is_the_r4_refusal_over_every_target() -> TestResult {
     let fixture = Fixture::with_config("ask", &monorepo_config("full"), &["apps/api", "apps/web"])?;
     fs::remove_file(fixture.repo.join(WEB_HOOK))?;
     let before = fixture.state()?;
-    let out = fixture.run(&["sync"], &[("NO_COLOR", "1")])?;
-    assert_eq!(
-        out.status.code(),
-        Some(97),
-        "the decoy TS answers the delegation"
-    );
-    assert!(fixture.marker.exists());
-    assert!(out.stdout.is_empty());
-    fs::remove_file(&fixture.marker)?;
-    let out = fixture.run(&["sync", "--workspace", "web"], &[("NO_COLOR", "1")])?;
-    assert!(
-        !fixture.marker.exists(),
-        "one target asks natively: {:?}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-    assert_eq!(before, fixture.state()?, "asking wrote something");
+    for args in [vec!["sync"], vec!["sync", "--workspace", "web"]] {
+        let out = fixture.run(&args, &[("NO_COLOR", "1")])?;
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {stdout}");
+        assert!(
+            stdout.contains("There is no interactive terminal"),
+            "{stdout}"
+        );
+        assert!(
+            !fixture.marker.exists(),
+            "{args:?} handed the run to the TS"
+        );
+        assert_eq!(before, fixture.state()?, "{args:?}: asking wrote something");
+    }
     Ok(())
 }

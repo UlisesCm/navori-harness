@@ -2,7 +2,8 @@
 //! spec 0067 M3).
 //!
 //! Native inside the manifest entry: its flags (`--workspace` included), `when.engines`, a
-//! config `readConfig` accepts, a monorepo with any workspace layout `workspaceHarness` allows and a
+//! config `readConfig` accepts, a monorepo with any workspace layout `workspaceHarness` allows (its
+//! questions span the root and every workspace, each conflict labelled with its target) and a
 //! usable backup root. Presentation never decides the route:
 //! `FORCE_COLOR`, `CI`, `TERM=linux` and a terminal stay native, the clack glyph painted when
 //! stdout is a colour terminal (#1965). `--accept-new` with `--keep-mine`,
@@ -407,6 +408,7 @@ mod tests {
     use super::*;
     use crate::prompt::Scripted;
     use navori_core::render::command::{RenderOptions, run_render};
+    use navori_core::render::monorepo::WorkspaceMode;
 
     const BLOCK_A: &str = "idioma-rol";
     const BLOCK_B: &str = "tipado-fuerte";
@@ -449,14 +451,40 @@ mod tests {
 
     impl World {
         fn new(name: &str, lang: &str) -> Self {
+            Self::with_config(
+                name,
+                &format!(
+                    r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{lang}","plugins":{{"tgrep":{{"enabled":true}}}}}}"#
+                ),
+            )
+        }
+
+        /// A rendered monorepo (`workspaceHarness: full`) of the workspaces `api` and `web`.
+        fn monorepo(name: &str) -> Self {
+            let world = Self::with_config(
+                name,
+                r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"},{"name":"web","path":"apps/web"}],"workspaceHarness":"full"}}"#,
+            );
+            for (rel, id) in [
+                ("CLAUDE.md", "idioma-rol"),
+                ("apps/web/CLAUDE.md", "contexto-monorepo"),
+            ] {
+                let close = format!("<!-- /navori:managed id=\"{id}\" -->");
+                world.edit(rel, |t| {
+                    t.replacen(&close, &format!("mine in {rel}\n{close}"), 1)
+                });
+            }
+            world
+        }
+
+        fn with_config(name: &str, config: &str) -> Self {
             let dir =
                 std::env::temp_dir().join(format!("navori-cli-sync-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let repo = dir.join("repo");
-            std::fs::create_dir_all(&repo).expect("mkdir");
-            let bytes = format!(
-                r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{lang}","plugins":{{"tgrep":{{"enabled":true}}}}}}"#
-            );
+            std::fs::create_dir_all(repo.join("apps/api")).expect("mkdir");
+            std::fs::create_dir_all(repo.join("apps/web")).expect("mkdir");
+            let bytes = config.to_owned();
             std::fs::write(repo.join("navori.config.json"), &bytes).expect("config");
             let config = config::read(bytes.as_bytes()).expect("read");
             let mut fs = RealFs::default();
@@ -471,7 +499,10 @@ mod tests {
                 &DiskView(&repo),
                 &config,
                 &repo,
-                &RenderOptions::default(),
+                &RenderOptions {
+                    workspaces: WorkspaceMode::Full,
+                    ..RenderOptions::default()
+                },
                 Some(&mut apply),
             )
             .expect("render");
@@ -710,6 +741,54 @@ mod tests {
         );
         let hook = std::fs::read_to_string(world.repo.join(FILE_EDITED)).expect("hook");
         assert!(!hook.contains("# my edit"), "file accepted");
+    }
+
+    // Covers: R3 (spec 0078 F5)
+    #[test]
+    fn a_monorepo_asks_every_target_labelled_and_resolves_each_in_its_own_target() {
+        let world = World::monorepo("mono-ask");
+        // Gate: resolve one by one; the root keeps its block, the workspace accepts the new one.
+        let mut ask = selects(&[
+            Answer::Picked(1),
+            Answer::Picked(KEEP),
+            Answer::Picked(ACCEPT),
+        ]);
+        let (code, out) = world.run(&[], &mut ask).expect("native");
+        assert_eq!(code, 0, "{}", out.stdout());
+        let text = out.stdout();
+        let root = text
+            .find("Conflict [root] CLAUDE.md:idioma-rol")
+            .expect("root");
+        let web = text
+            .find("Conflict [workspace:web] CLAUDE.md:contexto-monorepo")
+            .expect("web");
+        assert!(root < web, "targets in order: {text}");
+        assert_eq!(ask.asked.len(), 3);
+        assert!(ask.asked[1].contains("idioma-rol"), "{:?}", ask.asked);
+        assert!(
+            ask.asked[2].contains("contexto-monorepo"),
+            "{:?}",
+            ask.asked
+        );
+        let root_md = std::fs::read_to_string(world.repo.join("CLAUDE.md")).expect("root");
+        let web_md = std::fs::read_to_string(world.repo.join("apps/web/CLAUDE.md")).expect("web");
+        assert!(root_md.contains("mine in CLAUDE.md"), "root kept");
+        assert!(
+            !web_md.contains("mine in apps/web/CLAUDE.md"),
+            "web accepted"
+        );
+    }
+
+    // Covers: R3 (spec 0078 F5)
+    #[test]
+    fn cancelling_a_question_over_several_targets_writes_nothing() {
+        let world = World::monorepo("mono-cancel");
+        let before = world.tree();
+        let mut ask = selects(&[Answer::Picked(1), Answer::Picked(ACCEPT), Answer::Cancelled]);
+        let (code, out) = world.run(&[], &mut ask).expect("native");
+        assert_eq!(code, 0);
+        assert!(out.stdout().contains("Aborted"), "{}", out.stdout());
+        assert_eq!(before, world.tree());
     }
 
     // Covers: R8
