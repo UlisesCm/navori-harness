@@ -522,13 +522,6 @@ fn hook_decision(root: &str, output: &Output) -> Result<Evaluation, Box<dyn Erro
     ))
 }
 
-fn label(evaluation: &Evaluation) -> (&str, &str) {
-    evaluation
-        .audit
-        .as_ref()
-        .map_or(("", ""), |label| (label.verdict, label.reason.as_str()))
-}
-
 // Covers: the hook classifies the native output as green, refused and red
 #[test]
 fn the_hook_classifies_the_real_output() -> TestResult {
@@ -541,7 +534,6 @@ fn the_hook_classifies_the_real_output() -> TestResult {
 
     let output = world.foreign(&green)?;
     let decision = hook_decision("/dest", &output)?;
-    assert_eq!(label(&decision), ("allow", "foreign-gate"));
     assert_eq!(decision.verdict, Verdict::Permit);
 
     let output = world.foreign(&loose)?;
@@ -552,7 +544,6 @@ fn the_hook_classifies_the_real_output() -> TestResult {
     let output = world.foreign(&red)?;
     let decision = hook_decision("/dest", &output)?;
     assert_eq!(decision.verdict, Verdict::Block);
-    assert_eq!(label(&decision), ("block", "foreign-gate"));
     Ok(())
 }
 

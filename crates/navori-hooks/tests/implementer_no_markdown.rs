@@ -231,12 +231,6 @@ fn reproduces_shard(shard: Shard) -> TestResult {
             "{label}"
         );
         assert!(actual.stdout.is_empty(), "{label}");
-        let recorded = case["expected"]["active"]["event"][0]["metadata"]["verdict"].as_str();
-        assert_eq!(
-            actual.audit.as_ref().map(|a| a.verdict),
-            recorded,
-            "{label}"
-        );
     }
     Ok(())
 }

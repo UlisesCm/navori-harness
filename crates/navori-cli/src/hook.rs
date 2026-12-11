@@ -10,10 +10,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
-use navori_core::audit::{self, AuditContext, AuditSnapshot, HookLabels, HookPayload, Host};
 use navori_core::integrity;
 use navori_core::manifest::{HookMode, Manifest};
-use navori_hooks::runner::{self, AuditLabel, Context, Engine, Evaluation, Failure, Verdict};
+use navori_hooks::runner::{self, Context, Engine, Evaluation, Failure, Verdict};
 
 use crate::journal::{self, CliJournal, ShadowJournal};
 use crate::{
@@ -38,8 +37,6 @@ pub trait Recorder {
     /// Whether this is the native lane of a shadow call: a branch with effects must answer
     /// [`navori_hooks::runner::unobserved`] instead of running (spec 0059 D40).
     fn shadow(&self) -> bool;
-    /// Record one audit event now, ahead of the decision's own (`gate-started`).
-    fn record(&self, label: &AuditLabel);
 }
 
 /// Buffered payload evaluation produced by a successful preparation.
@@ -52,8 +49,6 @@ impl Recorder for ShadowLane {
     fn shadow(&self) -> bool {
         true
     }
-
-    fn record(&self, _: &AuditLabel) {}
 }
 
 /// How a compiled hook turns payload bytes into a buffered evaluation.
@@ -72,12 +67,10 @@ pub struct NativeHook {
     pub implementation: &'static str,
     /// Buffered evaluation. It never receives stdout/stderr writers.
     pub handler: Handler,
-    /// Audit phase the shell hook declares (`navori_audit_phase`) for the hook arguments, the
+    /// Phase the shell hook runs in for the hook arguments, the
     /// script's `case "$mode"` table. `None` is a mode this binary does not port: the call
     /// defers to the shell before stdin (spec 0059 D31).
     pub phase: fn(&[OsString]) -> Option<&'static str>,
-    /// Tool the shell hook declares (`navori_audit_tool`), if any.
-    pub tool: Option<&'static str>,
 }
 
 /// Phase of a hook without modes: the shell reads no mode argument, so none is checked.
@@ -95,7 +88,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(hook_facts::prepare_subagent_no_background),
             phase: pre_tool_use,
-            tool: None,
         },
         NativeHook {
             id: "guard-destructive",
@@ -103,7 +95,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(hook_facts::prepare_guard_destructive),
             phase: pre_tool_use,
-            tool: Some("Bash"),
         },
         NativeHook {
             id: "general-purpose-confirm",
@@ -111,7 +102,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(hook_facts::prepare_general_purpose_confirm),
             phase: pre_tool_use,
-            tool: Some("Agent"),
         },
         NativeHook {
             id: "implementer-no-markdown",
@@ -119,7 +109,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(crate::implementer_no_markdown_hook::prepare),
             phase: pre_tool_use,
-            tool: None,
         },
         NativeHook {
             id: "comment-draft-confirm",
@@ -127,7 +116,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(crate::publish_confirm_hook::prepare_comment_draft),
             phase: pre_tool_use,
-            tool: Some("Bash"),
         },
         NativeHook {
             id: "pr-publisher-confirm",
@@ -135,7 +123,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(crate::publish_confirm_hook::prepare_pr_publisher),
             phase: pre_tool_use,
-            tool: Some("Bash"),
         },
         NativeHook {
             id: "quality-gate-pre-commit",
@@ -143,7 +130,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(quality_gate::prepare),
             phase: pre_tool_use,
-            tool: Some("Bash"),
         },
         NativeHook {
             id: "plan-gate",
@@ -151,7 +137,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(plan_gate_hook::prepare),
             phase: pre_tool_use,
-            tool: Some("Agent"),
         },
         NativeHook {
             id: "session-start-context",
@@ -159,7 +144,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(session_start::prepare),
             phase: session_start::phase,
-            tool: None,
         },
         NativeHook {
             id: "subagent-stop-handoff",
@@ -167,7 +151,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(subagent_stop::prepare),
             phase: navori_hooks::hooks::subagent_stop_handoff::phase,
-            tool: None,
         },
         NativeHook {
             id: "pii-egress-guard",
@@ -175,7 +158,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(crate::pii_egress_guard_hook::prepare),
             phase: pre_tool_use,
-            tool: None,
         },
         NativeHook {
             id: "autonomy-guard",
@@ -183,7 +165,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(crate::autonomy_guard_hook::prepare),
             phase: pre_tool_use,
-            tool: Some("Bash"),
         },
         NativeHook {
             id: "model-advisor",
@@ -191,7 +172,6 @@ pub static NATIVE_HOOKS: LazyLock<[NativeHook; 13]> = LazyLock::new(|| {
                 .unwrap_or_default(),
             handler: Handler::Prepared(model_advisor::prepare),
             phase: navori_hooks::hooks::model_advisor::phase,
-            tool: None,
         },
     ]
 });
@@ -404,9 +384,9 @@ pub fn run_with_journal<R: Read, W: Write, E: Write>(
             stderr,
         );
     }
-    let Some(phase) = (handler.phase)(&invocation.args) else {
+    if (handler.phase)(&invocation.args).is_none() {
         return defer(mode, "hook mode is not ported", stderr);
-    };
+    }
     // Read once: the bytes that pass integrity are the same bytes a preparation inspects. The
     // script is read first because the deps that apply are a function of those very bytes.
     let Ok(source) = fs::read(&invocation.script) else {
@@ -544,98 +524,21 @@ pub fn run_with_journal<R: Read, W: Write, E: Write>(
                     verdict,
                     stdout: observed.shell.stdout().to_vec(),
                     stderr: observed.shell.stderr().to_vec(),
-                    audit: None,
                 });
             }
-            audited(&invocation, handler, phase, payload, evaluate)
+            evaluate(payload, &Native)
         },
     );
     runner::emit(context, &response, stdout, stderr)
 }
 
-/// Evaluate a decision Rust makes (never a shadow one: the shell audits those) and record its
-/// audit event the way `audit-log.sh` does: activity snapshot before evaluation, closed metadata
-/// after it, then the session spool or the `navori` CLI bridge. Recording is best-effort and
-/// never changes the verdict.
-fn audited(
-    invocation: &Invocation,
-    handler: &NativeHook,
-    phase: &str,
-    payload: &[u8],
-    evaluate: impl FnOnce(&[u8], &dyn Recorder) -> Result<Evaluation, Failure>,
-) -> Result<Evaluation, Failure> {
-    let root = audit_root();
-    let parsed = HookPayload::parse(payload);
-    let snapshot = root
-        .as_deref()
-        .zip(parsed.as_ref())
-        .map(|(root, parsed)| AuditSnapshot::begin(root, phase, parsed, false, audit::now_ms));
-    let recorder = Audited {
-        invocation,
-        tool: handler.tool,
-        phase,
-        state: root
-            .as_deref()
-            .zip(parsed.as_ref())
-            .zip(snapshot.as_ref())
-            .map(|((root, parsed), snapshot)| (root, parsed, snapshot)),
-    };
-    let evaluation = evaluate(payload, &recorder)?;
-    if let Some(label) = &evaluation.audit {
-        recorder.record(label);
-    }
-    Ok(evaluation)
-}
+/// The native lane of a real (non-shadow) call: effects are allowed.
+struct Native;
 
-/// Records a decision Rust makes the way `navori_audit_log` does, against the activity snapshot
-/// taken before evaluation. Best-effort: nothing it does changes the verdict.
-struct Audited<'a> {
-    invocation: &'a Invocation,
-    tool: Option<&'static str>,
-    phase: &'a str,
-    state: Option<(&'a Path, &'a HookPayload, &'a AuditSnapshot)>,
-}
-
-impl Recorder for Audited<'_> {
+impl Recorder for Native {
     fn shadow(&self) -> bool {
         false
     }
-
-    fn record(&self, label: &AuditLabel) {
-        let Some((root, parsed, snapshot)) = self.state else {
-            return;
-        };
-        let labels = HookLabels {
-            name: &self.invocation.id,
-            phase: self.phase,
-            verdict: label.verdict,
-            source: "core",
-            tool: self.tool,
-            reason: Some(&label.reason),
-            kind: None,
-        };
-        let skip_noops = std::env::var_os("NAVORI_AUDIT_SKIP_NOOPS").is_some_and(|v| v == "1");
-        let host = match self.invocation.engine {
-            Engine::Claude => Host::Claude,
-            Engine::Codex => Host::Codex,
-            Engine::Pi => Host::Pi,
-        };
-        let cwd = std::env::current_dir().unwrap_or_default();
-        if let Some(metadata) = snapshot.metadata(parsed, labels, skip_noops, audit::now_ms)
-            && let Some(target) =
-                AuditContext::resolve(root, parsed, &cwd, &self.invocation.requested, Some(host))
-        {
-            let _ = target.record_metadata(&metadata, OsStr::new("navori"));
-        }
-    }
-}
-
-/// `${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}`, absent when both are unset or empty.
-fn audit_root() -> Option<PathBuf> {
-    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    set("NAVORI_AUDITS_ROOT")
-        .map(PathBuf::from)
-        .or_else(|| set("HOME").map(|home| PathBuf::from(home).join(".navori/audits")))
 }
 
 /// Without a TS CLI nothing can be recorded, so every shadow observation stays on the shell.

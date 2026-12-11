@@ -9,12 +9,10 @@ import {
   realpathSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { shellSingleQuote } from "../primitives/shell-escape.ts";
-import { interpolate } from "../render/interpolate.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
-import type { NavoriConfig } from "../config/config.ts";
 import { shellSensitive, type HookShell } from "./helpers/shells.ts";
 
 const GATE_SENSITIVE =
@@ -61,13 +59,11 @@ interface AskRun {
   status: number | null;
   stdout: string;
   stderr: string;
-  /** Audit events written by the run. */
-  events: { verdict?: string; reason?: string; kind?: string }[];
 }
 
 /**
  * Run `script` (copied to `relPath` under the fixture, so `.codex/` placement
- * can be simulated) with `input` on stdin and a throwaway audit root.
+ * can be simulated) with `input` on stdin.
  */
 function runAsk(
   shell: HookShell,
@@ -83,21 +79,11 @@ function runAsk(
   mkdirSync(resolve(target, ".."), { recursive: true });
   writeFileSync(target, readFileSync(script, "utf-8"));
   chmodSync(target, 0o755);
-  const auditsRoot = realpathSync(mkdtempSync(join(tmpdir(), "navori-1117-audits-")));
-  mkdirSync(join(auditsRoot, basename(dir)), { mode: 0o700 });
   const realNavori = `exec '${process.execPath}' '${resolve("dist/index.js")}' "$@"`;
   if (navoriShim !== null)
     writeFileSync(join(binDir, "navori"), `#!/bin/sh\n${navoriShim ?? ""}\n${realNavori}\n`, {
       mode: 0o700,
     });
-  const log = join(auditsRoot, basename(dir), "session-s1.log");
-  writeFileSync(
-    log,
-    `${JSON.stringify({ event: "start", host: relPath.includes(".codex/") ? "codex" : "claude", sessionId: "s1", cwd: dir })}\n`,
-    {
-      mode: 0o600,
-    },
-  );
   const r = spawnSync(shell, [target], {
     cwd: dir,
     input,
@@ -105,14 +91,9 @@ function runAsk(
     env: {
       PATH: `${binDir}:${BASE_PATH}`,
       CLAUDE_PROJECT_DIR: dir,
-      NAVORI_AUDITS_ROOT: auditsRoot,
     },
   });
-  const events = readFileSync(log, "utf-8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as { verdict?: string; reason?: string; kind?: string });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", events };
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 /** Parse the single ask decision a hook printed on stdout. */
@@ -170,32 +151,31 @@ describe.runIf(runsBash && hasJq)("quality-gate runner missing asks under Claude
   });
 
   // Covers: A3
-  it("records the ask outcome in the audit log with its reason", () => {
+  it("answers the missing runner with an ask, never a block", () => {
     const fx = qgFixture("missing");
     const out = runAsk("bash", fx.dir, fx.binDir, fx.script, "hook.sh", HOOK_PAYLOAD(fx.dir));
-    expect(out.events.find((e) => e.verdict === "ask")?.reason).toBe("unspecified");
-    expect(out.events.some((e) => e.verdict === "block")).toBe(false);
+    expect(out.status).toBe(CLEAN);
+    expect(askDecision(out.stdout).decision).toBe("ask");
   });
 
   // Covers: A1, A2
-  it("the ask record carries kind=ask", () => {
+  it("the ask for a missing runner is a hard-stop-free ask on the Claude copy", () => {
     const fx = qgFixture("missing");
     const out = runAsk("bash", fx.dir, fx.binDir, fx.script, "hook.sh", HOOK_PAYLOAD(fx.dir));
-    expect(out.events.find((e) => e.verdict === "ask")?.kind).toBe("ask");
+    expect(askDecision(out.stdout).event).toBe("PreToolUse");
+    expect(out.stderr).not.toContain("Commit BLOCKED");
   });
 
   // Covers: A1, A2
-  it("a red gate records its own block reason with kind=hard", () => {
+  it("a red gate names its own failure and blocks", () => {
     const fx = qgFixture("red");
     const out = runAsk("bash", fx.dir, fx.binDir, fx.script, "hook.sh", HOOK_PAYLOAD(fx.dir));
-    const block = out.events.find((e) => e.verdict === "block");
-    expect(block?.reason).toBe("unspecified");
+    expect(out.status).toBe(BLOCKS);
     expect(out.stderr).toContain("quality-gate fast failed. Commit aborted.");
-    expect(block?.kind).toBe("hard");
   });
 
   // Covers: A1, A2
-  it("a missing runner outside an ask-capable context records a distinct block reason", () => {
+  it("a missing runner outside an ask-capable context blocks with its own message", () => {
     const fx = qgFixture("missing");
     const out = runAsk(
       "bash",
@@ -205,10 +185,8 @@ describe.runIf(runsBash && hasJq)("quality-gate runner missing asks under Claude
       ".codex/hooks/qg.sh",
       HOOK_PAYLOAD(fx.dir),
     );
-    const block = out.events.find((e) => e.verdict === "block");
-    expect(block?.reason).toBe("unspecified");
+    expect(out.status).toBe(BLOCKS);
     expect(out.stderr).toContain("Commit BLOCKED to avoid skipping the gate silently");
-    expect(block?.kind).toBe("hard");
   });
 
   // Covers: A2
@@ -233,7 +211,6 @@ describe.runIf(runsBash && hasJq)("quality-gate runner missing asks under Claude
     expect(out.status).toBe(BLOCKS);
     expect(out.stdout).not.toContain("permissionDecision");
     expect(out.stderr).toContain("Commit BLOCKED");
-    expect(out.events.some((e) => e.verdict === "block")).toBe(true);
   });
 
   // Covers: A2
@@ -297,75 +274,6 @@ describe.runIf(runsBash && hasJq)("navori_can_ask only asks where the prompt sho
   });
 });
 
-describe.runIf(runsBash && hasJq)("audit kind and reason code on every block (#1117)", () => {
-  const GUARD_SRC = resolve(getCoreRoot(), "core-assets/hooks/guard-destructive.sh");
-  const guardScript = (dir: string): string => {
-    const script = join(dir, "src-guard.sh");
-    writeFileSync(
-      script,
-      interpolate(
-        expandHookIncludes(readFileSync(GUARD_SRC, "utf-8")),
-        { branchBase: "main", preset: "custom" } as unknown as NavoriConfig,
-        {},
-      ),
-    );
-    return script;
-  };
-  const runGuard = (command: string): AskRun => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-1117-guard-")));
-    const binDir = join(dir, "fakebin");
-    mkdirSync(binDir);
-    return runAsk("bash", dir, binDir, guardScript(dir), "hook.sh", HOOK_PAYLOAD(dir, command));
-  };
-  /** A minimal hook that only calls the shared recorder, so the partial is tested alone. */
-  const runRecorder = (verdict: string, reason: string, kind = ""): AskRun => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-1117-rec-")));
-    const binDir = join(dir, "fakebin");
-    mkdirSync(binDir);
-    const script = join(dir, "src-rec.sh");
-    writeFileSync(
-      script,
-      expandHookIncludes(
-        [
-          "payload=$(cat)",
-          'navori_audit_name="t"',
-          'navori_audit_phase="PreToolUse"',
-          "# navori:include audit-repo",
-          "# navori:include audit-log",
-          "navori_audit_begin",
-          `navori_audit_log ${shellSingleQuote(verdict)} ${shellSingleQuote(reason)} ${shellSingleQuote(kind)}`,
-          "",
-        ].join("\n"),
-      ),
-    );
-    return runAsk("bash", dir, binDir, script, "hook.sh", HOOK_PAYLOAD(dir));
-  };
-
-  // Covers: A2
-  it("a guard block records kind hard and an allowlisted reason code", () => {
-    const out = runGuard("git commit --no-verify -m x");
-    expect(out.status).toBe(BLOCKS);
-    const row = out.events.find((e) => e.verdict === "block");
-    expect(row?.kind).toBe("hard");
-    expect(row?.reason).toBe("no-verify");
-  });
-
-  // Covers: A2
-  it("derives the kind from the verdict only for block and ask; deny and explicit kinds are untouched", () => {
-    expect(runRecorder("block", "free text").events.at(-1)).toMatchObject({
-      kind: "hard",
-      reason: "unspecified",
-    });
-    expect(runRecorder("ask", "").events.at(-1)).toMatchObject({ kind: "ask" });
-    expect(runRecorder("deny", "").events.at(-1)?.kind).toBeUndefined();
-    expect(runRecorder("allow", "x", "advisory").events.at(-1)?.kind).toBe("advisory");
-    expect(runRecorder("block", "rm-var", "advisory").events.at(-1)).toMatchObject({
-      kind: "advisory",
-      reason: "rm-var",
-    });
-  });
-});
-
 describe.runIf(runsBash && hasJq)("plan-gate asks when there is no verdict (#1117)", () => {
   const SRC = resolve(getCoreRoot(), "core-assets/hooks/plan-gate.sh");
   const run = (opts: { mode?: string | null; relPath?: string; shim?: string | null }): AskRun => {
@@ -397,14 +305,10 @@ describe.runIf(runsBash && hasJq)("plan-gate asks when there is no verdict (#111
   });
 
   // Covers: A3
-  it("plan subcommand unavailable → ask, recorded as verdict ask kind ask", () => {
+  it("plan subcommand unavailable → ask", () => {
     const out = run({ shim: planExits(1) });
     expect(out.status).toBe(CLEAN);
     expect(askDecision(out.stdout).reason).toContain("exit 1");
-    expect(out.events.find((e) => e.verdict === "ask")).toMatchObject({
-      kind: "ask",
-      reason: "subcommand-unavailable",
-    });
   });
 
   // Covers: A3
@@ -412,10 +316,6 @@ describe.runIf(runsBash && hasJq)("plan-gate asks when there is no verdict (#111
     const out = run({ shim: planExits(2) });
     expect(out.status).toBe(BLOCKS);
     expect(out.stdout).toBe("");
-    expect(out.events.find((e) => e.verdict === "block")).toMatchObject({
-      kind: "hard",
-      reason: "plan-denied",
-    });
   });
 
   // Covers: A3

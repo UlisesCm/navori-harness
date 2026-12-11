@@ -249,8 +249,6 @@ describe("cutover-check (spec 0062 T8)", () => {
     // kept in shell for good by the cutover's point 9 and the two deferred past 0.13 (#1701),
     // every one a real core hook with a reason.
     expect(areas.PERMANENT_SHELL_HOOKS.map((e) => e.hook).sort()).toEqual([
-      "audit-mode-close",
-      "audit-mode-trigger",
       "bash-outcome-watch",
       "critical-paths-guard",
       "engram-write-guard",
@@ -520,13 +518,17 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
       "master",
       "codex",
-      "workspace",
+      "workspace rename",
+      "workspace set-default",
+      "workspace show",
+      "workspace delete",
       "ticket",
+      "audit",
       "registry",
       "doctor",
     ]);
-    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 5)) expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION[5]?.flags).toEqual(["json"]);
+    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 9)) expect(entry.subtree).toBe(true);
+    expect(areas.PERMANENT_DELEGATION[9]?.flags).toEqual(["json"]);
     expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
@@ -537,7 +539,14 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.permanentlyDelegated(["master", "inventado"])).toBe(true);
     expect(areas.permanentlyDelegated(["masterx"])).toBe(false);
     expect(areas.permanentlyDelegated(["plan", "master"])).toBe(false);
-    expect(areas.permanentlyDelegated(["audit"])).toBe(false);
+    // audit is retired: the binary answers it (exit 1) before the manifest, so it needs no native port
+    expect(areas.permanentlyDelegated(["audit"])).toBe(true);
+    // workspace, ticket and registry are retired the same way; the five ported workspace leaves are not
+    expect(areas.permanentlyDelegated(["workspace", "rename"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "show"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "link"])).toBe(false);
+    expect(areas.permanentlyDelegated(["workspace"])).toBe(false);
+    expect(areas.permanentlyDelegated(["ticket", "new"])).toBe(true);
     // doctor delega solo --json: el comando y sus demás banderas siguen contando
     expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(true);
     expect(areas.permanentlyDelegated(["doctor"], "strict")).toBe(false);

@@ -142,26 +142,6 @@ describe("every shared partial is consumed and covered by a core hook", () => {
       file: "lib/__tests__/role-guard.test.ts",
       title: "authorizes registered linked-worktree review outputs through the binding branch",
     },
-    "audit-arm": {
-      hook: "audit-mode-trigger",
-      file: "__tests__/audit-hooks.test.ts",
-      title: "appends the typed prompt while active, and only appends",
-    },
-    "audit-log": {
-      hook: "quality-gate-pre-commit",
-      file: "__tests__/audit-hooks.test.ts",
-      title: "records a hook that ran and decided it had nothing to do",
-    },
-    "audit-repo": {
-      hook: "audit-mode-close",
-      file: "__tests__/audit-hooks.test.ts",
-      title: "normalizes agent worktree cwd in close hook (#764)",
-    },
-    "audit-signal": {
-      hook: "quality-gate-pre-commit",
-      file: "lib/__tests__/gate-hook-kill.test.ts",
-      title: "records allow only when nothing killed it",
-    },
     "bash-outcome": {
       hook: "bash-outcome-watch",
       file: "lib/__tests__/bash-outcome-watch.test.ts",

@@ -44,7 +44,7 @@ use navori_core::diagnose::doctor_machine::{
     scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
-    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
+    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_config_modeled, scan_foreign_harness,
     scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::health::{
@@ -183,8 +183,8 @@ impl Facts {
         let engines = configured_engines(&config.data)?;
         let claude_md_exists = root.join("CLAUDE.md").exists();
 
-        // Scans the port does not model: the config or the repo makes one of them apply.
-        if !doctor_ts_only_scans(config).ok()?.is_empty() {
+        // A config the port does not model.
+        if doctor_config_modeled(config).is_err() {
             return None;
         }
         let specs = specs_dir(Some(config))?;

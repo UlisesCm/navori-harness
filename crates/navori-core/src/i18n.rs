@@ -2773,11 +2773,11 @@ impl Doctor {
     pub fn audit_root_open(self, a: &str, b: &str) -> String {
         if self.es() {
             format!(
-                "El audit root tiene directorios abiertos a otros usuarios; 'navori audit' los rechaza ('unsafe-audit-target'):\n{a}\nVerifica la ruta y repáralo con: {b}"
+                "El audit root tiene directorios abiertos a otros usuarios:\n{a}\nVerifica la ruta y repáralo con: {b}"
             )
         } else {
             format!(
-                "The audit root has directories open to other users; 'navori audit' refuses them ('unsafe-audit-target'):\n{a}\nVerify the path, then repair with: {b}"
+                "The audit root has directories open to other users:\n{a}\nVerify the path, then repair with: {b}"
             )
         }
     }
@@ -3940,8 +3940,8 @@ impl Doctor {
     #[must_use]
     pub fn workspace_drift_hint(self) -> &'static str {
         self.pick(
-            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o promuévelo al workspace con 'navori workspace set-default'.",
-            "Informational: navori never applies it for you. Adopt it with 'navori configure', or promote it to the workspace with 'navori workspace set-default'.",
+            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o cámbialo en `defaults` del workspace.json de su workspace.",
+            "Informational: navori never applies it for you. Adopt it with 'navori configure', or change it in `defaults` of its workspace.json.",
         )
     }
 
@@ -4263,8 +4263,8 @@ impl Doctor {
     #[must_use]
     pub fn global_layer_step_audit_always(self) -> &'static str {
         self.pick(
-            "     (si usas audit.mode: always, el bootout detiene su receptor: corre 'navori audit --collect' con tu propio supervisor)",
-            "     (if you use audit.mode: always, the bootout stops its receiver: run 'navori audit --collect' under your own supervisor)",
+            "     (si usas audit.mode: always, el bootout detiene su receptor)",
+            "     (if you use audit.mode: always, the bootout stops its receiver)",
         )
     }
 
@@ -6440,10 +6440,10 @@ impl Configure {
     pub fn remove_workspace_prompt(self, name: &str) -> String {
         match self.0 {
             Lang::Es => format!(
-                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace (tickets cross-repo, 'navori workspace render'); no afecta los archivos renderizados."
+                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace ('navori workspace render'); no afecta los archivos renderizados."
             ),
             Lang::En => format!(
-                "Remove workspace association '{name}'? This only detaches the repo from workspace commands (cross-repo tickets, 'navori workspace render'); rendered files are not affected."
+                "Remove workspace association '{name}'? This only detaches the repo from workspace commands ('navori workspace render'); rendered files are not affected."
             ),
         }
     }

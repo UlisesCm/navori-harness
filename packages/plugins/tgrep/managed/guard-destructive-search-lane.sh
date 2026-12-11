@@ -11,13 +11,7 @@ case "$cmd" in
     navori_search_rc=0
     ( . "$(dirname "$0")/../scripts/guard-search-routing.sh" ) || navori_search_rc=$?
     if [ "$navori_search_rc" -eq 42 ]; then
-      navori_audit_verdict="block"
-      navori_audit_reason="content search routed to the index"
       exit 2
-    fi
-    if [ "$navori_search_rc" -eq 43 ]; then
-      navori_audit_verdict="fail-open"
-      navori_audit_reason="search-index-unavailable"
     fi
     ;;
 esac
