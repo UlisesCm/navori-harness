@@ -67,9 +67,9 @@ use crate::render::report::{
 use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
 use crate::render::trimmed::{empty_dirs_to_sweep, plan_trimmed_workspace, present_trimmed_paths};
 use crate::render::workspace_skills::{
-    DecideInput, DecisionRoot, DecisionWorkspace, PlannedSkill, SkillEngine, SkillKind,
-    WorkspaceHarness, WorkspaceSkillsOption, WsRef, decide_workspace_skills, disk_root_authorship,
-    disk_root_has,
+    DecideInput, DecisionRoot, DecisionWorkspace, HoistUnit, HoistedSkill, PlannedSkill, RootHoist,
+    SkillEngine, SkillKind, WorkspaceHarness, WorkspaceSkillDecision, WorkspaceSkillsOption, WsRef,
+    decide_workspace_skills, disk_root_authorship, disk_root_has,
 };
 
 /// What Rust prints where the TS names the `core-assets` root it read.
@@ -123,8 +123,9 @@ pub struct Applied {
     pub real_writes: usize,
     /// `recordHarnessVersion`'s outcome, when something was really written.
     pub harness: Option<HarnessRecord>,
-    /// `CLAUDE.md`'s budget after the render, when it crossed from within to over.
-    pub budget_crossed: Option<DocBudget>,
+    /// The `CLAUDE.md` files (root and workspaces, relative to the root, in render order) whose
+    /// budget crossed from within to over, with the budget after the render.
+    pub budget_crossed: Vec<(String, DocBudget)>,
 }
 
 /// One reconciled ignore file (`GitignoreRenderResult`/`PrettierIgnoreResult`).
@@ -459,6 +460,8 @@ pub struct RenderOptions {
     pub harness_scope: Option<WorkspaceHarness>,
     /// `workspaceSkills` of a workspace target; `None` for the root.
     pub workspace_skills: Option<WorkspaceSkillsOption>,
+    /// `rootHoist` of the root target: what the root writes and may prune for the workspaces.
+    pub root_hoist: Option<RootHoist>,
 }
 
 /// Where a target renders: the root, or one workspace of the monorepo at `repo_root`.
@@ -797,7 +800,23 @@ fn commit_prose(
     Ok((backup_path.map(|p| p.display().to_string()), 1))
 }
 
-/// `readFileOrEmpty` + `measureDocBudget` on the root `CLAUDE.md`.
+/// The root's `CLAUDE.md`, as `relative(cwd, filePath) || "CLAUDE.md"` names it.
+const ROOT_CLAUDE_MD: &str = "CLAUDE.md";
+
+/// The workspace's `CLAUDE.md` as `relative(cwd, filePath)` names it: the path normalized.
+fn workspace_claude_md(path: &str) -> String {
+    let mut parts: Vec<&str> = Path::new(path)
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    parts.push(ROOT_CLAUDE_MD);
+    parts.join("/")
+}
+
+/// `readFileOrEmpty` + `measureDocBudget` on the `CLAUDE.md` of the repo `view` shows.
 fn claude_md_budget(view: &dyn RepoView) -> DocBudget {
     measure_doc_budget(&view.read("CLAUDE.md").unwrap_or_default())
 }
@@ -897,6 +916,7 @@ pub fn plan_target(
         monorepo_context: scope.context.cloned(),
         harness_scope: options.harness_scope,
         workspace_skills: options.workspace_skills.clone(),
+        root_hoist: options.root_hoist.clone(),
         ..PlanOptions::default()
     };
     // The target's seal without Claude: every other engine's observations.
@@ -994,22 +1014,48 @@ pub fn plan_target(
     })
 }
 
-/// `decideClaudeWorkspaceSkills(cwd, config, { rootRendered: true })` under `minimal`: per
-/// workspace path, the planned skills it must not write because the root writes the same bytes.
-/// The root plan answers "will the root hold it"; the rest of the root is read from the disk. With `root_rendered`
-/// false (`--workspace`) only what the root already has on disk counts.
+/// What an engine's workspace-skill decision hands the run: the pure decision, and the root's
+/// hoists and prune candidates resolved to the units the root renders.
+struct EngineDecision {
+    /// `decideEngineWorkspaceSkills`: omissions per workspace path, the blocked hoists, …
+    decision: WorkspaceSkillDecision<JsValue>,
+    /// `rootHoist` of the root target.
+    root_hoist: RootHoist,
+}
+
+impl EngineDecision {
+    /// The ids a workspace must not write.
+    fn omitted_of(&self, path: &str) -> BTreeSet<String> {
+        self.decision.omitted_of(path).cloned().unwrap_or_default()
+    }
+}
+
+/// `decideEngineWorkspaceSkills(cwd, config, { rootRendered }, strategy)` (`workspace-engine-decision.ts`)
+/// in any mode: per workspace path, the planned skills it must not write because the root writes
+/// the same bytes, what the root hoists for the workspaces and the root dirs a previous hoist may
+/// have left. The root plan answers "will the root hold it"; the rest of the root is read from the
+/// disk. With `root_rendered` false (`--workspace`) only what the root already has on disk counts.
+/// Only Claude plans its skills natively until F2; Codex stays with the TS.
 ///
 /// # Errors
-/// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced.
-fn decide_minimal_omissions(
+/// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced, or a hoist's
+/// source skill is not in the pool of plans.
+fn decide_engine_skills(
+    engine: SkillEngine,
     view: &dyn RepoView,
     config: &Config,
     repo_root: &Path,
     existing: &[(Workspace, PathBuf, Config, MonorepoContext)],
     all_declared: &[Workspace],
     root_rendered: bool,
-) -> Result<Vec<(String, BTreeSet<String>)>, RenderError> {
+) -> Result<EngineDecision, RenderError> {
+    if engine == SkillEngine::Codex {
+        return Err(RenderError::Delegate);
+    }
     let delegate = |_| RenderError::Delegate;
+    let mode = engine.effective_mode(
+        WorkspaceHarness::parse(&workspace_harness(&config.data)).ok_or(RenderError::Delegate)?,
+    );
     let floor = config.harness_version();
     let root_plan = plan_claude_skills(&config.data, repo_root).map_err(delegate)?;
     let mut ws_plans = Vec::with_capacity(existing.len());
@@ -1036,7 +1082,13 @@ fn decide_minimal_omissions(
         pool.iter()
             .find(|u| u.id == skill.id && key(u) == skill.asset_path)
             .and_then(|u| {
-                compose_fresh_claude_skill(u, skill_config, &root_plan.plugins, floor.as_deref())
+                compose_fresh_claude_skill(
+                    u,
+                    skill_config,
+                    &root_plan.plugins,
+                    floor.as_deref(),
+                    None,
+                )
             })
             .unwrap_or_else(|| {
                 failed.set(true);
@@ -1055,9 +1107,8 @@ fn decide_minimal_omissions(
         }
     };
     let root_ids: Vec<String> = root_plan.skills.iter().map(|s| s.id.clone()).collect();
-    let root_has =
-        |name: &str| disk_root_has(view, SkillEngine::Claude, root_rendered, &root_ids, name);
-    let root_authorship = |name: &str| disk_root_authorship(view, SkillEngine::Claude, name);
+    let root_has = |name: &str| disk_root_has(view, engine, root_rendered, &root_ids, name);
+    let root_authorship = |name: &str| disk_root_authorship(view, engine, name);
     let root = DecisionRoot {
         config: config.data.clone(),
         skills: root_plan.skills.iter().map(planned).collect(),
@@ -1084,7 +1135,7 @@ fn decide_minimal_omissions(
         })
         .collect();
     let decision = decide_workspace_skills(&DecideInput {
-        mode: WorkspaceHarness::Minimal,
+        mode,
         root: &root,
         workspaces: &workspaces,
         all_workspaces: &all,
@@ -1097,14 +1148,48 @@ fn decide_minimal_omissions(
     if failed.get() {
         return Err(RenderError::Delegate);
     }
-    Ok(decision.omitted)
+    // `hoistedPlannedSkill`: the source skill, found in the pool by id and asset, under the final
+    // name. A source the pool lacks is a verdict the port cannot render: delegate.
+    let unit_of = |h: &HoistedSkill<JsValue>| -> Result<HoistUnit, RenderError> {
+        let source = pool
+            .iter()
+            .find(|u| u.id == h.source.id && key(u) == h.source.asset_path)
+            .ok_or(RenderError::Delegate)?;
+        Ok(HoistUnit {
+            id: h.id.clone(),
+            unit: PlannedUnit {
+                id: h.id.clone(),
+                managed_id: h.id.clone(),
+                ..(*source).clone()
+            },
+            config: h.config.clone(),
+            workspace_name: h.workspace_name.clone(),
+        })
+    };
+    let root_hoist = RootHoist {
+        skills: decision
+            .hoisted
+            .iter()
+            .map(unit_of)
+            .collect::<Result<_, _>>()?,
+        prune_candidates: decision
+            .root_prune_candidates
+            .iter()
+            .map(unit_of)
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(EngineDecision {
+        decision,
+        root_hoist,
+    })
 }
 
-/// A superset of the TS's `rootPruneCandidates` under `workspaceHarness: "full"`: true when a root
-/// skill dir (`<n>`, `<n>/SKILL.md` or a flat `<n>.md`, under `.claude/skills` or `.agents/skills`,
-/// `lstat`) is named like a non-core, non-workflow skill a workspace plans (its id or any `<slug>-<id>`)
-/// and the root does not plan, per configured engine. The TS may prune or keep those, which the
-/// port does not model, so the caller delegates. Computed in the preview, before any write.
+/// A superset of the TS's Codex `rootPruneCandidates`: true when a root skill dir (`<n>`,
+/// `<n>/SKILL.md` or a flat `<n>.md`, under `.agents/skills`, `lstat`) is named like a non-core,
+/// non-workflow skill a workspace plans (its id or any `<slug>-<id>`) and the root does not plan
+/// it. The TS may prune or keep those, which the port does not model for Codex yet (spec 0078
+/// F2), so the caller delegates. Claude decides natively and no longer counts. Computed in the
+/// preview, before any write.
 ///
 /// # Errors
 /// [`RenderError::Delegate`] where a preset cannot be loaded.
@@ -1114,14 +1199,16 @@ fn root_prune_candidate_exists(
     repo_root: &Path,
     planned: &[PlannedWorkspace],
 ) -> Result<bool, RenderError> {
+    const DIR: &str = ".agents/skills";
+    if !engines(&config.data).iter().any(|e| e == "codex") {
+        return Ok(false);
+    }
     let mut on_disk: Vec<String> = Vec::new();
-    for dir in [".claude/skills", ".agents/skills"] {
-        for entry in view.list_dir(dir).unwrap_or_default() {
-            let name = entry.strip_suffix(".md").unwrap_or(&entry).to_owned();
-            // `lstat` of the shape: a dangling symlink still counts.
-            if view.lexists(&format!("{dir}/{entry}")) {
-                on_disk.push(name);
-            }
+    for entry in view.list_dir(DIR).unwrap_or_default() {
+        let name = entry.strip_suffix(".md").unwrap_or(&entry).to_owned();
+        // `lstat` of the shape: a dangling symlink still counts.
+        if view.lexists(&format!("{DIR}/{entry}")) {
+            on_disk.push(name);
         }
     }
     if on_disk.is_empty() {
@@ -1136,24 +1223,18 @@ fn root_prune_candidate_exists(
         let plan = resolve_harness_plan(&data, preset.as_ref(), false, Some(engine));
         Ok(plan.skills.iter().map(|s| s.id.clone()).collect())
     };
-    let configured = engines(&config.data);
-    for engine in ["claude", "codex"] {
-        if !configured.iter().any(|e| e == engine) {
-            continue;
-        }
-        let root = skill_ids(&config.data, engine)?;
-        for ws in planned {
-            for id in skill_ids(&ws.config.data, engine)? {
-                if CORE_SKILLS.contains(&id.as_str()) || WORKFLOW_SKILLS.contains(&id.as_str()) {
-                    continue;
-                }
-                let suffix = format!("-{id}");
-                let hit = on_disk
-                    .iter()
-                    .any(|n| (*n == id || n.ends_with(&suffix)) && !root.contains(n));
-                if hit {
-                    return Ok(true);
-                }
+    let root = skill_ids(&config.data, "codex")?;
+    for ws in planned {
+        for id in skill_ids(&ws.config.data, "codex")? {
+            if CORE_SKILLS.contains(&id.as_str()) || WORKFLOW_SKILLS.contains(&id.as_str()) {
+                continue;
+            }
+            let suffix = format!("-{id}");
+            let hit = on_disk
+                .iter()
+                .any(|n| (*n == id || n.ends_with(&suffix)) && !root.contains(n));
+            if hit {
+                return Ok(true);
             }
         }
     }
@@ -1318,7 +1399,6 @@ pub fn run_render(
     let lang = config.lang();
     let floor = config.harness_version();
     let force = options.force;
-    let budget_before = apply.is_some().then(|| claude_md_budget(view));
     // A prune the port cannot judge must delegate before the first commit.
     if options.prune && apply.is_some() && !matches!(options.workspaces, WorkspaceMode::Only(_)) {
         let orphans = scan_orphaned_engine_outputs(view, &config.data);
@@ -1344,14 +1424,17 @@ pub fn run_render(
     }
     let minimal = mode == "minimal";
     let all_declared = declared.clone();
-    let mut target = match only {
-        Some(_) => None,
-        None => Some(plan_target(
-            view,
-            config,
-            &TargetScope::root(repo_root),
-            options,
-        )?),
+    // `snapshotBudget` of the root and EVERY declared workspace, present or not, before anything
+    // is written (`render.ts:1296-1307`); an apply compares it with the files it rendered.
+    let budget_before: Vec<(String, usize)> = if apply.is_some() {
+        std::iter::once((ROOT_CLAUDE_MD.to_owned(), claude_md_budget(view).over_by))
+            .chain(all_declared.iter().map(|ws| {
+                let budget = claude_md_budget(&DiskView(&repo_root.join(&ws.path)));
+                (workspace_claude_md(&ws.path), budget.over_by)
+            }))
+            .collect()
+    } else {
+        Vec::new()
     };
     let make_target = |workspace: Workspace| {
         let cwd = repo_root.join(&workspace.path);
@@ -1389,20 +1472,43 @@ pub fn run_render(
         }
         existing.push(make_target(workspace));
     }
-    // Spec 0043: taken ONCE, before anything is written; the root's plan answers "will the root
-    // hold this skill". Codex leaves `minimal` as it was, so only Claude decides.
+    // Spec 0043: taken ONCE, before anything is written and before the root is planned, which
+    // receives the hoists; the root's plan answers "will the root hold this skill". Codex leaves
+    // `minimal` as it was, so only Claude decides here. A `--workspace` run under `full` has
+    // nothing to ask: no root is rendered and nothing is omitted.
     let has_claude = engines(&config.data).iter().any(|e| e == "claude");
-    let omissions = if minimal && has_claude && !existing.is_empty() {
-        decide_minimal_omissions(
+    let claude_decision = if has_claude && !existing.is_empty() && (minimal || only.is_none()) {
+        Some(decide_engine_skills(
+            SkillEngine::Claude,
             view,
             config,
             repo_root,
             &existing,
             &all_declared,
             only.is_none(),
-        )?
+        )?)
     } else {
-        Vec::new()
+        None
+    };
+    let mut target = match only {
+        Some(_) => None,
+        None => {
+            let root_options = RenderOptions {
+                root_hoist: Some(
+                    claude_decision
+                        .as_ref()
+                        .map(|d| d.root_hoist.clone())
+                        .unwrap_or_default(),
+                ),
+                ..options.clone()
+            };
+            Some(plan_target(
+                view,
+                config,
+                &TargetScope::root(repo_root),
+                &root_options,
+            )?)
+        }
     };
     let mut planned = Vec::new();
     let targets = match only_target {
@@ -1414,10 +1520,9 @@ pub fn run_render(
             RenderOptions {
                 harness_scope: Some(WorkspaceHarness::Minimal),
                 workspace_skills: Some(WorkspaceSkillsOption {
-                    omitted: omissions
-                        .iter()
-                        .find(|(path, _)| *path == workspace.path)
-                        .map(|(_, ids)| ids.clone())
+                    omitted: claude_decision
+                        .as_ref()
+                        .map(|d| d.omitted_of(&workspace.path))
                         .unwrap_or_default(),
                     prune: true,
                 }),
@@ -1464,7 +1569,7 @@ pub fn run_render(
             backup_path,
             real_writes,
             harness: None,
-            budget_crossed: None,
+            budget_crossed: Vec::new(),
         });
     }
     let mut workspaces = Vec::with_capacity(planned.len());
@@ -1618,9 +1723,26 @@ pub fn run_render(
             }
             applied.harness = Some(record);
         }
-        let after = claude_md_budget(view);
-        if budget_before.is_some_and(|before| before.over_by == 0) && after.over_by > 0 {
-            applied.budget_crossed = Some(after);
+        // #917: the crossing, and ONLY the crossing, of the root and each rendered workspace
+        // (`render.ts:1491-1503`). A file with no "before" is skipped: nothing crossed.
+        let rendered = std::iter::once(None).chain(workspaces.iter().map(|ws| Some(&ws.path)));
+        for workspace in rendered {
+            let rel =
+                workspace.map_or_else(|| ROOT_CLAUDE_MD.to_owned(), |p| workspace_claude_md(p));
+            if budget_before
+                .iter()
+                .find(|(file, _)| *file == rel)
+                .is_none_or(|(_, over_by)| *over_by != 0)
+            {
+                continue;
+            }
+            let after = match workspace {
+                None => claude_md_budget(view),
+                Some(path) => claude_md_budget(&DiskView(&repo_root.join(path))),
+            };
+            if after.over_by > 0 {
+                applied.budget_crossed.push((rel, after));
+            }
         }
     }
     Ok(RenderPlan {
@@ -1858,6 +1980,18 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             lang,
         ));
         out.extend(engine_files_section(clack, claude));
+        // Spec 0043: a root skill a previous hoist left that carries something of the user's (or
+        // a newer navori's) is kept, and said, not swallowed (`render.ts:1364-1368`).
+        if !claude.trimmed_kept.is_empty() {
+            out.push_str(&clack.warn(&i18n::workspace_trimmed_kept(
+                lang,
+                i18n::RENDER_ROOT_LABEL,
+                claude.trimmed_kept.len(),
+            )));
+            for (path, reason) in &claude.trimmed_kept {
+                out.push_str(&clack.message(&format!("  {path} \u{2014} {}", reason.as_str())));
+            }
+        }
         out.extend(lang_fallback_section(clack, claude, lang));
     }
     if let Some(backup) = plan.applied.as_ref().and_then(|a| a.backup_path.as_ref()) {
@@ -1992,10 +2126,10 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
         .flat_map(|c| &c.downgrades)
         .collect();
     out.extend(downgrades_section(clack, &downgrades, lang));
-    if let Some(after) = plan.applied.as_ref().and_then(|a| a.budget_crossed) {
+    for (file, after) in plan.applied.iter().flat_map(|a| &a.budget_crossed) {
         out.push_str(&clack.warn(&i18n::render_doc_budget_crossed(
             lang,
-            "CLAUDE.md",
+            file,
             after.managed_words - after.unbudgeted_words,
             after.ceiling,
         )));
@@ -2304,4 +2438,93 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("summary", summary),
         ("pending", JsValue::Bool(plan.has_pending_writes())),
     ])
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod tests {
+    use super::*;
+
+    fn config(harness: &str) -> Config {
+        let text = format!(
+            r#"{{"name":"demo","preset":"custom","engines":["claude"],"harnessVersion":"0.0.0",
+            "monorepo":{{"enabled":true,"tool":"pnpm","workspaceHarness":"{harness}","workspaces":[
+              {{"name":"api","path":"apps/api","libraries":["hono"]}},
+              {{"name":"web","path":"apps/web"}}]}}}}"#
+        );
+        crate::config::read(text.as_bytes()).expect("config parses")
+    }
+
+    fn decision(harness: &str) -> EngineDecision {
+        let dir =
+            std::env::temp_dir().join(format!("navori-0078-f1-{harness}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let config = config(harness);
+        let declared = enabled_workspaces(&config.data);
+        let existing: Vec<_> = declared
+            .iter()
+            .cloned()
+            .map(|workspace| {
+                let cwd = dir.join(&workspace.path);
+                let ws_config = Config {
+                    data: effective_config_for_workspace(&config.data, &workspace),
+                    warnings: Vec::new(),
+                };
+                let context = build_monorepo_context(&config.data, &workspace);
+                (workspace, cwd, ws_config, context)
+            })
+            .collect();
+        let out = decide_engine_skills(
+            SkillEngine::Claude,
+            &DiskView(&dir),
+            &config,
+            &dir,
+            &existing,
+            &declared,
+            true,
+        )
+        .expect("decides");
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn root_hoists_a_workspace_library_under_its_own_id() {
+        let out = decision("root");
+        let hoisted: Vec<_> = out
+            .root_hoist
+            .skills
+            .iter()
+            .map(|h| h.id.as_str())
+            .collect();
+        assert_eq!(hoisted, ["hono"]);
+        let hono = &out.root_hoist.skills[0];
+        assert_eq!(
+            (hono.unit.id.as_str(), hono.unit.managed_id.as_str()),
+            ("hono", "hono")
+        );
+        assert_eq!(hono.workspace_name, None);
+        // The workspace stops writing it once the root holds it.
+        assert!(out.omitted_of("apps/api").contains("hono"));
+    }
+
+    #[test]
+    fn full_hoists_nothing_but_names_the_dirs_a_hoist_may_have_left() {
+        let out = decision("full");
+        assert!(out.root_hoist.skills.is_empty());
+        assert!(out.omitted_of("apps/api").is_empty());
+        let candidates: Vec<_> = out
+            .root_hoist
+            .prune_candidates
+            .iter()
+            .map(|h| (h.id.as_str(), h.workspace_name.as_deref()))
+            .collect();
+        assert_eq!(candidates, [("hono", None), ("api-hono", Some("api"))]);
+    }
+
+    #[test]
+    fn a_workspace_claude_md_is_named_by_its_normalized_path() {
+        assert_eq!(workspace_claude_md("apps/api"), "apps/api/CLAUDE.md");
+        assert_eq!(workspace_claude_md("./apps/api/"), "apps/api/CLAUDE.md");
+    }
 }

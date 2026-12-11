@@ -5,8 +5,9 @@
 //!
 //! Not modeled, and delegated: a retired plugin's asset still on disk (8.5-bis needs the
 //! hook-source scan of `retiredAssetKeepReason`). Native-overlap retirement (8.7e) is inert on
-//! Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty), and the workspace
-//! prunes (8.9, 8.10) only run in workspace renders, which are delegated upstream.
+//! Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty). The workspace prunes
+//! (8.9, 8.10) live in [`crate::render::claude`]; the root hoists only reach this module as ids
+//! ([`RetirementScope`]): selected for the weak library sweep (8.6) and walked by 8.8.
 
 use std::collections::BTreeMap;
 
@@ -261,6 +262,10 @@ struct Planner<'a> {
     config: &'a JsValue,
     /// Skills a workspace render leaves to the root: their flat twin is not this render's to cut.
     omitted: Option<&'a std::collections::BTreeSet<String>>,
+    /// Ids the root hoists or may prune (`rootHoist`), selected for the weak library sweep.
+    extra_selected: &'a [String],
+    /// Ids the root hoists: 8.8 walks them like planned skills (marker = id).
+    hoisted: &'a [String],
     out: Retirements,
 }
 
@@ -425,6 +430,7 @@ impl Planner<'_> {
         let mut selected = strings_at(input.config, "project", "libraries");
         selected.extend(strings_at(input.config, "project", "extraLibraries"));
         selected.extend(input.plan.skills.iter().map(|s| s.id.clone()));
+        selected.extend(self.extra_selected.iter().cloned());
         let local = strings_at(input.config, "project", "localSkills");
         if input.preset_loaded {
             for (id, _) in LIBRARY_SKILLS {
@@ -467,6 +473,9 @@ impl Planner<'_> {
                 continue;
             }
             self.flat_skill(&skill.id, &skill.managed_id, None)?;
+        }
+        for id in self.hoisted {
+            self.flat_skill(id, id, None)?;
         }
         Ok(())
     }
@@ -590,23 +599,38 @@ pub fn plan_retirements(
     view: &dyn RepoView,
     input: &RetirementInput<'_>,
 ) -> Result<Retirements, RetirementsDelegate> {
-    plan_retirements_scoped(view, input, None)
+    plan_retirements_scoped(view, input, &RetirementScope::default())
 }
 
-/// [`plan_retirements`] for a workspace render that leaves `omitted` skills to the root (8.8 walks
-/// `harnessPlan.skills`, which those ids are out of).
+/// What a render adds to the retirements besides the plan: the workspace's omissions and the
+/// root's hoists (`rootHoist`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RetirementScope<'a> {
+    /// Skills a workspace render leaves to the root (8.8 walks `harnessPlan.skills`, which those
+    /// ids are out of).
+    pub omitted: Option<&'a std::collections::BTreeSet<String>>,
+    /// Ids of the hoists and of the prune candidates: selected, so the weak library sweep (8.6)
+    /// never takes one (the pristine path of 8.10 judges them).
+    pub extra_selected: &'a [String],
+    /// Ids of the hoists: their flat twin is cut like a planned skill's (8.8).
+    pub hoisted: &'a [String],
+}
+
+/// [`plan_retirements`] for a render with a [`RetirementScope`].
 ///
 /// # Errors
 /// As [`plan_retirements`].
 pub fn plan_retirements_scoped(
     view: &dyn RepoView,
     input: &RetirementInput<'_>,
-    omitted: Option<&std::collections::BTreeSet<String>>,
+    scope: &RetirementScope<'_>,
 ) -> Result<Retirements, RetirementsDelegate> {
     let mut planner = Planner {
         view,
         config: input.config,
-        omitted,
+        omitted: scope.omitted,
+        extra_selected: scope.extra_selected,
+        hoisted: scope.hoisted,
         out: Retirements::default(),
     };
     planner.disabled_scripts(input);
