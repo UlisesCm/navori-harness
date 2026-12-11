@@ -2,6 +2,7 @@
 
 pub mod add;
 pub mod adopt;
+mod argv;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;

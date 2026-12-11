@@ -15,10 +15,11 @@ use std::process::ExitCode;
 pub const MESSAGE: &str =
     "navori: audit was retired; `navori audit` records nothing and does nothing. Do not retry it.";
 
-/// Whether `args` start the retired `audit` command (any argv after it).
+/// Whether `args` select the retired `audit` command: it is the first token that is not a flag, so
+/// `navori --yes audit` is caught too (the TS CLI would run it). Any argv follows it.
 #[must_use]
 pub fn selects(args: &[OsString]) -> bool {
-    args.first().is_some_and(|arg| arg == "audit")
+    crate::argv::first_command(args).is_some_and(|command| command == "audit")
 }
 
 /// Prints [`MESSAGE`] and exits 1.

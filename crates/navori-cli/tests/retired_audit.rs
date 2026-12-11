@@ -397,3 +397,73 @@ fn v0_13_1_opt_in_without_arm_or_log_never_calls_navori_and_is_quiet() -> TestRe
     assert!(run.calls.is_empty(), "calls {:?}", run.calls);
     Ok(())
 }
+/// Exit code, stdout, stderr and whether the TS stub was reached.
+type Ran = (Option<i32>, String, String, bool);
+
+/// Runs the binary with `argv`, a TS stub that records its call, and a scratch HOME and audit
+/// root. Returns the exit code, stdout, stderr and whether the TS stub was reached.
+fn run_argv(name: &str, argv: &[&str]) -> Result<Ran, Box<dyn Error>> {
+    let dir = scratch(name)?;
+    let (home, audits, cwd) = (dir.join("home"), dir.join("audits"), dir.join("cwd"));
+    for d in [&home, &audits, &cwd] {
+        fs::create_dir_all(d)?;
+    }
+    let called = dir.join("ts-called");
+    let ts = dir.join("ts.sh");
+    install_executable(
+        &ts,
+        &format!("#!/bin/sh\n: > '{}'\nexit 42\n", called.display()),
+        0o755,
+    )?;
+    let out = Command::new(BIN)
+        .args(argv)
+        .current_dir(&cwd)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", &home)
+        .env("NAVORI_AUDITS_ROOT", &audits)
+        .env("NAVORI_TS_CLI", &ts)
+        .stdin(Stdio::null())
+        .output()?;
+    let reached = called.exists();
+    fs::remove_dir_all(&dir)?;
+    Ok((
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        reached,
+    ))
+}
+
+#[test]
+fn a_flag_before_audit_does_not_bypass_the_stub() -> TestResult {
+    for argv in [
+        &["--yes", "audit"][..],
+        &["--yes", "audit", "--start", "x"],
+        &["--cwd=/x", "audit"],
+        &["-y", "audit"],
+    ] {
+        let (code, stdout, stderr, reached) = run_argv("retired-audit-flag", argv)?;
+        assert_eq!(code, Some(1), "{argv:?}: {stderr}");
+        assert!(stdout.is_empty(), "{argv:?}: {stdout:?}");
+        assert!(stderr.contains("retired"), "{argv:?}: {stderr:?}");
+        assert!(!reached, "{argv:?} reached the TS CLI");
+    }
+    Ok(())
+}
+
+#[test]
+fn audit_as_an_argument_of_another_command_is_not_the_stub() -> TestResult {
+    for argv in [
+        &["--yes", "render", "audit"][..],
+        &["render", "audit"],
+        &["--", "audit"],
+    ] {
+        let (_, _, stderr, _) = run_argv("retired-audit-arg", argv)?;
+        assert!(
+            !stderr.contains("audit was retired"),
+            "{argv:?}: {stderr:?}"
+        );
+    }
+    Ok(())
+}
