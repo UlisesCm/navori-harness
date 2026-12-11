@@ -137,6 +137,20 @@
     "rustOnly": true
   },
   {
+    "id": "refresh-no-tty",
+    "ref": "spec 0068",
+    "introducedBy": "02fb76bfe69674dff61f5c49ab5e9b84d7016cc6",
+    "reason": "The apply question of refresh needs a terminal: without one (stdin or stdout not a tty) Rust cancels after the report with the R4 error naming --yes (exit 1) and never reads the pipe; the pinned TS reads the answer from the piped stdin. --dry-run, --yes and --config-only ask nothing and match.",
+    "kind": "module",
+    "tests": [
+      "prompts_pty"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/refresh/tests.rs::without_a_terminal_the_confirm_fails_naming_yes"
+    ],
+    "rustOnly": true
+  },
+  {
     "id": "init-wizard-render-unmodeled",
     "ref": "spec 0068",
     "introducedBy": "a36f6a2ed23df4f45c1881be5fc7089ec82d0faf",
