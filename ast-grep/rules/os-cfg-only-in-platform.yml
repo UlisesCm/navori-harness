@@ -1,0 +1,86 @@
+id: os-cfg-only-in-platform
+language: rust
+severity: error
+message: "OS-specific code lives in `crates/navori-core/src/platform/`. Do not add `#[cfg(unix|windows|target_os|target_family)]`, `cfg!(...)` or `std::os::{unix,windows}` here: call a `platform::*` function (add one there if it is missing)."
+note: "Ratchet for the Windows port: the `ignores:` list below is every file that already had such a site when the rule landed. It only shrinks; never add a file to it. Tests are exempt (`tests/`, `tests.rs`, `mod tests`)."
+files:
+  - "crates/*/src/**/*.rs"
+ignores:
+  - "crates/*/src/platform/**"
+  - "crates/*/src/**/tests.rs"
+  - "crates/*/src/**/*_tests.rs"
+  # ALLOWLIST (ratchet): every file with a production site on origin/dev and on feat/codex-port,
+  # feat/workspace-port and feat/master-port when this rule landed. It only shrinks: a file leaves
+  # when its sites move into platform/; a new file is never added.
+  - "crates/navori-cli/src/add.rs"
+  - "crates/navori-cli/src/codex.rs"
+  - "crates/navori-cli/src/delegate.rs"
+  - "crates/navori-cli/src/doctor.rs"
+  - "crates/navori-cli/src/facts_cache.rs"
+  - "crates/navori-cli/src/hook_facts.rs"
+  - "crates/navori-cli/src/journal.rs"
+  - "crates/navori-cli/src/notices.rs"
+  - "crates/navori-cli/src/plan.rs"
+  - "crates/navori-cli/src/quality_gate.rs"
+  - "crates/navori-cli/src/shadow.rs"
+  - "crates/navori-cli/src/subagent_stop.rs"
+  - "crates/navori-core/src/add.rs"
+  - "crates/navori-core/src/atomic.rs"
+  - "crates/navori-core/src/audit_private.rs"
+  - "crates/navori-core/src/audit.rs"
+  - "crates/navori-core/src/autonomy/consent.rs"
+  - "crates/navori-core/src/autonomy/decisions.rs"
+  - "crates/navori-core/src/backup.rs"
+  - "crates/navori-core/src/codex_approval.rs"
+  - "crates/navori-core/src/content_identity.rs"
+  - "crates/navori-core/src/diagnose/detect.rs"
+  - "crates/navori-core/src/diagnose/doctor_local.rs"
+  - "crates/navori-core/src/diagnose/doctor_machine.rs"
+  - "crates/navori-core/src/diagnose/doctor_user_scope.rs"
+  - "crates/navori-core/src/diagnose/native_hooks.rs"
+  - "crates/navori-core/src/fs.rs"
+  - "crates/navori-core/src/gate/cache.rs"
+  - "crates/navori-core/src/gate/run.rs"
+  - "crates/navori-core/src/handoff/parallel.rs"
+  - "crates/navori-core/src/handoff/review_gate.rs"
+  - "crates/navori-core/src/heavy_lock.rs"
+  - "crates/navori-core/src/plan/evidence.rs"
+  - "crates/navori-core/src/process.rs"
+  - "crates/navori-core/src/render/hook_sources.rs"
+  - "crates/navori-core/src/render/prune.rs"
+  - "crates/navori-core/src/tools/cache.rs"
+  - "crates/navori-core/src/workspace/repo_registry.rs"
+  - "crates/navori-hooks/src/shell/pii_egress.rs"
+  - "crates/navori-hooks/src/shell/prepare.rs"
+  - "crates/navori-hooks/src/shell/repo.rs"
+  - "crates/navori-hooks/src/shell/subcommand.rs"
+rule:
+  all:
+    - any:
+        # #[cfg(unix)], #[cfg(not(windows))], #[cfg(target_os = "linux")], #[cfg_attr(unix, ...)]
+        - all:
+            - kind: attribute_item
+            - regex: ^#\[cfg(_attr)?\(.*\b(unix|windows|target_os|target_family)\b
+        # #![cfg(unix)]
+        - all:
+            - kind: inner_attribute_item
+            - regex: ^#!\[cfg(_attr)?\(.*\b(unix|windows|target_os|target_family)\b
+        # cfg!(unix), cfg!(target_os = "macos")
+        - all:
+            - kind: macro_invocation
+            - regex: ^cfg!\(.*\b(unix|windows|target_os|target_family)\b
+        # use std::os::unix::..., std::os::windows::... (also as an expression path)
+        - all:
+            - kind: use_declaration
+            - regex: \bstd::os::(unix|windows)\b
+        - all:
+            - kind: scoped_identifier
+            - regex: ^(::)?std::os::(unix|windows)\b
+    # Unit tests live in `mod tests` (or `mod tests_*`) inside the file.
+    - not:
+        inside:
+          stopBy: end
+          kind: mod_item
+          has:
+            field: name
+            regex: ^tests(_\w+)?$
