@@ -11,7 +11,7 @@
 //! Every spot where the TS throws, or where Rust cannot tell what the TS would read, answers
 //! [`Unmodeled`] so the caller delegates before any output: a `config.toml` or `hooks` directory
 //! that cannot be read, a non-UTF-8 name, a plugin that declares hooks, a `HOME` Node resolves
-//! differently, a failed `git worktree list` and a machine-global `config.toml` the TOML parser
+//! differently, and a machine-global `config.toml` the TOML parser
 //! of this crate and the TS's might read differently ([`read_codex_home_config`]).
 
 use std::path::Path;
@@ -94,6 +94,9 @@ pub struct CodexHealth {
     pub trust_read_error: Option<String>,
     /// Hooks not approved in the other worktrees, one per hook.
     pub worktree_hooks_unapproved: Vec<WorktreeHook>,
+    /// Why scanning the other worktrees failed (`worktreeScanError`). Text, not contract: Node's
+    /// own message differs.
+    pub worktree_scan_error: Option<String>,
     /// Rendered hooks git does not track, `.codex/hooks/<name>`.
     pub guard_not_versioned: Vec<String>,
     /// Rendered models older than their family's current resolution.
@@ -258,10 +261,10 @@ pub fn scan_codex_health(
             Some(message),
         ),
     };
-    let worktree_hooks_unapproved = if trust_read_error.is_none() {
+    let (worktree_hooks_unapproved, worktree_scan_error) = if trust_read_error.is_none() {
         probe.worktree_trust(&hooks, env)?
     } else {
-        Vec::new()
+        (Vec::new(), None)
     };
 
     Ok(Some(CodexHealth {
@@ -272,6 +275,7 @@ pub fn scan_codex_health(
         trust,
         trust_read_error,
         worktree_hooks_unapproved,
+        worktree_scan_error,
         guard_not_versioned,
         stale_models: scan_stale_codex_models(cwd, config, env)?,
     }))
@@ -369,30 +373,35 @@ impl Probe<'_> {
         (warning, unverified)
     }
 
-    /// `scanWorktreeTrust(cwd, hooks)`: hooks not approved in the OTHER worktrees. Any failure the
-    /// TS reports as `worktreeScanError` is [`Unmodeled`] here.
+    /// `scanWorktreeTrust(cwd, hooks)`: hooks not approved in the OTHER worktrees, and the
+    /// `worktreeScanError` the TS keeps when `git worktree list` or the path resolution fails.
+    /// What Rust cannot tell from the TS stays [`Unmodeled`].
     fn worktree_trust(
         &self,
         hooks: &[ResolvedCodexHook],
         env: &Env,
-    ) -> Result<Vec<WorktreeHook>, Unmodeled> {
+    ) -> Result<(Vec<WorktreeHook>, Option<String>), Unmodeled> {
         if !self.is_work_tree() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), None));
         }
-        let listing = self
-            .exec(
-                "git",
-                &["-C", self.cwd_text, "worktree", "list", "--porcelain"],
-                PROBE_TIMEOUT,
-            )
-            .ok_or(Unmodeled)?;
+        let Some(listing) = self.exec(
+            "git",
+            &["-C", self.cwd_text, "worktree", "list", "--porcelain"],
+            PROBE_TIMEOUT,
+        ) else {
+            let message = format!(
+                "Command failed: git -C {} worktree list --porcelain",
+                self.cwd_text
+            );
+            return Ok((Vec::new(), Some(message)));
+        };
         let listing = String::from_utf8_lossy(&listing);
         let resolved = posix::resolve(self.cwd_text, "");
-        let real = std::fs::canonicalize(&resolved)
-            .map_err(|_| Unmodeled)?
-            .to_str()
-            .ok_or(Unmodeled)?
-            .to_owned();
+        let Ok(real) = std::fs::canonicalize(&resolved) else {
+            let message = format!("ENOENT: no such file or directory, realpath '{resolved}'");
+            return Ok((Vec::new(), Some(message)));
+        };
+        let real = real.to_str().ok_or(Unmodeled)?.to_owned();
         let Ok(home) = codex_home(env)? else {
             return Err(Unmodeled);
         };
@@ -421,7 +430,7 @@ impl Probe<'_> {
                 }
             }
         }
-        Ok(unapproved)
+        Ok((unapproved, None))
     }
 }
 
@@ -532,6 +541,8 @@ mod tests {
     struct Scripted {
         codex: Option<(i32, &'static str)>,
         work_tree: bool,
+        /// `git worktree list` exits non-zero.
+        worktree_fails: bool,
         calls: Mutex<Vec<String>>,
     }
 
@@ -553,6 +564,9 @@ mod tests {
                     Ok(reply(0, if self.work_tree { "true\n" } else { "false\n" }))
                 }
                 _ if request.args.contains(&"ls-files") => Ok(reply(1, "")),
+                _ if self.worktree_fails && request.args.contains(&"worktree") => {
+                    Ok(reply(128, ""))
+                }
                 _ => Ok(reply(0, "")),
             }
         }
@@ -590,8 +604,26 @@ mod tests {
         Scripted {
             codex,
             work_tree,
+            worktree_fails: false,
             calls: Mutex::new(Vec::new()),
         }
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_failed_worktree_listing_is_modeled_as_a_scan_error() -> Result<(), Unmodeled> {
+        let (project, home) = (Temp::new(), Temp::new());
+        project.write(".codex/config.toml", "");
+        let mut git = runner(None, true);
+        let healthy = scan(&project, &home, &git, CODEX)?.ok_or(Unmodeled)?;
+        assert_eq!(healthy.worktree_scan_error, None);
+        git.worktree_fails = true;
+        let failed = scan(&project, &home, &git, CODEX)?.ok_or(Unmodeled)?;
+        let message = failed.worktree_scan_error.ok_or(Unmodeled)?;
+        assert!(message.starts_with("Command failed: git -C "), "{message}");
+        assert!(message.ends_with("worktree list --porcelain"), "{message}");
+        assert!(failed.worktree_hooks_unapproved.is_empty());
+        Ok(())
     }
 
     // Covers: R73
