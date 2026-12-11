@@ -347,6 +347,9 @@ struct RecordedResponse {
     stdout: String,
     #[serde(default)]
     stderr: String,
+    /// Names the oracle case it answers (`NAVORI_ORACLE_SCENARIO`); only the PATH stubs serve it.
+    #[serde(default)]
+    scenario: Option<String>,
 }
 
 /// Answers each call by tool and exact argv from recordings, and keeps every call.
@@ -367,7 +370,8 @@ impl RecordedRunner {
     }
 
     /// Reads every `<tool>.json` of `dir` (`{ "schema": 1, "tool", "version", "responses" }`),
-    /// the format the oracle's PATH stubs serve.
+    /// the format the oracle's PATH stubs serve. A response scoped to a `scenario` is left out:
+    /// its argv is recorded several times and only the stubs know which case is running.
     ///
     /// # Errors
     /// An unreadable directory or file, or a file that is not a schema-1 recording of the tool
@@ -391,7 +395,8 @@ impl RecordedRunner {
                     format!("{tool}: needs schema 1, tool \"{tool}\" and a version"),
                 ));
             }
-            recordings.extend(file.responses.into_iter().map(|r| Recording {
+            let unscoped = file.responses.into_iter().filter(|r| r.scenario.is_none());
+            recordings.extend(unscoped.map(|r| Recording {
                 tool: file.tool.clone(),
                 version: file.version.clone(),
                 args: r.args,
