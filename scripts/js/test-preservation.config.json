@@ -912,6 +912,54 @@
           "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/comment-draft-confirm.test.ts",
+      "removedCases": [
+        {
+          "title": "un log de audit fixture con un comentario produce un veredicto contado por la consulta del criterio 3",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R52",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/guard-search-routing.test.ts",
+      "removedCases": [
+        {
+          "title": "records the fail-open as verdict fail-open, reason search-index-unavailable",
+          "reason": "retire-audit: asserted the recorded event; the fail-open itself stays in 'without an index, the search is allowed'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/session-start-hook.test.ts",
+      "removedCases": [
+        {
+          "title": "delivers the exact Codex audit CLI pair in session context",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R9",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/quality-gate-foreign.test.ts",
+      "removedCases": [
+        {
+          "title": "registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate",
+          "reason": "retire-audit: renamed without 'audits foreign-gate'; only the recorded event assertion left."
+        }
+      ]
     }
   ],
   "merges": [
