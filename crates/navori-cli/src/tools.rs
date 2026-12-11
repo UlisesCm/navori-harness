@@ -1,8 +1,9 @@
-//! `navori tools notice` and `navori tools session-context`, native (spec 0059 D34, R56, R59).
+//! `navori tools`, `tools notice` and `tools session-context`, native (spec 0059 D34, R56, R59).
 //!
-//! The argv shapes citty reads one way only are native; any other goes to the TS before stdin,
-//! output or a write. The refresh worker is [`crate::notices::spawn_worker`]: the TS's, on
-//! `PATH`, until the cutover turns the native notices on (spec 0062 R85).
+//! The argv shapes citty reads one way only are native, usage and `--help` included; any other
+//! goes to the TS before stdin, output or a write, and so does `tools rust-shadow`. The refresh
+//! worker is [`crate::notices::spawn_worker`]: the TS's, on `PATH`, until the cutover turns the
+//! native notices on (spec 0062 R85).
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -11,7 +12,55 @@ use std::process::ExitCode;
 use navori_core::tools::{Printed, notice::notice_reserve, notice_command, session_context};
 use navori_core::workspace::registry::Stop;
 
+use crate::backup::{Leaf, PROTOTYPE_KEYS, parse_leaf};
+use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
+use crate::native_io::Output;
 use crate::notices::spawn_worker;
+use crate::{NativeCall, Outcome};
+
+const NOTICE: CommandDef = CommandDef {
+    name: "notice",
+    description: "Emit pending tool update notices for the SessionStart hook",
+    args: &[ArgDef {
+        name: "ack",
+        kind: ArgKind::String,
+        description: "Comma-separated pluginId@x.y.z pairs to mark as delivered",
+    }],
+    sub_commands: &[],
+};
+
+const SESSION_CONTEXT: CommandDef = CommandDef {
+    name: "session-context",
+    description: "Emit the notice and Dominio sections for the SessionStart hook in one call",
+    args: &[ArgDef {
+        name: "notice-reserve",
+        kind: ArgKind::String,
+        description: "UTF-8 bytes reserved for notice delivery",
+    }],
+    sub_commands: &[],
+};
+
+const TOOLS: CommandDef = CommandDef {
+    name: "tools",
+    description: "Machine commands about external tools",
+    args: &[],
+    sub_commands: &[
+        ("notice", NOTICE.description),
+        ("session-context", SESSION_CONTEXT.description),
+        // Still in the TS: listed here, delegated when called.
+        ("rust-shadow", "Machine bridge to the native shadow journal"),
+    ],
+};
+
+const ROOT: Parent<'static> = Parent {
+    name: "navori",
+    version: Some(navori_core::VERSION),
+};
+
+const PARENT: Parent<'static> = Parent {
+    name: "tools",
+    version: None,
+};
 
 fn emit(printed: &Printed) -> ExitCode {
     let mut stderr = std::io::stderr().lock();
@@ -32,27 +81,76 @@ fn context() -> Option<(Vec<(OsString, OsString)>, std::path::PathBuf)> {
     Some((std::env::vars_os().collect(), std::env::current_dir().ok()?))
 }
 
-/// A flag value citty reads the same way: not empty and not another flag.
-fn plain(value: &OsString) -> Option<&str> {
-    value
-        .to_str()
-        .filter(|v| !v.is_empty() && !v.starts_with('-'))
+fn is_help(arg: &&str) -> bool {
+    *arg == "--help" || *arg == "-h"
+}
+
+/// `tools` alone: usage, `--help` and unknown subcommands.
+#[must_use]
+pub fn run_group(call: &NativeCall<'_>) -> Outcome {
+    crate::outcome(group_args(call.args))
+}
+
+/// The argv-level implementation of [`run_group`].
+fn group_args(args: &[OsString]) -> Option<ExitCode> {
+    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
+    let (first, rest) = argv.split_first()?;
+    if *first != "tools" || rest.contains(&"--") {
+        return None;
+    }
+    let help = rest.iter().any(is_help);
+    let at = rest.iter().position(|a| !a.starts_with('-'));
+    if rest[..at.unwrap_or(rest.len())].iter().any(|a| !is_help(a)) {
+        return None;
+    }
+    let error = match at.map(|at| rest[at]) {
+        None => "No command specified.".to_owned(),
+        // Their own rows, or the TS's.
+        Some("notice" | "session-context" | "rust-shadow") => return None,
+        Some(name) if PROTOTYPE_KEYS.contains(&name) => return None,
+        Some(name) => {
+            let paint = Paint {
+                color: !citty_no_color(),
+            };
+            format!("Unknown command {}", paint.cyan(name))
+        }
+    };
+    Some(Output::usage(&TOOLS, ROOT, (!help).then_some(error)).emit())
+}
+
+/// What the argv of a subcommand asks for.
+enum Request<'a> {
+    Usage,
+    Run(Leaf<'a>),
+}
+
+/// `tools <subcommand> …` with its one string flag, or `None` for the TS. Positionals are
+/// ignored, as citty does with the ones a command does not declare.
+fn request<'a>(argv: &[&'a str], flag: &'static str) -> Option<Request<'a>> {
+    let rest = argv.get(2..)?;
+    if rest.contains(&"--") {
+        return None;
+    }
+    if rest.iter().any(is_help) {
+        return Some(Request::Usage);
+    }
+    parse_leaf(rest, &[flag], &[]).map(Request::Run)
 }
 
 /// `tools notice [--ack <pairs>]`, or `None` for the TS.
-pub fn notice(call: &crate::NativeCall<'_>) -> crate::Outcome {
+pub fn notice(call: &NativeCall<'_>) -> Outcome {
     crate::outcome(notice_args(call.args))
 }
 
 /// The argv-level implementation of [`notice`].
 fn notice_args(args: &[OsString]) -> Option<ExitCode> {
-    let ack = match args {
-        [_, _] => None,
-        [_, _, flag, value] if flag == "--ack" => Some(plain(value)?),
-        _ => return None,
+    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
+    let options = match request(&argv, "ack")? {
+        Request::Usage => return Some(Output::usage(&NOTICE, PARENT, None).emit()),
+        Request::Run(options) => options,
     };
     let (env, cwd) = context()?;
-    match notice_command(&env, &cwd, ack, &spawn_worker) {
+    match notice_command(&env, &cwd, options.get("ack"), &spawn_worker) {
         Ok(printed) => Some(emit(&printed)),
         Err(Stop::Delegate(_)) => None,
         Err(Stop::Throw) => Some(ExitCode::SUCCESS),
@@ -60,17 +158,18 @@ fn notice_args(args: &[OsString]) -> Option<ExitCode> {
 }
 
 /// `tools session-context [--notice-reserve <bytes>]`, or `None` for the TS.
-pub fn session_context_command(call: &crate::NativeCall<'_>) -> crate::Outcome {
+pub fn session_context_command(call: &NativeCall<'_>) -> Outcome {
     crate::outcome(session_context_command_args(call.args))
 }
 
 /// The argv-level implementation of [`session_context_command`].
 fn session_context_command_args(args: &[OsString]) -> Option<ExitCode> {
-    let reserve = match args {
-        [_, _] => None,
-        [_, _, flag, value] if flag == "--notice-reserve" => Some(notice_reserve(plain(value)?)),
-        _ => return None,
+    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
+    let options = match request(&argv, "notice-reserve")? {
+        Request::Usage => return Some(Output::usage(&SESSION_CONTEXT, PARENT, None).emit()),
+        Request::Run(options) => options,
     };
+    let reserve = options.get("notice-reserve").map(notice_reserve);
     let (env, cwd) = context()?;
     match session_context(&env, &cwd, reserve, &spawn_worker) {
         Ok(printed) => Some(emit(&printed)),
