@@ -60,6 +60,18 @@ export function manifestHooks(root = REPO_ROOT) {
 export const TS_ORACLE_CRATE = "navori-oracle-tests";
 
 /**
+ * The `cargo test` step's arguments. With NAVORI_NEXTEST=1 (CI, where the workflow installs
+ * cargo-nextest) the same workspace runs under nextest, which runs every test binary at once
+ * instead of one after another; the workspace has no doctests, the only thing nextest skips.
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {string[]}
+ */
+export function cargoTestArgs(env = process.env) {
+  const scope = ["--workspace", "--exclude", TS_ORACLE_CRATE, "--locked", "--no-fail-fast"];
+  return env.NAVORI_NEXTEST === "1" ? ["nextest", "run", ...scope] : ["test", ...scope];
+}
+
+/**
  * The steps, in order. `env` is resolved when the step runs (the binary exists only after cargo).
  * A step with `sharded` runs once per oracle shard, in parallel, with `--shard i/n` appended.
  * @type {Array<{ name: string, cmd: string, args: string[], cwd?: string, env?: () => Record<string, string>, sharded?: boolean }>}
@@ -81,11 +93,7 @@ export const STEPS = [
       "warnings",
     ],
   },
-  {
-    name: "cargo test",
-    cmd: "cargo",
-    args: ["test", "--workspace", "--exclude", TS_ORACLE_CRATE, "--locked", "--no-fail-fast"],
-  },
+  { name: "cargo test", cmd: "cargo", args: cargoTestArgs() },
   { name: "cargo build", cmd: "cargo", args: ["build", "-p", "navori-cli", "--locked"] },
   {
     name: "hook oracle",
