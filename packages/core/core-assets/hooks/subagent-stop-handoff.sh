@@ -96,7 +96,6 @@ payload_load() { :; }
 payload_load
 # navori:include hook-input
 navori_audit_repo_from_cwd() { :; }
-# navori:include audit-repo
 
 # Observe only native Codex child lifecycle payloads. The CLI validates source
 # ownership/version and private marker identity; this guard only avoids spawning
@@ -153,7 +152,6 @@ navori_handoff_stamp="${TMPDIR:-/tmp}/navori-handoff-$navori_handoff_repo-$navor
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-log
 navori_audit_begin
 
 # The verdict is a VARIABLE resolved in a trap, not a call per branch. These

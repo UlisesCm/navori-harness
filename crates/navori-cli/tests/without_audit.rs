@@ -44,8 +44,11 @@ fn copy_tree(from: &Path, to: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// Relative path and bytes of every file of a snapshot.
+type Files = Vec<(String, Vec<u8>)>;
+
 /// Every file under `dir`, relative, with its bytes: a snapshot to prove nothing was added.
-fn snapshot(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, Box<dyn Error>> {
+fn snapshot(dir: &Path) -> Result<Files, Box<dyn Error>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {

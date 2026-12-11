@@ -16,7 +16,7 @@ use regex::Regex;
 
 pub use rendered::Rendered;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::payload::{self, Profile};
@@ -385,33 +385,29 @@ pub fn evaluate(
     let captured = payload::capture(payload);
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
     let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
-    let done = |verdict: Verdict, label: &'static str, reason: &str, extra: Vec<u8>| {
+    let done = |verdict: Verdict, extra: Vec<u8>| {
         let mut err = stderr.clone();
         err.extend(extra);
         Evaluation {
             verdict,
             stdout: Vec::new(),
             stderr: err,
-            audit: Some(AuditLabel {
-                verdict: label,
-                reason: reason.to_owned(),
-            }),
         }
     };
-    let allow = |reason: &str| done(Verdict::Permit, "allow", reason, Vec::new());
-    let skip = |reason: &str| done(Verdict::Permit, "skip", reason, Vec::new());
-    let block = |reason: String| done(Verdict::Block, "block", &reason, block_message(&reason));
+    let allow = || done(Verdict::Permit, Vec::new());
+    let skip = || done(Verdict::Permit, Vec::new());
+    let block = |reason: String| done(Verdict::Block, block_message(&reason));
 
     // THE CHEAP GATE: the main thread carries no `agent_type` key at all.
     if !captured
         .windows(b"\"agent_type\"".len())
         .any(|w| w == b"\"agent_type\"")
     {
-        return Ok(skip("sin agent_type (hilo principal)"));
+        return Ok(skip());
     }
     let values = &fields.values;
     if values[AGENT_TYPE] != "implementer" {
-        return Ok(skip("no es el implementer"));
+        return Ok(skip());
     }
     // The sed lane reads invalid bytes raw (LC_ALL=C), and the byte-sensitive tools misbehave on
     // them: refuse, after the gate like the script's `nv_payload_utf8` (#1895).
@@ -466,7 +462,7 @@ pub fn evaluate(
                     return Ok(block(format!("{tool} sobre '{path}'")));
                 }
             }
-            return Ok(allow("ruta no-md"));
+            return Ok(allow());
         }
         "NotebookEdit" => {
             let path = &values[NOTEBOOK_PATH];
@@ -476,17 +472,17 @@ pub fn evaluate(
             if is_md_path(path) && !call.is_doctrine_path(path)? {
                 return Ok(block(format!("NotebookEdit sobre '{path}'")));
             }
-            return Ok(allow("ruta no-md"));
+            return Ok(allow());
         }
         "Bash" => {}
-        _ => return Ok(skip("tool_name no cubierto")),
+        _ => return Ok(skip()),
     }
     let cmd = values[COMMAND].as_str();
     if let Some(refused) = unreadable("tool_input.command", cmd)? {
         return Ok(refused);
     }
     if cmd.is_empty() {
-        return Ok(skip("sin comando que inspeccionar"));
+        return Ok(skip());
     }
     if cmd.len() > PIPE_SAFE {
         return Err(Failure("the command outgrows the pipe buffer".to_owned()));
@@ -511,7 +507,7 @@ pub fn evaluate(
         return Err(Failure("[[:alnum:]] decides the write rule".to_owned()));
     }
     if !write {
-        return Ok(allow("comando no cubierto por R4"));
+        return Ok(allow());
     }
     let programs = &context.rendered;
     if host.on_path("node") {
@@ -520,14 +516,14 @@ pub fn evaluate(
             .as_deref()
             == Some("ALLOW")
         {
-            return Ok(allow("programa JSON estático reconocido"));
+            return Ok(allow());
         }
         if host
             .analyze(Analyzer::NodeWrite, &programs.node_write, cmd.as_bytes())?
             .as_deref()
             == Some("ALLOW")
         {
-            return Ok(allow("escritura JSON Node literal reconocida"));
+            return Ok(allow());
         }
     }
     if host.on_path("python3")
@@ -536,7 +532,7 @@ pub fn evaluate(
             .as_deref()
             == Some("ALLOW")
     {
-        return Ok(allow("escritura Python con destinos literales no-md"));
+        return Ok(allow());
     }
     Ok(block(
         "intérprete con operación de escritura y ruta .md/.mdx".to_owned(),

@@ -87,8 +87,6 @@ navori_audit_phase="SessionStart"
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 
 # The verdict is a VARIABLE resolved in a trap, not a call per branch. These
@@ -289,11 +287,11 @@ if [ -n "$notice" ]; then
   esac
 fi
 
+navori_audit_consume_armed() { return 1; }
 # ─── Armed audit-mode (#597/#599): consume the flag `navori audit --arm` left.
 # The consumption protocol lives in the shared partial (also inlined into the
 # UserPromptSubmit recorder, which covers the RUNNING session); this hook covers
 # "armed before the session opened".
-# navori:include audit-arm
 _armed_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
 # The authoritative repo comes from the payload's `cwd`, same as the recorder
 # partial (#454): the hook process can start somewhere other than the session's

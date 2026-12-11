@@ -120,7 +120,6 @@ fn record(payload: &[u8], invocation: &Invocation) -> Result<Evaluation, Failure
         verdict: Verdict::Block,
         stdout,
         stderr: b"recorded\n".to_vec(),
-        audit: None,
     })
 }
 
@@ -134,7 +133,6 @@ fn registry(evaluate: fn(&[u8], &Invocation) -> Result<Evaluation, Failure>) -> 
         implementation: HASH,
         handler: Handler::Pure(evaluate),
         phase: |_| Some("PreToolUse"),
-        tool: None,
     }]
 }
 
@@ -905,7 +903,6 @@ fn compiled_hash_mismatch_and_non_engine_script_paths_defer() -> TestResult {
         implementation: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         handler: Handler::Pure(record),
         phase: |_| Some("PreToolUse"),
-        tool: None,
     }];
     assert_eq!(
         run_with(
@@ -1104,7 +1101,6 @@ mod prepared_handlers {
                 verdict: Verdict::Block,
                 stdout,
                 stderr: Vec::new(),
-                audit: None,
             })
         }))
     }
@@ -1117,7 +1113,6 @@ mod prepared_handlers {
             implementation: HASH,
             handler: Handler::Prepared(prepare),
             phase: |_| Some("PreToolUse"),
-            tool: None,
         }]
     }
 
@@ -1305,39 +1300,20 @@ mod prepared_handlers {
 
     const AUDIT_CHILD: &str = "NAVORI_NATIVE_AUDIT_CHILD";
 
-    /// Spool events with the per-run `ms` and `tsMs` removed, in file-name order.
-    fn spool_events(spool: &Path) -> Result<Vec<serde_json::Value>, Box<dyn Error>> {
-        let mut names: Vec<PathBuf> = fs::read_dir(spool)?
-            .map(|entry| entry.map(|entry| entry.path()))
-            .collect::<io::Result<_>>()?;
-        names.sort();
-        names
-            .iter()
-            .map(|path| {
-                let mut event: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
-                let metadata = event["metadata"].as_object_mut().ok_or("metadata")?;
-                assert!(metadata.remove("ms").is_some_and(|ms| ms.is_u64()));
-                assert!(metadata.remove("tsMs").is_some_and(|ts| ts.is_u64()));
-                Ok(event)
-            })
-            .collect()
+    /// Number of files in the session spool.
+    fn spool_files(spool: &Path) -> Result<usize, Box<dyn Error>> {
+        Ok(fs::read_dir(spool)?.count())
     }
 
-    fn clear(spool: &Path) -> TestResult {
-        for entry in fs::read_dir(spool)? {
-            fs::remove_file(entry?.path())?;
-        }
-        Ok(())
-    }
-
-    /// Child half: native decisions audit like the shell; shadow ones only through the shell.
+    /// Child half: with a session log and a spool armed, neither the native decision, the shell
+    /// script nor the shadow lane writes any audit event (audit is retired).
     fn native_audit_child(script: &Path) -> TestResult {
         let project = std::env::current_dir()?;
         let spool = Path::new(&std::env::var_os("NAVORI_AUDITS_ROOT").ok_or("audit root")?)
             .join(project.file_name().ok_or("repo")?)
             .join("spool-s1");
         let cwd = project.to_string_lossy();
-        for (command, verdict) in [("sleep 1 &", "block"), ("printf ok", "allow")] {
+        for command in ["sleep 1 &", "printf ok"] {
             let payload = serde_json::json!({
                 "session_id":"s1", "cwd":cwd, "agent_id":"worker", "tool_use_id":"call:1",
                 "tool_name":"Bash", "tool_input":{"command":command}
@@ -1355,11 +1331,8 @@ mod prepared_handlers {
                     &mut stderr,
                 )
             };
-            clear(&spool)?;
             run(&production_manifest("active")?, Mode::Rust);
-            let native = spool_events(&spool)?;
-            assert_eq!(native.len(), 1, "{command}");
-            assert_eq!(native[0]["metadata"]["verdict"], verdict);
+            assert_eq!(spool_files(&spool)?, 0, "native {command}");
             let mut shell = Command::new("bash")
                 .arg(script)
                 .env("NAVORI_HOOK_IMPL", "shell")
@@ -1369,19 +1342,16 @@ mod prepared_handlers {
                 .spawn()?;
             io::Write::write_all(&mut shell.stdin.take().ok_or("stdin")?, payload.as_bytes())?;
             shell.wait()?;
-            let both = spool_events(&spool)?;
-            assert_eq!(both.len(), 2, "{command}");
-            assert_eq!(both[0], both[1], "{command}");
-            clear(&spool)?;
+            assert_eq!(spool_files(&spool)?, 0, "shell {command}");
             run(&production_manifest("shadow")?, Mode::Auto);
-            assert_eq!(spool_events(&spool)?, native, "{command}");
+            assert_eq!(spool_files(&spool)?, 0, "shadow {command}");
         }
         Ok(())
     }
 
     // Covers: R11
     #[test]
-    fn native_decisions_audit_like_the_shell_and_shadow_never_audits_twice() -> TestResult {
+    fn no_hook_writes_an_audit_event_native_shell_or_shadow() -> TestResult {
         if let Some(script) = std::env::var_os(AUDIT_CHILD) {
             return native_audit_child(Path::new(&script));
         }
@@ -1399,7 +1369,7 @@ mod prepared_handlers {
         let output = Command::new(std::env::current_exe()?)
             .args([
                 "--exact",
-                "prepared_handlers::native_decisions_audit_like_the_shell_and_shadow_never_audits_twice",
+                "prepared_handlers::no_hook_writes_an_audit_event_native_shell_or_shadow",
                 "--nocapture",
             ])
             .current_dir(&project)
@@ -2042,7 +2012,6 @@ fn un_modo_diferido_sale_3_con_stdin_intacto() -> TestResult {
             implementation: HASH,
             handler: Handler::Pure(record),
             phase,
-            tool: None,
         }];
         let call = |modes: &[&str]| {
             let mut args = argv(&script);

@@ -67,7 +67,6 @@ fn permit(_: &[u8]) -> Result<Evaluation, navori_hooks::runner::Failure> {
         verdict: Verdict::Permit,
         stdout: Vec::new(),
         stderr: Vec::new(),
-        audit: None,
     })
 }
 

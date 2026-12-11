@@ -8,7 +8,7 @@ use navori_core::js_json::{JsObject, JsValue};
 use regex::bytes::RegexBuilder;
 use serde_json::{Value, value::RawValue};
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 
 /// Original shell extraction cascade. No tool is executed by the native handler.
 #[derive(Debug, Clone, Copy, Default)]
@@ -671,20 +671,12 @@ pub(crate) fn unreadable_evaluation(
             verdict: Verdict::Permit,
             stdout: stdout.into_bytes(),
             stderr: Vec::new(),
-            audit: Some(AuditLabel {
-                verdict: "ask",
-                reason: String::new(),
-            }),
         });
     }
     Ok(Evaluation {
         verdict: Verdict::Block,
         stdout: Vec::new(),
         stderr: format!("{reason}\n").into_bytes(),
-        audit: Some(AuditLabel {
-            verdict: "block",
-            reason: String::new(),
-        }),
     })
 }
 

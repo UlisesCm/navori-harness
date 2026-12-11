@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 use navori_core::js_json::{self, JsObject, JsValue};
 use navori_core::posix::normalize;
 
-use crate::runner::{AuditLabel, Evaluation, Failure, Verdict};
+use crate::runner::{Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
 
 /// `navori_audit_phase` for the mode in `$1`, or `None` when the call must defer to the shell
@@ -278,10 +278,6 @@ pub fn evaluate(
         verdict: Verdict::Permit,
         stdout,
         stderr: stderr.clone(),
-        audit: Some(AuditLabel {
-            verdict: "skip",
-            reason: String::new(),
-        }),
     };
     let has = |needle: &[u8]| captured.windows(needle.len()).any(|w| w == needle);
     if has(b"\"agent_id\"") || has(b"\"agent_type\"") {

@@ -16,7 +16,7 @@ pub use crate::shell::Locale;
 pub use crate::shell::capture::{CaptureContext, ShellDialect};
 pub use crate::shell::payload::{Extractor, Profile};
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::inert::Rules;
 use crate::shell::{capture, payload};
 
@@ -77,7 +77,7 @@ pub fn evaluate_prepared(
 
 const EXPLANATION: &str = "[navori] a subagent does not background its own work (verify-before-done: run chained steps one by one in the foreground, or report Status: BLOCKED).\n";
 
-/// Block with `reason`, or allow; the audit label mirrors the shell's final `navori_audit_log`.
+/// Block with `reason`, or allow.
 fn result(reason: Option<&str>) -> Evaluation {
     Evaluation {
         verdict: if reason.is_some() {
@@ -90,22 +90,12 @@ fn result(reason: Option<&str>) -> Evaluation {
             format!("[navori] BLOCKED by subagent-no-background: {reason}\n{EXPLANATION}")
                 .into_bytes()
         }),
-        audit: Some(AuditLabel {
-            verdict: if reason.is_some() { "block" } else { "allow" },
-            reason: reason.unwrap_or("no backgrounded").to_owned(),
-        }),
     }
 }
 
-/// Out of scope (main thread or an uncovered tool): allowed and audited as `skip`.
-fn skip(reason: &str) -> Evaluation {
-    Evaluation {
-        audit: Some(AuditLabel {
-            verdict: "skip",
-            reason: reason.to_owned(),
-        }),
-        ..result(None)
-    }
+/// Out of scope (main thread or an uncovered tool): allowed.
+fn skip() -> Evaluation {
+    Evaluation { ..result(None) }
 }
 
 /// Evaluate the existing policy without effects. Its body is shared across engine hosts; the
@@ -147,7 +137,7 @@ fn evaluate_captured(
         .windows(b"\"agent_id\"".len())
         .any(|w| w == b"\"agent_id\"")
     {
-        return Ok(skip("sin agent_id (hilo principal)"));
+        return Ok(skip());
     }
     let fields = extract(&captured, profile)?;
     // The sed lane reads invalid bytes raw (LC_ALL=C), and `${#cmd}` and every grep/sed of the script
@@ -185,7 +175,7 @@ fn evaluate_fields(
         return Ok(result(Some("Monitor dentro de un subagente")));
     }
     if fields.tool != "Bash" {
-        return Ok(skip("tool_name no cubierto"));
+        return Ok(skip());
     }
     if fields.background == "true" {
         return Ok(result(Some(

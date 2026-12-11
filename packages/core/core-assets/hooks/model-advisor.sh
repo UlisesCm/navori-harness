@@ -21,8 +21,6 @@ navori_audit_name="model-advisor"
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
 nv_payload_fields=""
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 navori_profile_verdict="skip"
 navori_audit_on_exit() {

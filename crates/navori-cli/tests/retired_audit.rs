@@ -28,10 +28,12 @@ fn scratch(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     fs::create_dir_all(&dir)?;
     Ok(dir)
 }
+/// A snapshot: every path with its bytes (`None` for a directory).
+type Tree = Vec<(PathBuf, Option<Vec<u8>>)>;
 
 /// Every path under `dir` with its bytes (`None` for a directory): a snapshot to prove that
 /// nothing was created.
-fn snapshot(dir: &Path) -> Result<Vec<(PathBuf, Option<Vec<u8>>)>, Box<dyn Error>> {
+fn snapshot(dir: &Path) -> Result<Tree, Box<dyn Error>> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(current) = stack.pop() {

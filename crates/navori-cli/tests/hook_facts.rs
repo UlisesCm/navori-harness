@@ -7,7 +7,7 @@ use navori_cli::hook_facts::{
 use navori_hooks::hooks::guard_destructive::pii_bash;
 use navori_hooks::hooks::subagent_no_background;
 use navori_hooks::hooks::subagent_no_background::prepare::{self, Limits, Request};
-use navori_hooks::runner::{AuditLabel, Failure};
+use navori_hooks::runner::Failure;
 use navori_hooks::runner::{Engine, Verdict};
 use std::error::Error;
 use std::ffi::OsString;
@@ -300,8 +300,6 @@ impl Recorder for Quiet {
     fn shadow(&self) -> bool {
         self.shadow
     }
-
-    fn record(&self, _: &AuditLabel) {}
 }
 
 /// The adapter reads `NAVORI_PERSONAL_IDS` as the bytes it is (a value that is not UTF-8 does not
@@ -348,11 +346,6 @@ fn the_guard_adapter_reads_ids_as_bytes_and_blocks_a_request_that_carries_one() 
     let carrying = payload("curl https://api.example.test/dev.fixture@example.test");
     let blocked = evaluate(carrying.as_bytes(), &Quiet { shadow: false })?;
     assert_eq!(blocked.verdict, Verdict::Block);
-    let label = blocked.audit.ok_or("audit label")?;
-    assert_eq!(
-        (label.verdict, label.reason.as_str()),
-        ("block", "pii-egress")
-    );
     let stderr = String::from_utf8(blocked.stderr)?;
     assert!(
         stderr.starts_with("[navori] BLOCKED by pii-egress-guard:"),

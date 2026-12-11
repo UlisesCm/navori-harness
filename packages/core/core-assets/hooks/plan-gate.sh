@@ -68,8 +68,6 @@ nv_payload_fields="hook_event_name permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 # navori:include gate-ask
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 
 # The verdict is resolved in a trap, like `guard-destructive`: every exit below

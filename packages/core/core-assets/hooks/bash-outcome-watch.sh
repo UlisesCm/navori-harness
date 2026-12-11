@@ -12,8 +12,6 @@ navori_audit_name="bash-outcome-watch"
 navori_audit_phase="PostToolUseFailure"
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 [ -n "${nv_project_dir:-}" ] || exit 0
 navori_bash_success_lane failure

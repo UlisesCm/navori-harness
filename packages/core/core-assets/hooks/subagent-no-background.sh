@@ -81,8 +81,6 @@ navori_audit_phase="PreToolUse"
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 # navori:include inert-skeleton
 navori_audit_begin
 

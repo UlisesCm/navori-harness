@@ -128,13 +128,6 @@ fn done(step: Step) -> Result<Evaluation, Box<dyn Error>> {
     }
 }
 
-fn audit(evaluation: &Evaluation) -> (&str, &str) {
-    evaluation
-        .audit
-        .as_ref()
-        .map_or(("", ""), |label| (label.verdict, label.reason.as_str()))
-}
-
 // Covers: R50
 #[test]
 fn veredictos_del_corpus_en_claude_codex_y_pi() -> TestResult {
@@ -154,7 +147,6 @@ fn veredictos_del_corpus_en_claude_codex_y_pi() -> TestResult {
             (e.verdict, e.stdout.len(), e.stderr.len()),
             (Verdict::Permit, 0, 0)
         );
-        assert_eq!(audit(&e), ("skip", "el comando no es un commit"));
     }
     // Runner missing: block where nobody can be asked, ask in Claude's prompting modes.
     let blocked = |engine, mode| -> Result<Evaluation, Box<dyn Error>> {
@@ -176,12 +168,10 @@ fn veredictos_del_corpus_en_claude_codex_y_pi() -> TestResult {
             String::from_utf8(e.stderr.clone())?,
             "[navori] quality-gate NOT run: 'pnpm' is not on PATH and no alternative package manager was detected that could run it.\n[navori] Commit BLOCKED to avoid skipping the gate silently. Install 'pnpm', or if you really want to skip it run the commit yourself outside the agent.\n"
         );
-        assert_eq!(audit(&e).0, "block");
     }
     let asked = blocked(Engine::Claude, "default")?;
     assert_eq!(asked.verdict, Verdict::Permit);
     assert!(String::from_utf8(asked.stdout.clone())?.contains("\"permissionDecision\":\"ask\""));
-    assert_eq!(audit(&asked).0, "ask");
     // A cached green skips the gate; nativeHooks skips it before the probe.
     let cached = Stub {
         found: &["pnpm"],
@@ -200,7 +190,7 @@ fn veredictos_del_corpus_en_claude_codex_y_pi() -> TestResult {
         &NoRepo,
         &cached,
     )?)?;
-    assert_eq!(audit(&e), ("skip", "native-hook"));
+    assert_eq!((e.verdict, e.stdout.len()), (Verdict::Permit, 0));
     Ok(())
 }
 
@@ -219,7 +209,10 @@ fn the_gate_run_is_an_effect_and_its_outcome_reads_like_run_gate() -> TestResult
         &NoRepo,
         &present,
     )?)?;
-    assert_eq!(audit(&claude).0, "skip");
+    assert_eq!(
+        (claude.verdict, claude.stdout.len(), claude.stderr.len()),
+        (Verdict::Permit, 0, 0)
+    );
     let Step::Gate(pending, run) =
         evaluate(&push, &context(Engine::Pi, "{{x}}"), &NoRepo, &present)?
     else {
@@ -238,18 +231,10 @@ fn the_gate_run_is_an_effect_and_its_outcome_reads_like_run_gate() -> TestResult
         (green.verdict, green.stdout.as_slice()),
         (Verdict::Permit, b"out\n".as_slice())
     );
-    assert_eq!(audit(&green), ("allow", "gate ejecutado y verde"));
     let red = after_gate(pending, &run, 1, b"", b"lint fail\n");
     assert_eq!(red.verdict, Verdict::Block);
     let stderr = String::from_utf8(red.stderr.clone())?;
     assert!(stderr.starts_with("[navori] running quality-gate fast: pnpm run check\nlint fail\n[navori] quality-gate fast failed. Commit aborted.\n[navori] The gate ran in this working tree: /work\n"));
-    assert_eq!(
-        audit(&red),
-        (
-            "block",
-            "quality gate en rojo: 'pnpm run check' fallo, commit abortado"
-        )
-    );
     // An empty command still runs the gate, saying so first.
     let Step::Gate(pending, _) =
         evaluate(b"{}", &context(Engine::Codex, "{{x}}"), &NoRepo, &present)?
@@ -282,17 +267,14 @@ fn the_destination_gate_outcome_follows_the_first_output_line() -> TestResult {
         0,
         b"navori gate foreign: exit 0 ok\nlog\n",
     );
-    assert_eq!(audit(&green), ("allow", "foreign-gate"));
+    assert_eq!(green.verdict, Verdict::Permit);
     let red = after_foreign(
         pending.clone(),
         "/dest",
         3,
         b"navori gate foreign: exit 3 x\n",
     );
-    assert_eq!(
-        (red.verdict, audit(&red)),
-        (Verdict::Block, ("block", "foreign-gate"))
-    );
+    assert_eq!(red.verdict, Verdict::Block);
     let none = after_foreign(pending, "/dest", 9, b"boom\n");
     assert_eq!(none.verdict, Verdict::Permit);
     assert!(String::from_utf8(none.stdout)?.contains("gave no verdict (/dest)"));
@@ -348,13 +330,6 @@ fn an_unresolved_tree_enters_dot_and_sets_oldpwd() -> TestResult {
     assert!(String::from_utf8(blocked.stderr.clone())?.contains(
         ".claude/hooks/quality-gate-pre-commit.sh: line 1: cd: .: No such file or directory"
     ));
-    assert_eq!(
-        audit(&blocked),
-        (
-            "block",
-            "no se pudo entrar al arbol del commit '.'; el gate no corrio"
-        )
-    );
     Ok(())
 }
 

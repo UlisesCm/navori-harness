@@ -32,8 +32,6 @@ navori_audit_phase="PreToolUse"
 # FAIL-OPEN: an undefined function under `set -e` would be exit 127.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 # navori:include pii-egress
 navori_audit_begin
 

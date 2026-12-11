@@ -57,8 +57,6 @@ navori_audit_phase="SessionEnd"
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 
 # The verdict is a VARIABLE resolved in a trap, not a call per branch. These

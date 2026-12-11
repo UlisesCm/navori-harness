@@ -62,8 +62,6 @@ navori_audit_tool="Bash"
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 
 # The verdict is resolved in a trap, NOT by a call at the end of the file.

@@ -9,8 +9,6 @@ navori_audit_phase="SessionStart"
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
 nv_payload_fields=""
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 navori_audit_verdict="skip"
 navori_audit_reason=""

@@ -27,7 +27,7 @@
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Verdict};
+use crate::runner::{Engine, Evaluation, Verdict};
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::payload::{self, Profile};
 use crate::shell::pii_egress::{self, Code, Probe, is_local};
@@ -149,30 +149,18 @@ pub fn evaluate(payload: &[u8], context: &Context<'_>, probe: &dyn Probe) -> Eva
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: diagnostics(),
-            audit: Some(AuditLabel {
-                verdict: "skip",
-                reason: "no network gate".to_owned(),
-            }),
         };
     }
     let code = quietly(|| check(&captured, context.profile, probe)).unwrap_or(Code::Unverified);
     let mut stderr = diagnostics();
-    let (verdict, label, reason) = match code {
-        Code::Clean => (
-            Verdict::Permit,
-            "allow",
-            "no identifier in an external request",
-        ),
-        _ => (Verdict::Block, "block", "pii-egress"),
+    let verdict = match code {
+        Code::Clean => Verdict::Permit,
+        _ => Verdict::Block,
     };
     stderr.extend_from_slice(pii_egress::stderr(code).as_bytes());
     Evaluation {
         verdict,
         stdout: Vec::new(),
         stderr,
-        audit: Some(AuditLabel {
-            verdict: label,
-            reason: reason.to_owned(),
-        }),
     }
 }

@@ -1,8 +1,8 @@
 //! Spec 0059 T12 (R50, R53): plan-gate's decision and its one effect, `navori plan gate`.
 //!
 //! With the `navori` of `PATH` at this build's version the call runs in process; with another
-//! version it runs that `navori` as the shell does. Both lanes must leave the same verdict, audit
-//! label, output and state. The other-version `navori` is a shell script whose `plan gate` execs
+//! version it runs that `navori` as the shell does. Both lanes must leave the same verdict,
+//! output and state. The other-version `navori` is a shell script whose `plan gate` execs
 //! this test binary (`navori_helper`), which answers with the same core decision a TS CLI of
 //! that version would compute; `--version` prints the other version.
 
@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use navori_core::plan::gate as core_gate;
 use navori_hooks::hooks::plan_gate::call::{self, Lane, Navori};
 use navori_hooks::hooks::plan_gate::{Context, Rendered, Step, after_call, evaluate, stale_hint};
-use navori_hooks::runner::{AuditLabel, Evaluation, Verdict};
+use navori_hooks::runner::{Evaluation, Verdict};
 use navori_hooks::shell::Locale;
 use navori_hooks::shell::capture::{CaptureContext, ShellDialect};
 use navori_hooks::shell::payload::{Extractor, Profile};
@@ -106,7 +106,6 @@ struct Case {
     harness: &'static str,
     marker: bool,
     verdict: Verdict,
-    audit: (&'static str, &'static str),
     hint: bool,
 }
 
@@ -262,7 +261,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "0.0.1",
             marker: false,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
         Case {
@@ -273,7 +271,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "0.0.1",
             marker: false,
             verdict: Verdict::Block,
-            audit: ("block", "plan-denied"),
             hint: false,
         },
         Case {
@@ -284,7 +281,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "99.0.0",
             marker: false,
             verdict: Verdict::Block,
-            audit: ("block", "plan-denied"),
             hint: true,
         },
         Case {
@@ -295,7 +291,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "99.0.0",
             marker: false,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
         Case {
@@ -306,7 +301,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "99.0.0",
             marker: false,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
         Case {
@@ -317,7 +311,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "0.0.1",
             marker: true,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
         Case {
@@ -328,7 +321,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             harness: "99.0.0",
             marker: false,
             verdict: Verdict::Block,
-            audit: ("block", "plan-denied"),
             hint: true,
         },
     ];
@@ -336,10 +328,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
     for case in &cases {
         let (native, native_lane, native_claim) = run_case(case, navori_core::STAMP_VERSION)?;
         let (shell, shell_lane, shell_claim) = run_case(case, OTHER_VERSION)?;
-        let expected_audit = AuditLabel {
-            verdict: case.audit.0,
-            reason: case.audit.1.to_owned(),
-        };
         let stamp = format!("it is {} but", navori_core::STAMP_VERSION);
         let other = format!("it is {OTHER_VERSION} but");
         let hinted = |e: &Evaluation, text: &str| String::from_utf8_lossy(&e.stderr).contains(text);
@@ -349,8 +337,6 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             || shell_lane != Lane::Subprocess
             || native.verdict != case.verdict
             || shell.verdict != case.verdict
-            || native.audit.as_ref() != Some(&expected_audit)
-            || shell.audit != native.audit
             || native.stdout != shell.stdout
             || !same_text
             || hinted(&native, &stamp) != case.hint
@@ -359,12 +345,10 @@ fn con_otra_version_de_navori_usa_el_subproceso_y_da_el_mismo_veredicto() -> Tes
             || shell_claim != case.marker
         {
             failures.push(format!(
-                "{}: lanes {native_lane:?}/{shell_lane:?}, verdicts {:?}/{:?}, audit {:?}/{:?}, claim {native_claim}/{shell_claim}\n  native stderr {:?}\n  shell stderr  {:?}",
+                "{}: lanes {native_lane:?}/{shell_lane:?}, verdicts {:?}/{:?}, claim {native_claim}/{shell_claim}\n  native stderr {:?}\n  shell stderr  {:?}",
                 case.name,
                 native.verdict,
                 shell.verdict,
-                native.audit,
-                shell.audit,
                 String::from_utf8_lossy(&native.stderr),
                 String::from_utf8_lossy(&shell.stderr),
             ));
@@ -388,7 +372,6 @@ fn con_identidad_y_log_viejo_decide_en_proceso_igual_que_sin_log() -> TestResult
             harness: "0.0.1",
             marker: false,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
         Case {
@@ -399,7 +382,6 @@ fn con_identidad_y_log_viejo_decide_en_proceso_igual_que_sin_log() -> TestResult
             harness: "0.0.1",
             marker: false,
             verdict: Verdict::Block,
-            audit: ("block", "plan-denied"),
             hint: false,
         },
         Case {
@@ -410,7 +392,6 @@ fn con_identidad_y_log_viejo_decide_en_proceso_igual_que_sin_log() -> TestResult
             harness: "0.0.1",
             marker: true,
             verdict: Verdict::Permit,
-            audit: ("allow", ""),
             hint: false,
         },
     ];
@@ -570,7 +551,7 @@ fn sin_veredicto_pregunta_en_claude_y_bloquea_en_codex_o_sin_prompt() -> TestRes
         ),
     ];
     let mut failures = Vec::new();
-    for (codex, mode, found, status, verdict, audit, reason, ask) in cases {
+    for (codex, mode, found, status, verdict, _audit, reason, ask) in cases {
         let context = context(codex);
         let evaluation = match evaluate(payload(mode).as_bytes(), &context, || found)? {
             Step::Done(evaluation) => evaluation,
@@ -592,18 +573,13 @@ fn sin_veredicto_pregunta_en_claude_y_bloquea_en_codex_o_sin_prompt() -> TestRes
                 stderr.contains(&exit_text)
             };
         if evaluation.verdict != verdict
-            || evaluation.audit
-                != Some(AuditLabel {
-                    verdict: audit,
-                    reason: reason.to_owned(),
-                })
             || stdout.contains("\"permissionDecision\":\"ask\"") != ask
             || !replayed
             || !names_exit
         {
             failures.push(format!(
-                "{codex}/{mode}/{found}/{status}: {:?} {:?}\n  stdout {stdout:?}\n  stderr {stderr:?}",
-                evaluation.verdict, evaluation.audit
+                "{codex}/{mode}/{found}/{status}: {:?}\n  stdout {stdout:?}\n  stderr {stderr:?}",
+                evaluation.verdict
             ));
         }
     }

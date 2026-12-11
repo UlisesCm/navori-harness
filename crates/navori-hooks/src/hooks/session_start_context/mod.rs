@@ -10,7 +10,7 @@ pub mod rendered;
 
 pub use rendered::Rendered;
 
-use crate::runner::{AuditLabel, Evaluation, Failure, Verdict};
+use crate::runner::{Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::gate_ask::jq_string;
@@ -414,7 +414,7 @@ fn armed(context: &Context<'_>, host: &dyn Host, sid: &str, cwd: &str) -> Result
     {
         return Ok(false);
     }
-    let Some(repo) = navori_core::audit::repo_from_cwd(cwd) else {
+    let Some(repo) = navori_core::repo_name::repo_from_cwd(cwd) else {
         return Ok(false);
     };
     if !host.is_file(&format!("{root}/{repo}/.armed")) || !host.on_path("navori") {
@@ -675,18 +675,14 @@ pub fn evaluate(
         ctx.add(b"[navori] tool update notices didn't fit here; run 'navori doctor' to see them.");
     }
 
-    let noop = |reason: &str| Evaluation {
+    let noop = || Evaluation {
         verdict: Verdict::Permit,
         stdout: Vec::new(),
         stderr: stderr.clone(),
-        audit: Some(AuditLabel {
-            verdict: "noop",
-            reason: reason.to_owned(),
-        }),
     };
     let text = ctx.text;
     if text.is_empty() {
-        return Ok(noop("no habia contexto que inyectar"));
+        return Ok(noop());
     }
     let lossy = String::from_utf8_lossy(&text);
     let stdout = if host.on_path("node") {
@@ -702,7 +698,7 @@ pub fn evaluate(
             jq_string(&lossy)
         )
     } else {
-        return Ok(noop("sin node ni jq: el contexto no se emitio"));
+        return Ok(noop());
     };
     if let Some(ack) = ack
         && !sections.handled
@@ -713,9 +709,5 @@ pub fn evaluate(
         verdict: Verdict::Permit,
         stdout: stdout.into_bytes(),
         stderr,
-        audit: Some(AuditLabel {
-            verdict: "inject",
-            reason: format!("{} bytes", chars(&text, locale)),
-        }),
     })
 }

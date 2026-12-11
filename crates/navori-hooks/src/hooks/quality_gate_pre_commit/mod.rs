@@ -9,7 +9,7 @@ pub mod rendered;
 
 pub use rendered::Rendered;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext, ShellDialect};
 use crate::shell::gate_ask::{ask_answer, can_ask};
@@ -40,9 +40,6 @@ const CWD: usize = 1;
 const EVENT: usize = 2;
 const MODE: usize = 3;
 const COMMAND: usize = 5;
-
-const DEFAULT_SKIP: &str = "el comando no es un commit";
-const FOREIGN_REPO: &str = "foreign-repo";
 
 /// Host facts the script reads after stdin that are not repository facts.
 pub trait Gate {
@@ -78,28 +75,6 @@ pub struct Context<'a> {
     pub script: String,
 }
 
-/// The exit trap's state (`navori_audit_*`), carried across an effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Trap {
-    ran_gate: bool,
-    skip_reason: &'static str,
-    ask_reason: Option<String>,
-    block_reason: Option<String>,
-    allow_reason: Option<&'static str>,
-}
-
-impl Default for Trap {
-    fn default() -> Self {
-        Self {
-            ran_gate: false,
-            skip_reason: DEFAULT_SKIP,
-            ask_reason: None,
-            block_reason: None,
-            allow_reason: None,
-        }
-    }
-}
-
 /// Output produced before an effect, plus what reading its outcome needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pending {
@@ -107,7 +82,6 @@ pub struct Pending {
     pub stdout: Vec<u8>,
     /// stderr so far.
     pub stderr: Vec<u8>,
-    trap: Trap,
     engine: Engine,
     can_ask: bool,
 }
@@ -135,34 +109,8 @@ pub enum Step {
     Foreign(Pending, String),
 }
 
-/// The exit trap's audit category for the final status.
-fn finish(stdout: Vec<u8>, stderr: Vec<u8>, status: u8, trap: Trap) -> Evaluation {
-    let audit = if status != 0 {
-        AuditLabel {
-            verdict: "block",
-            reason: trap
-                .block_reason
-                .unwrap_or_else(|| "el quality gate no paso o no pudo correr".to_owned()),
-        }
-    } else if let Some(reason) = trap.ask_reason {
-        AuditLabel {
-            verdict: "ask",
-            reason,
-        }
-    } else if trap.ran_gate {
-        AuditLabel {
-            verdict: "allow",
-            reason: trap
-                .allow_reason
-                .unwrap_or("gate ejecutado y verde")
-                .to_owned(),
-        }
-    } else {
-        AuditLabel {
-            verdict: "skip",
-            reason: trap.skip_reason.to_owned(),
-        }
-    };
+/// Final answer of the script for its exit status.
+fn finish(stdout: Vec<u8>, stderr: Vec<u8>, status: u8) -> Evaluation {
     Evaluation {
         verdict: if status == 2 {
             Verdict::Block
@@ -171,7 +119,6 @@ fn finish(stdout: Vec<u8>, stderr: Vec<u8>, status: u8, trap: Trap) -> Evaluatio
         },
         stdout,
         stderr,
-        audit: Some(audit),
     }
 }
 
@@ -227,7 +174,6 @@ struct Run<'a, 'b> {
     mode: String,
     stdout: Vec<u8>,
     stderr: Vec<u8>,
-    trap: Trap,
 }
 
 impl Run<'_, '_> {
@@ -244,7 +190,7 @@ impl Run<'_, '_> {
     }
 
     fn done(self, status: u8) -> Step {
-        Step::Done(finish(self.stdout, self.stderr, status, self.trap))
+        Step::Done(finish(self.stdout, self.stderr, status))
     }
 
     fn pending(self) -> Pending {
@@ -252,7 +198,6 @@ impl Run<'_, '_> {
         Pending {
             stdout: self.stdout,
             stderr: self.stderr,
-            trap: self.trap,
             engine: self.context.engine,
             can_ask,
         }
@@ -267,7 +212,6 @@ impl Run<'_, '_> {
 
     /// The commit lands in another repository (#1095, #1097).
     fn foreign(mut self, root: String) -> Result<Step, Failure> {
-        self.trap.skip_reason = FOREIGN_REPO;
         line(
             &mut self.stderr,
             &format!(
@@ -373,9 +317,6 @@ impl Run<'_, '_> {
                     self.context.script, self.context.rendered.cd_line
                 ),
             );
-            self.trap.block_reason = Some(format!(
-                "no se pudo entrar al arbol del commit '{target}'; el gate no corrio"
-            ));
             return Ok(self.done(2));
         }
         let oldpwd = pwd;
@@ -389,11 +330,9 @@ impl Run<'_, '_> {
             && let Some(message) = ratchet::lane(&here, cap, self.repo).map_err(Failure)?
         {
             self.stderr.extend_from_slice(message.as_bytes());
-            self.trap.block_reason = Some("progress-ratchet".to_owned());
             return Ok(self.done(2));
         }
         if self.context.rendered.native_fast == "1" {
-            self.trap.skip_reason = "native-hook";
             line(
                 &mut self.stderr,
                 "[navori] quality-gate skipped: qualityGate.nativeHooks is true, the native pre-commit runs it.",
@@ -401,8 +340,6 @@ impl Run<'_, '_> {
             return Ok(self.done(0));
         }
         if self.gate.probe_hit(&here) {
-            self.trap.skip_reason =
-                "gate omitido: resultado verde en cache para estos bytes (navori gate probe)";
             line(
                 &mut self.stderr,
                 "[navori] quality-gate skipped: a green fast result is cached for exactly these bytes (navori gate probe --clean).",
@@ -442,9 +379,6 @@ impl Run<'_, '_> {
             ),
         );
         if self.context.engine == Engine::Codex || !self.can_ask() {
-            self.trap.block_reason = Some(format!(
-                "quality gate sin veredicto y sin forma de preguntar: '{gate_bin}' no esta en PATH, commit bloqueado"
-            ));
             line(
                 &mut self.stderr,
                 &format!(
@@ -453,9 +387,6 @@ impl Run<'_, '_> {
             );
             return Ok(self.done(2));
         }
-        self.trap.ask_reason = Some(format!(
-            "quality gate sin veredicto: '{gate_bin}' no esta en PATH y no hay gestor alterno"
-        ));
         self.stdout.extend_from_slice(ask_answer(&format!(
             "[navori] The quality gate did not run: '{gate_bin}' (from qualityGate.fast) is not on PATH and no lockfile-detected package manager could run it, so there is no verdict. Approve to commit WITHOUT the quality gate, or deny and install '{gate_bin}'."
         )).as_bytes());
@@ -464,7 +395,6 @@ impl Run<'_, '_> {
 
     /// `run_gate`'s first two lines; the caller records `gate-started` and runs the command.
     fn start_gate(mut self, run: GateRun) -> Step {
-        self.trap.ran_gate = true;
         line(
             &mut self.stderr,
             &format!("[navori] running quality-gate fast: {}", run.command),
@@ -504,7 +434,6 @@ pub fn evaluate(
         mode: field(MODE),
         stdout: Vec::new(),
         stderr,
-        trap: Trap::default(),
     };
     let trigger = if context.engine == Engine::Pi {
         Trigger::CommitOrPush
@@ -547,18 +476,13 @@ pub fn after_gate(
     let Pending {
         stdout: mut out,
         stderr: mut err,
-        mut trap,
         ..
     } = pending;
     out.extend_from_slice(stdout);
     err.extend_from_slice(stderr);
     if status == 0 {
-        return finish(out, err, 0, trap);
+        return finish(out, err, 0);
     }
-    trap.block_reason = Some(format!(
-        "quality gate en rojo: '{}' fallo, commit abortado",
-        run.command
-    ));
     line(
         &mut err,
         "[navori] quality-gate fast failed. Commit aborted.",
@@ -571,7 +495,7 @@ pub fn after_gate(
         &mut err,
         "[navori] Stop and report the failure. The fix follows the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
     );
-    finish(out, err, 2, trap)
+    finish(out, err, 2)
 }
 
 /// How the script classifies `navori gate foreign` by its exit code and first output line.
@@ -613,7 +537,6 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
     let Pending {
         stdout: mut out,
         stderr: mut err,
-        mut trap,
         engine,
         can_ask,
     } = pending;
@@ -626,13 +549,11 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
     };
     match classify(rc, &text, first) {
         ForeignKind::Green => {
-            trap.ran_gate = true;
-            trap.allow_reason = Some("foreign-gate");
             line(
                 &mut err,
                 &format!("[navori] The destination's quality-gate fast passed: {root}"),
             );
-            finish(out, err, 0, trap)
+            finish(out, err, 0)
         }
         ForeignKind::Refused => {
             let why = first
@@ -646,18 +567,16 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
                 &mut err,
                 "[navori] Run it there before relying on this commit.",
             );
-            finish(out, err, 0, trap)
+            finish(out, err, 0)
         }
         ForeignKind::Old => {
             line(
                 &mut err,
                 "[navori] The destination's gate was NOT run: the navori on PATH has no 'gate foreign' (older than this hook); update the navori CLI. Run the destination's gate there before relying on this commit.",
             );
-            finish(out, err, 0, trap)
+            finish(out, err, 0)
         }
         ForeignKind::Red => {
-            trap.ran_gate = true;
-            trap.block_reason = Some("foreign-gate".to_owned());
             line(
                 &mut err,
                 &format!(
@@ -669,31 +588,25 @@ pub fn after_foreign(pending: Pending, root: &str, rc: i32, output: &[u8]) -> Ev
                 &mut err,
                 "[navori] Stop and report the failure. Fix it in that repository following the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify.",
             );
-            finish(out, err, 2, trap)
+            finish(out, err, 2)
         }
         ForeignKind::Other => {
-            trap.ran_gate = true;
             echo(&mut err);
             line(
                 &mut err,
                 &format!("[navori] The destination's quality gate produced no verdict ({root})."),
             );
             if engine == Engine::Codex || !can_ask {
-                trap.block_reason = Some(
-                    "quality gate del repo destino sin veredicto y sin forma de preguntar, commit bloqueado"
-                        .to_owned(),
-                );
                 line(
                     &mut err,
                     "[navori] Commit BLOCKED to avoid skipping the destination's gate silently. Fix the cause, or if you really want to skip it run the commit yourself outside the agent.",
                 );
-                return finish(out, err, 2, trap);
+                return finish(out, err, 2);
             }
-            trap.ask_reason = Some("quality gate del repo destino sin veredicto".to_owned());
             out.extend_from_slice(ask_answer(&format!(
                 "[navori] The destination repository's quality gate gave no verdict ({root}). Approve to commit WITHOUT that gate, or deny and fix the cause."
             )).as_bytes());
-            finish(out, err, 0, trap)
+            finish(out, err, 0)
         }
     }
 }

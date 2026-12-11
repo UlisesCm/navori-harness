@@ -450,17 +450,10 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                 })
                 .filter(|_| !stdout.ends_with('\n'))
         };
-        let verdict = evaluation.audit.as_ref().map(|a| a.verdict);
-        let expected_verdict = if case.context.is_some() {
-            Some("inject")
-        } else {
-            Some("noop")
-        };
         let effects = run.effects.borrow().clone();
-        if got.as_deref() != case.context || verdict != expected_verdict || effects != case.effects
-        {
+        if got.as_deref() != case.context || effects != case.effects {
             failures.push(format!(
-                "{}:\n  context {got:?}\n  wanted  {:?}\n  verdict {verdict:?}\n  effects {effects:?}",
+                "{}:\n  context {got:?}\n  wanted  {:?}\n  effects {effects:?}",
                 case.name, case.context
             ));
         }

@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::draft_body::{self, DraftHost, Kind, NodePrograms, any_line, decision_json};
@@ -21,7 +21,6 @@ pub const ENGINES: &[Engine] = &[Engine::Claude, Engine::Codex, Engine::Pi];
 const FIELDS: [&str; 1] = ["tool_input.command"];
 /// `$TRIGGER_TOKENS`: every row needs one of them.
 const TOKENS: [&str; 4] = ["comment", "review", "api", "create"];
-const SKIP: &str = "el comando no publica un comentario, una review ni un issue";
 const BLOCK_END: &str = "# navori:managed end id=\"comment-draft-confirm-base\"";
 
 /// What the script carries besides its rules: the partial's `node` programs.
@@ -273,7 +272,6 @@ pub fn evaluate_with_grant(
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            audit: None,
         });
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
@@ -284,14 +282,10 @@ pub fn evaluate_with_grant(
         return Err(Failure("command is not valid UTF-8".to_owned()));
     }
     let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
-    let done = |stdout: String, verdict: &'static str, reason: &str| Evaluation {
+    let done = |stdout: String| Evaluation {
         verdict: Verdict::Permit,
         stdout: stdout.into_bytes(),
         stderr: stderr.clone(),
-        audit: Some(AuditLabel {
-            verdict,
-            reason: reason.to_owned(),
-        }),
     };
     // An empty command is "nothing to inspect" only when the payload carries no command string;
     // one the sed lane could not read fails safe, as the script's `nv_fail_safe` does (#1895).
@@ -307,22 +301,18 @@ pub fn evaluate_with_grant(
         return Ok(refused);
     }
     if cmd.is_empty() {
-        return Ok(done(String::new(), "skip", SKIP));
+        return Ok(done(String::new()));
     }
     let locale = context.profile.locale;
     let Some((kind, label)) = classify(cmd, compiled(locale)?) else {
-        return Ok(done(String::new(), "skip", SKIP));
+        return Ok(done(String::new()));
     };
     let main_session = !mentions("\"agent_id\"");
     if main_session
         && context.engine != Engine::Codex
         && grant.is_some_and(|grant| grantable(kind, cmd, grant))
     {
-        return Ok(done(
-            String::new(),
-            "skip",
-            "autonomy orchestrated: issue or comment in the own repo",
-        ));
+        return Ok(done(String::new()));
     }
     let decision = if context.engine == Engine::Codex {
         "deny"
@@ -339,13 +329,9 @@ pub fn evaluate_with_grant(
         Extractor::Sed => (false, false),
     };
     if !have_jq && !have_node {
-        return Ok(done(
-            format!(
-                "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"{decision}\",\"permissionDecisionReason\":\"{fallback}\"}}}}\n"
-            ),
-            decision,
-            "sin jq ni node: razón fija (R12)",
-        ));
+        return Ok(done(format!(
+            "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"{decision}\",\"permissionDecisionReason\":\"{fallback}\"}}}}\n"
+        )));
     }
     let draft = draft_body::draft(
         &draft_body::Request {
@@ -362,9 +348,5 @@ pub fn evaluate_with_grant(
     // Spec 0048 D5: the Pi copy names the file the draft was read from.
     let files = (context.engine == Engine::Pi && !draft.bound_file.is_empty())
         .then_some(draft.bound_file.as_str());
-    Ok(done(
-        decision_json(decision, &draft.reason, files, have_jq),
-        decision,
-        draft.source,
-    ))
+    Ok(done(decision_json(decision, &draft.reason, files, have_jq)))
 }

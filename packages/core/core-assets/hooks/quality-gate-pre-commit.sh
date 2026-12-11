@@ -42,8 +42,6 @@ navori_audit_tool="Bash"
 # never have.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 # navori:include gate-ask
 
@@ -88,7 +86,6 @@ trap navori_audit_on_exit EXIT
 # Signal traps (TERM/INT/HUP) + `navori_audit_signal`. Shared body, single
 # source of truth: the three gates are killed the same way and must record it
 # the same way.
-# navori:include audit-signal
 
 # Detect the project's REAL package manager from lockfiles / package.json, so a
 # gate command hardcoded to one PM (e.g. `pnpm run ...`) can still run in a repo

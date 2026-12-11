@@ -36,8 +36,6 @@ navori_audit_phase="PreToolUse"
 navori_audit_tool="Bash"
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
 navori_audit_begin
 
 navori_audit_verdict="skip"

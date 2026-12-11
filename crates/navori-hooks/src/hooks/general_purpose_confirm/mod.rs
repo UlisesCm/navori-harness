@@ -4,7 +4,7 @@
 //! `subagent_no_background`, this module neither discovers tools nor reads/writes files, launches
 //! processes or audits; it names the shell's audit verdict and reason for the caller to record.
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::capture::CaptureContext;
 use crate::shell::payload::Profile;
 use crate::shell::prepare::Prepared;
@@ -23,8 +23,6 @@ const FIELDS: [&str; 3] = [
 
 /// The role this hook confirms, and the substring its fast path looks for.
 const ROLE: &str = "general-purpose";
-
-const REASON: &str = "general-purpose despachado; scout cubre lectura e investigación";
 
 const ASK: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"[navori] general-purpose is dispatched here. For read-only exploration or web research the scout covers it (dispatch it with the Agent tool) with the right tools. Confirm only if this task needs general-purpose.\"}}\n";
 
@@ -75,7 +73,7 @@ fn evaluate_captured(
     let captured = payload::capture(payload);
     // `case "${payload:-}" in *general-purpose*`: exits before `navori_audit_begin`, so no event.
     if !captured.windows(ROLE.len()).any(|w| w == ROLE.as_bytes()) {
-        return Ok(outcome(Verdict::Permit, "", None));
+        return Ok(outcome(Verdict::Permit, ""));
     }
     let extracted = payload::extract(&captured, &FIELDS, profile)?;
     let [agent_type, _command, subagent_type] = extracted.values.as_slice() else {
@@ -87,27 +85,19 @@ fn evaluate_captured(
         subagent_type
     };
     let evaluation = if role != ROLE {
-        outcome(
-            Verdict::Permit,
-            "",
-            Some(("skip", "el subagente no es general-purpose")),
-        )
+        outcome(Verdict::Permit, "")
     } else if engine == Engine::Codex {
-        outcome(Verdict::Permit, DENY, Some(("deny", REASON)))
+        outcome(Verdict::Permit, DENY)
     } else {
-        outcome(Verdict::Permit, ASK, Some(("ask", REASON)))
+        outcome(Verdict::Permit, ASK)
     };
     Ok(evaluation)
 }
 
-fn outcome(verdict: Verdict, stdout: &str, audit: Option<(&'static str, &str)>) -> Evaluation {
+fn outcome(verdict: Verdict, stdout: &str) -> Evaluation {
     Evaluation {
         verdict,
         stdout: stdout.as_bytes().to_vec(),
         stderr: Vec::new(),
-        audit: audit.map(|(verdict, reason)| AuditLabel {
-            verdict,
-            reason: reason.to_owned(),
-        }),
     }
 }

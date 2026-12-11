@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::draft_body::{self, DraftHost, Kind, NodePrograms, decision_json};
@@ -30,7 +30,6 @@ const COMMAND: usize = 2;
 const TOKENS: [&str; 3] = ["create", "ready", "edit"];
 /// Codex and Pi keep the `gh pr create` scope: `ready`/`edit` are not triggered there.
 const CREATE_TOKENS: [&str; 1] = ["create"];
-const SKIP: &str = "el comando no abre un PR";
 const BLOCK_END: &str = "# navori:managed end id=\"pr-publisher-confirm-base\"";
 
 const CODEX_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[navori] this `gh pr create` opens a PR and Codex hooks cannot prompt. Show the user the title and body, and let them confirm and run the command themselves.\"}}\n";
@@ -371,7 +370,6 @@ pub fn evaluate(
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            audit: None,
         });
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
@@ -379,14 +377,10 @@ pub fn evaluate(
         return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
     let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
-    let done = |stdout: Vec<u8>, verdict: &'static str, reason: &str| Evaluation {
+    let done = |stdout: Vec<u8>| Evaluation {
         verdict: Verdict::Permit,
         stdout,
         stderr: stderr.clone(),
-        audit: Some(AuditLabel {
-            verdict,
-            reason: reason.to_owned(),
-        }),
     };
     let cmd = fields.values[COMMAND].as_str();
     let locale = context.profile.locale;
@@ -406,12 +400,12 @@ pub fn evaluate(
     if cmd.is_empty()
         || !scan(cmd, &TOKENS, trigger(locale, false)?, false, locale).map_err(Failure)?
     {
-        return Ok(done(Vec::new(), "skip", SKIP));
+        return Ok(done(Vec::new()));
     }
     if context.engine != Engine::Claude
         && !scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale).map_err(Failure)?
     {
-        return Ok(done(Vec::new(), "skip", SKIP));
+        return Ok(done(Vec::new()));
     }
     let (have_jq, have_node) = match context.profile.extractor {
         Extractor::JqAndNode => (true, true),
@@ -421,26 +415,20 @@ pub fn evaluate(
     };
     match context.engine {
         Engine::Codex => {
-            let reason = "gh pr create requires user confirmation (Codex)";
             if have_node
                 && host.on_path("navori")
                 && let Some(out) = host.request_approval(&context.rendered.approval, &captured)?
             {
-                return Ok(done(out, "deny", reason));
+                return Ok(done(out));
             }
-            Ok(done(CODEX_DENY.as_bytes().to_vec(), "deny", reason))
+            Ok(done(CODEX_DENY.as_bytes().to_vec()))
         }
         Engine::Pi => {
-            let reason = "gh pr create requires user confirmation (Pi)";
             if !have_jq && !have_node {
-                return Ok(done(
-                    format!(
+                return Ok(done(format!(
                         "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"{PI_FALLBACK}\"}}}}\n"
                     )
-                    .into_bytes(),
-                    "ask",
-                    reason,
-                ));
+                    .into_bytes()));
             }
             let draft = draft_body::draft(
                 &draft_body::Request {
@@ -457,8 +445,6 @@ pub fn evaluate(
             let files = (!draft.bound_file.is_empty()).then_some(draft.bound_file.as_str());
             Ok(done(
                 decision_json("ask", &draft.reason, files, have_jq).into_bytes(),
-                "ask",
-                reason,
             ))
         }
         _ => {
@@ -466,26 +452,14 @@ pub fn evaluate(
                 !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
             let creates = scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale)
                 .map_err(Failure)?;
-            let (reason_line, reason) = if creates {
-                (CLAUDE_REASON, "PR sin verde del gate completo")
-            } else {
-                (EDIT_REASON, "gh pr ready/edit fuera de la entrega por PR")
-            };
+            let reason_line = if creates { CLAUDE_REASON } else { EDIT_REASON };
             // `gh pr ready`/`gh pr edit` (spec 0076 R9): main session, own repo, no retarget.
             if !creates && !subagent && edit_form(cmd, &context.rendered) {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "ready/edit sin cambiar base ni repo en la entrega por PR",
-                ));
+                return Ok(done(Vec::new()));
             }
             // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
             if creates && !subagent && !names_head(cmd) && host.full_green() {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "gate completo verde para estos bytes",
-                ));
+                return Ok(done(Vec::new()));
             }
             // Spec 0076 R3: a draft into the PR target passes on the fast green.
             if creates
@@ -494,11 +468,7 @@ pub fn evaluate(
                 && draft_form(cmd, &context.rendered)
                 && host.fast_green()
             {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "borrador con gate rápido verde para estos bytes",
-                ));
+                return Ok(done(Vec::new()));
             }
             let mode = payload::extract(&captured, &["permission_mode"], context.profile)?
                 .values
@@ -511,17 +481,11 @@ pub fn evaluate(
                     verdict: Verdict::Block,
                     stdout: Vec::new(),
                     stderr: [stderr, format!("{reason_line}\n").into_bytes()].concat(),
-                    audit: Some(AuditLabel {
-                        verdict: "block",
-                        reason: reason.to_owned(),
-                    }),
                 });
             }
             // The reason is one plain line, so the output is the same with or without jq/node.
             Ok(done(
                 decision_json("ask", reason_line, None, true).into_bytes(),
-                "ask",
-                reason,
             ))
         }
     }

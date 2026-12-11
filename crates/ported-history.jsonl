@@ -82,3 +82,15 @@
 {"date":"2026-12-10","op":"port","id":"tools","reason":"tools sin subcomando, --help y subcomando desconocido nativos, y las formas --flag=valor y --help de notice y session-context; rust-shadow sigue en el TS","pr":2018}
 {"date":"2026-12-10","op":"resign","id":"plan-gate","reason":"retiro de audit: el gate decide nativo con identidad de sesión y log viejo, sin delegar al TS","pr":2018}
 {"date":"2026-12-10","op":"unport","id":"audit","reason":"audit retirado: navori audit con cualquier argv responde nativo (exit 1, una linea en stderr) antes del manifiesto y ya no delega al TS","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"comment-draft-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"general-purpose-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"guard-destructive","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"implementer-no-markdown","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"model-advisor","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"pii-egress-guard","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"plan-gate","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"pr-publisher-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"quality-gate-pre-commit","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"session-start-context","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"subagent-no-background","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
+{"date":"2026-12-11","op":"resign","id":"subagent-stop-handoff","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2018}
