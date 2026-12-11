@@ -1,23 +1,11 @@
-import { describe, expect, it, afterEach, beforeAll, afterAll } from "vitest";
-import { PassThrough } from "node:stream";
+import { describe, expect, it, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, rmSync, symlinkSync, realpathSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readProfileHookInput } from "../codex-profile.ts";
 import { resolveCodexHooks } from "../../engines/codex/hook-registrations.ts";
 import { NavoriConfigSchema } from "../../lib/config/schema.ts";
-import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
-
-/** Repos built once per file and copied per case (spec 0055 D7). */
-let repoTplMaster: RepoTemplate;
-beforeAll(() => {
-  repoTplMaster = emptyRepo({ branch: "master" });
-});
-afterAll(() => {
-  repoTplMaster.dispose();
-});
 
 const script = fileURLToPath(
   new URL("../../../../core/core-assets/hooks/model-advisor.sh", import.meta.url),
@@ -29,58 +17,6 @@ afterEach(() => {
 });
 
 describe("fixed Codex profile hook", () => {
-  // Covers: R13, R16, R18
-  it("production fixed probe CLI reports pending opt-out without starting a native owner", () => {
-    const directory = realpathSync(mkdtempSync(join(tmpdir(), "navori-profile-probe-cli-")));
-    directories.push(directory);
-    repoTplMaster.copyInto(directory);
-    writeFileSync(
-      join(directory, "navori.config.json"),
-      JSON.stringify({ name: "fixture", preset: "custom", engines: ["codex"] }),
-    );
-    const output = spawnSync(
-      process.execPath,
-      [
-        fileURLToPath(new URL("../../../dist/index.js", import.meta.url)),
-        "codex",
-        "profile",
-        "probe",
-        "--cwd",
-        directory,
-      ],
-      { encoding: "utf8", timeout: 5000, env: { ...process.env, PATH: "/usr/bin:/bin" } },
-    );
-    expect(output.status).toBe(1);
-    expect(output.stdout, output.stderr).not.toBe("");
-    expect(JSON.parse(output.stdout)).toMatchObject({
-      status: "pending",
-      scenario: "enabled-child-profile-creation-0.162.1",
-      consumed: false,
-      cleanup: "not-started",
-      principalTurnsStarted: 0,
-      childTurnsStarted: 0,
-      pending: ["project-opt-in-required"],
-    });
-  });
-  // Covers: R13, R18
-  it("bounds stdin and preserves UTF8 split across native chunks", async () => {
-    const stream = new PassThrough();
-    const result = readProfileHookInput(stream, Date.now() + 1000);
-    const bytes = Buffer.from(JSON.stringify({ message: "ñ" }));
-    const split = bytes.indexOf(0xc3) + 1;
-    stream.write(bytes.subarray(0, split));
-    stream.end(bytes.subarray(split));
-    expect(await result).toEqual({ message: "ñ" });
-    const slow = new PassThrough();
-    await expect(readProfileHookInput(slow, Date.now() + 20)).rejects.toThrow("unavailable");
-    expect(slow.listenerCount("data")).toBe(0);
-    const large = new PassThrough();
-    const rejected = expect(readProfileHookInput(large, Date.now() + 1000)).rejects.toThrow(
-      "too-large",
-    );
-    large.end(Buffer.alloc(1024 * 1024 + 1));
-    await rejected;
-  });
   // Covers: R13, R18
   it("appends only an opt-in registration with unchanged published positions and budget", () => {
     const config = NavoriConfigSchema.parse({

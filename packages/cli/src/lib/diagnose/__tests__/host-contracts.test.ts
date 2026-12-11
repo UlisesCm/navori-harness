@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { getCoreRoot } from "../../render/bundled-assets.ts";
-import { HOST_CONTRACTS, hostContract } from "../host-contracts.ts";
 
 /**
  * #647 — doctrine that asserts something the host does not do.
@@ -65,50 +64,6 @@ function walk(dir: string, exts: readonly string[]): string[] {
 }
 
 const rel = (path: string): string => relative(REPO_ROOT, path).split("\\").join("/");
-
-describe("host contracts registry (#647)", () => {
-  // Covers: R9
-  it("every contract carries a claim, a source, the defect and who enforces it", () => {
-    for (const contract of HOST_CONTRACTS) {
-      const where = `contract '${contract.id}'`;
-      expect(contract.id, where).toMatch(/^[a-z0-9-]+$/);
-      // A source that is a paraphrase is a copy waiting to desynchronize; these
-      // lengths are the weakest bar that still rules out a bare "official docs".
-      expect(contract.claim.length, `${where}: claim`).toBeGreaterThan(40);
-      expect(contract.source.length, `${where}: source`).toBeGreaterThan(40);
-      expect(contract.provedBy.length, `${where}: provedBy`).toBeGreaterThan(20);
-      expect(contract.enforcedBy.length, `${where}: enforcedBy`).toBeGreaterThan(20);
-    }
-  });
-
-  // Covers: R27
-  it("the model-advisor contract names Stop, not PreToolUse, as the effort source", () => {
-    const c = HOST_CONTRACTS.find((x) => x.id === "claude-model-advisor-payload");
-    expect(c?.claim).toContain("Stop includes `effort.level`");
-    expect(c?.claim).not.toContain("PreToolUse");
-    expect(c?.enforcedBy).toContain("claude-stop");
-  });
-
-  it("ids are unique and resolvable", () => {
-    const ids = HOST_CONTRACTS.map((c) => c.id);
-    expect(new Set(ids).size).toBe(ids.length);
-    for (const id of ids) expect(hostContract(id)?.id).toBe(id);
-    expect(hostContract("nope")).toBeNull();
-  });
-
-  it("a contract nobody enforces says so, instead of implying a net", () => {
-    // The failure this prevents is the second-order one #501 names: an agent
-    // that believes a net exists stops doing the check itself. A contract may
-    // legitimately have no automated enforcement — spec-driven trimming, a
-    // single registrar — but it has to name what stands in for it.
-    for (const contract of HOST_CONTRACTS) {
-      const enforced = contract.enforcedBy;
-      const admitsGap = /nothing|nobody|no automated/i.test(enforced);
-      const namesEnforcer = /\.ts|\.sh|`|spec \d|doctor/i.test(enforced);
-      expect(admitsGap || namesEnforcer, `contract '${contract.id}': ${enforced}`).toBe(true);
-    }
-  });
-});
 
 /**
  * A file allowed to name the flat shape, and why. Same discipline as

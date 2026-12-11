@@ -142,6 +142,7 @@ describe("check-test-preservation", () => {
         JSON.stringify({
           baseRef: real.baseRef,
           files: real.files,
+          retired: real.retired ?? [],
           merges: [
             { ...real.merges[0], from: ["packages/cli/src/__tests__/ya-no-existe.test.ts"] },
           ],
