@@ -23,6 +23,9 @@ interface Preservation {
     changes: { modified: string[]; deleted: string[] };
     readBase: (path: string) => string | null;
     readNow: (path: string) => string | null;
+    survivors?: string[];
+    suites?: string[];
+    notes?: string[];
   }) => string[];
   parseNameStatus: (output: string) => { modified: string[]; deleted: string[] };
   compareLiteralBaseline: (input: {
@@ -229,5 +232,85 @@ describe("check-test-preservation", () => {
     expect(run({ merges: [merge] }, absorbed)).toEqual([]);
     const noReason = { into: "into.test.ts", from: ["old.test.ts"] };
     expect(run({ merges: [noReason] }, absorbed)).toContain("into.test.ts: merge has no reason");
+  });
+  describe("retired areas", () => {
+    const AREA = "packages/cli/src/lib/master/";
+    const OLD = `packages/cli/src/lib/master/__tests__/close.test.ts`;
+    const OLD_TEXT = [
+      "// Covers: R1, R2",
+      'it("a", () => {});',
+      "it.each(ROWS)(`$id`, () => {});",
+    ].join("\n");
+    const KEPT = "packages/cli/src/__tests__/kept.test.ts";
+    const KEPT_TEXT = ["// Covers: R1", 'it("k", () => {});'].join("\n");
+    const entry = { reason: "master moved to Rust", paths: [AREA], uncovered: ["R2"] };
+    const run = (
+      retired: unknown[],
+      over: { survivors?: string[]; suites?: string[]; now?: Record<string, string> } = {},
+      notes?: string[],
+    ) =>
+      checkPreservation({
+        config: { retired },
+        changes: { modified: [], deleted: [OLD] },
+        readBase: files({ [OLD]: OLD_TEXT }),
+        readNow: files(over.now ?? { [KEPT]: KEPT_TEXT }),
+        survivors: over.survivors ?? [KEPT],
+        suites: over.suites ?? ["src/__tests__/kept.test.ts"],
+        notes,
+      });
+
+    // Covers: R21
+    it("a declared retirement passes with a non-literal case and names the file and the uncovered token", () => {
+      const notes: string[] = [];
+      expect(run([entry], {}, notes)).toEqual([]);
+      expect(notes).toContain(`retired ${OLD}`);
+      expect(notes).toContain("uncovered by any surviving test: R2");
+      // The same deletion without a declaration still fails.
+      expect(run([]).join("\n")).toContain("file deleted without removedCases");
+    });
+
+    // Covers: R21
+    it("rejects a retirement without reason, outside packages/cli/src or with a glob", () => {
+      expect(run([{ ...entry, reason: " " }])).toContain("retired[0]: retired area has no reason");
+      for (const path of ["packages/core/x/", "packages/cli/src/../../x/", "packages/cli/src/*/"])
+        expect(run([{ ...entry, paths: [AREA, path] }]).join("\n")).toContain(
+          `is not a literal path under packages/cli/src/`,
+        );
+    });
+
+    // Covers: R21
+    it("rejects a retirement that leaves a test under the path or in the CI suites", () => {
+      const survivor = `${AREA}__tests__/open.test.ts`;
+      expect(run([entry], { survivors: [survivor, KEPT] }).join("\n")).toContain(
+        `${survivor} still exists under a retired path`,
+      );
+      const listed = run([entry], { suites: ["src/lib/master/__tests__/close.test.ts"] });
+      expect(listed.join("\n")).toContain("is still listed in the CI suites");
+      const artifact = run([entry], { suites: ["src/lib/master/__tests__/close-"] });
+      expect(artifact.join("\n")).toContain("is still listed in the CI suites");
+    });
+
+    // Covers: R21
+    it("does not excuse an edited test", () => {
+      const out = checkPreservation({
+        config: { retired: [entry] },
+        changes: { modified: [`${AREA}x.test.ts`], deleted: [] },
+        readBase: files({ [`${AREA}x.test.ts`]: TWO }),
+        readNow: files({ [`${AREA}x.test.ts`]: ONE }),
+        survivors: [],
+        suites: [],
+      });
+      expect(out.join("\n")).toContain(`${AREA}x.test.ts: 1 cases, baseline 2`);
+    });
+
+    // Covers: R21
+    it("fails unless uncovered names exactly the Covers tokens no surviving test carries", () => {
+      expect(run([{ ...entry, uncovered: [] }])).toContain(
+        'retired[0]: Covers "R2" has no surviving test and is not in uncovered',
+      );
+      expect(run([{ ...entry, uncovered: ["R2", "R1"] }])).toContain(
+        'retired[0]: uncovered lists "R1" but a surviving test covers it or no retired file carried it',
+      );
+    });
   });
 });
