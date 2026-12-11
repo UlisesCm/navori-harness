@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * #506 — **if an asset orders a command, the settings must pre-approve it.**
@@ -48,6 +48,14 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 // packages/cli/src/__tests__ → repo root is four levels up.
 const REPO_ROOT = resolve(HERE, "..", "..", "..", "..");
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+// Loaded by computed URL: a static import would pull the root script under this package's rootDir.
+const { AREAS } = (await import(
+  pathToFileURL(resolve(REPO_ROOT, "scripts", "js", "rust-areas.mjs")).href
+)) as {
+  AREAS: Record<string, { commands: string[] }>;
+};
+const areaCommands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
 
 /** A command an asset orders, with every rendered file that orders it. */
 type Citations = Map<string, Set<string>>;
@@ -169,11 +177,9 @@ function commandVocabulary(): Set<string> {
   return vocab;
 }
 
-/** Subcommands the CLI registers — the same parse `check-asset-commands.mjs` does. */
+/** Subcommands the CLI owns: the `AREAS` inventory, as `check-asset-commands.mjs` reads it. */
 function navoriSubcommands(): Set<string> {
-  const source = readFileSync(join(REPO_ROOT, "packages/cli/src/cli.ts"), "utf-8");
-  const block = source.match(/subCommands:\s*\{([\s\S]*?)\n\s*\},/)?.[1] ?? "";
-  return new Set([...block.matchAll(/^\s*([a-z][\w-]*)\s*:/gm)].map((m) => m[1] ?? ""));
+  return new Set(areaCommands);
 }
 
 // Where a captured command ends: shell operators, quoting, substitution,

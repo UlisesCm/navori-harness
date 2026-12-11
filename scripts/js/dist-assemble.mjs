@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
+import { prepare } from "./frozen-ts.mjs";
 
 /**
  * Spec 0062 T6 (R21, R22; D17 of 0057, D51, D53): assembles the npm packages of the cutover without
@@ -31,7 +32,16 @@ import { isMain } from "./is-main.mjs";
  *                                     [--pin-out <file>]
  *   node scripts/js/dist-assemble.mjs legacy --from-dir <built checkout> --out <dir> ...
  *   node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir> ...
+ *   node scripts/js/dist-assemble.mjs legacy --from-frozen --out <dir> [--pin-out <file>]
  *   node scripts/js/dist-assemble.mjs check-pin
+ *
+ * `--from-frozen` is what a pull request runs: it packs the pinned TS the way `frozen-ts` prepares
+ * it, with HEAD's assets and `crates/ported.json` overlaid, at HEAD's `packages/cli/package.json`
+ * version. It does not rebuild what is published (`--from-pin` does, and `check-pin` and
+ * `workflow_dispatch` keep proving the raw pin): a pull request proves the packaging and the
+ * delegation with the data its own binaries carry, and it keeps working while the TS under
+ * `packages/cli/src` is being deleted. It never publishes: `--write-pin` and `--version` are
+ * rejected, and it checks no integrity.
  *
  * `--from-pin` is what the rehearsal runs: it builds the commit and version `packaging/legacy.json`
  * pins, so it keeps working after the cutover deletes the TS sources (T10 keeps only the artifact
@@ -380,11 +390,12 @@ export function assertCleanCheckout(porcelain, dir) {
 }
 
 /**
- * `legacy` subcommand: builds the TS at `--from <ref>` (or the pinned one, `--from-pin`) in a
- * temporary detached worktree, or uses `--from-dir`, an already built clean checkout, and packs it.
+ * Parses and validates the `legacy` options.
+ * @param {string[]} argv
+ * @returns {{ from?: string, fromDir?: string, fromPin: boolean, fromFrozen: boolean, out: string, version?: string, writePin: boolean, pinOut?: string }}
  */
-function legacyCommand(argv) {
-  const opts = { from: undefined, fromDir: undefined, fromPin: false, out: undefined, version: undefined, writePin: false, pinOut: undefined };
+export function parseLegacyArgs(argv) {
+  const opts = { from: undefined, fromDir: undefined, fromPin: false, fromFrozen: false, out: undefined, version: undefined, writePin: false, pinOut: undefined };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--write-pin") {
@@ -393,6 +404,10 @@ function legacyCommand(argv) {
     }
     if (flag === "--from-pin") {
       opts.fromPin = true;
+      continue;
+    }
+    if (flag === "--from-frozen") {
+      opts.fromFrozen = true;
       continue;
     }
     const value = argv[++i];
@@ -405,9 +420,21 @@ function legacyCommand(argv) {
     else throw new Error(`unknown option ${flag}`);
   }
   if (opts.out === undefined) throw new Error("--out is required");
-  if ([opts.from !== undefined, opts.fromDir !== undefined, opts.fromPin].filter(Boolean).length !== 1) {
-    throw new Error("exactly one of --from <ref>, --from-dir <path> or --from-pin is required");
+  if ([opts.from !== undefined, opts.fromDir !== undefined, opts.fromPin, opts.fromFrozen].filter(Boolean).length !== 1) {
+    throw new Error("exactly one of --from <ref>, --from-dir <path>, --from-pin or --from-frozen is required");
   }
+  if (opts.fromFrozen && opts.writePin) throw new Error("--from-frozen never publishes: drop --write-pin");
+  if (opts.fromFrozen && opts.version !== undefined) throw new Error("--from-frozen takes the version of packages/cli/package.json; drop --version");
+  return opts;
+}
+
+/**
+ * `legacy` subcommand: builds the TS at `--from <ref>` (or the pinned one, `--from-pin`) in a
+ * temporary detached worktree, or uses `--from-dir`, an already built clean checkout, and packs it.
+ * `--from-frozen` packs the prepared frozen tree instead (see the header).
+ */
+function legacyCommand(argv) {
+  const opts = parseLegacyArgs(argv);
   const pinned = opts.fromPin ? legacyPin() : undefined;
   if (pinned !== undefined) {
     if (opts.version !== undefined) throw new Error("--from-pin takes the pinned version; drop --version");
@@ -419,7 +446,12 @@ function legacyCommand(argv) {
 
   let result;
   let commit;
-  if (opts.fromDir !== undefined) {
+  if (opts.fromFrozen) {
+    const frozen = prepare();
+    commit = frozen.commit;
+    const { version } = JSON.parse(readFileSync(join(REPO_ROOT, "packages", "cli", "package.json"), "utf8"));
+    result = buildLegacy({ root: frozen.root, out: opts.out, version });
+  } else if (opts.fromDir !== undefined) {
     assertCleanCheckout(capture("git", ["status", "--porcelain"], opts.fromDir), opts.fromDir);
     commit = capture("git", ["rev-parse", "HEAD"], opts.fromDir);
     result = buildLegacy({ root: opts.fromDir, out: opts.out, version: opts.version });
@@ -596,6 +628,7 @@ const USAGE = `usage: node scripts/js/dist-assemble.mjs --out <dir> --binary lin
        node scripts/js/dist-assemble.mjs legacy --from <ref> --out <dir> [--version <v>] [--write-pin] [--pin-out <file>]
        node scripts/js/dist-assemble.mjs legacy --from-dir <built checkout> --out <dir> ...
        node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir> ...
+       node scripts/js/dist-assemble.mjs legacy --from-frozen --out <dir> [--pin-out <file>]
        node scripts/js/dist-assemble.mjs check-pin
   -h, --help  print this text and exit`;
 
