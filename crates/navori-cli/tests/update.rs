@@ -3,9 +3,10 @@
 //!
 //! The registry is a local HTTP server reached through `NAVORI_NPM_REGISTRY` (Rust-only and
 //! test-only: the TS does not read it). `npm` and `npx` are scripts on a minimal `PATH` that
-//! record their argv, directory and `NAVORI_UPDATE_REEXEC`. `refresh` is not native yet: it
-//! reaches a decoy TS CLI (`NAVORI_TS_CLI`) that records its argv the same way, so every
-//! assertion about what `refresh` received is also one about the path it took.
+//! record their argv, directory and `NAVORI_UPDATE_REEXEC`. `refresh`
+//! without an install runs natively in this process (spec 0068), so those tests assert its output
+//! and what it left on disk. The decoy TS CLI (`NAVORI_TS_CLI`) records its argv as well: a call
+//! to it there would be a delegation.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -89,7 +90,7 @@ impl Registry {
     }
 }
 
-/// A repo, a `bin` with the fake `npm` and `npx`, a decoy TS CLI standing for `refresh`.
+/// A repo, a `bin` with the fake `npm` and `npx`, a decoy TS CLI that records delegations.
 struct World {
     root: PathBuf,
     repo: PathBuf,
@@ -244,6 +245,15 @@ impl World {
             .collect()
     }
 
+    fn config(&self) -> String {
+        fs::read_to_string(self.repo.join("navori.config.json")).unwrap_or_default()
+    }
+
+    /// Whether `refresh` rendered the harness here.
+    fn rendered(&self) -> bool {
+        self.repo.join("CLAUDE.md").exists()
+    }
+
     fn cwd_arg(&self) -> String {
         self.repo.display().to_string()
     }
@@ -276,10 +286,10 @@ fn update_is_native_with_its_five_flags() -> TestResult {
 
 // Covers: R5
 #[test]
-fn a_current_cli_says_so_and_refreshes_through_the_existing_path() -> TestResult {
+fn a_current_cli_says_so_and_refreshes_in_this_process() -> TestResult {
     let w = World::new("current", CONFIG_EN, Some(NPM_PROJECT))?;
     let registry = Registry::version(CURRENT)?;
-    let run = w.run(&["update"], &registry.url, &[])?;
+    let run = w.run(&["update", "--yes"], &registry.url, &[])?;
     assert_eq!(run.code, 0, "{}", run.stdout);
     assert!(
         run.stdout
@@ -293,25 +303,28 @@ fn a_current_cli_says_so_and_refreshes_through_the_existing_path() -> TestResult
         run.stdout
     );
     assert_eq!(registry.hits(), 1);
-    // `refresh` is the one call, in this process: no npm, no REEXEC variable.
-    assert_eq!(
-        w.calls(),
-        [format!(
-            "decoy.sh refresh --cwd {} | cwd={} reexec=",
-            w.cwd_arg(),
-            w.cwd_arg()
-        )]
-    );
+    // No npm and no TS: `refresh` is native, and `--yes` reached it.
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    assert!(run.stdout.contains("┌  navori refresh\n"), "{}", run.stdout);
+    assert!(w.rendered());
     Ok(())
 }
 
 // Covers: R5
 #[test]
 fn the_exit_code_of_refresh_is_the_commands_own() -> TestResult {
-    let w = World::new("refresh-code", CONFIG_EN, None)?;
+    // The npm project is a config drift, and there is no terminal to ask about it.
+    let w = World::new("refresh-code", CONFIG_EN, Some(NPM_PROJECT))?;
     let registry = Registry::version(CURRENT)?;
-    let run = w.run(&["update"], &registry.url, &[("TS_EXIT", "7")])?;
-    assert_eq!(run.code, 7, "{}", run.stdout);
+    let run = w.run(&["update"], &registry.url, &[])?;
+    assert_eq!(run.code, 1, "{}", run.stdout);
+    assert!(
+        run.stdout
+            .contains("There is no interactive terminal to ask on"),
+        "{}",
+        run.stdout
+    );
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
     Ok(())
 }
 
@@ -330,11 +343,15 @@ fn offline_says_so_in_the_repos_language_and_refreshes() -> TestResult {
     ] {
         let w = World::new("offline", config, Some(NPM_PROJECT))?;
         // Nothing listens on port 1.
-        let run = w.run(&["update"], "http://127.0.0.1:1/navori/latest", &[])?;
+        let run = w.run(
+            &["update", "--yes"],
+            "http://127.0.0.1:1/navori/latest",
+            &[],
+        )?;
         assert_eq!(run.code, 0, "{}", run.stdout);
         assert!(run.stdout.contains(line), "{}", run.stdout);
-        assert_eq!(w.calls().len(), 1, "{:?}", w.calls());
-        assert!(w.calls()[0].starts_with("decoy.sh refresh --cwd "));
+        assert!(w.calls().is_empty(), "{:?}", w.calls());
+        assert!(w.rendered());
     }
     Ok(())
 }
@@ -356,16 +373,8 @@ fn a_version_that_is_older_or_unreadable_never_installs() -> TestResult {
         let registry = Registry::serving(body)?;
         let run = w.run(&["update", "--yes"], &registry.url, &[])?;
         assert_eq!(run.code, 0, "{body}: {}", run.stdout);
-        let calls = w.calls();
-        assert!(
-            calls.iter().all(|c| !c.starts_with("npm ")),
-            "{body}: {calls:?}"
-        );
-        assert_eq!(calls.len(), 1, "{body}: {calls:?}");
-        assert!(
-            calls[0].starts_with("decoy.sh refresh"),
-            "{body}: {calls:?}"
-        );
+        assert!(w.calls().is_empty(), "{body}: {:?}", w.calls());
+        assert!(w.rendered(), "{body}");
     }
     Ok(())
 }
@@ -422,7 +431,7 @@ fn dry_run_and_config_only_are_forwarded_and_do_not_prevent_the_install() -> Tes
         ]
     );
     // And up to date, they reach the in-process refresh.
-    let w = World::new("forward-current", CONFIG_EN, None)?;
+    let w = World::new("forward-current", CONFIG_EN, Some(NPM_PROJECT))?;
     let registry = Registry::version(CURRENT)?;
     let run = w.run(
         &["update", "--dry-run", "--config-only"],
@@ -430,13 +439,16 @@ fn dry_run_and_config_only_are_forwarded_and_do_not_prevent_the_install() -> Tes
         &[],
     )?;
     assert_eq!(run.code, 0, "{}", run.stdout);
-    assert_eq!(
-        w.calls(),
-        [format!(
-            "decoy.sh refresh --cwd {0} --dry-run --config-only | cwd={0} reexec=",
-            w.cwd_arg()
-        )]
+    // Without `--dry-run`, the drift would stop for lack of a terminal. The next test covers
+    // `--config-only`.
+    assert!(
+        run.stdout.contains("Config drift detected"),
+        "{}",
+        run.stdout
     );
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    assert_eq!(w.config(), CONFIG_EN);
+    assert!(!w.rendered());
     Ok(())
 }
 
@@ -634,16 +646,16 @@ fn the_reexec_variable_goes_straight_to_refresh_without_asking_the_registry() ->
         &[("NAVORI_UPDATE_REEXEC", "1")],
     )?;
     assert_eq!(run.code, 0, "{}", run.stdout);
-    assert!(run.stdout.is_empty(), "no intro, no log: {}", run.stdout);
-    assert_eq!(registry.hits(), 0);
-    let cwd = w.cwd_arg();
-    // The in-process refresh runs in this very process, so it sees the variable the caller set.
-    assert_eq!(
-        w.calls(),
-        [format!(
-            "decoy.sh refresh --cwd {cwd} --yes --config-only | cwd={cwd} reexec=1"
-        )]
+    assert!(
+        run.stdout.starts_with("┌  navori refresh\n"),
+        "no intro, no log: {}",
+        run.stdout
     );
+    assert_eq!(registry.hits(), 0);
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    // `--yes` wrote the config and `--config-only` rendered nothing.
+    assert_ne!(w.config(), CONFIG_EN);
+    assert!(!w.rendered());
     // With `--cli-only` there is nothing left to do.
     let w = World::new("reexec-env-cli-only", CONFIG_EN, Some(NPM_PROJECT))?;
     let run = w.run(
@@ -660,12 +672,18 @@ fn the_reexec_variable_goes_straight_to_refresh_without_asking_the_registry() ->
 
 // Covers: R5
 #[test]
-fn a_directory_that_does_not_exist_still_updates_in_the_default_language() -> TestResult {
+fn a_directory_that_does_not_exist_reports_in_the_default_language_and_refresh_fails() -> TestResult
+{
     let w = World::new("no-dir", CONFIG_EN, None)?;
     let registry = Registry::version(CURRENT)?;
     let run = w.run(&["update", "--cwd", "nope"], &registry.url, &[])?;
-    assert_eq!(run.code, 0, "{}", run.stdout);
+    assert_eq!(run.code, 1, "{}", run.stdout);
     assert!(run.stdout.contains("está al día"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("Directorio no encontrado"),
+        "{}",
+        run.stdout
+    );
     Ok(())
 }
 
