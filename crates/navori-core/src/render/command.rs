@@ -66,7 +66,9 @@ use crate::render::report::{
     status_symbol, unchanged_engine_files, written,
 };
 use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
-use crate::render::trimmed::{empty_dirs_to_sweep, plan_trimmed_workspace, present_trimmed_paths};
+use crate::render::trimmed::{
+    empty_dirs_to_sweep, is_trimmed_harness, plan_trimmed_workspace, present_trimmed_paths,
+};
 use crate::render::workspace_skills::{
     DecideInput, DecisionRoot, DecisionWorkspace, HoistUnit, HoistedSkill, PlannedSkill, RootHoist,
     SkillEngine, SkillKind, WorkspaceHarness, WorkspaceSkillDecision, WorkspaceSkillsOption, WsRef,
@@ -305,7 +307,7 @@ pub struct WorkspacePlan {
     pub extra_engines: Vec<ExtraEngine>,
     /// The Claude commit's backup.
     pub backup_path: Option<String>,
-    /// `trimmed`: files `workspaceHarness: "minimal"` no longer writes here, removed (or to be).
+    /// `trimmed`: files `workspaceHarness: "minimal"` or `"root"` no longer writes here, removed (or to be).
     pub trimmed: Vec<String>,
     /// `trimmedKept`: files in the trimmed paths that navori did not write, then the engine's
     /// kept skill copies.
@@ -1243,6 +1245,51 @@ fn decide_engine_skills(
     })
 }
 
+/// `reportBlockedHoists` and `reportBlockedCodexHoists` (`render.ts:560-590`): which of the
+/// workspace's hoists the root refused, because the root path is not untouched navori output. The
+/// warning rides the workspace's Claude result and its Codex summary, the latter naming
+/// `.agents/skills`.
+fn report_blocked_hoists(
+    claude: Option<&EngineDecision>,
+    codex: Option<&EngineDecision>,
+    workspace: &str,
+    target: &mut TargetPlan,
+    lang: Lang,
+) {
+    if let (Some(decision), Some(plan)) = (claude, target.claude.as_mut()) {
+        for blocked in decision
+            .decision
+            .blocked
+            .iter()
+            .filter(|b| b.workspace == workspace)
+        {
+            plan.warnings.push(i18n::hoist_blocked(
+                lang,
+                &blocked.id,
+                blocked.reason.as_str(),
+            ));
+        }
+    }
+    let summary = target
+        .extra_engines
+        .iter_mut()
+        .find(|e| e.engine == "codex")
+        .and_then(|e| e.codex.as_mut());
+    if let (Some(decision), Some(codex)) = (codex, summary) {
+        for blocked in decision
+            .decision
+            .blocked
+            .iter()
+            .filter(|b| b.workspace == workspace)
+        {
+            codex.warnings.push(
+                i18n::hoist_blocked(lang, &blocked.id, blocked.reason.as_str())
+                    .replace(".claude/skills", ".agents/skills"),
+            );
+        }
+    }
+}
+
 /// The target's `commit()`: Claude, then each other engine in config order, each with its own
 /// backup (left in its [`ExtraEngine::backup_path`]). Returns Claude's backup and the real
 /// writes across every engine.
@@ -1403,17 +1450,19 @@ pub fn run_render(
         WorkspaceMode::Only(name) => Some(name.as_str()),
         _ => None,
     };
-    // `full` and `minimal` are the harnesses a workspace is rendered under here; `root` delegates.
+    // `full`, `minimal` and `root` are the harnesses a workspace is rendered under here.
     let declared = if options.workspaces == WorkspaceMode::Refuse {
         Vec::new()
     } else {
         enabled_workspaces(&config.data)
     };
     let mode = workspace_harness(&config.data);
-    if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal") {
+    if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal" | "root") {
         return Err(RenderError::Delegate);
     }
-    let minimal = mode == "minimal";
+    // `isTrimmedHarness`: `minimal` and `root` both drop what a workspace inherits.
+    let trimmed_mode = is_trimmed_harness(&config.data);
+    let harness_scope = WorkspaceHarness::parse(&mode);
     let all_declared = declared.clone();
     // `snapshotBudget` of the root and EVERY declared workspace, present or not, before anything
     // is written (`render.ts:1296-1307`); an apply compares it with the files it rendered.
@@ -1468,7 +1517,8 @@ pub fn run_render(
     // `minimal` as it was, so only Claude decides here. A `--workspace` run under `full` has
     // nothing to ask: no root is rendered and nothing is omitted.
     let has_claude = engines(&config.data).iter().any(|e| e == "claude");
-    let claude_decision = if has_claude && !existing.is_empty() && (minimal || only.is_none()) {
+    let claude_decision = if has_claude && !existing.is_empty() && (trimmed_mode || only.is_none())
+    {
         Some(decide_engine_skills(
             SkillEngine::Claude,
             view,
@@ -1482,10 +1532,11 @@ pub fn run_render(
         None
     };
     // Codex asks in every mode, but `minimal` is `full` for it: under both only the dirs a previous
-    // hoist may have left are named, for the root to judge (`rootPruneCandidates`). A `--workspace`
-    // run renders no root and omits nothing, so it has nothing to ask.
+    // hoist may have left are named, for the root to judge (`rootPruneCandidates`). Under `root` a
+    // `--workspace` run also asks (`rootRendered: false`): the workspace drops what the root holds.
     let has_codex = engines(&config.data).iter().any(|e| e == "codex");
-    let codex_decision = if has_codex && !existing.is_empty() && only.is_none() {
+    let codex_decision = if has_codex && !existing.is_empty() && (only.is_none() || mode == "root")
+    {
         Some(decide_engine_skills(
             SkillEngine::Codex,
             view,
@@ -1493,7 +1544,7 @@ pub fn run_render(
             repo_root,
             &existing,
             &all_declared,
-            true,
+            only.is_none(),
         )?)
     } else {
         None
@@ -1530,11 +1581,18 @@ pub fn run_render(
         None => existing,
     };
     for (workspace, cwd, ws_config, context) in targets {
-        let ws_options = if minimal {
+        let ws_options = if trimmed_mode {
             RenderOptions {
-                harness_scope: Some(WorkspaceHarness::Minimal),
+                harness_scope,
                 workspace_skills: Some(WorkspaceSkillsOption {
                     omitted: claude_decision
+                        .as_ref()
+                        .map(|d| d.omitted_of(&workspace.path))
+                        .unwrap_or_default(),
+                    prune: true,
+                }),
+                codex_workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: codex_decision
                         .as_ref()
                         .map(|d| d.omitted_of(&workspace.path))
                         .unwrap_or_default(),
@@ -1552,7 +1610,7 @@ pub fn run_render(
             context: Some(&context),
         };
         let target = plan_target(&DiskView(&cwd), &ws_config, &scope, &ws_options)?;
-        if minimal {
+        if trimmed_mode {
             // A verdict the port cannot give delegates while the disk is untouched.
             let present = present_trimmed_paths(&cwd);
             plan_trimmed_workspace(&cwd, &present, &ws_config.data)
@@ -1596,10 +1654,18 @@ pub fn run_render(
             applied.real_writes += writes;
         }
         append_codex_trust_hints_at(&ws.config, repo_root, &ws.cwd, &mut ws.target.extra_engines)?;
+        // `commit()` ends with the trust hint; the blocked hoists are said after it.
+        report_blocked_hoists(
+            claude_decision.as_ref(),
+            codex_decision.as_ref(),
+            &ws.workspace.name,
+            &mut ws.target,
+            lang,
+        );
         // AFTER every engine rendered, so a run that fails to write never deletes (0018 R4).
         let mut trimmed = Vec::new();
         let mut trimmed_kept = Vec::new();
-        if minimal {
+        if trimmed_mode {
             let present = present_trimmed_paths(&ws.cwd);
             let plan = plan_trimmed_workspace(&ws.cwd, &present, &ws.config.data)
                 .map_err(|_| RenderError::Delegate)?;

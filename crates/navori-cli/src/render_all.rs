@@ -5,9 +5,9 @@
 //!
 //! 1. **Silent pre-pass.** The registry is read and, with `--prune`, the post-prune list is
 //!    *computed* (not written). Every listed repo that exists and has a config is admitted like a
-//!    single-repo `render` and planned in preview. A monorepo with `workspaceHarness: root`, a
-//!    config the native cannot reproduce (including one the TS would report as zod-invalid), a
-//!    delegating plan, an unusable `HOME` or an unmodeled registry hands the WHOLE run to the TS
+//!    single-repo `render` and planned in preview. A monorepo renders natively under any
+//!    `workspaceHarness` (`full`, `minimal`, `root`); a config the native cannot reproduce
+//!    (including one the TS would report as zod-invalid), a delegating plan, an unusable `HOME` or an unmodeled registry hands the WHOLE run to the TS
 //!    before any output or effect. Missing repos and repos without a config are rows, not
 //!    delegations.
 //! 2. **Run.** Prune the registry (the same list the pre-pass planned; any difference delegates),
