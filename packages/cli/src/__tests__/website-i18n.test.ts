@@ -6,6 +6,14 @@ import pkg from "../../package.json";
 import { pathToFileURL } from "node:url";
 
 const root = resolve(import.meta.dirname, "../../../..");
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+// Loaded by computed URL: a static import would pull the root script under this package's rootDir.
+const { AREAS } = (await import(
+  pathToFileURL(resolve(root, "scripts", "js", "rust-areas.mjs")).href
+)) as {
+  AREAS: Record<string, { commands: string[] }>;
+};
+const areaCommands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
 type Lang = "en" | "es" | "zh-CN";
 type UIKey = string;
 interface CommandDoc {
@@ -176,12 +184,7 @@ describe("locale routing and navigation", () => {
 describe("complete locale content", () => {
   // Covers: R3, R11
   it("requires every locale key and preserves command flags, usage and examples", () => {
-    const registry = read("packages/cli/src/cli.ts").match(
-      /subCommands:\s*\{([\s\S]*?)\n\s*\},/,
-    )?.[1];
-    expect(registry).toBeDefined();
-    const registered = [...registry!.matchAll(/^\s*([a-z][\w-]*)\s*:/gm)].map((match) => match[1]);
-    expect([...commandOrder].sort()).toEqual(registered.sort());
+    expect([...commandOrder].sort()).toEqual([...areaCommands].sort());
     for (const lang of localeOrder) {
       expect(Object.keys(ui[lang]).sort()).toEqual(Object.keys(ui.en).sort());
       expect(Object.values(ui[lang]).every((value) => value.trim().length > 0)).toBe(true);

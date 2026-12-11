@@ -97,6 +97,7 @@ const load = async <T>(name: string): Promise<T> =>
 const cutover = await load<Cutover>("cutover-check.mjs");
 const post = await load<PostCutover>("post-cutover-check.mjs");
 const areas = await load<Areas>("rust-areas.mjs");
+const frozen = await load<{ frozenRoot: () => string }>("frozen-ts.mjs");
 
 /** A cutover-ready input: everything declared, active, measured and within budget. */
 const ready = (): Input => ({
@@ -679,7 +680,12 @@ describe("cutover-check (spec 0062 T8)", () => {
 
   // Covers: R20, R24
   it("el árbol de corte delega solo la lista permanente y no conserva la suite TS", async () => {
-    const { main } = await import("../cli.ts");
+    // The command tree of the frozen TS (target/frozen-ts), not the working tree's cli.ts.
+    const { main } = (await import(
+      /* @vite-ignore */ pathToFileURL(
+        join(frozen.frozenRoot(), "packages", "cli", "src", "cli.ts"),
+      ).href
+    )) as { main: unknown };
     const manifest = JSON.parse(
       readFileSync(join(root, "crates", "ported.json"), "utf8"),
     ) as Input["manifest"];
