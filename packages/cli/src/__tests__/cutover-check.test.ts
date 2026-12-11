@@ -67,6 +67,7 @@ interface PostCutover {
   postCutoverHost: (env: Record<string, string | undefined>) => "ci" | "reference";
   stepInvocations: (step: { args: string[]; sharded?: boolean }, shards: number) => string[][];
   TS_ORACLE_CRATE: string;
+  cargoTestArgs: (env: Record<string, string | undefined>) => string[];
   ORACLE_SHARDS: number;
   ORACLE_MAX_SHARDS: number;
   postCutoverOk: (
@@ -724,5 +725,12 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(checks).not.toMatch(/check:size|typecheck|\bbun run --filter navori lint/);
     const cargoTest = post.STEPS.find((s) => s.name === "cargo test");
     expect(cargoTest?.args).toEqual(expect.arrayContaining(["test", "--workspace", "--locked"]));
+    // CI opts into nextest for the same scope; the job sets the flag on the post-cutover step.
+    expect(post.cargoTestArgs({ NAVORI_NEXTEST: "1" })).toEqual([
+      "nextest",
+      "run",
+      ...post.cargoTestArgs({}).slice(1),
+    ]);
+    expect(checks).toMatch(/NAVORI_NEXTEST: "1"\n\s+run: bun run check:post-cutover/);
   });
 });

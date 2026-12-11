@@ -1,0 +1,16 @@
+# cargo-nextest runs every test in its own process and every test binary at once, where `cargo test`
+# runs the binaries one after another (24 min of the 27 in Rust/quality, 10 of the 13 in `checks`).
+# CI opts in (it installs nextest; NAVORI_NEXTEST=1 for check:post-cutover); `cargo test` keeps
+# working locally.
+
+[profile.default]
+fail-fast = false
+
+# A pseudo-terminal under load misses its read deadlines (tty_doctor flaked on a busy host), so the
+# PTY suites run one test at a time while everything else runs in parallel.
+[test-groups]
+pty = { max-threads = 1 }
+
+[[profile.default.overrides]]
+filter = "binary(prompts_pty) | binary(render_pty)"
+test-group = "pty"
