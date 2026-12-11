@@ -17,7 +17,6 @@ ignores:
   - "packages/cli/src/lib/audit/__tests__/discovery.test.ts" # transcript cwd data
   - "packages/cli/src/lib/audit/__tests__/parse.test.ts" # transcript cwd data
   - "packages/cli/src/lib/audit/__tests__/paths.test.ts" # path-resolution inputs, never created
-  - "packages/cli/src/lib/audit/__tests__/snapshot.test.ts" # transcript cwd data
   - "packages/cli/src/lib/diagnose/__tests__/source-classify.test.ts" # classification path fixtures
   - "packages/cli/src/lib/workspace/__tests__/workspace-link.test.ts" # symlink target strings, not on disk
 rule:

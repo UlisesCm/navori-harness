@@ -1651,6 +1651,48 @@
         "packages/cli/src/commands/__tests__/render-provenance.test.ts"
       ],
       "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `audit` command is deleted from cli.ts with lib/audit/collect.ts, lib/audit/snapshot.ts and lib/primitives/args.ts, which only it reached; `navori audit` runs from the frozen navori-legacy and the Rust binary. The rest of lib/audit stays with its tests (Pi first-class-audit reaches it).",
+      "paths": [
+        "packages/cli/src/commands/__tests__/audit.test.ts",
+        "packages/cli/src/commands/__tests__/audit-collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/snapshot.test.ts",
+        "packages/cli/src/lib/audit/__tests__/cross-host-regression.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/args.test.ts"
+      ],
+      "uncovered": [
+        "#763",
+        "0053:R2",
+        "R1",
+        "R10",
+        "R11",
+        "R13",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R2",
+        "R20",
+        "R21",
+        "R22",
+        "R3",
+        "R4",
+        "R43",
+        "R5",
+        "R6",
+        "R61",
+        "R62",
+        "R68",
+        "R69",
+        "R7",
+        "R71",
+        "R8",
+        "R9"
+      ]
     }
   ]
 }

@@ -27,6 +27,7 @@ const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as { cases: Surface
  * cases that print the whole command list (`--help`, unknown command) differ by design.
  */
 const LEFT_TS = new Set([
+  "audit",
   "master",
   "codex",
   "workspace",

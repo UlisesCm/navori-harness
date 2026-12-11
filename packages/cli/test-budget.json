@@ -17,11 +17,6 @@
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 58269, 65446, 58517 ms; max × 1.25 rounded up to 5 s"
     },
     {
-      "file": "src/commands/__tests__/audit.test.ts",
-      "ms": 40000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 24775, 28803, 26666 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
       "file": "src/commands/__tests__/render-workspace-harness.test.ts",
       "ms": 35000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 27088, 12551, 13284 ms; max × 1.25 rounded up to 5 s"
