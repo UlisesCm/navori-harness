@@ -53,6 +53,17 @@
       "native": true
     },
     {
+      "id": "fresh-init:add-no-terminal-no-yes",
+      "fixture": "fresh-init",
+      "setup": [
+        { "write": ".bin/brew", "content": "#!/bin/sh\nexit 0\n", "mode": 493 }
+      ],
+      "args": ["add", "tgrep"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true,
+      "known": { "issue": "spec 0069 (0067 R4 convention)", "kinds": ["exit", "stdout"], "why": "Without a terminal on stdin and without --yes Rust does not ask the install question and does not read the pipe: it leaves the plugin registered and rendered and exits 1 naming --yes; the frozen TS asks anyway and ends on the closed input. Same convention as remove (0067 R4); Rust is right." }
+    },
+    {
       "id": "fresh-init:add-yes-install-ok",
       "fixture": "fresh-init",
       "setup": [
