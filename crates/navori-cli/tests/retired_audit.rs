@@ -13,7 +13,6 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
-const TAG: &str = "v0.13.1";
 type TestResult = Result<(), Box<dyn Error>>;
 
 mod support;
@@ -169,21 +168,30 @@ fn any_argv_exits_one_with_one_stderr_line_and_touches_nothing() -> TestResult {
     Ok(())
 }
 
-/// `git show <tag>:<path>`, failing loudly: a missing tag would turn the tests below into
-/// vacuous passes.
+/// `path` as v0.13.1 shipped it: read from the frozen TS tree (`$NAVORI_FROZEN_TS`, else the
+/// pin's tree under `target/frozen-ts/`), the pin of `packaging/legacy.json`, which is v0.13.1.
+/// CI checks out without tags but always prepares that tree. Fails loudly: a missing file would
+/// turn the tests below into vacuous passes.
 fn tagged(path: &str) -> Result<String, Box<dyn Error>> {
-    let out = Command::new("git")
-        .args(["show", &format!("{TAG}:{path}")])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()?;
-    if !out.status.success() {
-        return Err(format!(
-            "cannot read {path} at {TAG} ({}); fetch the tags (git fetch --tags)",
-            String::from_utf8_lossy(&out.stderr).trim()
+    let root = match std::env::var_os("NAVORI_FROZEN_TS") {
+        Some(root) => PathBuf::from(root),
+        None => {
+            let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let pin: serde_json::Value = serde_json::from_str(&fs::read_to_string(
+                workspace.join("packaging/legacy.json"),
+            )?)?;
+            let commit = pin["commit"].as_str().ok_or("legacy.json has no commit")?;
+            workspace.join("target/frozen-ts").join(commit)
+        }
+    };
+    let file = root.join(path);
+    fs::read_to_string(&file).map_err(|e| {
+        format!(
+            "cannot read {} ({e}): run `bun run frozen-ts` (or set NAVORI_FROZEN_TS)",
+            file.display()
         )
-        .into());
-    }
-    Ok(String::from_utf8(out.stdout)?)
+        .into()
+    })
 }
 
 /// What an old hook run left behind.
