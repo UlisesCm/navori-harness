@@ -964,10 +964,12 @@ fn registry_of(entries: &[String]) -> String {
 fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResult {
     let world = All::new("delegates")?;
     let good = world.repo("good", Some(CONFIG))?;
+    // A monorepo under `root` renders natively now; what still delegates is a plan the port cannot
+    // give: `localSkills` without Claude has no engine to attach its warning to.
     let mono = world.repo(
         "mono",
         Some(
-            r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"root"}}"#,
+            r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","project":{"localSkills":["mine"]},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"root"}}"#,
         ),
     )?;
     let gone = world.repos.join("gone");

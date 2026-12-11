@@ -266,6 +266,9 @@ pub struct PlanOptions {
     pub harness_scope: Option<crate::render::workspace_skills::WorkspaceHarness>,
     /// `options.workspaceSkills`: the skills this target no longer writes (spec 0043).
     pub workspace_skills: Option<crate::render::workspace_skills::WorkspaceSkillsOption>,
+    /// `options.rootHoist`: what the root writes and may prune on the workspaces' behalf (set on
+    /// the root target of a render only).
+    pub root_hoist: Option<crate::render::workspace_skills::RootHoist>,
 }
 
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {

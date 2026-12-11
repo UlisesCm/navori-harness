@@ -18,6 +18,7 @@ pub mod codex_hooks;
 pub mod codex_orphans;
 pub mod codex_policies;
 pub mod codex_profile;
+pub mod codex_root_scope;
 pub mod codex_rules;
 pub mod codex_skills;
 pub mod codex_trust;

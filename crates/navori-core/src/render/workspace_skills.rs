@@ -9,9 +9,16 @@
 //! [`PendingRemoval`] — the one deleter stays [`crate::commit`], and the authorship rules are those
 //! of [`crate::render::removable`].
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
+use crate::js_json::JsValue;
 use crate::render::collect::RepoView;
+use crate::render::frontmatter::{
+    format_frontmatter_field, get_frontmatter_field, parse_frontmatter_fields, split_frontmatter,
+};
+use crate::render::harness_plan::PlannedUnit;
+use crate::render::interpolate::sanitize_project_value;
 use crate::render::removable::{
     Authorship, KeepReason, Pristine, navori_authorship, navori_authorship_pristine,
 };
@@ -130,6 +137,134 @@ pub struct HoistedSkill<C> {
     pub config: C,
     /// Set only for `slug-id`: the workspace name, for the description prefix.
     pub workspace_name: Option<String>,
+}
+
+/// `SKILL_LISTING_CHAR_CAP` (`lib/assets/skill-meta.ts:145`): what Claude Code's skill listing
+/// keeps of `description` plus `when_to_use`.
+pub const SKILL_LISTING_CHAR_CAP: usize = 1536;
+
+/// `hoistedPlannedSkill` plus what the root needs to render it: the skill as the root writes it
+/// (`id` is both its directory and its managed id) and the config of the workspace it comes from.
+#[derive(Debug, Clone)]
+pub struct HoistUnit {
+    /// Final directory name and marker id at the root.
+    pub id: String,
+    /// The source skill with `id` and `managed_id` set to [`HoistUnit::id`].
+    pub unit: PlannedUnit,
+    /// Effective config of the source workspace, which the bytes render under.
+    pub config: JsValue,
+    /// Set only for `slug-id`: the workspace name, for the description prefix.
+    pub workspace_name: Option<String>,
+}
+
+/// `options.rootHoist` of the engines of the root target.
+#[derive(Debug, Clone, Default)]
+pub struct RootHoist {
+    /// What the root writes on behalf of the workspaces.
+    pub skills: Vec<HoistUnit>,
+    /// Root dirs a previous hoist may have left, which the root prunes when pristine.
+    pub prune_candidates: Vec<HoistUnit>,
+}
+
+/// `hoistTransform` (`workspace-skills.ts:326-349`): the asset-text rewrite that turns a
+/// workspace's skill into the root's `slug-id` variant. `name` becomes the final name and
+/// `description` gains the workspace as a prefix, trimmed so it stays inside the listing cap.
+///
+/// Lengths and cuts count UTF-16 units, like JS. A cut that would split a surrogate pair leaves a
+/// lone surrogate in JS, which Node writes as U+FFFD: the port does not model it, so
+/// [`HoistTransform::delegated`] turns true and the caller delegates before any write.
+#[derive(Debug)]
+pub struct HoistTransform {
+    id: String,
+    prefix: String,
+    cut_pair: Cell<bool>,
+}
+
+impl HoistTransform {
+    /// `hoistTransform(h)`; `None` for a skill hoisted under its original id, which needs no
+    /// rewrite.
+    #[must_use]
+    pub fn new(id: &str, workspace_name: Option<&str>) -> Option<Self> {
+        let name = workspace_name?;
+        Some(Self {
+            id: id.to_owned(),
+            prefix: format!("[{}] ", sanitize_project_value(name)),
+            cut_pair: Cell::new(false),
+        })
+    }
+
+    /// Rewrites `text`; a text without frontmatter comes back as it is.
+    #[must_use]
+    pub fn apply(&self, text: &str) -> String {
+        let split = split_frontmatter(text);
+        if split.frontmatter.is_empty() {
+            return text.to_owned();
+        }
+        let original = get_frontmatter_field(split.frontmatter, "description").unwrap_or_default();
+        let when_to_use =
+            get_frontmatter_field(split.frontmatter, "when_to_use").unwrap_or_default();
+        let units = |s: &str| s.encode_utf16().count();
+        let room = SKILL_LISTING_CHAR_CAP
+            .saturating_sub(units(&when_to_use))
+            .saturating_sub(units(&self.prefix));
+        let description = if units(&original) > room {
+            let kept: Vec<u16> = original
+                .encode_utf16()
+                .take(room.saturating_sub(1))
+                .collect();
+            if kept.last().is_some_and(|u| (0xD800..0xDC00).contains(u)) {
+                self.cut_pair.set(true);
+            }
+            format!("{}\u{2026}", String::from_utf16_lossy(&kept))
+        } else {
+            original
+        };
+        // `{ ...fields, name, description }`: own keys keep their place, new ones go last.
+        let mut next: Vec<(String, String)> = parse_frontmatter_fields(split.frontmatter)
+            .entries()
+            .to_vec();
+        for (key, value) in [
+            ("name", self.id.clone()),
+            ("description", format!("{}{description}", self.prefix)),
+        ] {
+            match next.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = value,
+                None => next.push((key.to_owned(), value)),
+            }
+        }
+        let rebuilt = next
+            .iter()
+            .map(|(key, value)| format_frontmatter_field(key, value))
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("---\n{rebuilt}\n---\n{}", split.body)
+    }
+
+    /// True once an [`HoistTransform::apply`] cut a surrogate pair in two.
+    #[must_use]
+    pub fn delegated(&self) -> bool {
+        self.cut_pair.get()
+    }
+
+    /// Runs `run` with the asset rewrite of the skill hoisted as `id` (`None` for one hoisted
+    /// under its original id). `None` when the rewrite cut a surrogate pair, which the caller
+    /// delegates.
+    pub fn scoped<T>(
+        id: &str,
+        workspace_name: Option<&str>,
+        run: impl FnOnce(Option<&dyn Fn(&str) -> String>) -> T,
+    ) -> Option<T> {
+        let transform = Self::new(id, workspace_name);
+        let rewrite = |text: &str| {
+            transform
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |t| t.apply(text))
+        };
+        let out = run(transform
+            .as_ref()
+            .map(|_| &rewrite as &dyn Fn(&str) -> String));
+        (!transform.as_ref().is_some_and(Self::delegated)).then_some(out)
+    }
 }
 
 /// One hoist skipped because the root path belongs to someone else.

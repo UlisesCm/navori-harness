@@ -125,6 +125,7 @@ fn claude_render_is_native_at_every_entry_point() -> Result<(), String> {
         &read,
         &root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
@@ -780,6 +781,7 @@ fn compare_sync(root: &Path, config: &str, json: bool, bulk: Option<&str>) -> Re
         &read,
         root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
@@ -1001,6 +1003,7 @@ fn compare_sync_apply(
         &read,
         root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
