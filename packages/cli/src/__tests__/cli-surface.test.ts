@@ -28,6 +28,9 @@ const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as { cases: Surface
  */
 const LEFT_TS = new Set([
   "audit",
+  "remove",
+  "adopt",
+  "sync",
   "master",
   "codex",
   "workspace",
