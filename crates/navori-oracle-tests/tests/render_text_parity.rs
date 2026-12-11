@@ -191,7 +191,7 @@ fn include_doc() -> BoxedStrategy<String> {
             "#navori:includeextract-cmd",
             "x # navori:include extract-cmd",
             "# navori:include gate-ask\r",
-            "\t# navori:include audit-log",
+            "\t# navori:include gate-trigger",
             "echo hi",
             "",
             "# navori:include",

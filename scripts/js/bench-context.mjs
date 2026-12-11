@@ -143,18 +143,12 @@ function measureTestAffected() {
 }
 
 /**
- * Materialize the neutral population from its actual policy; copying `always` hooks
- * would measure a legitimate audit-activation notice as unsolicited context.
+ * Materialize the neutral population from its actual policy: render the sandbox with its
+ * own config so no hook of another population is copied in.
  *
  * @param {ReturnType<typeof createSandbox>} sandbox
  */
 export function renderNeutralHooks(sandbox) {
-  const path = join(sandbox.project, "navori.config.json");
-  const config = JSON.parse(readFileSync(path, "utf8"));
-  config.audit = { ...config.audit, mode: "opt-in" };
-  // #1484: audit-mode hooks render only behind a flag; keep them in the neutral population.
-  config.hooks = { ...config.hooks, auditMode: true };
-  writeFileSync(path, JSON.stringify(config, null, 2));
   const run = spawnSync("node", [DIST, "render", "--apply", "--cwd", sandbox.project], {
     cwd: sandbox.project,
     env: sandbox.baseEnv,

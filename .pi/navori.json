@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "b6a9600ff8e9f02e6ea19e4fc4ae8606b6f1e1f0f04b2a931b24624c9c67419c"
+    "hash": "a9e80a66474416d65d4c4d96e47fbfbe29e399a30e56c66875902b27de73bce2"
   },
   "schemaVersion": 2,
   "agents": [
@@ -131,15 +131,6 @@
       "class": "lifecycle",
       "interactive": false,
       "timeoutMs": 12000
-    },
-    {
-      "script": "audit-mode-close",
-      "path": ".pi/navori/hooks/audit-mode-close.sh",
-      "on": "session_shutdown",
-      "scope": "parent",
-      "class": "lifecycle",
-      "interactive": false,
-      "timeoutMs": 3000
     }
   ],
   "ownedPaths": [
@@ -151,7 +142,6 @@
     ".pi/agents/scribe.md",
     ".pi/extensions/navori.ts",
     ".pi/navori.json",
-    ".pi/navori/hooks/audit-mode-close.sh",
     ".pi/navori/hooks/comment-draft-confirm.sh",
     ".pi/navori/hooks/guard-destructive.sh",
     ".pi/navori/hooks/implementer-no-markdown.sh",

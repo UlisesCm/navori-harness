@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use regex::Regex;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture;
 use crate::shell::inert::guard_segments;
@@ -520,10 +520,6 @@ fn evaluation(decision: &Decision) -> Evaluation {
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            audit: Some(AuditLabel {
-                verdict: "allow",
-                reason: "no autonomy rule matched".to_owned(),
-            }),
         },
         Decision::Deny(rule, text) => Evaluation {
             verdict: Verdict::Block,
@@ -532,10 +528,6 @@ fn evaluation(decision: &Decision) -> Evaluation {
                 "[navori] BLOCKED by autonomy-guard (rule {rule}): {text}. Do not retry: this is a block, not a timeout.\n"
             )
             .into_bytes(),
-            audit: Some(AuditLabel {
-                verdict: "block",
-                reason: (*rule).to_owned(),
-            }),
         },
         Decision::Ask(rule, text) => Evaluation {
             verdict: Verdict::Permit,
@@ -544,10 +536,6 @@ fn evaluation(decision: &Decision) -> Evaluation {
             )
             .into_bytes(),
             stderr: Vec::new(),
-            audit: Some(AuditLabel {
-                verdict: "ask",
-                reason: (*rule).to_owned(),
-            }),
         },
     }
 }
@@ -572,7 +560,6 @@ pub fn evaluate_prepared(
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            audit: None,
         });
     }
     let profile = prepared.profile();
@@ -595,10 +582,6 @@ pub fn evaluate_prepared(
     }
     let mut out = if cmd.is_empty() {
         Evaluation {
-            audit: Some(AuditLabel {
-                verdict: "skip",
-                reason: "no command".to_owned(),
-            }),
             ..evaluation(&Decision::Pass)
         }
     } else {

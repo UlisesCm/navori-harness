@@ -212,8 +212,6 @@ const HOOK_IDS: readonly string[] = [
   "routing-watch",
   "bash-outcome-watch",
   "worktree-reclaim",
-  "audit-mode-trigger",
-  "audit-mode-close",
   "master-plan-context",
   "master-accept-confirm",
   "role-guard",
