@@ -73,6 +73,12 @@ jobs:
 
       - run: rustup show active-toolchain
 
+      # check:post-cutover runs the cargo tests under nextest here (NAVORI_NEXTEST=1 below): every
+      # test binary at once instead of one after another. Config: .config/nextest.toml.
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest
+
       # Compile what check:post-cutover runs, with its exact flags, before it starts timing: R18
       # budgets the gate (900 s on CI since #1928), not a cold build (18 min uncached).
       - name: Build the Rust gate outside the R18 window
@@ -121,6 +127,8 @@ jobs:
         run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
 
       - name: Rust gate and post-cutover checks
+        env:
+          NAVORI_NEXTEST: "1"
         run: bun run check:post-cutover
 
       - if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
