@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterEach, afterAll } from "vitest";
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { runCliWithFrozenInit } from "../../__tests__/helpers/frozen-cli.ts";
 
 /**
  * The render outro must not claim "up to date" over files it refused to write.
@@ -24,11 +24,8 @@ const E2E_HOME = mkdtempSync(join(tmpdir(), "navori-outro-home-"));
 afterAll(() => rmSync(E2E_HOME, { recursive: true, force: true }));
 
 function runCli(args: string[]): { status: number; combined: string } {
-  const r = spawnSync("node", [CLI, ...args], {
-    encoding: "utf-8",
-    env: { ...process.env, HOME: E2E_HOME, NO_COLOR: "1" },
-  });
-  return { status: r.status ?? -1, combined: (r.stdout ?? "") + (r.stderr ?? "") };
+  // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
+  return runCliWithFrozenInit(CLI, args, { ...process.env, HOME: E2E_HOME, NO_COLOR: "1" });
 }
 
 /**

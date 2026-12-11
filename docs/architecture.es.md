@@ -89,7 +89,7 @@ la comparten `render`, `sync` y `doctor`, así que preview, apply y diagnóstico
 mismo plan. En Claude, `sync` no borra (`prune: false`): solo `render` poda. El destino raíz de Codex en `sync` conserva la poda de huérfanos por marcador que Codex ya tenía. Lo que el recorte borra queda
 respaldado (`navori backup`).
 
-`navori doctor` y el diagnóstico de harness obsoleto (`lib/diagnose/stale-harness.ts`)
+`navori doctor` y el diagnóstico de harness obsoleto (`crates/navori-core/src/diagnose/doctor_assets.rs`)
 tratan `minimal` y `root` como harness recortado: no reportan como faltante lo que el
 modo omite y sí reportan restos generados por navori que el modo ya no escribe. Bajo
 `full`, `doctor` agrega una nota informativa: hooks, agentes, settings y `.mcp.json` del
@@ -162,11 +162,11 @@ flowchart LR
     WORK -.-> INSPECT
     INSPECT -.-> EDIT
 
-    click INIT "../packages/cli/src/commands/init.ts" "init"
-    click EDIT "../packages/cli/src/commands/add.ts" "add / configure"
+    click INIT "../crates/navori-cli/src/init.rs" "init"
+    click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
     click RENDER "../packages/cli/src/commands/render.ts" "render"
     click SYNC "../packages/cli/src/commands/sync.ts" "sync"
-    click INSPECT "../packages/cli/src/commands/status.ts" "status / doctor"
+    click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
 ## 4. Plan maestro — un PLAN.md de slices (v2)

@@ -12,11 +12,6 @@
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 39543, 49405, 39709 ms; max × 1.25 rounded up to 5 s"
     },
     {
-      "file": "src/__tests__/doctor-json-checks.e2e.test.ts",
-      "ms": 45000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 27451, 30610, 34667 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
       "file": "src/__tests__/hooks-zsh-parity.test.ts",
       "ms": 85000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 58269, 65446, 58517 ms; max × 1.25 rounded up to 5 s"

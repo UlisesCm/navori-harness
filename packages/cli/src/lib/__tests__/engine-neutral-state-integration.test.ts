@@ -18,7 +18,6 @@ import { writeConfig } from "../config/config.ts";
 import { checkReceipt, signReceipt } from "../diagnose/receipt.ts";
 import { resolveStateRoot, writeStateFileAtomic } from "../primitives/state-root.ts";
 import { runRender } from "../../commands/render.ts";
-import { scanGitHygiene } from "../../commands/doctor.ts";
 import { NavoriConfigSchema } from "../config/schema.ts";
 
 const temporary: string[] = [];
@@ -165,10 +164,6 @@ describe("Spec 0036 engine-neutral state integration", () => {
     }
     expect(readFileSync(oldStamp, "utf8")).toBe("#notified\n");
 
-    const hygiene = scanGitHygiene(main, config);
-    expect(hygiene?.ephemeralNotIgnored).toEqual([]);
-    expect(hygiene?.ephemeralTracked).toEqual([]);
-    expect(hygiene?.presetsIgnored).toBe(false);
     expect(git(main, "ls-files", "--others", "--exclude-standard")).not.toContain(".navori/state/");
     const preview = runRender(main, { dryRun: true });
     expect(preview.ok).toBe(true);

@@ -1,9 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderClaudeEngine } from "../../engines/claude/index.ts";
-import { localHarnessVersion as readRenderedVersion } from "../diagnose/distribution.ts";
 import { NavoriConfigSchema } from "../config/schema.ts";
 import type { NavoriConfig } from "../config/config.ts";
 
@@ -83,25 +82,13 @@ describe("#604 — `commits` reaches the doctrine that cites it", () => {
 describe("#604 — `version` no longer answers two questions with one name", () => {
   it("reads the navori release that rendered the harness", () => {
     renderClaudeEngine(cwd, { ...BASE, commits: "conventional-es" } as unknown as NavoriConfig);
-    const rendered = readRenderedVersion(cwd);
-    // Whatever the CLI's version is, it is NOT the project's default "1.0.0" —
-    // which is exactly what `status` used to print as if it were the harness's.
-    expect(rendered).toBeTruthy();
-    expect(rendered).not.toBe(BASE.version);
     const settings = JSON.parse(readFileSync(join(cwd, ".claude/settings.json"), "utf-8")) as {
       $navori: { version: string };
     };
-    expect(rendered).toBe(settings.$navori.version);
-  });
-
-  it("answers null instead of guessing when nothing was rendered", () => {
-    expect(readRenderedVersion(cwd)).toBeNull();
-  });
-
-  it("answers null on a settings.json that is not navori's", () => {
-    mkdirSync(join(cwd, ".claude"), { recursive: true });
-    writeFileSync(join(cwd, ".claude/settings.json"), JSON.stringify({ permissions: {} }));
-    expect(readRenderedVersion(cwd)).toBeNull();
+    // Whatever the CLI's version is, it is NOT the project's default "1.0.0" —
+    // which is exactly what `status` used to print as if it were the harness's.
+    expect(settings.$navori.version).toBeTruthy();
+    expect(settings.$navori.version).not.toBe(BASE.version);
   });
 });
 
