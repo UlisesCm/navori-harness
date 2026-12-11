@@ -85,14 +85,14 @@ interface ShapeMeasurement {
   engine: string;
   scenario: string;
   event: string;
-  audit: "absent" | "root" | "active";
+  audit: "absent" | "root";
   execs: Record<string, number>;
 }
 interface Sandbox {
   root: string;
   project: string;
   execLog: string;
-  env: (audit: "absent" | "root" | "active", counting?: boolean) => NodeJS.ProcessEnv;
+  env: (audit: "absent" | "root", counting?: boolean) => NodeJS.ProcessEnv;
   cleanup: () => void;
 }
 interface BenchHooks {
@@ -122,7 +122,7 @@ interface BenchHooks {
     sandbox: Sandbox,
     scenario: string,
     reg: Registration,
-    audit: "absent" | "root" | "active",
+    audit: "absent" | "root",
     counting?: boolean,
   ) => NodeJS.ProcessEnv;
   countExecs: (log: string) => Record<string, number>;
@@ -425,8 +425,8 @@ describe("bench scripts", () => {
   });
 
   // Covers: R17
-  it("bench Rust rechaza root y active sin fixtures CLI válidas aun con report-only", () => {
-    for (const audit of ["root", "active"]) {
+  it("bench Rust rechaza root sin fixtures CLI válidas aun con report-only", () => {
+    for (const audit of ["root"]) {
       const fixture = nativeBenchFixture();
       try {
         const run = fixture.run(["--impl", "rust", "--audit", audit]);
@@ -667,8 +667,8 @@ describe("bench scripts", () => {
         expect(scripts.filter((script) => script === join(root, dir, hook))).toHaveLength(2);
       }
       const shellInputs = readFileSync(join(root, "shell.jsonl"), "utf8").trim().split("\n");
-      // Three audit scenarios per engine, each timed twice and counted once.
-      expect(shellInputs).toHaveLength(27);
+      // Two audit scenarios per engine, each timed twice and counted once.
+      expect(shellInputs).toHaveLength(18);
       const expected = shape(native[0]!.input);
       expect(expected).toMatchObject({
         hook_event_name: "PreToolUse",
@@ -764,7 +764,7 @@ describe("bench scripts", () => {
           readFileSync(join(fixture.root, ".navori/state/bench/hooks-latest.json"), "utf8"),
         ) as { shapeVerdict: { ok: boolean }; measurements: { cpuMsMedian: number }[] };
         expect(typeof report.shapeVerdict.ok).toBe("boolean");
-        expect(report.measurements).toHaveLength(3);
+        expect(report.measurements).toHaveLength(2);
         expect(report.measurements.every((row) => typeof row.cpuMsMedian === "number")).toBe(true);
       }
       expect(existsSync(join(fixture.root, "native.jsonl"))).toBe(false);
@@ -1192,7 +1192,7 @@ describe("bench scripts", () => {
     expect(sums.claude!.Bash).toEqual({ totalMs: 250, hooks: 2 });
     expect(sums.claude!.Edit).toEqual({ totalMs: 40, hooks: 1 });
 
-    // Shape: only Bash without an active audit, summed per engine and hook event.
+    // Shape: only Bash with the audit root present, summed per engine and hook event.
     const execs = (jq: number, git = 0): Record<string, number> => ({ jq, git });
     const shape = shapeOf([
       { engine: "codex", scenario: "Bash", event: "PreToolUse", audit: "root", execs: execs(1) },
@@ -1204,7 +1204,7 @@ describe("bench scripts", () => {
         audit: "root",
         execs: execs(1, 1),
       },
-      { engine: "codex", scenario: "Bash", event: "PreToolUse", audit: "active", execs: execs(9) },
+      { engine: "codex", scenario: "Bash", event: "PreToolUse", audit: "absent", execs: execs(9) },
       { engine: "codex", scenario: "Edit", event: "PreToolUse", audit: "root", execs: execs(9) },
     ]);
     expect(shape).toEqual({
@@ -1450,7 +1450,7 @@ describe("bench scripts", () => {
     const registrations = hooksModule.readRegistrations();
     const failure = selectHooks(registrations, "BashFailure", "claude")[0]!;
     try {
-      for (const audit of ["absent", "root", "active"] as const) {
+      for (const audit of ["absent", "root"] as const) {
         expect(hooksModule.scenarioEnvironment(sandbox, "Bash", failure, audit)).toEqual(
           sandbox.env(audit),
         );
@@ -1470,7 +1470,7 @@ describe("bench scripts", () => {
       writeFileSync(join(state, "other-session"), "preserved");
       for (let invocation = 0; invocation < 2; invocation += 1) {
         writeFileSync(join(state, "bench-session"), "previous failure");
-        const env = hooksModule.scenarioEnvironment(sandbox, "BashFailure", failure, "active");
+        const env = hooksModule.scenarioEnvironment(sandbox, "BashFailure", failure, "root");
         expect(env.CLAUDE_CODE_SESSION_ID).toBe("bench-session");
         expect(existsSync(join(state, "bench-session"))).toBe(false);
         expect(readFileSync(join(state, "other-session"), "utf8")).toBe("preserved");
@@ -1491,20 +1491,9 @@ describe("bench scripts", () => {
           permission_mode: "dontAsk",
         });
         for (let invocation = 0; invocation < 2; invocation += 1) {
-          const env = hooksModule.scenarioEnvironment(sandbox, "SessionEnd", close, "active");
-          const repo = join(env.NAVORI_AUDITS_ROOT as string, "project");
-          const log = join(repo, "session-bench-session.log");
-          expect(JSON.parse(readFileSync(log, "utf8"))).toEqual({
-            event: "start",
-            sessionId: "bench-session",
-            host: engine,
-            repo: "project",
-            cwd: sandbox.project,
-          });
-          expect(readdirSync(join(repo, "spool-bench-session"))).toEqual([]);
-          // Simulate the consumer sealing/removing state; the next invocation must recreate it.
-          rmSync(log);
-          writeFileSync(join(repo, "spool-bench-session", "consumed.json"), "{}");
+          // No audit state is written for a session end any more: the root stays empty.
+          const env = hooksModule.scenarioEnvironment(sandbox, "SessionEnd", close, "root");
+          expect(readdirSync(env.NAVORI_AUDITS_ROOT as string)).toEqual([]);
         }
       }
       for (const args of [["--scenario"], ["--scenario", "unknown"]]) {
@@ -1622,14 +1611,9 @@ describe("bench scripts", () => {
       const root = sandbox.env("root");
       expect(existsSync(root.NAVORI_AUDITS_ROOT as string)).toBe(true);
       expect(readdirSync(root.NAVORI_AUDITS_ROOT as string)).toEqual([]);
-      const active = sandbox.env("active", true);
-      const repoDir = join(active.NAVORI_AUDITS_ROOT as string, "project");
-      expect(readdirSync(repoDir).sort()).toEqual([
-        "session-bench-session.log",
-        "spool-bench-session",
-      ]);
+      const counting = sandbox.env("root", true);
       // The counting PATH puts the exec-logging shims first; the plain one does not.
-      expect((active.PATH as string).startsWith(join(sandbox.root, "shims"))).toBe(true);
+      expect((counting.PATH as string).startsWith(join(sandbox.root, "shims"))).toBe(true);
       expect((absent.PATH as string).includes(join(sandbox.root, "shims"))).toBe(false);
 
       writeFileSync(sandbox.execLog, "");
@@ -1639,7 +1623,7 @@ describe("bench scripts", () => {
         ["-c", "date >/dev/null; basename a/b >/dev/null; basename c/d >/dev/null"],
         {
           cwd: sandbox.project,
-          env: active,
+          env: counting,
         },
       );
       expect(countExecs(readFileSync(sandbox.execLog, "utf8"))).toMatchObject({
