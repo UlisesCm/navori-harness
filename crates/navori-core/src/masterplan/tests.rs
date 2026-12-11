@@ -309,6 +309,8 @@ fn the_log_is_the_descendant_of_the_local_and_the_remote_branch() {
     let error = read_log(&repo.work).expect_err("diverged");
     assert!(error.0.contains("divergen"), "{error}");
     assert!(error.0.contains(&newer[..7]), "{error}");
+    assert!(error.0.contains("navori master accept"), "{error}");
+    assert!(error.0.contains("perderías los veredictos"), "{error}");
 }
 
 #[test]

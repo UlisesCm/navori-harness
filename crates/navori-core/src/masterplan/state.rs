@@ -831,7 +831,7 @@ pub fn read_log(cwd: &Path) -> Result<Vec<LogEntry>> {
                 r
             } else {
                 return err(format!(
-                    "las ramas {LOG_BRANCH} divergen: {} (local) y origin/{LOG_BRANCH} {}; revisa `git log {LOG_BRANCH} origin/{LOG_BRANCH}` y deja una sola antes de seguir",
+                    "las ramas {LOG_BRANCH} divergen: {} (local) y origin/{LOG_BRANCH} {}; revisa `git log {LOG_BRANCH} origin/{LOG_BRANCH}`. Recuperación segura: el siguiente `navori master accept` o `navori master reject` las fusiona, o sube la rama local con `git push origin {LOG_BRANCH}`. No reinicies la rama local: perderías los veredictos que aún no publicaste",
                     &l[..l.len().min(7)],
                     &r[..r.len().min(7)],
                 ));

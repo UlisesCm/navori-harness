@@ -931,6 +931,24 @@ fn migrate_write_leaves_a_hand_formatted_config_alone_and_says_how_to_finish() {
 }
 
 #[test]
+fn migrate_write_stops_before_the_plan_when_the_flag_cannot_be_written() {
+    let (_world, a, _sha) = v1_repo(CANONICAL);
+    let broken = CANONICAL.replace("\"language\"", "\"harness\": 5,\n  \"language\"");
+    fs::write(a.join("navori.config.json"), &broken).expect("config");
+    let ran = run(&a, &["master", "migrate", "--write"]);
+    assert_eq!(
+        ran.code, 1,
+        "stdout {:?} stderr {:?}",
+        ran.stdout, ran.stderr
+    );
+    assert!(!plan_file(&a).exists(), "PLAN.md written before the flag");
+    // Once the config is fixed the same command finishes.
+    fs::write(a.join("navori.config.json"), CANONICAL).expect("config");
+    ok(&run(&a, &["master", "migrate", "--write"]));
+    assert!(plan_file(&a).exists());
+}
+
+#[test]
 fn migrate_refuses_to_write_through_a_symlink() {
     let (_world, a, _sha) = v1_repo(CANONICAL);
     let elsewhere = a.join("elsewhere");

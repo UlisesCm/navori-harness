@@ -1053,7 +1053,10 @@ fn migrate(args: &Parsed, cwd: &Path) -> Ran {
         Err(_) if file.exists() => return fail(&format!("no puedo leer {rel}")),
         Err(_) => false,
     };
-    let flag = enable_flag(&config_path);
+    // C5: the flag first; a config that cannot take it stops here, before PLAN.md exists.
+    let Ok(flag) = enable_flag(&config_path) else {
+        return fail(&text::init_no_config(lang, &config_path.to_string_lossy()));
+    };
     if !resume {
         if let Some(parent) = file.parent()
             && std::fs::create_dir_all(parent).is_err()
@@ -1064,17 +1067,13 @@ fn migrate(args: &Parsed, cwd: &Path) -> Ran {
             return fail(&format!("no puedo escribir {rel}"));
         }
     }
-    let flag = match flag {
-        Ok(Flag::NonCanonical) => {
-            return fail(&text::init_flag_edit(
-                lang,
-                &rel,
-                &config_path.to_string_lossy(),
-            ));
-        }
-        Ok(flag) => flag,
-        Err(()) => return fail(&text::init_no_config(lang, &config_path.to_string_lossy())),
-    };
+    if matches!(flag, Flag::NonCanonical) {
+        return fail(&text::init_flag_edit(
+            lang,
+            &rel,
+            &config_path.to_string_lossy(),
+        ));
+    }
     match rerender(cwd) {
         Ok(render_stderr) => stderr.push_str(&render_stderr),
         Err(reason) => return fail(&text::init_render_failed(lang, &reason)),
