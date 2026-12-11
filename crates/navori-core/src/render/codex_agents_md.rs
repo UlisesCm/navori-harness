@@ -83,11 +83,36 @@ pub fn agents_md_body(
     ambient_floor: Option<&str>,
     lang: Lang,
 ) -> Result<String, CodexDelegate> {
+    agents_md_body_in(
+        config,
+        repo_root,
+        false,
+        plugins,
+        agents,
+        ambient_floor,
+        lang,
+    )
+}
+
+/// [`agents_md_body`] for a target that may be a monorepo workspace (`isWorkspace`).
+///
+/// # Errors
+/// [`CodexDelegate`] where the TS throws or Rust does not model the prose.
+pub fn agents_md_body_in(
+    config: &JsValue,
+    repo_root: &Path,
+    is_workspace: bool,
+    plugins: &[LoadedPlugin],
+    agents: &[(String, String)],
+    ambient_floor: Option<&str>,
+    lang: Lang,
+) -> Result<String, CodexDelegate> {
     let base = build_harness_prose(
         config,
         repo_root,
         "codex",
         ProseOptions {
+            is_workspace,
             include_orchestration: true,
             include_plugin_blocks: true,
             omit_skills_index: true,

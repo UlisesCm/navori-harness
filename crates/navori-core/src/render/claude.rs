@@ -21,9 +21,10 @@ use crate::config::effective_config;
 use crate::i18n;
 use crate::js_json::JsValue;
 use crate::render::block_plan::{AssetStatus, PlanEntry, PlanOptions, UpdateAvailable};
-use crate::render::claude_files::{collect_claude_files, session_state_on};
+use crate::render::claude_files::{collect_claude_files_scoped, session_state_on};
 use crate::render::claude_md::plan_claude_md;
 use crate::render::claude_settings::build_claude_settings;
+use crate::render::claude_skill::{compose_fresh_claude_skill, normalize_claude_skill};
 use crate::render::collect::{PendingWrite, RepoView, SkippedFile, read_if_exists};
 use crate::render::context::Lang;
 use crate::render::harness_files::{collect_harness_files, filter_inventory};
@@ -34,12 +35,14 @@ use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{
     NativeHooksInput, apply_native_claude_settings, embedded_native_hooks, finalize_native_hooks,
 };
-use crate::render::owned_paths::{ClaudeOwnedInput, claude_owned_paths};
+use crate::render::owned_paths::{ClaudeOwnedInput, claude_owned_paths_scoped};
 use crate::render::plugins::{load_disabled_plugins, load_enabled_plugins};
 use crate::render::presets::load_preset;
-use crate::render::retirements::{PendingRemoval, RetirementInput, plan_retirements};
+use crate::render::removable::KeepReason;
+use crate::render::retirements::{PendingRemoval, RetirementInput, plan_retirements_scoped};
 use crate::render::settings_file::{SETTINGS_PATH, SettingsPlan, plan_settings};
-use crate::render::sub_blocks::{SubBlockCtx, apply_sub_blocks};
+use crate::render::sub_blocks::{SubBlockCtx, SubBlockTrim, apply_sub_blocks_scoped};
+use crate::render::workspace_skills::{PlannedSkill, WorkspaceHarness, plan_omitted_skill_removal};
 
 /// Some step delegates: the invocation goes to the TS.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +79,12 @@ pub struct ClaudeEnginePlan {
     pub claude_md_plan: Vec<PlanEntry>,
     /// `languageFallbacks`.
     pub language_fallbacks: Vec<String>,
+    /// `kept` of the omitted-skill removal (8.9): copies of skills this workspace no longer writes
+    /// that stay, with the repo-relative path and the reason.
+    pub trimmed_kept: Vec<(String, KeepReason)>,
+    /// Paths of `removals` that are copies of skills the workspace no longer writes: their status
+    /// is `removed-trimmed`, not `removed-condition-false`.
+    pub trimmed_removed: Vec<String>,
 }
 
 fn text(config: &JsValue, key: &str) -> Option<String> {
@@ -181,6 +190,13 @@ pub fn plan_claude_engine(
     let config = effective_config(input_config);
     let lang = Lang::resolve(text(&config, "language").as_deref());
     let floor = options.ambient_floor.as_deref();
+    // Spec 0018: `minimal` and `root` trim the workspace; the root render carries no scope.
+    let trimmed = options
+        .harness_scope
+        .is_some_and(WorkspaceHarness::is_trimmed);
+    // Spec 0043: under `root` the workspace keeps its context file and nothing else.
+    let root_scope = options.harness_scope == Some(WorkspaceHarness::Root);
+    let omitted = options.workspace_skills.as_ref().map(|w| &w.omitted);
 
     // 1–1e.
     let step1 = delegate(plan_claude_md(view, input_config, repo_root, options))?;
@@ -209,12 +225,27 @@ pub fn plan_claude_engine(
         true,
         Some("claude"),
     ));
-    let hooks = preset_hooks(preset.as_ref(), &config);
-    let owned_paths = delegate(claude_owned_paths(
+    // What this render places: a trimmed workspace has no agents or hooks, and spec 0043 R2 drops
+    // what the root already provides.
+    let mut harness_plan = plan.clone();
+    if trimmed {
+        harness_plan.agents.clear();
+        harness_plan.hooks.clear();
+    }
+    harness_plan
+        .skills
+        .retain(|s| !omitted.is_some_and(|ids| ids.contains(&s.id)));
+    // Preset hooks resolve from the root under a trimmed harness (0018 R2).
+    let hooks = if trimmed {
+        Vec::new()
+    } else {
+        preset_hooks(preset.as_ref(), &config)
+    };
+    let owned_paths = delegate(claude_owned_paths_scoped(
         view,
         &ClaudeOwnedInput {
             claude_md: &step1.observed,
-            plan: &plan,
+            plan: &harness_plan,
             preset_hooks: &hooks,
             enabled: &enabled,
             disabled: &disabled,
@@ -222,46 +253,57 @@ pub fn plan_claude_engine(
             classified: &options.extra_classified,
             excluded: &options.extra_excluded,
         },
+        trimmed,
     ))?;
 
     // 3–6.6 (the spine) and 5–7.
     let harness = delegate(collect_harness_files(
         view,
-        &plan,
+        &harness_plan,
         &config,
         lang,
         floor,
         Some(&owned_paths),
     ))?;
-    let own = delegate(collect_claude_files(
+    let own = delegate(collect_claude_files_scoped(
         view,
         &config,
         lang,
-        preset.as_ref(),
-        &enabled,
+        preset.as_ref().filter(|_| !trimmed),
+        if trimmed { &[] } else { &enabled },
         floor,
+        !root_scope,
     ))?;
 
-    // 2. `settings.json`, stamped against the config's `harnessVersion`.
-    let settings = delegate(build_claude_settings(&config, &plan, &enabled))?;
+    // 2. `settings.json`, stamped against the config's `harnessVersion`. Claude Code's settings
+    // precedence has no nested level, so a trimmed workspace has none (0018 R2).
     let harness_version = text(&config, "harnessVersion");
-    let settings_plan = delegate(plan_settings(
-        view,
-        &settings,
-        harness_version.as_deref(),
-        options.force,
-        lang,
-    ))?;
+    let settings_plan = if trimmed {
+        SettingsPlan::Noop
+    } else {
+        let settings = delegate(build_claude_settings(&config, &plan, &enabled))?;
+        delegate(plan_settings(
+            view,
+            &settings,
+            harness_version.as_deref(),
+            options.force,
+            lang,
+        ))?
+    };
 
-    // 2.5. `.mcp.json`.
-    let mcp_plan = delegate(plan_mcp_registration(
-        view,
-        &enabled,
-        &disabled,
-        harness_version.as_deref(),
-        options.force,
-        lang,
-    ))?;
+    // 2.5. `.mcp.json`, read at the repo root, so dead weight in a trimmed workspace.
+    let mcp_plan = if trimmed {
+        SettingsPlan::Noop
+    } else {
+        delegate(plan_mcp_registration(
+            view,
+            &enabled,
+            &disabled,
+            harness_version.as_deref(),
+            options.force,
+            lang,
+        ))?
+    };
 
     let mut pending = step1.pending;
     let mut skipped = step1.skipped;
@@ -284,9 +326,15 @@ pub fn plan_claude_engine(
         lang,
         ambient_floor: floor,
     };
-    let sub_blocks = delegate(apply_sub_blocks(&ctx, &enabled, &disabled, &mut pending))?;
+    let sub_blocks = delegate(apply_sub_blocks_scoped(
+        &ctx,
+        &enabled,
+        &disabled,
+        &mut pending,
+        SubBlockTrim { trimmed, omitted },
+    ))?;
     skipped.extend(sub_blocks.skipped);
-    let retirements = delegate(plan_retirements(
+    let retirements = delegate(plan_retirements_scoped(
         view,
         &RetirementInput {
             config: &config,
@@ -296,6 +344,7 @@ pub fn plan_claude_engine(
             disabled: &disabled,
             skipped_settings: skipped_settings.as_deref(),
         },
+        omitted,
     ))?;
     // A retired file with the user's text in it is cut around the blocks, not deleted (#1610).
     pending.extend(retirements.strips.iter().cloned());
@@ -309,7 +358,7 @@ pub fn plan_claude_engine(
         &NativeHooksInput {
             view,
             config: &config,
-            hooks: &plan.hooks,
+            hooks: &harness_plan.hooks,
             plugins: &enabled,
             manifest: &native_manifest,
             ambient_floor: floor,
@@ -319,14 +368,16 @@ pub fn plan_claude_engine(
         },
         &mut pending,
     ))?;
-    delegate(apply_native_claude_settings(
-        view,
-        &mut pending,
-        &eligible,
-        settings_skipped,
-        harness_version.as_deref(),
-        options.force,
-    ))?;
+    if !trimmed {
+        delegate(apply_native_claude_settings(
+            view,
+            &mut pending,
+            &eligible,
+            settings_skipped,
+            harness_version.as_deref(),
+            options.force,
+        ))?;
+    }
 
     let mut removals: Vec<PendingRemoval> = step1
         .removals
@@ -337,6 +388,41 @@ pub fn plan_claude_engine(
         })
         .collect();
     removals.extend(retirements.removals);
+    // 8.9: copies of the skills this workspace no longer writes (spec 0043 R3). Only `render`
+    // asks; `sync` never deletes. Judged by the single pristine criterion.
+    let mut trimmed_kept = Vec::new();
+    let mut trimmed_removed = Vec::new();
+    let mut omitted_removals = 0;
+    if options.workspace_skills.as_ref().is_some_and(|w| w.prune) {
+        for skill in plan
+            .skills
+            .iter()
+            .filter(|s| omitted.is_some_and(|ids| ids.contains(&s.id)))
+        {
+            let expected = compose_fresh_claude_skill(skill, &config, &enabled, floor)
+                .ok_or(ClaudeEngineDelegate)?;
+            let normalize = |on_disk: &str| {
+                normalize_claude_skill(on_disk, skill, &config, &enabled, floor)
+                    .unwrap_or_else(|| on_disk.to_owned())
+            };
+            let planned = PlannedSkill {
+                id: skill.id.clone(),
+                asset_path: skill.asset.rel.clone(),
+                managed_id: skill.managed_id.clone(),
+            };
+            let result = plan_omitted_skill_removal(
+                view,
+                ".claude/skills",
+                &planned,
+                &expected,
+                Some(&normalize),
+            );
+            omitted_removals += result.removals.len();
+            trimmed_removed.extend(result.removals.iter().map(|r| r.rel_path.clone()));
+            removals.extend(result.removals);
+            trimmed_kept.extend(result.kept);
+        }
+    }
     let mut warnings = step1.warnings;
     // `loadActivePreset`, `unknownLibraries` and the quality-gate note, before the spine.
     if let Some(id) = preset_id
@@ -380,7 +466,11 @@ pub fn plan_claude_engine(
             .map(|(path, keys)| i18n::markerless_collision(lang, path, keys, None)),
     );
     // `reportMissingLocalSkills`, which `runRenderCore` appends to the engine's warnings.
+    // Once per run, at the root: a workspace target (`omit_root_only`) leaves it out.
     for id in project_list(&config, "localSkills") {
+        if options.omit_root_only {
+            break;
+        }
         if plan.skills.iter().any(|s| s.id == id) {
             continue;
         }
@@ -395,19 +485,28 @@ pub fn plan_claude_engine(
 
     // `inspected`, step by step: 1 to 1e, settings, `.mcp.json` when there is one to manage, the
     // spine, `progress/`, preset hooks, plugin scripts, the sub-blocks and the retirements.
-    let has_mcp = enabled.iter().any(declares_mcp_server) || view.exists(MCP_PATH);
-    let scripts: usize = enabled.iter().map(|p| p.script_assets.len()).sum();
+    let has_mcp = !trimmed && (enabled.iter().any(declares_mcp_server) || view.exists(MCP_PATH));
+    let scripts: usize = if trimmed {
+        0
+    } else {
+        enabled.iter().map(|p| p.script_assets.len()).sum()
+    };
     let inspected = step1.inspected
-        + 1
+        + usize::from(!trimmed)
         + usize::from(has_mcp)
-        + plan.agents.len()
-        + plan.skills.len()
-        + plan.hooks.len()
-        + if session_state_on(&config) { 2 } else { 0 }
+        + harness_plan.agents.len()
+        + harness_plan.skills.len()
+        + harness_plan.hooks.len()
+        + if session_state_on(&config) && !root_scope {
+            2
+        } else {
+            0
+        }
         + hooks.len()
         + scripts
         + sub_blocks.inspected
-        + retirements.inspected;
+        + retirements.inspected
+        + omitted_removals;
 
     Ok(ClaudeEnginePlan {
         pending,
@@ -428,5 +527,149 @@ pub fn plan_claude_engine(
             .collect(),
         claude_md_plan: step1.plan.entries.clone(),
         language_fallbacks: step1.plan.language_fallbacks,
+        trimmed_kept,
+        trimmed_removed,
     })
+}
+
+/// What `planClaudeSkills` returns: the skills a Claude render of one config plans.
+#[derive(Debug, Clone)]
+pub struct ClaudeSkillPlan {
+    /// The planned skills, after the native-overlap filter.
+    pub skills: Vec<crate::render::harness_plan::PlannedUnit>,
+    /// False when the declared preset failed to load.
+    pub preset_loaded: bool,
+    /// The enabled plugins, which a skill's fresh bytes include.
+    pub plugins: Vec<crate::render::plugins::LoadedPlugin>,
+}
+
+/// `planClaudeSkills(cwd, config, { repoRoot })`: the skills a Claude render would plan, without
+/// rendering anything.
+///
+/// # Errors
+/// [`ClaudeEngineDelegate`] where a preset or plugin cannot be loaded.
+pub fn plan_claude_skills(
+    input_config: &JsValue,
+    repo_root: &Path,
+) -> Result<ClaudeSkillPlan, ClaudeEngineDelegate> {
+    let config = effective_config(input_config);
+    let preset_id = text(&config, "preset");
+    let preset = match preset_id.as_deref() {
+        None | Some("" | "custom") => None,
+        Some(id) => delegate(load_preset(id, repo_root))?,
+    };
+    let preset_loaded = match preset_id.as_deref() {
+        None | Some("" | "custom") => true,
+        Some(id) => preset
+            .as_ref()
+            .is_some_and(|p| text(&p.def, "id").as_deref() == Some(id)),
+    };
+    let plugins = match &config {
+        JsValue::Object(object) => object.get("plugins").cloned(),
+        _ => None,
+    };
+    let plugins = delegate(load_enabled_plugins(plugins.as_ref()))?.loaded;
+    let plan = filter_inventory(resolve_harness_plan(
+        &config,
+        preset.as_ref(),
+        true,
+        Some("claude"),
+    ));
+    Ok(ClaudeSkillPlan {
+        skills: plan.skills,
+        preset_loaded,
+        plugins,
+    })
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::*;
+    use crate::render::workspace_skills::WorkspaceSkillsOption;
+
+    /// An empty repo.
+    struct Empty;
+
+    impl RepoView for Empty {
+        fn read(&self, _rel: &str) -> Option<String> {
+            None
+        }
+
+        fn read_regular(&self, _rel: &str) -> Option<String> {
+            None
+        }
+
+        fn exists(&self, _rel: &str) -> bool {
+            false
+        }
+
+        fn lexists(&self, _rel: &str) -> bool {
+            false
+        }
+
+        fn list_dir(&self, _rel: &str) -> Option<Vec<String>> {
+            None
+        }
+
+        fn symlink(&self, _rel: &str) -> Option<bool> {
+            Some(false)
+        }
+    }
+
+    fn plan(scope: Option<WorkspaceHarness>, omitted: &[&str]) -> ClaudeEnginePlan {
+        let config = crate::js_json::parse(
+            r#"{"name":"demo","preset":"custom","engines":["claude"],"harnessVersion":"0.0.0"}"#,
+        )
+        .unwrap_or(JsValue::Null);
+        let options = PlanOptions {
+            harness_scope: scope,
+            workspace_skills: Some(WorkspaceSkillsOption {
+                omitted: omitted
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect::<BTreeSet<_>>(),
+                prune: false,
+            }),
+            ..PlanOptions::default()
+        };
+        plan_claude_engine(&Empty, &config, Path::new("/repo"), &options).expect("plans")
+    }
+
+    fn paths(plan: &ClaudeEnginePlan) -> Vec<&str> {
+        plan.pending.iter().map(|w| w.rel_path.as_str()).collect()
+    }
+
+    #[test]
+    fn a_full_scope_writes_everything_the_root_does() {
+        let full = paths(&plan(Some(WorkspaceHarness::Full), &[])).join(",");
+        let root = paths(&plan(None, &[])).join(",");
+        assert_eq!(full, root);
+        assert!(full.contains(".claude/settings.json"));
+        assert!(full.contains(".claude/agents/"));
+    }
+
+    #[test]
+    fn minimal_keeps_only_context_skills_and_progress() {
+        let minimal = plan(Some(WorkspaceHarness::Minimal), &[]);
+        let all = paths(&minimal);
+        assert!(all.contains(&"CLAUDE.md"));
+        assert!(all.iter().any(|p| p.starts_with(".claude/skills/")));
+        assert!(all.contains(&"progress/current.md"));
+        assert!(!all.iter().any(|p| p.starts_with(".claude/agents/")
+            || p.starts_with(".claude/hooks/")
+            || p.starts_with(".claude/context/")
+            || *p == ".claude/settings.json"));
+    }
+
+    #[test]
+    fn root_scope_drops_progress_and_omitted_skills_are_not_written() {
+        let all = plan(Some(WorkspaceHarness::Root), &["locate-code"]);
+        let written = paths(&all);
+        assert!(!written.contains(&"progress/current.md"));
+        assert!(!written.contains(&".claude/skills/locate-code/SKILL.md"));
+        assert!(written.iter().any(|p| p.starts_with(".claude/skills/")));
+    }
 }

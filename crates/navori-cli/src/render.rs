@@ -1,7 +1,8 @@
 //! `navori render` in preview and with `--apply` (spec 0058 E3 M6 and M8, D23, D27).
 //!
 //! Native only inside the subset the manifest entry declares (R39): its `flags`, its
-//! `when.engines`, a root without enabled monorepo workspaces and a config `readConfig` accepts.
+//! `when.engines`, a monorepo whose `workspaceHarness` is `full` or `minimal` (or no workspaces) and a
+//! config `readConfig` accepts. `--workspace <name>` renders only that workspace.
 //! Everything else is handed to the TS **before any output or effect**, so the decision reads the
 //! argv and the config and nothing more.
 //!
@@ -40,6 +41,9 @@ use navori_core::render::command::{
     Apply, RenderError, RenderOptions, RenderPlan, human_report, plan_render, render_json,
     run_render,
 };
+use navori_core::render::monorepo::{
+    FilterError, WorkspaceMode, find_workspace, workspace_harness,
+};
 use navori_core::render::report::Clack;
 
 use crate::{NativeCall, Outcome};
@@ -59,6 +63,8 @@ pub struct RenderArgs {
     pub force: bool,
     /// `--prune`: the disabled engines' outputs (`--all`'s registry prune is its own flag).
     pub prune: bool,
+    /// `--workspace <name>`: render only that workspace of a monorepo.
+    pub workspace: Option<String>,
 }
 
 impl RenderArgs {
@@ -105,6 +111,8 @@ pub(crate) struct Flags {
     pub(crate) all: bool,
     pub(crate) prune: bool,
     pub(crate) verbose: bool,
+    /// `--workspace`'s value (`--all` ignores it).
+    pub(crate) workspace: Option<String>,
 }
 
 /// Parses `args` (`render …`) against the entry's flags. `None` delegates.
@@ -153,6 +161,15 @@ pub(crate) fn parse_flags(args: &[OsString], entry: &Command) -> Option<Flags> {
                 parser.optional_value().is_none().then_some(())?;
                 flags.prune = true;
             }
+            "workspace" if declared("workspace") && flags.workspace.is_none() => {
+                let value = parser.value().ok()?;
+                let text = value.to_str()?;
+                // An empty value is falsy in the TS (a normal render); delegate it.
+                if text.is_empty() || text.starts_with('-') {
+                    return None;
+                }
+                flags.workspace = Some(text.to_owned());
+            }
             "verbose" if declared("verbose") && !flags.verbose => {
                 parser.optional_value().is_none().then_some(())?;
                 flags.verbose = true;
@@ -183,6 +200,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ren
         apply: flags.apply,
         force: flags.force,
         prune: flags.prune,
+        workspace: flags.workspace,
     })
 }
 
@@ -207,6 +225,16 @@ pub(crate) fn configured_engines(config: &JsValue) -> Vec<String> {
 /// within `when.engines` and no enabled monorepo workspaces. `None` delegates.
 #[must_use]
 pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
+    admit_with(args, entry, false)
+}
+
+/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full` or `minimal`:
+/// its root and workspaces render together (`root` still delegates, from the plan).
+pub(crate) fn admit_with(
+    args: RenderArgs,
+    entry: &Command,
+    full_workspaces: bool,
+) -> Option<Admitted> {
     if !args.cwd.is_dir() {
         return None;
     }
@@ -218,7 +246,10 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
             return None;
         }
     }
-    if has_monorepo_workspaces(&config.data) {
+    if has_monorepo_workspaces(&config.data)
+        && !(full_workspaces
+            && matches!(workspace_harness(&config.data).as_str(), "full" | "minimal"))
+    {
         return None;
     }
     Some(Admitted { args, config })
@@ -227,7 +258,7 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
 /// The admitted invocation of `call`, or `None` to delegate.
 #[must_use]
 pub fn gate(call: &NativeCall<'_>, base: &Path) -> Option<Admitted> {
-    admit(parse_args(call.args, call.entry, base)?, call.entry)
+    admit_with(parse_args(call.args, call.entry, base)?, call.entry, true)
 }
 
 /// Whether the TS human report would print without any escape: picocolors (`isColorSupported`)
@@ -398,6 +429,55 @@ pub(crate) fn refuse_conflicts(
     Outcome::Exit(ExitCode::FAILURE)
 }
 
+/// `render --workspace <name>` that cannot match: `ok: false` with the stable `reasonCode` (and
+/// the localized text as `detail` under `--json`), exit 1, nothing written. The TS has already
+/// read the config twice, printed its intro and, on an apply, refreshed the registry name, so an
+/// apply that would rewrite the registry (or has no usable `HOME`) delegates instead.
+fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Outcome {
+    if !admitted.args.preview() {
+        let Some(home) = home() else {
+            return Outcome::Delegate;
+        };
+        if registry_needs_refresh(
+            &home,
+            &admitted.args.cwd,
+            config_name(&admitted.config).as_deref(),
+        ) {
+            return Outcome::Delegate;
+        }
+    }
+    let lang = admitted.config.lang();
+    let reason = match error {
+        FilterError::RequiresMonorepo => i18n::workspace_requires_monorepo(lang).to_owned(),
+        FilterError::NotFound { known } => i18n::workspace_not_found(lang, name, known),
+    };
+    let stdout = if admitted.args.json {
+        let mut root = js_json::JsObject::new();
+        root.insert("command", JsValue::string("render"));
+        root.insert("ok", JsValue::Bool(false));
+        root.insert("reason", JsValue::string(error.code()));
+        root.insert("detail", JsValue::string(&reason));
+        match JsValue::Object(root).stringify(None) {
+            Some(text) => format!("{text}\n"),
+            None => return Outcome::Delegate,
+        }
+    } else {
+        let clack = Clack::from_env();
+        let report = format!("{}{}", clack.intro("navori render"), clack.cancel(&reason));
+        crate::clack::paint(&report, crate::clack::stdout_colors())
+    };
+    let mut stderr = String::new();
+    for _ in 0..2 {
+        for warning in &admitted.config.warnings {
+            stderr.push_str(warning);
+            stderr.push('\n');
+        }
+    }
+    let _ = std::io::stderr().write_all(stderr.as_bytes());
+    let _ = std::io::stdout().write_all(stdout.as_bytes());
+    Outcome::Exit(ExitCode::FAILURE)
+}
+
 /// The native `render`: the plan of `runRenderCore` (committed with `--apply`), the config
 /// warnings `readConfig` writes on each of its two reads, then the report. Any step that
 /// delegates does so before the first byte of output or the first write.
@@ -413,6 +493,11 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         return Outcome::Delegate;
     };
     let json = admitted.args.json;
+    if let Some(name) = admitted.args.workspace.as_deref()
+        && let Err(error) = find_workspace(&admitted.config.data, name)
+    {
+        return refuse_workspace(&admitted, name, &error);
+    }
     // Only after admission: a root that delegates earlier (monorepo workspaces) is the TS's.
     let conflicts = conflict_markers::scan(
         &admitted.args.cwd,
@@ -428,7 +513,13 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     };
     let options = RenderOptions {
         force: admitted.args.force,
-        prune: admitted.args.prune,
+        // `--workspace` renders no root: the TS ignores `--prune` there.
+        prune: admitted.args.prune && admitted.args.workspace.is_none(),
+        workspaces: admitted
+            .args
+            .workspace
+            .clone()
+            .map_or(WorkspaceMode::Full, WorkspaceMode::Only),
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {

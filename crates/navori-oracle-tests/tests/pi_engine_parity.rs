@@ -221,6 +221,8 @@ fn rust_engine(root: &Path, text: &str) -> Option<Value> {
     let input = PiEngineInput {
         config: &read.data,
         repo_root: root,
+        cwd: root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
     };
