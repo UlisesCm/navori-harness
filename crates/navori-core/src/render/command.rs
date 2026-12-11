@@ -449,6 +449,8 @@ pub struct RenderOptions {
     pub native_hooks: Option<std::collections::BTreeMap<String, crate::manifest::Hook>>,
     /// `--force`.
     pub force: bool,
+    /// Dry counting only: a corrupt `settings.json` / `.mcp.json` is skipped, not delegated.
+    pub tolerate_corrupt_json: bool,
     /// `CLAUDE.md` block ids to overwrite despite a hand edit (`sync --accept-new`).
     pub force_ids: BTreeSet<String>,
     /// `--prune`: plan (and, with apply, carry out) the removal of disabled engines' outputs.
@@ -908,6 +910,7 @@ pub fn plan_target(
         ambient_floor: floor.clone(),
         native_hooks: options.native_hooks.clone(),
         force: options.force,
+        tolerate_corrupt_json: options.tolerate_corrupt_json,
         force_ids: options.force_ids.clone(),
         extra_observed: extra_observed.clone(),
         extra_classified: pi_classified.clone(),

@@ -1949,8 +1949,18 @@ fn read_mcp_servers(cwd: &Path) -> Result<Vec<DocBudgetMcpServer>, Unmodeled> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let Some(JsValue::Object(parsed)) = parse_json_file(&path)? else {
-        return Ok(Vec::new());
+    // The TS `catch` returns `[]` for text `JSON.parse` rejects; only what Rust cannot classify
+    // delegates (a corrupt `.mcp.json` is a verdict row elsewhere, not a reason to hand over).
+    let parsed = match read_text(&path)? {
+        None => return Ok(Vec::new()),
+        Some(text) if text.starts_with('\u{feff}') || js_trim(&text).is_empty() => {
+            return Ok(Vec::new());
+        }
+        Some(text) => match js_json::parse_checked(&text) {
+            Ok(JsValue::Object(parsed)) => parsed,
+            Ok(_) | Err(js_json::ParseFailure::Invalid(_)) => return Ok(Vec::new()),
+            Err(js_json::ParseFailure::Unmodeled) => return Err(Unmodeled),
+        },
     };
     let Some(JsValue::Object(servers)) = parsed.get("mcpServers") else {
         return Ok(Vec::new());

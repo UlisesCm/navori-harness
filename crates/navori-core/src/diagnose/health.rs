@@ -401,7 +401,9 @@ pub fn known_drift_sources(loaded: &[LoadedPlugin]) -> Vec<String> {
 /// skipped, as render skips it).
 ///
 /// # Errors
-/// A workspace path that is absolute or not UTF-8 (`join` and `Path::join` differ there).
+/// A workspace path that is absolute or not UTF-8 (`join` and `Path::join` differ there), or
+/// that exists as something other than a directory (the TS render refuses it, so its counts are
+/// unknown there).
 pub fn existing_workspaces(
     cwd: &Path,
     config: &JsValue,
@@ -413,6 +415,9 @@ pub fn existing_workspaces(
         }
         let dir = cwd.join(&workspace.path);
         if dir.exists() {
+            if !dir.is_dir() {
+                return Err(Unmodeled);
+            }
             out.push((workspace.path, dir));
         }
     }

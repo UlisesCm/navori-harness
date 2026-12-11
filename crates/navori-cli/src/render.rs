@@ -343,9 +343,12 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// `countRenderStatuses` except `unchanged` and the `*-skipped` refusals. `None` when the native
 /// render delegates (its subset excludes every `ok: false` result), so the caller delegates too.
 pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
+    // A workspace path that is a regular file: the TS render refuses (`null`), so delegate.
+    navori_core::diagnose::health::existing_workspaces(cwd, &config.data).ok()?;
     // `runRender(cwd, { dryRun: true })` visits every declared workspace.
     let options = RenderOptions {
         workspaces: WorkspaceMode::Full,
+        tolerate_corrupt_json: true,
         ..RenderOptions::default()
     };
     let plan = plan_render(&DiskView(cwd), config, cwd, &options).ok()?;

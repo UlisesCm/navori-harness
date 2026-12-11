@@ -1378,9 +1378,12 @@ fn doc_budget() -> Result<(), String> {
             .file("CLAUDE.md", "x")
             .file(".mcp.json", r#"{"mcpServers":3}"#),
         case("db-mcp-blank", json!({})).file("CLAUDE.md", "x").file(".mcp.json", ""),
-        case("db-mcp-invalid-delegates", json!({}))
+        case("db-mcp-invalid", json!({}))
             .file("CLAUDE.md", "x")
-            .file(".mcp.json", "{ nope")
+            .file(".mcp.json", "{ nope"),
+        case("db-mcp-unmodeled-delegates", json!({}))
+            .file("CLAUDE.md", "x")
+            .file(".mcp.json", r#"{"a":"\ud800"}"#)
             .delegates(&["docBudget"]),
         case("db-prototype-key-id-delegates", json!({}))
             .file("CLAUDE.md", managed("constructor", "", "x"))

@@ -83,7 +83,7 @@ const RUN_TIMEOUT_MS = 120_000;
 /**
  * @typedef {{ name: string, token: string, apply: (text: string) => string }} Rule
  * @typedef {{ cmd: string, args: string[], version: string }} Runner  `version` feeds the notice and mask rules
- * @typedef {{ navori: string[], env?: Record<string, string> } | { write: string, content: string, in?: "home", mode?: number } | { chmod: string, mode: number, in?: "home" | "audits" } | { git: string[] } | string[]} SetupStep  a bare argv runs the TS CLI
+ * @typedef {{ navori: string[], env?: Record<string, string> } | { write: string, content: string, in?: "home", mode?: number } | { chmod: string, mode: number, in?: "home" | "audits" } | { remove: string } | { git: string[] } | string[]} SetupStep  a bare argv runs the TS CLI
  * @typedef {{ issue: string, kinds: string[], why: string }} KnownDifference  see {@link applyKnown}
  * @typedef {{ id: string, fixture: string, args: string[], stdin?: string, env?: Record<string, string>, mask?: string[], native?: boolean, files?: Record<string, string>, setup?: SetupStep[], readonly?: string[], tools?: string[], note?: string, known?: KnownDifference }} OracleCase  `files` overlay the fixture copy; `setup` runs once and both sides start from its output; `tools` puts recorded stubs of those tools first on `PATH` (D42)
  *   `native`: the Rust run gets a decoy TS CLI, so a delegation shows up as a difference.
@@ -639,6 +639,8 @@ function applySetup(repo, env, ts, steps) {
     } else if ("chmod" in step) {
       const base = step.in === "home" ? env.HOME : step.in === "audits" ? env.NAVORI_AUDITS_ROOT : repo;
       chmodSync(join(base, step.chmod), step.mode);
+    } else if ("remove" in step) {
+      rmSync(join(repo, step.remove), { recursive: true, force: true });
     } else if ("write" in step) {
       const base = step.in === "home" ? env.HOME : repo;
       const path = join(base, step.write);
