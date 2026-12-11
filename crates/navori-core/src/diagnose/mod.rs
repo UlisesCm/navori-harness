@@ -9,6 +9,7 @@ pub mod doctor_machine;
 pub mod doctor_user_scope;
 pub mod health;
 pub mod native_hooks;
+pub mod operational_tools;
 pub mod receipt;
 pub mod receipt_ci;
 pub mod receipt_sign;

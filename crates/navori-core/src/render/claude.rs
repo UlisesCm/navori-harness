@@ -150,6 +150,35 @@ fn delegate<T, E>(result: Result<T, E>) -> Result<T, ClaudeEngineDelegate> {
     result.map_err(|_| ClaudeEngineDelegate)
 }
 
+/// `delegate`, except that a file which does not parse is a skip when the caller only counts
+/// (`tolerate_corrupt_json`): the TS marks it `skipped` and renders the rest.
+fn tolerate_corrupt<E>(
+    view: &dyn RepoView,
+    rel_path: &str,
+    options: &PlanOptions,
+    result: Result<SettingsPlan, E>,
+) -> Result<SettingsPlan, ClaudeEngineDelegate> {
+    match result {
+        Ok(plan) => Ok(plan),
+        Err(_) if options.tolerate_corrupt_json => match read_if_exists(view, rel_path) {
+            // Only text `JSON.parse` rejects is a skip; valid JSON Rust cannot model delegates.
+            Ok(Some(text))
+                if matches!(
+                    crate::js_json::parse_checked(&text),
+                    Err(crate::js_json::ParseFailure::Invalid(_))
+                ) =>
+            {
+                Ok(SettingsPlan::Skip {
+                    reason: String::new(),
+                    status: None,
+                })
+            }
+            _ => Err(ClaudeEngineDelegate),
+        },
+        Err(_) => Err(ClaudeEngineDelegate),
+    }
+}
+
 /// Runs `run` with the asset rewrite of a hoisted skill (`hoistTransform`), delegating when the
 /// rewrite did something the port does not model (a cut surrogate pair).
 fn with_hoist_rewrite<T>(
@@ -333,27 +362,37 @@ pub fn plan_claude_engine(
         SettingsPlan::Noop
     } else {
         let settings = delegate(build_claude_settings(&config, &plan, &enabled))?;
-        delegate(plan_settings(
+        tolerate_corrupt(
             view,
-            &settings,
-            harness_version.as_deref(),
-            options.force,
-            lang,
-        ))?
+            SETTINGS_PATH,
+            options,
+            plan_settings(
+                view,
+                &settings,
+                harness_version.as_deref(),
+                options.force,
+                lang,
+            ),
+        )?
     };
 
     // 2.5. `.mcp.json`, read at the repo root, so dead weight in a trimmed workspace.
     let mcp_plan = if trimmed {
         SettingsPlan::Noop
     } else {
-        delegate(plan_mcp_registration(
+        tolerate_corrupt(
             view,
-            &enabled,
-            &disabled,
-            harness_version.as_deref(),
-            options.force,
-            lang,
-        ))?
+            MCP_PATH,
+            options,
+            plan_mcp_registration(
+                view,
+                &enabled,
+                &disabled,
+                harness_version.as_deref(),
+                options.force,
+                lang,
+            ),
+        )?
     };
 
     let mut pending = step1.pending;
