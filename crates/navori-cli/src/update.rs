@@ -16,8 +16,8 @@
 //! - The "running entry" that decides how navori was installed is this binary's real path (the
 //!   TS looks at `process.argv[1]`, which for the native binary's packaged TS is the same package).
 //! - `refresh` without an install runs in this process through the same dispatch as
-//!   `navori-rust refresh` (native once 0068 ports it, the TS until then), which replaces the
-//!   process: its output and exit code are the command's own, as the TS's in-process run is.
+//!   `navori-rust refresh` (native; the TS only for what `refresh` delegates): its output and
+//!   exit code are the command's own, as the TS's in-process run is.
 
 use std::ffi::OsString;
 use std::io::Write as _;

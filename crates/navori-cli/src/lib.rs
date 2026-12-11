@@ -48,6 +48,7 @@ pub mod receipt_gate;
 pub mod receipt_review;
 pub mod receipt_sign;
 pub mod receipt_usage;
+pub mod refresh;
 pub mod remove;
 pub mod render;
 pub mod render_all;
@@ -278,8 +279,16 @@ pub const NATIVE: &[NativeCommand] = &[
         run: tools::session_context_command,
     },
     NativeCommand {
+        path: &["tools"],
+        run: tools::run_group,
+    },
+    NativeCommand {
         path: &["init"],
         run: init::run,
+    },
+    NativeCommand {
+        path: &["refresh"],
+        run: refresh::run,
     },
     NativeCommand {
         path: &["render"],

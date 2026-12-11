@@ -1,0 +1,765 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "write-failure:refresh-render-after-config",
+      "fixture": "empty",
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        },
+        {
+          "write": ".navori/registry.json",
+          "in": "home",
+          "content": "{\"repos\":[{\"path\":\"@REPO@\",\"name\":\"stale\"}]}\n"
+        }
+      ],
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "readonly": [
+        ".claude"
+      ]
+    },
+    {
+      "id": "adopt:refresh-dry-run",
+      "fixture": "adopt",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "aged-backups:refresh-dry-run",
+      "fixture": "aged-backups",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "claude-en:refresh-dry-run",
+      "fixture": "claude-en",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "codex:refresh-dry-run",
+      "fixture": "codex",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "codex-trusted:refresh-dry-run",
+      "fixture": "codex-trusted",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "codex-untrusted:refresh-dry-run",
+      "fixture": "codex-untrusted",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "drifted-block:refresh-dry-run",
+      "fixture": "drifted-block",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "foreign-blocks:refresh-dry-run",
+      "fixture": "foreign-blocks",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "fresh-init:refresh-dry-run",
+      "fixture": "fresh-init",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "gate:refresh-dry-run",
+      "fixture": "gate",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "multi-engine:refresh-dry-run",
+      "fixture": "multi-engine",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "multi-engine-pi:refresh-dry-run",
+      "fixture": "multi-engine-pi",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "pi:refresh-dry-run",
+      "fixture": "pi",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "pi-controls:refresh-dry-run",
+      "fixture": "pi-controls",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "pi-foreign:refresh-dry-run",
+      "fixture": "pi-foreign",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "pi-mcp:refresh-dry-run",
+      "fixture": "pi-mcp",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "plan-gate:refresh-dry-run",
+      "fixture": "plan-gate",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "prose-engines:refresh-dry-run",
+      "fixture": "prose-engines",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "prune:refresh-dry-run",
+      "fixture": "prune",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "remove-plugin:refresh-dry-run",
+      "fixture": "remove-plugin",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "sync-conflicts:refresh-dry-run",
+      "fixture": "sync-conflicts",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "tools:refresh-dry-run",
+      "fixture": "tools",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "user-content:refresh-dry-run",
+      "fixture": "user-content",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "refresh:dry-run-drift",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:yes-drift",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:yes-drift-en",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes",
+          "--lang",
+          "en"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:dry-run-drift-en",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes",
+          "--lang",
+          "en"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:config-only-drift",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes",
+        "--config-only"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:up-to-date",
+      "fixture": "empty",
+      "args": [
+        "refresh"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ]
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:up-to-date-yes",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ]
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:dir-missing",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--cwd",
+        "nope"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "native": true
+    },
+    {
+      "id": "refresh:no-config",
+      "fixture": "empty",
+      "args": [
+        "refresh"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "native": true
+    },
+    {
+      "id": "refresh:hand-formatted-render-only-yes",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:hand-formatted-render-only-dry-run",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:hand-formatted-config-only-render-stale",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--config-only"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:hand-edited-yes",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\n\"zzz\": 1,\n\"name\": \"demo\",\n\"$schema\": \"x\",\n  \"preset\": \"custom\", \"engines\": [\"claude\", \"madeup\"], \"language\": \"fr\",\n \"progress\": {\"checkpointsDir\": \"x\", \"archiveAfterDays\": 3},\n  \"project\": {\"libraries\": [\"axios\"], \"codeLanguage\": \"js\"}\n}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:hand-edited-dry-run",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\n\"zzz\": 1,\n\"name\": \"demo\",\n\"$schema\": \"x\",\n  \"preset\": \"custom\", \"engines\": [\"claude\", \"madeup\"], \"language\": \"fr\",\n \"progress\": {\"checkpointsDir\": \"x\", \"archiveAfterDays\": 3},\n  \"project\": {\"libraries\": [\"axios\"], \"codeLanguage\": \"js\"}\n}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:hand-edited-config-only",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes",
+        "--config-only"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\n\"zzz\": 1,\n\"name\": \"demo\",\n\"$schema\": \"x\",\n  \"preset\": \"custom\", \"engines\": [\"claude\", \"madeup\"], \"language\": \"fr\",\n \"progress\": {\"checkpointsDir\": \"x\", \"archiveAfterDays\": 3},\n  \"project\": {\"libraries\": [\"axios\"], \"codeLanguage\": \"js\"}\n}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:config-warnings-dry-run",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"mystery\":1,\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:config-warnings-yes",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"mystery\":1,\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:config-warnings-config-only",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes",
+        "--config-only"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"mystery\":1,\"project\":{\"codeLanguage\":\"js\"}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:migration-override-gate-kept",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"dependencies\": {\"moment\": \"2.0.0\", \"dayjs\": \"1.0.0\"}, \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}}\n"
+        },
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"qualityGate\":{\"fast\":\"custom.sh\",\"full\":\"custom.sh\"},\"project\":{\"codeLanguage\":\"js\",\"libraryMigrations\":[{\"legacy\":\"moment\",\"preferred\":\"date-fns\",\"domain\":\"Fechas\"}]}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:migration-override-yes",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"dependencies\": {\"moment\": \"2.0.0\", \"dayjs\": \"1.0.0\"}, \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}}\n"
+        },
+        {
+          "write": "navori.config.json",
+          "content": "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"branchBase\":\"main\",\"qualityGate\":{\"fast\":\"custom.sh\",\"full\":\"custom.sh\"},\"project\":{\"codeLanguage\":\"js\",\"libraryMigrations\":[{\"legacy\":\"moment\",\"preferred\":\"date-fns\",\"domain\":\"Fechas\"}]}}"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:unconfigured-engines",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "AGENTS.md",
+          "content": "# Team doc\n"
+        },
+        {
+          "write": ".cursor/rules/x.mdc",
+          "content": "x\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:python-drift",
+      "fixture": "init-python",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "pyproject.toml",
+          "content": "[project]\nname = \"demo\"\nversion = \"1.0.0\"\ndependencies = [\"fastapi\"]\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:pm-switch",
+      "fixture": "empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "bun.lock",
+          "content": "{}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-empty-scan-dry-run",
+      "fixture": "init-monorepo-empty",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ]
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-empty-scan-yes",
+      "fixture": "init-monorepo-empty",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"mono\", \"private\": true, \"devDependencies\": {\"prettier\": \"3.0.0\", \"typescript\": \"5.0.0\"}}\n"
+        }
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh-delegates:monorepo-workspaces",
+      "fixture": "monorepo",
+      "args": [
+        "refresh",
+        "--yes"
+      ]
+    },
+    {
+      "id": "refresh-delegates:monorepo-workspaces-dry-run",
+      "fixture": "monorepo",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "refresh-delegates:conflict-markers-dry-run",
+      "fixture": "fresh-init",
+      "files": {
+        "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n"
+      },
+      "args": [
+        "refresh",
+        "--dry-run"
+      ]
+    },
+    {
+      "id": "refresh-delegates:conflict-markers-yes",
+      "fixture": "fresh-init",
+      "files": {
+        "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n"
+      },
+      "args": [
+        "refresh",
+        "--yes"
+      ]
+    },
+    {
+      "id": "refresh-delegates:corrupt-registry",
+      "fixture": "empty",
+      "files": {
+        "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"
+      },
+      "setup": [
+        [
+          "init",
+          "--yes"
+        ],
+        {
+          "write": "package.json",
+          "content": "{\"name\": \"demo\", \"version\": \"1.0.0\", \"scripts\": {\"lint\": \"eslint .\", \"test\": \"vitest\"}, \"devDependencies\": {\"typescript\": \"5.0.0\", \"vitest\": \"1.0.0\"}}\n"
+        },
+        {
+          "write": ".navori/registry.json",
+          "in": "home",
+          "content": "{not json"
+        }
+      ],
+      "args": [
+        "refresh",
+        "--yes"
+      ]
+    }
+  ]
+}

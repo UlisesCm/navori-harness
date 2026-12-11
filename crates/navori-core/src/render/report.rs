@@ -232,6 +232,16 @@ pub fn downgrades_section(
     downgrades: &[&UpdateAvailable],
     lang: Lang,
 ) -> Option<String> {
+    downgrade_text(downgrades, lang).map(|t| clack.warn(&t))
+}
+
+/// `formatDowngradeWarning(downgrades, lang)`: the text, without the warning wrapper.
+#[must_use]
+pub fn downgrade_warning(downgrades: &[UpdateAvailable], lang: Lang) -> Option<String> {
+    downgrade_text(&downgrades.iter().collect::<Vec<_>>(), lang)
+}
+
+fn downgrade_text(downgrades: &[&UpdateAvailable], lang: Lang) -> Option<String> {
     if downgrades.is_empty() {
         return None;
     }
@@ -253,12 +263,12 @@ pub fn downgrades_section(
     } else {
         String::new()
     };
-    Some(clack.warn(&i18n::render_downgrade_warning(
+    Some(i18n::render_downgrade_warning(
         lang,
         downgrades.len(),
         newest,
         &format!("{shown}{more}"),
-    )))
+    ))
 }
 
 #[cfg(test)]
