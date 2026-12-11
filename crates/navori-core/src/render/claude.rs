@@ -156,19 +156,8 @@ fn with_hoist_rewrite<T>(
     hoist: &HoistUnit,
     run: impl FnOnce(Option<&dyn Fn(&str) -> String>) -> T,
 ) -> Result<T, ClaudeEngineDelegate> {
-    let transform = HoistTransform::new(&hoist.id, hoist.workspace_name.as_deref());
-    let rewrite = |text: &str| {
-        transform
-            .as_ref()
-            .map_or_else(|| text.to_owned(), |t| t.apply(text))
-    };
-    let out = run(transform
-        .as_ref()
-        .map(|_| &rewrite as &dyn Fn(&str) -> String));
-    if transform.as_ref().is_some_and(HoistTransform::delegated) {
-        return Err(ClaudeEngineDelegate);
-    }
-    Ok(out)
+    HoistTransform::scoped(&hoist.id, hoist.workspace_name.as_deref(), run)
+        .ok_or(ClaudeEngineDelegate)
 }
 
 /// Pushes a JSON file's plan onto the plan arrays; whether it was skipped.

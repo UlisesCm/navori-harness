@@ -245,6 +245,26 @@ impl HoistTransform {
     pub fn delegated(&self) -> bool {
         self.cut_pair.get()
     }
+
+    /// Runs `run` with the asset rewrite of the skill hoisted as `id` (`None` for one hoisted
+    /// under its original id). `None` when the rewrite cut a surrogate pair, which the caller
+    /// delegates.
+    pub fn scoped<T>(
+        id: &str,
+        workspace_name: Option<&str>,
+        run: impl FnOnce(Option<&dyn Fn(&str) -> String>) -> T,
+    ) -> Option<T> {
+        let transform = Self::new(id, workspace_name);
+        let rewrite = |text: &str| {
+            transform
+                .as_ref()
+                .map_or_else(|| text.to_owned(), |t| t.apply(text))
+        };
+        let out = run(transform
+            .as_ref()
+            .map(|_| &rewrite as &dyn Fn(&str) -> String));
+        (!transform.as_ref().is_some_and(Self::delegated)).then_some(out)
+    }
 }
 
 /// One hoist skipped because the root path belongs to someone else.
