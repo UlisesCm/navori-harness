@@ -117,7 +117,7 @@ fn engine(case: &Value) -> Engine {
     }
 }
 
-/// Compare one evaluation with the case's recorded `off` verdict and audit label.
+/// Compare one evaluation with the case's recorded `off` verdict.
 fn check(case: &Value, actual: &Evaluation, label: &str) {
     let off = &case["expected"]["off"];
     assert_eq!(
@@ -133,12 +133,6 @@ fn check(case: &Value, actual: &Evaluation, label: &str) {
     assert_eq!(
         String::from_utf8_lossy(&actual.stderr),
         off["stderr"].as_str().unwrap_or_default(),
-        "{label}"
-    );
-    let recorded = case["expected"]["active"]["event"][0]["metadata"]["verdict"].as_str();
-    assert_eq!(
-        actual.audit.as_ref().map(|a| a.verdict),
-        recorded,
         "{label}"
     );
 }
@@ -287,7 +281,6 @@ fn claude_asks_or_passes_by_the_full_gate_green() -> TestResult {
     let hit = run(true, "default", false)?;
     assert!(hit.stdout.is_empty() && hit.stderr.is_empty());
     assert_eq!(hit.verdict, Verdict::Permit);
-    assert_eq!(hit.audit.as_ref().map(|a| a.verdict), Some("allow"));
     // Miss, and a subagent even with a green: ask, naming the gate and the command.
     for (green, agent) in [(false, false), (true, true), (false, true)] {
         for mode in ["default", "acceptEdits", "auto"] {

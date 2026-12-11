@@ -23,7 +23,7 @@ interface PiManifestBase {
     planTiers: boolean;
     masterPlan: boolean;
     scribeOwnsMarkdown: boolean;
-    /** Optional (pi-audit-mode): present only when audit.mode is "always". */
+    /** Retired: only read back from a manifest an older navori wrote, so its digest still verifies. */
     auditMode?: "always";
     /** Optional (#1579): present only when harness.sessionState is false. */
     sessionState?: false;

@@ -78,7 +78,6 @@
       "Bash(bash -n:*)",
       "Bash(navori doctor:*)",
       "Bash(navori status:*)",
-      "Bash(navori audit:*)",
       "Bash(navori receipt:*)",
       "Bash(navori handoff check:*)",
       "Bash(navori handoff log-review:*)",

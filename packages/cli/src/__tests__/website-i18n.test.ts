@@ -184,7 +184,8 @@ describe("locale routing and navigation", () => {
 describe("complete locale content", () => {
   // Covers: R3, R11
   it("requires every locale key and preserves command flags, usage and examples", () => {
-    expect([...commandOrder].sort()).toEqual([...areaCommands].sort());
+    // `audit` is registered but retired: it answers with a notice and has no docs page.
+    expect([...commandOrder].sort()).toEqual(areaCommands.filter((c) => c !== "audit").sort());
     for (const lang of localeOrder) {
       expect(Object.keys(ui[lang]).sort()).toEqual(Object.keys(ui.en).sort());
       expect(Object.values(ui[lang]).every((value) => value.trim().length > 0)).toBe(true);

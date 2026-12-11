@@ -151,22 +151,6 @@ static REGISTRATIONS: &[Registration] = &[
     )
     .args("codex"),
     row(
-        "audit-mode-trigger",
-        "UserPromptSubmit",
-        None,
-        10,
-        "navori: audit-mode",
-    )
-    .when(When::Hook("audit-mode-trigger")),
-    row(
-        "audit-mode-close",
-        "SessionEnd",
-        None,
-        3,
-        "navori: audit-mode close",
-    )
-    .when(When::Hook("audit-mode-close")),
-    row(
         "worktree-reclaim",
         "SessionStart",
         Some("startup"),
@@ -240,15 +224,6 @@ static REGISTRATIONS: &[Registration] = &[
         10,
         "navori: engram-write-guard",
     )
-    .late(),
-    row(
-        "subagent-stop-handoff",
-        "SubagentStart",
-        None,
-        15,
-        "navori: child capture",
-    )
-    .args("codex capture-start")
     .late(),
     row(
         "model-advisor",

@@ -80,7 +80,9 @@ impl Shape<'_> {
         if let Some(gate) = self.quality_gate {
             out.push_str(&format!("  \"qualityGate\": {{\n{gate}\n  }},\n"));
         }
-        out.push_str("  \"audit\": {\n    \"mode\": \"opt-in\"\n  }");
+        // audit is retired: configure no longer writes its default, so `commits` (or
+        // `qualityGate`) closes the members before the tail.
+        out.truncate(out.len() - ",\n".len());
         if !self.tail.is_empty() {
             out.push_str(&format!(",\n{}", self.tail));
         }
@@ -89,7 +91,7 @@ impl Shape<'_> {
     }
 }
 
-/// Repo A as the TS rewrites it, with `tail` after `audit`.
+/// Repo A as the TS rewrites it, with `tail` after `commits` (or `qualityGate`).
 fn alpha(tail: &str) -> String {
     Shape {
         name: "alpha",

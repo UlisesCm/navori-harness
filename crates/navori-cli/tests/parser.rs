@@ -44,21 +44,31 @@ fn squash(text: &str) -> String {
 /// help is compared without them.
 const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director"];
 
-/// `text` without the native-only roots: their name in the USAGE line and their row.
-fn without_native_roots(text: &str) -> String {
+/// Roots the pinned TS still lists but this binary hides because `navori audit` is retired (it
+/// answers exit 1 before the manifest). The golden is the TS's help, so it is compared without
+/// them; the oracle declares the difference.
+const RETIRED_ROOTS: &[&str] = &["audit"];
+
+/// `text` without `roots`: their name in the USAGE line and their row.
+fn without_roots(text: &str, roots: &[&str]) -> String {
     let mut out = text.to_owned();
-    for root in NATIVE_ONLY_ROOTS {
+    for root in roots {
         out = out.replace(&format!("|{root}"), "");
     }
     out.lines()
         .filter(|line| {
-            !NATIVE_ONLY_ROOTS
+            !roots
                 .iter()
                 .any(|root| line.starts_with(&format!("  {root}  ")))
         })
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"
+}
+
+/// `text` without the native-only roots.
+fn without_native_roots(text: &str) -> String {
+    without_roots(text, NATIVE_ONLY_ROOTS)
 }
 
 /// The golden `--help` stdout with the TS version swapped for the one of this binary.
@@ -81,7 +91,8 @@ fn golden_root_help() -> Result<String, Box<dyn Error>> {
     let (_ts_version, rest) = tail
         .split_once(')')
         .ok_or("unexpected golden help header")?;
-    Ok(format!("{head} (navori v{}){rest}", navori_core::VERSION))
+    let help = format!("{head} (navori v{}){rest}", navori_core::VERSION);
+    Ok(without_roots(&help, RETIRED_ROOTS))
 }
 
 // Covers: R5

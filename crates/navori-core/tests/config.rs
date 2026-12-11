@@ -2,7 +2,7 @@
 //! acceptance and output parity against zod lives in `navori-oracle-tests/tests/config_parity.rs`.
 
 use navori_core::config::{self, Delegate};
-use navori_core::js_json::JsValue;
+use navori_core::js_json::{self, JsValue};
 use navori_core::render::context::Lang;
 
 const MINIMAL: &str = r#"{"name":"my-repo","engines":["claude"],"preset":"node"}"#;
@@ -135,5 +135,137 @@ fn claude_plugins_ids_follow_js_whitespace_not_unicode_whitespace() {
             config::read(with_claude_plugins(value).as_bytes()).is_ok(),
             "{value}"
         );
+    }
+}
+
+fn parsed(text: &str) -> JsValue {
+    js_json::parse(text).unwrap_or_else(|| panic!("not JSON: {text}"))
+}
+
+fn member(value: &JsValue, key: &str) -> Option<JsValue> {
+    match value {
+        JsValue::Object(object) => object.get(key).cloned(),
+        _ => None,
+    }
+}
+
+/// Values for the retired `audit` key: the valid ones and everything the old schema rejected.
+const RETIRED_AUDIT_VALUES: [&str; 11] = [
+    r#"{"mode":"opt-in"}"#,
+    r#"{"mode":"always"}"#,
+    r#"{"mode":"never"}"#,
+    r#"{"mode":true,"extra":[1,2,{"a":null}]}"#,
+    r#"{"unknown":"x"}"#,
+    "{}",
+    r#""always""#,
+    "42",
+    "null",
+    "true",
+    "[1]",
+];
+
+// Covers: R32, R33
+#[test]
+fn config_loads_any_value_of_the_retired_audit_key_without_a_warning() {
+    for value in RETIRED_AUDIT_VALUES {
+        let text =
+            format!(r#"{{"name":"my-repo","engines":["claude"],"preset":"node","audit":{value}}}"#);
+        let config = config::read(text.as_bytes()).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+        assert!(config.warnings.is_empty(), "{value}: {:?}", config.warnings);
+        assert_eq!(
+            member(&config.data, "audit"),
+            Some(parsed(value)),
+            "{value}"
+        );
+    }
+}
+
+// Covers: R32, R33
+#[test]
+fn config_loads_any_value_of_the_retired_hooks_audit_mode_without_a_warning() {
+    for value in ["true", "false", r#""yes""#, "0", "null", "{}", "[true]"] {
+        let text = format!(
+            r#"{{"name":"my-repo","engines":["claude"],"preset":"node","hooks":{{"modelAdvisor":true,"auditMode":{value}}}}}"#
+        );
+        let config = config::read(text.as_bytes()).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+        assert!(config.warnings.is_empty(), "{value}: {:?}", config.warnings);
+        let hooks = member(&config.data, "hooks");
+        assert_eq!(
+            hooks.as_ref().and_then(|h| member(h, "auditMode")),
+            Some(parsed(value)),
+            "{value}"
+        );
+    }
+}
+
+// Covers: R32, R34
+#[test]
+fn config_never_injects_the_retired_audit_keys() {
+    let text =
+        r#"{"name":"my-repo","engines":["claude"],"preset":"node","hooks":{"modelAdvisor":true}}"#;
+    let config = config::read(text.as_bytes()).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(member(&config.data, "audit"), None);
+    let hooks = member(&config.data, "hooks");
+    assert_eq!(hooks.as_ref().and_then(|h| member(h, "auditMode")), None);
+    let JsValue::Object(input) = parsed(text) else {
+        panic!("not an object");
+    };
+    let written = config::write_config(&input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(!written.contains("audit"), "{written}");
+}
+
+// Covers: R14
+#[test]
+fn config_write_keeps_an_existing_retired_audit_key_as_it_was() {
+    for value in RETIRED_AUDIT_VALUES {
+        let text = format!(
+            r#"{{"name":"my-repo","engines":["claude"],"preset":"node","audit":{value},"hooks":{{"auditMode":"x"}}}}"#
+        );
+        let JsValue::Object(input) = parsed(&text) else {
+            panic!("not an object");
+        };
+        let written = config::write_config(&input).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+        let again = parsed(&written);
+        assert_eq!(member(&again, "audit"), Some(parsed(value)), "{value}");
+        assert_eq!(
+            member(&again, "hooks").and_then(|h| member(&h, "auditMode")),
+            Some(JsValue::string("x")),
+            "{value}"
+        );
+        // The value is written as `JSON.stringify(_, null, 2)` writes it at that depth.
+        let pretty = parsed(value)
+            .stringify(Some(2))
+            .unwrap_or_default()
+            .replace('\n', "\n  ");
+        assert!(
+            written.contains(&format!("\"audit\": {pretty}")),
+            "{value}: {written}"
+        );
+    }
+}
+
+// Covers: R32
+#[test]
+fn the_retired_audit_keys_no_longer_plan_or_register_anything() {
+    use navori_core::render::claude_settings::build_claude_settings;
+    use navori_core::render::harness_plan::resolve_harness_plan;
+    for text in [
+        r#"{"audit":{"mode":"always"}}"#,
+        r#"{"hooks":{"auditMode":true}}"#,
+        r#"{"audit":{"mode":"always"},"hooks":{"auditMode":true}}"#,
+    ] {
+        let config = parsed(text);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        assert!(
+            plan.hooks.iter().all(|h| !h.id.starts_with("audit-")),
+            "{text}"
+        );
+        let settings = build_claude_settings(&config, &plan, &[]);
+        let rendered = settings
+            .map(|s| s.stringify(Some(2)).unwrap_or_default())
+            .unwrap_or_default();
+        assert!(!rendered.contains("audit-mode"), "{text}: {rendered}");
+        assert!(!rendered.contains("navori audit"), "{text}: {rendered}");
+        assert!(!rendered.contains("OTEL"), "{text}: {rendered}");
     }
 }

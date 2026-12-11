@@ -4,7 +4,7 @@
 //! feed nothing it reads afterwards, so in shadow this host skips them and predicts the error a
 //! failed redirection prints; the whole decision is compared with the shell.
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
@@ -15,13 +15,12 @@ use navori_hooks::hooks::subagent_stop_handoff::{self as hook, Context, Host, Re
 use navori_hooks::runner::{Engine, Evaluation, Failure};
 use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::prepare::{self, Limits, Request};
-use navori_hooks::shell::subcommand::{self, Call, Capture, Input};
 
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, shell_pwd};
 use crate::journal;
-use crate::quality_gate::{on_path, resolve};
+use crate::quality_gate::on_path;
 
 const ENGINES: &[Engine] = &[Engine::Claude, Engine::Codex];
 /// `-mmin -2880`.
@@ -155,56 +154,6 @@ impl Host for SystemHost<'_> {
         Some(out)
     }
 
-    fn toplevel(&self, dir: &str) -> Option<String> {
-        let git = resolve(self.env, "git", self.pwd)?;
-        let vars = subcommand::child_env(self.env, OsStr::new(self.pwd), None, &git, &[]);
-        let args = ["-C", dir, "rev-parse", "--show-toplevel"].map(OsString::from);
-        let finished = subcommand::run(&Call {
-            program: &git,
-            args: &args,
-            cwd: self.cwd,
-            env: &vars,
-            input: Input::Bytes(&[]),
-            capture: Capture::Separate,
-            timeout: None,
-        })
-        .ok()?;
-        (finished.status == 0)
-            .then(|| String::from_utf8(subcommand::substitution(&finished.stdout).to_vec()).ok())
-            .flatten()
-    }
-
-    fn capture_child(&self, child: &str, root: &str, rollout: &str, cwd: &str) {
-        if self.shadow {
-            return;
-        }
-        let Some(navori) = resolve(self.env, "navori", self.pwd) else {
-            return;
-        };
-        let vars = subcommand::child_env(self.env, OsStr::new(self.pwd), None, &navori, &[]);
-        let args = [
-            "audit",
-            "--capture-child",
-            child,
-            "--root-session",
-            root,
-            "--rollout",
-            rollout,
-            "--cwd",
-            cwd,
-        ]
-        .map(OsString::from);
-        let _ = subcommand::run(&Call {
-            program: &navori,
-            args: &args,
-            cwd: self.cwd,
-            env: &vars,
-            input: Input::Bytes(&[]),
-            capture: Capture::Discard,
-            timeout: None,
-        });
-    }
-
     fn write(&self, path: &str, content: &[u8]) -> Option<String> {
         let path = self.path(path);
         if self.shadow {
@@ -271,10 +220,6 @@ pub fn prepare<'a>(
             .map(|value| value.filter(|v| !v.is_empty()))
     };
     let pwd = shell_pwd(text("PWD")?, snapshot.cwd)?;
-    let audits_root = match text("NAVORI_AUDITS_ROOT")? {
-        Some(root) => Some(root),
-        None => text("HOME")?.map(|home| format!("{home}/.navori/audits")),
-    };
     let script = invocation
         .requested
         .to_str()
@@ -292,7 +237,6 @@ pub fn prepare<'a>(
         pwd: pwd.clone(),
         tmpdir: text("TMPDIR")?.unwrap_or_else(|| "/tmp".to_owned()),
         claude_project_dir: text("CLAUDE_PROJECT_DIR")?.unwrap_or_default(),
-        audits_root,
     };
     let (env, cwd) = (snapshot.env, snapshot.cwd);
     Ok(Box::new(

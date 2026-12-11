@@ -72,7 +72,7 @@ const BASH: Option<&[&str]> = Some(&["bash"]);
 const WRITES: Option<&[&str]> = Some(&["bash", "edit", "write"]);
 
 /// `PI_HOOK_BINDINGS`, in table order.
-const BINDINGS: [(PiHookBinding, When); 13] = [
+const BINDINGS: [(PiHookBinding, When); 12] = [
     (
         row(
             "guard-destructive",
@@ -215,19 +215,6 @@ const BINDINGS: [(PiHookBinding, When); 13] = [
             false,
         ),
         When::Always,
-    ),
-    (
-        row(
-            "audit-mode-close",
-            "session_shutdown",
-            None,
-            "parent",
-            "lifecycle",
-            false,
-            3_000,
-            false,
-        ),
-        When::Hook("audit-mode-close"),
     ),
     (
         row(

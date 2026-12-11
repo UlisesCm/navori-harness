@@ -920,6 +920,344 @@
           "reason": "Wave 3 of the TypeScript retirement: the case's subject is the deliveries state schema, deleted with lib/master/delivery-schema.ts; the legacy schema cases stay."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/gate-exit-contract.test.ts",
+      "removedCases": [
+        {
+          "title": "a guard block records kind hard and an allowlisted reason code",
+          "reason": "retire-audit: asserted the kind and reason code the audit log recorded; the exit 2 of guard-destructive is asserted by guard-destructive.test.ts."
+        },
+        {
+          "title": "derives the kind from the verdict only for block and ask; deny and explicit kinds are untouched",
+          "reason": "retire-audit: tested the audit-log partial alone, which left the harness."
+        },
+        {
+          "title": "records the ask outcome in the audit log with its reason",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        },
+        {
+          "title": "the ask record carries kind=ask",
+          "reason": "retire-audit: renamed, the case keeps the Claude ask decision and no longer reads the audit log."
+        },
+        {
+          "title": "a red gate records its own block reason with kind=hard",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "a missing runner outside an ask-capable context records a distinct block reason",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "plan subcommand unavailable → ask, recorded as verdict ask kind ask",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts",
+      "removedCases": [
+        {
+          "title": "a pending arm is consumed once at session_start and announced at the first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "an arm set mid-session is consumed by the next user prompt, but not by a custom run",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "reload and resume never consume an arm",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "audit.mode=always starts the session once, on its first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a missing, invalid or default manifest means always is off and never throws",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a child never starts or consumes anything",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "uses one sanitized id and skips a session whose id sanitizes to nothing",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "emits auditMode only for a non-default audit.mode and keeps both shapes owned",
+          "reason": "retire-audit: rewritten as 'never emits auditMode (retired) whatever audit.mode says'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-lifecycle.test.ts",
+      "removedCases": [
+        {
+          "title": "shutdown seals the audit log before reclaiming worktrees",
+          "reason": "retire-audit: session close no longer seals an audit log; only the reclaim runs."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/gated-units.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always keeps audit-mode-close without hooks.auditMode",
+          "reason": "retire-audit: rewritten as 'audit.mode always and hooks.auditMode no longer bind audit-mode-close'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/session-state-manifest.test.ts",
+      "removedCases": [
+        {
+          "title": "emits sessionState: false after auditMode and keeps all four shapes owned",
+          "reason": "retire-audit: renamed: auditMode is no longer emitted, the shapes are still owned."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/harness-plan-id.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only",
+          "reason": "retire-audit: renamed: audit.mode always plans no hook any more."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/claude/__tests__/render-engine.test.ts",
+      "removedCases": [
+        {
+          "title": "emite el entorno OTel con audit.mode always",
+          "reason": "retire-audit: rewritten: the OTLP environment is no longer emitted."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/codex/__tests__/render-codex.test.ts",
+      "removedCases": [
+        {
+          "title": "registers model-advisor, routing-watch and audit-mode only behind their flags (#1484)",
+          "reason": "retire-audit: renamed: audit-mode is never registered."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-context-noise.test.ts",
+      "removedCases": [
+        {
+          "title": "sin señal no hay additionalContext",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        },
+        {
+          "title": "pins the always policy in the sandbox hook and keeps the activation signal",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/audit-log-owner.test.ts",
+      "removedCases": [
+        {
+          "title": "el hilo principal se nombra a sí mismo, NO con el cwd",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "dentro de un subagente registra el id real que manda el host",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "acepta `subagent_id` como el alias que ya contemplaba",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "un `agent_id` vacío es el hilo principal, no una ruta",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "conserva el tool_use_id para correlacionar el inicio y fin de un gate",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "dentro de un worktree de agente normaliza el repo al repo padre (#764)",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "el partial escribe exactamente lo que `ORCHESTRATOR_OWNER` declara",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/audit-log-spool.test.ts",
+      "removedCases": [
+        {
+          "title": "parquea el evento cuando el log todavía no existe",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "no parquea fases posteriores al primer prompt — ahí 'sin log' significa 'sin marcar'",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "no crea nada en un repo que nunca usó audit-mode",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "con log presente escribe ahí, no en el spool",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "es fail-open en los cuatro casos: exit 0 y ni un byte a stdout",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-audit-instrumentation.test.ts",
+      "removedCases": [
+        {
+          "title": "exits capture-start before the historical handoff recorder and stamp",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title, minus the audit trap and audit_root assertions."
+        },
+        {
+          "title": "registers the hooks this harness is known to wire",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title (plus: no audit-mode hook is wired)."
+        },
+        {
+          "title": "resolves every registered hook to a source asset",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title."
+        },
+        {
+          "title": "has the include in every registered hook that is not the recorder itself",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "keeps the exemption list honest — a recorder that is no longer registered",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "plan-gate records a block verdict and keeps exit 2",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts as \"plan-gate keeps exit 2 when the gate blocks\" (exit code only)."
+        },
+        {
+          "title": "plan-gate records an allow verdict and keeps exit 0",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts as \"plan-gate keeps exit 0 when the gate allows\" (exit code only)."
+        },
+        {
+          "title": "subagent-stop-handoff warns once per (path, content) and again when content changes",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title, without the audit log."
+        },
+        {
+          "title": "the partial's reason allowlist equals HOOK_REASON_CODES",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "managed-drift-watch records its dirty verdict as advisory",
+          "reason": "retire-audit: asserted only that the source called navori_audit_log with the advisory class; the hook's exit 2 on a drifted block is asserted by managed-drift-watch.test.ts 'reports the block, the declared hash and the real one when a body is rewritten'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/gate-hook-kill.test.ts",
+      "removedCases": [
+        {
+          "title": "records allow only when nothing killed it",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        },
+        {
+          "title": "leaves only the start marker when SIGKILL gives the handler no chance",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        },
+        {
+          "title": "records the kill only after the gate finishes",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/audit-gating.test.ts",
+      "removedCases": [
+        {
+          "title": "lee session_id (${position}) con 132 KB sin agotar el deadline en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "conserva ids válidos y rechaza duplicados o formas dudosas en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "sin log activo y sin EPOCHREALTIME no hay execs de perl ni date en ${shell} (${hook.name})",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "control: con log activo el mismo camino sí paga el timestamp en ${shell} (${hook.name})",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "log activo escribe el mismo evento y el repo .foo se audita en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "ids dudosos (duplicado, ausente, con comillas escapadas) mantienen el camino de hoy en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "el log que nace durante el hook registra el evento con ms 0 en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/comment-draft-confirm.test.ts",
+      "removedCases": [
+        {
+          "title": "un log de audit fixture con un comentario produce un veredicto contado por la consulta del criterio 3",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R52",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/guard-search-routing.test.ts",
+      "removedCases": [
+        {
+          "title": "records the fail-open as verdict fail-open, reason search-index-unavailable",
+          "reason": "retire-audit: asserted the recorded event; the fail-open itself stays in 'without an index, the search is allowed'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/session-start-hook.test.ts",
+      "removedCases": [
+        {
+          "title": "delivers the exact Codex audit CLI pair in session context",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R9",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/quality-gate-foreign.test.ts",
+      "removedCases": [
+        {
+          "title": "registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate",
+          "reason": "retire-audit: renamed without 'audits foreign-gate'; only the recorded event assertion left."
+        }
+      ]
     }
   ],
   "merges": [
@@ -1264,6 +1602,30 @@
         "R28"
       ],
       "wasInCi": []
+    },
+    {
+      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; the suite asserted those scripts plus the live subagent-stop-handoff cases (once per problem, 48h window, other session, no session_id, stale file, raw hook without includes), which moved to hook-registry-behavior.test.ts.",
+      "paths": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "uncovered": [
+        "R4",
+        "R5",
+        "R8",
+        "R9",
+        "R3",
+        "R10",
+        "R11",
+        "R6",
+        "R22",
+        "R7",
+        "R21",
+        "R1",
+        "R26"
+      ]
     }
   ]
 }

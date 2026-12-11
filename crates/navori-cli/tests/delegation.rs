@@ -554,38 +554,26 @@ const HOOK_AUDIT_ARGVS: &[&[&str]] = &[
     ],
 ];
 
-/// Flags the hooks pass that must never be natively selected for `audit`.
-const FORBIDDEN_AUDIT_FLAGS: &[&str] = &[
-    "record-metadata",
-    "consume-arm",
-    "start",
-    "capture-child",
-    "root-session",
-    "rollout",
-    "repo",
-    "root",
-];
-
 fn flags_of<'a>(argv: &[&'a str]) -> Vec<&'a str> {
     argv.iter().filter_map(|a| a.strip_prefix("--")).collect()
 }
 
 // Covers: R7
 #[test]
-fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestResult {
+fn hook_audit_argvs_are_not_selected_by_the_manifest() -> TestResult {
     let embedded = Manifest::embedded()?;
     for argv in HOOK_AUDIT_ARGVS {
         let flags = flags_of(argv);
         assert!(
             dispatch(&embedded, &invocation(&["audit"], &flags)).is_none(),
-            "{argv:?} must delegate"
+            "{argv:?} must not select a native command"
         );
         for extra in ["arm", "disarm"] {
             let mut combined = flags.clone();
             combined.push(extra);
             assert!(
                 dispatch(&embedded, &invocation(&["audit"], &combined)).is_none(),
-                "{argv:?} + --{extra} must delegate"
+                "{argv:?} + --{extra} must not select a native command"
             );
         }
     }
@@ -594,53 +582,57 @@ fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestRe
 
 // Covers: R7
 #[test]
-fn no_audit_manifest_entry_declares_a_hook_audit_flag() -> TestResult {
+fn the_manifest_declares_no_audit_entry() -> TestResult {
     let embedded = Manifest::embedded()?;
-    let mut seen = 0;
-    for entry in embedded.commands.iter().filter(|c| c.path == ["audit"]) {
-        seen += 1;
-        for flag in FORBIDDEN_AUDIT_FLAGS {
-            assert!(
-                !entry.flags.iter().any(|f| f == flag),
-                "audit entry {:?} declares forbidden flag --{flag}",
-                entry.flags
-            );
-        }
-    }
-    assert!(seen > 0, "no audit entry found; the guard would be vacuous");
+    assert!(
+        !embedded.commands.iter().any(|c| c.path == ["audit"]),
+        "audit is retired: it is answered before the manifest, not declared in it"
+    );
+    assert!(
+        !embedded.commands.is_empty(),
+        "an empty manifest would make the check above vacuous"
+    );
     Ok(())
 }
 
 // Covers: R5
 #[test]
-fn hook_audit_modes_reach_the_ts_with_the_same_argv_stdin_and_env() -> TestResult {
+fn hook_audit_argvs_are_answered_as_retired_and_never_reach_the_ts() -> TestResult {
     let dir = scratch("audit-hook-modes")?;
     let ts = dir.join("ts.sh");
     script(&ts, RECORDER)?;
     for (n, argv) in HOOK_AUDIT_ARGVS.iter().enumerate() {
         let out_file = dir.join(format!("record-{n}.txt"));
-        let output = run_with_stdin(
-            Command::new(BIN)
-                .current_dir(&dir)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("NAVORI_TS_CLI", &ts)
-                .env("NAVORI_AUDITS_ROOT", "/tmp/audits")
-                .env("OUT", &out_file)
-                .env("MARKER", "kept")
-                .args(*argv),
-            "{\"metadata\":1}\n",
-        )?;
-        assert_eq!(output.status.code(), Some(42), "{argv:?}");
-        let record = fs::read_to_string(&out_file)?;
-        let got: Vec<&str> = record
-            .lines()
-            .filter_map(|l| l.strip_prefix("arg:"))
-            .collect();
-        assert_eq!(&got, argv, "argv must be passed verbatim");
-        assert_eq!(line(&record, "stdin"), Some("{\"metadata\":1}"), "{argv:?}");
-        assert_eq!(line(&record, "marker"), Some("kept"), "{argv:?}");
-        assert_eq!(line(&record, "delegated"), line(&record, "pid"), "{argv:?}");
+        let mut child = Command::new(BIN)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("NAVORI_TS_CLI", &ts)
+            .env("NAVORI_AUDITS_ROOT", dir.join("audits"))
+            .env("HOME", dir.join("home"))
+            .env("OUT", &out_file)
+            .args(*argv)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // The command never reads stdin, so the child may be gone before this write.
+        let _ = child
+            .stdin
+            .take()
+            .ok_or("no stdin pipe")?
+            .write_all(b"{\"metadata\":1}\n");
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(1), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        assert!(
+            !out_file.exists(),
+            "{argv:?} reached the TS CLI stub (record written)"
+        );
+        assert!(
+            !dir.join("audits").exists() && !dir.join("home").exists(),
+            "{argv:?} created audit files"
+        );
     }
     Ok(())
 }
