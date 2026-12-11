@@ -31,8 +31,12 @@ use crate::render::report::written;
 use crate::workspace::patterns::Unmodeled;
 use crate::workspace::registry::Workspace;
 
+pub mod migrate;
+pub mod prompts;
+pub mod wizard;
+
 /// `ALWAYS_ON_PLUGINS`: enabled on every init, in every mode.
-const ALWAYS_ON: [&str; 1] = ["engram"];
+pub const ALWAYS_ON: [&str; 1] = ["engram"];
 
 /// `FULL_PLUGIN_EXCLUSIONS`: measured opt-ins `--full` leaves out.
 const FULL_PLUGIN_EXCLUSIONS: [&str; 1] = ["codegraph"];
@@ -73,6 +77,10 @@ pub struct AutoFlags {
     pub scan_monorepo: bool,
     /// `normalizeLang(--lang) ?? "es"`.
     pub lang: Lang,
+    /// `args.render !== false`: `--no-render` skips the render and the `.prettierignore` write.
+    pub render: bool,
+    /// `--pre-commit-hook`: the hook is written without asking (`--full` implies it).
+    pub pre_commit_hook: bool,
 }
 
 /// How `init` found the workspace whose defaults it inherits.
@@ -560,7 +568,7 @@ pub fn missing_binary_how(tool: &MissingExternalTool, lang: Lang) -> String {
 
 /// `reportMissingBinaries` + `reportExternalToolCapabilityGaps`: the warnings for what `probes`
 /// found, in the TS order.
-fn probe_says(probes: &Probes, full: bool, lang: Lang) -> Vec<Say> {
+pub fn probe_says(probes: &Probes, full: bool, lang: Lang) -> Vec<Say> {
     let (tr, td) = (Init(lang), Doctor(lang));
     let mut says = Vec::new();
     if !probes.missing.is_empty() {
@@ -888,9 +896,11 @@ pub fn plan_auto_init(
             tr.done_existing_untouched().to_owned(),
         )));
     } else {
-        steps.push(Step::Render);
-        steps.push(Step::PrettierIgnore);
-        if flags.full {
+        if flags.render {
+            steps.push(Step::Render);
+            steps.push(Step::PrettierIgnore);
+        }
+        if flags.full || flags.pre_commit_hook {
             steps.push(Step::Hook);
         }
         steps.push(Step::Say(Say::Outro(tr.done().to_owned())));

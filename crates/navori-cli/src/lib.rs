@@ -25,6 +25,7 @@ pub mod hook;
 pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
 pub mod init;
+pub(crate) mod init_wizard;
 pub mod journal;
 pub(crate) mod js_path;
 pub mod merge;

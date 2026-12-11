@@ -63,7 +63,8 @@ use crate::{NativeCall, Outcome};
 
 /// The engines the `render` manifest entry declares (`when.engines`): outside them the render
 /// delegates, so a fresh-mode `init` does too.
-const RENDER_ENGINES: [&str; 6] = ["claude", "agents-md", "cursor", "copilot", "codex", "pi"];
+pub(crate) const RENDER_ENGINES: [&str; 6] =
+    ["claude", "agents-md", "cursor", "copilot", "codex", "pi"];
 
 /// The arguments of a native `init`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +79,12 @@ pub struct InitArgs {
     pub scan_monorepo: bool,
     /// `normalizeLang(--lang) ?? "es"`.
     pub lang: Lang,
+    /// Whether `--lang` was given and valid: the wizard skips its language question then.
+    pub lang_explicit: bool,
+    /// `!--no-render` (citty's `render` boolean, default true).
+    pub render: bool,
+    /// `--pre-commit-hook`.
+    pub pre_commit_hook: bool,
     /// `--workspace`.
     pub workspace: Option<String>,
     /// `resolve(args.cwd ?? process.cwd())`.
@@ -116,6 +123,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ini
         _ => return None,
     }
     let (mut yes, mut recommended, mut full, mut scan_monorepo) = (false, false, false, false);
+    let (mut render, mut pre_commit_hook): (Option<bool>, bool) = (None, false);
     let (mut cwd, mut lang, mut workspace): (Option<OsString>, Option<OsString>, Option<OsString>) =
         (None, None, None);
     while let Some(arg) = parser.next().ok()? {
@@ -139,6 +147,18 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ini
                 parser.optional_value().is_none().then_some(())?;
                 scan_monorepo = true;
             }
+            "no-render" if declared("render") && render.is_none() => {
+                parser.optional_value().is_none().then_some(())?;
+                render = Some(false);
+            }
+            "render" if declared("render") && render.is_none() => {
+                parser.optional_value().is_none().then_some(())?;
+                render = Some(true);
+            }
+            "pre-commit-hook" if declared("pre-commit-hook") && !pre_commit_hook => {
+                parser.optional_value().is_none().then_some(())?;
+                pre_commit_hook = true;
+            }
             "cwd" if declared("cwd") && cwd.is_none() => cwd = Some(flag_value(&mut parser)?),
             "lang" if declared("lang") && lang.is_none() => lang = Some(flag_value(&mut parser)?),
             "workspace" if declared("workspace") && workspace.is_none() => {
@@ -147,13 +167,11 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ini
             _ => return None,
         }
     }
-    if !(yes || recommended || full) {
-        return None;
-    }
-    let lang = match lang {
-        Some(raw) => normalize_lang(raw.to_str()?).unwrap_or(Lang::Es),
-        None => Lang::Es,
+    let parsed_lang = match lang {
+        Some(raw) => normalize_lang(raw.to_str()?),
+        None => None,
     };
+    let lang = parsed_lang.unwrap_or(Lang::Es);
     let workspace = match workspace {
         Some(name) => Some(name.into_string().ok()?),
         None => None,
@@ -168,9 +186,19 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Ini
         full,
         scan_monorepo,
         lang,
+        lang_explicit: parsed_lang.is_some(),
+        render: render.unwrap_or(true),
+        pre_commit_hook,
         workspace,
         cwd,
     })
+}
+
+impl InitArgs {
+    /// Whether the run asks no questions: one of `--yes`, `--recommended`, `--full`.
+    fn is_auto(&self) -> bool {
+        self.yes || self.recommended || self.full
+    }
 }
 
 /// A run the plan accepted, with what the commit needs besides its steps.
@@ -218,7 +246,7 @@ fn is_github_repo(env: &Env, process_cwd: &Path, cwd: &str) -> Option<bool> {
 
 /// `WorkspaceFact` for this run: `--workspace` loaded or missing, else the workspaces that list
 /// the repo. `None` for any read only the TS reproduces.
-fn workspace_fact(
+pub(crate) fn workspace_fact(
     args: &InitArgs,
     env: &Env,
     process_cwd: &str,
@@ -250,7 +278,7 @@ fn workspace_fact(
 }
 
 /// `scanMonorepoWorkspaces(cwd)` in the shape the plan reads.
-fn scanned(cwd: &str) -> Option<Vec<ScannedWorkspace>> {
+pub(crate) fn scanned(cwd: &str) -> Option<Vec<ScannedWorkspace>> {
     Some(
         scan_workspaces(cwd)?
             .into_iter()
@@ -271,6 +299,94 @@ fn fits(say: &Say) -> bool {
     match say {
         Say::Note { title, body } => NoteClack::default().note(body, title).is_some(),
         _ => true,
+    }
+}
+
+/// `scanMissingExternalTools` and `scanExternalToolCapabilities` for the plugins a config enables.
+///
+/// # Errors
+/// [`Unmodeled`] for a plugin manifest only the TS loads.
+pub(crate) fn probe_machine(
+    env: &[(OsString, OsString)],
+    process_cwd: &Path,
+    plugins: &JsValue,
+) -> Result<Probes, Unmodeled> {
+    let mut data = JsObject::new();
+    data.insert("plugins", plugins.clone());
+    let config = Config {
+        data: JsValue::Object(data),
+        warnings: Vec::new(),
+    };
+    let host = Host {
+        env,
+        process_cwd,
+        runner: &RealRunner,
+    };
+    let mut loaded = Plugins::default();
+    Ok(Probes {
+        missing: scan_missing_external_tools(&host, &config, &mut loaded)?,
+        gaps: scan_external_tool_capabilities(&host, &config, &mut loaded)?,
+    })
+}
+
+/// `writePrettierIgnoreInline` for `engines`: the say it prints (`None` when prettier is not
+/// detected), after writing the file when it must. Shared by the auto commit and the wizard.
+pub(crate) fn prettier_ignore_step(
+    fs: &mut RealFs,
+    backups: &mut BackupStore,
+    cwd: &Path,
+    engines: &[String],
+    lang: Lang,
+) -> Option<Say> {
+    let mut object = JsObject::new();
+    object.insert(
+        "engines",
+        JsValue::Array(engines.iter().map(|e| JsValue::string(e)).collect()),
+    );
+    // The re-plan on disk after the render (which writes the file itself) takes init's language,
+    // not the config's.
+    match plan_prettierignore(&DiskView(cwd), &JsValue::Object(object), false, lang, None) {
+        Ok(None) => None,
+        Ok(Some(file)) => {
+            let say = prettier_ignore_say(
+                lang,
+                file.skipped_reason.as_deref(),
+                file.status == InjectStatus::Unchanged,
+                &file.entries,
+            );
+            if matches!(say, Say::Success(_)) {
+                let now = local_now();
+                let mut apply = Apply {
+                    fs,
+                    backups,
+                    now: &now,
+                };
+                match commit_prettierignore(&mut apply, cwd, &file, lang) {
+                    Ok(_) => Some(say),
+                    Err(error) => Some(Say::Warn(error.message())),
+                }
+            } else {
+                Some(say)
+            }
+        }
+        // The file the render just read cannot be read now: the TS prints the system's message
+        // there, which Rust cannot reproduce.
+        Err(_) => Some(Say::Warn("Cannot read .prettierignore".to_owned())),
+    }
+}
+
+/// `writePreCommitHook` at `path` (shown as `rel`): the say it prints, or the write's error.
+pub(crate) fn hook_step(
+    fs: &mut RealFs,
+    path: &Path,
+    rel: &str,
+    lang: Lang,
+) -> Result<Say, String> {
+    let tr = Init(lang);
+    match write_hook(fs, path) {
+        Ok(HookWrite::Written) => Ok(Say::Success(tr.pre_commit_hook_written(rel))),
+        Ok(HookWrite::Exists) => Ok(Say::Warn(tr.pre_commit_hook_exists(rel))),
+        Err(error) => Err(error.message),
     }
 }
 
@@ -368,25 +484,10 @@ fn prepare(args: &InitArgs) -> Prepared {
         recommended,
         scan_monorepo: args.scan_monorepo,
         lang: args.lang,
+        render: args.render,
+        pre_commit_hook: args.pre_commit_hook,
     };
-    let mut probe = |plugins: &JsValue| -> Result<Probes, Unmodeled> {
-        let mut data = JsObject::new();
-        data.insert("plugins", plugins.clone());
-        let config = Config {
-            data: JsValue::Object(data),
-            warnings: Vec::new(),
-        };
-        let host = Host {
-            env: &env,
-            process_cwd: &process_cwd,
-            runner: &RealRunner,
-        };
-        let mut loaded = Plugins::default();
-        Ok(Probes {
-            missing: scan_missing_external_tools(&host, &config, &mut loaded)?,
-            gaps: scan_external_tool_capabilities(&host, &config, &mut loaded)?,
-        })
-    };
+    let mut probe = |plugins: &JsValue| probe_machine(&env, &process_cwd, plugins);
     let run = match plan_auto_init(&facts, &flags, &mut probe) {
         Plan::Delegate(_) => return Prepared::Delegate,
         Plan::Stop(says) if says.iter().all(fits) => return Prepared::Stop(says),
@@ -430,8 +531,9 @@ type Admitted = (Option<Config>, Option<(PathBuf, String)>);
 /// entry's, no conflict markers), and, under `--full`, the hook path must be a plain directory
 /// chain. `None` delegates. A coexist run renders nothing and needs neither.
 fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
+    let hook = admit_hook(run, cwd)?;
     if !run.steps.contains(&Step::Render) {
-        return Some((None, None));
+        return Some((None, hook));
     }
     let config = config::read(run.config_text.as_bytes()).ok()?;
     if has_monorepo_workspaces(&config.data) {
@@ -447,20 +549,24 @@ fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
     // The preview over the repo before the config exists: the render reads `navori.config.json`
     // only when it records `harnessVersion`, so the plan is the one the apply will make.
     plan_render(&DiskView(cwd), &config, cwd, &RenderOptions::default()).ok()?;
-    let hook = if run.steps.contains(&Step::Hook) {
-        match plan_hook(cwd) {
-            HookTarget::NoGit => None,
-            HookTarget::Delegate(_) => return None,
-            HookTarget::Path { path, rel } => Some((path, rel)),
-        }
-    } else {
-        None
-    };
     Some((Some(config), hook))
 }
 
+/// The hook target when the plan has a `Hook` step: `Some(None)` without `.git`, `None`
+/// (delegate) for a path that is not a plain directory chain.
+fn admit_hook(run: &Run, cwd: &Path) -> Option<Option<(PathBuf, String)>> {
+    if !run.steps.contains(&Step::Hook) {
+        return Some(None);
+    }
+    match plan_hook(cwd) {
+        HookTarget::NoGit => Some(None),
+        HookTarget::Delegate(_) => None,
+        HookTarget::Path { path, rel } => Some(Some((path, rel))),
+    }
+}
+
 /// The text clack prints for `say`; `None` for a note it cannot lay out.
-fn say_text(clack: Report, say: &Say) -> Option<String> {
+pub(crate) fn say_text(clack: Report, say: &Say) -> Option<String> {
     Some(match say {
         Say::Intro => clack.intro("navori init"),
         Say::Info(text) => clack.info(text),
@@ -480,7 +586,7 @@ fn say_text(clack: Report, say: &Say) -> Option<String> {
 
 /// Prints one segment. `false` when a note does not lay out, which the plan already ruled out
 /// (see [`fits`]).
-fn emit(says: &[Say]) -> bool {
+pub(crate) fn emit(says: &[Say]) -> bool {
     let clack = Report::from_env();
     let colors = stdout_colors();
     for say in says {
@@ -509,7 +615,6 @@ fn commit(ready: Ready) -> ExitCode {
         config,
         hook,
     } = ready;
-    let tr = Init(run.lang);
     let mut fs = RealFs::default();
     let mut backups = BackupStore::new(backup_root(), std::process::id());
     let config_path = cwd.join("navori.config.json");
@@ -544,50 +649,19 @@ fn commit(ready: Ready) -> ExitCode {
                             return ExitCode::FAILURE;
                         }
                     }
-                    Err(message) => return fail(&message),
+                    // `renderInline` logs a failed render and init goes on (spec R7).
+                    Err(message) => {
+                        if !emit(&[Say::Error(message)]) {
+                            return ExitCode::FAILURE;
+                        }
+                    }
                 }
             }
             Step::PrettierIgnore => {
-                let mut engines = JsObject::new();
-                engines.insert(
-                    "engines",
-                    JsValue::Array(run.engines.iter().map(|e| JsValue::string(e)).collect()),
-                );
-                // The re-plan on disk after the render (which writes the file itself) takes
-                // init's language, not the config's.
-                let say = match plan_prettierignore(
-                    &DiskView(&cwd),
-                    &JsValue::Object(engines),
-                    false,
-                    run.lang,
-                    None,
-                ) {
-                    Ok(None) => continue,
-                    Ok(Some(file)) => {
-                        let say = prettier_ignore_say(
-                            run.lang,
-                            file.skipped_reason.as_deref(),
-                            file.status == InjectStatus::Unchanged,
-                            &file.entries,
-                        );
-                        if matches!(say, Say::Success(_)) {
-                            let now = local_now();
-                            let mut apply = Apply {
-                                fs: &mut fs,
-                                backups: &mut backups,
-                                now: &now,
-                            };
-                            match commit_prettierignore(&mut apply, &cwd, &file, run.lang) {
-                                Ok(_) => say,
-                                Err(error) => Say::Warn(error.message()),
-                            }
-                        } else {
-                            say
-                        }
-                    }
-                    // The file the render just read cannot be read now: the TS prints the
-                    // system's message there, which Rust cannot reproduce.
-                    Err(_) => Say::Warn("Cannot read .prettierignore".to_owned()),
+                let Some(say) =
+                    prettier_ignore_step(&mut fs, &mut backups, &cwd, &run.engines, run.lang)
+                else {
+                    continue;
                 };
                 if !emit(&[say]) {
                     return ExitCode::FAILURE;
@@ -597,10 +671,9 @@ fn commit(ready: Ready) -> ExitCode {
                 let Some((path, rel)) = &hook else {
                     continue;
                 };
-                let say = match write_hook(&mut fs, path) {
-                    Ok(HookWrite::Written) => Say::Success(tr.pre_commit_hook_written(rel)),
-                    Ok(HookWrite::Exists) => Say::Warn(tr.pre_commit_hook_exists(rel)),
-                    Err(error) => return fail(&error.message),
+                let say = match hook_step(&mut fs, path, rel, run.lang) {
+                    Ok(say) => say,
+                    Err(message) => return fail(&message),
                 };
                 if !emit(&[say]) {
                     return ExitCode::FAILURE;
@@ -620,6 +693,9 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Some(args) = parse_args(call.args, call.entry, &base) else {
         return Outcome::Delegate;
     };
+    if !args.is_auto() {
+        return crate::init_wizard::run(&args);
+    }
     match prepare(&args) {
         Prepared::Delegate => Outcome::Delegate,
         Prepared::Stop(says) if emit(&says) => Outcome::Exit(ExitCode::FAILURE),

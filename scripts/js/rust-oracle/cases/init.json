@@ -51,8 +51,8 @@
       "native": true
     },
     { "id": "init-delegates:monorepo-scan-yes", "fixture": "init-monorepo", "args": ["init", "--yes", "--scan-monorepo"] },
-    { "id": "init-delegates:interactive", "fixture": "init-python", "args": ["init"] },
-    { "id": "init-delegates:no-render", "fixture": "init-python", "args": ["init", "--yes", "--no-render"] },
+    { "id": "init-delegates:interactive-monorepo", "fixture": "init-monorepo", "args": ["init"] },
+    { "id": "init:yes-no-render", "fixture": "init-python", "args": ["init", "--yes", "--no-render"], "native": true },
     { "id": "init-delegates:full-monorepo", "fixture": "init-monorepo", "args": ["init", "--full"] },
     { "id": "init-delegates:husky-file", "fixture": "init-node-foreign", "files": { ".husky": "not a directory\n" }, "args": ["init", "--full"] },
     { "id": "init-delegates:conflict-markers", "fixture": "init-python", "files": { "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n" }, "args": ["init", "--yes"] },
