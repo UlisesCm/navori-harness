@@ -4683,7 +4683,7 @@ export default function (pi: ExtensionAPI): void {
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "9fe0c30d7446814ca8eb5017771ed586840416429a33759d1aa9ad616e00e05a"
+    "hash": "75c61b17658ddfd4503ae9050b1f69469b3634a8e4fb115bb538a3a55d61b20b"
   },
   "schemaVersion": 2,
   "agents": [
@@ -4850,6 +4850,7 @@ export default function (pi: ExtensionAPI): void {
       "Bash(navori master delivery-revoke:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
+      "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
       "Bash(navori workspace init:*)"
     ],
@@ -7134,6 +7135,7 @@ ask navori master delivery-publication
 ask navori master delivery-revoke
 ask navori plan escalation-reset
 ask navori workspace link
+ask navori codex trust
 ask navori workspace add-repo
 ask navori workspace init'
 # Exact, newline-delimited resolved render placements; `-` means no inventory.

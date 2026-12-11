@@ -156,6 +156,15 @@ describe("Codex permission translation guarantees (spec 0041)", () => {
     );
   });
 
+  it("translates the codex trust ask rule to a Codex prompt, never an allow", () => {
+    const rules = collectShellPermissionRules(MINIMAL_CONFIG, []);
+    expect(rules.ask).toContain("Bash(navori codex trust:*)");
+    expect(rules.allow).not.toContain("Bash(navori codex trust:*)");
+    expect(buildCodexRules(rules).body).toMatch(
+      /pattern = \["navori", "codex", "trust"\][\s\S]*?decision = "prompt"/,
+    );
+  });
+
   // Covers: R14, R15
   it("never emits allow, even for the real merged rule set", () => {
     const rules = collectShellPermissionRules(MINIMAL_CONFIG, []);
