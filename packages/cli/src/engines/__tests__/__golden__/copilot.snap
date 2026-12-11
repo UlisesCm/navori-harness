@@ -71,8 +71,6 @@ On Claude, a `SessionStart` hook injects the live context — branch, recent com
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.claude/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
 
-**Audit mode on request**: when the user asks for it in any wording ("audit mode", "con auditoría", "navori audit"), run `navori audit --start <this session's id>` as that turn's FIRST action, before any skill or pipeline, and confirm the log path it prints. The phrase alone activates nothing; the command is the only switch. If the injected context says audit-mode is ACTIVE (`navori audit --arm`, which also reaches a RUNNING session on its next message), do not start it again or ask the user to reopen the session.
-
 ## Spec Driven Development (SDD)
 
 **When to PROPOSE a spec**: real scope — a complete new feature, changes to auth/security/permissions, adapters or models with sensitive data, or scope > ~2 days. UI bugfixes, a form field, isolated refactors or copy tweaks go straight in. SDD is a **recommendation you put to the user**: the route is opt-in, so the spec starts only on their explicit request or accepted proposal.

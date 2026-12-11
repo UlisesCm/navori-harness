@@ -17,6 +17,8 @@ on:
       - "scripts/js/dist-*.mjs"
       # What the legacy job's `--from-frozen` imports.
       - "scripts/js/frozen-ts.mjs"
+      - "scripts/js/rust-oracle/frozen-ts.patch"
+      - "scripts/js/rust-oracle/frozen-ts-patch.json"
       - "scripts/js/is-main.mjs"
       - "scripts/js/script-help.mjs"
       # The legacy job builds the frozen TS from packages/cli.

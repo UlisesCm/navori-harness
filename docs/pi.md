@@ -107,11 +107,8 @@ These run only in the parent session; children do nothing. All failures are sile
 
 - **Quit or `/new`** (`session_shutdown` with reason `quit` or `new`):
   1. `worktree-reclaim` runs with a 12 s deadline, only if `.claude/worktrees` exists. The Pi arm keeps any worktree that has unpublished work or ignored files under `.navori/state/`.
-  2. `audit-mode-close` runs with a 3 s deadline and seals only an existing audit log.
 - **Reload, resume and fork**: nothing runs.
 - **Verification reminder** (`agent_before_settle`, only when `hooks.verifyOnStop` is set): if the tree has uncommitted changes, a fixed Spanish reminder to run the quality gate and commit is appended as a visible `custom_message`. It never triggers another model request.
-
-**Audit-mode start.** On `session_start` (`startup` or `new`) and on a user `before_agent_start`, the parent consumes a pending `navori audit --arm` (untagged or `--host pi`) and starts its audit log. With `audit.mode: always` (emitted as the optional `controls.auditMode` in `.pi/navori.json` after `navori render`), the log starts on the first user prompt instead. The model gets a one-time notice. Children never start a log. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first.
 
 **Session state off.** With `harness.sessionState: false`, `navori render` emits the optional `controls.sessionState: false` in `.pi/navori.json` (the field is omitted when the key is on), and Pi skips injecting `progress/` at startup. An older CLI treats a manifest carrying that field as foreign and won't write Pi resources; turning the key back on removes the field.
 
@@ -128,7 +125,7 @@ The trusted extension runs the shared Navori hook scripts through a bridge. The 
   - `subagent-no-background`: `tool_call`, bash, `enforced`, children only.
   - `implementer-no-markdown`: `tool_call`, bash, edit and write, `enforced`, children only; installed with `harness.scribeOwnsMarkdown`. Missing, partial or downgraded bindings block guarded tools until re-rendered.
   - `managed-drift-watch`: `tool_result`, bash, edit and write, `advisory`, parent and children.
-  - `worktree-reclaim` and `audit-mode-close`: `session_shutdown`, parent only, `lifecycle`.
+  - `worktree-reclaim`: `session_shutdown`, parent only, `lifecycle`.
   - `stop-verify-reminder`: `agent_before_settle`, parent only, `advisory`, installed only with `hooks.verifyOnStop`.
 
   The [Guards](#guards) section describes what each one blocks.
@@ -597,8 +594,6 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 
 | Unit | State | Class | Boundary |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent |
-| `hook:audit-mode-trigger` | advisory | — | the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent |
 | `hook:bash-outcome-watch` | advisory | control `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | seatbelt (bypass classes above) | a body that is inline or unreadable is shown only as the command; stdin (`-F -`) bodies and a path built by the shell (`$VAR`, `$(…)`) are not shown. A window remains between the check and the exec. Indirect shell forms bypass it |
 | `hook:critical-paths-guard` | n/a | — | Claude-only (HOOK_ENGINES, spec 0076 R7): it asks before an edit or write to a `project.criticalPaths` entry; Pi gets that rule as doctrine only, no hook |

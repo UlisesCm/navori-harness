@@ -28,7 +28,7 @@ describe("Pi manifest sessionState control (#1579)", () => {
     expect(ownsPiManifest(absent)).toBe(true);
   });
 
-  it("emits sessionState: false after auditMode and keeps all four shapes owned", () => {
+  it("emits sessionState: false and keeps every shape owned, auditMode included (retired)", () => {
     const off = render({ harness: { sessionState: false } });
     expect(JSON.parse(off).controls.sessionState).toBe(false);
     expect(Object.keys(JSON.parse(off).controls)).toEqual([
@@ -37,14 +37,9 @@ describe("Pi manifest sessionState control (#1579)", () => {
       "scribeOwnsMarkdown",
       "sessionState",
     ]);
+    // `audit.mode: always` no longer reaches the manifest.
     const both = render({ harness: { sessionState: false }, audit: { mode: "always" } });
-    expect(Object.keys(JSON.parse(both).controls)).toEqual([
-      "planTiers",
-      "masterPlan",
-      "scribeOwnsMarkdown",
-      "auditMode",
-      "sessionState",
-    ]);
+    expect(both).toBe(off);
     const shapes = [render(), render({ audit: { mode: "always" } }), off, both];
     for (const manifest of shapes) expect(ownsPiManifest(manifest)).toBe(true);
   });

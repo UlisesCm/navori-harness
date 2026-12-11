@@ -54,9 +54,6 @@
       "hooksCommand": "bun run hooks:replay"
     }
   },
-  "audit": {
-    "mode": "opt-in"
-  },
   "harness": {
     "scribeOwnsMarkdown": true,
     "planTiers": true,
@@ -64,8 +61,7 @@
     "sessionState": false
   },
   "hooks": {
-    "modelAdvisor": true,
-    "auditMode": true
+    "modelAdvisor": true
   },
   "models": {
     "piMap": { "sonnet": "anthropic/claude-sonnet-5-5" },

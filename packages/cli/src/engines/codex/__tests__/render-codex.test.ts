@@ -76,10 +76,11 @@ function config(overrides: Partial<NavoriConfigInput> = {}): NavoriConfig {
 // Covers: R8, R9
 it.each([
   // planTiers=false digests re-taken in #1484: routing-watch is not registered without planTiers.
-  [false, false, "b93d78a0dff844660e0fa454902ec6c6344f762376f9ac96c5fb05575e5df4f6"],
-  [false, true, "54f3d43c0327809c54c800b684f146e23221400cd970fb147f924f67bbb1e1e8"],
-  [true, false, "9e1f2d40ccb1311249ff0aa6f467b7bbc8cd5b15169b3f34b9edbcf5b5bd067e"],
-  [true, true, "c410047ce68dcdfcfcc506593ef7d7368a09443e0568e5337511ac0ded0b7c24"],
+  // All four re-taken again when the audit-mode rows left the Codex table.
+  [false, false, "a1f60bfe553e8c7fc8a1e6a717399920d60094b39007e47719c269648a9b95b0"],
+  [false, true, "5e78b7abaec6b8ea9ed033afcf5e3d28e2f033f6c57322ae6d197906fe47c3e0"],
+  [true, false, "458f99124e1d984017ff29f807f5fa139b79fb7b4a415e8da0e59e6376c17bd7"],
+  [true, true, "385ac60d0bcbea4aa09b22b945b0752802a4a67af6fa2a17720be090ef28f870"],
 ] as const)(
   "keeps every pre-capture indexed tuple with planTiers=%s masterPlan=%s",
   (planTiers, masterPlan, digest) => {
@@ -88,9 +89,9 @@ it.each([
       engines: ["codex"],
       preset: "custom",
       plugins: Object.fromEntries(listBundledPluginIds().map((id) => [id, { enabled: true }])),
-      // #1484: model-advisor and audit-mode are opt-in; with them on (and routing-watch riding
-      // planTiers) the planTiers=true digests are the ones captured before the cut.
-      hooks: { verifyOnStop: true, modelAdvisor: true, auditMode: true },
+      // #1484: model-advisor is opt-in; with it on (and routing-watch riding planTiers) the
+      // planTiers=true digests are the ones captured before the cut.
+      hooks: { verifyOnStop: true, modelAdvisor: true },
       harness: { planTiers, masterPlan },
     });
     const hooks = resolveCodexHooks(cfg, loadEnabledPlugins(cfg.plugins).loaded);
@@ -100,17 +101,9 @@ it.each([
       indexes.set(hook.event, index + 1);
       return { index, ...hook };
     });
-    const added = tuples.filter((hook) => hook.event === "SubagentStart");
-    expect(added).toEqual([
-      {
-        index: 0,
-        script: "subagent-stop-handoff",
-        event: "SubagentStart",
-        args: "codex capture-start",
-        timeout: 15,
-        statusMessage: "navori: child capture",
-      },
-    ]);
+    // The audit-only SubagentStart row and the two audit-mode rows are retired.
+    expect(tuples.filter((hook) => hook.event === "SubagentStart")).toEqual([]);
+    expect(tuples.some((hook) => hook.script.startsWith("audit-mode"))).toBe(false);
     // Golden digest, re-taken when jscpd and semgrep left the catalog (their two
     // plugin hooks no longer exist). Every tuple
     // includes script/event/index/args/matcher/timeout/status, including plugins.
@@ -123,16 +116,14 @@ it.each([
 );
 
 // Covers: R8
-it("registers model-advisor, routing-watch and audit-mode only behind their flags (#1484)", () => {
+it("registers model-advisor and routing-watch only behind their flags; audit-mode never (#1484)", () => {
   const scripts = (cfg: NavoriConfig): string[] => resolveCodexHooks(cfg).map((h) => h.script);
   const gated = ["model-advisor", "routing-watch", "audit-mode-trigger", "audit-mode-close"];
   for (const id of gated) expect(scripts(config())).not.toContain(id);
   expect(scripts(config({ hooks: { modelAdvisor: true } }))).toContain("model-advisor");
   expect(scripts(config({ harness: { planTiers: true } }))).toContain("routing-watch");
-  expect(scripts(config({ hooks: { auditMode: true } }))).toEqual(
-    expect.arrayContaining(["audit-mode-trigger", "audit-mode-close"]),
-  );
-  expect(scripts(config({ audit: { mode: "always" } }))).toContain("audit-mode-close");
+  expect(scripts(config({ hooks: { auditMode: true } }))).not.toContain("audit-mode-trigger");
+  expect(scripts(config({ audit: { mode: "always" } }))).not.toContain("audit-mode-close");
   // The codexIntegration PreToolUse row keeps its own advisor registration.
   const integration = resolveCodexHooks(config({ harness: { codexIntegration: true } }));
   expect(integration.some((h) => h.script === "model-advisor" && h.event === "PreToolUse")).toBe(

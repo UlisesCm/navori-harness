@@ -12,7 +12,7 @@ import { renderPiEngine } from "../index.ts";
 import { ownsPiAgent, ownsPiSource } from "../owned-file.ts";
 import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
 import { serializeAnonymousFunction } from "../runtime-version.ts";
-import { redactSecrets } from "../../../lib/audit/parse.ts";
+import { redactSecrets } from "../../../lib/primitives/redact-secrets.ts";
 
 interface ChildStub extends EventEmitter {
   pid: number;

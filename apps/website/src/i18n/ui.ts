@@ -174,22 +174,6 @@ export const ui = {
       "Reading and writing tickets through acli, from the right account. Ticket intake starts at the ticket, not at a description pasted by hand.",
     "toolbox.note":
       "navori generates the harness; it does not run grep, the tests or the linter on the agent's behalf. It dictates which tool to use and under what doctrine — the rest is executed by whoever owns it.",
-    "audit.eyebrow": "Observability",
-    "audit.title": "The harness that audits itself",
-    "audit.subtitle":
-      "Writing doctrine is easy; knowing whether anyone followed it isn't. navori audit answers the two questions nothing else does: where the tokens went, and which instructions nobody obeyed.",
-    "audit.point1.title": "Where the tokens went",
-    "audit.point1.body":
-      "Billable, startup, and per agent. The harness's cost stops being a hunch and becomes a number you can attack.",
-    "audit.point2.title": "Which instructions nobody followed",
-    "audit.point2.body":
-      "Severity-ranked findings about real routing: the skill that got ignored, the search that took the expensive path, the delegation that never happened.",
-    "audit.point3.title": "Three sources that don't replace each other",
-    "audit.point3.body":
-      "The event log the hooks write (what the harness did), the transcript (the only place tokens live), and the host's OTel events (which permission was approved, which skill was active).",
-    "audit.point4.title": "Opt-in, one session at a time",
-    "audit.point4.body":
-      "With no prior --start there is no log to audit and navori observes nothing. The report lands as markdown and JSON under ~/.navori/audits/, and --snapshot/--compare let you contrast ranges: they describe, they never declare an improvement.",
     "commands.eyebrow": "Commands",
     "commands.title": "The whole lifecycle, command by command.",
     "commands.subtitle":
@@ -197,7 +181,6 @@ export const ui = {
     "commands.group.start": "Get started",
     "commands.group.render": "Render and update",
     "commands.group.operate": "Operate",
-    "commands.group.observe": "Observe",
     "commands.group.scale": "Scale",
     "commands.docsCta": "See the full reference",
     "commands.init.desc":
@@ -223,8 +206,6 @@ export const ui = {
     "commands.status.desc": "At-a-glance snapshot: config, plugins, drift, and what to do next.",
     "commands.scan.desc": "Walks a monorepo and assigns a preset to each workspace.",
     "commands.registry.desc": "Which presets, plugins and engines this version ships.",
-    "commands.audit.desc":
-      "How the harness actually ran: tokens per agent, and doctrine nobody followed.",
     "commands.workspace.desc": "Cross-repo config, and rendering the standard to every org repo.",
     "commands.dominio.desc": "The workspace knowledge base: the facts that span repos.",
     "commands.ticket.desc": "Tickets as versionable files inside the workspace.",
@@ -275,7 +256,7 @@ export const ui = {
       "npx navori@latest sync. It refreshes only managed blocks without touching your code; with --interactive you resolve block by block whatever you edited by hand. 'navori refresh' tells you what would change first.",
     "faq.q6": "Isn't running a multi-agent harness expensive?",
     "faq.a6":
-      "Less than you'd think — and you no longer have to take that on faith: 'navori audit' tells you where a real session's tokens went. Each agent runs with its own model and effort — the muscle only where judgment lives, mechanical work on a light model — and every subagent returns its conclusion instead of a dump of what it read.",
+      "Less than you'd think. Each agent runs with its own model and effort — the muscle only where judgment lives, mechanical work on a light model — and every subagent returns its conclusion instead of a dump of what it read.",
     "footer.tagline": "Open source, MIT. Built by developers who juggle many repos.",
     "footer.links": "Links",
     "footer.legal": "License",
@@ -480,22 +461,6 @@ export const ui = {
       "Lectura y escritura de tickets por acli, con la cuenta correcta. El intake de un ticket empieza por el ticket, no por una descripción pegada a mano.",
     "toolbox.note":
       "navori genera el harness; no corre grep, ni los tests, ni el linter por el agente. Dicta qué herramienta usar y con qué doctrina — el resto lo ejecuta quien corresponde.",
-    "audit.eyebrow": "Observabilidad",
-    "audit.title": "El harness que se audita a sí mismo",
-    "audit.subtitle":
-      "Escribir doctrina es fácil; saber si alguien la siguió, no. navori audit responde las dos preguntas que ninguna otra cosa responde: a dónde se fueron los tokens y qué instrucciones nadie obedeció.",
-    "audit.point1.title": "A dónde se fueron los tokens",
-    "audit.point1.body":
-      "Facturable, arranque y por agente. El costo del harness deja de ser una intuición y pasa a ser un número que puedes atacar.",
-    "audit.point2.title": "Qué instrucciones nadie siguió",
-    "audit.point2.body":
-      "Hallazgos con severidad sobre el ruteo real: la skill que se ignoró, la búsqueda que fue por el camino caro, la delegación que no ocurrió.",
-    "audit.point3.title": "Tres fuentes que no se sustituyen",
-    "audit.point3.body":
-      "El log que escriben los hooks (qué hizo el harness), el transcript (el único lugar donde viven los tokens) y los eventos OTel del host (qué permiso se aprobó y qué skill estaba activa).",
-    "audit.point4.title": "Opt-in y por sesión",
-    "audit.point4.body":
-      "Sin un --start previo no hay log que auditar y navori no observa nada. El reporte queda en markdown y JSON dentro de ~/.navori/audits/, y --snapshot/--compare permiten contrastar rangos: describen, no declaran mejoras.",
     "commands.eyebrow": "Comandos",
     "commands.title": "El ciclo completo, comando a comando.",
     "commands.subtitle":
@@ -503,7 +468,6 @@ export const ui = {
     "commands.group.start": "Empezar",
     "commands.group.render": "Renderizar y actualizar",
     "commands.group.operate": "Operar",
-    "commands.group.observe": "Observar",
     "commands.group.scale": "Escalar",
     "commands.docsCta": "Ver la referencia completa",
     "commands.init.desc":
@@ -531,8 +495,6 @@ export const ui = {
     "commands.status.desc": "Snapshot al vuelo: config, plugins, drift y qué hacer ahora.",
     "commands.scan.desc": "Recorre un monorepo y asigna preset a cada workspace.",
     "commands.registry.desc": "Qué presets, plugins y engines tiene disponible esta versión.",
-    "commands.audit.desc":
-      "Cómo corrió el harness de verdad: tokens por agente y doctrina que nadie siguió.",
     "commands.workspace.desc":
       "Config cross-repo y render del estándar a todos los repos de la org.",
     "commands.dominio.desc": "La base de conocimiento del workspace: los hechos que cruzan repos.",
@@ -585,7 +547,7 @@ export const ui = {
       "npx navori@latest sync. Actualiza solo los bloques managed sin tocar tu código; con --interactive resuelves bloque por bloque lo que hayas editado a mano. 'navori refresh' te dice antes qué cambiaría.",
     "faq.q6": "¿No sale caro correr un harness multi-agente?",
     "faq.a6":
-      "Menos de lo que parece, y ya no hace falta creerlo: 'navori audit' te dice a dónde se fueron los tokens de una sesión real. Cada agente corre con su modelo y su effort — el músculo solo donde hay juicio, lo mecánico en un modelo ligero — y cada subagente devuelve su conclusión en vez del volcado de lo que leyó.",
+      "Menos de lo que parece. Cada agente corre con su modelo y su effort — el músculo solo donde hay juicio, lo mecánico en un modelo ligero — y cada subagente devuelve su conclusión en vez del volcado de lo que leyó.",
     "footer.tagline": "Open source, MIT. Hecho por developers que trabajan con muchos repos.",
     "footer.links": "Enlaces",
     "footer.legal": "Licencia",
@@ -784,28 +746,12 @@ export const ui = {
       "使用正确账户，通过 acli 读写任务。任务接收从原始工单开始，无需手动粘贴描述。",
     "toolbox.note":
       "navori 生成 harness，不替智能体运行 grep、测试或 linter。它规定使用什么工具及遵循什么规则，实际执行由对应角色负责。",
-    "audit.eyebrow": "可观测性",
-    "audit.title": "能够审计自身的 harness",
-    "audit.subtitle":
-      "写规则容易，确认是否执行很难。navori audit 回答两个问题：token 花在哪里，哪些指令没有得到遵守。",
-    "audit.point1.title": "token 的去向",
-    "audit.point1.body": "区分计费、启动与各智能体用量，让 harness 成本从猜测变为可优化的数据。",
-    "audit.point2.title": "未被执行的指令",
-    "audit.point2.body":
-      "按严重程度报告真实路由问题：忽略的技能、高成本搜索路径，以及没有发生的委派。",
-    "audit.point3.title": "三种互不可替代的来源",
-    "audit.point3.body":
-      "钩子事件日志记录 harness 行为；会话记录保存 token；宿主 OTel 事件记录权限批准与活跃技能。",
-    "audit.point4.title": "逐会话主动启用",
-    "audit.point4.body":
-      "没有提前运行 --start，就没有可审计日志，navori 也不观察任何活动。Markdown 与 JSON 报告保存在 ~/.navori/audits/；--snapshot/--compare 用于对比区间，只描述结果，不宣称改进。",
     "commands.eyebrow": "命令",
     "commands.title": "完整生命周期，逐个命令讲解。",
     "commands.subtitle": "按实际使用时机对 CLI 注册的所有子命令分组。每个命令都有独立参考页。",
     "commands.group.start": "开始",
     "commands.group.render": "渲染与更新",
     "commands.group.operate": "操作",
-    "commands.group.observe": "观察",
     "commands.group.scale": "扩展",
     "commands.docsCta": "查看完整参考",
     "commands.init.desc": "检测技术栈，询问必要信息，一分钟内准备好仓库。",
@@ -824,7 +770,6 @@ export const ui = {
     "commands.status.desc": "快速查看配置、插件、漂移与下一步操作。",
     "commands.scan.desc": "遍历 monorepo，为各工作区分配预设。",
     "commands.registry.desc": "列出当前版本包含的预设、插件与引擎。",
-    "commands.audit.desc": "展示 harness 的真实执行：各智能体 token 用量与未遵守的规则。",
     "commands.workspace.desc": "跨仓库配置，并将组织标准渲染到所有仓库。",
     "commands.dominio.desc": "工作区知识库，保存跨仓库事实。",
     "commands.ticket.desc": "将任务保存为工作区内可版本管理的文件。",
@@ -874,7 +819,7 @@ export const ui = {
       "运行 npx navori@latest sync，只更新受管理块，保留你的代码。使用 --interactive 逐块处理手动改动；navori refresh 可先说明将发生的变化。",
     "faq.q6": "多智能体 harness 的运行成本高吗？",
     "faq.a6":
-      "通常低于预期，也无需只凭感觉判断：navori audit 会显示真实会话的 token 去向。每个智能体使用适合的模型与推理强度，判断任务用强模型，机械任务用轻模型；子智能体只返回结论，不返回全部阅读内容。",
+      "通常低于预期。每个智能体使用适合的模型与推理强度，判断任务用强模型，机械任务用轻模型；子智能体只返回结论，不返回全部阅读内容。",
     "footer.tagline": "MIT 开源。由同时维护多个仓库的开发者打造。",
     "footer.links": "链接",
     "footer.legal": "许可证",

@@ -33,7 +33,7 @@ describe("command tree", () => {
   // Covers: R4
   it("no command both runs and dispatches subcommands", async () => {
     const nodes = await walk(main, "navori");
-    expect(nodes.length).toBeGreaterThan(30);
+    expect(nodes.length).toBeGreaterThan(15);
     const offenders = nodes
       .filter((n) => Object.keys(n.subs).length > 0 && typeof n.command.run === "function")
       .map((n) => n.path);
