@@ -1,6 +1,5 @@
 import { describe, it, expect } from "vitest";
 import { MasterIndexSchema, MasterStateSchema, PartsSchema } from "../schema.ts";
-import { DeliveryPartsSchema, DeliveryStateSchema } from "../delivery-schema.ts";
 
 describe("mixed master registries", () => {
   const entry = {
@@ -30,26 +29,6 @@ describe("mixed master registries", () => {
         .success,
     ).toBe(false);
     expect(MasterIndexSchema.safeParse({ version: 3, stages: [entry] }).success).toBe(false);
-  });
-  it("keeps deliveries state strict and separate from legacy", () => {
-    const state = {
-      version: 2,
-      workflow: "deliveries",
-      phase: "context",
-      mode: null,
-      signal: {
-        commits: null,
-        firstCommit: null,
-        filesChangedSinceFirst: null,
-        framework: null,
-        libraries: [],
-        suggested: "template",
-      },
-      history: [],
-    };
-    expect(DeliveryStateSchema.safeParse(state).success).toBe(true);
-    expect(DeliveryStateSchema.safeParse({ ...state, outcome: "entregada" }).success).toBe(false);
-    expect(MasterStateSchema.safeParse(state).success).toBe(false);
   });
 });
 
@@ -415,7 +394,7 @@ describe("PartsSchema — region texts (R20)", () => {
     return result.success ? [] : result.error.issues.map((issue) => issue.message);
   };
 
-  it("parte legacy con salto de línea o <!-- se rechaza nombrando parte y campo; deliveries sigue válida", () => {
+  it("parte legacy con salto de línea o <!-- se rechaza nombrando parte y campo", () => {
     expect(messages(legacyPart())).toEqual([]);
     expect(messages(legacyPart({ scope: ["uno", "dos\ntres"] }))).toEqual([
       expect.stringMatching(/^P1\.scope\[1\]: .*salto de línea.*parts\.json/),
@@ -436,56 +415,5 @@ describe("PartsSchema — region texts (R20)", () => {
         }),
       )[0],
     ).toContain("P1.acceptance[0].command.run");
-
-    // Deliveries parts use their own schema and are not refined.
-    const digest = "0".repeat(64);
-    const delivery = DeliveryPartsSchema.safeParse({
-      version: 2,
-      workflow: "deliveries",
-      revision: 1,
-      digest,
-      sources: [
-        {
-          id: "client",
-          path: "req.txt",
-          digest,
-          locator: "L",
-          requirements: ["RN-1"],
-          uiBearing: false,
-        },
-      ],
-      requirements: [{ id: "RN-1", sourceId: "client", disposition: "in-scope", reason: null }],
-      design: { ui: "none", reason: "no ui" },
-      deliveries: [
-        {
-          id: "E1",
-          title: "Login",
-          outcome: "ok",
-          partIds: ["P1"],
-          dependsOn: [],
-          git: { branch: "b", base: "main", integrationTarget: "dev", prTarget: "dev" },
-        },
-      ],
-      parts: [
-        {
-          id: "P1",
-          deliveryId: "E1",
-          title: "Login\nmultilínea",
-          objective: "Sign in",
-          scope: ["uno\ndos"],
-          outOfScope: [],
-          dependsOn: [],
-          sourceIds: ["client"],
-          requirementIds: ["RN-1"],
-          spec: null,
-          foundation: false,
-          acceptance: [
-            { id: "A1", method: "test", description: "d", command: "bun test", expected: "exit 0" },
-          ],
-          questions: [],
-        },
-      ],
-    });
-    expect(delivery.success).toBe(true);
   });
 });

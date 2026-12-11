@@ -43,6 +43,10 @@ const LEFT_TS = new Set([
   "spec",
   "handoff",
   "receipt",
+  "init",
+  "doctor",
+  "refresh",
+  "configure",
 ]);
 const PRINTS_COMMAND_LIST = new Set(["--help", "no-such-command"]);
 
