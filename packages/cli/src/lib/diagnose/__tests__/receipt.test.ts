@@ -14,7 +14,10 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkReceipt, formatReceipt, signReceipt, type ReceiptOptions } from "../receipt.ts";
-import { executeGate, executeReceipt, resolveReceiptOptions } from "../../../commands/receipt.ts";
+import { readConfig } from "../../config/config.ts";
+import { hasAuditTarget } from "../../audit/cli-event.ts";
+import { resolveStateRoot } from "../../primitives/state-root.ts";
+import { resolve } from "node:path";
 import { decideGateFromDisk } from "../../spec/gate.ts";
 import { repoFromCwd, sessionLogPath } from "../../audit/paths.ts";
 import { contentIdentity, type ContentIdentity } from "../../primitives/content-identity.ts";
@@ -29,6 +32,47 @@ vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:child_process")>();
   return { ...actual, spawnSync: vi.fn(actual.spawnSync) };
 });
+
+/**
+ * The `receipt` command left this package; these two helpers are the part of it the cases below
+ * drive: option resolution from the config, and sign/check with the audit observer attached only
+ * when an exact audit context exists.
+ */
+function resolveReceiptOptions(args: { feature: string; cwd?: string }): ReceiptOptions {
+  const root = resolveStateRoot({ cwd: args.cwd ?? process.cwd(), feature: args.feature });
+  const config = readConfig(resolve(root.cwd, "navori.config.json"));
+  return {
+    cwd: root.cwd,
+    feature: args.feature,
+    target: config.prTarget ?? config.branchBase,
+    dir: root.dir,
+    gate: config.qualityGate?.full ?? "",
+    docsGate: config.qualityGate?.docs,
+    ciDeclared: config.qualityGate?.ci !== undefined,
+  };
+}
+
+function executeReceipt(
+  action: "sign" | "check",
+  args: { feature: string; cwd: string; target?: string; json?: boolean },
+): void {
+  const resolved = {
+    ...resolveReceiptOptions(args),
+    ...(args.target ? { target: args.target } : {}),
+  };
+  const options: ReceiptOptions = hasAuditTarget(resolved.cwd)
+    ? {
+        ...resolved,
+        observer: { sample: () => contentIdentity(resolved.cwd, { target: resolved.target }) },
+      }
+    : resolved;
+  const receipt = action === "sign" ? signReceipt(options) : checkReceipt(options);
+  process.stdout.write(
+    `${args.json ? JSON.stringify(receipt.result) : formatReceipt(receipt.result)}\n`,
+  );
+  if (receipt.exitCode !== 0) process.exitCode = receipt.exitCode;
+  if (options.observer) emitReceiptOutcome(options, action, receipt.result);
+}
 
 const workspaces: string[] = [];
 beforeEach(() => vi.stubEnv("CODEX_THREAD_ID", undefined));
@@ -921,139 +965,6 @@ describe("gateKind", () => {
     );
     expect(checkReceipt(options).result).toMatchObject({ fresh: false, gateKind: null });
   });
-
-  // Covers: R16, R25
-  it("receipt gate prints the decision as JSON without writing anything", () => {
-    const options = withSpec();
-    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    try {
-      executeGate({
-        feature: options.feature,
-        cwd: options.cwd,
-        spec: "s",
-        milestone: "M1",
-        json: true,
-      });
-      expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
-        gateKind: "scoped",
-        reason: "pending-later-work",
-        unit: "spec",
-        closingMilestone: "M2",
-      });
-    } finally {
-      out.mockRestore();
-    }
-    expect(checkReceipt(options).result.error).toBe("receipt is absent");
-  });
-
-  // Covers: R25
-  it("rejects scoped flags without all three and bad --gate-ran values (exit 1)", () => {
-    const options = withSpec();
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    const stdout = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    try {
-      for (const extra of [{ spec: "s" }, { spec: "s", milestone: "M1", gateRan: "partial" }]) {
-        process.exitCode = 0;
-        executeReceipt("sign", { feature: options.feature, cwd: options.cwd, ...extra });
-        expect(process.exitCode).toBe(1);
-      }
-      expect(stderr.mock.calls.join("")).toContain("FIX:");
-      expect(checkReceipt(options).result.error).toBe("receipt is absent");
-    } finally {
-      process.exitCode = 0;
-      stderr.mockRestore();
-      stdout.mockRestore();
-    }
-  });
-
-  // Covers: R10, R11
-  it("workplan scoped y full", () => {
-    const options = withSpec();
-    writeFileSync(
-      join(options.cwd, "navori.config.json"),
-      JSON.stringify({
-        name: "test",
-        version: "1",
-        preset: "node",
-        engines: ["claude"],
-        branchBase: "main",
-        qualityGate: { fast: "true", full: options.gate },
-      }),
-    );
-    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
-    const out = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
-    const plan = {
-      feature: options.feature,
-      level: 2,
-      classification: { score: 5, level: 2, signals: [] },
-      objective: "o",
-      acceptance: ["A1", "A2"].map((id) => ({
-        id,
-        description: "d",
-        command: "true",
-        expected: "exit 0",
-      })),
-      progress: { A1: "cumplido" },
-      phases: [
-        { name: "one", acceptance: ["A1"] },
-        { name: "two", acceptance: ["A2"] },
-      ],
-    };
-    const dir = join(options.cwd, options.dir ?? ".claude/progress");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, `workplan_${options.feature}.json`);
-    writeFileSync(file, JSON.stringify(plan));
-    const base = { feature: options.feature, cwd: options.cwd, dir: options.dir };
-    try {
-      executeGate({ ...base, phase: "one", json: true });
-      expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
-        gateKind: "scoped",
-        reason: "pending-later-work",
-        unit: options.feature,
-        closingMilestone: null,
-        closingPhase: "two",
-        pendingLater: ["A2"],
-      });
-      // full decision: scoped is refused with exit 1 and no receipt
-      process.exitCode = 0;
-      executeReceipt("sign", { ...base, gateRan: "scoped", phase: "two" });
-      expect(process.exitCode).toBe(1);
-      expect(stderr.mock.calls.join("")).not.toContain("--gate-ran is required");
-      expect(checkReceipt(options).result.error).toBe("receipt is absent");
-      // unreadable workplan is full too
-      writeFileSync(file, "{ not json");
-      process.exitCode = 0;
-      executeReceipt("sign", { ...base, gateRan: "scoped", phase: "one" });
-      expect(process.exitCode).toBe(1);
-      expect(checkReceipt(options).result.error).toBe("receipt is absent");
-      // #1547: a draft workplan is refused with the way to write it
-      writeFileSync(file, JSON.stringify({ feature: options.feature, files: [{ path: "a.ts" }] }));
-      process.exitCode = 0;
-      out.mockClear();
-      executeReceipt("sign", { ...base, gateRan: "scoped", phase: "one" });
-      expect(process.exitCode).toBe(1);
-      expect(out.mock.calls.join("")).toContain("workplan-draft");
-      expect(out.mock.calls.join("")).toContain("plan-simple");
-      // so is a missing one
-      rmSync(file);
-      process.exitCode = 0;
-      out.mockClear();
-      executeReceipt("sign", { ...base, gateRan: "scoped", phase: "one" });
-      expect(process.exitCode).toBe(1);
-      expect(out.mock.calls.join("")).toContain("workplan-missing");
-      expect(out.mock.calls.join("")).toContain("plan-simple");
-      // scoped decision signs scoped
-      writeFileSync(file, JSON.stringify(plan));
-      process.exitCode = 0;
-      executeReceipt("sign", { ...base, gateRan: "scoped", phase: "one" });
-      expect(process.exitCode).toBe(0);
-      expect(checkReceipt(options).result.gateKind).toBe("scoped");
-    } finally {
-      process.exitCode = 0;
-      stderr.mockRestore();
-      out.mockRestore();
-    }
-  });
 });
 
 describe("gate cache independence (spec 0054 R15)", () => {
@@ -1080,7 +991,7 @@ describe("gate cache independence (spec 0054 R15)", () => {
     expect(signReceipt(options).exitCode).toBe(0);
     expect(checkReceipt(options).exitCode).toBe(0);
 
-    for (const file of ["../receipt.ts", "../../../commands/receipt.ts"]) {
+    for (const file of ["../receipt.ts"]) {
       expect(readFileSync(new URL(file, import.meta.url), "utf8")).not.toMatch(
         /results\.json|gate\/cache/,
       );

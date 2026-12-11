@@ -1,6 +1,14 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -141,8 +149,8 @@ describe("AGENTS.md layers e2e (spec 0064 4a)", () => {
     const backupPath = apply.combined.match(new RegExp(`${BACKUP_ROOT}/\\S+`))?.[0];
     expect(backupPath).toBeTruthy();
     const id = (backupPath as string).replace(/\/+$/, "").split("/").pop() as string;
-    const restore = run(["backup", "restore", id, "--yes", "--cwd", repo]);
-    expect(restore.status).toBe(0);
+    // `backup restore --yes` left this package; it copied the snapshot over the repo, so do the same.
+    cpSync(join(BACKUP_ROOT, id), repo, { recursive: true });
     expect(readFileSync(claudePath, "utf-8")).toBe(beforePreview);
   });
 
