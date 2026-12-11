@@ -342,9 +342,9 @@ export interface EngineCapabilities {
   readonly label: string;
   /**
    * Whether this engine is the one that owns writing `AGENTS.md` at the repo
-   * root. Only one engine may own it at a time — `render.ts` uses this to
+   * root. Only one engine may own it at a time — the render uses this to
    * skip a redundant `agents-md` render when `codex` is also configured
-   * (see `packages/cli/src/commands/render.ts`, `renderNonClaudeEngines`).
+   * (now the Rust render, `crates/navori-core/src/render/`).
    */
   readonly ownsAgentsMd: boolean;
   /**

@@ -385,7 +385,7 @@ export function prepareCodexEngine(
   // below so `extraFiles`/`orphanScans` never re-derive the same question with
   // a different criterion. `missing` is NOT reported here: R11 requires
   // `render` to name it regardless of which engines are configured, exactly
-  // once per run — `commands/render.ts` owns that (a single centralized
+  // once per run — the render command owns that (a single centralized
   // check), so a claude+codex repo never sees it twice. `foreign` stays here:
   // it's specifically about the `.agents/skills/<id>/` destination, which only
   // exists when Codex renders.
