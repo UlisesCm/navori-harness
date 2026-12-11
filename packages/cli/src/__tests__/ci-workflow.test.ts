@@ -26,9 +26,15 @@ const stepRuns = (body: string): string[] =>
 describe("ci workflow", () => {
   // Covers: R18 R23
   it("quality corre hacia dev y main y compila una vez", () => {
-    const checks = job("checks");
-    // No branch or label filter: a skipped `checks` would pass a required check (#1562).
-    expect(checks).not.toMatch(/^ {4}if:/m);
+    // A skipped `checks` would pass a required check (#1562): it runs always and is green only
+    // when every job it needs succeeded; those jobs have no branch or label filter.
+    const required = job("checks");
+    expect(required).toMatch(/^ {4}if: always\(\)$/m);
+    expect(required).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    expect(required).toContain("RESULTS: ${{ join(needs.*.result, ' ') }}");
+    expect(required).toContain('[ "$result" = success ] || exit 1');
+    for (const name of ["gate", "rust-tests"]) expect(job(name)).not.toMatch(/^ {4}if:/m);
+    const checks = job("gate");
     const runs = stepRuns(checks);
     expect(runs.filter((r) => /ensure-dist|\bbuild\b/.test(r) && !r.includes("website"))).toEqual([
       "bun run ensure-dist",
@@ -48,7 +54,9 @@ describe("ci workflow", () => {
 
   // Covers: R23 R24 R25
   it("checks corre el gate Rust y deja la suite TS a asset-suites (C1, C2, C3)", () => {
-    const checks = job("checks");
+    // C1: `checks` needs `gate` (the post-cutover gate minus cargo test) and `rust-tests` (the
+    // cargo tests, every nextest partition), so the required status runs the whole Rust gate.
+    const checks = job("gate");
     const runs = stepRuns(checks);
     expect(checks).toContain("- run: rustup show active-toolchain");
     expect(checks).toContain("hashFiles('rust-toolchain.toml', 'Cargo.lock')");
@@ -56,8 +64,16 @@ describe("ci workflow", () => {
     expect(runs.indexOf("bun run ensure-dist")).toBeLessThan(
       runs.indexOf("bun run check:post-cutover"),
     );
+    const tests = job("rust-tests");
+    expect(tests).toContain("partition: [1, 2, 3]");
+    expect(tests).toContain("- run: rustup show active-toolchain");
+    expect(tests).toContain(
+      "run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast --partition hash:${{ matrix.partition }}/3",
+    );
+    expect(tests).toContain("fail-fast: false");
     // C3: neither the TS lint/typecheck nor the bundle size of the frozen TS gate `dev` any more.
-    expect(checks).not.toMatch(/\b(?:lint|typecheck|check:size)\b/);
+    for (const body of [job("checks"), checks, tests])
+      expect(body).not.toMatch(/\b(?:lint|typecheck|check:size)\b/);
     // C2: the Node floor job stays.
     expect(job("node-floor")).toContain("smoke-node-floor.mjs");
     const assets = job("asset-suites");
