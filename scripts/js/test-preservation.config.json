@@ -1323,6 +1323,15 @@
           "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/doc-budgets-check.test.ts",
+      "removedCases": [
+        {
+          "title": "ships the ceilings inside the published bundle",
+          "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/diagnose/doc_budgets.rs)."
+        }
+      ]
     }
   ],
   "merges": [
