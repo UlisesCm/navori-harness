@@ -587,3 +587,86 @@ fn disk_probes_use_lstat_and_authorship() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// `hoistTransform`, against vectors the TS produced (`workspace-skills.ts:326-349`).
+
+fn hoist(id: &str, workspace: &str) -> HoistTransform {
+    HoistTransform::new(id, Some(workspace)).expect("a slug-id hoist")
+}
+
+#[test]
+fn a_skill_hoisted_under_its_own_id_needs_no_rewrite() {
+    assert!(HoistTransform::new("vitest", None).is_none());
+}
+
+#[test]
+fn the_rewrite_keeps_the_place_of_name_and_description() {
+    let t = hoist("api-vitest", "api");
+    assert_eq!(
+        t.apply("---\nname: vitest\ndescription: Use when testing\nmetadata:\n  type: reference\n---\n\nBody\n"),
+        "---\nname: api-vitest\ndescription: [api] Use when testing\nmetadata:\n  type: reference\n---\n\nBody\n"
+    );
+    // `name` after `description`: both keep their own positions.
+    assert_eq!(
+        t.apply(
+            "---\ndescription: Use when testing\nname: vitest\nwhen_to_use: always\n---\nBody\n"
+        ),
+        "---\ndescription: [api] Use when testing\nname: api-vitest\nwhen_to_use: always\n---\nBody\n"
+    );
+    // Missing keys are appended, `name` first.
+    assert_eq!(
+        t.apply("---\nmetadata:\n  type: reference\n---\nBody\n"),
+        "---\nmetadata:\n  type: reference\nname: api-vitest\ndescription: [api] \n---\nBody\n"
+    );
+    assert_eq!(t.apply("no frontmatter\n"), "no frontmatter\n");
+    // The workspace name is sanitized like a `project.*` value.
+    assert_eq!(
+        hoist("api-vitest", "a<!--b-->  c").apply("---\nname: vitest\ndescription: x: y\n---\nB\n"),
+        "---\nname: api-vitest\ndescription: [ab c] x: y\n---\nB\n"
+    );
+}
+
+#[test]
+fn a_long_description_is_cut_in_utf16_units_inside_the_cap() {
+    let units = |s: &str| s.encode_utf16().count();
+    let value_of = |out: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix("description: "))
+            .expect("description")
+            .to_owned()
+    };
+    let t = hoist("api-vitest", "api");
+    let out = t.apply(&format!(
+        "---\nname: vitest\ndescription: {}\n---\nB\n",
+        "x".repeat(1600)
+    ));
+    assert_eq!(units(&value_of(&out)), SKILL_LISTING_CHAR_CAP);
+    assert!(value_of(&out).ends_with("x\u{2026}"));
+    // `when_to_use` shares the cap: room = 1536 - 30 - 6, cut at 1499.
+    let out = t.apply(&format!(
+        "---\nname: vitest\ndescription: {}\nwhen_to_use: {}\n---\nB\n",
+        "\u{e9}".repeat(1600),
+        "w".repeat(30)
+    ));
+    assert_eq!(units(&value_of(&out)), 6 + 1499 + 1);
+    // An emoji (two units) that ends exactly at the cut stays whole.
+    let kept = hoist("api-vitest", "api");
+    let out = kept.apply(&format!(
+        "---\nname: vitest\ndescription: {}\u{1f600}{}\n---\nB\n",
+        "x".repeat(1529),
+        "y".repeat(10)
+    ));
+    assert_eq!(units(&value_of(&out)), SKILL_LISTING_CHAR_CAP);
+    assert!(!kept.delegated());
+}
+
+#[test]
+fn a_cut_that_splits_a_surrogate_pair_delegates() {
+    let t = hoist("api-vitest", "api");
+    let _ = t.apply(&format!(
+        "---\nname: vitest\ndescription: {}\u{1f600}{}\n---\nB\n",
+        "x".repeat(1528),
+        "y".repeat(10)
+    ));
+    assert!(t.delegated());
+}

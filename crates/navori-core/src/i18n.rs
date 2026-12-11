@@ -5950,12 +5950,26 @@ pub fn workspace_skills_trimmed(
     }
 }
 
+/// `render.hoistBlocked`: a workspace skill the root refused to hoist because the root path is not
+/// untouched navori output (`reason` is `foreign`, `modified` or `newer`).
+#[must_use]
+pub fn hoist_blocked(lang: Lang, name: &str, reason: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "no se sube a la ra\u{ed}z como `.claude/skills/{name}`: ya existe ah\u{ed} y no es de navori sin cambios ({reason}). El workspace conserva su copia; ren\u{f3}mbrala o mu\u{e9}vela y vuelve a renderizar."
+        ),
+        Lang::En => format!(
+            "not hoisted to the root as `.claude/skills/{name}`: it already exists there and is not untouched navori output ({reason}). The workspace keeps its copy; rename or move that one and render again."
+        ),
+    }
+}
+
 /// `blocks.monorepo.livesAtRoot`: the line a `root` workspace's `CLAUDE.md` carries.
 #[must_use]
 pub const fn monorepo_lives_at_root(lang: Lang) -> &'static str {
     match lang {
         Lang::Es => {
-            "Este workspace solo tiene su archivo de contexto: **las skills, los agentes, los hooks y la configuraci\u{f3}n viven en la ra\u{ed}z del repo** y se cargan desde all\u{ed}, no falta nada. Arranca Claude Code desde la ra\u{ed}z. No los copies de vuelta."
+            "Este workspace solo tiene su archivo de contexto: **las skills, los agentes, los hooks y la configuraci\u{f3}n viven en la ra\u{ed}z del repo** y se cargan desde ah\u{ed}, no falta nada. Arranca Claude Code desde la ra\u{ed}z. No los copies de vuelta."
         }
         Lang::En => {
             "This workspace holds only its context file: **the skills, agents, hooks and configuration live at the repo root** and load from there, nothing is missing. Start Claude Code from the root. Don't copy them back."
