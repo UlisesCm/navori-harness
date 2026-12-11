@@ -52,6 +52,18 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
+/// What a finished child left behind, stderr included (additive to [`Output`]: the probe reasons
+/// of `doctor` come from the tool's stderr).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    /// Exit status (`code()` is `None` when a signal ended it).
+    pub status: ExitStatus,
+    /// Captured stdout bytes.
+    pub stdout: Vec<u8>,
+    /// Captured stderr bytes.
+    pub stderr: Vec<u8>,
+}
+
 /// Runs `program args` in `cwd` with exactly `env`, feeding `input` on stdin, within `timeout`.
 ///
 /// # Errors
@@ -64,6 +76,36 @@ pub fn run(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> Result<Output, Failure> {
+    exec(program, args, cwd, env, input, timeout, false).map(|c| Output {
+        status: c.status,
+        stdout: c.stdout,
+    })
+}
+
+/// [`run`] that also keeps the child's stderr.
+///
+/// # Errors
+/// As [`run`].
+pub fn run_captured(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &Env,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<Captured, Failure> {
+    exec(program, args, cwd, env, input, timeout, true)
+}
+
+fn exec(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &Env,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    capture_stderr: bool,
+) -> Result<Captured, Failure> {
     let deadline = Instant::now() + timeout;
     let mut child = Command::new(program)
         .args(args)
@@ -76,9 +118,21 @@ pub fn run(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if capture_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(Failure::Spawn)?;
+    // Drained on its own thread so a chatty child cannot block on a full pipe.
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            bytes
+        })
+    });
     let writer = child.stdin.take().zip(input).map(|(mut stdin, bytes)| {
         let bytes = bytes.to_vec();
         // A child that exits without reading its stdin breaks the pipe; that is not our failure.
@@ -112,7 +166,14 @@ pub fn run(
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    Ok(Output { status, stdout })
+    let stderr = stderr_reader
+        .and_then(|reader| reader.join().ok())
+        .unwrap_or_default();
+    Ok(Captured {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Waits for `child` to exit; it already closed stdout, so this is normally immediate.
@@ -186,6 +247,18 @@ pub trait ProcessRunner {
     /// [`Failure::Spawn`] when it cannot start (or has no recording), [`Failure::Timeout`] when
     /// it was killed.
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure>;
+
+    /// [`run`](Self::run) that also returns stderr. A runner with none to give answers empty.
+    ///
+    /// # Errors
+    /// As [`run`](Self::run).
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
+        self.run(request).map(|output| Captured {
+            status: output.status,
+            stdout: output.stdout,
+            stderr: Vec::new(),
+        })
+    }
 }
 
 /// Spawns the real program through [`run`].
@@ -195,6 +268,17 @@ pub struct RealRunner;
 impl ProcessRunner for RealRunner {
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
         run(
+            request.program,
+            request.args,
+            request.cwd,
+            request.env,
+            request.input,
+            request.timeout,
+        )
+    }
+
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
+        run_captured(
             request.program,
             request.args,
             request.cwd,
@@ -315,6 +399,13 @@ impl RecordedRunner {
 
 impl ProcessRunner for RecordedRunner {
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
+        self.run_captured(request).map(|c| Output {
+            status: c.status,
+            stdout: c.stdout,
+        })
+    }
+
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
         let tool = Path::new(request.program)
             .file_name()
             .and_then(|n| n.to_str())
@@ -340,9 +431,10 @@ impl ProcessRunner for RecordedRunner {
                 format!("no recording for {tool} {}", request.args.join(" ")),
             )));
         };
-        Ok(Output {
+        Ok(Captured {
             status: ExitStatus::from_raw(i32::from(recording.status) << 8),
             stdout: recording.stdout.clone().into_bytes(),
+            stderr: recording.stderr.clone().into_bytes(),
         })
     }
 }

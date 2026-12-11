@@ -656,7 +656,7 @@ impl RetiredAssetContext {
     }
 
     /// Hook sources, read at most once; retired scripts are the assets judged, not callers.
-    fn hook_sources(&mut self) -> &[HookSource] {
+    pub fn hook_sources(&mut self) -> &[HookSource] {
         let cwd = &self.cwd;
         self.sources.get_or_insert_with(|| {
             read_hook_sources(cwd)

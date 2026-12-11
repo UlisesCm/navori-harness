@@ -319,9 +319,19 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
     out.push((
         "retiredPlugins",
         scan_retired_plugin_leftovers(root, &cfg).map(|r| {
-            json!({ "declared": [], "assets": [], "references": [],
-                    "blocks": r.blocks.into_iter()
-                        .map(|b| json!({ "path": b.path, "id": b.id })).collect::<Vec<_>>() })
+            json!({
+                "declared": r.declared.into_iter()
+                    .map(|d| json!({ "id": d.id, "removedIn": d.removed_in })).collect::<Vec<_>>(),
+                "assets": r.assets.into_iter()
+                    .map(|a| json!({ "path": a.path, "reason": opt(a.reason.map(|r| r.as_str())) }))
+                    .collect::<Vec<_>>(),
+                "blocks": r.blocks.into_iter()
+                    .map(|b| json!({ "path": b.path, "id": b.id })).collect::<Vec<_>>(),
+                "references": r.references.into_iter()
+                    .map(|x| json!({ "script": x.script, "source": x.source,
+                                     "scriptMissing": x.script_missing }))
+                    .collect::<Vec<_>>(),
+            })
         }),
     ));
     out.push((
@@ -687,7 +697,8 @@ fn legacy_agents_and_retired_assets() -> Result<(), String> {
     ])
 }
 
-/// `scanRetiredPluginLeftovers`: retired blocks and sub-blocks; a declared retired plugin delegates.
+/// `scanRetiredPluginLeftovers`: declared ids, scripts on disk (with the keep reason), retired
+/// blocks and sub-blocks, and the hook sources that still name a retired script.
 #[test]
 fn retired_plugins() -> Result<(), String> {
     use navori_core::render::plugins::{RETIRED_PLUGIN_BLOCKS, RETIRED_PLUGINS};
@@ -698,7 +709,7 @@ fn retired_plugins() -> Result<(), String> {
                 "retired-declared",
                 json!({ "plugins": { *plugin: { "enabled": true } } }),
             )
-            .delegates(&["retiredPlugins"]),
+            .hits(&["retiredPlugins"]),
         );
     }
     for (_, _, block_ids) in RETIRED_PLUGIN_BLOCKS {
@@ -734,11 +745,57 @@ fn retired_plugins() -> Result<(), String> {
     }
     if let Some((_, retired)) = RETIRED_PLUGINS.iter().find(|(_, r)| !r.assets.is_empty()) {
         let asset = retired.assets[0];
+        let name = asset.rsplit('/').next().unwrap_or(asset);
         cases.push(
-            case("retired-script-delegates", json!({}))
-                .delegates(&["retiredPlugins"])
+            case("retired-script-on-disk", json!({}))
+                .hits(&["retiredPlugins"])
                 .file(asset, "#!/bin/sh\n"),
         );
+        cases.push(
+            case("retired-script-codex-copy", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(format!(".codex/scripts/{name}"), "#!/bin/sh\n"),
+        );
+        // A hook source that still calls it keeps the script and is itself reported.
+        cases.push(
+            case("retired-script-referenced", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "#!/bin/sh\n")
+                .file(
+                    "package.json",
+                    json!({ "scripts": { "check": format!("sh .claude/scripts/{name}") } })
+                        .to_string(),
+                ),
+        );
+        cases.push(
+            case("retired-script-kept-by-settings", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "#!/bin/sh\n")
+                .file(
+                    ".claude/settings.local.json",
+                    format!("{{\"x\":\"{name}\"}}"),
+                ),
+        );
+        cases.push(
+            case("retired-script-edited-by-hand", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "<!-- navori:managed id=\"x\" hash=\"abc\" -->\nx\n"),
+        );
+        // Declared, script already gone, a hook still calls it: the stronger wording.
+        if let Some((plugin, _)) = RETIRED_PLUGINS.iter().find(|(_, r)| !r.assets.is_empty()) {
+            cases.push(
+                case(
+                    "retired-declared-script-missing",
+                    json!({ "plugins": { *plugin: { "enabled": true } } }),
+                )
+                .hits(&["retiredPlugins"])
+                .file(
+                    "package.json",
+                    json!({ "scripts": { "check": format!("sh .claude/scripts/{name}") } })
+                        .to_string(),
+                ),
+            );
+        }
     }
     run_all(cases)
 }

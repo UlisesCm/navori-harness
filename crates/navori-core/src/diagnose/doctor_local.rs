@@ -3,7 +3,7 @@
 //!
 //! Each scan mirrors its TS twin's ordering, fields and edge cases. Where the TS result depends on
 //! something this port does not model (enabled monorepo workspaces, V8's `JSON.parse` messages,
-//! text that is not UTF-8, the hook-source scan of a retired plugin's assets, a preset or plugin
+//! text that is not UTF-8, a preset or plugin
 //! the loader delegates), the scan returns [`Unmodeled`] and the CLI delegates to the TS.
 
 use std::path::Path;
@@ -27,8 +27,10 @@ use crate::render::plugins::{
     RETIRED_PLUGINS, bundled_plugin_ids, load_enabled_plugins, load_plugin,
 };
 use crate::render::presets::{ResolvedPreset, load_preset, preset_exists, resolve_preset};
-use crate::render::removable::{Authorship, navori_authorship};
-use crate::render::retirements::{RETIRED_AGENTS, RETIRED_HOOKS, RETIRED_SKILLS};
+use crate::render::removable::{Authorship, KeepReason, navori_authorship};
+use crate::render::retirements::{
+    RETIRED_AGENTS, RETIRED_HOOKS, RETIRED_SKILLS, RetiredAssetContext, retired_asset_keep_reason,
+};
 pub use crate::workspace::patterns::Unmodeled;
 
 pub mod autonomy;
@@ -606,12 +608,46 @@ pub struct RetiredBlock {
     pub id: String,
 }
 
-/// `RetiredPluginLeftovers` when it is modelled: `declared`, `assets` and `references` are then
-/// all empty, so only the blocks remain.
+/// A retired plugin id the config still declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredDeclared {
+    /// The retired plugin id.
+    pub id: String,
+    /// `removedIn`.
+    pub removed_in: &'static str,
+}
+
+/// A retired script still on disk and whether the next render would remove it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredAssetFinding {
+    /// Repo-relative path.
+    pub path: String,
+    /// Why render keeps it, or `None` when `render --apply` removes it.
+    pub reason: Option<KeepReason>,
+}
+
+/// A hook source that still names a retired script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetiredReference {
+    /// The script (or directory) basename named.
+    pub script: String,
+    /// Repo-relative path of the file that names it.
+    pub source: String,
+    /// The script no longer exists, so that hook fails when it runs.
+    pub script_missing: bool,
+}
+
+/// `RetiredPluginLeftovers`: warnings only, never part of the health verdict.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RetiredPluginLeftovers {
+    /// Retired ids the config still declares.
+    pub declared: Vec<RetiredDeclared>,
+    /// Retired scripts still on disk (Claude and Codex).
+    pub assets: Vec<RetiredAssetFinding>,
     /// Retired blocks and sub-blocks still present.
     pub blocks: Vec<RetiredBlock>,
+    /// Hook sources that still name a retired script.
+    pub references: Vec<RetiredReference>,
 }
 
 /// `codexSkillTarget`: `.agents/skills/<id>/SKILL.md` for a `.claude/skills/<id>[/SKILL].md`.
@@ -629,36 +665,62 @@ fn codex_skill_target(claude_path: &str) -> Option<String> {
 /// `scanRetiredPluginLeftovers(cwd, config)`.
 ///
 /// # Errors
-/// A retired id the config still declares or a retired script on disk (both need the hook-source
-/// scan of `retiredAssetKeepReason`/`findRetiredScriptReferences`), a retired plugin the loader
-/// delegates, or a block file that is not UTF-8.
+/// A retired plugin the loader delegates (or a transient failure), a path or hook source that is
+/// not UTF-8, or a block file that is not UTF-8.
 pub fn scan_retired_plugin_leftovers(
     cwd: &Path,
     config: &Config,
 ) -> Result<RetiredPluginLeftovers, Unmodeled> {
+    let mut declared = Vec::new();
     if let Some(plugins) = get(&config.data, "plugins").and_then(as_plain_object) {
         for (key, _) in plugins.ordered() {
             let id = key.to_rust().ok_or(Unmodeled)?;
-            if !RETIRED_PLUGINS.iter().any(|(retired, _)| *retired == id) {
+            let Some((_, retired)) = RETIRED_PLUGINS.iter().find(|(retired, _)| *retired == id)
+            else {
                 continue;
-            }
-            // `NotFound` declares it, which needs the hook-source scan for its references;
-            // anything else the loader rejects is not modelled either.
-            if load_plugin(&id).is_err() {
-                return Err(Unmodeled);
+            };
+            match load_plugin(&id) {
+                Ok(_) => {}
+                Err(PluginLoadError::NotFound) => declared.push(RetiredDeclared {
+                    id,
+                    removed_in: retired.removed_in,
+                }),
+                Err(PluginLoadError::Delegate) => return Err(Unmodeled),
             }
         }
     }
-    for (_, retired) in RETIRED_PLUGINS {
+
+    let mut ctx = RetiredAssetContext::new(
+        cwd,
+        &config.data,
+        vec![cwd.join(".claude/settings.local.json")],
+    );
+    let mut assets = Vec::new();
+    let mut names: Vec<&str> = Vec::new();
+    for (id, retired) in RETIRED_PLUGINS {
         for asset in retired.assets {
             let Some(name) = asset.strip_prefix(".claude/scripts/") else {
                 continue;
             };
-            if cwd.join(asset).exists() || cwd.join(".codex/scripts").join(name).exists() {
-                return Err(Unmodeled);
+            for rel in [(*asset).to_owned(), format!(".codex/scripts/{name}")] {
+                let abs = cwd.join(&rel);
+                if !abs.exists() {
+                    continue;
+                }
+                assets.push(RetiredAssetFinding {
+                    reason: retired_asset_keep_reason(&abs, &mut ctx),
+                    path: rel,
+                });
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            if declared.iter().any(|d| d.id == *id) && !names.contains(&name) {
+                names.push(name);
             }
         }
     }
+
     let present = |rel: &str, id: &str| -> Result<bool, Unmodeled> {
         let abs = cwd.join(rel);
         if !abs.exists() {
@@ -706,7 +768,35 @@ pub fn scan_retired_plugin_leftovers(
             }
         }
     }
-    Ok(RetiredPluginLeftovers { blocks })
+
+    let mut references = Vec::new();
+    if !names.is_empty() {
+        for hook in ctx.hook_sources() {
+            for script in &names {
+                if hook.text.contains(script) {
+                    let source = hook
+                        .path
+                        .strip_prefix(cwd)
+                        .ok()
+                        .and_then(Path::to_str)
+                        .ok_or(Unmodeled)?
+                        .to_owned();
+                    references.push(RetiredReference {
+                        script: (*script).to_owned(),
+                        source,
+                        script_missing: !cwd.join(".claude/scripts").join(script).exists()
+                            && !cwd.join(".codex/scripts").join(script).exists(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(RetiredPluginLeftovers {
+        declared,
+        assets,
+        blocks,
+        references,
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1595,12 +1685,29 @@ mod tests {
             ]
         );
         let declared = config(r#"{"plugins":{"jscpd":{"enabled":true}}}"#);
-        assert_eq!(
-            scan_retired_plugin_leftovers(&t.0, &declared),
-            Err(Unmodeled)
-        );
+        let found = scan_retired_plugin_leftovers(&t.0, &declared)?;
+        assert_eq!(found.declared.len(), 1);
+        assert_eq!(found.declared[0].id, "jscpd");
+        assert!(found.assets.is_empty() && found.references.is_empty());
+        // A script on disk is reported with the reason render would keep it (no navori marker:
+        // foreign) and a hook source naming it is a reference; once the script is gone the
+        // reference is the stronger "missing" one.
         t.write(".codex/scripts/check-jscpd.sh", "x");
-        assert_eq!(scan_retired_plugin_leftovers(&t.0, &cfg), Err(Unmodeled));
+        t.write(
+            "package.json",
+            r#"{"scripts":{"gate":"sh .claude/scripts/check-jscpd.sh"}}"#,
+        );
+        let found = scan_retired_plugin_leftovers(&t.0, &cfg)?;
+        assert_eq!(found.assets.len(), 1);
+        assert_eq!(found.assets[0].path, ".codex/scripts/check-jscpd.sh");
+        assert!(found.assets[0].reason.is_some());
+        assert_eq!(found.references.len(), 1);
+        assert_eq!(found.references[0].source, "package.json");
+        assert!(!found.references[0].script_missing);
+        std::fs::remove_file(t.0.join(".codex/scripts/check-jscpd.sh")).map_err(|_| Unmodeled)?;
+        let found = scan_retired_plugin_leftovers(&t.0, &declared)?;
+        assert_eq!(found.references.len(), 1);
+        assert!(found.references[0].script_missing);
         assert_eq!(
             codex_skill_target(".claude/skills/review-diff.md").as_deref(),
             Some(".agents/skills/review-diff/SKILL.md")

@@ -881,20 +881,14 @@ pub fn scan_pi_health(
 // Doctor scans that stay in the TS
 // ---------------------------------------------------------------------------------------------
 
-/// A `doctor` scan this slice does not port: the native `doctor` (5e5) delegates to the TS when
-/// the config makes one of them apply, and runs natively otherwise.
+/// A `doctor` scan that stays in the TS: the native `doctor` delegates when the config makes it
+/// apply, and runs natively otherwise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TsOnlyScan {
     /// `scanOtelReceiver`, which applies when `config.audit?.mode === "always"`. It probes the
-    /// local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported.
+    /// local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported (audit is
+    /// retired by its own session).
     OtelReceiver,
-    /// `scanOperationalTools`, which applies when `plugins.tgrep`, `plugins.codegraph` or
-    /// `plugins.engram` is `enabled === true`. It runs the operational tools' own CLIs (status and
-    /// indexes); not ported.
-    OperationalTools,
-    /// `scanCodegraphWiring`, which applies when `plugins.codegraph.enabled === true`. It classifies
-    /// `codegraph status` and the agents' permissions; not ported.
-    CodegraphWiring,
 }
 
 impl TsOnlyScan {
@@ -903,8 +897,6 @@ impl TsOnlyScan {
     pub const fn name(self) -> &'static str {
         match self {
             Self::OtelReceiver => "scanOtelReceiver",
-            Self::OperationalTools => "scanOperationalTools",
-            Self::CodegraphWiring => "scanCodegraphWiring",
         }
     }
 
@@ -915,22 +907,8 @@ impl TsOnlyScan {
             Self::OtelReceiver => {
                 "probes the local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported"
             }
-            Self::OperationalTools => {
-                "runs the operational tools' own CLIs (status and indexes); not ported"
-            }
-            Self::CodegraphWiring => {
-                "classifies `codegraph status` and the agents' permissions; not ported"
-            }
         }
     }
-}
-
-/// `config.plugins?.<id>?.enabled === true`.
-fn plugin_enabled(config: &Config, id: &str) -> bool {
-    get(&config.data, "plugins")
-        .and_then(|plugins| get(plugins, id))
-        .and_then(|plugin| get(plugin, "enabled"))
-        .is_some_and(|enabled| matches!(enabled, JsValue::Bool(true)))
 }
 
 /// The doctor scans that stay in the TS for this config, in the order `doctor` runs them. Empty
@@ -945,16 +923,6 @@ pub fn doctor_ts_only_scans(config: &Config) -> Result<Vec<TsOnlyScan>, Unmodele
         .is_some_and(|mode| matches!(mode, JsValue::String(text) if text.is("always")));
     if always {
         scans.push(TsOnlyScan::OtelReceiver);
-    }
-    let codegraph = plugin_enabled(config, "codegraph");
-    if ["tgrep", "codegraph", "engram"]
-        .iter()
-        .any(|id| plugin_enabled(config, id))
-    {
-        scans.push(TsOnlyScan::OperationalTools);
-    }
-    if codegraph {
-        scans.push(TsOnlyScan::CodegraphWiring);
     }
     // `engines` still has to be an array of strings, as every native scan reads it.
     configured_engines(&config.data).ok_or(Unmodeled)?;
@@ -1008,32 +976,11 @@ mod tests {
     }
 
     #[test]
-    fn an_enabled_search_or_memory_tool_keeps_operational_tools_in_the_ts() {
-        for id in ["tgrep", "engram"] {
+    fn search_and_memory_tools_no_longer_delegate() {
+        for id in ["tgrep", "engram", "codegraph"] {
             let json = format!(r#"{{"plugins":{{"{id}":{{"enabled":true}}}}}}"#);
-            assert_eq!(scans(&json), Ok(vec![TsOnlyScan::OperationalTools]), "{id}");
+            assert_eq!(scans(&json), Ok(vec![]), "{id}");
         }
-        assert_eq!(scans(r#"{"plugins":{"gh":{"enabled":true}}}"#), Ok(vec![]));
-    }
-
-    #[test]
-    fn codegraph_keeps_both_its_scans_in_the_ts() {
-        assert_eq!(
-            scans(r#"{"plugins":{"codegraph":{"enabled":true}}}"#),
-            Ok(vec![
-                TsOnlyScan::OperationalTools,
-                TsOnlyScan::CodegraphWiring
-            ])
-        );
-    }
-
-    #[test]
-    fn only_a_boolean_true_enables_a_plugin() {
-        for value in ["false", "\"true\"", "1", "null", "{}"] {
-            let json = format!(r#"{{"plugins":{{"tgrep":{{"enabled":{value}}}}}}}"#);
-            assert_eq!(scans(&json), Ok(vec![]), "{value}");
-        }
-        assert_eq!(scans(r#"{"plugins":{"tgrep":true}}"#), Ok(vec![]));
     }
 
     #[test]
@@ -1042,14 +989,7 @@ mod tests {
             r#"{"engines":["claude","pi"],"audit":{"mode":"always"},
                 "plugins":{"codegraph":{"enabled":true}}}"#,
         )?;
-        assert_eq!(
-            all,
-            [
-                TsOnlyScan::OtelReceiver,
-                TsOnlyScan::OperationalTools,
-                TsOnlyScan::CodegraphWiring
-            ]
-        );
+        assert_eq!(all, [TsOnlyScan::OtelReceiver]);
         for scan in all {
             assert!(scan.name().starts_with("scan"));
             assert!(scan.reason().ends_with("not ported"));

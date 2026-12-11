@@ -18,7 +18,7 @@
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: monorepo
 //!   workspaces and a Codex repo with `.codex/`);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
+//!   receiver) or to this repo (a master plan
 //!   registry under the specs dir);
 //! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
 //!   any answer other than "none" sends the whole report to the TS;
@@ -48,7 +48,7 @@ use navori_core::diagnose::doctor_local::LocalSkills;
 use navori_core::diagnose::doctor_local::{
     ClaudeHookScripts, ExcludedBlocks, LegacyAgent, MalformedMarker, MalformedReason,
     McpCoherenceIssue, MonorepoDrift, NameMismatch, OrderReport, PermissionModeConflict,
-    RetiredAssetOnDisk, RetiredBlock, needs_external_provider_setup_hint,
+    RetiredAssetOnDisk, RetiredPluginLeftovers, needs_external_provider_setup_hint,
 };
 use navori_core::diagnose::doctor_machine::{
     AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap, GlobalClaudeMdIssue,
@@ -66,6 +66,10 @@ use navori_core::diagnose::health::{
 };
 use navori_core::diagnose::native_hooks::{
     FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding,
+};
+use navori_core::diagnose::operational_tools::{
+    CodegraphIndexDrift, CodegraphWiringFinding, CodegraphWiringReport, TgrepIndexFreshness,
+    codegraph_wiring_findings,
 };
 use navori_core::diagnose::verdict::HealthVerdict;
 use navori_core::i18n::Doctor;
@@ -339,6 +343,8 @@ struct Machine {
     capability_gaps: Vec<ExternalToolCapabilityGap>,
     mcp: Vec<McpCoherenceIssue>,
     optional_tools: Vec<MissingOptionalTool>,
+    tgrep_stale: Option<TgrepIndexFreshness>,
+    codegraph_drift: Option<CodegraphIndexDrift>,
     audit_root: Option<AuditRootOpen>,
     gate: Vec<GateReadinessIssue>,
     /// Native-only (spec 0075 R4): repo hooks that repeat the quality gate.
@@ -356,6 +362,7 @@ struct Machine {
     progress_size: Option<ProgressSizeIssue>,
     global_claude_md: Option<GlobalClaudeMdIssue>,
     render_pending: Option<usize>,
+    codegraph_wiring: Option<CodegraphWiringReport>,
     nested_worktrees: Option<NestedWorktreeConflict>,
     monorepo: Option<MonorepoDrift>,
     workspace_link: Option<WorkspaceLinkIssue>,
@@ -378,7 +385,7 @@ struct Report {
     markers: Vec<MarkerInfo>,
     orphans: Vec<OrphanedEngineOutput>,
     retired_assets: Vec<RetiredAssetOnDisk>,
-    retired_blocks: Vec<RetiredBlock>,
+    retired: RetiredPluginLeftovers,
     excluded: Option<ExcludedBlocks>,
     verdict: HealthVerdict,
     preset: String,
@@ -438,6 +445,8 @@ impl Report {
             capability_gaps: facts.capability_gaps,
             mcp: facts.mcp,
             optional_tools: facts.optional_tools,
+            tgrep_stale: facts.operational.tgrep.and_then(|t| t.stale_index),
+            codegraph_drift: facts.operational.codegraph.and_then(|c| c.index_drift),
             audit_root: extras.audit_root,
             gate: facts.gate,
             gate_repeated: extras.gate_repeated,
@@ -451,6 +460,7 @@ impl Report {
             progress_size: facts.progress_size,
             global_claude_md: facts.global_claude_md,
             render_pending: facts.render_pending,
+            codegraph_wiring: facts.codegraph_wiring,
             nested_worktrees: facts.nested_worktrees,
             monorepo: facts.monorepo,
             workspace_link: facts.workspace_link,
@@ -468,7 +478,7 @@ impl Report {
             markers: facts.markers,
             orphans: facts.orphans,
             retired_assets: facts.retired_assets,
-            retired_blocks: facts.retired_blocks,
+            retired: facts.retired,
             excluded: facts.excluded,
             verdict: facts.verdict,
             preset: facts.preset,
@@ -632,9 +642,27 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         )?;
     }
 
-    if !report.retired_blocks.is_empty() {
+    {
+        let retired = &report.retired;
         let mut rows = Vec::new();
-        for block in &report.retired_blocks {
+        for declared in &retired.declared {
+            rows.push(format!(
+                "  {update} {}  {}",
+                ascii(&declared.id)?,
+                td.retired_plugin_declared_row(&declared.id, declared.removed_in)
+            ));
+        }
+        for asset in &retired.assets {
+            let reason = asset
+                .reason
+                .map(|reason| navori_core::i18n::kept_engine_output_reason(lang, reason));
+            rows.push(format!(
+                "  {update} {}  {}",
+                ascii(&asset.path)?,
+                td.retired_plugin_asset_row(reason)
+            ));
+        }
+        for block in &retired.blocks {
             rows.push(format!(
                 "  {update} {}#{}  {}",
                 ascii(&block.path)?,
@@ -642,8 +670,22 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 td.retired_plugin_block_row(&block.id)
             ));
         }
-        let title = td.retired_plugins_title(&rows.len().to_string());
-        note(&mut clack, &lines(rows), &title)?;
+        for reference in &retired.references {
+            let mark = if reference.script_missing {
+                fail
+            } else {
+                update
+            };
+            rows.push(format!(
+                "  {mark} {}  {}",
+                ascii(&reference.source)?,
+                td.retired_plugin_reference_row(&reference.script, reference.script_missing)
+            ));
+        }
+        if !rows.is_empty() {
+            let title = td.retired_plugins_title(&rows.len().to_string());
+            note(&mut clack, &lines(rows), &title)?;
+        }
     }
 
     if !report.markers.is_empty() {
@@ -961,15 +1003,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     for (symbol, message) in coherence_logs(&report.machine, td)? {
         clack.log(symbol, &message);
     }
-    // The tgrep and codegraph reports are empty here (their scans delegate above), so the
-    // missing tools and the available providers are what can raise the hint.
     let missing_ids: Vec<&str> = report
         .machine
         .missing_tools
         .iter()
         .map(|t| t.plugin_id.as_str())
         .collect();
-    if needs_external_provider_setup_hint(&missing_ids, &report.available_providers, false, false) {
+    if needs_external_provider_setup_hint(
+        &missing_ids,
+        &report.available_providers,
+        report.machine.tgrep_stale.is_some(),
+        report.machine.codegraph_drift.is_some(),
+    ) {
         clack.log(
             Symbol::Info,
             &td.external_provider_setup_hint(SETUP_RECIPE_URL),
@@ -1647,6 +1692,18 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
         let command = audit_root_repair_command(open.root.to_str()?);
         out.push((Symbol::Warn, td.audit_root_open(&rows, &command)));
     }
+    if let Some(stale) = &m.tgrep_stale {
+        out.push((
+            Symbol::Warn,
+            td.tgrep_index_stale(&stale.age, &stale.root_path),
+        ));
+    }
+    if let Some(drift) = &m.codegraph_drift {
+        out.push((
+            Symbol::Warn,
+            td.codegraph_index_drift(&drift.built_with_version, &drift.current_version),
+        ));
+    }
     Some(out)
 }
 
@@ -1827,6 +1884,37 @@ fn host_logs(m: &Machine, td: Doctor) -> Option<Logs> {
     }
     if let Some(pending) = m.render_pending.filter(|p| *p > 0) {
         out.push((Symbol::Warn, td.render_pending(&pending.to_string())));
+    }
+    if let Some(wiring) = &m.codegraph_wiring {
+        let findings = codegraph_wiring_findings(wiring);
+        if !findings.is_empty() {
+            let rows: Vec<String> = findings
+                .iter()
+                .map(|finding| {
+                    let why = match finding {
+                        CodegraphWiringFinding::Index(state) => {
+                            td.codegraph_index_row(&state.label())
+                        }
+                        CodegraphWiringFinding::NoGrant => td.codegraph_no_grant_row().to_owned(),
+                        CodegraphWiringFinding::UngrantedAgents(agents) => {
+                            td.codegraph_ungranted_row(&agents.join(", "))
+                        }
+                        CodegraphWiringFinding::ProjectPathRuleMissing => {
+                            td.codegraph_project_path_rule_row().to_owned()
+                        }
+                    };
+                    row(UPDATE, "codegraph", &why)
+                })
+                .collect();
+            out.push((
+                Symbol::Warn,
+                td.codegraph_wiring(&rows.len().to_string(), &lines(rows)),
+            ));
+        }
+        out.push((
+            Symbol::Info,
+            td.codegraph_default_policy("docs/research/codegraph-costo-neto.md"),
+        ));
     }
     if let Some(nested) = &m.nested_worktrees {
         let rows: Vec<String> = nested
@@ -2376,6 +2464,8 @@ mod tests {
             capability_gaps: Vec::new(),
             mcp: Vec::new(),
             optional_tools: Vec::new(),
+            tgrep_stale: None,
+            codegraph_drift: None,
             audit_root: None,
             gate: Vec::new(),
             gate_repeated: Vec::new(),
@@ -2389,6 +2479,7 @@ mod tests {
             progress_size: None,
             global_claude_md: None,
             render_pending: None,
+            codegraph_wiring: None,
             nested_worktrees: None,
             monorepo: None,
             workspace_link: None,

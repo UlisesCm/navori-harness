@@ -27,7 +27,7 @@ use navori_core::diagnose::doctor_assets::{
 use navori_core::diagnose::doctor_local::{
     ClaudeHookScripts, ExcludedBlocks, LegacyAgent, LocalSkills, MalformedMarker,
     McpCoherenceIssue, MonorepoDrift, NameMismatch, OrderReport, PermissionModeConflict,
-    RetiredAssetOnDisk, RetiredBlock, classify_local_skills, is_placeholder_name,
+    RetiredAssetOnDisk, RetiredPluginLeftovers, classify_local_skills, is_placeholder_name,
     list_available_external_providers, list_context_markers, preset_override,
     scan_claude_hook_scripts, scan_excluded_blocks, scan_legacy_agents, scan_malformed_markers,
     scan_managed_order, scan_mcp_coherence, scan_monorepo_drift, scan_name_mismatch,
@@ -52,6 +52,9 @@ use navori_core::diagnose::health::{
     known_drift_sources, list_markers, read_text, scan_managed_drift, scan_orphaned_engine_outputs,
 };
 use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
+use navori_core::diagnose::operational_tools::{
+    CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
+};
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -78,7 +81,7 @@ pub(super) struct Facts {
     pub(super) markers: Vec<MarkerInfo>,
     pub(super) orphans: Vec<OrphanedEngineOutput>,
     pub(super) retired_assets: Vec<RetiredAssetOnDisk>,
-    pub(super) retired_blocks: Vec<RetiredBlock>,
+    pub(super) retired: RetiredPluginLeftovers,
     pub(super) excluded: Option<ExcludedBlocks>,
     pub(super) verdict: HealthVerdict,
     pub(super) preset: String,
@@ -112,6 +115,8 @@ pub(super) struct Facts {
     pub(super) capability_gaps: Vec<ExternalToolCapabilityGap>,
     pub(super) mcp: Vec<McpCoherenceIssue>,
     pub(super) optional_tools: Vec<MissingOptionalTool>,
+    /// `scanOperationalTools`: tgrep, codegraph and engram, when their plugin is enabled.
+    pub(super) operational: OperationalTools,
     pub(super) gate: Vec<GateReadinessIssue>,
     pub(super) empty_sections: Vec<EmptyUserSection>,
     pub(super) triggerless: Vec<TriggerlessSkill>,
@@ -120,6 +125,8 @@ pub(super) struct Facts {
     pub(super) progress_size: Option<ProgressSizeIssue>,
     pub(super) global_claude_md: Option<GlobalClaudeMdIssue>,
     pub(super) render_pending: Option<usize>,
+    /// `scanCodegraphWiring`; its presence is also what shows the default-policy note.
+    pub(super) codegraph_wiring: Option<CodegraphWiringReport>,
     pub(super) nested_worktrees: Option<NestedWorktreeConflict>,
     pub(super) monorepo: Option<MonorepoDrift>,
     pub(super) workspace_link: Option<WorkspaceLinkIssue>,
@@ -228,6 +235,8 @@ impl Facts {
             scan_external_tool_capabilities(&host, config, &mut tool_plugins).ok()?;
         let mcp = scan_mcp_coherence(root, config).ok()?;
         let optional_tools = scan_missing_optional_tools(&host);
+        // Probes run in the TS's order, one at a time: `tgrep status`, `codegraph status`.
+        let operational = scan_operational_tools(&host, cwd, config).ok()?;
         let monorepo = scan_monorepo_drift(config).ok()?;
         let workspace_link = scan_workspace_link(&host, root, config).ok()?;
         let dead_repos = scan_workspace_dead_repos(&host, root, config).ok()?;
@@ -252,6 +261,8 @@ impl Facts {
         } else {
             None
         };
+        // The second `codegraph status`, after every scan that renders pending changes.
+        let codegraph_wiring = scan_codegraph_wiring(&host, cwd, config).ok()?;
         let nested_worktrees = scan_nested_worktrees(root).ok()?;
 
         // Closing notes (5e5c, part 1).
@@ -290,7 +301,7 @@ impl Facts {
             markers,
             orphans,
             retired_assets,
-            retired_blocks: retired.blocks,
+            retired,
             excluded,
             verdict,
             preset: text(&config.data, "preset")?,
@@ -322,6 +333,7 @@ impl Facts {
             capability_gaps,
             mcp,
             optional_tools,
+            operational,
             gate,
             empty_sections,
             triggerless,
@@ -330,6 +342,7 @@ impl Facts {
             progress_size,
             global_claude_md,
             render_pending,
+            codegraph_wiring,
             nested_worktrees,
             monorepo,
             workspace_link,
