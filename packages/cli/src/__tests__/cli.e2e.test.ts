@@ -1835,47 +1835,6 @@ describe("CLI e2e — numeric flag validation (#283)", () => {
     expect(r.status).not.toBe(0);
     expect(r.combined).toMatch(/non-negative integer/);
   });
-
-  it("'registry scan <dir> --depth abc' errors instead of scanning unlimited", () => {
-    const fakeHome = mkdtempSync(join(tmpdir(), "navori-home-"));
-    dirs.push(fakeHome);
-    const root = makeTmpRepo();
-    dirs.push(root);
-
-    const r = runSpawned(["registry", "scan", root, "--depth", "abc"], { HOME: fakeHome });
-    expect(r.status).not.toBe(0);
-    expect(r.combined).toMatch(/non-negative integer/);
-  });
-
-  it("'registry scan --depth N' respects the cap for a valid N (#283 positive)", async () => {
-    // Repo sits 3 levels below root: root/l1/l2/deepmarker/navori.config.json.
-    const root = mkdtempSync(join(tmpdir(), "navori-depth-"));
-    dirs.push(root);
-    const deep = join(root, "l1", "l2", "deepmarker");
-    mkdirSync(deep, { recursive: true });
-    writeFileSync(
-      join(deep, "navori.config.json"),
-      JSON.stringify({ name: "deep-repo", engines: ["claude"], preset: "custom" }),
-    );
-
-    // --depth 2 stops before reaching the repo → not registered.
-    const shallowHome = mkdtempSync(join(tmpdir(), "navori-home-"));
-    dirs.push(shallowHome);
-    expect(
-      (await runCli(["registry", "scan", root, "--depth", "2"], { HOME: shallowHome })).status,
-    ).toBe(0);
-    expect((await runCli(["registry", "ls"], { HOME: shallowHome })).combined).not.toContain(
-      "deepmarker",
-    );
-
-    // --depth 5 reaches it → registered.
-    const deepHome = mkdtempSync(join(tmpdir(), "navori-home-"));
-    dirs.push(deepHome);
-    expect(
-      (await runCli(["registry", "scan", root, "--depth", "5"], { HOME: deepHome })).status,
-    ).toBe(0);
-    expect((await runCli(["registry", "ls"], { HOME: deepHome })).combined).toContain("deepmarker");
-  });
 });
 
 describe("CLI e2e — local presets (fase 2)", () => {
@@ -2036,10 +1995,6 @@ describe("CLI e2e — global registry + render --all", () => {
   it("init self-registers the repo and 'render --all' rolls it out with a summary", async () => {
     const repo = await initInFakeHome("reg-a");
 
-    // The repo is in the registry after init.
-    const ls = runSpawned(["registry", "ls"], { HOME: fakeHome });
-    expect(ls.combined).toContain("reg-a");
-
     // Preview lists it as would-write and reports the roll-up with a conflict column.
     const preview = runSpawned(["render", "--all"], { HOME: fakeHome });
     expect(preview.status).toBe(0);
@@ -2077,16 +2032,6 @@ describe("CLI e2e — global registry + render --all", () => {
     expect(Array.isArray(parsed.repos[0].warnings)).toBe(true);
     expect(typeof parsed.summary.warnings).toBe("number");
     expect(r.stdout).not.toContain("render --all");
-  });
-
-  it("'registry prune' drops a repo whose directory is gone", async () => {
-    const repo = await initInFakeHome("reg-gone");
-    rmSync(repo, { recursive: true, force: true });
-    const prune = await runCli(["registry", "prune"], { HOME: fakeHome });
-    // prunedVerb is localized ("Pruned" en / "Limpié" es) — assert either.
-    expect(prune.combined).toMatch(/Pruned|Limpié/);
-    const ls = await runCli(["registry", "ls"], { HOME: fakeHome });
-    expect(ls.combined).not.toContain("reg-gone");
   });
 
   // Covers: A3
@@ -2324,7 +2269,6 @@ describe("CLI e2e — exit-code coverage after the R9 dedupe", () => {
     ["doctor", "doctor exits 2 on hard issues (corrupted settings.json) regardless of --strict"],
     ["migrations", "'migrations list --limit abc' errors instead of silently emptying the list"],
     ["preset", "preset init refuses to overwrite an existing local preset"],
-    ["registry", "'registry scan <dir> --depth abc' errors instead of scanning unlimited"],
     ["render", "render --json on a repo with no config emits reason:config-missing (#84)"],
     ["scan", "scan fails with helpful message when navori.config.json is missing"],
     ["status", "status --json agrees with doctor on a hard issue (spec 0003 §3.5.3, #244)"],

@@ -87,11 +87,6 @@
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 34462, 42652, 36688 ms; max × 1.25 rounded up to 5 s"
     },
     {
-      "file": "src/lib/codex/__tests__/native-integration.test.ts",
-      "ms": 60000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 45353, 47095, 44885 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
       "file": "src/lib/diagnose/__tests__/receipt.test.ts",
       "ms": 50000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 28550, 36105, 31705 ms; max × 1.25 rounded up to 5 s"
@@ -105,21 +100,6 @@
       "file": "src/lib/handoff/__tests__/review-edit-binding.test.ts",
       "ms": 60000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 40944, 45609, 46966 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/lib/master/__tests__/init.test.ts",
-      "ms": 40000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 20840, 22677, 30063 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/lib/master/__tests__/slice.test.ts",
-      "ms": 110000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 65366, 85525, 70491 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/lib/master/__tests__/status.test.ts",
-      "ms": 25000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 16444, 17754, 17749 ms; max × 1.25 rounded up to 5 s"
     },
     {
       "file": "src/lib/plan/__tests__/escalation.test.ts",

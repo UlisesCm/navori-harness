@@ -3,7 +3,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanupTempDirs, git, mkTemp } from "../../__tests__/helpers/tmp-git.ts";
-import { checkIncoming, readPlanState } from "../state.ts";
+import { canonicalSliceId } from "../plan.ts";
+import { checkIncoming, marksOf, readPlanState } from "../state.ts";
 
 const PLAN = (extra = ""): string => `# Plan: Demo
 
@@ -259,6 +260,15 @@ describe("readPlanState", () => {
       PLAN().replace("aceptación: qa", "aceptación: staging"),
     );
     expect(() => readPlanState(repo)).toThrow(/origin\/staging/);
+  });
+});
+
+describe("canonical slice IDs", () => {
+  it("S01, [s1] and Slice: S1 are the same slice", () => {
+    expect(canonicalSliceId("S01")).toBe("S1");
+    expect(marksOf("feat: x\n\nSlice: S01")).toEqual(["S1"]);
+    expect(marksOf("[s1] x")).toEqual(["S1"]);
+    expect(marksOf("Merge pull request #1 from u/slice/s01-cuenta")).toEqual(["S1"]);
   });
 });
 
