@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { main } from "../cli.ts";
 
 interface Manifest {
   schema: number;
@@ -33,6 +32,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", 
 const areas = (await import(
   pathToFileURL(join(root, "scripts", "js", "rust-areas.mjs")).href
 )) as Areas;
+// The command tree comes from the frozen TS (target/frozen-ts), an independent source that keeps
+// AREAS honest once packages/cli/src/cli.ts is deleted.
+const frozen = (await import(pathToFileURL(join(root, "scripts", "js", "frozen-ts.mjs")).href)) as {
+  frozenRoot: () => string;
+};
+const { main } = (await import(
+  /* @vite-ignore */ pathToFileURL(join(frozen.frozenRoot(), "packages", "cli", "src", "cli.ts"))
+    .href
+)) as { main: unknown };
 const manifest = JSON.parse(readFileSync(join(root, "crates", "ported.json"), "utf8")) as Manifest;
 const commands = await areas.commandInventory(main);
 const hooks = areas.hookInventory();

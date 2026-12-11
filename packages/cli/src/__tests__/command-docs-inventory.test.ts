@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * #548 — the website documented 8 of the 20 subcommands `index.ts` registers,
@@ -19,7 +19,14 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..", "..", "..", "..");
-const INDEX_TS = resolve(REPO_ROOT, "packages", "cli", "src", "cli.ts");
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+// Loaded by computed URL: a static import would pull the root script under this package's rootDir.
+const { AREAS } = (await import(
+  pathToFileURL(resolve(REPO_ROOT, "scripts", "js", "rust-areas.mjs")).href
+)) as {
+  AREAS: Record<string, { commands: string[] }>;
+};
+const areaCommands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
 const COMMANDS_TS = resolve(REPO_ROOT, "apps", "website", "src", "content", "commands.ts");
 
 /**
@@ -92,13 +99,11 @@ function staleMessage(entries: readonly StaleExemption[]): string {
   );
 }
 
-/** The names registered in the CLI's `subCommands: { ... }` block. */
+/** The names the CLI owns: the `AREAS` inventory. */
 function registeredSubCommands(): string[] {
-  const source = readFileSync(INDEX_TS, "utf-8");
-  const [, block] = source.match(/subCommands:\s*\{([\s\S]*?)\n\s*\},/) ?? [];
   // A check that cannot run must be loud, never a silent pass.
-  if (block === undefined) throw new Error(`could not parse subCommands from ${INDEX_TS}`);
-  return [...block.matchAll(/^\s*([a-z][\w-]*)\s*:/gm)].map(([, name]) => name ?? "");
+  if (areaCommands.length === 0) throw new Error("AREAS has no commands");
+  return [...areaCommands];
 }
 
 /** The commands the website publishes a page for, in `commandOrder`. */
