@@ -12,8 +12,7 @@
     { "path": ["scan"], "flags": ["cwd", "yes"] },
     {
       "path": ["init"],
-      "flags": ["yes", "recommended", "full", "lang", "workspace", "scan-monorepo", "cwd"],
-      "requires": [["yes"], ["recommended"], ["full"]]
+      "flags": ["yes", "recommended", "full", "lang", "workspace", "scan-monorepo", "cwd", "render", "pre-commit-hook"]
     },
     { "path": ["status"], "flags": ["cwd", "json"] },
     { "path": ["doctor"], "flags": ["cwd", "strict"] },

@@ -186,7 +186,7 @@ export const TRANSITIONAL_DELEGATION = {
       path: ["init"],
       unless: ["yes", "recommended", "full"],
       reason:
-        "solo init --yes, --recommended y --full son nativos (0068 M2); el wizard interactivo es M3 y --no-render y --pre-commit-hook siguen en el TS",
+        "el wizard interactivo es nativo (0068 M3); solo un monorepo con workspaces detectables delega en el TS hasta 0078",
     },
     { path: ["refresh"], reason: NOT_PORTED },
     { path: ["update"], reason: NOT_PORTED },

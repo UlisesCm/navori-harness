@@ -739,10 +739,7 @@ impl InitWorld {
 fn init_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestResult {
     let world = InitWorld::new("init-argv", r#"{"name":"demo","version":"1.0.0"}"#)?;
     for args in [
-        &["init"][..],
-        &["init", "--no-render", "--yes"],
-        &["init", "--yes", "--pre-commit-hook"],
-        &["init", "--yes", "--yes"],
+        &["init", "--yes", "--yes"][..],
         &["init", "--yes=true"],
         &["init", "--yes", "extra"],
         &["init", "--yes", "--lang"],
@@ -791,6 +788,77 @@ fn init_over_conflict_markers_is_delegated_untouched() -> TestResult {
         "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
     )?;
     world.assert_delegated(&["init", "--yes"])
+}
+
+// Covers: R1
+#[test]
+fn the_interactive_init_delegates_before_the_intro_when_the_port_cannot_reproduce_it() -> TestResult
+{
+    let mono = InitWorld::new(
+        "init-wiz-mono",
+        r#"{"name":"mono","private":true,"workspaces":["apps/*"]}"#,
+    )?;
+    fs::create_dir_all(mono.repo.join("apps/web"))?;
+    fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
+    mono.assert_delegated(&["init"])?;
+    let world = InitWorld::new("init-wiz-ws", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    world.assert_delegated(&["init", "--workspace", "ghost"])?;
+    fs::write(
+        world.repo.join("CLAUDE.md"),
+        "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
+    )?;
+    world.assert_delegated(&["init", "--lang", "en"])?;
+    // `--no-render` never renders, so the markers are not in its way.
+    let no_render = world.run(&["init", "--no-render", "--lang", "en"])?;
+    assert_ne!(no_render.status.code(), Some(42), "{no_render:?}");
+    Ok(())
+}
+
+// Covers: R1
+// Divergence: init-wizard-no-tty
+#[test]
+fn the_wizard_without_a_terminal_fails_naming_yes_and_writes_nothing() -> TestResult {
+    let world = InitWorld::new("init-wiz-notty", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    let before_repo = InitWorld::tree(&world.repo)?;
+    let output = world.run(&["init"])?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--yes"), "{stdout}");
+    assert!(
+        !stdout.contains("navori init"),
+        "nothing before the error: {stdout}"
+    );
+    assert_eq!(InitWorld::tree(&world.repo)?, before_repo);
+    assert!(!world.home.join(".navori").exists());
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn init_yes_with_no_render_and_pre_commit_hook_runs_natively() -> TestResult {
+    let world = InitWorld::new("init-flags", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::create_dir_all(world.repo.join(".git"))?;
+    let output = world.run(&[
+        "init",
+        "--yes",
+        "--no-render",
+        "--pre-commit-hook",
+        "--lang",
+        "en",
+    ])?;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    assert!(world.repo.join("navori.config.json").exists());
+    assert!(
+        !world.repo.join("CLAUDE.md").exists(),
+        "--no-render renders nothing"
+    );
+    assert!(
+        world.repo.join(".git/hooks/pre-commit").exists(),
+        "the hook was asked for"
+    );
+    Ok(())
 }
 
 // Covers: R1

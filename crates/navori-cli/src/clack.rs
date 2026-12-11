@@ -96,6 +96,162 @@ pub(crate) fn width(text: &str) -> Option<usize> {
         .sum()
 }
 
+/// Display columns of one character as `fast-string-width` counts them: [`width`] where it knows
+/// the answer, else a range estimate (zero for controls, combining and zero-width marks, two for
+/// the East Asian wide blocks and emoji, one for the rest). A ceiling: text outside the tables
+/// can differ by a column from the TS.
+fn cell(c: char) -> usize {
+    if let Some(w) = width(c.encode_utf8(&mut [0; 4])) {
+        return w;
+    }
+    match c {
+        '\u{0}'..='\u{1f}' | '\u{7f}'..='\u{a0}' | '\u{300}'..='\u{36f}' => 0,
+        '\u{200b}'..='\u{200f}' | '\u{2060}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' => 0,
+        '\u{1100}'..='\u{115f}'
+        | '\u{2e80}'..='\u{a4cf}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe6f}'
+        | '\u{ff00}'..='\u{ff60}'
+        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{1f300}'..='\u{1faff}'
+        | '\u{20000}'..='\u{3fffd}' => 2,
+        _ => 1,
+    }
+}
+
+/// A piece of text for wrapping: an SGR escape (no width) or one character.
+struct Unit {
+    text: String,
+    width: usize,
+    escape: bool,
+}
+
+/// Splits `text` into [`Unit`]s, keeping `ESC [ ... m` whole.
+fn units(text: &str) -> Vec<Unit> {
+    let mut out = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            let mut seq = String::from(c);
+            for next in chars.by_ref() {
+                seq.push(next);
+                if next == 'm' {
+                    break;
+                }
+            }
+            out.push(Unit {
+                text: seq,
+                width: 0,
+                escape: true,
+            });
+        } else {
+            out.push(Unit {
+                text: c.to_string(),
+                width: cell(c),
+                escape: false,
+            });
+        }
+    }
+    out
+}
+
+/// Columns `text` takes, SGR escapes excluded.
+pub(crate) fn visible_width(text: &str) -> usize {
+    units(text).iter().map(|u| u.width).sum()
+}
+
+/// `wrapWord`: hard-breaks a word longer than a row, filling the last row first.
+fn wrap_word(rows: &mut Vec<String>, word: &str, columns: usize) {
+    let parts = units(word);
+    let mut visible = rows.last().map_or(0, |row| visible_width(row));
+    for (index, unit) in parts.iter().enumerate() {
+        if unit.escape {
+            if let Some(last) = rows.last_mut() {
+                last.push_str(&unit.text);
+            }
+            continue;
+        }
+        if visible + unit.width <= columns {
+            if let Some(last) = rows.last_mut() {
+                last.push_str(&unit.text);
+            }
+        } else {
+            rows.push(unit.text.clone());
+            visible = 0;
+        }
+        visible += unit.width;
+        if visible == columns && index + 1 < parts.len() {
+            rows.push(String::new());
+            visible = 0;
+        }
+    }
+    if visible == 0
+        && rows.len() > 1
+        && rows.last().is_some_and(|row| !row.is_empty())
+        && let Some(last) = rows.pop()
+        && let Some(before) = rows.last_mut()
+    {
+        before.push_str(&last);
+    }
+}
+
+/// `wrapAnsi(line, columns, { hard: true, trim: false })` for one line: words split on a space,
+/// a trailing space stays at the end of a row, a word wider than a row is cut.
+fn wrap_line(line: &str, columns: usize) -> Vec<String> {
+    let columns = columns.max(1);
+    let mut rows = vec![String::new()];
+    let mut row_length = 0usize;
+    for (index, word) in line.split(' ').enumerate() {
+        if index != 0 {
+            if row_length >= columns {
+                rows.push(String::new());
+                row_length = 0;
+            }
+            if let Some(last) = rows.last_mut() {
+                last.push(' ');
+            }
+            row_length += 1;
+        }
+        let word_length = visible_width(word);
+        if word_length > columns {
+            let remaining = columns.saturating_sub(row_length);
+            let breaks_here = 1 + (word_length - remaining - 1) / columns;
+            let breaks_next = (word_length - 1) / columns;
+            if breaks_next < breaks_here {
+                rows.push(String::new());
+            }
+            wrap_word(&mut rows, word, columns);
+            row_length = rows.last().map_or(0, |row| visible_width(row));
+            continue;
+        }
+        if row_length + word_length > columns && row_length > 0 && word_length > 0 {
+            rows.push(String::new());
+            row_length = 0;
+        }
+        if let Some(last) = rows.last_mut() {
+            last.push_str(word);
+        }
+        row_length += word_length;
+    }
+    rows
+}
+
+/// `wrapAnsi(text, columns, { hard: true, trim: false })`, split into rows. An embedded `\n`
+/// starts a new paragraph.
+pub(crate) fn wrap_ansi(text: &str, columns: usize) -> Vec<String> {
+    text.split('\n')
+        .flat_map(|line| wrap_line(line, columns))
+        .collect()
+}
+
+/// The columns clack lays out for: the terminal's, 80 without one.
+pub(crate) fn terminal_columns() -> usize {
+    console::Term::stdout()
+        .size_checked()
+        .map_or(80, |(_, columns)| usize::from(columns))
+}
+
 /// `S_BAR`, `S_INFO`, `S_SUCCESS`, `S_WARN` and `S_ERROR`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Symbol {
@@ -161,6 +317,27 @@ impl Clack {
         self.out.stdout.push('\n');
     }
 
+    /// `note(message, title)` as clack lays it out on a terminal of `columns`: the message is
+    /// wrapped at `columns - 6` and the box grows to its widest row. Total: a character
+    /// [`width`] does not know is measured by [`cell`].
+    pub(crate) fn note_wrapped(&mut self, message: &str, title: &str, columns: usize) {
+        let mut lines = vec![String::new()];
+        lines.extend(wrap_ansi(message, columns.saturating_sub(6)));
+        lines.push(String::new());
+        let widths: Vec<usize> = lines.iter().map(|l| visible_width(l)).collect();
+        let n = visible_width(title);
+        let t = widths.iter().copied().max().unwrap_or(0).max(n) + 2;
+        let mut text = format!(
+            "│\n◇  {title} {}╮\n",
+            "─".repeat(t.saturating_sub(n + 1).max(1))
+        );
+        for (line, w) in lines.iter().zip(widths) {
+            text.push_str(&format!("│  {line}{}│\n", " ".repeat(t - w)));
+        }
+        text.push_str(&format!("├{}╯\n", "─".repeat(t + 2)));
+        self.out.stdout.push_str(&text);
+    }
+
     /// `note(message, title)`; `None` when a line could wrap at 74 columns or Rust cannot
     /// measure it.
     pub(crate) fn note(&mut self, message: &str, title: &str) -> Option<()> {
@@ -222,5 +399,50 @@ mod tests {
             "\x1b[90m│\x1b[39m  ● mine\n\x1b[90m│\x1b[39m  ■ x\n"
         );
         assert_eq!(paint("plain\nlast", true), "plain\nlast");
+    }
+
+    // Expected rows come from `fast-wrap-ansi` (clack core 1.5.1) with `{ hard: true, trim: false }`.
+    #[test]
+    fn wrap_ansi_matches_the_wrap_clack_uses() {
+        let cases: [(&str, usize, &[&str]); 9] = [
+            ("aaaa bbbb cccc", 9, &["aaaa bbbb", " cccc"]),
+            ("aaaa bbbb cccc", 4, &["aaaa", " ", "bbbb", " ", "cccc"]),
+            ("abcdefghij klm", 4, &["abcd", "efgh", "ij ", "klm"]),
+            ("abcdefgh", 4, &["abcd", "efgh"]),
+            ("abcdefghi", 4, &["abcd", "efgh", "i"]),
+            ("a  b   c", 3, &["a  ", "b  ", " c"]),
+            (
+                "one two\nthree four five",
+                8,
+                &["one two", "three ", "four ", "five"],
+            ),
+            (
+                "日本語のテキスト mix",
+                6,
+                &["日本語", "のテキ", "スト ", "mix"],
+            ),
+            ("", 5, &[""]),
+        ];
+        for (text, columns, expected) in cases {
+            assert_eq!(wrap_ansi(text, columns), expected, "{text:?} at {columns}");
+        }
+    }
+
+    #[test]
+    fn wrap_ansi_keeps_escapes_whole_and_out_of_the_width() {
+        assert_eq!(visible_width("\x1b[2mab\x1b[22m"), 2);
+        let rows = wrap_ansi("\x1b[2mabcd efgh\x1b[22m", 4);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows.iter().all(|row| visible_width(row) <= 4), "{rows:?}");
+    }
+
+    #[test]
+    fn a_wrapped_note_boxes_the_wrapped_rows() {
+        let mut note = Clack::default();
+        note.note_wrapped("aaaa bbbb cccc", "T", 15);
+        assert_eq!(
+            note.out.stdout,
+            "│\n◇  T ─────────╮\n│             │\n│  aaaa bbbb  │\n│   cccc      │\n│             │\n├─────────────╯\n"
+        );
     }
 }

@@ -4753,3 +4753,487 @@ impl Init {
         self.pick("(ninguno activado)", "(none enabled)")
     }
 }
+
+/// The strings of `init`'s interactive wizard (`commands/init.ts`, spec 0068 M3), each one
+/// byte-identical to its `lib/i18n.ts` twin.
+impl Init {
+    /// `pickLanguage`.
+    #[must_use]
+    pub fn pick_language(self) -> &'static str {
+        self.pick(
+            "¿En qué idioma quieres el wizard?",
+            "Which language do you want the wizard in?",
+        )
+    }
+
+    /// `pickLanguageEs`.
+    #[must_use]
+    pub fn pick_language_es(self) -> &'static str {
+        self.pick("Español (default)", "Español")
+    }
+
+    /// `pickLanguageEn`.
+    #[must_use]
+    pub fn pick_language_en(self) -> &'static str {
+        self.pick("English", "English (default)")
+    }
+
+    /// `useTheseValues`.
+    #[must_use]
+    pub fn use_these_values(self) -> &'static str {
+        self.pick("¿Usar estos valores?", "Use these values?")
+    }
+
+    /// `projectNameUndetectedAdjust`.
+    #[must_use]
+    pub fn project_name_undetected_adjust(self) -> &'static str {
+        self.pick(
+            "No detecté el nombre del proyecto. ¿Ajustar?",
+            "Project name could not be detected. Adjust?",
+        )
+    }
+
+    /// `whatToChange`.
+    #[must_use]
+    pub fn what_to_change(self) -> &'static str {
+        self.pick("¿Qué quieres cambiar?", "What do you want to change?")
+    }
+
+    /// `labelProjectName`.
+    #[must_use]
+    pub fn label_project_name(self) -> &'static str {
+        self.pick("Nombre del proyecto", "Project name")
+    }
+
+    /// `labelLanguage`.
+    #[must_use]
+    pub fn label_language(self) -> &'static str {
+        self.pick("Idioma", "Language")
+    }
+
+    /// `labelWorkspace`.
+    #[must_use]
+    pub fn label_workspace(self) -> &'static str {
+        "Workspace"
+    }
+
+    /// `labelEngines`.
+    #[must_use]
+    pub fn label_engines(self) -> &'static str {
+        "Engines"
+    }
+
+    /// `labelPreset`.
+    #[must_use]
+    pub fn label_preset(self) -> &'static str {
+        "Preset"
+    }
+
+    /// `labelBranchBase`.
+    #[must_use]
+    pub fn label_branch_base(self) -> &'static str {
+        self.pick("Branch base", "Base branch")
+    }
+
+    /// `labelQualityGate`.
+    #[must_use]
+    pub fn label_quality_gate(self) -> &'static str {
+        "Quality gate"
+    }
+
+    /// `notDetectedParen`.
+    #[must_use]
+    pub fn not_detected_paren(self) -> &'static str {
+        self.pick("(no detectado)", "(not detected)")
+    }
+
+    /// `defaultParen`.
+    #[must_use]
+    pub fn default_paren(self) -> &'static str {
+        "default"
+    }
+
+    /// `projectNameKebab`.
+    #[must_use]
+    pub fn project_name_kebab(self) -> &'static str {
+        self.pick(
+            "Nombre del proyecto (kebab-case)",
+            "Project name (kebab-case)",
+        )
+    }
+
+    /// `mustBeKebab`.
+    #[must_use]
+    pub fn must_be_kebab(self) -> &'static str {
+        self.pick(
+            "Debe ser kebab-case (minúsculas y guiones)",
+            "Must be kebab-case (lowercase, hyphens)",
+        )
+    }
+
+    /// `languageForAssets`.
+    #[must_use]
+    pub fn language_for_assets(self) -> &'static str {
+        self.pick(
+            "Idioma de los managed assets del core",
+            "Language for managed Core assets",
+        )
+    }
+
+    /// `assetEsLabel`.
+    #[must_use]
+    pub fn asset_es_label(self) -> &'static str {
+        self.pick(
+            "Español (default — cobertura completa)",
+            "Español (full coverage)",
+        )
+    }
+
+    /// `assetEnLabel`.
+    #[must_use]
+    pub fn asset_en_label(self) -> &'static str {
+        self.pick(
+            "English (limitado — cae a español si el asset no está localizado)",
+            "English (limited — falls back to es if asset not localized)",
+        )
+    }
+
+    /// `workspaceOptional`.
+    #[must_use]
+    pub fn workspace_optional(self) -> &'static str {
+        self.pick(
+            "Workspace (opcional, ej: bonum, navori)",
+            "Workspace (optional, e.g. bonum, navori)",
+        )
+    }
+
+    /// `leaveEmpty`.
+    #[must_use]
+    pub fn leave_empty(self) -> &'static str {
+        self.pick("vacío = ninguno", "leave empty for none")
+    }
+
+    /// `enginesToTarget`.
+    #[must_use]
+    pub fn engines_to_target(self) -> &'static str {
+        self.pick("Engines a generar", "Engines to target")
+    }
+
+    /// `stackPresetFreeText`.
+    #[must_use]
+    pub fn stack_preset_free_text(self) -> &'static str {
+        self.pick(
+            "Preset del stack (texto libre por ahora)",
+            "Stack preset (free text for v1)",
+        )
+    }
+
+    /// `baseBranch`.
+    #[must_use]
+    pub fn base_branch(self) -> &'static str {
+        self.pick("Branch base", "Base branch")
+    }
+
+    /// `qualityGateFast`.
+    #[must_use]
+    pub fn quality_gate_fast(self) -> &'static str {
+        self.pick(
+            "Quality gate (fast — corre en Stop hook)",
+            "Quality gate (fast — runs on Stop hook)",
+        )
+    }
+
+    /// `qualityGateFull`.
+    #[must_use]
+    pub fn quality_gate_full(self) -> &'static str {
+        self.pick(
+            "Quality gate (full — corre antes de cerrar sesión)",
+            "Quality gate (full — runs before close session)",
+        )
+    }
+
+    /// `pluginsToEnable`.
+    #[must_use]
+    pub fn plugins_to_enable(self) -> &'static str {
+        self.pick("Plugins a activar", "Plugins to enable")
+    }
+
+    /// `renderNow`.
+    #[must_use]
+    pub fn render_now(self) -> &'static str {
+        self.pick("¿Renderizar CLAUDE.md ahora?", "Render CLAUDE.md now?")
+    }
+
+    /// `previewTitle`.
+    #[must_use]
+    pub fn preview_title(self) -> &'static str {
+        self.pick("Resumen del config", "Config summary")
+    }
+
+    /// `previewAction`.
+    #[must_use]
+    pub fn preview_action(self) -> &'static str {
+        self.pick("¿Está bien?", "Does this look right?")
+    }
+
+    /// `saveAndContinue`.
+    #[must_use]
+    pub fn save_and_continue(self) -> &'static str {
+        self.pick("Sí, continuar", "Yes, continue")
+    }
+
+    /// `adjustSomething`.
+    #[must_use]
+    pub fn adjust_something(self) -> &'static str {
+        self.pick("Ajustar algo", "Adjust something")
+    }
+
+    /// `whatToEdit`.
+    #[must_use]
+    pub fn what_to_edit(self) -> &'static str {
+        self.pick("¿Qué quieres ajustar?", "What do you want to adjust?")
+    }
+
+    /// `backToPreview`.
+    #[must_use]
+    pub fn back_to_preview(self) -> &'static str {
+        self.pick("← volver al resumen", "← back to summary")
+    }
+
+    /// `cancelAndExit`.
+    #[must_use]
+    pub fn cancel_and_exit(self) -> &'static str {
+        self.pick("Cancelar y salir", "Cancel and exit")
+    }
+
+    /// `editField`.
+    #[must_use]
+    pub fn edit_field(self, label: &str) -> String {
+        if self.es() {
+            format!("Editar {label}")
+        } else {
+            format!("Edit {label}")
+        }
+    }
+
+    /// `pluginsNone`.
+    #[must_use]
+    pub fn plugins_none(self) -> &'static str {
+        self.pick("(ninguno)", "(none)")
+    }
+
+    /// `projectPromptsIntro`.
+    #[must_use]
+    pub fn project_prompts_intro(self) -> &'static str {
+        self.pick(
+            "Ahora unas preguntas para afinar el harness a tu repo (lo que navori no puede detectar). Las respuestas se vuelven reglas activas que los agentes siguen.",
+            "A few questions to tune the harness to your repo (what navori can't detect). Answers become active rules the agents follow.",
+        )
+    }
+
+    /// `projectPromptsAsk`.
+    #[must_use]
+    pub fn project_prompts_ask(self) -> &'static str {
+        self.pick("¿Quieres contestarlas ahora?", "Answer them now?")
+    }
+
+    /// `projectPromptsSkip`.
+    #[must_use]
+    pub fn project_prompts_skip(self) -> &'static str {
+        self.pick(
+            "Saltear (después con 'navori configure')",
+            "Skip (run 'navori configure' later)",
+        )
+    }
+
+    /// `projectPromptsRun`.
+    #[must_use]
+    pub fn project_prompts_run(self) -> &'static str {
+        self.pick("Contestar", "Answer")
+    }
+
+    /// `projectPromptsOptional`.
+    #[must_use]
+    pub fn project_prompts_optional(self) -> &'static str {
+        self.pick(
+            "(opcional — deja vacío para omitir)",
+            "(optional — leave empty to skip)",
+        )
+    }
+
+    /// `projectPromptsSkipNote`.
+    #[must_use]
+    pub fn project_prompts_skip_note(self) -> &'static str {
+        self.pick(
+            "Omití las preguntas de proyecto. Corre 'navori configure' cuando quieras llenarlas.",
+            "Skipped project prompts. Run 'navori configure' when you want to fill them.",
+        )
+    }
+
+    /// `phaseGeneral`.
+    #[must_use]
+    pub fn phase_general(self) -> &'static str {
+        self.pick(
+            "Fase 1 · general — postura del repo",
+            "Phase 1 · general — repo posture",
+        )
+    }
+
+    /// `phaseSpecific`.
+    #[must_use]
+    pub fn phase_specific(self) -> &'static str {
+        self.pick(
+            "Fase 2 · específica — reglas concretas",
+            "Phase 2 · specific — concrete rules",
+        )
+    }
+
+    /// `projectPromptSkipOption`.
+    #[must_use]
+    pub fn project_prompt_skip_option(self) -> &'static str {
+        self.pick("— sin preferencia / saltar —", "— no preference / skip —")
+    }
+
+    /// `existingInfraDetected`.
+    #[must_use]
+    pub fn existing_infra_detected(self) -> &'static str {
+        self.pick(
+            "Detecté infraestructura Claude:",
+            "Existing Claude infrastructure detected:",
+        )
+    }
+
+    /// `howToAdopt`.
+    #[must_use]
+    pub fn how_to_adopt(self) -> &'static str {
+        self.pick(
+            "¿Cómo quieres adoptar navori?",
+            "How do you want to adopt navori?",
+        )
+    }
+
+    /// `coexistLabel`.
+    #[must_use]
+    pub fn coexist_label(self) -> &'static str {
+        self.pick("Coexistir (recomendado)", "Coexist (recommended)")
+    }
+
+    /// `coexistHint`.
+    #[must_use]
+    pub fn coexist_hint(self) -> &'static str {
+        self.pick(
+            "agrega lo que falta, no modifica lo existente",
+            "add what's missing, never modify existing files",
+        )
+    }
+
+    /// `replaceLabel`.
+    #[must_use]
+    pub fn replace_label(self) -> &'static str {
+        self.pick("Reemplazar", "Replace")
+    }
+
+    /// `replaceHint`.
+    #[must_use]
+    pub fn replace_hint(self) -> &'static str {
+        self.pick(
+            "respalda todo a ~/.navori/migrations/<ts>/ y arranca limpio",
+            "backup everything to ~/.navori/migrations/<ts>/ and start fresh",
+        )
+    }
+
+    /// `replaceConfirm`.
+    #[must_use]
+    pub fn replace_confirm(self) -> &'static str {
+        self.pick(
+            "Esto moverá .claude/, CLAUDE.md, AGENTS.md, CHECKPOINTS.md, feature_list.json, progress/, specs/ a ~/.navori/migrations/. ¿Continuar?",
+            "This will move .claude/, CLAUDE.md, AGENTS.md, CHECKPOINTS.md, feature_list.json, progress/, specs/ to ~/.navori/migrations/. Continue?",
+        )
+    }
+
+    /// `backedUp`.
+    #[must_use]
+    pub fn backed_up(self, count: usize, path: &str) -> String {
+        if self.es() {
+            format!("Respaldé {count} elemento(s) en {path}")
+        } else {
+            format!("Backed up {count} item(s) to {path}")
+        }
+    }
+
+    /// `removedOriginals`.
+    #[must_use]
+    pub fn removed_originals(self, cwd: &str) -> String {
+        if self.es() {
+            format!("Borré los originales de {cwd}")
+        } else {
+            format!("Removed originals from {cwd}")
+        }
+    }
+
+    /// `doneSkippedRender`.
+    #[must_use]
+    pub fn done_skipped_render(self) -> &'static str {
+        self.pick("Listo (omití el render)", "Done (skipped render)")
+    }
+
+    /// `doneRunLater`.
+    #[must_use]
+    pub fn done_run_later(self) -> &'static str {
+        self.pick(
+            "Listo (corre 'navori render --apply' cuando quieras)",
+            "Done (run 'navori render --apply' when ready)",
+        )
+    }
+
+    /// `harnessReady`.
+    #[must_use]
+    pub fn harness_ready(self) -> &'static str {
+        self.pick("Tu harness está listo", "Your harness is ready")
+    }
+
+    /// `preCommitHookPrompt`.
+    #[must_use]
+    pub fn pre_commit_hook_prompt(self) -> &'static str {
+        self.pick(
+            "¿Scaffoldear un pre-commit hook que corra 'navori doctor --strict'? (opt-in)",
+            "Scaffold a pre-commit hook that runs 'navori doctor --strict'? (opt-in)",
+        )
+    }
+
+    /// `cancelled`.
+    #[must_use]
+    pub fn cancelled(self) -> &'static str {
+        self.pick("Cancelado", "Cancelled")
+    }
+
+    /// `monorepoNoWorkspaces`.
+    #[must_use]
+    pub fn monorepo_no_workspaces(self) -> &'static str {
+        self.pick(
+            "Monorepo detectado pero no se encontraron workspaces en pnpm-workspace.yaml/package.json#workspaces.",
+            "Monorepo detected but no workspaces found in pnpm-workspace.yaml/package.json#workspaces.",
+        )
+    }
+
+    /// The message of the native render step when the render it would run is one only the TS
+    /// reproduces (spec 0068 D2): the config is already written, so it asks for `navori render`.
+    /// New in the port: the TS renders in process.
+    #[must_use]
+    pub fn render_needs_native_command(self) -> &'static str {
+        self.pick(
+            "No pude renderizar con esta configuración desde 'init'. La config ya está escrita: corre 'navori render --apply' para renderizar el harness.",
+            "Could not render with this configuration from 'init'. The config is already written: run 'navori render --apply' to render the harness.",
+        )
+    }
+
+    /// The error of a config that does not validate after the last answer (the TS lets the zod
+    /// error escape). Nothing was written.
+    #[must_use]
+    pub fn config_does_not_validate(self) -> &'static str {
+        self.pick(
+            "navori.config.json no valida el schema; no se escribió nada.",
+            "navori.config.json does not match the schema; nothing was written.",
+        )
+    }
+}
