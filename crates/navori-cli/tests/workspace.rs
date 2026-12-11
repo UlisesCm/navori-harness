@@ -129,6 +129,7 @@ const RETIRED: &[(&[&str], &str)] = &[
     (&["-y", "registry", "nope"], "refresh"),
 ];
 
+// Divergence: ticket-registry-retired-stub
 #[test]
 fn a_retired_argv_exits_one_with_one_line_and_touches_nothing() -> TestResult {
     let world = World::new("retired")?;
@@ -202,6 +203,7 @@ fn the_group_without_a_leaf_lists_the_five_ported_commands_only() -> TestResult 
     Ok(())
 }
 
+// Divergence: autonomy-help-roots
 #[test]
 fn the_root_help_lists_neither_ticket_nor_registry() -> TestResult {
     let world = World::new("root-help")?;
@@ -255,4 +257,16 @@ fn init_link_ls_and_render_work_end_to_end_on_a_scratch_home() -> TestResult {
     );
     assert!(!world.called.exists());
     Ok(())
+}
+
+// Divergence: doctor-workspace-drift-hint
+#[test]
+fn the_doctor_drift_hint_points_at_the_defaults_key_not_a_retired_command() {
+    use navori_core::i18n::Doctor;
+    use navori_core::render::context::Lang;
+    for lang in [Lang::Es, Lang::En] {
+        let hint = Doctor(lang).workspace_drift_hint();
+        assert!(hint.contains("`defaults`"), "{hint}");
+        assert!(!hint.contains("set-default"), "{hint}");
+    }
 }
