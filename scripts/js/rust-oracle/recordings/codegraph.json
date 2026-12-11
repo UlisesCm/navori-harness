@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "tool": "codegraph",
+  "version": "codegraph (recorded for the doctor operational-tools cases)",
+  "responses": [
+    {
+      "scenario": "drift",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "{\"version\":\"2.0.0\",\"initialized\":true,\"index\":{\"builtWithVersion\":\"1.0.0\",\"reindexRecommended\":true}}\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "fresh",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "{\"version\":\"2.0.0\",\"initialized\":true,\"index\":{\"builtWithVersion\":\"2.0.0\",\"reindexRecommended\":false}}\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "pending",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "{\"version\":\"2.0.0\",\"initialized\":true,\"index\":{\"builtWithVersion\":\"2.0.0\",\"reindexRecommended\":false},\"pendingChanges\":{\"added\":1,\"modified\":0}}\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "uninitialized",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "{\"version\":\"2.0.0\",\"initialized\":false}\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "failed",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 1,
+      "stdout": "",
+      "stderr": "connect ECONNREFUSED 127.0.0.1:9\n"
+    },
+    {
+      "scenario": "garbage",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "not json at all\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "unrecognized",
+      "args": ["status", "--json", "@REPO@"],
+      "status": 0,
+      "stdout": "{\"version\":2}\n",
+      "stderr": ""
+    }
+  ]
+}

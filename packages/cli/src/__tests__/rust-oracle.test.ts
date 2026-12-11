@@ -69,6 +69,24 @@ interface Oracle {
     ctx: { tsVersion: string; rustVersion: string; tsCli: string; selfCheck?: boolean },
     where: { stream: "stdout" | "stderr" | "file"; mask: string[] },
   ) => string;
+  compareOutcomes: (
+    ts: {
+      status: number | null;
+      signal: string | null;
+      stdout: Buffer;
+      stderr: Buffer;
+      trees: Record<string, never>;
+    },
+    rust: {
+      status: number | null;
+      signal: string | null;
+      stdout: Buffer;
+      stderr: Buffer;
+      trees: Record<string, never>;
+    },
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string },
+    mask?: string[],
+  ) => Difference[];
   loadCases: () => OracleCase[];
   copyFixture: (from: string, to: string) => void;
   applyFixtureManifest: (fixtureDir: string, work: string, now: number) => void;
@@ -639,6 +657,92 @@ describe("rust oracle", () => {
     // a root that is not the CLI's own stays visible even in self-check
     const other = "│  core: /x/dist/assets/core (build copy)\n";
     expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
+  });
+
+  // Covers: R8
+  describe("máscara parse-error (mensaje de error de parseo JSON)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stdout" as const, mask: ["parse-error"] };
+    const settings = (message: string, label = "JSON inválido"): string =>
+      `■  Settings.json corrupto (1) — corre 'navori render --force --apply':\n│    ✗ .claude/settings.json  — ${label}: ${message}\n│\n`;
+    const mcp = (message: string): string =>
+      `■  .mcp.json incoherente (1):\n│    ✗ engram  — .mcp.json no parsea: ${message}\n│\n`;
+    const mask = (
+      text: string,
+      side: "ts" | "rust" = "ts",
+      at: { stream: "stdout" | "stderr" | "file"; mask: string[] } = where,
+    ): string => oracle.maskSide(text, side, ctx, at);
+
+    it("oculta solo el mensaje, en las dos lados y en los dos idiomas", () => {
+      const v8 = "Expected property name or '}' in JSON at position 2 (line 1 column 3)";
+      const serde = "key must be a string at line 1 column 3";
+      for (const label of ["JSON inválido", "invalid JSON"]) {
+        expect(mask(settings(v8, label), "ts")).toBe(mask(settings(serde, label), "rust"));
+        expect(mask(settings(v8, label))).toContain(`${label}: @PARSE-ERROR@\n`);
+      }
+      expect(mask(mcp(v8), "ts")).toBe(mask(mcp(serde), "rust"));
+      expect(mask(mcp(v8).replace("no parsea", "doesn't parse"))).toContain("@PARSE-ERROR@");
+    });
+
+    it("una línea vecina distinta, otra ruta o otra etiqueta siguen siendo diferencia", () => {
+      const a = settings("x");
+      // neighbouring line
+      expect(mask(a.replace("Settings.json corrupto (1)", "Settings.json corrupto (2)"))).not.toBe(
+        mask(a),
+      );
+      expect(mask(a.replace("\n│\n", "\n│ extra\n"))).not.toBe(mask(a));
+      // the row itself: path, symbol, label
+      expect(mask(a.replace(".claude/settings.json", ".claude/settings.local.json"))).not.toBe(
+        mask(a),
+      );
+      expect(mask(a.replace("✗", "✓"))).not.toBe(mask(a));
+      expect(mask(a.replace("JSON inválido", "JSON válido"))).toBe(
+        a.replace("JSON inválido", "JSON válido"),
+      );
+      expect(mask(mcp("x").replace("engram", "engram two"))).toBe(
+        mcp("x").replace("engram", "engram two"),
+      );
+      // a message that spans lines leaves its tail visible
+      expect(mask(settings("first\nsecond"))).toContain("second");
+    });
+
+    it("solo stdout y solo los casos que la piden", () => {
+      const text = settings("x");
+      expect(mask(text, "ts", { stream: "stderr", mask: ["parse-error"] })).toBe(text);
+      expect(mask(text, "rust", { stream: "stderr", mask: ["parse-error"] })).toBe(text);
+      expect(mask(text, "ts", { stream: "stdout", mask: [] })).toBe(text);
+      expect(mask(text, "rust", { stream: "stdout", mask: ["version"] })).toBe(text);
+    });
+
+    it("un código de salida distinto o una línea vecina distinta siguen en rojo en la comparación", () => {
+      const outcome = (stdout: string, status: number) => ({
+        status,
+        signal: null,
+        stdout: Buffer.from(stdout),
+        stderr: Buffer.alloc(0),
+        trees: {},
+      });
+      const compare = (ts: ReturnType<typeof outcome>, rust: ReturnType<typeof outcome>) =>
+        oracle.compareOutcomes(ts, rust, ctx, ["parse-error"]);
+      const ts = outcome(settings("V8 text"), 2);
+      // same row, different message, same exit: green
+      expect(compare(ts, outcome(settings("serde text"), 2))).toEqual([]);
+      // the exit code is still compared
+      expect(compare(ts, outcome(settings("serde text"), 0)).map((d) => d.kind)).toEqual(["exit"]);
+      // so is any other line
+      const other = settings("serde text").replace("corrupto (1)", "corrupto (2)");
+      expect(compare(ts, outcome(other, 2)).map((d) => d.kind)).toEqual(["stdout"]);
+    });
+
+    it("solo la declaran los casos nativos de doctor con una fila de error", () => {
+      const declared = oracle.loadCases().filter((c) => c.mask?.includes("parse-error"));
+      expect(declared.length).toBeGreaterThan(0);
+      for (const c of declared) {
+        expect(c.id, c.id).toMatch(/^doctor:/);
+        expect(c.native, c.id).toBe(true);
+        expect(c.mask, c.id).toEqual(["parse-error"]);
+      }
+    });
   });
 
   // Covers: R41, R49

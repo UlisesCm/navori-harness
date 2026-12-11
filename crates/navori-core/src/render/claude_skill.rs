@@ -21,6 +21,7 @@ fn compose_claude_skill(
     plugins: &[LoadedPlugin],
     existing: Option<&str>,
     ambient_floor: Option<&str>,
+    transform: Option<&dyn Fn(&str) -> String>,
 ) -> Option<String> {
     let effective = effective_config(config);
     let dest = claude_skill_dest(&skill.id);
@@ -34,7 +35,7 @@ fn compose_claude_skill(
         version: STAMP_VERSION,
         config: &effective,
         extra_vars: Default::default(),
-        transform: None,
+        transform,
         engine: Some("claude"),
         force_overwrite: false,
         ambient_floor,
@@ -55,14 +56,16 @@ fn compose_claude_skill(
 }
 
 /// `composeFreshClaudeSkill`: what `render` writes for `skill` into an empty directory.
+/// `transform` is the asset rewrite of a hoisted skill (`hoistTransform`), `None` otherwise.
 #[must_use]
 pub fn compose_fresh_claude_skill(
     skill: &PlannedUnit,
     config: &JsValue,
     plugins: &[LoadedPlugin],
     ambient_floor: Option<&str>,
+    transform: Option<&dyn Fn(&str) -> String>,
 ) -> Option<String> {
-    compose_claude_skill(skill, config, plugins, None, ambient_floor)
+    compose_claude_skill(skill, config, plugins, None, ambient_floor, transform)
 }
 
 /// `normalizeClaudeSkill`: an on-disk copy rewritten the way a render would write it now (the
@@ -75,8 +78,16 @@ pub fn normalize_claude_skill(
     config: &JsValue,
     plugins: &[LoadedPlugin],
     ambient_floor: Option<&str>,
+    transform: Option<&dyn Fn(&str) -> String>,
 ) -> Option<String> {
-    compose_claude_skill(skill, config, plugins, Some(on_disk), ambient_floor)
+    compose_claude_skill(
+        skill,
+        config,
+        plugins,
+        Some(on_disk),
+        ambient_floor,
+        transform,
+    )
 }
 
 #[cfg(test)]
@@ -145,7 +156,7 @@ mod tests {
         extra: &[(&str, &str)],
     ) -> (usize, usize, Vec<KeepReason>) {
         let config = config();
-        let expected = compose_fresh_claude_skill(unit, &config, &[], None).expect("fresh");
+        let expected = compose_fresh_claude_skill(unit, &config, &[], None, None).expect("fresh");
         let mut files = BTreeMap::from([(
             format!(".claude/skills/{}/SKILL.md", unit.id),
             on_disk.to_owned(),
@@ -157,7 +168,8 @@ mod tests {
             );
         }
         let normalize = |d: &str| {
-            normalize_claude_skill(d, unit, &config, &[], None).unwrap_or_else(|| d.to_owned())
+            normalize_claude_skill(d, unit, &config, &[], None, None)
+                .unwrap_or_else(|| d.to_owned())
         };
         let planned = PlannedSkill {
             id: unit.id.clone(),
@@ -181,14 +193,14 @@ mod tests {
     #[test]
     fn a_pristine_copy_is_removed_with_its_directory() {
         let unit = first_skill(&config());
-        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None).expect("fresh");
+        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None, None).expect("fresh");
         assert_eq!(removal(&unit, &fresh, &[]), (1, 1, vec![]));
     }
 
     #[test]
     fn only_skill_md_goes_when_the_directory_holds_more() {
         let unit = first_skill(&config());
-        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None).expect("fresh");
+        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None, None).expect("fresh");
         assert_eq!(
             removal(&unit, &fresh, &[("notes.txt", "mine")]),
             (1, 0, vec![])
@@ -198,7 +210,7 @@ mod tests {
     #[test]
     fn a_copy_with_the_users_text_is_kept() {
         let unit = first_skill(&config());
-        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None).expect("fresh");
+        let fresh = compose_fresh_claude_skill(&unit, &config(), &[], None, None).expect("fresh");
         let edited = format!("{fresh}\nmy own notes\n");
         let (removals, _, kept) = removal(&unit, &edited, &[]);
         assert_eq!(removals, 0);

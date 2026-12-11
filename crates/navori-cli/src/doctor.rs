@@ -3,9 +3,10 @@
 //! The text report of `commands/doctor.ts`: the config and filesystem notes, the per-repo findings
 //! (retired assets and plugins, managed blocks, excluded blocks, plugins, presets, names, local
 //! skills, libraries, drift, invariants, markers, hook scripts, legacy agents, model profiles,
-//! control gaps, block order) and the next steps. `--json` is delegated for good: its report
-//! carries the entrypoint's own provenance (`PERMANENT_DELEGATION`), so the manifest does not
-//! declare it.
+//! control gaps, block order), the machine and tools sections, the closing notes and the next
+//! steps. The scans live in [`facts`]: `Facts` is the report's own scan set, `Extras` what only
+//! this text needs. `--json` is delegated for good: its report carries the entrypoint's own
+//! provenance (`PERMANENT_DELEGATION`), so the manifest does not declare it.
 //!
 //! Everything is decided before a byte is printed: the output is buffered and the TS runs instead
 //! (`Outcome::Delegate`) when ANY of these holds:
@@ -14,19 +15,16 @@
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
-//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: workspaces,
-//!   Codex health, native hooks, unreadable or corrupted `settings.json`);
+//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex repo
+//!   with `.codex/`, until its health is ported);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
-//!   registry; a git checkout, where `scanNativeHooks` always prints its note);
-//! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
-//!   any answer other than "none" sends the whole report to the TS. The other closing notes
-//!   (stale global CLI, harness `.gitignore` and `.prettierignore`, git hygiene, workspace drift,
-//!   frozen harness, flat skills, foreign skill indexes, permission mode, foreign harness, global
-//!   layer leftovers), the Pi health note, the hooks-in-shell warnings (native-only: printed only
-//!   when `navori-rust` or `jq` is missing from `PATH` or `NAVORI_HOOK_IMPL=shell`, never on a
-//!   delegated run) and the machine and tools sections of 5e5b are native;
+//!   receiver) or to this repo (a master plan registry under the specs dir);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
+//!
+//! Native-only notes (the TS has no such section, so a delegated run does not print them): the
+//! hooks-in-shell warnings (printed only when `navori-rust` or `jq` is missing from `PATH` or
+//! `NAVORI_HOOK_IMPL=shell`), the js-launcher note (also logged before a delegation), the
+//! repeated-gate, heavy-fast-gate, obsolete-publisher-key and critical-coverage warnings.
 
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt as _;
@@ -35,74 +33,57 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
-use navori_core::diagnose::critical_coverage::{CriticalCoverage, scan_critical_coverage};
-use navori_core::diagnose::distribution::{DistributionReport, scan_distribution};
+use navori_core::diagnose::critical_coverage::CriticalCoverage;
+use navori_core::diagnose::distribution::DistributionReport;
 use navori_core::diagnose::doctor_assets::{
-    ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState,
-    DEFAULT_PROGRESS_THRESHOLD_BYTES, DocBudgetLever, DocBudgetReport, EmptyUserSection, FlatSkill,
-    ForeignSkillIndex, GateBlocker, GateReadinessIssue, GitHygieneReport, IgnoreHealth,
-    InterpolationArtifact, MissingModelProfile, MissingTier, NestedWorktreeConflict,
-    ProgressSizeIssue, StaleHarness, TriggerlessSkill, doctor_skill_dirs, scan_control_gaps,
-    scan_doc_budget, scan_empty_user_sections, scan_flat_skills, scan_foreign_skill_indexes,
-    scan_git_hygiene, scan_gitignore_harness, scan_interpolation_artifacts,
-    scan_missing_model_profile, scan_nested_worktrees, scan_prettier_ignore, scan_progress_size,
-    scan_quality_gate_readiness, scan_stale_harness, scan_triggerless_local_skills,
-    scan_workspace_full_harness,
-};
-use navori_core::diagnose::doctor_assets::{
-    scan_heavy_fast_segments, scan_obsolete_publisher_keys,
+    ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState, DocBudgetLever,
+    DocBudgetReport, EmptyUserSection, FlatSkill, ForeignSkillIndex, GateBlocker,
+    GateReadinessIssue, GitHygieneReport, IgnoreHealth, InterpolationArtifact, MissingModelProfile,
+    MissingTier, NestedWorktreeConflict, ProgressSizeIssue, StaleHarness, TriggerlessSkill,
 };
 use navori_core::diagnose::doctor_local::LocalSkills;
 use navori_core::diagnose::doctor_local::{
     ClaudeHookScripts, ExcludedBlocks, LegacyAgent, MalformedMarker, MalformedReason,
     McpCoherenceIssue, MonorepoDrift, NameMismatch, OrderReport, PermissionModeConflict,
-    RetiredAssetOnDisk, RetiredBlock, classify_local_skills, is_placeholder_name,
-    list_available_external_providers, list_context_markers, needs_external_provider_setup_hint,
-    preset_override, scan_claude_hook_scripts, scan_excluded_blocks, scan_legacy_agents,
-    scan_malformed_markers, scan_managed_order, scan_mcp_coherence, scan_monorepo_drift,
-    scan_name_mismatch, scan_permission_mode, scan_retired_assets, scan_retired_plugin_leftovers,
+    RetiredAssetOnDisk, RetiredPluginLeftovers, needs_external_provider_setup_hint,
 };
 use navori_core::diagnose::doctor_machine::{
-    AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap,
-    GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS, GlobalClaudeMdIssue, Host, MissingExternalTool,
-    MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates, VersionAdvisoryHit,
-    WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue, claude_user_dir,
-    host_platform_package, scan_audit_root_permissions, scan_disk_usage,
-    scan_external_tool_capabilities, scan_global_claude_md, scan_js_launcher_on_path,
-    scan_missing_external_tools, scan_missing_optional_tools, scan_pinned_version_drift,
-    scan_probe_extension, scan_stale_global_cli, scan_tool_updates, scan_version_advisories,
-    scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
+    AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap, GlobalClaudeMdIssue,
+    Host, MissingExternalTool, MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli,
+    ToolUpdates, VersionAdvisoryHit, WorkspaceDeadReposIssue, WorkspaceDriftReport,
+    WorkspaceLinkIssue, host_platform_package, scan_js_launcher_on_path,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
-    MIN_PI_VERSION, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
-    scan_global_layer_leftovers, scan_pi_health,
+    MIN_PI_VERSION, PiHealth,
 };
 use navori_core::diagnose::health::{
-    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput, Unmodeled,
-    configured_engines, known_drift_sources, list_markers, read_text, scan_managed_drift,
-    scan_orphaned_engine_outputs, suggest_doctor_next_steps,
+    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput,
+    suggest_doctor_next_steps,
 };
 use navori_core::diagnose::native_hooks::{
-    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding, scan_gate_repeated,
+    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding,
 };
-use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
+use navori_core::diagnose::operational_tools::{
+    CodegraphIndexDrift, CodegraphWiringFinding, CodegraphWiringReport, TgrepIndexFreshness,
+    codegraph_wiring_findings,
+};
+use navori_core::diagnose::verdict::HealthVerdict;
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
-use navori_core::process::{Env, ProcessRunner, RealRunner, Request, has_binary};
+use navori_core::process::{Env, ProcessRunner, RealRunner, Request};
 use navori_core::render::context::Lang;
-use navori_core::render::library_skills::unknown_libraries;
-use navori_core::render::plugins::load_enabled_plugins;
-use navori_core::tools::notice::Plugins;
 
 use crate::backup::parse_leaf;
 use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
-use crate::native_io::{Output, member, read_config, specs_dir};
-use crate::render::{home, pending_changes};
+use crate::native_io::{Output, member, read_config};
 use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
+
+mod facts;
+use facts::{Extras, Facts};
 
 /// `CODEX_PROJECT_DOC_WARN_RATIO`.
 const CODEX_PROJECT_DOC_WARN_RATIO: f64 = 0.8;
@@ -344,12 +325,6 @@ fn git_succeeds(env: &Env, process_cwd: &Path, cwd: &str, args: &[&str]) -> Opti
     }
 }
 
-/// `Some(())` when a scan that answers `T | null` found nothing (a finding, or no answer,
-/// delegates).
-fn absent<T>(scan: Result<Option<T>, Unmodeled>) -> Option<()> {
-    scan.ok()?.is_none().then_some(())
-}
-
 /// The machine and tools scans (`doctor.ts` 843-1172), gathered before any output exists.
 struct Machine {
     missing_tools: Vec<MissingExternalTool>,
@@ -359,6 +334,8 @@ struct Machine {
     capability_gaps: Vec<ExternalToolCapabilityGap>,
     mcp: Vec<McpCoherenceIssue>,
     optional_tools: Vec<MissingOptionalTool>,
+    tgrep_stale: Option<TgrepIndexFreshness>,
+    codegraph_drift: Option<CodegraphIndexDrift>,
     audit_root: Option<AuditRootOpen>,
     gate: Vec<GateReadinessIssue>,
     /// Native-only (spec 0075 R4): repo hooks that repeat the quality gate.
@@ -376,6 +353,7 @@ struct Machine {
     progress_size: Option<ProgressSizeIssue>,
     global_claude_md: Option<GlobalClaudeMdIssue>,
     render_pending: Option<usize>,
+    codegraph_wiring: Option<CodegraphWiringReport>,
     nested_worktrees: Option<NestedWorktreeConflict>,
     monorepo: Option<MonorepoDrift>,
     workspace_link: Option<WorkspaceLinkIssue>,
@@ -398,7 +376,7 @@ struct Report {
     markers: Vec<MarkerInfo>,
     orphans: Vec<OrphanedEngineOutput>,
     retired_assets: Vec<RetiredAssetOnDisk>,
-    retired_blocks: Vec<RetiredBlock>,
+    retired: RetiredPluginLeftovers,
     excluded: Option<ExcludedBlocks>,
     verdict: HealthVerdict,
     preset: String,
@@ -429,6 +407,7 @@ struct Report {
     git_hygiene: Option<GitHygieneReport>,
     workspace_drift: Option<WorkspaceDriftReport>,
     stale_harness: Vec<StaleHarness>,
+    workspace_full_harness: Option<Vec<String>>,
     flat_skills: Vec<FlatSkill>,
     foreign_indexes: Vec<ForeignSkillIndex>,
     permission_modes: Vec<PermissionModeConflict>,
@@ -438,231 +417,96 @@ struct Report {
     claude_settings: Option<String>,
 }
 
-/// The scans `doctor` runs for this repo; `None` delegates.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass per scan of `doctorCommand.run`, in its order"
-)]
+/// The scans `doctor` runs for this repo: the report's [`Facts`] first, then the text-only
+/// [`Extras`], merged into the renderer's view; `None` delegates.
 fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
-    let root = Path::new(cwd);
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let host = Host {
-        env: &env,
-        process_cwd,
-        runner: &RealRunner,
-    };
-    let engines = configured_engines(&config.data)?;
-    let claude_md_exists = root.join("CLAUDE.md").exists();
+    let facts = Facts::gather(cwd, config, process_cwd, &env)?;
+    let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)?;
+    Some(Report::new(facts, extras))
+}
 
-    // Scans the port does not model: the config or the repo makes one of them apply.
-    if !doctor_ts_only_scans(config).ok()?.is_empty() {
-        return None;
-    }
-    let specs = specs_dir(Some(config))?;
-    let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
-    if Path::new(&master).exists() {
-        return None;
-    }
-
-    // Native sections.
-    let claude_text = read_text(&root.join("CLAUDE.md")).ok()?.unwrap_or_default();
-    let mut markers = list_markers(&claude_text);
-    markers.extend(list_context_markers(root).ok()?);
-    let plugins = load_enabled_plugins(member(Some(&config.data), "plugins")).ok()?;
-    let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, &env).ok()?;
-    let known = known_drift_sources(&plugins.loaded);
-    let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION).ok()?;
-    let order = scan_managed_order(root, config).ok()?;
-    let malformed = scan_malformed_markers(root, config).ok()?;
-    let mut github = || -> Result<bool, Unmodeled> {
-        let (found, stdout) = git_succeeds(
-            &env,
-            process_cwd,
-            cwd,
-            &["config", "--get", "remote.origin.url"],
-        )
-        .ok_or(Unmodeled)?;
-        Ok(found && stdout.to_lowercase().contains("github.com"))
-    };
-    let available_providers = list_available_external_providers(config, &mut github).ok()?;
-    let model_profile = scan_missing_model_profile(config).ok()?;
-    let control_gaps = scan_control_gaps(config).ok()?;
-    let claude_hooks = scan_claude_hook_scripts(root, config).ok()?;
-    let legacy_agents = scan_legacy_agents(root, config).ok()?;
-    let excluded = scan_excluded_blocks(config).ok()?;
-    let preset_override = preset_override(root, config).ok()?;
-    let name = text(&config.data, "name")?;
-    let name_mismatch = scan_name_mismatch(root, config).ok()?;
-    let orphans = scan_orphaned_engine_outputs(root, config).ok()?;
-    let retired_assets = scan_retired_assets(root).ok()?;
-    let retired = scan_retired_plugin_leftovers(root, config).ok()?;
-    let local_skills = classify_local_skills(root, config).ok()?;
-    let mut library_ids = project_strings(&config.data, "libraries")?;
-    library_ids.extend(project_strings(&config.data, "extraLibraries")?);
-
-    // Sections of 5e5b: every finding is kept and rendered.
-    let mut tool_plugins = Plugins::default();
-    let missing_tools = scan_missing_external_tools(&host, config, &mut tool_plugins).ok()?;
-    let pinned_drift = scan_pinned_version_drift(&host, config, &mut tool_plugins).ok()?;
-    let advisories = scan_version_advisories(&host, config, &mut tool_plugins).ok()?;
-    let updates = scan_tool_updates(&host, config, &mut tool_plugins).ok()?;
-    let capability_gaps = scan_external_tool_capabilities(&host, config, &mut tool_plugins).ok()?;
-    let mcp = scan_mcp_coherence(root, config).ok()?;
-    let optional_tools = scan_missing_optional_tools(&host);
-    let audit_root = scan_audit_root_permissions(&host, current_uid()?).ok()?;
-    let monorepo = scan_monorepo_drift(config).ok()?;
-    let workspace_link = scan_workspace_link(&host, root, config).ok()?;
-    let dead_repos = scan_workspace_dead_repos(&host, root, config).ok()?;
-    let gate = scan_quality_gate_readiness(root, config, &|binary| {
-        has_binary(&env, process_cwd, binary)
-    })
-    .ok()?;
-    // Native-only warnings (spec 0075 R4, R5, R13); a text clack cannot reproduce delegates.
-    let gate_repeated = match &verdict.native_hooks {
-        Some(hooks) => scan_gate_repeated(config, &hooks.detection).ok()?,
-        None => Vec::new(),
-    };
-    let heavy_fast = scan_heavy_fast_segments(config).ok()?;
-    let obsolete_publisher_keys = scan_obsolete_publisher_keys(config);
-    let critical_coverage = scan_critical_coverage(root, config, &RealRunner, &env).ok()?;
-    if gate_repeated.iter().any(|g| !g.path.is_ascii())
-        || heavy_fast.iter().any(|s| !s.is_ascii())
-        || critical_coverage
-            .as_ref()
-            .is_some_and(|c| c.top.iter().any(|(entry, _)| !entry.is_ascii()))
-    {
-        return None;
-    }
-    let skill_dirs = doctor_skill_dirs(config).ok()?;
-    let empty_sections = scan_empty_user_sections(root, &skill_dirs, &env).ok()?;
-    let triggerless = scan_triggerless_local_skills(root, config, &env).ok()?;
-    let interpolation = scan_interpolation_artifacts(root, config).ok()?;
-    let backups = navori_core::backup::backup_root().ok()?;
-    let disk = scan_disk_usage(&host, root, &backups).ok()?;
-    let progress_size = scan_progress_size(root, DEFAULT_PROGRESS_THRESHOLD_BYTES);
-    let global_claude_md = if engines.iter().any(|e| e == "claude") {
-        scan_global_claude_md(&host, GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS).ok()?
-    } else {
-        None
-    };
-    let render_pending = if claude_md_exists {
-        Some(pending_changes(root, config)?)
-    } else {
-        None
-    };
-    let nested_worktrees = scan_nested_worktrees(root).ok()?;
-    let machine = Machine {
-        missing_tools,
-        pinned_drift,
-        advisories,
-        updates,
-        capability_gaps,
-        mcp,
-        optional_tools,
-        audit_root,
-        gate,
-        gate_repeated,
-        heavy_fast,
-        obsolete_publisher_keys,
-        critical_coverage,
-        empty_sections,
-        triggerless,
-        interpolation,
-        disk,
-        progress_size,
-        global_claude_md,
-        render_pending,
-        nested_worktrees,
-        monorepo,
-        workspace_link,
-        dead_repos,
-        probe_extension: scan_probe_extension(&host).ok()?,
-    };
-
-    // Closing notes (5e5c, part 1): rendered here.
-    let stale_global_cli =
-        scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
-    let js_launchers = scan_js_launcher_on_path(&host);
-    let hooks = hooks_in_shell(&env, process_cwd);
-    let pi_health = scan_pi_health(&host, cwd, config).ok()?;
-    let gitignore = scan_gitignore_harness(root, config).ok()?;
-    let prettier_ignore = scan_prettier_ignore(root, config).ok()?;
-    let git_hygiene = scan_git_hygiene(root, config, &RealRunner, &env).ok()?;
-    let doc_budget = scan_doc_budget(root, config, navori_core::STAMP_VERSION).ok()?;
-    let distribution = scan_distribution(root, &config.data, &RealRunner, &env).ok()?;
-    let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
-    let stale_harness = scan_stale_harness(root, config, &env).ok()?;
-    absent(scan_workspace_full_harness(config))?;
-    let flat_skills = scan_flat_skills(root, &home()?, &env).ok()?;
-    let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
-    let permission_modes = scan_permission_mode(root).ok()?;
-    let foreign_harness = scan_foreign_harness(&host, cwd, config, None).ok()?;
-    let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
-    let claude_settings = if global_leftovers.is_empty() {
-        None
-    } else {
-        Some(format!("{}/settings.json", claude_user_dir(&host).ok()??))
-    };
-
-    let progress = if member(member(Some(&config.data), "harness"), "sessionState")
-        == Some(&JsValue::Bool(false))
-    {
-        None
-    } else {
-        let dir = match member(member(Some(&config.data), "progress"), "dir") {
-            None | Some(JsValue::Undefined) => "progress".to_owned(),
-            Some(JsValue::String(dir)) => dir.to_rust()?,
-            Some(_) => return None,
+impl Report {
+    /// Merges the facts and the text-only extras into what the renderer reads.
+    fn new(facts: Facts, extras: Extras) -> Self {
+        let machine = Machine {
+            missing_tools: facts.missing_tools,
+            pinned_drift: facts.pinned_drift,
+            advisories: facts.advisories,
+            updates: facts.updates,
+            capability_gaps: facts.capability_gaps,
+            mcp: facts.mcp,
+            optional_tools: facts.optional_tools,
+            tgrep_stale: facts.operational.tgrep.and_then(|t| t.stale_index),
+            codegraph_drift: facts.operational.codegraph.and_then(|c| c.index_drift),
+            audit_root: extras.audit_root,
+            gate: facts.gate,
+            gate_repeated: extras.gate_repeated,
+            heavy_fast: extras.heavy_fast,
+            obsolete_publisher_keys: extras.obsolete_publisher_keys,
+            critical_coverage: extras.critical_coverage,
+            empty_sections: facts.empty_sections,
+            triggerless: facts.triggerless,
+            interpolation: facts.interpolation,
+            disk: facts.disk,
+            progress_size: facts.progress_size,
+            global_claude_md: facts.global_claude_md,
+            render_pending: facts.render_pending,
+            codegraph_wiring: facts.codegraph_wiring,
+            nested_worktrees: facts.nested_worktrees,
+            monorepo: facts.monorepo,
+            workspace_link: facts.workspace_link,
+            dead_repos: facts.dead_repos,
+            probe_extension: extras.probe_extension,
         };
-        let exists = Path::new(&format!("{cwd}/{dir}")).exists();
-        Some((dir, exists))
-    };
-    Some(Report {
-        machine,
-        lang: config.lang(),
-        agents_md: root.join("AGENTS.md").exists(),
-        claude_dir: root.join(".claude").exists(),
-        configured_engines: engines,
-        claude_md: claude_md_exists,
-        progress,
-        markers,
-        orphans,
-        retired_assets,
-        retired_blocks: retired.blocks,
-        excluded,
-        verdict,
-        preset: text(&config.data, "preset")?,
-        preset_override,
-        placeholder_name: is_placeholder_name(&name).then_some(name),
-        name_mismatch,
-        local_skills,
-        stale_libraries: unknown_libraries(&library_ids),
-        drifts,
-        malformed,
-        claude_hooks,
-        legacy_agents,
-        available_providers,
-        model_profile,
-        control_gaps,
-        order,
-        doc_budget,
-        distribution,
-        stale_global_cli,
-        js_launchers,
-        hooks,
-        pi_health,
-        gitignore,
-        prettier_ignore,
-        git_hygiene,
-        workspace_drift,
-        stale_harness,
-        flat_skills,
-        foreign_indexes,
-        permission_modes,
-        foreign_harness,
-        global_leftovers,
-        claude_settings,
-    })
+        Self {
+            machine,
+            lang: facts.lang,
+            configured_engines: facts.configured_engines,
+            claude_md: facts.claude_md,
+            agents_md: facts.agents_md,
+            claude_dir: facts.claude_dir,
+            progress: facts.progress,
+            markers: facts.markers,
+            orphans: facts.orphans,
+            retired_assets: facts.retired_assets,
+            retired: facts.retired,
+            excluded: facts.excluded,
+            verdict: facts.verdict,
+            preset: facts.preset,
+            preset_override: facts.preset_override,
+            placeholder_name: facts.placeholder_name,
+            name_mismatch: facts.name_mismatch,
+            local_skills: extras.local_skills,
+            stale_libraries: extras.stale_libraries,
+            drifts: facts.drifts,
+            malformed: facts.malformed,
+            claude_hooks: facts.claude_hooks,
+            legacy_agents: facts.legacy_agents,
+            available_providers: facts.available_providers,
+            model_profile: facts.model_profile,
+            control_gaps: facts.control_gaps,
+            order: facts.order,
+            doc_budget: facts.doc_budget,
+            distribution: facts.distribution,
+            stale_global_cli: extras.stale_global_cli,
+            js_launchers: extras.js_launchers,
+            hooks: extras.hooks,
+            pi_health: extras.pi_health,
+            gitignore: facts.gitignore,
+            prettier_ignore: facts.prettier_ignore,
+            git_hygiene: facts.git_hygiene,
+            workspace_drift: facts.workspace_drift,
+            stale_harness: facts.stale_harness,
+            workspace_full_harness: facts.workspace_full_harness,
+            flat_skills: facts.flat_skills,
+            foreign_indexes: facts.foreign_indexes,
+            permission_modes: extras.permission_modes,
+            foreign_harness: extras.foreign_harness,
+            global_leftovers: facts.global_leftovers,
+            claude_settings: extras.claude_settings,
+        }
+    }
 }
 
 /// A `p.log.warn`/`error`/`info` body: `<title>(n)…:\n<rows>`.
@@ -791,9 +635,27 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         )?;
     }
 
-    if !report.retired_blocks.is_empty() {
+    {
+        let retired = &report.retired;
         let mut rows = Vec::new();
-        for block in &report.retired_blocks {
+        for declared in &retired.declared {
+            rows.push(format!(
+                "  {update} {}  {}",
+                ascii(&declared.id)?,
+                td.retired_plugin_declared_row(&declared.id, declared.removed_in)
+            ));
+        }
+        for asset in &retired.assets {
+            let reason = asset
+                .reason
+                .map(|reason| navori_core::i18n::kept_engine_output_reason(lang, reason));
+            rows.push(format!(
+                "  {update} {}  {}",
+                ascii(&asset.path)?,
+                td.retired_plugin_asset_row(reason)
+            ));
+        }
+        for block in &retired.blocks {
             rows.push(format!(
                 "  {update} {}#{}  {}",
                 ascii(&block.path)?,
@@ -801,8 +663,22 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 td.retired_plugin_block_row(&block.id)
             ));
         }
-        let title = td.retired_plugins_title(&rows.len().to_string());
-        note(&mut clack, &lines(rows), &title)?;
+        for reference in &retired.references {
+            let mark = if reference.script_missing {
+                fail
+            } else {
+                update
+            };
+            rows.push(format!(
+                "  {mark} {}  {}",
+                ascii(&reference.source)?,
+                td.retired_plugin_reference_row(&reference.script, reference.script_missing)
+            ));
+        }
+        if !rows.is_empty() {
+            let title = td.retired_plugins_title(&rows.len().to_string());
+            note(&mut clack, &lines(rows), &title)?;
+        }
     }
 
     if !report.markers.is_empty() {
@@ -903,13 +779,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         let rows = verdict
             .missing_preset_files
             .iter()
-            .map(|f| {
-                format!(
-                    "  {fail} {}  {}",
-                    f.id,
-                    td.missing_preset_file_row(&f.rel_path)
-                )
-            })
+            .map(|f| format!("  {fail} {}  {}", f.id, td.missing_preset_file_row(&f.path)))
             .collect();
         clack.log(
             Symbol::Warn,
@@ -978,8 +848,24 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         );
     }
 
-    // `corruptedSettings` is always empty here: `compute_health_verdict` delegates on a
-    // `settings.json` it cannot read or parse.
+    if !verdict.corrupted_settings.is_empty() {
+        let rows = verdict
+            .corrupted_settings
+            .iter()
+            .map(|c| {
+                format!(
+                    "  {fail} {}  {}",
+                    c.path,
+                    td.corrupted_settings_row(&c.error)
+                )
+            })
+            .collect();
+        clack.log(
+            Symbol::Error,
+            &td.corrupted_settings(&verdict.corrupted_settings.len().to_string(), &lines(rows)),
+        );
+    }
+
     if !verdict.missing_invariants.is_empty() {
         let rows = verdict
             .missing_invariants
@@ -1110,15 +996,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     for (symbol, message) in coherence_logs(&report.machine, td)? {
         clack.log(symbol, &message);
     }
-    // The tgrep and codegraph reports are empty here (their scans delegate above), so the
-    // missing tools and the available providers are what can raise the hint.
     let missing_ids: Vec<&str> = report
         .machine
         .missing_tools
         .iter()
         .map(|t| t.plugin_id.as_str())
         .collect();
-    if needs_external_provider_setup_hint(&missing_ids, &report.available_providers, false, false) {
+    if needs_external_provider_setup_hint(
+        &missing_ids,
+        &report.available_providers,
+        report.machine.tgrep_stale.is_some(),
+        report.machine.codegraph_drift.is_some(),
+    ) {
         clack.log(
             Symbol::Info,
             &td.external_provider_setup_hint(SETUP_RECIPE_URL),
@@ -1203,13 +1092,19 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             });
         let current = order.current.join(", ");
         let expected = order.expected.join(", ");
+        // The workspace's own file is named first, so the warning points at the right one.
+        let wher = order
+            .workspace_path
+            .as_ref()
+            .map_or_else(String::new, |path| format!("{path}/CLAUDE.md\n"));
         clack.log(
             Symbol::Warn,
-            &if order.interleaved {
-                td.order_interleaved(&current, &expected, &spotlight)
-            } else {
-                td.order_reorderable(&current, &expected, &spotlight)
-            },
+            &(wher
+                + &if order.interleaved {
+                    td.order_interleaved(&current, &expected, &spotlight)
+                } else {
+                    td.order_reorderable(&current, &expected, &spotlight)
+                }),
         );
     }
 
@@ -1386,13 +1281,20 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}\n      {}",
                 td.stale_harness_row(ascii(&h.path)?, h.files, ascii_opt(h.frozen_at.as_deref())?),
-                td.stale_harness_undeclared()
+                td.stale_harness_explanation(h.reason, &h.path)
             ));
         }
         note(&mut clack, &lines(rows), td.stale_harness_title())?;
     }
 
-    // `workspaceFullHarness` is always empty here (it delegates in `gather`).
+    // Spec 0043 R11: informative, it does not change the verdict.
+    if report.workspace_full_harness.is_some() {
+        note(
+            &mut clack,
+            &format!("  {bullet} {}", td.workspace_full_note()),
+            td.workspace_full_title(),
+        )?;
+    }
     if !report.flat_skills.is_empty() {
         let mut rows = Vec::new();
         for f in &report.flat_skills {
@@ -1741,6 +1643,9 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             .mcp
             .iter()
             .map(|issue| match issue {
+                McpCoherenceIssue::Unparseable { plugin_id, detail } => {
+                    row(FAIL, plugin_id, &td.mcp_coherence_unparseable(detail))
+                }
                 McpCoherenceIssue::MissingEntry { plugin_id } => {
                     row(FAIL, plugin_id, td.mcp_coherence_missing_entry())
                 }
@@ -1792,6 +1697,18 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             .join("\n");
         let command = audit_root_repair_command(open.root.to_str()?);
         out.push((Symbol::Warn, td.audit_root_open(&rows, &command)));
+    }
+    if let Some(stale) = &m.tgrep_stale {
+        out.push((
+            Symbol::Warn,
+            td.tgrep_index_stale(&stale.age, &stale.root_path),
+        ));
+    }
+    if let Some(drift) = &m.codegraph_drift {
+        out.push((
+            Symbol::Warn,
+            td.codegraph_index_drift(&drift.built_with_version, &drift.current_version),
+        ));
     }
     Some(out)
 }
@@ -1973,6 +1890,37 @@ fn host_logs(m: &Machine, td: Doctor) -> Option<Logs> {
     }
     if let Some(pending) = m.render_pending.filter(|p| *p > 0) {
         out.push((Symbol::Warn, td.render_pending(&pending.to_string())));
+    }
+    if let Some(wiring) = &m.codegraph_wiring {
+        let findings = codegraph_wiring_findings(wiring);
+        if !findings.is_empty() {
+            let rows: Vec<String> = findings
+                .iter()
+                .map(|finding| {
+                    let why = match finding {
+                        CodegraphWiringFinding::Index(state) => {
+                            td.codegraph_index_row(&state.label())
+                        }
+                        CodegraphWiringFinding::NoGrant => td.codegraph_no_grant_row().to_owned(),
+                        CodegraphWiringFinding::UngrantedAgents(agents) => {
+                            td.codegraph_ungranted_row(&agents.join(", "))
+                        }
+                        CodegraphWiringFinding::ProjectPathRuleMissing => {
+                            td.codegraph_project_path_rule_row().to_owned()
+                        }
+                    };
+                    row(UPDATE, "codegraph", &why)
+                })
+                .collect();
+            out.push((
+                Symbol::Warn,
+                td.codegraph_wiring(&rows.len().to_string(), &lines(rows)),
+            ));
+        }
+        out.push((
+            Symbol::Info,
+            td.codegraph_default_policy("docs/research/codegraph-costo-neto.md"),
+        ));
     }
     if let Some(nested) = &m.nested_worktrees {
         let rows: Vec<String> = nested
@@ -2522,6 +2470,8 @@ mod tests {
             capability_gaps: Vec::new(),
             mcp: Vec::new(),
             optional_tools: Vec::new(),
+            tgrep_stale: None,
+            codegraph_drift: None,
             audit_root: None,
             gate: Vec::new(),
             gate_repeated: Vec::new(),
@@ -2535,6 +2485,7 @@ mod tests {
             progress_size: None,
             global_claude_md: None,
             render_pending: None,
+            codegraph_wiring: None,
             nested_worktrees: None,
             monorepo: None,
             workspace_link: None,
