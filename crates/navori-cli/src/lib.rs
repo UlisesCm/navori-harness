@@ -30,6 +30,7 @@ pub mod init;
 pub(crate) mod init_wizard;
 pub mod journal;
 pub(crate) mod js_path;
+pub mod master;
 pub mod merge;
 pub mod migrations;
 pub mod model_advisor;

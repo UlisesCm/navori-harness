@@ -14,6 +14,7 @@
 //!   timeout fails closed (C8);
 //! - an unreadable log or config is one line naming the file, not a stack trace (D1).
 
+pub mod accept;
 pub mod git;
 pub mod plan;
 pub mod state;

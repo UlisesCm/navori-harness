@@ -768,7 +768,7 @@ pub fn tracking_refspec(branch: &str) -> String {
 
 /// `fetchPlanBranches`, extended (C2) with the acceptance log: best effort; the warning when
 /// there is no connection. `None` when everything was fetched.
-fn fetch_plan_branches(cwd: &Path, acceptance: &PlanAcceptance) -> Option<String> {
+fn fetch_plan_branches(cwd: &Path, acceptance: &PlanAcceptance, with_log: bool) -> Option<String> {
     let offline =
         || Some("sin conexión: uso las refs locales de origin, quizá desactualizadas".to_owned());
     let branch = tracking_refspec(&acceptance.branch);
@@ -782,7 +782,10 @@ fn fetch_plan_branches(cwd: &Path, acceptance: &PlanAcceptance) -> Option<String
     if !fetched.ok {
         return offline();
     }
-    fetch_log_branch(cwd).err().and_then(|()| offline())
+    if with_log {
+        return fetch_log_branch(cwd).err().and_then(|()| offline());
+    }
+    None
 }
 
 /// Fetches `navori/acceptance` when the remote has it. `Err(())` when the remote cannot tell.
@@ -903,7 +906,7 @@ pub fn read_plan_state(cwd: &Path, options: &ReadOptions) -> Result<PlanState> {
     assert_branch_name(cwd, &acceptance.target)?;
     let mut warnings: Vec<String> = Vec::new();
     if options.fetch != Fetch::No
-        && let Some(offline) = fetch_plan_branches(cwd, &acceptance)
+        && let Some(offline) = fetch_plan_branches(cwd, &acceptance, options.log.is_none())
     {
         if options.fetch == Fetch::Required {
             return err(format!("fetch de origin falló: {offline}"));
