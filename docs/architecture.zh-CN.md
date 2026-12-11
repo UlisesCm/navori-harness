@@ -13,10 +13,11 @@
 - **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
   以 `legacy/` 随包发布。它负责无二进制的平台，以及
   [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`master`、`codex`、
-  `workspace`、`ticket` 与 `registry`，`doctor --json`，以及 `sync`、`remove`、`backup restore`
+  `workspace`、`ticket` 与 `registry`，以及 `sync`、`remove`、`backup restore`
   和 `migrations restore` 的交互形式。目前它还负责同一文件中的**过渡委托**
   （`TRANSITIONAL_DELEGATION`：尚未移植的命令和标志）。与 [crates/ported.json](../crates/ported.json)
   中任何条目都不匹配的调用也会被委托。
+- **`doctor --json` 为原生实现。** 从不委托给 TypeScript CLI。其报告保留 TS `doctor` 报告的 70 个顶层键，顺序一致；运行在输出第一个字节前即已决定，因此从不输出不完整的文档。拒绝时输出 JSON 正文并以退出码 1 结束：无效配置（`config-invalid`，没有 TS 的 `issues` 数组），以及注册项已渲染的 Codex 仓库中使用相对路径的 `CODEX_HOME`（`codex-home-relative`）。移植版未建模的情形以退出码 69 结束，输出 `{"ok":false,"error":"unmodeled","cause":"<id>"}`，其中 `<id>` 为 [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) 中 kebab-case 形式的 `CauseId`（例如 master plan 注册表，或声明了钩子的插件）。其余情况的退出码为 0、1（`--strict` 且存在漂移）或 2（不健康）。`provenance` 描述正在运行的二进制：`invokedCli`、`resolvedCli` 和 `entrypointSha256` 描述响应的那个文件，`host` 中不含 `node` 或 `bun`。
 - **原生钩子。** 为原生实现渲染的钩子以带签名的头部开头：
   `# navori:native-hook v=1 file=sha256:<渲染后的脚本> impl=sha256:<实现>`，其中 `impl` 是该钩子在
   [crates/navori-hooks/src](../crates/navori-hooks/src) 下源码的哈希。随后的 `navori:native-runtime` 块在
