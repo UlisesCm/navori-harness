@@ -24,6 +24,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use navori_core::backup::{BackupStore, backup_root};
 use navori_core::config;
@@ -363,11 +364,21 @@ pub(crate) struct Ctx<'a> {
     pub(crate) render: &'a ManifestCommand,
 }
 
-/// `navori workspace …`: every argv of the group, answered natively.
+/// The manifest rows of the group (`workspace` and its five leaves) exist for the inventory
+/// (`cutover:check`, the oracle), not for dispatch: the whole group is answered before the
+/// manifest by [`answer`], so nothing under `workspace` can reach the TS. A row that were ever
+/// selected hands the argv to the TS before any output, which is also what the delegation table
+/// test asks of an ancestor row.
 #[must_use]
-pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    let argv: Vec<String> = call
-        .args
+pub fn run_listed(_call: &NativeCall<'_>) -> Outcome {
+    Outcome::Delegate
+}
+
+/// `navori workspace …`: every argv of the group, answered natively. The retired subcommands are
+/// caught earlier ([`crate::retired`]).
+#[must_use]
+pub fn answer(args: &[OsString]) -> ExitCode {
+    let argv: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
@@ -376,16 +387,13 @@ pub fn run_group(call: &NativeCall<'_>) -> Outcome {
         .ok()
         .and_then(|p| p.into_os_string().into_string().ok());
     let Some(cwd) = cwd else {
-        let out = fail_output("No puedo leer el directorio actual.");
-        return Outcome::Exit(out.emit());
+        return fail_output("No puedo leer el directorio actual.").emit();
     };
     let Ok(shipped) = NativeManifest::embedded() else {
-        let out = fail_output("No puedo leer el manifest de comandos nativos de navori.");
-        return Outcome::Exit(out.emit());
+        return fail_output("No puedo leer el manifest de comandos nativos de navori.").emit();
     };
     let Some(render) = shipped.select(&["render".to_owned()], &BTreeSet::new()) else {
-        let out = fail_output("El manifest de comandos nativos no declara 'render'.");
-        return Outcome::Exit(out.emit());
+        return fail_output("El manifest de comandos nativos no declara 'render'.").emit();
     };
     let mut ask = Terminal;
     let mut fs = RealFs::default();
@@ -402,8 +410,7 @@ pub fn run_group(call: &NativeCall<'_>) -> Outcome {
         ask: &mut ask,
         fs: &mut fs,
     };
-    let out = run_argv(&mut ctx, &argv);
-    Outcome::Exit(out.emit())
+    run_argv(&mut ctx, &argv).emit()
 }
 
 fn fail_output(message: &str) -> Output {

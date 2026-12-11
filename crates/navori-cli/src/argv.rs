@@ -14,13 +14,21 @@ use std::ffi::{OsStr, OsString};
 /// putting a flag first) compares this, never `args.first()`.
 #[must_use]
 pub(crate) fn first_command(args: &[OsString]) -> Option<&OsStr> {
-    for arg in args {
+    split_command(args).map(|(command, _)| command)
+}
+
+/// The command an argv selects and the arguments after it (see [`first_command`] for the rule).
+/// Applied again to those arguments it finds the subcommand of a group, which declares no value
+/// flags either.
+#[must_use]
+pub(crate) fn split_command(args: &[OsString]) -> Option<(&OsStr, &[OsString])> {
+    for (index, arg) in args.iter().enumerate() {
         let bytes = arg.as_encoded_bytes();
         if bytes == b"--" {
             return None;
         }
         if !bytes.starts_with(b"-") {
-            return Some(arg.as_os_str());
+            return Some((arg.as_os_str(), &args[index + 1..]));
         }
     }
     None
@@ -46,6 +54,19 @@ mod tests {
         assert_eq!(found(&["--", "audit"]), None);
         assert_eq!(found(&["--yes"]), None);
         assert_eq!(found(&[]), None);
+    }
+
+    #[test]
+    fn split_command_returns_what_follows_the_command() -> Result<(), &'static str> {
+        let args = argv(&["--yes", "workspace", "--x", "ls"]);
+        let (command, rest) = split_command(&args).ok_or("no command")?;
+        assert_eq!(command, "workspace");
+        assert_eq!(rest, argv(&["--x", "ls"]).as_slice());
+        let (sub, tail) = split_command(rest).ok_or("no subcommand")?;
+        assert_eq!(sub, "ls");
+        assert!(tail.is_empty());
+        assert!(split_command(&argv(&["--", "ls"])).is_none());
+        Ok(())
     }
 
     #[cfg(unix)]
