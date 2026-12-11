@@ -47,6 +47,7 @@ async function frozenCli(): Promise<string> {
       "..",
       "..",
       "..",
+      "..",
       "scripts",
       "js",
       "frozen-ts.mjs",
