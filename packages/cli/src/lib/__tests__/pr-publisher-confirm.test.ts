@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
@@ -32,6 +33,30 @@ import type { NavoriConfig } from "../config/config.ts";
  * produces an `ask` for a hand-opened PR, stays silent for the publisher's own, and
  * — the part that decides whether this can ship at all — never blocks.
  */
+
+/**
+ * The `codex approval` command left this package, so the fixture `navori` shim runs the frozen CLI:
+ * `$NAVORI_TS_CLI` (exported to the CI suites) or the tree `bun run frozen-ts` prepares.
+ */
+async function frozenCli(): Promise<string> {
+  if (process.env.NAVORI_TS_CLI) return process.env.NAVORI_TS_CLI;
+  const url = pathToFileURL(
+    resolve(
+      fileURLToPath(new URL(".", import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "..",
+      "scripts",
+      "js",
+      "frozen-ts.mjs",
+    ),
+  );
+  const { frozenRoot } = (await import(url.href)) as { frozenRoot: () => string };
+  return join(frozenRoot(), "packages", "cli", "dist", "index.js");
+}
+
+const FROZEN_CLI = await frozenCli();
 
 const runsBash = process.platform !== "win32";
 // The `ask` payload is built with jq; without it the hook stays deliberately
@@ -203,7 +228,7 @@ describe.runIf(runsBash)("pr-publisher-confirm.sh — Codex copy (spec 0041 R10)
   });
 });
 
-/** Actual source CLI behind the rendered Codex hook, with checkout-local shims. */
+/** Frozen CLI behind the rendered Codex hook, with checkout-local shims. */
 function codexRouteFixture(): {
   cwd: string;
   hook: string;
@@ -228,9 +253,8 @@ function codexRouteFixture(): {
   git("commit", "-qm", "fixture");
   const bin = join(cwd, ".navori/state/bin");
   mkdirSync(bin, { recursive: true });
-  const bun = spawnSync("which", ["bun"], { encoding: "utf8" }).stdout.trim();
-  const source = resolve("src/index.ts");
-  writeFileSync(join(bin, "navori"), `#!/bin/sh\nexec '${bun}' '${source}' "$@"\n`, {
+  const node = process.execPath;
+  writeFileSync(join(bin, "navori"), `#!/bin/sh\nexec '${node}' '${FROZEN_CLI}' "$@"\n`, {
     mode: 0o755,
   });
   writeFileSync(join(bin, "gh"), "#!/bin/sh\ntouch effect\nexit 99\n", { mode: 0o755 });

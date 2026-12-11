@@ -478,6 +478,21 @@
           "reason": "Carried only by the registry case of host-contracts.ts, deleted in wave 1."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/removal-parity.test.ts",
+      "removedCases": [
+        {
+          "title": "bounds the observation exception to one generated catalog projection path",
+          "reason": "It read lib/codex/host-observation.ts, deleted with the TypeScript `codex` command (wave 1); its DELETE_SITES entries for the deleted host-observation, native-integration and tickets modules went with it."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R13",
+          "reason": "Carried only by the removed host-observation case; the codex integration it described left the TypeScript package (wave 1)."
+        }
+      ]
     }
   ],
   "merges": [

@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { cleanupTempDirs, git, mkTemp } from "../../__tests__/helpers/tmp-git.ts";
-import { canonicalSliceId } from "../plan.ts";
+import { canonicalSliceId, checkPlan } from "../plan.ts";
 import { checkIncoming, marksOf, readPlanState } from "../state.ts";
 
 const PLAN = (extra = ""): string => `# Plan: Demo
@@ -269,6 +269,28 @@ describe("canonical slice IDs", () => {
     expect(marksOf("feat: x\n\nSlice: S01")).toEqual(["S1"]);
     expect(marksOf("[s1] x")).toEqual(["S1"]);
     expect(marksOf("Merge pull request #1 from u/slice/s01-cuenta")).toEqual(["S1"]);
+  });
+
+  it("a [S01] title passes the WIP title rule on a slice/s01- branch; a bare title does not", () => {
+    const check = (title: string) =>
+      checkIncoming(repo, "HEAD", "dev", { fetch: false, branch: "slice/s01-cuenta", title });
+    expect(check("[S01] cuenta").ok).toBe(true);
+    expect(check("cuenta")).toMatchObject({ ok: false, titleMissing: "S1" });
+  });
+
+  it("a Commit column that looks like an option is a check error and runs no git", () => {
+    const pwned = join(repo, "pwned");
+    const file = join(repo, "specs", "_plan", "PLAN.md");
+    const text = readFileSync(file, "utf8").replace(
+      "| S1 | Socio → se registra | | |",
+      `| S1 | Socio → se registra | | --output=${pwned} |`,
+    );
+    expect(checkPlan(text).map((f) => f.message)).toContain(
+      "S1: el Commit debe ser un SHA hexadecimal",
+    );
+    writeFileSync(file, text);
+    expect(() => readPlanState(repo, { fetch: false })).toThrow("no es un SHA");
+    expect(existsSync(pwned)).toBe(false);
   });
 });
 
