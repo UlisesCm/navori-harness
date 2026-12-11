@@ -187,7 +187,7 @@ impl Facts {
 
         // A config the port does not model.
         if doctor_config_modeled(config).is_err() {
-            return Err(Stop::Unmodeled(CauseId::DoctorTsOnlyScan));
+            return Err(Stop::Unmodeled(CauseId::DoctorConfigUnmodeled));
         }
         let specs = specs_dir(Some(config)).cause(CauseId::DoctorConfigShape)?;
         let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));

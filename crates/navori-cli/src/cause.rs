@@ -32,8 +32,8 @@ pub enum CauseId {
     CodexHomeRelative,
     /// A config value of a shape the report does not model (engines, name, preset, progress dir).
     DoctorConfigShape,
-    /// A scan that only the TS models applies to this config (the OTel receiver).
-    DoctorTsOnlyScan,
+    /// A config the doctor port does not model (`engines` is not an array of strings).
+    DoctorConfigUnmodeled,
     /// A master plan registry under the specs directory (`masterPlan` entries).
     DoctorMasterRegistry,
     /// An enabled plugin the loader does not model (a plugin id or value it cannot load).
@@ -71,7 +71,7 @@ impl CauseId {
         Self::ConfigEncoding,
         Self::CodexHomeRelative,
         Self::DoctorConfigShape,
-        Self::DoctorTsOnlyScan,
+        Self::DoctorConfigUnmodeled,
         Self::DoctorMasterRegistry,
         Self::DoctorPluginLoad,
         Self::DoctorHealthVerdict,
@@ -96,7 +96,7 @@ impl CauseId {
             Self::ConfigEncoding => "config-encoding",
             Self::CodexHomeRelative => "codex-home-relative",
             Self::DoctorConfigShape => "doctor-config-shape",
-            Self::DoctorTsOnlyScan => "doctor-ts-only-scan",
+            Self::DoctorConfigUnmodeled => "doctor-config-unmodeled",
             Self::DoctorMasterRegistry => "doctor-master-registry",
             Self::DoctorPluginLoad => "doctor-plugin-load",
             Self::DoctorHealthVerdict => "doctor-health-verdict",
@@ -235,7 +235,7 @@ mod tests {
                 "config-encoding",
                 "codex-home-relative",
                 "doctor-config-shape",
-                "doctor-ts-only-scan",
+                "doctor-config-unmodeled",
                 "doctor-master-registry",
                 "doctor-plugin-load",
                 "doctor-health-verdict",
