@@ -20,12 +20,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use navori_core::config;
 use navori_core::diagnose::doctor_assets::{
     ArtifactReason, BlockKind, ContextDelivery, ControlState, DEFAULT_PROGRESS_THRESHOLD_BYTES,
-    DocBudgetFile, DocBudgetLever, MissingTier, Unmodeled, doctor_skill_dirs, scan_control_gaps,
-    scan_doc_budget, scan_empty_user_sections, scan_flat_skills, scan_foreign_skill_indexes,
-    scan_git_hygiene, scan_gitignore_harness, scan_interpolation_artifacts,
-    scan_missing_model_profile, scan_nested_worktrees, scan_prettier_ignore, scan_progress_size,
-    scan_quality_gate_readiness, scan_stale_harness, scan_triggerless_local_skills,
-    scan_workspace_full_harness,
+    DocBudgetFile, DocBudgetLever, MissingTier, StaleReason, Unmodeled, doctor_skill_dirs,
+    scan_control_gaps, scan_doc_budget, scan_empty_user_sections, scan_flat_skills,
+    scan_foreign_skill_indexes, scan_git_hygiene, scan_gitignore_harness,
+    scan_interpolation_artifacts, scan_missing_model_profile, scan_nested_worktrees,
+    scan_prettier_ignore, scan_progress_size, scan_quality_gate_readiness, scan_stale_harness,
+    scan_triggerless_local_skills, scan_workspace_full_harness,
 };
 use navori_core::process::RealRunner;
 use navori_core::render::ignore_files::gitignore_body;
@@ -446,7 +446,11 @@ fn rust_scans(layout: &Layout, cli_version: &str, path: &str) -> Result<Vec<Scan
             Value::Array(
                 v.into_iter()
                     .map(|s| {
-                        json!({ "path": s.path, "reason": "undeclared-workspace",
+                        json!({ "path": s.path,
+                                "reason": match s.reason {
+                                    StaleReason::UndeclaredWorkspace => "undeclared-workspace",
+                                    StaleReason::TrimmedWorkspace => "trimmed-workspace",
+                                },
                                 "frozenAt": opt(s.frozen_at), "files": s.files })
                     })
                     .collect(),
@@ -455,8 +459,7 @@ fn rust_scans(layout: &Layout, cli_version: &str, path: &str) -> Result<Vec<Scan
     ));
     out.push((
         "workspaceFull",
-        scan_workspace_full_harness(&cfg)
-            .map(|r| r.map_or(Value::Null, |w| json!({ "workspaces": w }))),
+        Ok(scan_workspace_full_harness(&cfg).map_or(Value::Null, |w| json!({ "workspaces": w }))),
     ));
     out.push((
         "flatSkills",
@@ -1150,11 +1153,34 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
         )
         .file("apps/a/.claude/x.md", "x")
         .hits(&["stale"]),
+        // A declared workspace's own `.claude` is not stale; `minimal` only reports its scripts.
+        case("st-declared-workspace-claude", workspaces("minimal"))
+            .file("apps/a/.claude/x.md", "x")
+            .file("apps/b/.claude/x.md", "x")
+            .hits(&["stale"]),
+        case("st-trimmed-scripts-minimal", workspaces("minimal"))
+            .file("apps/a/.claude/scripts/check.sh", "x")
+            .hits(&["stale"]),
+        case("st-trimmed-scripts-root", workspaces("root"))
+            .file("apps/a/.claude/scripts/check.sh", "x")
+            .file("apps/a/.claude/agents/x.md", stamped("0.9.0"))
+            .hits(&["stale"]),
+        case("st-trimmed-scripts-full", workspaces("full"))
+            .file("apps/a/.claude/scripts/check.sh", "x"),
         case(
-            "st-monorepo-with-workspaces-delegates",
-            workspaces("minimal"),
+            "st-trimmed-root-with-codex",
+            json!({ "engines": ["claude", "codex"], "monorepo": { "enabled": true,
+                "workspaceHarness": "root",
+                "workspaces": [{ "name": "a", "path": "apps/a" }] } }),
         )
-        .file("apps/a/.claude/x.md", "x")
+        .file("apps/a/.codex/config.toml", "x")
+        .file("apps/a/.agents/skills/s/SKILL.md", "x")
+        .hits(&["stale"]),
+        case(
+            "st-unnormalized-workspace-path-delegates",
+            json!({ "monorepo": { "enabled": true,
+                "workspaces": [{ "name": "a", "path": "./apps/a" }] } }),
+        )
         .delegates(&["stale"]),
         case("st-non-utf8-delegates", json!({}))
             .raw(b"\xff/.claude/x.md", b"x")
@@ -1168,14 +1194,13 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
             "wf-full-without-workspaces",
             json!({ "monorepo": { "enabled": true, "workspaceHarness": "full" } }),
         ),
-        case("wf-minimal-with-workspaces", workspaces("minimal")).delegates(&["stale"]),
+        case("wf-minimal-with-workspaces", workspaces("minimal")),
         case(
             "wf-disabled",
             json!({ "monorepo": { "enabled": false, "workspaceHarness": "full",
                                        "workspaces": [{ "name": "a", "path": "apps/a" }] } }),
         ),
-        case("wf-full-with-workspaces-delegates", workspaces("full"))
-            .delegates(&["stale", "workspaceFull"]),
+        case("wf-full-with-workspaces", workspaces("full")).hits(&["workspaceFull"]),
     ])
 }
 
@@ -1353,9 +1378,12 @@ fn doc_budget() -> Result<(), String> {
             .file("CLAUDE.md", "x")
             .file(".mcp.json", r#"{"mcpServers":3}"#),
         case("db-mcp-blank", json!({})).file("CLAUDE.md", "x").file(".mcp.json", ""),
-        case("db-mcp-invalid-delegates", json!({}))
+        case("db-mcp-invalid", json!({}))
             .file("CLAUDE.md", "x")
-            .file(".mcp.json", "{ nope")
+            .file(".mcp.json", "{ nope"),
+        case("db-mcp-unmodeled-delegates", json!({}))
+            .file("CLAUDE.md", "x")
+            .file(".mcp.json", r#"{"a":"\ud800"}"#)
             .delegates(&["docBudget"]),
         case("db-prototype-key-id-delegates", json!({}))
             .file("CLAUDE.md", managed("constructor", "", "x"))

@@ -13,11 +13,12 @@
 use crate::config::Config;
 use crate::diagnose::detect::DetectedProject;
 use crate::i18n::RefreshText;
-use crate::init::Say;
+use crate::init::{Say, ScannedWorkspace};
 use crate::js_json::{JsObject, JsValue};
 use crate::posix::js_trim;
 use crate::render::block_plan::UpdateAvailable;
-use crate::render::command::RenderPlan;
+use crate::render::claude::ClaudeEnginePlan;
+use crate::render::command::{ExtraEngine, RenderPlan};
 use crate::render::context::Lang;
 use crate::render::report::written;
 
@@ -408,12 +409,12 @@ pub struct AggregatedWrite {
     pub path: String,
     /// The render status.
     pub status: &'static str,
-    /// `root` or `root · <engine>`.
+    /// `root`, `root · <engine>`, `<workspace>` or `<workspace> · <engine>`.
     pub scope: String,
 }
 
-/// `aggregateRender(result)` for a root without workspaces: the Claude engine, then every extra
-/// engine. The ignore files are not part of it.
+/// `aggregateRender(result)`: the root's Claude engine and extra engines, then each workspace's,
+/// flattened into single lists. The ignore files are not part of it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Aggregated {
     /// Files the render would write or delete.
@@ -426,33 +427,111 @@ pub struct Aggregated {
     pub downgrades: Vec<UpdateAvailable>,
 }
 
-/// `aggregateRender(result)` over a native plan.
-#[must_use]
-pub fn aggregate(plan: &RenderPlan) -> Aggregated {
-    let mut out = Aggregated::default();
-    if let Some(claude) = &plan.claude {
+fn add_engine(out: &mut Aggregated, scope: &str, claude: Option<&ClaudeEnginePlan>) {
+    if let Some(claude) = claude {
         for (path, status) in written(claude) {
             out.writes.push(AggregatedWrite {
                 path: path.to_owned(),
                 status,
-                scope: "root".to_owned(),
+                scope: scope.to_owned(),
             });
         }
         out.conflicts += claude.skipped.len();
-        out.updates.extend(claude.updates_available.iter().cloned());
-        out.downgrades.extend(claude.downgrades.iter().cloned());
     }
-    for extra in &plan.extra_engines {
+}
+
+fn add_extras(out: &mut Aggregated, scope: &str, extras: &[ExtraEngine]) {
+    for extra in extras {
         for (path, status) in extra.written() {
             out.writes.push(AggregatedWrite {
                 path: path.to_owned(),
                 status,
-                scope: format!("root · {}", extra.engine),
+                scope: format!("{scope} · {}", extra.engine),
             });
         }
         out.conflicts += extra.skipped().len();
     }
+}
+
+/// `aggregateRender(result)` over a native plan: root first (engine, extras), then each
+/// workspace in config order.
+#[must_use]
+pub fn aggregate(plan: &RenderPlan) -> Aggregated {
+    let mut out = Aggregated::default();
+    add_engine(&mut out, "root", plan.claude.as_ref());
+    add_extras(&mut out, "root", &plan.extra_engines);
+    if let Some(claude) = &plan.claude {
+        out.updates.extend(claude.updates_available.iter().cloned());
+        out.downgrades.extend(claude.downgrades.iter().cloned());
+    }
+    for ws in &plan.workspaces {
+        add_engine(&mut out, &ws.name, ws.claude.as_ref());
+        add_extras(&mut out, &ws.name, &ws.extra_engines);
+        if let Some(claude) = &ws.claude {
+            out.updates.extend(claude.updates_available.iter().cloned());
+            out.downgrades.extend(claude.downgrades.iter().cloned());
+        }
+    }
     out
+}
+
+/// `refreshWorkspaceScopes(raw, cwd)`: re-homes each declared workspace's `libraries` and
+/// `libraryMigrations` onto what its own `package.json` ships (`scanned` is
+/// `scanMonorepoWorkspaces(cwd)`). Mutates `raw`; returns whether any entry changed. A workspace
+/// whose path is no longer scanned is left as it is. `None` when an entry is not an object, which
+/// the TS would trip over.
+#[must_use]
+pub fn refresh_workspace_scopes(raw: &mut JsObject, scanned: &[ScannedWorkspace]) -> Option<bool> {
+    let Some(JsValue::Object(monorepo)) = raw.get_mut("monorepo") else {
+        return Some(false);
+    };
+    let Some(JsValue::Array(workspaces)) = monorepo.get_mut("workspaces") else {
+        return Some(false);
+    };
+    let mut changed = false;
+    for entry in workspaces.iter_mut() {
+        let JsValue::Object(ws) = entry else {
+            return None;
+        };
+        let path = text(Some(ws), "path");
+        // `new Map(...)` keeps the LAST scanned entry of a repeated path.
+        let Some(det) = path
+            .as_deref()
+            .and_then(|p| scanned.iter().rev().find(|s| s.path == p))
+        else {
+            continue;
+        };
+        let cur_libs = strings(ws.get("libraries"));
+        if !same_set(&cur_libs, &det.libraries) {
+            if det.libraries.is_empty() {
+                ws.remove("libraries");
+            } else {
+                let items = det.libraries.iter().map(|l| JsValue::string(l)).collect();
+                ws.insert("libraries", JsValue::Array(items));
+            }
+            changed = true;
+        }
+        let cur_migs = migrations(ws.get("libraryMigrations"));
+        let det_migs: Vec<Migration> = det
+            .migrations
+            .iter()
+            .map(|m| Migration {
+                legacy: m.legacy.clone(),
+                preferred: m.preferred.clone(),
+                domain: m.domain.to_owned(),
+            })
+            .collect();
+        if !same_migrations(&cur_migs, &det_migs) {
+            if det_migs.is_empty() {
+                ws.remove("libraryMigrations");
+            } else {
+                let items = det_migs.iter().map(Migration::to_js).collect();
+                ws.insert("libraryMigrations", JsValue::Array(items));
+            }
+            changed = true;
+        }
+    }
+    Some(changed)
 }
 
 /// The facts of a run that both the report and the writes read.
@@ -464,7 +543,9 @@ pub struct RefreshPlan {
     pub diffs: Vec<ConfigDiff>,
     /// Dead `progress` keys the file still carries.
     pub dead_keys: Vec<&'static str>,
-    /// `diffs.length > 0 || deadKeys.length > 0`.
+    /// `refreshWorkspaceScopes` changed a workspace entry.
+    pub ws_scopes_changed: bool,
+    /// `diffs.length > 0 || deadKeys.length > 0 || wsScopesChanged`.
     pub will_write_config: bool,
     /// The three `log.info` notices before the preview, in order.
     pub infos: Vec<String>,
@@ -473,9 +554,19 @@ pub struct RefreshPlan {
     pub new_raw: Option<JsObject>,
 }
 
-/// Plans a run: `config` is the parsed config, `raw` the file's own object.
+/// Plans a run: `config` is the parsed config, `raw` the file's own object, `scanned` is
+/// `scanMonorepoWorkspaces(cwd)` (read only when the raw config declares workspaces). `None`
+/// when a workspace entry is not an object (the TS throws on it).
 #[must_use]
-pub fn plan_refresh(config: &Config, raw: &JsObject, detected: &DetectedProject) -> RefreshPlan {
+pub fn plan_refresh(
+    config: &Config,
+    raw: &JsObject,
+    detected: &DetectedProject,
+    scanned: &[ScannedWorkspace],
+) -> Option<RefreshPlan> {
+    let mut scoped = raw.clone();
+    let ws_scopes_changed = refresh_workspace_scopes(&mut scoped, scanned)?;
+    let raw = &scoped;
     let lang = config.lang();
     let tu = RefreshText(lang);
     let root = object(Some(&config.data));
@@ -531,7 +622,7 @@ pub fn plan_refresh(config: &Config, raw: &JsObject, detected: &DetectedProject)
         }
     }
 
-    let will_write_config = !diffs.is_empty() || !dead_keys.is_empty();
+    let will_write_config = !diffs.is_empty() || !dead_keys.is_empty() || ws_scopes_changed;
     let new_raw = will_write_config.then(|| {
         let mut next = raw.clone();
         next.remove("$schema");
@@ -545,14 +636,15 @@ pub fn plan_refresh(config: &Config, raw: &JsObject, detected: &DetectedProject)
         }
         next
     });
-    RefreshPlan {
+    Some(RefreshPlan {
         lang,
         diffs,
         dead_keys,
+        ws_scopes_changed,
         will_write_config,
         infos,
         new_raw,
-    }
+    })
 }
 
 impl RefreshPlan {
@@ -571,7 +663,9 @@ impl RefreshPlan {
         let tu = RefreshText(self.lang);
         let mut says = Vec::new();
         if self.diffs.is_empty() {
-            says.push(Say::Info(tu.config_in_sync().to_owned()));
+            if !self.ws_scopes_changed {
+                says.push(Say::Info(tu.config_in_sync().to_owned()));
+            }
         } else {
             let lines: Vec<String> = self
                 .diffs
@@ -581,6 +675,9 @@ impl RefreshPlan {
             says.push(Say::Info(
                 tu.config_drift(self.diffs.len(), &lines.join("\n")),
             ));
+        }
+        if self.ws_scopes_changed {
+            says.push(Say::Info(tu.rehomed_libraries().to_owned()));
         }
         if !self.dead_keys.is_empty() {
             says.push(Say::Info(tu.dead_progress_keys(&self.dead_keys.join(", "))));

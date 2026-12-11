@@ -23,7 +23,7 @@
     { "path": ["doctor"], "flags": ["cwd", "strict"] },
     {
       "path": ["sync"],
-      "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive"],
+      "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive", "workspace"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     {

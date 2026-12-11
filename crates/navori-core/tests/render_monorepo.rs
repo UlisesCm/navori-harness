@@ -91,10 +91,15 @@ fn refuse_still_delegates_a_monorepo_with_workspaces() {
 }
 
 #[test]
-fn full_delegates_the_root_workspace_harness() {
+fn full_renders_the_root_workspace_harness() {
     let config = CONFIG.replace("\"full\"", "\"root\"");
     let root = fixture("root-harness", &config);
-    assert!(render(&root, WorkspaceMode::Full).is_err());
+    let plan = render(&root, WorkspaceMode::Full).expect("renders natively");
+    let paths: Vec<&str> = plan.workspaces.iter().map(|w| w.path.as_str()).collect();
+    assert_eq!(paths, ["apps/api", "apps/web"]);
+    // Nothing was written: a plan only.
+    assert!(!root.join("CLAUDE.md").exists());
+    assert!(!root.join("apps/api/CLAUDE.md").exists());
 }
 
 #[test]
@@ -118,7 +123,7 @@ fn full_renders_codex_and_pi_inside_each_workspace() {
 }
 
 #[test]
-fn full_delegates_when_a_root_skill_dir_could_be_a_prune_candidate() {
+fn full_never_removes_a_user_skill_named_like_a_prune_candidate() {
     let config = CONFIG
         .replace("[\"claude\"]", "[\"claude\", \"codex\"]")
         .replace(
@@ -136,7 +141,17 @@ fn full_delegates_when_a_root_skill_dir_could_be_a_prune_candidate() {
         let path = root.join(shape);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
         std::fs::write(&path, "x").expect("skill");
-        assert!(render(&root, WorkspaceMode::Full).is_err(), "{shape}");
+        let plan = render(&root, WorkspaceMode::Full).expect("renders natively");
+        let claude = plan.claude.as_ref().expect("root claude");
+        let codex = plan.extra_engines[0].codex.as_ref().expect("root codex");
+        assert!(
+            claude
+                .removals
+                .iter()
+                .chain(&codex.removals)
+                .all(|r| !Path::new(shape).starts_with(&r.rel_path)),
+            "{shape}"
+        );
         std::fs::remove_file(&path).expect("cleanup");
     }
 }

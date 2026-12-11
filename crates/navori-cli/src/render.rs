@@ -1,7 +1,7 @@
 //! `navori render` in preview and with `--apply` (spec 0058 E3 M6 and M8, D23, D27).
 //!
 //! Native only inside the subset the manifest entry declares (R39): its `flags`, its
-//! `when.engines`, a monorepo whose `workspaceHarness` is `full` or `minimal` (or no workspaces) and a
+//! `when.engines`, a monorepo whose `workspaceHarness` is `full`, `minimal` or `root` (or no workspaces) and a
 //! config `readConfig` accepts. `--workspace <name>` renders only that workspace.
 //! Everything else is handed to the TS **before any output or effect**, so the decision reads the
 //! argv and the config and nothing more.
@@ -228,8 +228,8 @@ pub fn admit(args: RenderArgs, entry: &Command) -> Option<Admitted> {
     admit_with(args, entry, false)
 }
 
-/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full` or `minimal`:
-/// its root and workspaces render together (`root` still delegates, from the plan).
+/// [`admit`], optionally also taking a monorepo whose `workspaceHarness` is `full`, `minimal` or
+/// `root`: its root and workspaces render together.
 pub(crate) fn admit_with(
     args: RenderArgs,
     entry: &Command,
@@ -248,7 +248,10 @@ pub(crate) fn admit_with(
     }
     if has_monorepo_workspaces(&config.data)
         && !(full_workspaces
-            && matches!(workspace_harness(&config.data).as_str(), "full" | "minimal"))
+            && matches!(
+                workspace_harness(&config.data).as_str(),
+                "full" | "minimal" | "root"
+            ))
     {
         return None;
     }
@@ -343,7 +346,15 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// `countRenderStatuses` except `unchanged` and the `*-skipped` refusals. `None` when the native
 /// render delegates (its subset excludes every `ok: false` result), so the caller delegates too.
 pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
-    let plan = plan_render(&DiskView(cwd), config, cwd, &RenderOptions::default()).ok()?;
+    // A workspace path that is a regular file: the TS render refuses (`null`), so delegate.
+    navori_core::diagnose::health::existing_workspaces(cwd, &config.data).ok()?;
+    // `runRender(cwd, { dryRun: true })` visits every declared workspace.
+    let options = RenderOptions {
+        workspaces: WorkspaceMode::Full,
+        tolerate_corrupt_json: true,
+        ..RenderOptions::default()
+    };
+    let plan = plan_render(&DiskView(cwd), config, cwd, &options).ok()?;
     Some(
         plan.status_counts()
             .iter()

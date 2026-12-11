@@ -84,7 +84,7 @@ const RUN_TIMEOUT_MS = 120_000;
 /**
  * @typedef {{ name: string, token: string, apply: (text: string) => string }} Rule
  * @typedef {{ cmd: string, args: string[], version: string }} Runner  `version` feeds the notice and mask rules
- * @typedef {{ navori: string[], env?: Record<string, string> } | { write: string, content: string, in?: "home", mode?: number } | { chmod: string, mode: number, in?: "home" | "audits" } | { git: string[] } | string[]} SetupStep  a bare argv runs the TS CLI
+ * @typedef {{ navori: string[], env?: Record<string, string> } | { write: string, content: string, in?: "home", mode?: number } | { chmod: string, mode: number, in?: "home" | "audits" } | { remove: string } | { git: string[] } | string[]} SetupStep  a bare argv runs the TS CLI
  * @typedef {{ issue: string, kinds: string[], why: string }} KnownDifference  see {@link applyKnown}
  * @typedef {{ id: string, fixture: string, args: string[], stdin?: string, env?: Record<string, string>, mask?: string[], native?: boolean, files?: Record<string, string>, setup?: SetupStep[], readonly?: string[], tools?: string[], note?: string, known?: KnownDifference }} OracleCase  `files` overlay the fixture copy; `setup` runs once and both sides start from its output; `tools` puts recorded stubs of those tools first on `PATH` (D42)
  *   `native`: the Rust run gets a decoy TS CLI, so a delegation shows up as a difference.
@@ -187,6 +187,12 @@ export const RULES = [
  *   embedded assets and prints `(embedded)`. Only the TS side's literal line `core: <root> (build
  *   copy)` (or its Spanish form) and the `--json` value `"coreRoot": "<root>"` are rewritten,
  *   with `<root>` the `assets/core` next to `tsCli`; a dev-sources or stale-core line stays visible.
+ * - `parse-error`: the message of a JSON parse error is the runtime's own (V8 on one side, serde on
+ *   the other) and is not contract. BOTH sides, stdout only: the text after the label of a
+ *   corrupted `settings.json` row or an unparseable `.mcp.json` row of `doctor` becomes
+ *   `@PARSE-ERROR@`. The label, the path or plugin id, every neighbouring line and the exit
+ *   code stay compared. A message that spans lines leaves its tail visible, so a case whose
+ *   corrupt file makes one fails instead of hiding it.
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
@@ -200,6 +206,8 @@ export function maskSide(text, side, ctx, where) {
     let out = text;
     if (where.mask.includes("provenance") && where.stream === "stdout")
       out = replaceProvenance(out, ctx.tsCli);
+    if (where.mask.includes("parse-error") && where.stream === "stdout")
+      out = replaceParseError(out);
     return where.mask.includes("version") && where.stream === "stdout"
       ? replaceVersion(out, ctx.tsVersion)
       : out;
@@ -209,9 +217,29 @@ export function maskSide(text, side, ctx, where) {
     const notice = `navori-rust: warning: delegating to TS navori ${ctx.tsVersion} at ${ctx.tsCli} (navori-rust is ${ctx.rustVersion})\n`;
     if (ctx.rustVersion !== ctx.tsVersion) out = out.replace(notice, "");
   }
+  if (where.mask.includes("parse-error") && where.stream === "stdout")
+    out = replaceParseError(out);
   if (where.mask.includes("version") && where.stream === "stdout")
     out = replaceVersion(out, ctx.rustVersion);
   return out;
+}
+
+/** Placeholder for the runtime's JSON parse-error message (see the `parse-error` mask). */
+export const PARSE_ERROR_TOKEN = "@PARSE-ERROR@";
+
+/**
+ * The two rows that print a parse-error message, in both languages, as a clack log line:
+ * `doctor`'s corrupted `settings.json` and unparseable `.mcp.json`. Only what follows the label
+ * up to the end of that line is replaced.
+ */
+const PARSE_ERROR_ROWS = [
+  /^(│ {4}✗ \.claude\/settings\.json {2}— (?:JSON inválido|invalid JSON): ).*$/gm,
+  /^(│ {4}✗ [\w-]+ {2}— \.mcp\.json (?:no parsea|doesn't parse): ).*$/gm,
+];
+
+/** @param {string} text */
+export function replaceParseError(text) {
+  return PARSE_ERROR_ROWS.reduce((out, row) => out.replace(row, `$1${PARSE_ERROR_TOKEN}`), text);
 }
 
 /** What Rust prints in place of the TS core root. */
@@ -623,6 +651,8 @@ function applySetup(repo, env, ts, steps) {
     } else if ("chmod" in step) {
       const base = step.in === "home" ? env.HOME : step.in === "audits" ? env.NAVORI_AUDITS_ROOT : repo;
       chmodSync(join(base, step.chmod), step.mode);
+    } else if ("remove" in step) {
+      rmSync(join(repo, step.remove), { recursive: true, force: true });
     } else if ("write" in step) {
       const base = step.in === "home" ? env.HOME : repo;
       const path = join(base, step.write);

@@ -49,23 +49,6 @@
       ]
     },
     {
-      "path": "packages/cli/src/lib/master/__tests__/slice.test.ts",
-      "removedCases": [
-        {
-          "title": "rejects stale source at the dispatch gate, even with level-2 artifacts",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "uses explicit CLI checkout for projection and stale plan validation",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "captures at index production and retains proof across only its lifecycle write",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
       "path": "packages/cli/src/lib/plan/__tests__/escalation.test.ts"
     },
     {
@@ -98,6 +81,18 @@
         {
           "title": "bench reports percentiles over N runs (spec 0003 §3.5.4)",
           "reason": "#1484: the `bench` subcommand was removed; NAVORI_BENCH and the bench:* scripts stay"
+        },
+        {
+          "title": "'registry scan <dir> --depth abc' errors instead of scanning unlimited",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "'registry scan --depth N' respects the cap for a valid N (#283 positive)",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "'registry prune' drops a repo whose directory is gone",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
         }
       ]
     },
@@ -318,183 +313,6 @@
       ]
     },
     {
-      "path": "packages/cli/src/lib/master/__tests__/workflow-compatibility.test.ts",
-      "removedCases": [
-        {
-          "title": "makes the canonical skill consume architectContext from status JSON without the stale name",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "inherits en-curso from init for stages >= 2 without calling mode, preserving first-stage consent",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "routes default legacy and deliveries explicitly after readonly status using supported commands",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "el skill indica check --part P<n>, commit antes de --accept, template parts, status tras marcar tareas y evidenceBlockers antes de cerrar",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "master-plan lista los subcomandos que mutan, la apertura deliveries y delivery-revoke",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R5",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R6",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R14",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R17",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R46",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/commands/__tests__/master-first-use.test.ts",
-      "removedCases": [
-        {
-          "title": "extracts forms that the scenario runs at least once",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "recovers CLI init with a persisted legacy flag and missing engine artifacts",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "reports ok:false as nonzero without success guidance, then repairs on retry",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "init without --workflow resumes an active v1 stage and warns instead of creating PLAN.md",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "walks status -> init -> mode -> check/advance -> part --accept -> status -> close",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "records the ux decision, abandons, and converts in their own repos",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "records advance (block), part --accept and close",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "tras part --state, --spec, --issue y --accept no hay drift de STATUS.md",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "con cierre iniciado part, advance y ux piden reanudar con close sin escribir",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "fallo de regeneración tras --accept conserva parts.json y el evento master-part-accept y dice Repare con navori master status",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "writes nothing without a session id (fail-open)",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R1",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R2",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R7",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R8",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R21",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/commands/__tests__/master-delivery.test.ts",
-      "removedCases": [
-        {
-          "title": "smoke integrated: first stage, close, second stage, conversion and full deliveries lifecycle",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "keeps explicit empty references invalid under the real strict schema",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "does not infer operator consent when approved-by is omitted",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-revoke consent through and refuses it when omitted",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-review artifacts and consent to the technical capture",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-present the delivery id only",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-criterion approval only when the operator supplies it",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-publication its attested reference and rejects a merge kind",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "rejects an unknown delivery-queue transition before any authorization",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "does not turn a general implementation request into baseline or queue authority",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "delivery-criterion sin workplan nombra la ruta relativa sin ENOENT ni ruta absoluta",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R15",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R35",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
       "path": "packages/cli/src/engines/claude/__tests__/master-accept-confirm.test.ts",
       "removedCases": [
         {
@@ -532,36 +350,6 @@
       ]
     },
     {
-      "path": "packages/cli/src/lib/master/__tests__/checks.test.ts",
-      "removedCases": [
-        {
-          "title": "the existing CLI handler reports the durable phase and status-only repair",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "cannot set mode once past the context phase",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/close.test.ts",
-      "removedCases": [
-        {
-          "title": "records the choice in phase ux and regenerates STATUS.md in the same operation",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "re-choosing in phase ux overwrites the decision",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "rejects outside phase ux (including executing) without writing",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
       "path": "packages/cli/src/lib/master/__tests__/delivery-checks.test.ts",
       "removedCases": [
         {
@@ -576,27 +364,6 @@
       "removedCovers": [
         {
           "token": "R22",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/init.test.ts",
-      "removedCases": [
-        {
-          "title": "prints the repo-relative raw/ path when the phase is context",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "registers the mode for the first stage while phase is context",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "registers desde-cero for the first stage",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "names all three modes in the invalid-mode error",
           "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
         }
       ]
@@ -646,6 +413,84 @@
         {
           "token": "R22",
           "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/commands/__tests__/codex-profile.test.ts",
+      "removedCases": [
+        {
+          "title": "production fixed probe CLI reports pending opt-out without starting a native owner",
+          "reason": "The TypeScript `navori codex` left the package (wave 1 of the TS retirement); the case drove its probe CLI or the stdin reader of codex-profile.ts. The cases of the shell supervisor and of the hook registration stay."
+        },
+        {
+          "title": "bounds stdin and preserves UTF8 split across native chunks",
+          "reason": "The TypeScript `navori codex` left the package (wave 1 of the TS retirement); the case drove its probe CLI or the stdin reader of codex-profile.ts. The cases of the shell supervisor and of the hook registration stay."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R16",
+          "reason": "Only the two removed cases carried it: R16 is the native probe and approval path, deleted with the TypeScript `codex` command."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/audit/__tests__/collect.test.ts",
+      "removedCases": [
+        {
+          "title": "keeps the exact-scope controller unreachable without verified human-source isolation",
+          "reason": "It read lib/codex/approval-controller.ts, deleted with the TypeScript `codex` command (wave 1)."
+        },
+        {
+          "title": "bounds the sandbox probe to loopback, project opt-in, and no turn or effect",
+          "reason": "It read lib/codex/native-integration.ts and commands/codex-integration.ts, deleted with the TypeScript `codex` command (wave 1)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/diagnose/__tests__/host-contracts.test.ts",
+      "removedCases": [
+        {
+          "title": "every contract carries a claim, a source, the defect and who enforces it",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "the model-advisor contract names Stop, not PreToolUse, as the effort source",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "ids are unique and resolvable",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "a contract nobody enforces says so, instead of implying a net",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R9",
+          "reason": "Carried only by the registry case of host-contracts.ts, deleted in wave 1."
+        },
+        {
+          "token": "R27",
+          "reason": "Carried only by the registry case of host-contracts.ts, deleted in wave 1."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/removal-parity.test.ts",
+      "removedCases": [
+        {
+          "title": "bounds the observation exception to one generated catalog projection path",
+          "reason": "It read lib/codex/host-observation.ts, deleted with the TypeScript `codex` command (wave 1); its DELETE_SITES entries for the deleted host-observation, native-integration and tickets modules went with it."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R13",
+          "reason": "Carried only by the removed host-observation case; the codex integration it described left the TypeScript package (wave 1)."
         }
       ]
     },
@@ -929,13 +774,119 @@
   ],
   "retired": [
     {
-      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; this suite tested only those scripts.",
+      "reason": "Wave 1 of the TypeScript retirement (owner decision of 2 Dec 2026): the `codex` command and the native-integration, approval and profile libraries under lib/codex only that command reached are deleted; `navori codex` runs from the frozen navori-legacy and the Rust binary.",
       "paths": [
-        "packages/cli/src/__tests__/audit-hooks.test.ts"
+        "packages/cli/src/commands/__tests__/codex-integration.test.ts",
+        "packages/cli/src/commands/__tests__/codex-trust.test.ts",
+        "packages/cli/src/lib/__tests__/codex-approval-route.test.ts",
+        "packages/cli/src/lib/codex/__tests__/approval-controller.test.ts",
+        "packages/cli/src/lib/codex/__tests__/approval-ui.test.ts",
+        "packages/cli/src/lib/codex/__tests__/host-observation.test.ts",
+        "packages/cli/src/lib/codex/__tests__/native-integration.test.ts",
+        "packages/cli/src/lib/codex/__tests__/outcome-evaluation.test.ts",
+        "packages/cli/src/lib/codex/__tests__/profile-dispatch.test.ts",
+        "packages/cli/src/lib/codex/__tests__/profile-tool-inventory.test.ts"
       ],
-      "wasInCi": [
-        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      "uncovered": ["R6", "R7", "R16", "R20", "R14", "R15", "R13", "R8", "R12", "R18", "R17"],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: the `master` command and the lib/master modules only it reached (init, slice, status, checks, close, delivery, part, signal, fit, check-part) are deleted; the live schema, stages, templates, ux and delivery-checks modules keep their own tests. `navori master` runs from the frozen navori-legacy.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/master-delivery.test.ts",
+        "packages/cli/src/commands/__tests__/master-first-use.test.ts",
+        "packages/cli/src/lib/master/__tests__/check-part.test.ts",
+        "packages/cli/src/lib/master/__tests__/checks.test.ts",
+        "packages/cli/src/lib/master/__tests__/close.test.ts",
+        "packages/cli/src/lib/master/__tests__/delivery.test.ts",
+        "packages/cli/src/lib/master/__tests__/fit.test.ts",
+        "packages/cli/src/lib/master/__tests__/init.test.ts",
+        "packages/cli/src/lib/master/__tests__/part.test.ts",
+        "packages/cli/src/lib/master/__tests__/signal.test.ts",
+        "packages/cli/src/lib/master/__tests__/slice.test.ts",
+        "packages/cli/src/lib/master/__tests__/status.test.ts",
+        "packages/cli/src/lib/master/__tests__/workflow-compatibility.test.ts"
       ],
+      "uncovered": [
+        "R52",
+        "R53",
+        "R54",
+        "R55",
+        "R59",
+        "R70",
+        "0063:R15",
+        "R14",
+        "R15",
+        "R35",
+        "R60",
+        "R3",
+        "R8",
+        "R10",
+        "R11",
+        "R12",
+        "R16",
+        "R21",
+        "R22",
+        "R23",
+        "R29",
+        "R30",
+        "R31",
+        "R32",
+        "R50",
+        "R2",
+        "R4",
+        "R36",
+        "R9",
+        "R1",
+        "R47",
+        "R49",
+        "R57",
+        "R58",
+        "R63",
+        "A1",
+        "A2",
+        "R6",
+        "R13",
+        "R33",
+        "R5",
+        "R25",
+        "R44",
+        "R48",
+        "R61",
+        "R62",
+        "R19",
+        "R7",
+        "R40",
+        "R46",
+        "R24",
+        "R26",
+        "R27"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: masterplan accept, init and migrate were reachable only from the `master` command and are deleted; plan, report and state stay with their tests. The one case about live canonical slice IDs moved to state.test.ts.",
+      "paths": [
+        "packages/cli/src/lib/masterplan/__tests__/accept.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/init.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/migrate.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: the `workspace` and `ticket` commands and lib/workspace/tickets.ts and workspace-defaults.ts are deleted; the registry, dominio and monorepo modules stay with their tests.",
+      "paths": [
+        "packages/cli/src/lib/workspace/__tests__/tickets.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace-defaults.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; this suite tested only those scripts.",
+      "paths": ["packages/cli/src/__tests__/audit-hooks.test.ts"],
+      "wasInCi": ["packages/cli/src/__tests__/audit-hooks.test.ts"],
       "uncovered": [
         "R4",
         "R5",

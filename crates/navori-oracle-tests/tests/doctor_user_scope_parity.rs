@@ -26,6 +26,7 @@ use navori_core::diagnose::doctor_user_scope::{
     ForeignConflict, ForeignHarnessReport, GlobalLeftover, MIN_PI_VERSION, PiHealth, TsOnlyScan,
     doctor_ts_only_scans, scan_foreign_harness, scan_global_layer_leftovers, scan_pi_health,
 };
+use navori_core::diagnose::operational_tools::{scan_codegraph_wiring, scan_operational_tools};
 use navori_core::process::{Failure, Output, ProcessRunner, RealRunner, Request};
 use navori_core::workspace::patterns::Unmodeled;
 use serde_json::{Map, Value, json};
@@ -404,13 +405,16 @@ fn rust_scans(case: &Case, machine: &Machine) -> Result<Vec<Scan>, String> {
     };
     let root = machine.root.display().to_string();
     let claude_dir = case.claude_dir.map(|d| machine.fill(d));
-    let ts_only = doctor_ts_only_scans(&cfg).map(|scans| {
-        let has = |scan| scans.contains(&scan);
-        json!({
-            "otel": has(TsOnlyScan::OtelReceiver),
-            "operational": has(TsOnlyScan::OperationalTools),
-            "wiring": has(TsOnlyScan::CodegraphWiring),
-        })
+    // Only the OTel receiver is still a TS-only scan; the other two answer natively, and what the
+    // TS reports as "applies" is whether their report exists.
+    let ts_only = doctor_ts_only_scans(&cfg).and_then(|scans| {
+        let ops = scan_operational_tools(&host, &root, &cfg)?;
+        let wiring = scan_codegraph_wiring(&host, &root, &cfg)?;
+        Ok(json!({
+            "otel": scans.contains(&TsOnlyScan::OtelReceiver),
+            "operational": ops.tgrep.is_some() || ops.codegraph.is_some() || ops.engram.is_some(),
+            "wiring": wiring.is_some(),
+        }))
     });
     let pi = FakePi(case.pi_version);
     let pi_host = Host {
