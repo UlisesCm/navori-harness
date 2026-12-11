@@ -513,7 +513,7 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("la lista de delegación permanente declara master y los grupos congelados de E3 como subárboles, doctor --json por bandera, y cada entrada lleva motivo", () => {
+  it("la lista de delegación permanente declara master y los grupos congelados de E3 como subárboles, y cada entrada lleva motivo", () => {
     for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
       "master",
@@ -522,10 +522,8 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "audit",
       "registry",
-      "doctor",
     ]);
-    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 6)) expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION[6]?.flags).toEqual(["json"]);
+    for (const entry of areas.PERMANENT_DELEGATION) expect(entry.subtree).toBe(true);
     expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
@@ -538,8 +536,8 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.permanentlyDelegated(["plan", "master"])).toBe(false);
     // audit is retired: the binary answers it (exit 1) before the manifest, so it needs no native port
     expect(areas.permanentlyDelegated(["audit"])).toBe(true);
-    // doctor delega solo --json: el comando y sus demás banderas siguen contando
-    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(true);
+    // doctor --json es nativo: ni el comando ni ninguna de sus banderas siguen delegados
+    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"], "strict")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor", "fix"], "json")).toBe(false);
   });
@@ -563,15 +561,15 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("un doctor portado sin --json no deja esa bandera pendiente, y las demás sí", () => {
+  it("un doctor portado con --json no deja bandera pendiente, y una sin portar sí", () => {
     const input = ready();
     delete input.delegation;
-    input.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    input.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     input.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     expect(cutover.cutoverFindings(input)).toEqual([]);
     const extra = ready();
     delete extra.delegation;
-    extra.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    extra.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     extra.commands.push({ path: ["doctor"], flags: ["json", "strict", "fix"] });
     expect(cutover.cutoverFindings(extra)).toEqual([{ check: "flag", detail: "doctor --fix" }]);
   });

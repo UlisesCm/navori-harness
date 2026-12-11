@@ -37,7 +37,7 @@ const STEPS = [
   { kind: "native", args: ["status"] },
   { kind: "native", args: ["doctor"] },
   { kind: "native", args: ["sync", "--dry-run"] },
-  { kind: "delegated", args: ["doctor", "--json"] },
+  { kind: "native", args: ["doctor", "--json"] },
   { kind: "delegated", args: ["master", "status"] },
   { kind: "delegated", args: ["master", "check"], mayFail: true },
   { kind: "delegated", args: ["master", "init"], mayFail: true },
@@ -182,7 +182,9 @@ function runVariant(name, binary, legacyDir, keep) {
       if (JSON.stringify(found) !== JSON.stringify(want)) bad(`enabledPlugins ${JSON.stringify(found)}, expected ${JSON.stringify(want)}`);
     } else if (INVALID_FAILS.has(label)) {
       if (exit !== 1) bad(`exit ${exit}, expected 1`);
-      if (!out.includes(SCHEMA_ERROR)) bad(`output lacks the schema error "${SCHEMA_ERROR}": ${out.slice(0, 200)}`);
+      // `doctor --json` answers a native JSON refusal; the rest print the schema error.
+      const expected = label === "doctor --json" ? '"error":"config-invalid"' : SCHEMA_ERROR;
+      if (!out.includes(expected)) bad(`output lacks "${expected}": ${out.slice(0, 200)}`);
     } else if (step.mayFail ? exit !== 0 && exit !== 1 : false) {
       bad(`exit ${exit}, expected 0 or 1`);
     }

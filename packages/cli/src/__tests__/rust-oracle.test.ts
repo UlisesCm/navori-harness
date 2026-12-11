@@ -765,7 +765,10 @@ describe("rust oracle", () => {
       for (const c of declared) {
         expect(c.id, c.id).toMatch(/^doctor:/);
         expect(c.native, c.id).toBe(true);
-        expect(c.mask, c.id).toEqual(["parse-error"]);
+        expect(c.mask, c.id).toContain("parse-error");
+        // a `doctor --json` case adds the closed JSON masks (see json-compare.mjs)
+        for (const name of c.mask ?? [])
+          expect(["parse-error", "doctor-provenance", "version"], c.id).toContain(name);
       }
     });
   });
