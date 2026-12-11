@@ -47,6 +47,27 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
+  # Windows port, step 0 (solution_windows, PR W0): a compile-only report, NOT a required check
+  # (`continue-on-error`; never add it to a branch-protection list). It prints how many errors
+  # `cargo check` finds so the count can only go down while the call sites move into `platform/`.
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup show active-toolchain
+      - name: cargo check (error count)
+        shell: bash
+        run: |
+          set +e
+          cargo check --workspace --all-targets --locked 2> check.log
+          status=$?
+          errors=$(grep -c '^error' check.log)
+          echo "windows cargo check: exit ${status}, ${errors} error lines"
+          echo "windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 check.log
+          exit "$status"
+
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
   # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
   bash-52:
