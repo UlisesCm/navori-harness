@@ -189,14 +189,6 @@ export const TRANSITIONAL_DELEGATION = {
       reason:
         "los nueve subcomandos de configure son nativos (0079); solo `configure` sin subcomando (el uso de citty) sigue en el TS",
     },
-    { path: ["init"], reason: NOT_PORTED },
-    {
-      path: ["init"],
-      unless: ["yes", "recommended", "full"],
-      reason:
-        "el wizard interactivo es nativo (0068 M3); solo un monorepo con workspaces detectables delega en el TS hasta 0078",
-    },
-    { path: ["refresh"], reason: NOT_PORTED },
     { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
     {
       path: ["tools", "rust-shadow"],

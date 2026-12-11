@@ -78,5 +78,6 @@
 {"date":"2026-12-07","op":"resign","id":"guard-destructive","reason":"latencia R17: prefiltros literales por regla y project_dir solo cuando una regla lo lee (0072)","pr":1979}
 {"date":"2026-12-10","op":"port","id":"init","reason":"init --yes, --recommended y --full nativos; el wizard, --no-render y --pre-commit-hook siguen delegando (0068 M2)","pr":2005}
 {"date":"2026-12-10","op":"port","id":"init","reason":"init interactivo nativo (wizard, adopcion coexist/replace con backup, --no-render, --render y --pre-commit-hook); delega solo un monorepo con workspaces hasta 0078 (0068 M3)","pr":2011}
+{"date":"2026-12-10","op":"port","id":"refresh","reason":"refresh nativo (--yes, --dry-run, --config-only, --cwd): re-detecta, muestra el diff de config, pregunta una vez y escribe config y render; sin terminal la pregunta falla nombrando --yes; delega un monorepo con workspaces hasta 0078 (0068 M4)","pr":2017}
 {"date":"2026-12-10","op":"resign","id":"plan-gate","reason":"retiro de audit: el gate decide nativo con identidad de sesión y log viejo, sin delegar al TS","pr":2018}
 {"date":"2026-12-10","op":"unport","id":"audit","reason":"audit retirado: navori audit con cualquier argv responde nativo (exit 1, una linea en stderr) antes del manifiesto y ya no delega al TS","pr":2018}

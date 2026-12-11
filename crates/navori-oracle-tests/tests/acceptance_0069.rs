@@ -6,8 +6,8 @@
 //! it records its call and, by `BREW_MODE`, drops an executable `tgrep` and exits 0 (`ok`), exits 0
 //! leaving nothing (`silent`) or exits 1 (`fail`). Every step starts from a fresh repo copy and
 //! proves no `tgrep` resolves on the `PATH`. Steps 6-8 (`update`) use a fake `npm`/`npx` that record
-//! their calls, a decoy TS CLI (`NAVORI_TS_CLI`) that stands for `refresh` until 0068 ports it, and
-//! a local HTTP registry reached through `NAVORI_NPM_REGISTRY` (Rust-only, test-only).
+//! their calls, a decoy TS CLI (`NAVORI_TS_CLI`) that would record a delegation, and a
+//! local HTTP registry reached through `NAVORI_NPM_REGISTRY` (Rust-only, test-only).
 //!
 //! The steps map to tests as: 1 `step_1_*`, 2 `step_2_*`, 3 `step_3_*`, 4 `step_4_*`, 5 `step_5_*`,
 //! 6 `step_6_*`, 7 `step_7_*`, 8 `step_8_*`. The interactive steps (1 and 3) run under a pty.
@@ -428,7 +428,7 @@ fn step_5_suggest_and_the_errors_write_nothing() {
 fn step_6_a_current_cli_says_so_and_refreshes() {
     let w = World::new("s6");
     let registry = Registry::version(navori_core::STAMP_VERSION);
-    let run = w.run(&["update"], "ok", &registry.url);
+    let run = w.run(&["update", "--yes"], "ok", &registry.url);
     let out = text(&run.stdout);
     assert_eq!(run.status.code(), Some(0), "{out}");
     assert!(
@@ -439,25 +439,27 @@ fn step_6_a_current_cli_says_so_and_refreshes() {
         "{out}"
     );
     assert_eq!(registry.hits(), 1);
-    let calls = w.calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(calls[0].starts_with("decoy.sh refresh"), "{calls:?}");
+    // `refresh` is native since 0068: it runs in this process, with no TS and no npm.
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    assert!(out.contains("┌  navori refresh\n"), "{out}");
+    assert!(w.repo().join("CLAUDE.md").exists(), "{out}");
 }
 
 // Covers: R5 (step 7)
 #[test]
 fn step_7_offline_warns_and_refreshes_anyway() {
     let w = World::new("s7");
-    let run = w.run(&["update"], "ok", NO_REGISTRY);
+    let run = w.run(&["update", "--yes"], "ok", NO_REGISTRY);
     let out = text(&run.stdout);
     assert_eq!(run.status.code(), Some(0), "{out}");
     assert!(
         out.contains("Could not check the latest navori version; continuing with refresh."),
         "{out}"
     );
-    let calls = w.calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(calls[0].starts_with("decoy.sh refresh"), "{calls:?}");
+    // `refresh` is native since 0068: it runs in this process, with no TS and no npm.
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    assert!(out.contains("┌  navori refresh\n"), "{out}");
+    assert!(w.repo().join("CLAUDE.md").exists(), "{out}");
 }
 
 // Covers: R5, R6 (step 8)

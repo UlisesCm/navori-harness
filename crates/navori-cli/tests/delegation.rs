@@ -711,7 +711,7 @@ impl InitWorld {
             "{args:?} printed before delegating"
         );
         let record = fs::read_to_string(&self.record)?;
-        assert_eq!(line(&record, "arg"), Some("init"), "{args:?}");
+        assert_eq!(line(&record, "arg"), args.first().copied(), "{args:?}");
         assert_eq!(
             Self::tree(&self.repo)?,
             repo_before,
@@ -867,5 +867,70 @@ fn init_yes_runs_natively_and_leaves_a_registered_config() -> TestResult {
     let again = world.run(&["init", "--yes"])?;
     assert_eq!(again.status.code(), Some(1));
     assert!(!world.record.exists());
+    Ok(())
+}
+
+const REFRESH_CONFIG: &str =
+    r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en"}"#;
+
+/// A repo with a config `refresh` reads, and the world around it.
+fn refresh_world(name: &str, config: &str) -> Result<InitWorld, Box<dyn Error>> {
+    let world = InitWorld::new(name, r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::write(world.repo.join("navori.config.json"), config)?;
+    Ok(world)
+}
+
+// Covers: R1
+#[test]
+fn refresh_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestResult {
+    let world = refresh_world("refresh-argv", REFRESH_CONFIG)?;
+    for args in [
+        &["refresh", "--yes", "--yes"][..],
+        &["refresh", "--yes=true"],
+        &["refresh", "--yes", "extra"],
+        &["refresh", "--cwd"],
+        &["refresh", "--cwd", ""],
+        &["refresh", "-y"],
+        &["refresh", "--yes", "--"],
+        &["refresh", "--no-yes"],
+    ] {
+        world.assert_delegated(args)?;
+    }
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_is_delegated_untouched()
+-> TestResult {
+    let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#;
+    for (name, config) in [
+        ("monorepo", monorepo.to_owned()),
+        ("invalid", r#"{"name":1}"#.to_owned()),
+        ("bom", format!("\u{feff}{REFRESH_CONFIG}")),
+    ] {
+        let world = refresh_world(&format!("refresh-{name}"), &config)?;
+        world.assert_delegated(&["refresh", "--yes"])?;
+        world.assert_delegated(&["refresh", "--dry-run"])?;
+    }
+    let world = refresh_world("refresh-registry", REFRESH_CONFIG)?;
+    fs::create_dir_all(world.home.join(".navori"))?;
+    fs::write(world.home.join(".navori/registry.json"), "{not json")?;
+    world.assert_delegated(&["refresh", "--yes"])
+}
+
+// Covers: R1
+#[test]
+fn refresh_over_conflict_markers_is_delegated_untouched() -> TestResult {
+    let world = refresh_world("refresh-markers", REFRESH_CONFIG)?;
+    fs::write(
+        world.repo.join("CLAUDE.md"),
+        "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
+    )?;
+    for flags in [&["--dry-run"][..], &["--yes"], &["--yes", "--config-only"]] {
+        let mut args = vec!["refresh"];
+        args.extend_from_slice(flags);
+        world.assert_delegated(&args)?;
+    }
     Ok(())
 }
