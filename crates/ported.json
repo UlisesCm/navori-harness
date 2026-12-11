@@ -169,7 +169,7 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:e20f83b3a930f933f316828ed68457ff3a9c6f558915beeaca4e0c6e5c60d00b"
+      "impl": "sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8"
     },
     "subagent-no-background": {
       "mode": "active",
@@ -217,7 +217,7 @@
       "blocks": {
         "model-advisor-base": "sha256:fe996fb81469df91cb206de401be61c13c11b6bdb47ce0fdc71ab0780faf87af"
       },
-      "impl": "sha256:76d2c80e272998467a5c3b5f4bc8989a026e74fd233c74bb940b7174ad3f56bf"
+      "impl": "sha256:d6bd9c9b65f5e811cf7a3815cd8c50c482484361c2c0b740a71b8d6509089a39"
     },
     "general-purpose-confirm": {
       "mode": "active",
@@ -225,7 +225,7 @@
       "blocks": {
         "general-purpose-confirm-base": "sha256:b30ae476de0172b012f44ad98b7abcbc6a64d84fe7b3fdf5cd2c442abb2caf06"
       },
-      "impl": "sha256:99cd5e007e92fd558e91b3b8a7e8d4114ef61db646eba5df6b5f3b38037d3f0e"
+      "impl": "sha256:42bda361a6abe48e182eccdf5538f58eba18aea8773fb15f0bdf31e5e4e44e2f"
     },
     "implementer-no-markdown": {
       "mode": "active",
@@ -241,7 +241,7 @@
       "blocks": {
         "comment-draft-confirm-base": "sha256:337dd8577f5d7f36c743170c3e7f5373f035b63dc4da4cfe50844633e5d215bf"
       },
-      "impl": "sha256:2575dd807450abf9c484923efd99202431a2fcf5f01271184bcb44134c07c0b3"
+      "impl": "sha256:3c4c96dfba95d922a00e04506c56007cb0743c3ac59655f016b68eebdee2233a"
     },
     "pr-publisher-confirm": {
       "mode": "active",

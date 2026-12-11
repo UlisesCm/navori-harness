@@ -698,77 +698,6 @@ const es: Record<string, CommandDoc> = {
       "Viven en ~/.navori/migrations/ y son machine-local.",
     ],
   },
-  audit: {
-    id: "audit",
-    title: "audit",
-    summary:
-      "Cómo corrió el harness de verdad: a dónde se fueron los tokens y qué instrucciones nadie siguió.",
-    usage:
-      "navori audit [--session <id>] [--days <n>] [--since <fecha>] [--until <fecha>] [--all-repos] [--include-human-content] [--snapshot <nombre>] [--compare <snapshot>] [--json]",
-    flags: [
-      { flag: "--session <id>", desc: "Una sesión por id, prefijo, o 'latest'." },
-      { flag: "--days <n>", desc: "Solo sesiones marcadas en los últimos N días." },
-      { flag: "--since <YYYY-MM-DD>", desc: "Desde esta fecha." },
-      { flag: "--until <YYYY-MM-DD>", desc: "Hasta esta fecha." },
-      { flag: "--json", desc: "Imprime el reporte JSON a stdout sin escribir archivos." },
-      { flag: "--out <dir>", desc: "Cambia el directorio de salida." },
-      {
-        flag: "--all-repos",
-        desc: "Reporte de rango sobre todos los repos auditados, con la cobertura de cada uno.",
-      },
-      {
-        flag: "--include-human-content",
-        desc: "Incluye contenido humano en los reportes privados, solo en esta llamada. No se combina con --collect.",
-      },
-      { flag: "--disarm", desc: "Cancela un --arm pendiente sin iniciar ninguna sesión." },
-      {
-        flag: "--snapshot <nombre>",
-        desc: "Congela las métricas del rango como snapshot versionado (formato 2: cohortes por host, régimen, modelo y trabajo) en la raíz de auditoría. No sobrescribe uno existente. No se combina con --json.",
-      },
-      {
-        flag: "--copy-to <ruta>",
-        desc: "Copia el snapshot a esta ruta, relativa a la raíz de git; no sobrescribe.",
-      },
-      {
-        flag: "--compare <snapshot>",
-        desc: "Compara el rango contra un snapshot guardado, métrica por métrica. Solo describe: marca 'matched' cuando las cohortes coinciden y nunca declara una mejora. Sí se combina con --json (no escribe archivos).",
-      },
-      { flag: "--start <id>", desc: "Marca una sesión como auditada (lo usa el flujo del hook)." },
-      {
-        flag: "--arm",
-        desc: "Arma el audit-mode: si ya hay una sesión abierta en el repo, arranca en su siguiente mensaje (sirve `! navori audit --arm` desde dentro); si no, arranca al abrir la próxima. El hook hace el --start solo (una sesión exacta; --disarm lo cancela).",
-      },
-      { flag: "--stop <id>", desc: "Sella el log de la sesión y reporta sobre ella." },
-      {
-        flag: "--collect",
-        desc: "Levanta el receptor de eventos OTel en 127.0.0.1:4318 hasta que lo cortes: la tercera fuente, la que sabe qué decidió el host (quién aprobó cada permiso, qué skill estaba activa). Imprime la dirección, el directorio de salida y las variables que hay que exportar en la terminal de la sesión auditada.",
-      },
-      { flag: "--cwd <dir>", desc: "Repo a auditar (default: actual)." },
-    ],
-    example: [
-      {
-        title: "Activar audit-mode",
-        code: "$ navori audit --start 8f3c1d2e\n└  audit-mode activo ~/.navori/audits/demo/session-8f3c1d2e.log",
-      },
-      {
-        title: "Sin sesiones marcadas",
-        code: "$ navori audit\n└  No hay sesiones marcadas con audit-mode para 'demo'. Actívalo con 'navori audit --start <id-de-sesión>'.",
-      },
-      {
-        title: "Reporte de una sesión",
-        code: "$ navori audit --session latest\n◇  demo · 2026-09-01 → 2026-09-01 ─╮\n│  1 sesiones · 19 agentes         │\n│  facturable  2.3M tok            │\n│  arranque  346k tok              │\n│  hallazgos  1 alto · 3 medio     │\n└  Reporte ~/.navori/audits/demo/sessions/2026-09-01-8f3c1d2e/report.md",
-      },
-    ],
-    notes: [
-      "Es opt-in y por sesión: sin un '--start' previo no hay log que auditar, y navori no observa nada.",
-      "Los datos salen de dos fuentes que no se sustituyen: el log de eventos que los hooks escriben (qué hizo el harness) y el transcript de Claude Code (el único lugar donde viven los tokens).",
-      "El reporte se escribe en markdown y JSON dentro de ~/.navori/audits/<repo>/, junto a una copia del log de la sesión.",
-      "Los conteos de hooks son parciales cuando el recorder arrancó tarde: la ficha del orquestador lo declara con el porcentaje de la sesión que sí observó.",
-      "Lo que un host no expone aparece como no disponible, nunca como 0. El reporte suma resultados por tarea (revisión, recibo, despacho) y recomendaciones agrupadas por su denominador, sin puntaje único.",
-      "Cada métrica declara su ventana de disponibilidad (desde qué versión o fuente existe el dato), y el reporte suma métricas de eficiencia por tarea. Un flag no declarado se rechaza (exit 2).",
-      "Límites: los verbos de revisión del recibo llegan desde la versión 0.11.3, los umbrales mínimos y topes no están calibrados, la banda de ruido de --compare no está medida y la atribución de tokens por tarea cubre solo al implementer.",
-    ],
-  },
   adopt: {
     id: "adopt",
     title: "adopt",
@@ -1735,77 +1664,6 @@ const en: Record<string, CommandDoc> = {
       "Different from backup: backup covers every navori write, migrations covers the .claude/ that existed BEFORE navori.",
       "Only replace mode produces one: coexist mode replaces nothing, so there is nothing to back up.",
       "They live in ~/.navori/migrations/ and are machine-local.",
-    ],
-  },
-  audit: {
-    id: "audit",
-    title: "audit",
-    summary:
-      "How the harness actually ran: where the tokens went, and which instructions nobody could follow.",
-    usage:
-      "navori audit [--session <id>] [--days <n>] [--since <date>] [--until <date>] [--all-repos] [--include-human-content] [--snapshot <name>] [--compare <snapshot>] [--json]",
-    flags: [
-      { flag: "--session <id>", desc: "One session by id, prefix, or 'latest'." },
-      { flag: "--days <n>", desc: "Only sessions marked in the last N days." },
-      { flag: "--since <YYYY-MM-DD>", desc: "From this date." },
-      { flag: "--until <YYYY-MM-DD>", desc: "Up to this date." },
-      { flag: "--json", desc: "Print the JSON report to stdout without writing files." },
-      { flag: "--out <dir>", desc: "Override the output directory." },
-      {
-        flag: "--all-repos",
-        desc: "Range report across every audited repo, with each repo's coverage.",
-      },
-      {
-        flag: "--include-human-content",
-        desc: "Includes human content in the private reports, for this call only. It cannot be combined with --collect.",
-      },
-      { flag: "--disarm", desc: "Cancels a pending --arm without starting any session." },
-      {
-        flag: "--snapshot <name>",
-        desc: "Freeze the range's metrics as a versioned snapshot (format 2: cohorts by host, regime, model and work) in the audit root. Never overwrites an existing one. Cannot be combined with --json.",
-      },
-      {
-        flag: "--copy-to <path>",
-        desc: "Copy the snapshot to this path, relative to the git root; no overwrite.",
-      },
-      {
-        flag: "--compare <snapshot>",
-        desc: "Compare the range against a saved snapshot, metric by metric. Descriptive only: it marks 'matched' when the cohorts agree and never declares an improvement. Can be combined with --json (writes no files).",
-      },
-      { flag: "--start <id>", desc: "Mark a session as audited (used by the hook flow)." },
-      {
-        flag: "--arm",
-        desc: "Arm audit-mode: an open session in the repo activates on its next message (works in-session via `! navori audit --arm`); otherwise the next session opened does. The hook issues --start itself (exactly one session; --disarm cancels).",
-      },
-      { flag: "--stop <id>", desc: "Seal the session's log and report on it." },
-      {
-        flag: "--collect",
-        desc: "Run the OTel events receiver on 127.0.0.1:4318 until you stop it: the third source, the one that knows what the host decided (who approved each permission, which skill was active). Prints the address, the output directory and the variables to export in the audited session's terminal.",
-      },
-      { flag: "--cwd <dir>", desc: "Repo to audit (default: current)." },
-    ],
-    example: [
-      {
-        title: "Turn audit-mode on",
-        code: "$ navori audit --start 8f3c1d2e\n└  audit-mode active ~/.navori/audits/demo/session-8f3c1d2e.log",
-      },
-      {
-        title: "No marked sessions",
-        code: "$ navori audit\n└  No sessions marked with audit-mode for 'demo'. Activate it with 'navori audit --start <session-id>'.",
-      },
-      {
-        title: "One session's report",
-        code: "$ navori audit --session latest\n◇  demo · 2026-09-01 → 2026-09-01 ─╮\n│  1 sessions · 19 agents          │\n│  billable  2.3M tok              │\n│  startup  346k tok               │\n│  findings  1 high · 3 warn       │\n└  Report ~/.navori/audits/demo/sessions/2026-09-01-8f3c1d2e/report.md",
-      },
-    ],
-    notes: [
-      "Opt-in and per session: with no prior '--start' there is no log to audit, and navori observes nothing.",
-      "Two sources feed it and neither replaces the other: the event log the hooks write (what the harness did) and Claude Code's transcript (the only place token usage exists).",
-      "The report is written as markdown and JSON under ~/.navori/audits/<repo>/, beside a copy of the session's log.",
-      "Hook counts are partial when the recorder started late: the orchestrator's card says so, with the share of the session it did observe.",
-      "What a host does not expose shows as unavailable, never as 0. The report adds per-task outcomes (review, receipt, dispatch) and recommendations grouped by their denominator, with no single score.",
-      "Each metric declares its availability window (since which version or source the data exists), and the report adds per-task efficiency metrics. An undeclared flag is rejected (exit 2).",
-      "Limits: the receipt review verbs ship from release 0.11.3, the minimum floors and caps are uncalibrated, --compare's noise band is unmeasured, and per-task token attribution covers the implementer only.",
     ],
   },
   adopt: {
@@ -2906,106 +2764,6 @@ const zhCN: Record<string, CommandDoc> = {
       "位于 ~/.navori/migrations/，仅属于本机。",
     ],
   },
-  audit: {
-    id: "audit",
-    title: "audit",
-    summary: "查看 harness 真实执行：token 去向及未能遵守的指令。",
-    usage:
-      "navori audit [--session <id>] [--days <n>] [--since <date>] [--until <date>] [--all-repos] [--include-human-content] [--snapshot <name>] [--compare <snapshot>] [--json]",
-    flags: [
-      {
-        flag: "--session <id>",
-        desc: "按 id、前缀或 latest 选择一个会话。",
-      },
-      {
-        flag: "--days <n>",
-        desc: "仅选择最近 N 天标记的会话。",
-      },
-      {
-        flag: "--since <YYYY-MM-DD>",
-        desc: "起始日期。",
-      },
-      {
-        flag: "--until <YYYY-MM-DD>",
-        desc: "截止日期。",
-      },
-      {
-        flag: "--json",
-        desc: "JSON 报告输出到 stdout，不写文件。",
-      },
-      {
-        flag: "--out <dir>",
-        desc: "覆盖输出目录。",
-      },
-      {
-        flag: "--all-repos",
-        desc: "汇总所有已审计仓库的区间报告，并显示各仓库覆盖率。",
-      },
-      {
-        flag: "--include-human-content",
-        desc: "仅本次调用把人类内容加入私有报告，不能与 --collect 组合。",
-      },
-      {
-        flag: "--disarm",
-        desc: "取消待生效的 --arm，不启动任何会话。",
-      },
-      {
-        flag: "--snapshot <name>",
-        desc: "将区间指标固定为审计根目录内的版本化快照；格式 2 按宿主、运行方式、模型和工作分组。不覆盖现有快照，不能与 --json 组合。",
-      },
-      {
-        flag: "--copy-to <path>",
-        desc: "复制快照到相对于 git 根目录的此路径，不覆盖。",
-      },
-      {
-        flag: "--compare <snapshot>",
-        desc: "逐指标与快照比较，仅描述结果；分组一致时标 matched，不宣称改进。可与 --json 组合且不写文件。",
-      },
-      {
-        flag: "--start <id>",
-        desc: "将会话标为已审计，供钩子流程使用。",
-      },
-      {
-        flag: "--arm",
-        desc: "准备 audit-mode：仓库中已打开会话在下一消息激活，可在会话内用 ! navori audit --arm；否则下个新会话激活。钩子自行执行 --start，仅作用一次；--disarm 可取消。",
-      },
-      {
-        flag: "--stop <id>",
-        desc: "封存会话日志并生成报告。",
-      },
-      {
-        flag: "--collect",
-        desc: "在 127.0.0.1:4318 运行 OTel 接收器直至停止。它是第三来源，记录宿主权限批准与活跃技能；输出地址、目录和需在审计会话终端导出的变量。",
-      },
-      {
-        flag: "--cwd <dir>",
-        desc: "待审计仓库，默认当前目录。",
-      },
-    ],
-    example: [
-      {
-        title: "启用 audit-mode",
-        code: "$ navori audit --start 8f3c1d2e\n└  audit-mode active ~/.navori/audits/demo/session-8f3c1d2e.log",
-      },
-      {
-        title: "无已标记会话",
-        code: "$ navori audit\n└  No sessions marked with audit-mode for 'demo'. Activate it with 'navori audit --start <session-id>'.",
-      },
-      {
-        title: "单会话报告",
-        code: "$ navori audit --session latest\n◇  demo · 2026-09-01 → 2026-09-01 ─╮\n│  1 sessions · 19 agents          │\n│  billable  2.3M tok              │\n│  startup  346k tok               │\n│  findings  1 high · 3 warn       │\n└  Report ~/.navori/audits/demo/sessions/2026-09-01-8f3c1d2e/report.md",
-      },
-    ],
-    notes: [
-      "逐会话主动启用，未提前 --start 就没有日志，navori 不观察活动。",
-      "两个来源互不替代：钩子事件日志记录 harness 行为，Claude Code 会话记录是 token 用量唯一来源。",
-      "Markdown 和 JSON 报告保存在 ~/.navori/audits/<repo>/，旁边留存会话日志副本。",
-      "记录器较晚启动时钩子计数不完整，orchestrator 卡片说明限制及实际观察比例。",
-      "宿主未暴露数据标为不可用，不记作 0。报告含任务结果（review、receipt、dispatch）和按各自分母分组的建议，不合成总分。",
-      "每项指标声明从哪个版本或来源开始可用，并提供逐任务效率。未声明参数被拒绝，退出 2。",
-      "限制：receipt review 动词从 0.11.3 提供，最低值与上限未校准，--compare 噪声带未测量，逐任务 token 归因仅覆盖 implementer。",
-    ],
-  },
   adopt: {
     id: "adopt",
     title: "adopt",
@@ -3342,7 +3100,6 @@ export const commandOrder = [
   "doctor",
   "status",
   "codex",
-  "audit",
   "backup",
   "migrations",
   "registry",

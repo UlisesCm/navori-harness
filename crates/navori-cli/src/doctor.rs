@@ -17,8 +17,8 @@
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex repo
 //!   with `.codex/`, until its health is ported);
-//! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver) or to this repo (a master plan registry under the specs dir);
+//! - a config the port does not model ([`doctor_config_modeled`]) or a repo that carries one
+//!   (a master plan registry under the specs dir);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 //!
 //! Native-only notes (the TS has no such section, so a delegated run does not print them): the

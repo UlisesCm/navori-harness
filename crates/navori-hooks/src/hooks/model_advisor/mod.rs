@@ -14,7 +14,7 @@ use navori_core::posix::normalize;
 use crate::runner::{Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
 
-/// `navori_audit_phase` for the mode in `$1`, or `None` when the call must defer to the shell
+/// The host phase for the mode in `$1`, or `None` when the call must defer to the shell
 /// before stdin: `codex-pretool-profile` runs `navori codex profile hook`, which this phase does
 /// not port (D31), and an unknown mode is never guessed.
 #[must_use]

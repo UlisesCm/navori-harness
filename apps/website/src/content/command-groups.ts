@@ -52,12 +52,6 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
     ],
   },
   {
-    id: "observe",
-    labelKey: "commands.group.observe",
-    accent: "var(--color-violet-600)",
-    commands: ["audit"],
-  },
-  {
     id: "scale",
     labelKey: "commands.group.scale",
     accent: "var(--color-violet-400)",

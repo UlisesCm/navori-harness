@@ -265,7 +265,7 @@ pub fn evaluate_with_grant(
     grant: Option<&Grant>,
 ) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
-    // `has_trigger_token "${payload:-}" || exit 0`: before `navori_audit_begin`, so no event.
+    // `has_trigger_token "${payload:-}" || exit 0`: exits before any work.
     let mentions = |token: &str| captured.windows(token.len()).any(|w| w == token.as_bytes());
     if !TOKENS.iter().any(|token| mentions(token)) {
         return Ok(Evaluation {

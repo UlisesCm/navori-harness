@@ -42,7 +42,12 @@ const COMMANDS_TS = resolve(REPO_ROOT, "apps", "website", "src", "content", "com
  * fails this suite: add the `CommandDoc` (es AND en), or record the exemption
  * here with the reason it earns and the issue that will retire it.
  */
-const UNDOCUMENTED_ON_PURPOSE = new Map<string, string>([]);
+const UNDOCUMENTED_ON_PURPOSE = new Map<string, string>([
+  [
+    "audit",
+    "retired: the command only answers with a retirement notice (exit 1), so there is no feature to announce",
+  ],
+]);
 
 /** Why an exemption no longer earns its place. */
 type StaleReason = "already documented" | "no longer registered";

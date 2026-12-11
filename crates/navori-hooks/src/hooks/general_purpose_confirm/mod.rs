@@ -71,7 +71,7 @@ fn evaluate_captured(
     profile: Profile,
 ) -> Result<Evaluation, Failure> {
     let captured = payload::capture(payload);
-    // `case "${payload:-}" in *general-purpose*`: exits before `navori_audit_begin`, so no event.
+    // `case "${payload:-}" in *general-purpose*`: exits before any work.
     if !captured.windows(ROLE.len()).any(|w| w == ROLE.as_bytes()) {
         return Ok(outcome(Verdict::Permit, ""));
     }
