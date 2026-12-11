@@ -5237,3 +5237,237 @@ impl Init {
         )
     }
 }
+
+/// The strings of `configure`'s setters (`commands/configure.ts`, `tc(lang).configure`), each one
+/// byte-identical to its `lib/i18n.ts` twin. `lang` is the config's language *before* the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Configure(pub Lang);
+
+impl Configure {
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.0 == Lang::Es { es } else { en }
+    }
+
+    /// `cancelled`.
+    #[must_use]
+    pub fn cancelled(self) -> &'static str {
+        self.pick("Cancelado", "Cancelled")
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// `aborted`.
+    #[must_use]
+    pub fn aborted(self) -> &'static str {
+        self.pick("Abortado", "Aborted")
+    }
+
+    /// `fastGatePrompt`.
+    #[must_use]
+    pub fn fast_gate_prompt(self) -> &'static str {
+        self.pick(
+            "Comando del gate rápido (corre en el hook Stop)",
+            "Fast gate command (runs on the Stop hook)",
+        )
+    }
+
+    /// `fullGatePrompt`.
+    #[must_use]
+    pub fn full_gate_prompt(self) -> &'static str {
+        self.pick(
+            "Comando del gate completo (corre antes de cerrar la sesión)",
+            "Full gate command (runs before closing the session)",
+        )
+    }
+
+    /// `bothGatesRequired`.
+    #[must_use]
+    pub fn both_gates_required(self) -> &'static str {
+        self.pick(
+            "Se requieren los comandos fast y full",
+            "Both fast and full commands are required",
+        )
+    }
+
+    /// `qualityGateUpdated`.
+    #[must_use]
+    pub fn quality_gate_updated(self) -> &'static str {
+        self.pick("qualityGate actualizado", "qualityGate updated")
+    }
+
+    /// `languagePrompt`.
+    #[must_use]
+    pub fn language_prompt(self) -> &'static str {
+        self.pick(
+            "Idioma de los assets Core administrados",
+            "Language for managed Core assets",
+        )
+    }
+
+    /// `languageEs`.
+    #[must_use]
+    pub fn language_es(self) -> &'static str {
+        self.pick(
+            "Español (predeterminado — cobertura completa)",
+            "Spanish (default — full coverage)",
+        )
+    }
+
+    /// `languageEn`.
+    #[must_use]
+    pub fn language_en(self) -> &'static str {
+        self.pick(
+            "Inglés (limitado — usa español como fallback)",
+            "English (limited — falls back to Spanish)",
+        )
+    }
+
+    /// `invalidLanguage(value)`.
+    #[must_use]
+    pub fn invalid_language(self, value: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Idioma inválido '{value}'. Debe ser 'es' o 'en'."),
+            Lang::En => format!("Invalid language '{value}'. Must be 'es' or 'en'."),
+        }
+    }
+
+    /// `languageUpdated(value)`.
+    #[must_use]
+    pub fn language_updated(self, value: &str) -> String {
+        format!("language → {value}")
+    }
+
+    /// `languageRenderHint`.
+    #[must_use]
+    pub fn language_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para volver a renderizar los bloques managed en el nuevo idioma.",
+            "Run 'navori render --apply' to re-render managed blocks in the new language.",
+        )
+    }
+
+    /// `branchBasePrompt`.
+    #[must_use]
+    pub fn branch_base_prompt(self) -> &'static str {
+        self.pick(
+            "Rama base contra la que comparan los gates",
+            "Base branch that gates diff against",
+        )
+    }
+
+    /// `branchRequired`.
+    #[must_use]
+    pub fn branch_required(self) -> &'static str {
+        self.pick(
+            "El nombre de la rama no puede estar vacío",
+            "Branch name cannot be empty",
+        )
+    }
+
+    /// `branchBaseUpdated(value)`.
+    #[must_use]
+    pub fn branch_base_updated(self, value: &str) -> String {
+        format!("branchBase → {value}")
+    }
+
+    /// `branchBaseRenderHint`.
+    #[must_use]
+    pub fn branch_base_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para actualizar los scripts de gates.",
+            "Run 'navori render --apply' to update the gate scripts.",
+        )
+    }
+
+    /// `prTargetPrompt`.
+    #[must_use]
+    pub fn pr_target_prompt(self) -> &'static str {
+        self.pick(
+            "Rama destino de los PR (gh pr create --base)",
+            "Branch PRs open against (gh pr create --base)",
+        )
+    }
+
+    /// `prTargetUpdated(value)`.
+    #[must_use]
+    pub fn pr_target_updated(self, value: &str) -> String {
+        format!("prTarget → {value}")
+    }
+
+    /// `prTargetSame(value)`.
+    #[must_use]
+    pub fn pr_target_same(self, value: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Igual que branchBase — los PR siguen apuntando a {value}."),
+            Lang::En => format!("Same as branchBase — PRs still target {value}."),
+        }
+    }
+
+    /// `prTargetRenderHint`.
+    #[must_use]
+    pub fn pr_target_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para actualizar las skills de PR.",
+            "Run 'navori render --apply' to update the PR skills.",
+        )
+    }
+
+    /// `noWorkspace`.
+    #[must_use]
+    pub fn no_workspace(self) -> &'static str {
+        self.pick(
+            "No hay workspace asociado. Nada que quitar.",
+            "No workspace associated. Nothing to remove.",
+        )
+    }
+
+    /// `removeWorkspacePrompt(name)`.
+    #[must_use]
+    pub fn remove_workspace_prompt(self, name: &str) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace (tickets cross-repo, 'navori workspace render'); no afecta los archivos renderizados."
+            ),
+            Lang::En => format!(
+                "Remove workspace association '{name}'? This only detaches the repo from workspace commands (cross-repo tickets, 'navori workspace render'); rendered files are not affected."
+            ),
+        }
+    }
+
+    /// `workspaceRemoved`.
+    #[must_use]
+    pub fn workspace_removed(self) -> &'static str {
+        self.pick(
+            "Asociación con workspace eliminada",
+            "Workspace association removed",
+        )
+    }
+
+    /// `workspaceRemovedDone`.
+    #[must_use]
+    pub fn workspace_removed_done(self) -> &'static str {
+        self.pick(
+            "Listo. Los archivos renderizados no cambiaron.",
+            "Done. Rendered files are unaffected.",
+        )
+    }
+
+    /// `workspaceUpdated(value)`.
+    #[must_use]
+    pub fn workspace_updated(self, value: &str) -> String {
+        format!("workspace → {value}")
+    }
+
+    /// `workspaceLinkHint`.
+    #[must_use]
+    pub fn workspace_link_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori workspace link' para registrar este repo en el registro local del workspace.",
+            "Run 'navori workspace link' to register this repo in the workspace's local registry.",
+        )
+    }
+}

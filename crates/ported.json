@@ -26,6 +26,11 @@
       "flags": ["cwd", "yes"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
+    { "path": ["configure", "quality-gate"], "flags": ["cwd", "fast", "full"] },
+    { "path": ["configure", "language"], "flags": ["cwd"] },
+    { "path": ["configure", "branch-base"], "flags": ["cwd"] },
+    { "path": ["configure", "pr-target"], "flags": ["cwd"] },
+    { "path": ["configure", "workspace"], "flags": ["cwd", "yes"] },
     { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
     { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },

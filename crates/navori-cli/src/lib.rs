@@ -8,6 +8,7 @@ pub mod autonomy_guard_hook;
 pub mod backup;
 pub(crate) mod clack;
 pub mod commands;
+pub mod configure;
 pub mod delegate;
 pub mod director;
 pub mod doctor;
@@ -413,6 +414,26 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["remove"],
         run: remove::run,
+    },
+    NativeCommand {
+        path: &["configure", "quality-gate"],
+        run: configure::run_quality_gate,
+    },
+    NativeCommand {
+        path: &["configure", "language"],
+        run: configure::run_language,
+    },
+    NativeCommand {
+        path: &["configure", "branch-base"],
+        run: configure::run_branch_base,
+    },
+    NativeCommand {
+        path: &["configure", "pr-target"],
+        run: configure::run_pr_target,
+    },
+    NativeCommand {
+        path: &["configure", "workspace"],
+        run: configure::run_workspace,
     },
     NativeCommand {
         path: &["scan"],
