@@ -12,7 +12,6 @@ ignores:
   - "packages/cli/src/__tests__/home-isolation.test.ts" # fake homes fed to the leak describer
   - "packages/cli/src/__tests__/hook-verdict-corpus-homes.test.ts" # allowlist of fictional homes, never on disk
   - "packages/cli/src/engines/pi/__tests__/subagent.test.ts" # path normalization data
-  - "packages/cli/src/lib/__tests__/codex-trust.test.ts" # trust-table path keys
   - "packages/cli/src/lib/__tests__/guard-destructive.test.ts" # destructive-command payloads
   - "packages/cli/src/lib/audit/__tests__/discovery.test.ts" # transcript cwd data
   - "packages/cli/src/lib/audit/__tests__/parse.test.ts" # transcript cwd data

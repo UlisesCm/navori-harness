@@ -2,29 +2,9 @@
   "defaultMs": 20000,
   "exceptions": [
     {
-      "file": "src/__tests__/audit-hooks.test.ts",
-      "ms": 80000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 52574, 60317, 54703 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/__tests__/cli.e2e.test.ts",
-      "ms": 65000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 39543, 49405, 39709 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
       "file": "src/__tests__/hooks-zsh-parity.test.ts",
       "ms": 85000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 58269, 65446, 58517 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/commands/__tests__/render-workspace-harness.test.ts",
-      "ms": 35000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 27088, 12551, 13284 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/commands/__tests__/sync-bulk-resolve.test.ts",
-      "ms": 25000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 12751, 16164, 19405 ms; max × 1.25 rounded up to 5 s"
     },
     {
       "file": "src/engines/claude/__tests__/preset-extras.test.ts",
@@ -55,11 +35,6 @@
       "file": "src/engines/shared/__tests__/guard-catalog-parity.test.ts",
       "ms": 30000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 15968, 22302, 17796 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
-      "file": "src/lib/__tests__/gate-hook-kill.test.ts",
-      "ms": 35000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 25661, 26644, 26426 ms; max × 1.25 rounded up to 5 s"
     },
     {
       "file": "src/lib/__tests__/guard-destructive.test.ts",
