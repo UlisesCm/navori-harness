@@ -236,6 +236,7 @@ fn codex_trust_answers_yes_after_the_question_with_default_no() {
     assert!(world.all_trusted());
 }
 
+// Divergence: codex-trust-enter-is-no
 #[test]
 fn codex_trust_no_enter_and_ctrl_c_abort_with_exit_1_and_write_nothing() {
     for answer in [Answer::Picked(false), Answer::Cancelled] {
@@ -248,6 +249,7 @@ fn codex_trust_no_enter_and_ctrl_c_abort_with_exit_1_and_write_nothing() {
     }
 }
 
+// Divergence: codex-trust-aborts-instead-of-guessing
 #[test]
 fn codex_trust_without_a_terminal_and_without_yes_aborts_before_asking() {
     for (stdin_tty, stdout_tty) in [(false, true), (true, false), (false, false)] {
@@ -419,6 +421,7 @@ fn codex_trust_project_hooks_that_differ_from_the_render_abort_before_the_table(
     assert!(out.stdout.contains("difieren del render propuesto"));
 }
 
+// Divergence: codex-trust-aborts-instead-of-guessing
 #[test]
 fn codex_trust_unparseable_and_non_utf8_globals_are_invalid_results_and_stay_put() {
     for (name, bytes) in [
@@ -511,6 +514,7 @@ fn codex_trust_a_relative_codex_home_is_an_error_and_an_empty_one_is_unset() {
     assert!(env.codex_home_dir().is_err());
 }
 
+// Divergence: codex-trust-invalid-config-notice
 #[test]
 fn codex_trust_config_and_engine_errors_abort_with_exit_1() {
     let world = World::new("noconfig", CONFIG);
@@ -557,6 +561,7 @@ fn codex_trust_the_texts_follow_the_config_language() {
     assert!(out.stdout.contains("hook(s) ya aprobado(s)."));
 }
 
+// Divergence: codex-trust-aborts-instead-of-guessing
 #[test]
 fn codex_trust_plugin_hooks_that_cannot_be_planned_abort() {
     let manifest = r#"{"id":"hooked","name":"hooked","description":"d","version":"1.0.0","hooks":[{"event":"PreToolUse","command":"x.sh"}]}"#;
@@ -572,6 +577,7 @@ fn codex_trust_plugin_hooks_that_cannot_be_planned_abort() {
 
 // --- global file ------------------------------------------------------------------------------
 
+// Divergence: codex-trust-symlinked-global-written-through
 #[test]
 fn codex_trust_a_symlinked_global_is_written_through_and_stays_a_symlink() {
     let world = World::new("symlink", CONFIG);

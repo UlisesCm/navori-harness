@@ -433,3 +433,21 @@ fn the_order_between_events_is_the_declared_difference() {
         "D2: per event only"
     );
 }
+
+/// The `codex` commands' differences from the pinned TS that no pure function shows: the prompt
+/// defaults to no, a symlinked global is written through, an unreadable input aborts, the retired
+/// subcommands exit 1 and the approval deadline runs in-process. Each one is pinned by a Rust test
+/// (see the registry); this only guards that the entries exist while the parity tests above stay
+/// clear of those inputs.
+#[test]
+fn the_cli_level_differences_are_declared() {
+    for id in [
+        "codex-trust-enter-is-no",
+        "codex-trust-symlinked-global-written-through",
+        "codex-trust-aborts-instead-of-guessing",
+        "codex-retired-subcommands",
+        "codex-approval-deadline-in-process",
+    ] {
+        assert!(support::declared(id), "{id}");
+    }
+}

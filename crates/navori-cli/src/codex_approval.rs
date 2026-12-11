@@ -349,6 +349,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    // Divergence: codex-approval-deadline-in-process
     #[test]
     fn an_open_stdin_is_answered_at_the_outer_deadline() {
         let dir = repo();

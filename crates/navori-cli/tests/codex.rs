@@ -107,6 +107,7 @@ fn no_argv_of_the_codex_group_reaches_the_ts() -> TestResult {
     Ok(())
 }
 
+// Divergence: codex-retired-subcommands
 #[test]
 fn the_retired_subcommands_exit_1_with_one_line_and_no_stdout() -> TestResult {
     let world = World::new("retired")?;
@@ -128,6 +129,7 @@ fn the_retired_subcommands_exit_1_with_one_line_and_no_stdout() -> TestResult {
     Ok(())
 }
 
+// Divergence: codex-group-lists-two-commands
 #[test]
 fn bare_codex_and_an_unknown_subcommand_print_the_group_usage_and_exit_1() -> TestResult {
     let world = World::new("usage")?;
