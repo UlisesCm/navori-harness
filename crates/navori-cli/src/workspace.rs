@@ -21,23 +21,28 @@
 //! - `link` with a BOM config that must be rewritten fails before writing anything;
 //! - every `Stop::Delegate` of the registry readers is a native error.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use navori_core::backup::{BackupStore, backup_root};
 use navori_core::config;
 use navori_core::fs::{Fs, RealFs, write_file_atomic};
 use navori_core::js_json::{self, JsObject, JsValue};
 use navori_core::lockfile::{LockError, LockOptions, with_file_lock};
+use navori_core::manifest::{Command as ManifestCommand, Manifest as NativeManifest};
 use navori_core::posix::js_trim;
 use navori_core::render::context::Lang;
 use navori_core::workspace::manifest::{self, Manifest, Repo};
 use navori_core::workspace::registry::{self, Stop, kebab};
+use navori_core::workspace::repo_registry::RepoRegistry;
 
 use crate::citty_args::{self, Arg, Command, Parsed, Resolved, Target, Value};
 use crate::clack::{self, Clack, Symbol, brand, paint, sgr};
 use crate::help::citty_no_color;
 use crate::native_io::{Output, member};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal, TextSpec};
+use crate::render_all::{self, Batch, Level, RepoTarget, Unplannable};
 use crate::{NativeCall, Outcome};
 
 // ---------------------------------------------------------------------------------------------
@@ -207,9 +212,14 @@ mod text {
     pub fn no_config(path: &str) -> String {
         format!("No hay navori.config.json en {path}. Corre 'navori init' primero.")
     }
-    pub fn render_missing() -> &'static str {
-        "navori workspace render todavía no está disponible en esta compilación."
+    /// Unreachable under `Unplannable::Row`; named so a future change cannot fail silently.
+    pub fn render_unplanned(name: &str) -> String {
+        format!("No pude planear el render del workspace '{name}'.")
     }
+    pub const NO_REPOS: &str =
+        "No hay repos registrados. Agrega uno con 'navori workspace add-repo'.";
+    pub const DONE_WITH_ERRORS: &str = "Listo con errores";
+    pub const PREVIEW: &str = "Preview";
 
     /// `link` texts: the repo's `config.language`.
     pub struct Link(pub Lang);
@@ -344,6 +354,13 @@ pub(crate) struct Ctx<'a> {
     pub(crate) ask: &'a mut dyn Ask,
     /// The writes.
     pub(crate) fs: &'a mut dyn Fs,
+    /// The process environment: the locale the machine registry sorts by when `render` refreshes
+    /// a repo name.
+    pub(crate) env: Vec<(OsString, OsString)>,
+    /// Where `render --apply` snapshots a repo before writing it (`backup_root()`).
+    pub(crate) backups: Result<PathBuf, String>,
+    /// The manifest entry of `render`: its `when.engines` bound what `workspace render` plans.
+    pub(crate) render: &'a ManifestCommand,
 }
 
 /// `navori workspace …`: every argv of the group, answered natively.
@@ -362,9 +379,20 @@ pub fn run_group(call: &NativeCall<'_>) -> Outcome {
         let out = fail_output("No puedo leer el directorio actual.");
         return Outcome::Exit(out.emit());
     };
+    let Ok(shipped) = NativeManifest::embedded() else {
+        let out = fail_output("No puedo leer el manifest de comandos nativos de navori.");
+        return Outcome::Exit(out.emit());
+    };
+    let Some(render) = shipped.select(&["render".to_owned()], &BTreeSet::new()) else {
+        let out = fail_output("El manifest de comandos nativos no declara 'render'.");
+        return Outcome::Exit(out.emit());
+    };
     let mut ask = Terminal;
     let mut fs = RealFs::default();
     let mut ctx = Ctx {
+        env: std::env::vars_os().collect(),
+        backups: backup_root(),
+        render,
         home,
         cwd,
         color: clack::stdout_colors(),
@@ -410,17 +438,11 @@ pub(crate) fn run_argv(ctx: &mut Ctx<'_>, argv: &[String]) -> Output {
                 "ls" => ls(ctx, &args, &mut clack),
                 "add-repo" => add_repo(ctx, &args, &mut clack),
                 "link" => link(ctx, &args, &mut clack),
-                // The one arm the wiring phase of `workspace render` fills.
-                _ => render_arm_missing(),
+                _ => render(ctx, &args, &mut clack),
             };
             finish(ctx, clack, result)
         }
     }
-}
-
-/// The `render` leaf has no implementation yet: a named, non-panicking answer.
-fn render_arm_missing() -> Result<(), String> {
-    Err(text::render_missing().to_owned())
 }
 
 fn finish(ctx: &Ctx<'_>, clack: Clack, result: Result<(), String>) -> Output {
@@ -710,6 +732,94 @@ fn add_repo(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), S
         &text::registered_repo(&accent(ctx, &repo_name), &dim(ctx, &path_text(&written))),
     );
     clack.outro(&dim(ctx, text::DONE));
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// render
+
+/// `workspace render <name> [--apply] [--force] [--verbose]`: the repo loop of `render --all` over
+/// the repos of one manifest. Only those three flags are read; `--dry-run`, `--json`, `--all`,
+/// `--prune`, `--workspace` and `--cwd` do nothing here, as in the pin (`--apply --dry-run`
+/// applies). Every repo is planned before the first write; a repo the native render cannot plan
+/// is an error row, never a delegation. A missing path or an error row ends the run with exit 1.
+fn render(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), String> {
+    let name = args.text("name").unwrap_or_default().to_owned();
+    if !kebab(&name) {
+        return Err(text::invalid_name(&name));
+    }
+    let preview = !args.flag("apply");
+    let force = args.flag("force");
+    let verbose = args.flag("verbose");
+
+    let root = workspaces_root(ctx)?;
+    let env = env_of(ctx);
+    registry::migrate_legacy(ctx.fs, &env, &name).map_err(stop_message)?;
+    let path = root.join(&name).join(manifest::MANIFEST_NAME);
+    if !path.exists() {
+        return Err(text::not_found(&name));
+    }
+    let ws = manifest::read(&path)
+        .map_err(|e| text::bad_manifest(&name, &path_text(&path), &e.to_string()))?;
+
+    clack.intro(&brand(
+        ctx.color,
+        &format!("workspace render {}", accent(ctx, &ws.name)),
+    ));
+    if ws.repos.is_empty() {
+        clack.log(Symbol::Info, text::NO_REPOS);
+        clack.outro(&dim(ctx, text::DONE));
+        return Ok(());
+    }
+
+    let targets: Vec<RepoTarget> = ws
+        .repos
+        .iter()
+        .map(|repo| RepoTarget {
+            name: repo.name.clone(),
+            path: repo.path.clone(),
+        })
+        .collect();
+    let prepared = render_all::plan_all(&targets, ctx.render, force, Unplannable::Row)
+        .ok_or_else(|| text::render_unplanned(&name))?;
+    let home = PathBuf::from(ctx.home.clone().unwrap_or_default());
+    let batch = Batch {
+        manifest_entry: ctx.render,
+        preview,
+        force,
+        policy: Unplannable::Row,
+        registry: Some(RepoRegistry::new(&home, &ctx.env)),
+    };
+    // ONE store for the batch (#82).
+    let mut backups = BackupStore::new(ctx.backups.clone(), std::process::id());
+    let rows = render_all::render_rows(targets.iter().zip(&prepared), &batch, &mut backups);
+
+    let report = render_all::report(&rows, preview, verbose);
+    for (level, line) in &report.lines {
+        let symbol = match level {
+            Level::Message => Symbol::Bar,
+            Level::Warn => Symbol::Warn,
+        };
+        clack.log(symbol, line);
+    }
+    let summary = dim(ctx, &report.summary);
+    if report.sum.failed > 0 {
+        clack.outro(&format!(
+            "{} {summary}",
+            sgr(ctx.color, "33", "39", text::DONE_WITH_ERRORS)
+        ));
+        clack.out.code = 1;
+    } else if preview {
+        clack.outro(&format!(
+            "{} {summary}",
+            sgr(ctx.color, "33", "39", text::PREVIEW)
+        ));
+    } else {
+        clack.outro(&format!(
+            "{} {summary}",
+            sgr(ctx.color, "32", "39", text::DONE)
+        ));
+    }
     Ok(())
 }
 

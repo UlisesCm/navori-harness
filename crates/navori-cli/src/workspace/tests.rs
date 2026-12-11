@@ -2,6 +2,7 @@
 //! Nothing here reads the process environment or the machine's `~/.navori`.
 #![allow(clippy::expect_used, reason = "test assertions")]
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -11,6 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use navori_core::fs::RealFs;
 use navori_core::lockfile::LockOptions;
+use navori_core::manifest::{Command as ManifestCommand, Manifest};
 
 use super::{Ctx, run_argv};
 use crate::native_io::Output;
@@ -22,6 +24,7 @@ static COUNTER: AtomicU32 = AtomicU32::new(0);
 struct World {
     base: PathBuf,
     home: PathBuf,
+    render: ManifestCommand,
 }
 
 impl World {
@@ -31,9 +34,15 @@ impl World {
             std::env::temp_dir().join(format!("navori-ws-{label}-{}-{n}", std::process::id()));
         fs::create_dir_all(base.join("home")).expect("create world");
         let base = fs::canonicalize(base).expect("canonical base");
+        let shipped = Manifest::embedded().expect("embedded manifest");
+        let render = shipped
+            .select(&["render".to_owned()], &BTreeSet::new())
+            .expect("render entry")
+            .clone();
         Self {
             home: base.join("home"),
             base,
+            render,
         }
     }
 
@@ -57,7 +66,7 @@ impl World {
         path
     }
 
-    fn ctx<'a>(&self, cwd: &Path, ask: &'a mut Scripted, fs: &'a mut RealFs) -> Ctx<'a> {
+    fn ctx<'a>(&'a self, cwd: &Path, ask: &'a mut Scripted, fs: &'a mut RealFs) -> Ctx<'a> {
         Ctx {
             home: Some(OsString::from(&self.home)),
             cwd: cwd.to_string_lossy().into_owned(),
@@ -67,6 +76,9 @@ impl World {
             flush: |_| {},
             ask,
             fs,
+            env: vec![(OsString::from("HOME"), OsString::from(&self.home))],
+            backups: Ok(self.base.join("backups")),
+            render: &self.render,
         }
     }
 
@@ -187,15 +199,6 @@ fn a_missing_required_argument_prints_the_leaf_usage_and_exits_1() {
         out.stdout
             .contains("--name=<name>    Repo name (kebab-case) (Required)")
     );
-    assert!(!w.home.join(".navori").exists());
-}
-
-#[test]
-fn render_is_a_named_missing_arm_that_does_not_panic() {
-    let w = World::new("render");
-    let out = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
-    failed(&out, "workspace render");
-    assert_eq!(out.stdout, "");
     assert!(!w.home.join(".navori").exists());
 }
 
@@ -1015,4 +1018,403 @@ fn an_expired_lock_is_taken_over_and_a_held_one_names_its_file() {
         "nothing was written"
     );
     assert!(lock.exists(), "someone else's lock is left alone");
+}
+
+// ---------------------------------------------------------------------------------------------
+// render
+
+/// Every file under `root` (relative path to bytes); empty when `root` does not exist.
+fn files(root: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(bytes) = fs::read(&path) {
+                out.insert(
+                    path.strip_prefix(root).expect("under root").to_owned(),
+                    bytes,
+                );
+            }
+        }
+    }
+    out
+}
+
+/// `init <name> --yes` and one `add-repo` per `(name, path)`.
+fn workspace(w: &World, name: &str, repos: &[(&str, &Path)]) {
+    ok(&w.run(&w.base, &["workspace", "init", name, "--yes"]));
+    for (repo, path) in repos {
+        let path = path.to_string_lossy();
+        ok(&w.run(
+            &w.base,
+            &[
+                "workspace",
+                "add-repo",
+                name,
+                "--name",
+                repo,
+                "--path",
+                &path,
+            ],
+        ));
+    }
+}
+
+#[test]
+fn render_previews_without_apply_and_writes_nothing() {
+    let w = World::new("render-preview");
+    let api = w.repo("api", API);
+    let web = w.repo("web", WEB_ES);
+    workspace(&w, "bonum", &[("api", &api), ("web", &web)]);
+    let before = files(&w.base);
+    let out = w.run(&w.base, &["workspace", "render", "bonum"]);
+    ok(&out);
+    assert!(
+        out.stdout.starts_with("┌  navori workspace render bonum\n"),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("· api  would-write  "),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("· web  would-write  "),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        out.stdout.contains("Preview 2/2 ok · 2 would change"),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(before, files(&w.base), "a preview wrote something");
+    assert!(!w.base.join("backups").exists());
+}
+
+#[test]
+fn render_apply_writes_and_the_second_run_changes_nothing() {
+    let w = World::new("render-apply");
+    let api = w.repo("api", API);
+    let web = w.repo("web", WEB_ES);
+    workspace(&w, "bonum", &[("api", &api), ("web", &web)]);
+    let out = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    ok(&out);
+    assert!(
+        out.stdout.contains("Listo 2/2 ok · 2 changed"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("✓ api  written  "), "{}", out.stdout);
+    for repo in [&api, &web] {
+        assert!(repo.join(".claude/settings.json").exists());
+    }
+    let again = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    ok(&again);
+    assert!(
+        again.stdout.contains("Listo 2/2 ok · 0 changed"),
+        "{}",
+        again.stdout
+    );
+    assert!(
+        again.stdout.contains("· api  up-to-date"),
+        "{}",
+        again.stdout
+    );
+    let preview = w.run(&w.base, &["workspace", "render", "bonum"]);
+    ok(&preview);
+    assert!(
+        preview.stdout.contains("Preview 2/2 ok · 0 would change"),
+        "{}",
+        preview.stdout
+    );
+}
+
+#[test]
+fn render_reads_only_apply_force_and_verbose() {
+    let w = World::new("render-flags");
+    let api = w.repo("api", API);
+    workspace(&w, "bonum", &[("api", &api)]);
+    let before = files(&w.base);
+    for argv in [
+        &["workspace", "render", "bonum", "--apply=false"][..],
+        &["workspace", "render", "bonum", "--no-apply"],
+        &["workspace", "render", "bonum", "--json", "--all", "--prune"],
+        &[
+            "workspace",
+            "render",
+            "bonum",
+            "--workspace",
+            "x",
+            "--cwd",
+            "/",
+        ],
+    ] {
+        let out = w.run(&w.base, argv);
+        ok(&out);
+        assert!(out.stdout.contains("Preview "), "{argv:?}\n{}", out.stdout);
+        assert!(!out.stdout.starts_with('{'), "{argv:?} is not JSON");
+        assert_eq!(before, files(&w.base), "{argv:?} wrote something");
+    }
+    // As in the pin, `--dry-run` does not stop `--apply`.
+    let out = w.run(
+        &w.base,
+        &["workspace", "render", "bonum", "--apply", "--dry-run"],
+    );
+    ok(&out);
+    assert!(out.stdout.contains("Listo 1/1 ok"), "{}", out.stdout);
+    assert!(api.join(".claude/settings.json").exists());
+    // `--verbose` names each changed block under its repo.
+    fs::write(api.join(".claude/settings.json"), "{}\n").expect("tamper");
+    let quiet = w.run(&w.base, &["workspace", "render", "bonum"]);
+    let loud = w.run(&w.base, &["workspace", "render", "bonum", "--verbose"]);
+    assert!(!quiet.stdout.contains("      "), "{}", quiet.stdout);
+    assert!(loud.stdout.contains("      "), "{}", loud.stdout);
+}
+
+#[test]
+fn render_reports_a_missing_path_as_a_row_and_keeps_going() {
+    let w = World::new("render-missing");
+    let api = w.repo("api", API);
+    let gone = w.repo("gone", API);
+    workspace(&w, "bonum", &[("gone", &gone), ("api", &api)]);
+    fs::remove_dir_all(&gone).expect("remove");
+    let out = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert_eq!(out.stderr, "");
+    let line = format!(
+        "✗ gone  missing  {}; relink it with 'navori workspace link' in that repo, or remove it from workspace.json",
+        gone.display()
+    );
+    assert!(out.stdout.contains(&line), "{}", out.stdout);
+    assert!(out.stdout.contains("✓ api  written"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("Listo con errores 1/2 ok"),
+        "{}",
+        out.stdout
+    );
+    assert!(api.join(".claude/settings.json").exists());
+}
+
+#[test]
+fn render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest() {
+    let w = World::new("render-mixed");
+    let bare = w.base.join("repos/bare");
+    fs::create_dir_all(&bare).expect("bare");
+    let corrupt = w.repo("corrupt", "{not json");
+    let invalid = w.repo("invalid", r#"{"name":"invalid"}"#);
+    let retired = w.repo(
+        "retired",
+        r#"{"name":"r","preset":"custom","engines":["claude"],"models":{"leader":"opus"}}"#,
+    );
+    let api = w.repo("api", API);
+    // The unplannable repos come first: nothing may be written before every repo is planned.
+    workspace(
+        &w,
+        "bonum",
+        &[
+            ("bare", &bare),
+            ("corrupt", &corrupt),
+            ("invalid", &invalid),
+            ("retired", &retired),
+            ("api", &api),
+        ],
+    );
+    let bad_before: Vec<_> = [&bare, &corrupt, &invalid, &retired]
+        .iter()
+        .map(|p| files(p))
+        .collect();
+    for argv in [
+        &["workspace", "render", "bonum"][..],
+        &["workspace", "render", "bonum", "--apply"],
+    ] {
+        let out = w.run(&w.base, argv);
+        assert_eq!(out.code, 1, "{argv:?}\n{}", out.stdout);
+        assert_eq!(out.stderr, "", "{argv:?}");
+        let s = &out.stdout;
+        assert!(
+            s.contains(&format!(
+                "✗ bare  error  No navori.config.json at {}/navori.config.json",
+                bare.display()
+            )),
+            "{s}"
+        );
+        for (name, cause) in [
+            ("corrupt", "navori.config.json is not valid JSON"),
+            (
+                "invalid",
+                "navori.config.json does not match the config schema",
+            ),
+            ("retired", "navori.config.json uses retired keys"),
+        ] {
+            assert!(
+                s.contains(&format!("✗ {name}  error  The native render cannot plan")),
+                "{s}"
+            );
+            assert!(
+                s.contains(&format!("{cause}. Run 'navori render' in that repo.")),
+                "{s}"
+            );
+        }
+        assert!(
+            s.contains("✗ retired  error  The native render cannot plan"),
+            "{s}"
+        );
+        assert!(s.contains("1/5 ok"), "{s}");
+        assert!(s.contains("4 failed"), "{s}");
+    }
+    assert!(
+        api.join(".claude/settings.json").exists(),
+        "the good repo was applied"
+    );
+    let bad_after: Vec<_> = [&bare, &corrupt, &invalid, &retired]
+        .iter()
+        .map(|p| files(p))
+        .collect();
+    assert_eq!(bad_before, bad_after, "an unplannable repo was written");
+}
+
+#[test]
+fn render_a_failed_write_is_that_repos_error_row_and_the_batch_continues() {
+    use std::os::unix::fs::PermissionsExt;
+    let w = World::new("render-partial");
+    let locked = w.repo("locked", API);
+    let api = w.repo("api", WEB_ES);
+    workspace(&w, "bonum", &[("locked", &locked), ("api", &api)]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o555)).expect("chmod");
+    // A superuser writes through the mode: nothing to observe then.
+    let probe = locked.join(".probe");
+    if fs::write(&probe, "x").is_ok() {
+        let _ = fs::remove_file(&probe);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
+        return;
+    }
+    let out = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).expect("chmod back");
+    assert_eq!(out.code, 1, "{}", out.stdout);
+    assert!(out.stdout.contains("✗ locked  error  "), "{}", out.stdout);
+    assert!(out.stdout.contains("✓ api  written"), "{}", out.stdout);
+    assert!(
+        out.stdout.contains("Listo con errores 1/2 ok"),
+        "{}",
+        out.stdout
+    );
+    assert!(api.join(".claude/settings.json").exists());
+    assert!(!locked.join(".claude").exists());
+}
+
+#[test]
+fn render_a_monorepo_repo_renders_its_root_and_workspaces() {
+    let w = World::new("render-mono");
+    let mono = w.repo(
+        "mono",
+        r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"root"}}"#,
+    );
+    fs::create_dir_all(mono.join("apps/api")).expect("workspace dir");
+    workspace(&w, "bonum", &[("mono", &mono)]);
+    let preview = w.run(&w.base, &["workspace", "render", "bonum"]);
+    ok(&preview);
+    assert!(
+        preview.stdout.contains("· mono  would-write"),
+        "{}",
+        preview.stdout
+    );
+    let out = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    ok(&out);
+    assert!(out.stdout.contains("✓ mono  written"), "{}", out.stdout);
+    assert!(mono.join(".claude/settings.json").exists());
+    let again = w.run(&w.base, &["workspace", "render", "bonum", "--apply"]);
+    ok(&again);
+    assert!(again.stdout.contains("0 changed"), "{}", again.stdout);
+}
+
+#[test]
+fn render_two_repos_with_the_same_directory_name_share_one_backup_store() {
+    let w = World::new("render-backup");
+    let config = r#"{"name":"app","preset":"custom","engines":["claude"],"language":"en"}"#;
+    let first = w.repo("x/app", config);
+    let second = w.repo("y/app", config);
+    workspace(&w, "bonum", &[("first", &first), ("second", &second)]);
+    ok(&w.run(&w.base, &["workspace", "render", "bonum", "--apply"]));
+    for repo in [&first, &second] {
+        fs::write(repo.join(".claude/settings.json"), "{}\n").expect("tamper");
+    }
+    ok(&w.run(
+        &w.base,
+        &["workspace", "render", "bonum", "--apply", "--force"],
+    ));
+    let mut folders: Vec<String> = fs::read_dir(w.base.join("backups"))
+        .expect("backups")
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("app-"))
+        .collect();
+    folders.sort();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    assert!(
+        folders[0].ends_with("-0") && folders[1].ends_with("-1"),
+        "{folders:?}"
+    );
+}
+
+#[test]
+fn render_apply_refreshes_the_cached_name_in_the_machine_registry() {
+    let w = World::new("render-registry");
+    let api = w.repo("api", API);
+    workspace(&w, "bonum", &[("api", &api)]);
+    let registry = w.home.join(".navori/registry.json");
+    fs::write(
+        &registry,
+        format!(
+            r#"{{"repos":[{{"path":{:?},"name":"old"}}]}}"#,
+            api.to_string_lossy()
+        ),
+    )
+    .expect("registry");
+    ok(&w.run(&w.base, &["workspace", "render", "bonum"]));
+    assert!(
+        fs::read_to_string(&registry)
+            .expect("read")
+            .contains("\"old\"")
+    );
+    ok(&w.run(&w.base, &["workspace", "render", "bonum", "--apply"]));
+    let after = fs::read_to_string(&registry).expect("read");
+    assert!(
+        after.contains("\"api\"") && !after.contains("\"old\""),
+        "{after}"
+    );
+}
+
+#[test]
+fn render_answers_an_empty_unknown_or_corrupt_workspace_before_any_work() {
+    let w = World::new("render-edges");
+    workspace(&w, "empty", &[]);
+    let out = w.run(&w.base, &["workspace", "render", "empty", "--apply"]);
+    ok(&out);
+    assert!(
+        out.stdout
+            .contains("No hay repos registrados. Agrega uno con 'navori workspace add-repo'."),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.ends_with("└  Listo\n\n"), "{}", out.stdout);
+    assert!(!w.base.join("backups").exists());
+
+    let out = w.run(&w.base, &["workspace", "render", "nope"]);
+    failed(&out, "Workspace 'nope' no encontrado");
+    assert_eq!(out.stdout, "");
+    let out = w.run(&w.base, &["workspace", "render", "Not Kebab"]);
+    failed(&out, "kebab-case");
+
+    fs::write(w.manifest_path("empty"), "{not json").expect("corrupt");
+    let out = w.run(&w.base, &["workspace", "render", "empty"]);
+    failed(&out, &w.manifest_path("empty").to_string_lossy());
+    assert_eq!(out.stdout, "");
 }
