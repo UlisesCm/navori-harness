@@ -58,6 +58,7 @@ pub mod status;
 pub mod subagent_stop;
 pub mod sync;
 pub mod tools;
+pub mod update;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -419,6 +420,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: add::run,
     },
     NativeCommand {
+        path: &["update"],
+        run: update::run,
+    },
+    NativeCommand {
         path: &["scan"],
         run: scan::run,
     },
@@ -478,6 +483,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
         return code;
     }
     notices::before_command(args);
+    dispatch_or_delegate(args)
+}
+
+/// Runs `args` natively when the manifest selects a native command, else hands them to the TS.
+/// [`run`] without its guards and notices: `update` runs `refresh` through it, in the same
+/// process, as the TS runs it in-process.
+pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
     let manifest = match Manifest::embedded() {
         Ok(manifest) => manifest,
         Err(error) => {
