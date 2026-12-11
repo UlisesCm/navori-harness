@@ -325,7 +325,8 @@
     "cases": {
       "codex:group-no-command": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
       "codex:group-help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
-      "codex:group-unknown": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4"
+      "codex:group-unknown": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "surface:codex_--help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4"
     },
     "rustTests": [
       "crates/navori-cli/tests/codex.rs::bare_codex_and_an_unknown_subcommand_print_the_group_usage_and_exit_1"
