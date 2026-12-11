@@ -425,3 +425,212 @@ fn an_invalid_config_or_argv_is_delegated_before_any_question() {
     assert!(world.run(&["branch-base"], &mut ask).is_none());
     assert!(ask.asked.is_empty());
 }
+
+fn picked(values: &[&str]) -> Result<Answer<Vec<String>>, ()> {
+    Ok(Answer::Picked(
+        values.iter().map(|v| (*v).to_owned()).collect(),
+    ))
+}
+
+const PLUGINS: &str = ",\n  \"plugins\": {\n    \"engram\": { \"enabled\": true },\n    \"gh\": { \"enabled\": true },\n    \"legacy\": { \"enabled\": false }\n  }";
+
+// Covers: R3
+#[test]
+fn plugins_offers_the_bundled_ones_and_writes_enabled_flags() {
+    let world = world("plugins", "en", PLUGINS);
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&["engram", "tgrep"])]);
+    let out = world.run(&["plugins"], &mut ask).expect("native");
+    assert_eq!(out.code, 0, "{}", out.stderr);
+    assert_eq!(ask.asked, ["Plugins enabled in this repo"]);
+    assert_eq!(
+        ask.multi_specs,
+        [(vec!["engram".into(), "gh".into()], false)]
+    );
+    assert!(ask.offered[0].contains(&"Engram persistent memory (engram)".to_owned()));
+    assert!(ask.hints[0].iter().all(Option::is_some));
+    let config = world.config();
+    assert!(
+        config.contains(
+            "\"plugins\": {\n    \"engram\": {\n      \"enabled\": true\n    },\n    \"gh\": {\n      \"enabled\": false\n    },\n    \"legacy\": {\n      \"enabled\": false\n    },\n    \"tgrep\": {\n      \"enabled\": true\n    }\n  }"
+        ),
+        "{config}"
+    );
+    assert!(out.stdout.contains("◆  Enabled: tgrep"), "{}", out.stdout);
+    assert!(out.stdout.contains("▲  Disabled: gh"), "{}", out.stdout);
+    assert!(
+        out.stdout
+            .contains("└  Run 'navori render --apply' or 'navori sync' to apply."),
+        "{}",
+        out.stdout
+    );
+}
+
+// Covers: R3
+#[test]
+fn plugins_keeps_engram_on_and_says_so() {
+    let world = world("plugins-engram", "es", PLUGINS);
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&["gh"])]);
+    let out = world.run(&["plugins"], &mut ask).expect("native");
+    assert!(
+        out.stdout
+            .contains("▲  engram siempre está activo con navori — se mantuvo habilitado."),
+        "{}",
+        out.stdout
+    );
+    assert!(
+        world
+            .config()
+            .contains("\"engram\": {\n      \"enabled\": true\n    }")
+    );
+    assert!(!out.stdout.contains("Deshabilitados"), "{}", out.stdout);
+}
+
+// Covers: R3
+#[test]
+fn plugins_without_changes_is_an_info_and_still_writes() {
+    let world = world("plugins-same", "en", PLUGINS);
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&["engram", "gh"])]);
+    let out = world.run(&["plugins"], &mut ask).expect("native");
+    assert!(out.stdout.contains("●  No changes"), "{}", out.stdout);
+    assert!(world.config().starts_with("{\n  \"$schema\""));
+}
+
+// Covers: R3
+#[test]
+fn engines_is_required_and_starts_on_the_current_engines() {
+    let world = world("engines", "en", "");
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&["codex", "claude"])]);
+    let out = world.run(&["engines"], &mut ask).expect("native");
+    assert_eq!(ask.multi_specs, [(vec!["claude".into()], true)]);
+    assert_eq!(ask.asked, ["Target engines"]);
+    assert_eq!(ask.offered[0][0], "Claude Code (.claude/)");
+    assert!(
+        world
+            .config()
+            .contains("\"engines\": [\n    \"codex\",\n    \"claude\"\n  ]"),
+        "{}",
+        world.config()
+    );
+    assert!(
+        out.stdout.contains("◆  engines → codex, claude"),
+        "{}",
+        out.stdout
+    );
+    assert!(out.stdout.contains("└  Done"), "{}", out.stdout);
+}
+
+// Covers: R3
+#[test]
+fn blocks_preserves_unknown_ids_and_empty_deletes_the_key() {
+    let world = world(
+        "blocks",
+        "en",
+        ",\n  \"blocks\": { \"exclude\": [\"sdd\", \"future\", \"sdd\"] }",
+    );
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&["orquestacion"])]);
+    let out = world.run(&["blocks"], &mut ask).expect("native");
+    assert_eq!(ask.multi_specs, [(vec!["sdd".into()], false)]);
+    assert_eq!(ask.offered[0], ["orquestacion", "sdd"]);
+    assert!(
+        world
+            .config()
+            .contains("\"blocks\": {\n    \"exclude\": [\n      \"orquestacion\",\n      \"future\"\n    ]\n  }"),
+        "{}",
+        world.config()
+    );
+    assert!(
+        out.stdout
+            .contains("◆  blocks.exclude → orquestacion, future"),
+        "{}",
+        out.stdout
+    );
+    // Nothing excluded and nothing unknown: the key goes.
+    let world = world_with_blocks_only_known();
+    let mut ask = Scripted::new(vec![]).with_multis(vec![picked(&[])]);
+    let out = world.run(&["blocks"], &mut ask).expect("native");
+    assert!(!world.config().contains("blocks"), "{}", world.config());
+    assert!(
+        out.stdout
+            .contains("●  blocks.exclude cleared — all Core blocks render"),
+        "{}",
+        out.stdout
+    );
+}
+
+fn world_with_blocks_only_known() -> World {
+    world(
+        "blocks-clear",
+        "en",
+        ",\n  \"blocks\": { \"exclude\": [\"sdd\"] }",
+    )
+}
+
+// Covers: R3
+#[test]
+fn multiselect_cancel_leaves_the_config_and_exits_zero() {
+    for sub in ["plugins", "engines", "blocks"] {
+        let world = world("multi-cancel", "en", "");
+        let before = world.config();
+        let mut ask = Scripted::new(vec![]).with_multis(vec![Ok(Answer::Cancelled)]);
+        let out = world.run(&[sub], &mut ask).expect("native");
+        assert_eq!(out.code, 0, "{sub}");
+        assert!(out.stdout.contains("└  Cancelled"), "{sub}: {}", out.stdout);
+        assert_eq!(world.config(), before, "{sub}");
+    }
+}
+
+// Covers: R4
+#[test]
+fn the_multiselects_without_a_terminal_say_the_subcommand_needs_one() {
+    for sub in ["plugins", "engines", "blocks"] {
+        let world = world("multi-noterm", "en", "");
+        let before = world.config();
+        let out = world
+            .run(&[sub], &mut Scripted::new(vec![]))
+            .expect("native");
+        assert_eq!(out.code, 1, "{sub}");
+        assert!(
+            out.stdout
+                .contains(&format!("'configure {sub}' needs a terminal")),
+            "{sub}: {}",
+            out.stdout
+        );
+        assert_eq!(world.config(), before, "{sub}");
+    }
+}
+
+// Covers: R2
+#[test]
+fn the_intro_and_dim_messages_are_painted_on_a_colour_terminal() {
+    assert_eq!(
+        crate::clack::brand(true, "configure blocks"),
+        "\x1b[1m\x1b[36mnavori\x1b[39m\x1b[22m \x1b[2mconfigure blocks\x1b[22m"
+    );
+    assert_eq!(
+        crate::clack::brand(false, "configure blocks"),
+        "navori configure blocks"
+    );
+    let world = world("paint", "en", "");
+    let manifest = navori_core::manifest::Manifest::embedded().expect("manifest");
+    let argv: Vec<OsString> = ["configure", "pr-target", "main", "--cwd"]
+        .into_iter()
+        .map(OsString::from)
+        .chain([world.repo.clone().into_os_string()])
+        .collect();
+    let (_, entry) = crate::dispatch(&manifest, &crate::parser::parse(&argv)).expect("entry");
+    let out = execute(&argv, entry, &world.base, true, &mut Scripted::new(vec![]))
+        .unwrap_or_else(|_| panic!("native"));
+    assert!(
+        out.stdout.starts_with(
+            "┌  \x1b[1m\x1b[36mnavori\x1b[39m\x1b[22m \x1b[2mconfigure pr-target\x1b[22m\n"
+        ),
+        "{:?}",
+        out.stdout
+    );
+    assert!(
+        out.stdout
+            .contains("\x1b[2mSame as branchBase — PRs still target main.\x1b[22m"),
+        "{:?}",
+        out.stdout
+    );
+}

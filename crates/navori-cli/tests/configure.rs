@@ -20,7 +20,7 @@ fn argv(args: &[&str]) -> Vec<OsString> {
 
 // Covers: R1
 #[test]
-fn the_five_setters_are_native_and_the_rest_of_configure_is_not() -> TestResult {
+fn the_setters_and_multiselects_are_native_and_the_rest_of_configure_is_not() -> TestResult {
     let manifest = Manifest::embedded()?;
     let selected = |args: &[&str]| dispatch(&manifest, &parser::parse(&argv(args))).is_some();
     for args in [
@@ -30,14 +30,17 @@ fn the_five_setters_are_native_and_the_rest_of_configure_is_not() -> TestResult 
         &["configure", "branch-base", "main", "--cwd", "x"],
         &["configure", "pr-target"],
         &["configure", "workspace", "--yes"],
+        &["configure", "plugins"],
+        &["configure", "engines", "--cwd", "x"],
+        &["configure", "blocks"],
     ] {
         assert!(selected(args), "{args:?}");
     }
     for args in [
         &["configure"][..],
-        &["configure", "plugins"],
-        &["configure", "engines"],
-        &["configure", "blocks"],
+        &["configure", "plugins", "--yes"],
+        &["configure", "engines", "--yes"],
+        &["configure", "blocks", "--fast", "x"],
         &["configure", "migrate"],
         &["configure", "language", "--yes"],
         &["configure", "workspace", "--fast", "x"],
@@ -251,6 +254,24 @@ fn without_a_terminal_it_names_what_answers_and_writes_nothing() -> TestResult {
     Ok(())
 }
 
+// Covers: R4
+#[test]
+fn the_multiselects_without_a_terminal_say_the_subcommand_needs_one() -> TestResult {
+    for sub in ["plugins", "engines", "blocks"] {
+        let fixture = Fixture::new("noterm-multi", EN)?;
+        let out = fixture.run(&["configure", sub])?;
+        let stdout = String::from_utf8(out.stdout)?;
+        assert_eq!(out.status.code(), Some(1), "{sub}: {stdout}");
+        assert!(
+            stdout.contains(&format!("'configure {sub}' needs a terminal")),
+            "{sub}: {stdout}"
+        );
+        assert_eq!(fixture.config()?, EN, "{sub}");
+        assert!(!fixture.marker.exists(), "{sub} handed the run to the TS");
+    }
+    Ok(())
+}
+
 // Covers: R5
 #[test]
 fn a_missing_directory_or_config_is_the_tss_error_on_stderr() -> TestResult {
@@ -300,8 +321,8 @@ fn an_invalid_config_and_the_commands_not_ported_yet_go_to_the_ts() -> TestResul
     assert!(fixture.marker.exists());
     assert_eq!(fixture.config()?, r#"{"name":1}"#);
     fs::remove_file(&fixture.marker)?;
-    let fixture = Fixture::new("delegate-plugins", EN)?;
-    let out = fixture.run(&["configure", "plugins"])?;
+    let fixture = Fixture::new("delegate-migrate", EN)?;
+    let out = fixture.run(&["configure", "migrate"])?;
     assert_eq!(out.status.code(), Some(97));
     assert!(fixture.marker.exists());
     Ok(())

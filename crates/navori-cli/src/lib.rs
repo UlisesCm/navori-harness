@@ -436,6 +436,18 @@ pub const NATIVE: &[NativeCommand] = &[
         run: configure::run_workspace,
     },
     NativeCommand {
+        path: &["configure", "plugins"],
+        run: configure::run_plugins,
+    },
+    NativeCommand {
+        path: &["configure", "engines"],
+        run: configure::run_engines,
+    },
+    NativeCommand {
+        path: &["configure", "blocks"],
+        run: configure::run_blocks,
+    },
+    NativeCommand {
         path: &["scan"],
         run: scan::run,
     },

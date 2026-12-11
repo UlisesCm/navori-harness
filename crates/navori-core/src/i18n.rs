@@ -5470,4 +5470,114 @@ impl Configure {
             "Run 'navori workspace link' to register this repo in the workspace's local registry.",
         )
     }
+
+    /// `pluginsPrompt`.
+    #[must_use]
+    pub fn plugins_prompt(self) -> &'static str {
+        self.pick(
+            "Plugins habilitados en este repo",
+            "Plugins enabled in this repo",
+        )
+    }
+
+    /// `enabled(ids)`.
+    #[must_use]
+    pub fn enabled(self, ids: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Habilitados: {ids}"),
+            Lang::En => format!("Enabled: {ids}"),
+        }
+    }
+
+    /// `disabled(ids)`.
+    #[must_use]
+    pub fn disabled(self, ids: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Deshabilitados: {ids}"),
+            Lang::En => format!("Disabled: {ids}"),
+        }
+    }
+
+    /// `engramAlwaysOn`.
+    #[must_use]
+    pub fn engram_always_on(self) -> &'static str {
+        self.pick(
+            "engram siempre está activo con navori — se mantuvo habilitado.",
+            "engram is always on with navori — kept enabled.",
+        )
+    }
+
+    /// `noChanges`.
+    #[must_use]
+    pub fn no_changes(self) -> &'static str {
+        self.pick("Sin cambios", "No changes")
+    }
+
+    /// `renderOrSyncHint`.
+    #[must_use]
+    pub fn render_or_sync_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' o 'navori sync' para aplicar.",
+            "Run 'navori render --apply' or 'navori sync' to apply.",
+        )
+    }
+
+    /// `enginesPrompt`.
+    #[must_use]
+    pub fn engines_prompt(self) -> &'static str {
+        self.pick("Engines objetivo", "Target engines")
+    }
+
+    /// `enginesUpdated(values)`.
+    #[must_use]
+    pub fn engines_updated(self, values: &str) -> String {
+        format!("engines → {values}")
+    }
+
+    /// `blocksPrompt`.
+    #[must_use]
+    pub fn blocks_prompt(self) -> &'static str {
+        self.pick(
+            "Bloques Core managed a EXCLUIR (marcado = fuera de CLAUDE.md)",
+            "Core managed blocks to EXCLUDE (checked = omitted from CLAUDE.md)",
+        )
+    }
+
+    /// `blocksUpdated(values)`.
+    #[must_use]
+    pub fn blocks_updated(self, values: &str) -> String {
+        format!("blocks.exclude → {values}")
+    }
+
+    /// `blocksCleared`.
+    #[must_use]
+    pub fn blocks_cleared(self) -> &'static str {
+        self.pick(
+            "blocks.exclude limpio — se renderizan todos los bloques Core",
+            "blocks.exclude cleared — all Core blocks render",
+        )
+    }
+
+    /// `blocksRenderHint`.
+    #[must_use]
+    pub fn blocks_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' o 'navori sync' para aplicar (los bloques excluidos se eliminan).",
+            "Run 'navori render --apply' or 'navori sync' to apply (excluded blocks are removed).",
+        )
+    }
+}
+
+/// The R4 error of a `configure` subcommand with no flag that answers its question (`plugins`,
+/// `engines`, `blocks`): no terminal to ask on. New in the port: the TS reads the closed input.
+#[must_use]
+pub fn configure_needs_terminal(lang: Lang, sub: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: 'configure {sub}' necesita una terminal (no tiene un flag que responda)"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: 'configure {sub}' needs a terminal (it has no flag that answers)"
+        ),
+    }
 }

@@ -5,8 +5,10 @@
 //! as `loadOrExit` does; an invalid config, a malformed argv and anything else is handed to the TS
 //! before any output, question or effect (B1). A value the argv does not carry is asked natively
 //! with the TS's question; without a terminal the run exits 1 naming what answers it (spec 0067
-//! R4, an approved divergence: the TS would read the closed input). `plugins`, `engines`,
-//! `blocks` and `migrate` are not here yet and keep delegating.
+//! R4, an approved divergence: the TS would read the closed input). `plugins`, `engines` and
+//! `blocks` (spec 0079 M3) are multiselects with no flag: without a terminal they exit 1 saying
+//! the subcommand needs one, and none of them renders. `migrate` is not here yet and keeps
+//! delegating.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -17,21 +19,27 @@ use navori_core::config::{self, Config};
 use navori_core::configure::{Edit, persist};
 use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::i18n::{self, Configure};
+use navori_core::init::wizard::ENGINE_OPTIONS;
 use navori_core::js_json::{JsObject, JsValue};
 use navori_core::manifest::Command;
 use navori_core::render::context::Lang;
+use navori_core::render::plan::EXCLUDABLE_BLOCK_IDS;
+use navori_core::render::plugins::{PluginLoadError, bundled_plugin_ids, load_plugin};
 use navori_core::render::report::Clack;
 
-use crate::clack::{paint, stdout_colors};
+use crate::clack::{brand, paint, sgr, stdout_colors};
 use crate::native_io::{Output, member};
-use crate::prompt::{self, Answer, Ask, PromptError, Terminal, TextSpec};
+use crate::prompt::{self, Answer, Ask, Opt, PromptError, Terminal, TextSpec};
 use crate::render::resolve;
 use crate::{NativeCall, Outcome};
 
 /// `tscCommandFor(null)`: the suggestion of the fast gate when the config has none.
 const FAST_SUGGESTION: &str = "pnpm tsc --noEmit";
 
-/// A setter this module runs.
+/// The always-on plugin: it ships with navori and cannot be disabled (#68).
+const ENGRAM_ID: &str = "engram";
+
+/// A subcommand this module runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Sub {
     /// `configure quality-gate`.
@@ -44,15 +52,24 @@ pub enum Sub {
     PrTarget,
     /// `configure workspace`.
     Workspace,
+    /// `configure plugins`.
+    Plugins,
+    /// `configure engines`.
+    Engines,
+    /// `configure blocks`.
+    Blocks,
 }
 
 impl Sub {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 8] = [
         Self::QualityGate,
         Self::Language,
         Self::BranchBase,
         Self::PrTarget,
         Self::Workspace,
+        Self::Plugins,
+        Self::Engines,
+        Self::Blocks,
     ];
 
     /// The subcommand token.
@@ -64,12 +81,18 @@ impl Sub {
             Self::BranchBase => "branch-base",
             Self::PrTarget => "pr-target",
             Self::Workspace => "workspace",
+            Self::Plugins => "plugins",
+            Self::Engines => "engines",
+            Self::Blocks => "blocks",
         }
     }
 
     /// Whether the subcommand takes the optional positional `value`.
     const fn positional(self) -> bool {
-        !matches!(self, Self::QualityGate)
+        !matches!(
+            self,
+            Self::QualityGate | Self::Plugins | Self::Engines | Self::Blocks
+        )
     }
 }
 
@@ -218,6 +241,24 @@ pub fn run_workspace(call: &NativeCall<'_>) -> Outcome {
     run(call)
 }
 
+/// The native `configure plugins`.
+#[must_use]
+pub fn run_plugins(call: &NativeCall<'_>) -> Outcome {
+    run(call)
+}
+
+/// The native `configure engines`.
+#[must_use]
+pub fn run_engines(call: &NativeCall<'_>) -> Outcome {
+    run(call)
+}
+
+/// The native `configure blocks`.
+#[must_use]
+pub fn run_blocks(call: &NativeCall<'_>) -> Outcome {
+    run(call)
+}
+
 fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
         return Outcome::Delegate;
@@ -244,6 +285,17 @@ struct Run<'a> {
     colors: bool,
     ask: &'a mut dyn Ask,
     out: Output,
+    /// `configure plugins`: the options the bundled plugins give, loaded before any output.
+    plugin_options: Vec<PluginOption>,
+}
+
+/// One row of the `plugins` multiselect.
+struct PluginOption {
+    id: String,
+    /// `${manifest.name} (${id})`.
+    label: String,
+    /// `manifest.description`.
+    hint: String,
 }
 
 /// `configureCommand.run` for one setter. `Err` is a delegation, always before any output, effect
@@ -289,10 +341,22 @@ fn execute(
     if args.sub == Sub::Workspace && !workspace_is_plain(&text) {
         return delegate();
     }
+    let plugin_options = if args.sub == Sub::Plugins {
+        let Some(options) = plugin_options() else {
+            return delegate();
+        };
+        options
+    } else {
+        Vec::new()
+    };
+    // A string the file holds that a Rust `String` cannot (a lone surrogate) would be dropped.
+    if !lossless(&config, args.sub) {
+        return delegate();
+    }
     let tr = Configure(config.lang());
     let clack = Clack::from_env();
     let out = Output {
-        stdout: clack.intro(&format!("navori configure {}", args.sub.name())),
+        stdout: clack.intro(&brand(colors, &format!("configure {}", args.sub.name()))),
         stderr: warnings(&config),
         code: 0,
     };
@@ -306,12 +370,58 @@ fn execute(
         colors,
         ask,
         out,
+        plugin_options,
     };
     match run.sub() {
         Ok(()) => {}
         Err((halt, flag)) => run.halt(halt, flag),
     }
     Ok(run.out)
+}
+
+/// `listKnownPluginIds` + `loadPlugin`, a plugin that fails to load skipped. `None` when the TS
+/// might load one Rust does not reproduce, or a manifest field is not a string.
+fn plugin_options() -> Option<Vec<PluginOption>> {
+    let mut options = Vec::new();
+    for id in bundled_plugin_ids() {
+        let plugin = match load_plugin(&id) {
+            Ok(plugin) => plugin,
+            Err(PluginLoadError::NotFound) => continue,
+            Err(PluginLoadError::Delegate) => return None,
+        };
+        let field = |key: &str| match member(Some(&plugin.manifest), key) {
+            Some(JsValue::String(text)) => text.to_rust(),
+            _ => None,
+        };
+        options.push(PluginOption {
+            label: format!("{} ({id})", field("name")?),
+            hint: field("description")?,
+            id,
+        });
+    }
+    Some(options)
+}
+
+/// Every string `sub` reads off the config is representable as a Rust `String`.
+fn lossless(config: &Config, sub: Sub) -> bool {
+    let strings = |value: Option<&JsValue>| match value {
+        Some(JsValue::Array(items)) => items
+            .iter()
+            .all(|item| matches!(item, JsValue::String(text) if text.to_rust().is_some())),
+        _ => true,
+    };
+    match sub {
+        Sub::Plugins => match member(Some(&config.data), "plugins") {
+            Some(JsValue::Object(plugins)) => plugins
+                .entries()
+                .iter()
+                .all(|(key, _)| key.to_rust().is_some()),
+            _ => true,
+        },
+        Sub::Engines => strings(member(Some(&config.data), "engines")),
+        Sub::Blocks => strings(member(member(Some(&config.data), "blocks"), "exclude")),
+        _ => true,
+    }
 }
 
 /// `raw.workspace` is absent or a string, so the TS's `as string | undefined` holds.
@@ -347,11 +457,13 @@ impl Run<'_> {
                 .stdout
                 .push_str(&self.clack.cancel(self.tr.cancelled())),
             Halt::NoTerminal => {
-                self.out.stdout.push_str(
-                    &self
-                        .clack
-                        .cancel(&i18n::prompt_not_interactive(self.lang(), answers)),
-                );
+                // No flag answers `plugins`, `engines` or `blocks`.
+                let message = if answers.is_empty() {
+                    i18n::configure_needs_terminal(self.lang(), self.args.sub.name())
+                } else {
+                    i18n::prompt_not_interactive(self.lang(), answers)
+                };
+                self.out.stdout.push_str(&self.clack.cancel(&message));
                 self.out.code = 1;
             }
             Halt::Terminal(error) => {
@@ -391,6 +503,9 @@ impl Run<'_> {
             Sub::BranchBase => self.branch_base(),
             Sub::PrTarget => self.pr_target(),
             Sub::Workspace => self.workspace(),
+            Sub::Plugins => self.plugins(),
+            Sub::Engines => self.engines(),
+            Sub::Blocks => self.blocks(),
         }
     }
 
@@ -548,9 +663,12 @@ impl Run<'_> {
                 .stdout
                 .push_str(&self.clack.success(&tr.pr_target_updated(&value)));
             if base.as_deref() == Some(value.as_str()) {
-                self.out
-                    .stdout
-                    .push_str(&self.clack.message(&tr.pr_target_same(&value)));
+                self.out.stdout.push_str(&self.clack.message(&sgr(
+                    self.colors,
+                    "2",
+                    "22",
+                    &tr.pr_target_same(&value),
+                )));
             }
             self.outro(tr.pr_target_render_hint());
         }
@@ -609,6 +727,210 @@ impl Run<'_> {
         }
         Ok(())
     }
+
+    /// The strings of an array member of the validated config, in order.
+    fn strings_at(&self, path: &[&str]) -> Vec<String> {
+        let mut at = Some(&self.config.data);
+        for key in path {
+            at = member(at, key);
+        }
+        match at {
+            Some(JsValue::Array(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    JsValue::String(text) => text.to_rust(),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `Object.entries(config.plugins ?? {})` as `(id, enabled)`, in JS enumeration order.
+    fn plugin_entries(&self) -> Vec<(String, bool)> {
+        match member(Some(&self.config.data), "plugins") {
+            Some(JsValue::Object(plugins)) => plugins
+                .ordered()
+                .into_iter()
+                .filter_map(|(key, value)| {
+                    let enabled =
+                        matches!(member(Some(value), "enabled"), Some(JsValue::Bool(true)));
+                    key.to_rust().map(|id| (id, enabled))
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn plugins(&mut self) -> Flow {
+        let tr = self.tr;
+        let current = self.plugin_entries();
+        let enabled_now: Vec<String> = current
+            .iter()
+            .filter(|(_, enabled)| *enabled)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let offered = std::mem::take(&mut self.plugin_options);
+        let options: Vec<Opt<'_>> = offered
+            .iter()
+            .map(|option| Opt {
+                value: &option.id,
+                label: &option.label,
+                hint: Some(option.hint.as_str()).filter(|hint| !hint.is_empty()),
+            })
+            .collect();
+        let initial: Vec<&str> = enabled_now.iter().map(String::as_str).collect();
+        self.flush();
+        let mut selected =
+            answer(
+                self.ask
+                    .multiselect(tr.plugins_prompt(), &options, &initial, false),
+            )
+            .map_err(|halt| (halt, ""))?;
+        dedup(&mut selected);
+        // Engram is always on (#68): forced back in even if it was deselected.
+        let forced_engram = enabled_now.iter().any(|id| id == ENGRAM_ID)
+            && !selected.iter().any(|id| id == ENGRAM_ID);
+        if forced_engram {
+            selected.push(ENGRAM_ID.to_owned());
+        }
+        // A deselected plugin becomes `enabled: false`, not dropped: the next render needs the
+        // entry to strip its managed blocks (#80).
+        let mut plugins = JsObject::new();
+        for id in current.iter().map(|(id, _)| id).chain(selected.iter()) {
+            let mut entry = JsObject::new();
+            entry.insert("enabled", JsValue::Bool(selected.contains(id)));
+            plugins.insert(id.as_str(), JsValue::Object(entry));
+        }
+        if !self.save(Edit::Set("plugins", JsValue::Object(plugins))) {
+            return Ok(());
+        }
+        let added: Vec<&str> = selected
+            .iter()
+            .filter(|id| !enabled_now.contains(id))
+            .map(String::as_str)
+            .collect();
+        let removed: Vec<&str> = enabled_now
+            .iter()
+            .filter(|id| !selected.contains(id))
+            .map(String::as_str)
+            .collect();
+        if !added.is_empty() {
+            self.out
+                .stdout
+                .push_str(&self.clack.success(&tr.enabled(&added.join(", "))));
+        }
+        if !removed.is_empty() {
+            self.out
+                .stdout
+                .push_str(&self.clack.warn(&tr.disabled(&removed.join(", "))));
+        }
+        if forced_engram {
+            self.out
+                .stdout
+                .push_str(&self.clack.warn(tr.engram_always_on()));
+        }
+        if added.is_empty() && removed.is_empty() && !forced_engram {
+            self.out.stdout.push_str(&self.clack.info(tr.no_changes()));
+        }
+        self.outro(tr.render_or_sync_hint());
+        Ok(())
+    }
+
+    fn engines(&mut self) -> Flow {
+        let tr = self.tr;
+        let current = self.strings_at(&["engines"]);
+        let options: Vec<Opt<'_>> = ENGINE_OPTIONS
+            .iter()
+            .map(|(value, label)| Opt {
+                value,
+                label,
+                hint: None,
+            })
+            .collect();
+        let initial: Vec<&str> = current.iter().map(String::as_str).collect();
+        self.flush();
+        let selected = answer(
+            self.ask
+                .multiselect(tr.engines_prompt(), &options, &initial, true),
+        )
+        .map_err(|halt| (halt, ""))?;
+        let values = selected.iter().map(|id| JsValue::string(id)).collect();
+        if self.save(Edit::Set("engines", JsValue::Array(values))) {
+            self.out.stdout.push_str(
+                &self
+                    .clack
+                    .success(&tr.engines_updated(&selected.join(", "))),
+            );
+            self.outro(tr.done());
+        }
+        Ok(())
+    }
+
+    fn blocks(&mut self) -> Flow {
+        let tr = self.tr;
+        let mut current = self.strings_at(&["blocks", "exclude"]);
+        dedup(&mut current);
+        let options: Vec<Opt<'_>> = EXCLUDABLE_BLOCK_IDS
+            .iter()
+            .map(|id| Opt {
+                value: id,
+                label: id,
+                hint: None,
+            })
+            .collect();
+        let initial: Vec<&str> = current
+            .iter()
+            .map(String::as_str)
+            .filter(|id| EXCLUDABLE_BLOCK_IDS.contains(id))
+            .collect();
+        self.flush();
+        let mut exclude =
+            answer(
+                self.ask
+                    .multiselect(tr.blocks_prompt(), &options, &initial, false),
+            )
+            .map_err(|halt| (halt, ""))?;
+        // The ids the multiselect did not offer (a non-excludable block, one from a newer navori)
+        // are the user's intent: kept.
+        exclude.extend(
+            current
+                .iter()
+                .filter(|id| !EXCLUDABLE_BLOCK_IDS.contains(&id.as_str()))
+                .cloned(),
+        );
+        dedup(&mut exclude);
+        let edit = if exclude.is_empty() {
+            Edit::Unset("blocks")
+        } else {
+            let mut blocks = JsObject::new();
+            let ids = exclude.iter().map(|id| JsValue::string(id)).collect();
+            blocks.insert("exclude", JsValue::Array(ids));
+            Edit::Set("blocks", JsValue::Object(blocks))
+        };
+        if self.save(edit) {
+            let line = if exclude.is_empty() {
+                self.clack.info(tr.blocks_cleared())
+            } else {
+                self.clack.success(&tr.blocks_updated(&exclude.join(", ")))
+            };
+            self.out.stdout.push_str(&line);
+            self.outro(tr.blocks_render_hint());
+        }
+        Ok(())
+    }
+}
+
+/// `[...new Set(values)]`: the first occurrence of each value, in order.
+fn dedup(values: &mut Vec<String>) {
+    let mut seen: Vec<String> = Vec::new();
+    values.retain(|value| {
+        let fresh = !seen.contains(value);
+        if fresh {
+            seen.push(value.clone());
+        }
+        fresh
+    });
 }
 
 #[cfg(test)]
