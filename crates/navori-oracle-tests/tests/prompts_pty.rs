@@ -885,6 +885,10 @@ fn init_with(
     args: &[&str],
     script: &[(&str, &[u8])],
 ) -> InitRun {
+    // The inputs the pinned TS answers differently stay out of these cases: every run has a
+    // terminal (never a piped stdin) and a repo whose render the native port plans.
+    assert!(support::declared("init-wizard-no-tty"));
+    assert!(support::declared("init-wizard-render-unmodeled"));
     let world = World::new("init", side);
     fs::write(
         world.repo().join("package.json"),
@@ -1183,8 +1187,14 @@ fn init_wizard_replace_with_render_matches_the_ts() {
         (PROJECT_Q, DOWN_ENTER),
         (RENDER_Q, b"y"),
     ];
-    let ts = init_with(Side::Ts, &foreign_harness_plain, &[], &script);
-    let rust = init_with(Side::Rust, &foreign_harness_plain, &[], &script);
+    // Live worktrees under `.claude/worktrees` are the input the pinned TS answers differently.
+    let setup: &dyn Fn(&World) = if support::declared("init-replace-keeps-worktrees") {
+        &foreign_harness_plain
+    } else {
+        &foreign_harness
+    };
+    let ts = init_with(Side::Ts, setup, &[], &script);
+    let rust = init_with(Side::Rust, setup, &[], &script);
     assert_eq!(
         (rust.code, &rust.tree),
         (ts.code, &ts.tree),
