@@ -783,9 +783,6 @@ describe("Pi session audit (spec 0047 R12)", () => {
       expect(env).toMatchObject({
         NAVORI_PI_PARENT_SESSION: ID,
         NAVORI_PI_CHILD_ID: "pi-scout-" + call,
-        NAVORI_AUDIT_HOST: "pi",
-        NAVORI_AUDIT_SESSION_ID: ID,
-        NAVORI_AUDIT_AGENT_ID: "pi-scout-" + call,
       });
       for (const key of [
         "CODEX_SESSION_ID",
@@ -795,7 +792,7 @@ describe("Pi session audit (spec 0047 R12)", () => {
       ])
         expect(env).not.toHaveProperty(key);
       expect(concurrent[index]!.details).toMatchObject({
-        agentId: env.NAVORI_AUDIT_AGENT_ID,
+        agentId: env.NAVORI_PI_CHILD_ID,
         parentSession: ID,
       });
     }

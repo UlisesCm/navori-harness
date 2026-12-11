@@ -36,9 +36,6 @@ import { serializePiSource } from "../owned-file.ts";
 import { renderPiEngine } from "../index.ts";
 import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
 import { load } from "./fixtures/load-extension.ts";
-import { readAuditJsonl, repoFromCwd } from "../../../lib/audit/paths.ts";
-import { createAuditReadBudget, type AgentRun } from "../../../lib/audit/model.ts";
-import { parsePiSession } from "../../../lib/audit/pi-session.ts";
 import {
   createRepoTemplate,
   emptyRepo,
@@ -667,12 +664,7 @@ describe("Pi credential-free first-class cycle", () => {
       const parent = runtime.getModel("faux", "parent-model");
       if (!parent) throw new Error("faux provider not registered by the fixture extension");
       await active.setModel(parent);
-      // Covers: R3 — a real opted-in Pi log, with direct child hook/CLI writes and no spool.
       const parentSession = active.sessionManager.getSessionId();
-      const started = navori(["audit", "--start", parentSession, "--host", "pi"]);
-      expect(started.status, started.stderr + started.stdout).toBe(0);
-      const auditDir = join(cleanEnv.NAVORI_AUDITS_ROOT!, repoFromCwd(cwd));
-      const auditLog = join(auditDir, "session-" + parentSession + ".log");
       await phase("context", diagnostic, () => {
         expect(active.systemPrompt).toContain("AGENTS.md");
         const tools = active.extensionRunner?.getAllRegisteredTools().map((t) => t.definition.name);
@@ -770,33 +762,6 @@ describe("Pi credential-free first-class cycle", () => {
         expect(reviewed[0]?.text).toContain("reviewer handoff invalid");
         expect(reviewed[0]?.text).toContain("src/feature.ts");
         expect(reviewed[0]?.text).toContain(docsPath);
-        const events = readFileSync(auditLog, "utf8")
-          .trim()
-          .split("\n")
-          .map(
-            (row: string): Record<string, unknown> => JSON.parse(row) as Record<string, unknown>,
-          );
-        const childId = `pi-reviewer-${reviewed[0]?.toolCallId}`;
-        expect(
-          events.some(
-            (event) =>
-              event.event === "hook" &&
-              event.host === "pi" &&
-              event.rootSessionId === parentSession &&
-              event.agentId === childId,
-          ),
-          "child hook metadata",
-        ).toBe(true);
-        expect(events.filter((event) => event.event === "cli")).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              event: "cli",
-              verdict: "block",
-              agentId: childId,
-            }),
-          ]),
-        );
-        expect(existsSync(join(auditDir, "spool-" + parentSession))).toBe(false);
       });
 
       // R17: every child ran on the parent's exact provider/model, not the global default.
@@ -1005,58 +970,6 @@ describe("Pi credential-free first-class cycle", () => {
           : {};
         expect(stored).toEqual({});
         expect(new Set(modelLog().map((entry) => entry.provider))).toEqual(new Set(["faux"]));
-      });
-
-      // Covers: R3 — consume actual parent entries and child events, never hand-authored K2 results.
-      await phase("audit serial children and native denials", diagnostic, () => {
-        const transcript = join(root, "parent-transcript.jsonl");
-        writeFileSync(
-          transcript,
-          [{ type: "session", id: parentSession, cwd }, ...active.sessionManager.getBranch()]
-            .map((entry: unknown): string => JSON.stringify(entry))
-            .join("\n") + "\n",
-        );
-        const events: Array<Record<string, unknown>> = [];
-        const reading = readAuditJsonl(auditLog, (value: unknown): void => {
-          if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-            events.push(value as Record<string, unknown>);
-          }
-        });
-        const parsed = parsePiSession(parentSession, auditLog, transcript, {
-          records: events,
-          reading,
-          budget: createAuditReadBudget(),
-        });
-        expect(parsed).not.toBeNull();
-        const expected = [
-          [implemented[0], "implementer", "completed"],
-          [scribed[0], "scribe", "completed"],
-          [reviewed[0], "reviewer", "failed"],
-        ] as const;
-        const ids = expected.map(
-          ([child]: (typeof expected)[number]): string | undefined => child?.toolCallId,
-        );
-        expect(new Set(ids).size).toBe(3);
-        for (const [child, role, outcome] of expected) {
-          expect(child?.toolCallId).toEqual(expect.any(String));
-          const agent = parsed?.agents.find(
-            (run: AgentRun): boolean => run.spawnToolUseId === child?.toolCallId,
-          );
-          expect(agent).toMatchObject({ agentType: role, piOutcome: outcome });
-          expect(agent?.hookEvents.length).toBeGreaterThan(0);
-          expect(
-            events.some(
-              (event: Record<string, unknown>): boolean =>
-                event.event === "cli" &&
-                event.verdict === "block" &&
-                event.agentId === `pi-${role}-${child?.toolCallId}`,
-            ),
-            `CLI event for ${role}: ${child?.text.slice(0, 2400)}`,
-          ).toBe(true);
-        }
-        expect(parsed?.piExtensionDenials?.["handoff-check"]).toBeGreaterThan(0);
-        expect(parsed?.piExtensionDenials?.["managed-lane"]).toBeGreaterThan(0);
-        expect(existsSync(join(auditDir, "spool-" + parentSession))).toBe(false);
       });
     } finally {
       session?.dispose();

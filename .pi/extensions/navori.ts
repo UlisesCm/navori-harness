@@ -1,7 +1,7 @@
-// navori:managed-file id="pi-extension" hash="0bf95f6e5d5d84b27f2e9a94d6c1be05b57c7d0b61cf03c9059d00f56de7d473"
+// navori:managed-file id="pi-extension" hash="b5f1d494d5921afddf0b67f1e07eb586d6de12d6231ccf97eca03e6b3387c9bc"
 import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, unlinkSync } from "node:fs";
-import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@earendil-works/pi-ai";
 import { VERSION, defineTool, getShellConfig, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
