@@ -30,6 +30,22 @@ payload_load() { :; }
 payload_load
 cmd=$(extract_cmd)
 # navori:include hook-input
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
+navori_audit_ran_gate=0
+navori_audit_skip_reason=""
+navori_audit_ask_reason=""
+navori_audit_block_reason=""
+navori_audit_allow_reason=""
+navori_audit_signal=""
 # navori:include gate-ask
 
 # Detect the project's REAL package manager from lockfiles / package.json, so a

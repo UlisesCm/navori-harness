@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:93f811c5495dd8426d905bc1876bc720e1a76afe79d662c99a714daa63ea6af3 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
-# navori:managed start id="guard-destructive-base" hash="5b390eb9" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:84f89439bb2f42aac5a18707349f2149a8bba73f5544bd56d14890261f15dd69 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
+# navori:managed start id="guard-destructive-base" hash="e9ab7fee" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -451,6 +451,16 @@ nv_is_spawn_tool() {
 # Codex) is unaffected in practice — Codex does not honor `additionalContext`
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
 
 # The exit trap answers a remembered Pi `ask` rule and reaps the watchdog. It is a trap, NOT a
 # call at the end of the file: this hook's managed block ends before its `navori:user-section`,

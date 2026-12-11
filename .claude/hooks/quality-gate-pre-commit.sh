@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:ac6938bf9d8c8d463660b215001d812ec1d749a1a0d6974fcdb702c0c18e9d4e impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
-# navori:managed start id="qg-pre-commit-base" hash="c44975bc" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:b7013ae4a5d3d583ac8e5d28e791ff81a7d8d4fe5c92296820c107d5250df975 impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
+# navori:managed start id="qg-pre-commit-base" hash="afb3993d" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -431,6 +431,22 @@ nv_is_spawn_tool() {
 # Codex) is unaffected in practice — Codex does not honor `additionalContext`
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
+navori_audit_ran_gate=0
+navori_audit_skip_reason=""
+navori_audit_ask_reason=""
+navori_audit_block_reason=""
+navori_audit_allow_reason=""
+navori_audit_signal=""
 # Can this gate hand a no-verdict outcome to the user instead of blocking?
 # Inlined at render time (see lib/render/hook-includes.ts). Decides only; the
 # JSON that speaks to the host stays in each script (partials never carry host

@@ -160,7 +160,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:c60fe2e1eed790218bda5935c045897ae0a184b4c65306d73ec93569130f3b68",
+        "guard-destructive-base": "sha256:be3d788bf432043a08d7d673e7edb15adffc54bb1654e89deeb895db6f70056f",
         "tgrep-search-lane": "sha256:e51fd9e175e913ea598a6765c34fd45716f272ad0e631c8317f5365037bc00fe"
       },
       "deps": {
@@ -183,7 +183,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "qg-pre-commit-base": "sha256:dc3f27cc76abde7dcc3977efb43191b09921cf7beebbcdb7a197a98506ef6e03"
+        "qg-pre-commit-base": "sha256:4da6e3dbb5f859afc817dea0b78e939d8a6af6af375cb9c546cb567ff92686de"
       },
       "impl": "sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20"
     },

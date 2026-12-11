@@ -50,6 +50,16 @@ cmd=$(extract_cmd)
 # identical to what this guard read before) and the git toplevel resolved
 # from the payload's `cwd` under Codex — see the absolute-prefix arm below.
 # navori:include hook-input
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
 
 # The exit trap answers a remembered Pi `ask` rule and reaps the watchdog. It is a trap, NOT a
 # call at the end of the file: this hook's managed block ends before its `navori:user-section`,
