@@ -342,7 +342,11 @@ fn child(project: &Path) -> TestResult {
         native(claude, &active, Mode::Rust, &case);
         shell(claude, &case)?;
         native(claude, &manifest("shadow")?, Mode::Auto, &case);
-        assert_eq!(spool_events(&spool)?, Vec::<serde_json::Value>::new(), "{command}");
+        assert_eq!(
+            spool_events(&spool)?,
+            Vec::<serde_json::Value>::new(),
+            "{command}"
+        );
     }
     Ok(())
 }
