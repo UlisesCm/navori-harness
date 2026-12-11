@@ -5,19 +5,17 @@
 //! - enabled monorepo workspaces (every scan recurses into them);
 //! - Codex configured with a `.codex/` directory (`scanCodexHealth` reads its TOML and hook
 //!   modes, not ported);
-//! - a `.claude/settings.json` that cannot be read or parsed (the corrupted-settings report
-//!   carries the JS exception message);
 //! - a preset the loader delegates, and text that is not UTF-8.
 
 use std::path::Path;
 
 use crate::config::Config;
 use crate::diagnose::health::{
-    DuplicateMarker, MissingPlugin, Unmodeled, collect_missing_plugins, configured_engines,
-    read_rendered_text, read_text, scan_duplicate_markers,
+    DuplicateMarker, JsonFile, MissingPlugin, Unmodeled, collect_missing_plugins,
+    configured_engines, read_json_file, read_rendered_text, scan_duplicate_markers,
 };
 use crate::diagnose::native_hooks::{NativeHooksReport, scan_native_hooks};
-use crate::js_json::{self, JsValue};
+use crate::js_json::JsValue;
 use crate::posix::js_trim;
 use crate::process::{Env, ProcessRunner};
 use crate::render::assets;
@@ -46,6 +44,15 @@ pub struct MissingPresetFile {
     pub path: String,
 }
 
+/// `CorruptedSettingsReport`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorruptedSettings {
+    /// Always `.claude/settings.json`.
+    pub path: String,
+    /// Why it does not parse. Human text, not contract: the runtime's own message differs.
+    pub error: String,
+}
+
 /// `HealthVerdict`, without the branches the native subset delegates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HealthVerdict {
@@ -53,6 +60,8 @@ pub struct HealthVerdict {
     pub ok: bool,
     /// `missingPlugins`.
     pub missing_plugins: Vec<MissingPlugin>,
+    /// `corruptedSettings`: a `.claude/settings.json` that cannot be read or parsed.
+    pub corrupted_settings: Vec<CorruptedSettings>,
     /// `missingInvariants`.
     pub missing_invariants: Vec<MissingInvariant>,
     /// A declared preset that resolves to nothing.
@@ -99,17 +108,20 @@ fn preset_id(config: &JsValue) -> Result<String, Unmodeled> {
     text_field(config, "preset")
 }
 
-/// `scanCorruptedSettings` restricted to a readable, parseable file; anything else delegates.
-fn check_settings(cwd: &Path) -> Result<(), Unmodeled> {
+/// `scanCorruptedSettings`: `.claude/settings.json` that exists but throws on read or parse (bad
+/// JSON, a BOM, a directory, no permission).
+fn scan_corrupted_settings(cwd: &Path) -> Result<Vec<CorruptedSettings>, Unmodeled> {
     let path = cwd.join(".claude/settings.json");
     if !path.exists() {
-        return Ok(());
+        return Ok(Vec::new());
     }
-    let text = read_text(&path)?.ok_or(Unmodeled)?;
-    if text.starts_with('\u{feff}') {
-        return Err(Unmodeled);
-    }
-    js_json::parse(&text).map(|_| ()).ok_or(Unmodeled)
+    Ok(match read_json_file(&path)? {
+        JsonFile::Parsed(_) => Vec::new(),
+        JsonFile::Broken(error) => vec![CorruptedSettings {
+            path: ".claude/settings.json".to_owned(),
+            error,
+        }],
+    })
 }
 
 /// `missingInvariantsAt(cwd, config, "", false)`.
@@ -226,9 +238,8 @@ pub fn compute_health_verdict(
     if engines.iter().any(|e| e == "codex") && cwd.join(".codex").exists() {
         return Err(Unmodeled);
     }
-    check_settings(cwd)?;
-
     let missing_plugins = collect_missing_plugins(plugins);
+    let corrupted_settings = scan_corrupted_settings(cwd)?;
     let missing_invariants = scan_missing_invariants(cwd, config, &engines, plugins)?;
     let preset = preset_id(&config.data)?;
     let missing_preset = (preset != "custom"
@@ -244,6 +255,7 @@ pub fn compute_health_verdict(
         .as_ref()
         .is_none_or(|report| report.errors == 0)
         && missing_plugins.is_empty()
+        && corrupted_settings.is_empty()
         && missing_invariants.is_empty()
         && missing_preset.is_none()
         && missing_preset_files.is_empty()
@@ -251,6 +263,7 @@ pub fn compute_health_verdict(
     Ok(HealthVerdict {
         ok,
         missing_plugins,
+        corrupted_settings,
         missing_invariants,
         missing_preset,
         missing_preset_files,
@@ -262,6 +275,7 @@ pub fn compute_health_verdict(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::js_json;
     use crate::process::RealRunner;
 
     fn config(text: &str) -> Result<Config, Unmodeled> {
@@ -346,13 +360,54 @@ mod tests {
             compute_health_verdict(&dir, &codex, &none, &RealRunner, &[]),
             Err(Unmodeled)
         );
-        let _ = std::fs::create_dir_all(dir.join(".claude"));
-        let _ = std::fs::write(dir.join(".claude/settings.json"), "{");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_settings_file_that_does_not_read_or_parse_fails_the_verdict() -> Result<(), Unmodeled> {
+        let dir = temp("settings");
+        let none = PluginsLoadResult::default();
         let claude = config(r#"{"engines":["claude"],"preset":"custom"}"#)?;
-        assert_eq!(
-            compute_health_verdict(&dir, &claude, &none, &RealRunner, &[]),
-            Err(Unmodeled)
-        );
+        let verdict = |dir: &Path| compute_health_verdict(dir, &claude, &none, &RealRunner, &[]);
+        let _ = std::fs::create_dir_all(dir.join(".claude"));
+        // absent: healthy
+        assert!(verdict(&dir)?.corrupted_settings.is_empty());
+        let settings = dir.join(".claude/settings.json");
+        let broken: [(&[u8], &str); 5] = [
+            (b"{ not json", "bad JSON"),
+            (b"", "empty"),
+            (b"\xEF\xBB\xBF{}", "BOM"),
+            (b"{\"a\":1,}", "trailing comma"),
+            (b"{\"a\":\"x", "unterminated"),
+        ];
+        for (bytes, what) in broken {
+            let _ = std::fs::write(&settings, bytes);
+            let found = verdict(&dir)?;
+            assert!(!found.ok, "{what}");
+            assert_eq!(found.corrupted_settings.len(), 1, "{what}");
+            assert_eq!(found.corrupted_settings[0].path, ".claude/settings.json");
+        }
+        // a directory in its place is a read error
+        let _ = std::fs::remove_file(&settings);
+        let _ = std::fs::create_dir_all(&settings);
+        let found = verdict(&dir)?;
+        assert!(!found.ok);
+        assert!(found.corrupted_settings[0].error.starts_with("EISDIR"));
+        let _ = std::fs::remove_dir_all(&settings);
+        // valid JSON, also with bytes that are not UTF-8 inside a string (decoded lossily)
+        for good in [&b"{}"[..], b"{\"a\":\"\xFF\"}", b" [1, 2] "] {
+            let _ = std::fs::write(&settings, good);
+            let found = verdict(&dir)?;
+            assert!(found.corrupted_settings.is_empty());
+            assert!(found.ok);
+        }
+        // JSON.parse accepts what serde cannot: stays delegated, never "corrupt"
+        for unmodeled in [&b"{\"a\":\"\\ud800\"}"[..], b"{\"__proto__\":1}"] {
+            let _ = std::fs::write(&settings, unmodeled);
+            assert_eq!(verdict(&dir), Err(Unmodeled));
+        }
         let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     }

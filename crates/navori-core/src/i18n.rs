@@ -2572,6 +2572,16 @@ impl Doctor {
         }
     }
 
+    /// `doctor.mcpCoherenceUnparseable`.
+    #[must_use]
+    pub fn mcp_coherence_unparseable(self, a: &str) -> String {
+        if self.es() {
+            format!("— .mcp.json no parsea: {a}")
+        } else {
+            format!("— .mcp.json doesn't parse: {a}")
+        }
+    }
+
     /// `doctor.mcpCoherenceMissingEntry`.
     #[must_use]
     pub fn mcp_coherence_missing_entry(self) -> &'static str {

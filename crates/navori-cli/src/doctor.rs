@@ -16,7 +16,7 @@
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: monorepo
-//!   workspaces, a Codex repo with `.codex/`, and an unreadable or corrupted `settings.json`);
+//!   workspaces and a Codex repo with `.codex/`);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
 //!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
 //!   registry under the specs dir);
@@ -813,8 +813,24 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         );
     }
 
-    // `corruptedSettings` is always empty here: `compute_health_verdict` delegates on a
-    // `settings.json` it cannot read or parse.
+    if !verdict.corrupted_settings.is_empty() {
+        let rows = verdict
+            .corrupted_settings
+            .iter()
+            .map(|c| {
+                format!(
+                    "  {fail} {}  {}",
+                    c.path,
+                    td.corrupted_settings_row(&c.error)
+                )
+            })
+            .collect();
+        clack.log(
+            Symbol::Error,
+            &td.corrupted_settings(&verdict.corrupted_settings.len().to_string(), &lines(rows)),
+        );
+    }
+
     if !verdict.missing_invariants.is_empty() {
         let rows = verdict
             .missing_invariants
@@ -1576,6 +1592,9 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             .mcp
             .iter()
             .map(|issue| match issue {
+                McpCoherenceIssue::Unparseable { plugin_id, detail } => {
+                    row(FAIL, plugin_id, &td.mcp_coherence_unparseable(detail))
+                }
                 McpCoherenceIssue::MissingEntry { plugin_id } => {
                     row(FAIL, plugin_id, td.mcp_coherence_missing_entry())
                 }

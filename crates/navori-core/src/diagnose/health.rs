@@ -294,6 +294,45 @@ pub fn read_text(path: &Path) -> Result<Option<String>, Unmodeled> {
     }
 }
 
+/// What `JSON.parse(readFileSync(path, "utf-8"))` yields for a file that exists.
+#[derive(Debug, Clone, PartialEq)]
+pub enum JsonFile {
+    /// The parsed document.
+    Parsed(JsValue),
+    /// The read or the parse throws. The message is this port's, not the runtime's: the human
+    /// text of a corrupt file is not contract.
+    Broken(String),
+}
+
+/// Reads a JSON file as `JSON.parse(readFileSync(path, "utf-8"))` does: bytes decode lossily (a
+/// BOM stays and then fails the parse), a directory or an unreadable file is a thrown error.
+///
+/// # Errors
+/// A read failure other than a directory or a denied permission, and a text this port cannot
+/// parse although `JSON.parse` may accept it.
+pub fn read_json_file(path: &Path) -> Result<JsonFile, Unmodeled> {
+    if path.is_dir() {
+        return Ok(JsonFile::Broken(
+            "EISDIR: illegal operation on a directory, read".to_owned(),
+        ));
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Ok(JsonFile::Broken(format!(
+                "EACCES: permission denied, open '{}'",
+                path.display()
+            )));
+        }
+        Err(_) => return Err(Unmodeled),
+    };
+    match crate::js_json::parse_checked(&String::from_utf8_lossy(&bytes)) {
+        Ok(value) => Ok(JsonFile::Parsed(value)),
+        Err(crate::js_json::ParseFailure::Invalid(message)) => Ok(JsonFile::Broken(message)),
+        Err(crate::js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
+    }
+}
+
 /// `MissingPlugin`: an enabled plugin that cannot be loaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingPlugin {

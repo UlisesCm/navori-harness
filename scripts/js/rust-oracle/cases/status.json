@@ -200,10 +200,78 @@
       "args": ["status"]
     },
     {
-      "id": "status:corrupt-settings-delegates",
+      "id": "status:corrupt-settings",
       "fixture": "fresh-init",
-      "files": { ".claude/settings.json": "{ not json\n" },
-      "args": ["status"]
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json": "{ not json\n"
+      },
+      "args": [
+        "status"
+      ],
+      "native": true
+    },
+    {
+      "id": "status:corrupt-settings-json",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json": "{ not json\n"
+      },
+      "args": [
+        "status",
+        "--json"
+      ],
+      "native": true
+    },
+    {
+      "id": "status:corrupt-settings-bom",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json": "﻿{}"
+      },
+      "args": [
+        "status"
+      ],
+      "native": true
+    },
+    {
+      "id": "status:corrupt-settings-directory",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json/keep": ""
+      },
+      "args": [
+        "status"
+      ],
+      "native": true
+    },
+    {
+      "id": "status:settings-valid",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json": "{}\n"
+      },
+      "args": [
+        "status"
+      ],
+      "native": true
+    },
+    {
+      "id": "status:settings-valid-json",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\n    \"claude\"\n  ],\n  \"preset\": \"custom\",\n  \"language\": \"es\",\n  \"gitignoreHarness\": \"off\"\n}\n",
+        ".claude/settings.json": "{}\n"
+      },
+      "args": [
+        "status",
+        "--json"
+      ],
+      "native": true
     }
   ]
 }

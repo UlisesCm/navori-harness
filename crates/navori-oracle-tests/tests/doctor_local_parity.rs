@@ -68,7 +68,7 @@ static NODE: Shared = Shared::new(
      run('nameMismatch', () => d.scanNameMismatch(dir, cfg));\n\
      run('placeholder', () => det.isPlaceholderName(cfg.name));\n\
      run('hookScripts', () => d.scanClaudeHookScripts(dir, cfg));\n\
-     run('mcp', () => d.scanMcpCoherence(dir, cfg));\n\
+     run('mcp', () => d.scanMcpCoherence(dir, cfg).map(({ detail, ...issue }) => issue));\n\
      run('monorepo', () => d.scanMonorepoDrift(dir, cfg));\n\
      run('providers', () => ep.listAvailableExternalProviders(cfg, dir));\n\
      run('localSkills', () => {\n\
@@ -361,6 +361,10 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
             Value::Array(
                 v.into_iter()
                     .map(|i| match i {
+                        // `detail` is the runtime's own message: not contract, dropped on both sides.
+                        McpCoherenceIssue::Unparseable { plugin_id, .. } => {
+                            json!({ "kind": "unparseable", "pluginId": plugin_id })
+                        }
                         McpCoherenceIssue::MissingEntry { plugin_id } => {
                             json!({ "kind": "missing-entry", "pluginId": plugin_id })
                         }
@@ -812,10 +816,8 @@ fn claude_hook_scripts() -> Result<(), String> {
             ".claude/settings.local.json",
             hooks(&[".claude/hooks/l.sh"]),
         ),
-        case("hooks-unparseable-settings", json!({}))
-            .file(".claude/settings.json", "{ nope")
-            // V8's JSON.parse message / a corrupted settings file: not modelled, the CLI delegates.
-            .delegates(&["permission", "hookScripts"]),
+        // A corrupted settings file is `scanCorruptedSettings`'s report: both scans skip it.
+        case("hooks-unparseable-settings", json!({})).file(".claude/settings.json", "{ nope"),
     ])
 }
 
@@ -839,6 +841,15 @@ fn mcp_coherence() -> Result<(), String> {
                 json!({ "mcpServers": { "engram": { "command": 7 } } }).to_string(),
             )
             .delegates(&[]),
+        case("mcp-unparseable", plugins())
+            .file(".mcp.json", "{ nope")
+            .hits(&["mcp"]),
+        case("mcp-bom", plugins())
+            .file(".mcp.json", "\u{feff}{\"mcpServers\":{}}")
+            .hits(&["mcp"]),
+        case("mcp-directory", plugins())
+            .file(".mcp.json/keep", "")
+            .hits(&["mcp"]),
         case("mcp-wrong-command", plugins()).hits(&["mcp"]).file(
             ".mcp.json",
             json!({ "mcpServers": { "engram": { "command": "other" } } }).to_string(),

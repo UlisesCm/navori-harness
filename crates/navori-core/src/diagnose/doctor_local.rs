@@ -10,10 +10,11 @@ use std::path::Path;
 
 use crate::config::Config;
 use crate::diagnose::health::{
-    MarkerInfo, collect_marker_files, configured_engines, list_markers, read_text,
+    JsonFile, MarkerInfo, collect_marker_files, configured_engines, list_markers, read_json_file,
+    read_text,
 };
 use crate::integrity::is_js_whitespace;
-use crate::js_json::{self, JsObject, JsValue, number_to_js};
+use crate::js_json::{JsObject, JsValue, number_to_js};
 use crate::markers::{CommentStyle, extract_managed_content, prose_lines, reorder_managed_blocks};
 use crate::render::block_plan::canonical_managed_order;
 use crate::render::claude_md::{CLAUDE_COMPUTED_BLOCK_IDS, has_monorepo_workspaces};
@@ -761,17 +762,17 @@ fn allow_list(settings: &JsObject) -> Result<Vec<String>, Unmodeled> {
     Ok(out)
 }
 
-/// Parse a settings-like JSON file: `Ok(None)` when it is absent or cannot be read, the value
-/// otherwise. Text Rust cannot parse is [`Unmodeled`] (it may be invalid JSON, whose V8 message or
-/// sibling report the port does not reproduce, or valid JSON outside [`js_json::parse`]).
+/// Parse a settings-like JSON file: `Ok(None)` when it is absent, cannot be read or does not
+/// parse (`scanCorruptedSettings` reports those, the scans that read the file skip it), the value
+/// otherwise. Valid JSON outside [`crate::js_json::parse`] is [`Unmodeled`].
 fn read_json(path: &Path) -> Result<Option<JsValue>, Unmodeled> {
     if !path.exists() {
         return Ok(None);
     }
-    let Some(text) = read_text(path)? else {
-        return Ok(None);
-    };
-    js_json::parse(&text).map(Some).ok_or(Unmodeled)
+    Ok(match read_json_file(path)? {
+        JsonFile::Parsed(value) => Some(value),
+        JsonFile::Broken(_) => None,
+    })
 }
 
 /// `scanPermissionMode(cwd)`: `.claude/settings.json`, then `.claude/settings.local.json`.
@@ -1110,9 +1111,16 @@ pub fn scan_claude_hook_scripts(
 // scanMcpCoherence (doctor.ts:2264)
 // ---------------------------------------------------------------------------------------------
 
-/// `McpCoherenceIssue` (an `unparseable` `.mcp.json` is [`Unmodeled`]: its detail is V8's message).
+/// `McpCoherenceIssue`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpCoherenceIssue {
+    /// `.mcp.json` throws on read or parse: one issue per desired plugin, all with the same detail.
+    Unparseable {
+        /// Plugin id.
+        plugin_id: String,
+        /// Why it does not parse. Human text, not contract: the runtime's own message differs.
+        detail: String,
+    },
     /// No plain-object entry for the plugin.
     MissingEntry {
         /// Plugin id.
@@ -1144,8 +1152,8 @@ fn js_string_of(value: Option<&JsValue>) -> Result<String, Unmodeled> {
 /// `scanMcpCoherence(cwd, config)`.
 ///
 /// # Errors
-/// An enabled plugin the loader delegates, a `.mcp.json` the TS would fail to parse or the port
-/// cannot parse, a non-string expected command, or an actual command whose `String()` is not
+/// An enabled plugin the loader delegates, a `.mcp.json` the port cannot parse although
+/// `JSON.parse` may accept it, a non-string expected command, or an actual command whose `String()` is not
 /// modelled.
 pub fn scan_mcp_coherence(
     cwd: &Path,
@@ -1163,8 +1171,18 @@ pub fn scan_mcp_coherence(
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let text = read_text(&path)?.ok_or(Unmodeled)?;
-    let parsed = js_json::parse(&text).ok_or(Unmodeled)?;
+    let parsed = match read_json_file(&path)? {
+        JsonFile::Parsed(parsed) => parsed,
+        JsonFile::Broken(detail) => {
+            return Ok(desired
+                .into_iter()
+                .map(|(plugin_id, _)| McpCoherenceIssue::Unparseable {
+                    plugin_id,
+                    detail: detail.clone(),
+                })
+                .collect());
+        }
+    };
     let Some(servers) = get(&parsed, "mcpServers").and_then(as_plain_object) else {
         return Ok(desired
             .into_iter()
@@ -1318,6 +1336,7 @@ pub fn needs_external_provider_setup_hint(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::js_json;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -1618,7 +1637,18 @@ mod tests {
                 },
             ]
         );
+        // A file that does not parse is `scanCorruptedSettings`'s report: this scan skips it.
         t.write(".claude/settings.json", "{oops");
+        assert_eq!(
+            scan_permission_mode(&t.0)?,
+            [PermissionModeConflict {
+                mode: "dontAsk".to_owned(),
+                path: ".claude/settings.local.json".to_owned(),
+                missing: vec!["Edit", "Write"],
+            }]
+        );
+        // Valid JSON the model cannot carry still delegates.
+        t.write(".claude/settings.json", r#"{"a":"\ud800"}"#);
         assert_eq!(scan_permission_mode(&t.0), Err(Unmodeled));
         Ok(())
     }
@@ -1756,7 +1786,16 @@ mod tests {
             issues.as_slice(),
             [McpCoherenceIssue::CommandMismatch { actual, .. }] if actual == "7"
         ));
-        t.write(".mcp.json", "{");
+        // A file that does not parse (or a BOM first) is one `unparseable` issue per plugin.
+        for broken in ["{", "\u{feff}{}"] {
+            t.write(".mcp.json", broken);
+            assert!(matches!(
+                scan_mcp_coherence(&t.0, &cfg)?.as_slice(),
+                [McpCoherenceIssue::Unparseable { plugin_id, .. }] if plugin_id == id
+            ));
+        }
+        // Valid JSON the model cannot carry still delegates.
+        t.write(".mcp.json", r#"{"a":"\ud800"}"#);
         assert_eq!(scan_mcp_coherence(&t.0, &cfg), Err(Unmodeled));
         Ok(())
     }

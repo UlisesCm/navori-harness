@@ -40,18 +40,10 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 /// `JSON.parse(text)`: `Ok(None)` for text JS rejects, [`Unmodeled`] for text JS accepts that the
 /// model does not carry (lone surrogate escapes, numbers beyond a double, deep nesting).
 fn parse_json(text: &str) -> Result<Option<JsValue>, Unmodeled> {
-    if let Some(value) = js_json::parse(text) {
-        return Ok(Some(value));
-    }
-    match serde_json::from_str::<serde_json::Value>(text) {
-        Err(error) => {
-            let message = error.to_string();
-            let beyond = ["recursion limit", "surrogate", "hex escape", "out of range"]
-                .iter()
-                .any(|needle| message.contains(needle));
-            if beyond { Err(Unmodeled) } else { Ok(None) }
-        }
-        Ok(_) => Err(Unmodeled),
+    match js_json::parse_checked(text) {
+        Ok(value) => Ok(Some(value)),
+        Err(js_json::ParseFailure::Invalid(_)) => Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
     }
 }
 
@@ -548,10 +540,12 @@ fn read_settings_object(dir: &str, file: &str) -> Result<Option<JsValue>, Unmode
     if !exists(&path) {
         return Ok(None);
     }
-    let Some(text) = read_text(&path)? else {
+    // `readFileSync(path, "utf-8")` decodes lossily: a stray byte is no reason to delegate.
+    let Ok(bytes) = std::fs::read(&path) else {
         return Ok(None);
     };
-    Ok(parse_json(&text)?.filter(|value| matches!(value, JsValue::Object(_))))
+    Ok(parse_json(&String::from_utf8_lossy(&bytes))?
+        .filter(|value| matches!(value, JsValue::Object(_))))
 }
 
 /// `permissionBagOf(settings)[kind]`: the string entries of `permissions[kind]`.
