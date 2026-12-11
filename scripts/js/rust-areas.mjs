@@ -179,7 +179,6 @@ const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-
  */
 export const TRANSITIONAL_DELEGATION = {
   commands: [
-    { path: ["add"], reason: NOT_PORTED },
     { path: ["configure"], subtree: true, reason: NOT_PORTED },
     { path: ["init"], reason: NOT_PORTED },
     {
@@ -189,7 +188,6 @@ export const TRANSITIONAL_DELEGATION = {
         "solo init --yes, --recommended y --full son nativos (0068 M2); el wizard interactivo es M3 y --no-render y --pre-commit-hook siguen en el TS",
     },
     { path: ["refresh"], reason: NOT_PORTED },
-    { path: ["update"], reason: NOT_PORTED },
     { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
     {
       path: ["tools", "rust-shadow"],
