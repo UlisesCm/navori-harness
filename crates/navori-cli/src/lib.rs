@@ -1,5 +1,6 @@
 //! `navori-rust`: parser, native command table and delegation to the TS CLI.
 
+pub mod add;
 pub mod adopt;
 pub mod audit_arm;
 pub(crate) mod audit_target;
@@ -412,6 +413,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["remove"],
         run: remove::run,
+    },
+    NativeCommand {
+        path: &["add"],
+        run: add::run,
     },
     NativeCommand {
         path: &["scan"],

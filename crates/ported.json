@@ -27,6 +27,11 @@
       "flags": ["cwd", "yes"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
+    {
+      "path": ["add"],
+      "flags": ["cwd", "yes", "skip-install"],
+      "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
+    },
     { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
     { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
