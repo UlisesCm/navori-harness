@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { DefaultResourceLoader, type LoadExtensionsResult } from "@earendil-works/pi-coding-agent";
 import { parse as parseToml } from "smol-toml";
 import { afterEach, describe, expect, it } from "vitest";
+import { FROZEN_CLI, RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
 
 /**
  * Spec 0059 D39 (R19): the tree `navori-rust` renders is byte-identical to the TS's (the oracle
@@ -14,7 +15,7 @@ import { afterEach, describe, expect, it } from "vitest";
  * with the same handlers and tools as the TS render, and the Codex config it writes reads with
  * the TOML parser the trust suites use.
  *
- * Needs `target/debug/navori-rust` (or `NAVORI_RUST_BIN`) and `dist/`, as `bun run oracle:rust`
+ * Needs `target/debug/navori-rust` (or `NAVORI_RUST_BIN`) and the frozen TS (`bun run frozen-ts`), as `bun run oracle:rust`
  * leaves them. Without them the suite is skipped, unless `NAVORI_RUST_TREE=1` (the `oracle` job of
  * `rust.yml`), where a missing binary fails.
  */
@@ -26,10 +27,8 @@ interface Oracle {
 
 const PKG = resolve(import.meta.dirname, "../../../..");
 const ROOT = resolve(PKG, "../..");
-const RUST_BIN = process.env.NAVORI_RUST_BIN ?? join(ROOT, "target", "debug", "navori-rust");
-const TS_CLI = join(PKG, "dist", "index.js");
 const REQUIRED = process.env.NAVORI_RUST_TREE === "1";
-const ready = existsSync(RUST_BIN) && existsSync(TS_CLI);
+const ready = existsSync(RUST_BIN) && existsSync(FROZEN_CLI);
 const oracle = (await import(
   pathToFileURL(join(ROOT, "scripts", "js", "rust-oracle.mjs")).href
 )) as Oracle;
@@ -79,7 +78,7 @@ describe.skipIf(!ready && !REQUIRED)("árbol de navori-rust", () => {
   it("la extensión Pi que escribe navori-rust carga en el cargador real de Pi", async () => {
     expect(existsSync(RUST_BIN), `${RUST_BIN}: run bun run oracle:rust`).toBe(true);
     const rust = render("pi", { cmd: RUST_BIN, args: [] });
-    const ts = render("pi", { cmd: process.execPath, args: [TS_CLI] });
+    const ts = render("pi", { cmd: process.execPath, args: [FROZEN_CLI] });
     // Spec 0075 R9: the frozen TS still renders the publisher; Rust points at the publish skill.
     // The only differences are that sentence and the managed-file hash it changes.
     const strip = (text: string): string =>

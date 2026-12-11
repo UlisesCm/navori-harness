@@ -121,3 +121,58 @@ export function runCliWithFrozenInit(
   const stderr = r.stderr ?? "";
   return { status: r.status ?? -1, stdout, stderr, combined: stdout + stderr };
 }
+
+/** A written or skipped file in the `--json` result of `render`. */
+export interface RenderFileEntry {
+  path: string;
+  status?: string;
+  reason?: string;
+}
+
+/** The part of `render --json` the suites read; the binary reports more. */
+export interface RenderJson {
+  ok: boolean;
+  reason?: string;
+  mode?: string;
+  root?: { written: RenderFileEntry[]; skipped: RenderFileEntry[] };
+  extraEngines?: { engine: string; written: RenderFileEntry[]; skipped: RenderFileEntry[] }[];
+  prunedEngineOutputs?: string[];
+  prunedBackupPath?: string;
+  keptEngineOutputs?: { path: string; reason: string }[];
+}
+
+/** What {@link renderWithRust} returns: the exit status, the raw output and the parsed `--json`. */
+export interface RenderRun {
+  status: number;
+  stdout: string;
+  stderr: string;
+  json: RenderJson;
+}
+
+/**
+ * Renders `cwd` with the Rust binary, the render the product ships (the TS `render` is retired).
+ * Preview unless `flags` carry `--apply`; always `--json`.
+ *
+ * @param cwd Directory with a `navori.config.json`.
+ * @param flags `render` flags, `["--apply"]` by default.
+ * @param env Environment, `process.env` by default (the suites run under an isolated HOME).
+ * @returns exit status, output and the parsed result (an empty failed result when stdout is not JSON)
+ */
+export function renderWithRust(
+  cwd: string,
+  flags: readonly string[] = ["--apply"],
+  env: NodeJS.ProcessEnv = process.env,
+): RenderRun {
+  const r = spawnSync(RUST_BIN, ["render", ...flags, "--json", "--cwd", cwd], {
+    encoding: "utf-8",
+    env: { ...env, NO_COLOR: "1" },
+  });
+  const stdout = r.stdout ?? "";
+  let json: RenderJson;
+  try {
+    json = JSON.parse(stdout) as RenderJson;
+  } catch {
+    json = { ok: false, reason: "not-json" };
+  }
+  return { status: r.status ?? -1, stdout, stderr: r.stderr ?? "", json };
+}

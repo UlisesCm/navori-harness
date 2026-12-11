@@ -1641,6 +1641,16 @@
         "R1",
         "R26"
       ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the suite spawned the TS dist `render` to assert stale-dist detection (staleCore, coreRoot, bundled) of a build-time copy of the core; the Rust binary embeds the core, so that logic stops existing with the TS render. The Rust side keeps its own stale-core code in crates/navori-core/src/render/command.rs.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "uncovered": []
     }
   ]
 }

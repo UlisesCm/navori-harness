@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
-import { FROZEN_CLI, writeFrozenShim } from "../../../__tests__/helpers/frozen-cli.ts";
+import { FROZEN_CLI, RUST_BIN, writeFrozenShim } from "../../../__tests__/helpers/frozen-cli.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
   createAgentSession,
@@ -60,7 +60,7 @@ afterAll(() => {
 /**
  * Credential-free first-class cycle on the pinned Pi runtime.
  *
- * Real: this checkout's compiled CLI (render/plan), the real Pi SDK agent loop and tool pipeline for the parent
+ * Real: the Rust binary (render) and the frozen CLI (plan), the real Pi SDK agent loop and tool pipeline for the parent
  * session (in process), real `pi` child processes spawned by the rendered extension, Pi's built-in bash/write
  * tools, git and the filesystem. Deterministic stand-in: the model only (pi-ai's fauxProvider, loaded as a Pi
  * extension fixture). Limits, stated rather than hidden:
@@ -72,7 +72,6 @@ afterAll(() => {
 const PKG = resolve(import.meta.dirname, "../../../..");
 const PI_PACKAGE = join(PKG, "node_modules/@earendil-works/pi-coding-agent");
 const PI_CLI = join(PI_PACKAGE, "dist/bundle/cli.js");
-const NAVORI_CLI = join(PKG, "dist/index.js");
 const FAUX_FIXTURE = join(import.meta.dirname, "fixtures/faux-provider.ts");
 const DIR = ".navori/state/handoffs";
 const FEATURE = "demo";
@@ -423,8 +422,7 @@ describe("Pi credential-free first-class cycle", () => {
         timeout: 30_000,
         env: { ...cleanEnv, ...env },
       });
-    const navori = (args: string[], env: NodeJS.ProcessEnv = {}) =>
-      sh(process.execPath, [NAVORI_CLI, ...args], env);
+    const navori = (args: string[], env: NodeJS.ProcessEnv = {}) => sh(RUST_BIN, args, env);
     // `plan`, `handoff` and `receipt` left this package: they run from the frozen CLI.
     const frozen = (args: string[], env: NodeJS.ProcessEnv = {}) =>
       sh(process.execPath, [FROZEN_CLI, ...args], env);
