@@ -16,9 +16,9 @@ use crate::diagnose::doctor_local::{LegacyAgent, OrderReport};
 use crate::i18n::Status;
 use crate::js_json::JsValue;
 use crate::markers::{CommentStyle, compute_managed_hash, extract_managed_content, prose_lines};
-use crate::render::claude_md::has_monorepo_workspaces;
 use crate::render::context::Lang;
 use crate::render::ignore_files::{ENGINE_OUTPUTS as OWNED_OUTPUTS, engine_owned_paths};
+use crate::render::monorepo::enabled_workspaces;
 use crate::render::nested_gitignore::EPHEMERAL_HARNESS_PATHS;
 use crate::render::plugins::{LoadedPlugin, PluginsLoadResult};
 use crate::semver::is_downgrade;
@@ -396,63 +396,51 @@ pub fn known_drift_sources(loaded: &[LoadedPlugin]) -> Vec<String> {
     known
 }
 
-/// `scanManagedDrift(cwd, config)` on a root without workspaces. `cli_version` is
-/// `readCliVersion()`.
+/// The enabled monorepo workspaces whose directory exists, as `(workspace path, directory)`
+/// (`enabledMonorepoWorkspaces` and `existsSync(join(cwd, ws.path))`: an orphaned workspace is
+/// skipped, as render skips it).
 ///
 /// # Errors
-/// Enabled monorepo workspaces, engines that are not strings, or text that is not UTF-8.
+/// A workspace path that is absolute or not UTF-8 (`join` and `Path::join` differ there).
+pub fn existing_workspaces(
+    cwd: &Path,
+    config: &JsValue,
+) -> Result<Vec<(String, std::path::PathBuf)>, Unmodeled> {
+    let mut out = Vec::new();
+    for workspace in enabled_workspaces(config) {
+        if workspace.path.starts_with('/') {
+            return Err(Unmodeled);
+        }
+        let dir = cwd.join(&workspace.path);
+        if dir.exists() {
+            out.push((workspace.path, dir));
+        }
+    }
+    Ok(out)
+}
+
+/// `rel(path)` of the scans: the path under a workspace names the workspace first.
+pub(crate) fn prefixed(prefix: &str, path: &str) -> String {
+    if prefix.is_empty() {
+        path.to_owned()
+    } else {
+        format!("{prefix}/{path}")
+    }
+}
+
+/// `scanManagedDrift(cwd, config)`, workspaces included. `cli_version` is `readCliVersion()`.
+///
+/// # Errors
+/// Engines that are not strings, a workspace path the port does not model, or text that is not
+/// UTF-8.
 pub fn scan_managed_drift(
     cwd: &Path,
     config: &Config,
     known_sources: &[String],
     cli_version: &str,
 ) -> Result<Vec<DriftReport>, Unmodeled> {
-    if has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
-    }
     let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
-    let mut out = Vec::new();
-    for (path, style) in collect_marker_files(cwd, &engines)? {
-        let content = read_text(&cwd.join(&path))?;
-        let markers = list_markers(content.as_deref().unwrap_or(""));
-        for marker in markers {
-            let Some(source) = marker.source else {
-                continue;
-            };
-            if let Some(version) = &marker.version
-                && known_sources.contains(&source)
-                && is_downgrade(Some(version), Some(cli_version))
-            {
-                out.push(DriftReport {
-                    file_path: path.clone(),
-                    marker_id: marker.id.clone(),
-                    source: source.clone(),
-                    kind: DriftKind::Downgrade,
-                    from_version: Some(version.clone()),
-                    to_version: Some(cli_version.to_owned()),
-                    expected_hash: None,
-                    actual_hash: None,
-                });
-            }
-            if let (Some(hash), Some(content)) = (&marker.hash, &content)
-                && let Some(body) = extract_managed_content(content, &marker.id, style)
-            {
-                let actual = compute_managed_hash(&body);
-                if actual != *hash {
-                    out.push(DriftReport {
-                        file_path: path.clone(),
-                        marker_id: marker.id.clone(),
-                        source: source.clone(),
-                        kind: DriftKind::Content,
-                        from_version: None,
-                        to_version: None,
-                        expected_hash: Some(hash.clone()),
-                        actual_hash: Some(actual),
-                    });
-                }
-            }
-        }
-    }
+    let mut out = drift_at(cwd, "", &engines, known_sources, cli_version)?;
     if let Some(harness) = config.harness_version()
         && !harness.is_empty()
         && is_downgrade(Some(&harness), Some(cli_version))
@@ -468,6 +456,62 @@ pub fn scan_managed_drift(
             actual_hash: None,
         });
     }
+    for (path, dir) in existing_workspaces(cwd, &config.data)? {
+        out.extend(drift_at(&dir, &path, &engines, known_sources, cli_version)?);
+    }
+    Ok(out)
+}
+
+/// `scanManagedDriftAt(scanCwd, pathPrefix, ...)`.
+fn drift_at(
+    cwd: &Path,
+    prefix: &str,
+    engines: &[String],
+    known_sources: &[String],
+    cli_version: &str,
+) -> Result<Vec<DriftReport>, Unmodeled> {
+    let mut out = Vec::new();
+    for (path, style) in collect_marker_files(cwd, engines)? {
+        let content = read_text(&cwd.join(&path))?;
+        let markers = list_markers(content.as_deref().unwrap_or(""));
+        for marker in markers {
+            let Some(source) = marker.source else {
+                continue;
+            };
+            if let Some(version) = &marker.version
+                && known_sources.contains(&source)
+                && is_downgrade(Some(version), Some(cli_version))
+            {
+                out.push(DriftReport {
+                    file_path: prefixed(prefix, &path),
+                    marker_id: marker.id.clone(),
+                    source: source.clone(),
+                    kind: DriftKind::Downgrade,
+                    from_version: Some(version.clone()),
+                    to_version: Some(cli_version.to_owned()),
+                    expected_hash: None,
+                    actual_hash: None,
+                });
+            }
+            if let (Some(hash), Some(content)) = (&marker.hash, &content)
+                && let Some(body) = extract_managed_content(content, &marker.id, style)
+            {
+                let actual = compute_managed_hash(&body);
+                if actual != *hash {
+                    out.push(DriftReport {
+                        file_path: prefixed(prefix, &path),
+                        marker_id: marker.id.clone(),
+                        source: source.clone(),
+                        kind: DriftKind::Content,
+                        from_version: None,
+                        to_version: None,
+                        expected_hash: Some(hash.clone()),
+                        actual_hash: Some(actual),
+                    });
+                }
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -482,7 +526,7 @@ pub struct DuplicateMarker {
     pub count: usize,
 }
 
-/// `scanDuplicateMarkers(cwd, config)` on a root without workspaces.
+/// `scanDuplicateMarkers(cwd, config)`, workspaces included.
 ///
 /// # Errors
 /// As [`scan_managed_drift`].
@@ -490,12 +534,22 @@ pub fn scan_duplicate_markers(
     cwd: &Path,
     config: &Config,
 ) -> Result<Vec<DuplicateMarker>, Unmodeled> {
-    if has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
-    }
     let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
+    let mut out = duplicates_at(cwd, "", &engines)?;
+    for (path, dir) in existing_workspaces(cwd, &config.data)? {
+        out.extend(duplicates_at(&dir, &path, &engines)?);
+    }
+    Ok(out)
+}
+
+/// `scanDuplicateMarkersAt(scanCwd, pathPrefix, engines)`.
+fn duplicates_at(
+    cwd: &Path,
+    prefix: &str,
+    engines: &[String],
+) -> Result<Vec<DuplicateMarker>, Unmodeled> {
     let mut out = Vec::new();
-    for (path, _) in collect_marker_files(cwd, &engines)? {
+    for (path, _) in collect_marker_files(cwd, engines)? {
         let content = read_text(&cwd.join(&path))?.unwrap_or_default();
         let mut counts: Vec<(String, usize)> = Vec::new();
         for marker in list_markers_raw(&content) {
@@ -507,7 +561,7 @@ pub fn scan_duplicate_markers(
         for (id, count) in counts {
             if count > 1 {
                 out.push(DuplicateMarker {
-                    file_path: path.clone(),
+                    file_path: prefixed(prefix, &path),
                     id,
                     count,
                 });
@@ -802,6 +856,7 @@ mod tests {
                 current_pos: 2,
                 total: 2,
             }),
+            workspace_path: None,
         };
         let legacy = [
             LegacyAgent {

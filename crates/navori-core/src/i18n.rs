@@ -3975,6 +3975,48 @@ impl Doctor {
         )
     }
 
+    /// `staleHarnessExplanation(h, td)`.
+    #[must_use]
+    pub fn stale_harness_explanation(
+        self,
+        reason: crate::diagnose::doctor_assets::StaleReason,
+        path: &str,
+    ) -> &'static str {
+        use crate::diagnose::doctor_assets::StaleReason;
+        if reason == StaleReason::UndeclaredWorkspace {
+            return self.stale_harness_undeclared();
+        }
+        if path.ends_with("/.claude/scripts") {
+            self.pick(
+                "Sobró del recorte por workspace. navori no lo borra porque un script de plugin no lleva marca de autoría y navori nunca borra lo que no puede probar que escribió: bórralo tú una vez, no vuelve a aparecer.",
+                "Left over from the per-workspace trim. navori does not delete it because a plugin script carries no authorship mark, and navori never deletes what it cannot prove it wrote: remove it once and it will not come back.",
+            )
+        } else {
+            self.pick(
+                "Este workspace corre bajo `workspaceHarness: \"root\"`: desde la raíz nada de esto se lee. `navori render --apply` quita lo que navori escribió sin cambios; lo demás es tuyo — muévelo a la raíz o bórralo.",
+                "This workspace runs under `workspaceHarness: \"root\"`: nothing here is read from the root. `navori render --apply` removes what navori wrote untouched; the rest is yours — move it to the root or delete it.",
+            )
+        }
+    }
+
+    /// `doctor.workspaceFullTitle`.
+    #[must_use]
+    pub fn workspace_full_title(self) -> &'static str {
+        self.pick(
+            "Workspaces con harness completo:",
+            "Workspaces with the full harness:",
+        )
+    }
+
+    /// `doctor.workspaceFullNote`.
+    #[must_use]
+    pub fn workspace_full_note(self) -> &'static str {
+        self.pick(
+            "Bajo `workspaceHarness: \"full\"` cada workspace lleva hooks, agentes, settings y `.mcp.json` propios, y Claude Code no los usa si la sesión arranca en la raíz. Si arrancas siempre desde la raíz, `\"root\"` (o el default `\"minimal\"`) los quita. Es informativo: no cambia el veredicto.",
+            "Under `workspaceHarness: \"full\"` each workspace carries its own hooks, agents, settings and `.mcp.json`, and Claude Code does not use them when the session starts at the root. If you always start from the root, `\"root\"` (or the default `\"minimal\"`) removes them. Informational: it does not change the verdict.",
+        )
+    }
+
     /// `doctor.flatSkillsTitle`.
     #[must_use]
     pub fn flat_skills_title(self) -> &'static str {

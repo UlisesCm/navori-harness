@@ -63,9 +63,7 @@ use navori_core::render::library_skills::unknown_libraries;
 use navori_core::render::plugins::load_enabled_plugins;
 use navori_core::tools::notice::Plugins;
 
-use super::{
-    HooksInShell, absent, current_uid, git_succeeds, hooks_in_shell, project_strings, text,
-};
+use super::{HooksInShell, current_uid, git_succeeds, hooks_in_shell, project_strings, text};
 use crate::native_io::{member, specs_dir};
 use crate::render::{home, pending_changes};
 
@@ -103,6 +101,8 @@ pub(super) struct Facts {
     pub(super) git_hygiene: Option<GitHygieneReport>,
     pub(super) workspace_drift: Option<WorkspaceDriftReport>,
     pub(super) stale_harness: Vec<StaleHarness>,
+    /// `scanWorkspaceFullHarness`: the workspaces that keep the full harness.
+    pub(super) workspace_full_harness: Option<Vec<String>>,
     pub(super) flat_skills: Vec<FlatSkill>,
     pub(super) foreign_indexes: Vec<ForeignSkillIndex>,
     /// The leftovers of the retired global layer.
@@ -237,7 +237,7 @@ impl Facts {
         let optional_tools = scan_missing_optional_tools(&host);
         // Probes run in the TS's order, one at a time: `tgrep status`, `codegraph status`.
         let operational = scan_operational_tools(&host, cwd, config).ok()?;
-        let monorepo = scan_monorepo_drift(config).ok()?;
+        let monorepo = scan_monorepo_drift(root, config, env).ok()?;
         let workspace_link = scan_workspace_link(&host, root, config).ok()?;
         let dead_repos = scan_workspace_dead_repos(&host, root, config).ok()?;
         let gate = scan_quality_gate_readiness(root, config, &|binary| {
@@ -273,7 +273,7 @@ impl Facts {
         let distribution = scan_distribution(root, &config.data, &RealRunner, env).ok()?;
         let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
         let stale_harness = scan_stale_harness(root, config, env).ok()?;
-        absent(scan_workspace_full_harness(config))?;
+        let workspace_full_harness = scan_workspace_full_harness(config);
         let flat_skills = scan_flat_skills(root, &home()?, env).ok()?;
         let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
         let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
@@ -323,6 +323,7 @@ impl Facts {
             git_hygiene,
             workspace_drift,
             stale_harness,
+            workspace_full_harness,
             flat_skills,
             foreign_indexes,
             global_leftovers,

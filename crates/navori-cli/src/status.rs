@@ -11,7 +11,7 @@
 //! - `TERM=linux` without `--json`: the TS draws clack's ASCII glyphs there and this module's
 //!   [`Clack`] only has the Unicode ones (`status` is read-only, so delegating is safe);
 //! - a config `readConfig` rejects or Rust does not model;
-//! - every branch [`compute_health_verdict`] delegates (workspaces, Codex health,
+//! - every branch [`compute_health_verdict`] delegates (a Codex repo with `.codex/`,
 //!   unreadable settings, presets the loader declines) and plugins the loader declines;
 //! - a dry-run render the native render would delegate (`CLAUDE.md` present);
 //! - git answers or JSON the distribution port cannot classify;

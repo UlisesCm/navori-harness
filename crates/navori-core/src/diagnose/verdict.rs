@@ -2,7 +2,6 @@
 //! that flips `ok` and drives exit code 2, shared by `status` and `doctor`.
 //!
 //! Native subset, each exit to the TS an [`Unmodeled`]:
-//! - enabled monorepo workspaces (every scan recurses into them);
 //! - Codex configured with a `.codex/` directory (`scanCodexHealth` reads its TOML and hook
 //!   modes, not ported);
 //! - a preset the loader delegates, and text that is not UTF-8.
@@ -12,16 +11,18 @@ use std::path::Path;
 use crate::config::Config;
 use crate::diagnose::health::{
     DuplicateMarker, JsonFile, MissingPlugin, Unmodeled, collect_missing_plugins,
-    configured_engines, read_json_file, read_rendered_text, scan_duplicate_markers,
+    configured_engines, existing_workspaces, read_json_file, read_rendered_text,
+    scan_duplicate_markers,
 };
 use crate::diagnose::native_hooks::{NativeHooksReport, scan_native_hooks};
 use crate::js_json::JsValue;
 use crate::posix::js_trim;
 use crate::process::{Env, ProcessRunner};
 use crate::render::assets;
-use crate::render::claude_md::has_monorepo_workspaces;
+use crate::render::monorepo::{effective_config_for_workspace, enabled_workspaces};
 use crate::render::plugins::PluginsLoadResult;
 use crate::render::presets::{AssetRoot, load_preset, resolve_preset};
+use crate::render::trimmed::is_trimmed_harness;
 
 /// Engines that materialize plugin blocks (`PLUGIN_BLOCK_ENGINES`).
 const PLUGIN_BLOCK_ENGINES: [&str; 3] = ["claude", "codex", "pi"];
@@ -124,20 +125,65 @@ fn scan_corrupted_settings(cwd: &Path) -> Result<Vec<CorruptedSettings>, Unmodel
     })
 }
 
-/// `missingInvariantsAt(cwd, config, "", false)`.
+/// `scanMissingInvariants(cwd, config)`: the root, then each existing workspace.
 fn scan_missing_invariants(
     cwd: &Path,
     config: &Config,
     engines: &[String],
     plugins: &PluginsLoadResult,
 ) -> Result<Vec<MissingInvariant>, Unmodeled> {
+    let mut missing = missing_invariants_at(cwd, &config.data, engines, plugins, "", false, "")?;
+    // A trimmed workspace does not carry the root's skills, so an invariant that lives only in
+    // one of them is found in the root's text (spec 0043 R10).
+    let trimmed = is_trimmed_harness(&config.data);
+    let workspaces = existing_workspaces(cwd, &config.data)?;
+    let root_text = if trimmed && !workspaces.is_empty() {
+        read_rendered_text(cwd, engines)?
+    } else {
+        String::new()
+    };
+    for workspace in enabled_workspaces(&config.data) {
+        let Some((_, dir)) = workspaces.iter().find(|(path, _)| *path == workspace.path) else {
+            continue;
+        };
+        let effective = effective_config_for_workspace(&config.data, &workspace);
+        missing.extend(missing_invariants_at(
+            dir,
+            &effective,
+            engines,
+            plugins,
+            &workspace.path,
+            trimmed,
+            &root_text,
+        )?);
+    }
+    Ok(missing)
+}
+
+/// `missingInvariantsAt(scanCwd, config, pathPrefix, minimalHarness, rootText)`.
+fn missing_invariants_at(
+    cwd: &Path,
+    config: &JsValue,
+    engines: &[String],
+    plugins: &PluginsLoadResult,
+    prefix: &str,
+    minimal_harness: bool,
+    root_text: &str,
+) -> Result<Vec<MissingInvariant>, Unmodeled> {
+    let tag = |source: String| {
+        if prefix.is_empty() {
+            source
+        } else {
+            format!("{prefix} · {source}")
+        }
+    };
     let mut sources: Vec<(String, Vec<String>)> = Vec::new();
-    let preset = preset_id(&config.data)?;
+    let preset = preset_id(config)?;
     if let Some(loaded) = load_preset(&preset, cwd).map_err(|_| Unmodeled)? {
         let invariants = strings(&loaded.def, "invariants")?;
         if !invariants.is_empty() {
             sources.push((
-                format!("preset:{}", text_field(&loaded.def, "id")?),
+                tag(format!("preset:{}", text_field(&loaded.def, "id")?)),
                 invariants,
             ));
         }
@@ -148,18 +194,35 @@ fn scan_missing_invariants(
     {
         for plugin in &plugins.loaded {
             let invariants = strings(&plugin.manifest, "invariants")?;
-            if !invariants.is_empty() {
-                sources.push((format!("plugin:{}", plugin.dir), invariants));
+            if invariants.is_empty() {
+                continue;
             }
+            // A plugin whose only output is `injectInto` sub-blocks contributes nothing to a
+            // trimmed workspace's own tree: its invariants live at the root.
+            let inject_only = !plugin.skill_assets.is_empty()
+                && plugin.skill_assets.iter().all(|s| s.inject_into.is_some());
+            let no_managed = matches!(
+                member(&plugin.manifest, "managed"),
+                Some(JsValue::Array(items)) if items.is_empty()
+            );
+            if !prefix.is_empty() && minimal_harness && no_managed && inject_only {
+                continue;
+            }
+            sources.push((tag(format!("plugin:{}", plugin.dir)), invariants));
         }
     }
     if sources.is_empty() {
         return Ok(Vec::new());
     }
-    let output = read_rendered_text(cwd, engines)?;
-    if js_trim(&output).is_empty() {
+    let own = read_rendered_text(cwd, engines)?;
+    if js_trim(&own).is_empty() {
         return Ok(Vec::new());
     }
+    let output = if root_text.is_empty() {
+        own
+    } else {
+        format!("{own}\n{root_text}")
+    };
     let mut missing = Vec::new();
     for (source, invariants) in sources {
         for invariant in invariants {
@@ -230,10 +293,7 @@ pub fn compute_health_verdict(
     runner: &dyn ProcessRunner,
     env: &Env,
 ) -> Result<HealthVerdict, Unmodeled> {
-    // Delegation triggers, before any scan: workspaces and Codex health.
-    if has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
-    }
+    // Delegation trigger, before any scan: Codex health.
     let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
     if engines.iter().any(|e| e == "codex") && cwd.join(".codex").exists() {
         return Err(Unmodeled);

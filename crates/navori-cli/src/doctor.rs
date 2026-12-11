@@ -15,13 +15,10 @@
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
-//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: monorepo
-//!   workspaces and a Codex repo with `.codex/`);
+//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex repo
+//!   with `.codex/`, until its health is ported);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver) or to this repo (a master plan
-//!   registry under the specs dir);
-//! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
-//!   any answer other than "none" sends the whole report to the TS;
+//!   receiver) or to this repo (a master plan registry under the specs dir);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 //!
 //! Native-only notes (the TS has no such section, so a delegated run does not print them): the
@@ -61,7 +58,7 @@ use navori_core::diagnose::doctor_user_scope::{
     MIN_PI_VERSION, PiHealth,
 };
 use navori_core::diagnose::health::{
-    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput, Unmodeled,
+    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput,
     suggest_doctor_next_steps,
 };
 use navori_core::diagnose::native_hooks::{
@@ -328,12 +325,6 @@ fn git_succeeds(env: &Env, process_cwd: &Path, cwd: &str, args: &[&str]) -> Opti
     }
 }
 
-/// `Some(())` when a scan that answers `T | null` found nothing (a finding, or no answer,
-/// delegates).
-fn absent<T>(scan: Result<Option<T>, Unmodeled>) -> Option<()> {
-    scan.ok()?.is_none().then_some(())
-}
-
 /// The machine and tools scans (`doctor.ts` 843-1172), gathered before any output exists.
 struct Machine {
     missing_tools: Vec<MissingExternalTool>,
@@ -416,6 +407,7 @@ struct Report {
     git_hygiene: Option<GitHygieneReport>,
     workspace_drift: Option<WorkspaceDriftReport>,
     stale_harness: Vec<StaleHarness>,
+    workspace_full_harness: Option<Vec<String>>,
     flat_skills: Vec<FlatSkill>,
     foreign_indexes: Vec<ForeignSkillIndex>,
     permission_modes: Vec<PermissionModeConflict>,
@@ -506,6 +498,7 @@ impl Report {
             git_hygiene: facts.git_hygiene,
             workspace_drift: facts.workspace_drift,
             stale_harness: facts.stale_harness,
+            workspace_full_harness: facts.workspace_full_harness,
             flat_skills: facts.flat_skills,
             foreign_indexes: facts.foreign_indexes,
             permission_modes: extras.permission_modes,
@@ -1099,13 +1092,19 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             });
         let current = order.current.join(", ");
         let expected = order.expected.join(", ");
+        // The workspace's own file is named first, so the warning points at the right one.
+        let wher = order
+            .workspace_path
+            .as_ref()
+            .map_or_else(String::new, |path| format!("{path}/CLAUDE.md\n"));
         clack.log(
             Symbol::Warn,
-            &if order.interleaved {
-                td.order_interleaved(&current, &expected, &spotlight)
-            } else {
-                td.order_reorderable(&current, &expected, &spotlight)
-            },
+            &(wher
+                + &if order.interleaved {
+                    td.order_interleaved(&current, &expected, &spotlight)
+                } else {
+                    td.order_reorderable(&current, &expected, &spotlight)
+                }),
         );
     }
 
@@ -1282,13 +1281,20 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}\n      {}",
                 td.stale_harness_row(ascii(&h.path)?, h.files, ascii_opt(h.frozen_at.as_deref())?),
-                td.stale_harness_undeclared()
+                td.stale_harness_explanation(h.reason, &h.path)
             ));
         }
         note(&mut clack, &lines(rows), td.stale_harness_title())?;
     }
 
-    // `workspaceFullHarness` is always empty here (it delegates in `gather`).
+    // Spec 0043 R11: informative, it does not change the verdict.
+    if report.workspace_full_harness.is_some() {
+        note(
+            &mut clack,
+            &format!("  {bullet} {}", td.workspace_full_note()),
+            td.workspace_full_title(),
+        )?;
+    }
     if !report.flat_skills.is_empty() {
         let mut rows = Vec::new();
         for f in &report.flat_skills {

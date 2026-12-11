@@ -343,7 +343,12 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// `countRenderStatuses` except `unchanged` and the `*-skipped` refusals. `None` when the native
 /// render delegates (its subset excludes every `ok: false` result), so the caller delegates too.
 pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
-    let plan = plan_render(&DiskView(cwd), config, cwd, &RenderOptions::default()).ok()?;
+    // `runRender(cwd, { dryRun: true })` visits every declared workspace.
+    let options = RenderOptions {
+        workspaces: WorkspaceMode::Full,
+        ..RenderOptions::default()
+    };
+    let plan = plan_render(&DiskView(cwd), config, cwd, &options).ok()?;
     Some(
         plan.status_counts()
             .iter()

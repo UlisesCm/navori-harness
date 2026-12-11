@@ -10,17 +10,18 @@ use std::path::Path;
 
 use crate::config::Config;
 use crate::diagnose::health::{
-    JsonFile, MarkerInfo, collect_marker_files, configured_engines, list_markers, read_json_file,
-    read_text,
+    JsonFile, MarkerInfo, collect_marker_files, configured_engines, existing_workspaces,
+    list_markers, prefixed, read_json_file, read_text,
 };
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{JsObject, JsValue, number_to_js};
 use crate::markers::{CommentStyle, extract_managed_content, prose_lines, reorder_managed_blocks};
 use crate::render::block_plan::canonical_managed_order;
-use crate::render::claude_md::{CLAUDE_COMPUTED_BLOCK_IDS, has_monorepo_workspaces};
+use crate::render::claude_md::CLAUDE_COMPUTED_BLOCK_IDS;
 use crate::render::collect::DiskView;
 use crate::render::harness_plan::resolve_harness_plan;
 use crate::render::mcp_file::build_desired_mcp_servers;
+use crate::render::monorepo::{effective_config_for_workspace, enabled_workspaces};
 use crate::render::plan::{CORE_MANAGED_ASSETS, EXCLUDABLE_BLOCK_IDS};
 use crate::render::plugins::{
     KNOWN_PLUGINS, PluginLoadError, RETIRED_PLUGIN_BLOCKS, RETIRED_PLUGIN_SUB_BLOCKS,
@@ -32,6 +33,9 @@ use crate::render::retirements::{
     RETIRED_AGENTS, RETIRED_HOOKS, RETIRED_SKILLS, RetiredAssetContext, retired_asset_keep_reason,
 };
 pub use crate::workspace::patterns::Unmodeled;
+use crate::workspace::patterns::{
+    collect_workspace_patterns, expand_pattern, read_json as read_package_json,
+};
 
 pub mod autonomy;
 
@@ -212,7 +216,7 @@ pub struct MisplacedFirst {
     pub total: usize,
 }
 
-/// `OrderReport` for the root `CLAUDE.md` (`workspacePath` is never set: workspaces delegate).
+/// `OrderReport`: the root `CLAUDE.md`, or the first workspace's when the root is in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OrderReport {
     /// Managed-block ids in document order.
@@ -223,6 +227,8 @@ pub struct OrderReport {
     pub interleaved: bool,
     /// The block that should lead, when it is not first.
     pub misplaced_first: Option<MisplacedFirst>,
+    /// The workspace whose `CLAUDE.md` it is, `None` for the root's.
+    pub workspace_path: Option<String>,
 }
 
 /// `scanManagedOrder(cwd, config, CLAUDE_COMPUTED_BLOCK_IDS)`: `None` when there is nothing to
@@ -230,18 +236,37 @@ pub struct OrderReport {
 ///
 /// # Errors
 /// An unreadable or non-UTF-8 `CLAUDE.md` (the TS throws), a canonical order the planner
-/// delegates, or a clean root with enabled monorepo workspaces (each workspace's file is checked
-/// next, which this port does not model).
+/// delegates, or a workspace path the port does not model.
 pub fn scan_managed_order(cwd: &Path, config: &Config) -> Result<Option<OrderReport>, Unmodeled> {
-    let root = order_report_at(cwd, &config.data)?;
-    if root.is_none() && has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
+    if let Some(root) = order_report_at(cwd, &config.data, cwd, false)? {
+        return Ok(Some(root));
     }
-    Ok(root)
+    // `repoRoot` stays the monorepo root so local presets resolve, and `omitRootOnly` mirrors the
+    // render.
+    for workspace in enabled_workspaces(&config.data) {
+        if workspace.path.starts_with('/') {
+            return Err(Unmodeled);
+        }
+        let dir = cwd.join(&workspace.path);
+        if !dir.exists() {
+            continue;
+        }
+        let effective = effective_config_for_workspace(&config.data, &workspace);
+        if let Some(mut report) = order_report_at(&dir, &effective, cwd, true)? {
+            report.workspace_path = Some(workspace.path);
+            return Ok(Some(report));
+        }
+    }
+    Ok(None)
 }
 
-/// `orderReportAt(cwd, config, cwd, { computedBlockIds })`.
-fn order_report_at(cwd: &Path, config: &JsValue) -> Result<Option<OrderReport>, Unmodeled> {
+/// `orderReportAt(cwd, config, repoRoot, { computedBlockIds, omitRootOnly })`.
+fn order_report_at(
+    cwd: &Path,
+    config: &JsValue,
+    repo_root: &Path,
+    omit_root_only: bool,
+) -> Result<Option<OrderReport>, Unmodeled> {
     let path = cwd.join("CLAUDE.md");
     if !path.exists() {
         return Ok(None);
@@ -251,8 +276,13 @@ fn order_report_at(cwd: &Path, config: &JsValue) -> Result<Option<OrderReport>, 
     if current.len() < 2 {
         return Ok(None);
     }
-    let canonical = canonical_managed_order(config, cwd, false, &CLAUDE_COMPUTED_BLOCK_IDS)
-        .map_err(|_| Unmodeled)?;
+    let canonical = canonical_managed_order(
+        config,
+        repo_root,
+        omit_root_only,
+        &CLAUDE_COMPUTED_BLOCK_IDS,
+    )
+    .map_err(|_| Unmodeled)?;
     let canonical_refs: Vec<&str> = canonical.iter().map(String::as_str).collect();
     let result = reorder_managed_blocks(&content, &canonical_refs, CommentStyle::Html);
     if !result.reordered && !result.blocked_by_interleaving {
@@ -284,6 +314,7 @@ fn order_report_at(cwd: &Path, config: &JsValue) -> Result<Option<OrderReport>, 
         expected,
         interleaved: result.blocked_by_interleaving,
         misplaced_first,
+        workspace_path: None,
     }))
 }
 
@@ -364,18 +395,28 @@ fn has_leading_id(open: &str) -> bool {
 /// `scanMalformedMarkers(cwd, config)`.
 ///
 /// # Errors
-/// Enabled monorepo workspaces, engines that are not strings, and names, bodies or snippets the
-/// port cannot reproduce byte for byte.
+/// Engines that are not strings, a workspace path the port does not model, and names, bodies or
+/// snippets the port cannot reproduce byte for byte.
 pub fn scan_malformed_markers(
     cwd: &Path,
     config: &Config,
 ) -> Result<Vec<MalformedMarker>, Unmodeled> {
-    if has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
-    }
     let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
+    let mut out = malformed_at(cwd, "", &engines)?;
+    for (path, dir) in existing_workspaces(cwd, &config.data)? {
+        out.extend(malformed_at(&dir, &path, &engines)?);
+    }
+    Ok(out)
+}
+
+/// `scanMalformedMarkersAt(scanCwd, pathPrefix, engines)`.
+fn malformed_at(
+    cwd: &Path,
+    ws_prefix: &str,
+    engines: &[String],
+) -> Result<Vec<MalformedMarker>, Unmodeled> {
     let mut out = Vec::new();
-    for (path, style) in collect_marker_files(cwd, &engines)? {
+    for (path, style) in collect_marker_files(cwd, engines)? {
         if style != CommentStyle::Html {
             continue;
         }
@@ -395,7 +436,7 @@ pub fn scan_malformed_markers(
                 };
                 if !line[idx + prefix.len()..].contains("-->") {
                     out.push(MalformedMarker {
-                        file_path: path.clone(),
+                        file_path: prefixed(ws_prefix, &path),
                         line: i + 1,
                         snippet: snippet()?,
                         reason: MalformedReason::Unterminated,
@@ -410,7 +451,7 @@ pub fn scan_malformed_markers(
                 && !has_leading_id(open)
             {
                 out.push(MalformedMarker {
-                    file_path: path.clone(),
+                    file_path: prefixed(ws_prefix, &path),
                     line: i + 1,
                     snippet: snippet()?,
                     reason: MalformedReason::MissingId,
@@ -1309,7 +1350,7 @@ pub fn scan_mcp_coherence(
 // scanMonorepoDrift (doctor.ts:2735)
 // ---------------------------------------------------------------------------------------------
 
-/// `MonorepoDrift` for a disabled monorepo (the enabled path delegates).
+/// `MonorepoDrift`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MonorepoDrift {
     /// `monorepo.enabled` is false.
@@ -1324,21 +1365,72 @@ pub struct MonorepoDrift {
 
 /// `scanMonorepoDrift(cwd, config)`: `None` without a `monorepo` section.
 ///
+/// Detection reads the workspace patterns (`pnpm-workspace.yaml`, then `package.json#workspaces`)
+/// and keeps every expanded directory with a `package.json`; only the paths matter here.
+///
 /// # Errors
-/// An enabled monorepo: workspace detection and diffing are not modelled.
-pub fn scan_monorepo_drift(config: &Config) -> Result<Option<MonorepoDrift>, Unmodeled> {
+/// Patterns or a `package.json` the port does not model, or a path `localeCompare` is not modelled
+/// for.
+pub fn scan_monorepo_drift(
+    cwd: &Path,
+    config: &Config,
+    env: &crate::process::Env,
+) -> Result<Option<MonorepoDrift>, Unmodeled> {
     let monorepo = get(&config.data, "monorepo");
     if !truthy(monorepo) {
         return Ok(None);
     }
-    if truthy(monorepo.and_then(|m| get(m, "enabled"))) {
+    if !truthy(monorepo.and_then(|m| get(m, "enabled"))) {
+        return Ok(Some(MonorepoDrift {
+            disabled: true,
+            added: Vec::new(),
+            orphan: Vec::new(),
+            empty_declared: false,
+        }));
+    }
+    let configured: Vec<String> = enabled_workspaces(&config.data)
+        .into_iter()
+        .map(|w| w.path)
+        .collect();
+    let mut detected: Vec<String> = Vec::new();
+    for pattern in collect_workspace_patterns(cwd)? {
+        for rel in expand_pattern(cwd, &pattern)? {
+            if detected.contains(&rel) {
+                continue;
+            }
+            let package = cwd.join(&rel).join("package.json");
+            if !package.exists() {
+                continue;
+            }
+            // `detectProject` reads it; one it cannot parse is the TS's to judge.
+            if read_package_json(&package)?.is_none() {
+                return Err(Unmodeled);
+            }
+            detected.push(rel);
+        }
+    }
+    if !crate::collate::default_locale_modeled(env)
+        || detected
+            .iter()
+            .any(|p| crate::collate::compare_ascii(p, "").is_none())
+    {
         return Err(Unmodeled);
     }
+    detected
+        .sort_by(|x, y| crate::collate::compare_ascii(x, y).unwrap_or(std::cmp::Ordering::Equal));
     Ok(Some(MonorepoDrift {
-        disabled: true,
-        added: Vec::new(),
-        orphan: Vec::new(),
-        empty_declared: false,
+        disabled: false,
+        added: detected
+            .iter()
+            .filter(|p| !configured.contains(p))
+            .cloned()
+            .collect(),
+        orphan: configured
+            .iter()
+            .filter(|p| !detected.contains(p))
+            .cloned()
+            .collect(),
+        empty_declared: configured.is_empty() && !detected.is_empty(),
     }))
 }
 
@@ -1523,6 +1615,49 @@ mod tests {
         );
         t.write("CLAUDE.md", &format!("{}\n{}", block(first), block(second)));
         assert_eq!(scan_managed_order(&t.0, &cfg)?, None);
+        Ok(())
+    }
+
+    // Covers: R76
+    #[test]
+    fn workspace_files_are_scanned_and_named_from_the_root() -> Result<(), Unmodeled> {
+        use crate::diagnose::health::{scan_duplicate_markers, scan_managed_drift};
+        let t = Temp::new("ws-scans");
+        let cfg = config(
+            r#"{"engines":["claude"],"monorepo":{"enabled":true,"workspaces":[
+                {"name":"web","path":"apps/web"},{"name":"gone","path":"apps/gone"}]}}"#,
+        );
+        // an in-order root, and a workspace whose file breaks every rule at once
+        t.write("CLAUDE.md", &block("planificacion"));
+        let broken = format!(
+            "{}{}<!-- navori:managed id=\"x\"\n",
+            block("planificacion"),
+            block("planificacion")
+        );
+        t.write("apps/web/CLAUDE.md", &broken);
+        t.write(
+            "apps/web/.claude/agents/a.md",
+            "<!-- navori:managed id=\"a\" hash=\"h\" version=\"99.0.0\" source=\"@navori/core\" -->\nb\n<!-- /navori:managed id=\"a\" -->\n",
+        );
+        let known = vec!["@navori/core".to_owned()];
+        let drift = scan_managed_drift(&t.0, &cfg, &known, "0.13.1")?;
+        assert!(
+            drift
+                .iter()
+                .any(|d| d.file_path == "apps/web/.claude/agents/a.md")
+        );
+        let dups = scan_duplicate_markers(&t.0, &cfg)?;
+        assert_eq!(dups.len(), 1);
+        assert_eq!(dups[0].file_path, "apps/web/CLAUDE.md");
+        assert_eq!(dups[0].count, 2);
+        let malformed = scan_malformed_markers(&t.0, &cfg)?;
+        assert_eq!(malformed.len(), 1);
+        assert_eq!(malformed[0].file_path, "apps/web/CLAUDE.md");
+        // the orphaned workspace (no directory) is skipped, not an error
+        assert!(
+            scan_managed_order(&t.0, &cfg)?
+                .is_none_or(|o| o.workspace_path.as_deref() == Some("apps/web"))
+        );
         Ok(())
     }
 
@@ -1909,17 +2044,38 @@ mod tests {
 
     // Covers: R76
     #[test]
-    fn monorepo_drift_is_null_disabled_or_delegated() {
-        assert_eq!(scan_monorepo_drift(&config("{}")), Ok(None));
+    fn monorepo_drift_is_null_disabled_or_diffed_against_the_disk() -> Result<(), Unmodeled> {
+        let t = Temp::new("monorepo-drift");
+        let drift = |json: &str| scan_monorepo_drift(&t.0, &config(json), &[]);
+        assert_eq!(drift("{}"), Ok(None));
         assert_eq!(
-            scan_monorepo_drift(&config(r#"{"monorepo":{"enabled":false}}"#))
-                .map(|d| d.map(|d| d.disabled)),
+            drift(r#"{"monorepo":{"enabled":false}}"#).map(|d| d.map(|d| d.disabled)),
             Ok(Some(true))
         );
+        // nothing detected, nothing declared
+        let found = drift(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#)?.ok_or(Unmodeled)?;
+        assert!(!found.empty_declared && found.added.is_empty() && found.orphan.is_empty());
+        t.write("package.json", r#"{"workspaces":["apps/*"]}"#);
+        t.write("apps/web/package.json", "{}");
+        t.write("apps/api/package.json", "{}");
+        t.write("apps/docs/README", "no package.json: not a workspace");
+        let found = drift(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#)?.ok_or(Unmodeled)?;
+        assert!(found.empty_declared);
+        assert_eq!(found.added, ["apps/api", "apps/web"]);
+        let found = drift(
+            r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"w","path":"apps/web"},{"name":"o","path":"apps/old"}]}}"#,
+        )?
+        .ok_or(Unmodeled)?;
+        assert_eq!(found.added, ["apps/api"]);
+        assert_eq!(found.orphan, ["apps/old"]);
+        assert!(!found.empty_declared);
+        // a package.json the port cannot read delegates
+        t.write("apps/web/package.json", "{ nope");
         assert_eq!(
-            scan_monorepo_drift(&config(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#)),
+            drift(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#),
             Err(Unmodeled)
         );
+        Ok(())
     }
 
     // Covers: R76

@@ -393,7 +393,7 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
     ));
     out.push((
         "monorepo",
-        scan_monorepo_drift(&cfg).map(|r| {
+        scan_monorepo_drift(root, &cfg, &[]).map(|r| {
             r.map_or(Value::Null, |m| {
                 json!({ "disabled": m.disabled, "added": m.added, "orphan": m.orphan,
                         "emptyDeclared": m.empty_declared })
@@ -928,7 +928,43 @@ fn monorepo_drift() -> Result<(), String> {
             "mono-disabled-declared",
             json!({ "monorepo": { "enabled": false, "workspaces": [] } }),
         ),
-        case("mono-enabled", json!({ "monorepo": { "enabled": true } })).delegates(&["monorepo"]),
+        case(
+            "mono-enabled-empty",
+            json!({ "monorepo": { "enabled": true } }),
+        ),
+        case(
+            "mono-enabled-detected-not-declared",
+            json!({ "monorepo": { "enabled": true, "workspaces": [] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}")
+        .file("apps/api/package.json", "{}")
+        .hits(&["monorepo"]),
+        case(
+            "mono-enabled-added-and-orphan",
+            json!({ "monorepo": { "enabled": true, "workspaces": [
+                { "name": "web", "path": "apps/web" }, { "name": "old", "path": "apps/old" }] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}")
+        .file("apps/api/package.json", "{}")
+        .file("apps/docs/readme", "no package.json")
+        .hits(&["monorepo"]),
+        case(
+            "mono-enabled-in-sync",
+            json!({ "monorepo": { "enabled": true, "workspaces": [
+                { "name": "web", "path": "apps/web" }] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}"),
+        case(
+            "mono-enabled-pnpm-yaml",
+            json!({ "monorepo": { "enabled": true, "workspaces": [] } }),
+        )
+        .file("pnpm-workspace.yaml", "packages:\n  - 'pkgs/*'\n")
+        .file("pkgs/b/package.json", "{}")
+        .file("pkgs/a/package.json", "{}")
+        .hits(&["monorepo"]),
     ])
 }
 
