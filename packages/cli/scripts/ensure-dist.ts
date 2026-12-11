@@ -122,7 +122,7 @@ function inputPaths(repoRoot: string, packageRoot: string): string[] {
     "bun.lock",
     "bun.lockb",
     ...listDirFiles(repoRoot, /^tsconfig.*\.json$/),
-    ...["package.json", "tsdown.config.ts", "scripts/copy-assets.mjs", "scripts/bundle-comments.ts", "scripts/bundle-render-data.ts"].map(
+    ...["package.json", "tsdown.config.ts", "scripts/copy-assets.mjs", "scripts/bundle-comments.ts"].map(
       (name) => `${cliRel}/${name}`,
     ),
     ...listDirFiles(packageRoot, /^tsconfig.*\.json$/).map((name) => `${cliRel}/${name}`),

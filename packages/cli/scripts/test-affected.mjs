@@ -40,7 +40,6 @@ function isDistInput(path) {
       `${CLI}/tsdown.config.ts`,
       `${CLI}/scripts/copy-assets.mjs`,
       `${CLI}/scripts/bundle-comments.ts`,
-      `${CLI}/scripts/bundle-render-data.ts`,
     ].includes(path)
   );
 }

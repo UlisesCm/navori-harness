@@ -1841,6 +1841,15 @@
         "packages/cli/src/lib/spec/__tests__/onepage.test.ts"
       ],
       "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: with the TS render gone, nothing in dist imports the Pi bridge or extension render data, so the tsdown plugin that encoded it (scripts/bundle-render-data.ts) and its test are deleted. The Rust binary embeds the Pi extension itself (crates/navori-core/build.rs).",
+      "paths": [
+        "packages/cli/src/lib/__tests__/bundle-render-data.test.ts"
+      ],
+      "uncovered": [
+        "R16"
+      ]
     }
   ]
 }
