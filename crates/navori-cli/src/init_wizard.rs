@@ -36,12 +36,14 @@ use navori_core::init::wizard::{
     self, AdjustContext, AdoptionNeed, ENGINE_OPTIONS, PreviewState, WizardAnswers,
 };
 use navori_core::init::{
-    ALWAYS_ON, HookTarget, Say, WorkspaceFact, format_detection_summary, format_infra_summary,
-    format_workspace_summary, plan_hook, probe_says, render_summary, resolve_default_engines,
+    ALWAYS_ON, HookTarget, Say, ScannedWorkspace, WorkspaceFact, format_detection_summary,
+    format_infra_summary, format_workspace_summary, plan_hook, probe_says, render_summary,
+    resolve_default_engines, workspace_entry,
 };
 use navori_core::js_json::{JsObject, JsValue};
+use navori_core::posix::js_trim;
 use navori_core::render::collect::DiskView;
-use navori_core::render::command::{RenderOptions, plan_render};
+use navori_core::render::command::plan_render;
 use navori_core::render::context::Lang;
 use navori_core::render::ignore_files::plan_prettierignore;
 use navori_core::render::plugins::load_plugin;
@@ -51,8 +53,8 @@ use navori_core::workspace::repo_registry::RepoRegistry;
 
 use crate::clack::{Clack as NoteClack, paint, stdout_colors, terminal_columns};
 use crate::init::{
-    InitArgs, RENDER_ENGINES, hook_step, prettier_ignore_step, probe_machine, say_text, scanned,
-    workspace_fact,
+    InitArgs, RENDER_ENGINES, hook_step, prettier_ignore_step, probe_machine, render_options,
+    say_text, scanned, workspace_fact,
 };
 use crate::prompt::{
     Answer, Ask, Opt, PromptError, Terminal, TextSpec, ensure_interactive, failed_message,
@@ -86,8 +88,8 @@ pub(crate) struct Gathered {
     suggested_tests: Option<&'static str>,
     /// The hook path when the repo has `.git`.
     hook: Option<(PathBuf, String)>,
-    /// A monorepo whose scan found no workspaces: the wizard says so and writes an empty block.
-    empty_monorepo: bool,
+    /// `scanMonorepoWorkspaces(cwd)` of a monorepo (empty otherwise and when it found none).
+    found: Vec<ScannedWorkspace>,
     columns: usize,
 }
 
@@ -165,17 +167,15 @@ pub(crate) fn gather(args: &InitArgs) -> Prepared {
         return Prepared::Delegate;
     }
 
-    // A monorepo with workspaces is asked about and rendered per app (spec 0078).
-    let mut empty_monorepo = false;
-    if detected.monorepo.is_some() {
+    // A monorepo is scanned, and its workspaces asked about at the end of the questionnaire.
+    let found = if detected.monorepo.is_some() {
         match scanned(cwd_text) {
+            Some(found) => found,
             None => return Prepared::Delegate,
-            Some(found) if wizard::monorepo_needs_the_ts(true, found.len()) => {
-                return Prepared::Delegate;
-            }
-            Some(_) => empty_monorepo = true,
         }
-    }
+    } else {
+        Vec::new()
+    };
 
     // `replace` backs up under `~/.navori/migrations/<stamp>/<label>`: only what the port copies
     // exactly (files, directories, links to them) is offered.
@@ -281,7 +281,7 @@ pub(crate) fn gather(args: &InitArgs) -> Prepared {
         by_plugin,
         suggested_tests,
         hook,
-        empty_monorepo,
+        found,
         columns: terminal_columns(),
     }))
 }
@@ -586,6 +586,46 @@ fn run_project_prompts(
     Ok(Some(collected))
 }
 
+/// The interactive branch of `buildMonorepoBlock` (`init.ts:1362-1432`): the `monorepo` block the
+/// config gets. A cancel (or a "no") ends the questions with the block as it stands, it does not
+/// abort the wizard; cancelling a preset keeps the suggested one.
+fn ask_monorepo(
+    ask: &mut dyn Ask,
+    out: &mut Sink<'_>,
+    g: &Gathered,
+    tool: &str,
+    root_preset: &str,
+    lang: Lang,
+) -> Flow<JsValue> {
+    let tr = Init(lang);
+    let found = &g.found;
+    if found.is_empty() {
+        out.say(&Say::Info(tr.monorepo_no_workspaces().to_owned()));
+        return Ok(wizard::empty_monorepo_block(tool));
+    }
+    out.say(&Say::Message(wizard::monorepo_overview(found, lang)));
+    let add_all = answer(ask.confirm(&tr.monorepo_add_prompt(found.len()), true))?;
+    if add_all != Some(true) {
+        return Ok(wizard::empty_monorepo_block(tool));
+    }
+    let Some(use_suggested) = answer(ask.confirm(tr.monorepo_use_suggested(), true))? else {
+        return Ok(wizard::empty_monorepo_block(tool));
+    };
+    let mut entries = Vec::new();
+    for workspace in found {
+        let mut preset = workspace.suggested_preset.clone();
+        if !use_suggested {
+            let message = tr.monorepo_preset_for(&workspace.path);
+            let typed = ask_plain_text(ask, &message, &preset)?;
+            if let Some(value) = typed.as_deref().map(js_trim).filter(|v| !v.is_empty()) {
+                preset = value.to_owned();
+            }
+        }
+        entries.push(workspace_entry(workspace, root_preset, &preset));
+    }
+    Ok(wizard::monorepo_block(tool, entries))
+}
+
 /// The mutable answers of the questionnaire.
 struct State {
     name: Option<String>,
@@ -616,8 +656,7 @@ fn render_now(
     let engines = configured_engines(&config.data);
     let plannable = !engines.is_empty()
         && engines.iter().all(|e| RENDER_ENGINES.contains(&e.as_str()))
-        && !navori_core::render::claude_md::has_monorepo_workspaces(&config.data)
-        && plan_render(&DiskView(cwd), &config, cwd, &RenderOptions::default()).is_ok();
+        && plan_render(&DiskView(cwd), &config, cwd, &render_options()).is_ok();
     if !plannable {
         out.say(&Say::Error(tr.render_needs_native_command().to_owned()));
         return Ok(());
@@ -626,7 +665,7 @@ fn render_now(
         let _ = writeln!(io::stderr(), "{warning}");
     }
     let mut backups = BackupStore::new(backup_root(), std::process::id());
-    let applied = apply_render(cwd, &config, &RenderOptions::default(), &mut backups);
+    let applied = apply_render(cwd, &config, &render_options(), &mut backups);
     report_render(out, applied, &g.cwd_text);
     let mut fs = RealFs::default();
     if let Some(say) = prettier_ignore_step(&mut fs, &mut backups, cwd, &state.engines, lang) {
@@ -994,13 +1033,10 @@ fn wizard(g: &Gathered, ask: &mut dyn Ask, out: &mut Sink<'_>) -> Flow<()> {
     let workspace_plugins: &[(String, bool)] = ws_defaults.map_or(&[], |w| w.plugins.as_slice());
     let merged = wizard::merged_plugins(workspace_plugins, &picked);
 
-    let monorepo = d
-        .monorepo
-        .as_ref()
-        .map(|m| wizard::empty_monorepo_block(m.tool));
-    if g.empty_monorepo {
-        out.say(&Say::Info(tr.monorepo_no_workspaces().to_owned()));
-    }
+    let monorepo = match &d.monorepo {
+        Some(m) => Some(ask_monorepo(ask, out, g, m.tool, &state.preset, lang)?),
+        None => None,
+    };
 
     let name = state.name.clone().unwrap_or_default();
     let input = wizard::wizard_config(
@@ -1199,7 +1235,7 @@ mod tests {
                 by_plugin: Vec::new(),
                 suggested_tests: None,
                 hook: None,
-                empty_monorepo: false,
+                found: Vec::new(),
                 columns: 80,
             }
         }
@@ -1383,6 +1419,133 @@ mod tests {
         assert!(w.has_config(), "the config was written before the render");
         assert!(out.contains("navori render --apply"), "the notice: {out}");
         assert!(!w.repo.join("CLAUDE.md").exists(), "nothing was rendered");
+    }
+
+    fn workspace(path: &str, framework: Option<&'static str>, preset: &str) -> ScannedWorkspace {
+        ScannedWorkspace {
+            name: path.rsplit('/').next().unwrap_or(path).to_owned(),
+            path: path.to_owned(),
+            suggested_preset: preset.to_owned(),
+            framework,
+            libraries: Vec::new(),
+            migrations: Vec::new(),
+        }
+    }
+
+    /// A monorepo with two scanned workspaces; the root preset is whatever detection suggests.
+    fn monorepo(w: &World) -> Gathered {
+        w.put(
+            "package.json",
+            "{\"name\":\"demo-app\",\"workspaces\":[\"apps/*\"]}\n",
+        );
+        let mut g = w.gathered(false);
+        g.found = vec![
+            workspace("apps/web", Some("next"), "nextjs-app"),
+            workspace("apps/api", None, "node-api"),
+        ];
+        g
+    }
+
+    /// The `monorepo` block of the written config, as text.
+    fn workspaces_of(w: &World) -> String {
+        let config = w.config();
+        let start = config.find("\"monorepo\"").expect("monorepo block");
+        config[start..].to_owned()
+    }
+
+    // Covers: R1
+    #[test]
+    fn a_monorepo_offers_its_workspaces_and_takes_the_suggested_presets() {
+        let w = World::new();
+        let g = monorepo(&w);
+        // accept; add all; use suggested; plugins none; preview ok; project prompts: skip.
+        let mut ask = Scripted::new(vec![picked(true), picked(true), picked(true)])
+            .with_multis(vec![picked(Vec::new())])
+            .with_selects(vec![picked(0), picked(1)]);
+        let (code, out) = run(&g, &mut ask);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        for line in [
+            "Workspaces detectados en el monorepo:",
+            "  · apps/web [next] → nextjs-app",
+            "  · apps/api → node-api",
+        ] {
+            assert!(out.contains(line), "{line}: {out}");
+        }
+        for question in [
+            "¿Agregar 2 workspace(s) a monorepo.workspaces[]?",
+            "¿Usar el preset sugerido en cada workspace?",
+        ] {
+            assert!(ask.asked.iter().any(|m| m == question), "{:?}", ask.asked);
+        }
+        assert_eq!(ask.confirm_defaults, [true, true, true]);
+        let block = workspaces_of(&w);
+        assert!(block.contains("\"path\": \"apps/web\""), "{block}");
+        assert!(block.contains("\"preset\": \"nextjs-app\""), "{block}");
+        assert!(block.contains("\"preset\": \"node-api\""), "{block}");
+    }
+
+    // Covers: R1
+    #[test]
+    fn declining_or_cancelling_the_monorepo_questions_keeps_the_block_empty_and_the_wizard_going() {
+        type Confirms = Vec<Result<Answer<bool>, ()>>;
+        let answers: Vec<(&str, Confirms)> = vec![
+            ("no", vec![picked(true), picked(false)]),
+            ("cancel add all", vec![picked(true), Ok(Answer::Cancelled)]),
+            (
+                "cancel use suggested",
+                vec![picked(true), picked(true), Ok(Answer::Cancelled)],
+            ),
+        ];
+        for (what, confirms) in answers {
+            let w = World::new();
+            let g = monorepo(&w);
+            let mut ask = Scripted::new(confirms)
+                .with_multis(vec![picked(Vec::new())])
+                .with_selects(vec![picked(0), picked(1)]);
+            let (code, out) = run(&g, &mut ask);
+            assert_eq!(code, ExitCode::SUCCESS, "{what}: {out}");
+            let block = workspaces_of(&w);
+            assert!(block.contains("\"workspaces\": []"), "{what}: {block}");
+        }
+    }
+
+    // Covers: R1
+    #[test]
+    fn a_preset_is_asked_per_workspace_and_a_cancel_or_blank_keeps_the_suggested_one() {
+        let w = World::new();
+        let g = monorepo(&w);
+        let mut ask = Scripted::new(vec![picked(true), picked(true), picked(false)])
+            .with_multis(vec![picked(Vec::new())])
+            .with_selects(vec![picked(0), picked(1)])
+            .with_texts(vec![
+                picked("  my-preset  ".to_owned()),
+                Ok(Answer::Cancelled),
+            ]);
+        let (code, out) = run(&g, &mut ask);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        assert!(
+            ask.asked.contains(&"Preset para apps/web".to_owned()),
+            "{:?}",
+            ask.asked
+        );
+        let block = workspaces_of(&w);
+        assert!(block.contains("\"preset\": \"my-preset\""), "{block}");
+        assert!(block.contains("\"preset\": \"node-api\""), "{block}");
+    }
+
+    // Covers: R1
+    #[test]
+    fn a_monorepo_without_workspaces_says_so_and_asks_nothing() {
+        let w = World::new();
+        let mut g = monorepo(&w);
+        g.found = Vec::new();
+        let mut ask = Scripted::new(vec![picked(true)])
+            .with_multis(vec![picked(Vec::new())])
+            .with_selects(vec![picked(0), picked(1)]);
+        let (code, out) = run(&g, &mut ask);
+        assert_eq!(code, ExitCode::SUCCESS, "{out}");
+        assert!(out.contains("no se encontraron workspaces"), "{out}");
+        assert_eq!(ask.confirm_defaults, [true]);
     }
 
     // Covers: R7

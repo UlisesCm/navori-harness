@@ -765,18 +765,10 @@ fn init_over_a_registry_the_ts_would_overwrite_is_delegated_untouched() -> TestR
 
 // Covers: R1
 #[test]
-fn init_full_with_a_git_file_or_a_monorepo_with_workspaces_is_delegated_untouched() -> TestResult {
+fn init_full_with_a_git_file_is_delegated_untouched() -> TestResult {
     let world = InitWorld::new("init-full", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::write(world.repo.join(".git"), "gitdir: ../elsewhere\n")?;
-    world.assert_delegated(&["init", "--full"])?;
-    let mono = InitWorld::new(
-        "init-mono",
-        r#"{"name":"mono","private":true,"workspaces":["apps/*"]}"#,
-    )?;
-    fs::create_dir_all(mono.repo.join("apps/web"))?;
-    fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
-    mono.assert_delegated(&["init", "--full"])?;
-    mono.assert_delegated(&["init", "--yes", "--scan-monorepo"])
+    world.assert_delegated(&["init", "--full"])
 }
 
 // Covers: R1
@@ -800,7 +792,11 @@ fn the_interactive_init_delegates_before_the_intro_when_the_port_cannot_reproduc
     )?;
     fs::create_dir_all(mono.repo.join("apps/web"))?;
     fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
-    mono.assert_delegated(&["init"])?;
+    // A monorepo with workspaces is the wizard's own now: without a terminal it fails like any
+    // other wizard run, with the TS never reached.
+    let output = mono.run(&["init"])?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!mono.record.exists(), "the TS must not run");
     let world = InitWorld::new("init-wiz-ws", r#"{"name":"demo","version":"1.0.0"}"#)?;
     world.assert_delegated(&["init", "--workspace", "ghost"])?;
     fs::write(
@@ -911,9 +907,7 @@ fn refresh_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> Test
 #[test]
 fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_is_delegated_untouched()
 -> TestResult {
-    let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#;
     for (name, config) in [
-        ("monorepo", monorepo.to_owned()),
         ("invalid", r#"{"name":1}"#.to_owned()),
         ("bom", format!("\u{feff}{REFRESH_CONFIG}")),
     ] {
