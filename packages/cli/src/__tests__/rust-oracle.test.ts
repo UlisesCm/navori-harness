@@ -120,6 +120,10 @@ interface Oracle {
       base: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[] };
+  runCases: (
+    cases: OracleCase[],
+    opts: { ts: Runner; rust: Runner; tsCli: string; tmpRoot?: string },
+  ) => Array<{ id: string; exit: number | null; differences: Difference[] }>;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -191,6 +195,32 @@ describe("rust oracle", () => {
       opts,
     );
     expect(next.differences).toEqual([]);
+  });
+
+  // Covers: #2032
+  it("cada caso corre en un HOME propio: lo que un proceso rezagado escribe no llega al siguiente", () => {
+    const dir = tmp();
+    const tmpRoot = tmp();
+    // The Rust side of the first case leaves a detached process that writes into its HOME after
+    // the case ends; the TS side of the second case is still running when it does. Each case has
+    // its own dir, so the second never sees it (with a shared dir its TS HOME gained the file).
+    const ts = stub(dir, "ts.sh", `[ "$1" = slow ] && sleep 1\nprintf 'out\\n'`);
+    const rust = stub(
+      dir,
+      "rust.sh",
+      `if [ "$1" = leave ]; then (sleep 0.3; printf x > "$HOME/straggler") </dev/null >/dev/null 2>&1 & fi\nprintf 'out\\n'`,
+    );
+    const results = oracle.runCases(
+      [
+        { id: "deja-un-proceso", fixture: "empty", args: ["leave"] },
+        { id: "siguiente", fixture: "empty", args: ["slow"] },
+      ],
+      { ts, rust, tsCli: "/unused/index.js", tmpRoot },
+    );
+    expect(results.map((r) => [r.id, r.differences])).toEqual([
+      ["deja-un-proceso", []],
+      ["siguiente", []],
+    ]);
   });
 
   it("los dos lados ven primero en el PATH el directorio del binario medido, antes del heredado", () => {
