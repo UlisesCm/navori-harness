@@ -17,6 +17,8 @@ pub mod audit_arm;
 pub mod audit_private;
 pub mod autonomy;
 pub mod backup;
+pub mod codex_approval;
+pub mod codex_trust_edit;
 pub mod collate;
 pub mod commit;
 pub mod config;
