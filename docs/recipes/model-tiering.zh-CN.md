@@ -3,7 +3,7 @@
 # Recipe — 按 agent 配置模型档位和 effort
 
 > 说明如何为 `{{models.<agent>}}` / `{{effort.<agent>}}` 选择值。这些占位符会由 render 插入每个 `.claude/agents/*.md` 的 frontmatter。
-> 默认值位于 `packages/cli/src/lib/config/recommended.ts`（`RECOMMENDED_MODELS`、`RECOMMENDED_EFFORT`），并由 `init --recommended` / `--full` 写入 `navori.config.json`。由 `packages/cli/src/lib/__tests__/recommended.test.ts` 强制验证。
+> 默认值位于 `crates/navori-core/src/init.rs`（`RECOMMENDED_MODELS`、`RECOMMENDED_EFFORT`），并由 `init --recommended` / `--full` 写入 `navori.config.json`。由 `scripts/js/rust-oracle/cases/init.json` 强制验证。
 
 ## 原则
 

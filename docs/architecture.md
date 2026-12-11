@@ -74,7 +74,7 @@ flowchart TD
 
 `root` is for teams that always start the session at the repository root. The decision (`engines/shared/workspace-engine-decision.ts`) is made once before writing and shared by `render`, `sync`, and `doctor`, so preview, apply, and diagnosis use the same plan. In Claude, `sync` does not delete (`prune: false`); only `render` prunes. The Codex root destination in `sync` keeps the orphan pruning by marker that Codex already had. Anything removed by the reduction is backed up (`navori backup`).
 
-`navori doctor` and stale-harness diagnosis (`lib/diagnose/stale-harness.ts`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
+`navori doctor` and stale-harness diagnosis (`crates/navori-core/src/diagnose/doctor_assets.rs`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
 
 Operational warnings when using `root`:
 
@@ -136,11 +136,11 @@ flowchart LR
     WORK -.-> INSPECT
     INSPECT -.-> EDIT
 
-    click INIT "../packages/cli/src/commands/init.ts" "init"
-    click EDIT "../packages/cli/src/commands/add.ts" "add / configure"
+    click INIT "../crates/navori-cli/src/init.rs" "init"
+    click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
     click RENDER "../packages/cli/src/commands/render.ts" "render"
     click SYNC "../packages/cli/src/commands/sync.ts" "sync"
-    click INSPECT "../packages/cli/src/commands/status.ts" "status / doctor"
+    click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
 ## 4. Master plan — a PLAN.md of slices (v2)

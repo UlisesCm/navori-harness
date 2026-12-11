@@ -10,7 +10,6 @@ ignores:
   - "packages/cli/src/__tests__/hermetic-env.test.ts" # the case IS `git init` under the hermetic env
   - "packages/cli/src/lib/__tests__/role-guard.test.ts" # host checkout + linked worktree and foreign repos: the layout is the subject
   - "packages/cli/src/lib/plan/__tests__/escalation.test.ts" # a second, foreign repo next to the template copy
-  - "packages/cli/src/lib/diagnose/__tests__/foreign-harness.test.ts" # foreign repos: the second repo is the subject
   - "packages/cli/src/__tests__/cli.e2e.test.ts" # `navori init` flows over a bare git init; owned by the in-process e2e migration (T27)
   # Ratchet baseline (spec 0055 T29): these still `git init` per case. Migrate each to
   # `emptyRepo()`/`committedRepo()` when touched, then delete its line; never add a file here.

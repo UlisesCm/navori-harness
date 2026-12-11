@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,10 +44,9 @@ function applyChanged() {
 try {
   console.log(`node ${process.version} · navori ${run(["--version"]).trim()}`);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "floor-fixture" }), "utf-8");
-  run(["init", "--yes", "--no-render", "--cwd", repo]);
-  const cfgPath = join(repo, "navori.config.json");
-  const cfg = JSON.parse(readFileSync(cfgPath, "utf-8"));
-  writeFileSync(cfgPath, JSON.stringify({ ...cfg, engines: ENGINES }, null, 2), "utf-8");
+  // `init` left the TS CLI, so the config it wrote is written by hand.
+  const config = { name: "floor-fixture", engines: ENGINES, preset: "custom", branchBase: "main" };
+  writeFileSync(join(repo, "navori.config.json"), JSON.stringify(config, null, 2), "utf-8");
 
   if (!applyChanged()) throw new Error("first render --apply wrote nothing");
   const missing = EXPECTED_FILES.filter((rel) => !existsSync(join(repo, rel)));
