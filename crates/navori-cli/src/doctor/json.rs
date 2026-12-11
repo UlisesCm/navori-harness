@@ -18,6 +18,8 @@ use navori_core::diagnose::doctor_assets::{
 use navori_core::diagnose::doctor_local::McpCoherenceIssue;
 use navori_core::diagnose::doctor_machine::{DiskUsageTarget, WorkspaceLinkIssue};
 use navori_core::diagnose::doctor_user_scope::GlobalLeftoverKind;
+use navori_core::diagnose::engine_evidence::{EvidenceError, build_engine_evidence};
+use navori_core::diagnose::engine_inventory::build_engine_inventory;
 use navori_core::diagnose::health::{DriftKind, MarkerInfo};
 use navori_core::diagnose::model_profile_provenance::scan_model_profile_provenance;
 use navori_core::diagnose::native_hooks::{
@@ -122,9 +124,9 @@ fn pending(
     let provenance = provenance(facts, cwd, invoked.as_deref());
     Ok(Pending {
         model_profile_provenance: model_profile_provenance(config, cwd, env)?,
-        engine_inventory: engine_inventory(facts)?,
+        engine_inventory: engine_inventory(config, cwd)?,
         provenance,
-        engine_evidence: engine_evidence(facts)?,
+        engine_evidence: engine_evidence(config, cwd, env)?,
     })
 }
 
@@ -137,12 +139,19 @@ fn model_profile_provenance(
         .cause(CauseId::DoctorModelProfileProvenance)
 }
 
-fn engine_inventory(_facts: &Facts) -> Result<JsValue, Stop> {
-    Err(Stop::Unmodeled(CauseId::DoctorEngineInventory))
+fn engine_inventory(config: &Config, cwd: &str) -> Result<JsValue, Stop> {
+    build_engine_inventory(config, Path::new(cwd)).cause(CauseId::DoctorEngineInventory)
 }
 
-fn engine_evidence(_facts: &Facts) -> Result<JsValue, Stop> {
-    Err(Stop::Unmodeled(CauseId::DoctorEngineEvidence))
+fn engine_evidence(
+    config: &Config,
+    cwd: &str,
+    env: &[(OsString, OsString)],
+) -> Result<JsValue, Stop> {
+    build_engine_evidence(config, Path::new(cwd), env).map_err(|error| match error {
+        EvidenceError::Unmodeled => Stop::Unmodeled(CauseId::DoctorEngineEvidence),
+        EvidenceError::CodexHomeRelative(message) => relative_codex_home(message),
+    })
 }
 
 /// `doctorCommand.run` with `--json`, after the facts: the document and its exit code.
@@ -169,14 +178,38 @@ pub(super) fn run(
 /// the trust state unguarded there): a refusal that names the variable, exit 1.
 fn refuse_relative_codex_home(codex: Option<&CodexHealth>) -> Result<(), Stop> {
     match codex.and_then(|codex| codex.trust_read_error.as_ref()) {
-        Some(message) => Err(Stop::Refused(Refusal {
-            id: CauseId::CodexHomeRelative,
-            message: message.clone(),
-            advice: "Set CODEX_HOME to an absolute path, or unset it.".to_owned(),
-            code: 1,
-        })),
+        Some(message) => Err(relative_codex_home(message.clone())),
         None => Ok(()),
     }
+}
+
+/// A render dry run that stops on a codex repo whose `CODEX_HOME` is relative is the TS throwing
+/// there: name the variable instead of the scan.
+fn refuse_relative_env(stop: Stop, config: &Config, env: &[(OsString, OsString)]) -> Stop {
+    let relative = env
+        .iter()
+        .rev()
+        .find(|(key, _)| key == "CODEX_HOME")
+        .and_then(|(_, value)| value.to_str())
+        .filter(|value| !value.is_empty() && !value.starts_with('/'));
+    let codex = matches!(member(Some(&config.data), "engines"), Some(JsValue::Array(items))
+        if items.iter().any(|e| matches!(e, JsValue::String(s) if s.is("codex"))));
+    match (&stop, relative) {
+        (Stop::Unmodeled(CauseId::DoctorAssetScans), Some(value)) if codex => relative_codex_home(
+            format!("CODEX_HOME must be an absolute path (got '{value}')."),
+        ),
+        _ => stop,
+    }
+}
+
+/// The refusal of a `CODEX_HOME` the TS throws on.
+fn relative_codex_home(message: String) -> Stop {
+    Stop::Refused(Refusal {
+        id: CauseId::CodexHomeRelative,
+        message,
+        advice: "Set CODEX_HOME to an absolute path, or unset it.".to_owned(),
+        code: 1,
+    })
 }
 
 /// The report object, the 70 keys of `doctorCommand.run`'s `report` in order.
@@ -1339,7 +1372,8 @@ pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Outp
     }
     let config = read_config_or_stop(&config_path)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let facts = Facts::gather(cwd, &config, process_cwd, &env)?;
+    let facts = Facts::gather(cwd, &config, process_cwd, &env)
+        .map_err(|stop| refuse_relative_env(stop, &config, &env))?;
     let pending = pending(&facts, &config, cwd, &env)?;
     let finished = run(&facts, &config, cwd, strict, pending)?;
     // `readConfig` warns on the doctor read and again inside the render dry run.

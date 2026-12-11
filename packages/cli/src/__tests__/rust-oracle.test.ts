@@ -1643,6 +1643,36 @@ describe("rust oracle: doctor --json comparison", () => {
     );
   });
 
+  it("hides the parser's message of a corrupt registration file, never an errno code", () => {
+    const { ctx, ts, rust } = sides();
+    const row = (reason: string, reference = "/w/.claude/settings.json") => ({
+      engine: "claude",
+      location: ".",
+      kind: "hook",
+      id: "h",
+      registered: { status: "unverified", reason, reference },
+    });
+    const withRow = (base: Record<string, unknown>, r: unknown) => ({
+      ...base,
+      engineEvidence: [r],
+    });
+    const compare = (a: unknown, b: unknown) =>
+      kinds(jsonCompare.compareDoctorJson(text(a), text(b), ctx, mask));
+    expect(compare(withRow(ts, row("V8 says no")), withRow(rust, row("serde says no")))).toEqual(
+      [],
+    );
+    // an errno code is a contract value, and so is any other file
+    expect(compare(withRow(ts, row("EACCES")), withRow(rust, row("ENOTDIR")))).toEqual([
+      "json:engineEvidence#claude|.|hook|h.registered.reason",
+    ]);
+    expect(
+      compare(
+        withRow(ts, row("V8 says no", "/w/notes.txt")),
+        withRow(rust, row("serde says no", "/w/notes.txt")),
+      ),
+    ).toHaveLength(1);
+  });
+
   it("a stdout that is not JSON.stringify's formatting is a difference of its own", () => {
     const { ctx, ts, rust } = sides();
     const compact = `${JSON.stringify(rust)}\n`;

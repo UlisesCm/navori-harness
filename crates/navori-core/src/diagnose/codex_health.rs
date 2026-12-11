@@ -112,7 +112,7 @@ fn member<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
 
 /// `codexHome()` from `env`: the directory, or the message the TS throws with (`Ok(Err)`).
 /// [`Unmodeled`] where Node would resolve the home differently or the value is not UTF-8.
-fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled> {
+pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled> {
     let value = env
         .iter()
         .rev()

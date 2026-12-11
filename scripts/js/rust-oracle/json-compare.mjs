@@ -146,6 +146,22 @@ export function maskReport(tree, side, ctx, mask) {
         if (isObject(row) && row.kind === "unparseable" && text(row.detail))
           row.detail = PARSE_ERROR_TOKEN;
   }
+  if (mask.includes("parse-error") && Array.isArray(report.engineEvidence)) {
+    // A registration file (`settings.json`, `config.toml`) that does not parse: its `registered`
+    // fact carries the parser's own message (a sentence; an errno code has no space).
+    for (const row of report.engineEvidence)
+      if (isObject(row) && isObject(row.registered)) {
+        const fact = /** @type {Record<string, unknown>} */ (row.registered);
+        if (
+          fact.status === "unverified" &&
+          typeof fact.reason === "string" &&
+          fact.reason.includes(" ") &&
+          typeof fact.reference === "string" &&
+          /(?:\.claude\/settings\.json|\.codex\/config\.toml)$/.test(fact.reference)
+        )
+          fact.reason = PARSE_ERROR_TOKEN;
+      }
+  }
   return errors;
 }
 
