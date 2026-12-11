@@ -311,12 +311,15 @@ describe("payload declarations and rendered extraction", () => {
   // Covers: R10, R13
   it("declares every literal from each rendered hook including its expanded partials", () => {
     const canonical = readdirSync(ASSETS).filter((name) => name.endsWith(".sh"));
-    expect(canonical).toHaveLength(25);
+    // 25 until retire-audit dropped audit-mode-trigger and audit-mode-close.
+    expect(canonical).toHaveLength(23);
     for (const name of canonical) {
       const source = readFileSync(join(ASSETS, name), "utf8");
-      expect(source.indexOf("nv_payload_fields="), name).toBeLessThan(
-        source.indexOf("# navori:include"),
-      );
+      const declared = source.indexOf("nv_payload_fields=");
+      const include = source.indexOf("# navori:include");
+      expect(declared, name).toBeGreaterThan(-1);
+      // Hooks that lost their only (audit) partial have no include left to precede.
+      if (include !== -1) expect(declared, name).toBeLessThan(include);
     }
     for (const tree of TREES) {
       for (const name of readdirSync(join(ROOT, tree)).filter((file) => file.endsWith(".sh"))) {
