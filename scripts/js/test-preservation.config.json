@@ -1087,7 +1087,7 @@
       "wasInCi": []
     },
     {
-      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; this suite tested only those scripts.",
+      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; the suite asserted those scripts plus the live subagent-stop-handoff cases (once per problem, 48h window, other session, no session_id, stale file, raw hook without includes), which moved to hook-registry-behavior.test.ts.",
       "paths": [
         "packages/cli/src/__tests__/audit-hooks.test.ts"
       ],

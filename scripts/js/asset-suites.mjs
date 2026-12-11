@@ -71,6 +71,7 @@ export const ASSET_SUITES = [
   "src/__tests__/hook-matcher-wiring.test.ts",
   "src/__tests__/hook-registry-behavior.test.ts",
   "src/__tests__/hook-output-contract.test.ts",
+  "src/lib/__tests__/hook-user-section-compat.test.ts",
   "src/__tests__/quality-gate-native.test.ts",
   "src/__tests__/session-start-hook.test.ts",
   "src/lib/__tests__/codex-hook-payloads.test.ts",

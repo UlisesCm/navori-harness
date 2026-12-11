@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -199,5 +200,94 @@ describe("spec 0039 hook behavior (R25, R26)", () => {
     handoff("# report\n\nwork done, rewritten\n");
     expect(run(hook, stopPayload()).out).toContain("systemMessage");
     expect(run(hook, stopPayload()).out).toBe("");
+  });
+
+  // The handoff note is said once per problem, and the check is bounded to the 48h window (#606).
+  // Live behaviour the retired audit suite also asserted.
+  const progressDir = (): string => join(root, ".claude", "progress");
+  const brokenHandoff = (name = "impl_feature.md"): void => {
+    mkdirSync(progressDir(), { recursive: true });
+    writeFileSync(join(progressDir(), name), "# report\n\nwork done\n");
+  };
+  const fixHandoff = (name = "impl_feature.md"): void => {
+    writeFileSync(join(progressDir(), name), "# report\n\nStatus: done\n");
+  };
+  const ageFile = (name: string, daysOld: number): void => {
+    const when = new Date(Date.now() - daysOld * 86_400_000);
+    utimesSync(join(progressDir(), name), when, when);
+  };
+
+  it("subagent-stop-handoff speaks again when a new problem appears", () => {
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff();
+    expect(run(hook, stopPayload()).out).toContain("systemMessage");
+    brokenHandoff("impl_second.md");
+    const out = run(hook, stopPayload()).out;
+    expect(out).toContain("systemMessage");
+    expect(out).toContain("impl_second.md");
+  });
+
+  it("subagent-stop-handoff speaks again when a fixed handoff breaks a second time", () => {
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff();
+    run(hook, stopPayload());
+    fixHandoff();
+    // A clean run clears what was remembered, so a recurrence is news.
+    expect(run(hook, stopPayload()).out).toBe("");
+    brokenHandoff();
+    expect(run(hook, stopPayload()).out).toContain("systemMessage");
+  });
+
+  it("subagent-stop-handoff never silences a different session", () => {
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff();
+    run(hook, stopPayload());
+    const other = JSON.stringify({ session_id: "sess2", cwd: root });
+    expect(run(hook, other).out).toContain("systemMessage");
+  });
+
+  it("subagent-stop-handoff still reports when the payload carries no session id", () => {
+    // Fail-open: a firing that cannot be keyed must warn rather than stay quiet.
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff();
+    expect(run(hook, JSON.stringify({ cwd: root })).out).toContain("systemMessage");
+  });
+
+  it("subagent-stop-handoff ignores a broken handoff older than 48h", () => {
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff("impl_agosto.md");
+    ageFile("impl_agosto.md", 30);
+    expect(run(hook, stopPayload()).out).toBe("");
+  });
+
+  it("subagent-stop-handoff keeps checking a handoff written earlier in a long session", () => {
+    // The window is 48h, so a handoff from a day ago is still policed.
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff("impl_temprano.md");
+    ageFile("impl_temprano.md", 1);
+    expect(run(hook, stopPayload()).out).toContain("impl_temprano.md");
+  });
+
+  it("subagent-stop-handoff does not let a stale file bury the warning about a fresh one", () => {
+    const hook = install("subagent-stop-handoff.sh");
+    brokenHandoff("impl_agosto.md");
+    ageFile("impl_agosto.md", 30);
+    brokenHandoff("impl_hoy.md");
+    const out = run(hook, stopPayload()).out;
+    expect(out).toContain("impl_hoy.md");
+    expect(out).not.toContain("impl_agosto.md");
+  });
+
+  it("subagent-stop-handoff survives being run with its includes unexpanded", () => {
+    // A raw asset copy, or a render that half-finished: the include directives are comments, so
+    // the payload helpers do not exist. Under `set -e` an undefined function would be exit 127 and
+    // kill the hook; the fallback no-ops keep it advisory.
+    brokenHandoff();
+    const raw = join(root, "raw-subagent-stop-handoff.sh");
+    writeFileSync(raw, readFileSync(join(HOOKS, "subagent-stop-handoff.sh"), "utf-8"));
+    chmodSync(raw, 0o755);
+    const result = run(raw, stopPayload());
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("additionalContext");
   });
 });
