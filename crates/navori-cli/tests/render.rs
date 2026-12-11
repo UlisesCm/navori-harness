@@ -58,6 +58,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             apply: false,
             force: false,
             prune: false,
+            workspace: None,
         })
     );
     assert_eq!(
@@ -69,6 +70,7 @@ fn only_the_declared_flags_in_their_plain_form_are_native() -> TestResult {
             apply: false,
             force: false,
             prune: false,
+            workspace: None,
         })
     );
     // `--apply` writes; `--dry-run` wins over it, as in the TS.
@@ -135,6 +137,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         apply: false,
         force: false,
         prune: false,
+        workspace: None,
     };
     // No config, or one readConfig rejects: the TS reports it.
     assert!(admit(args(), e).is_none());
@@ -192,6 +195,7 @@ fn the_config_decides_before_any_output() -> TestResult {
         apply: false,
         force: false,
         prune: false,
+        workspace: None,
     };
     assert!(admit(missing, e).is_none());
     Ok(())
@@ -206,13 +210,14 @@ fn render_is_dispatched_only_when_an_entry_lists_it() -> TestResult {
     let embedded = Manifest::embedded()?;
     let (_, selected) = dispatch(&embedded, &inv).ok_or("embedded manifest lacks render")?;
     assert_eq!(selected.path, entry(&m)?.path);
-    // `--all`, `--prune` and `--verbose` are in the embedded entry; the narrow test entry and
-    // `--workspace` (spec 0078) are not.
+    // `--all`, `--prune`, `--verbose` and `--workspace` are in the embedded entry; the narrow test
+    // entry has none of them.
     let prune = parser::parse(&argv(&["render", "--prune"]));
     assert!(dispatch(&m, &prune).is_none());
     assert!(dispatch(&embedded, &prune).is_some());
     let workspace = parser::parse(&argv(&["render", "--workspace", "web"]));
-    assert!(dispatch(&embedded, &workspace).is_none());
+    assert!(dispatch(&m, &workspace).is_none());
+    assert!(dispatch(&embedded, &workspace).is_some());
     Ok(())
 }
 
@@ -962,7 +967,7 @@ fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResul
     let mono = world.repo(
         "mono",
         Some(
-            r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"minimal"}}"#,
+            r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"root"}}"#,
         ),
     )?;
     let gone = world.repos.join("gone");
@@ -1002,7 +1007,6 @@ fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResul
         &["render", "--all=yes"][..],
         &["render", "--all", "--all"],
         &["render", "--all", "--apply=1"],
-        &["render", "--all", "--workspace", "web"],
         &["render", "--all", "extra"],
         &["render", "--verbose"],
     ] {

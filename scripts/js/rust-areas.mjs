@@ -225,11 +225,6 @@ export const TRANSITIONAL_DELEGATION = {
       reason: "modos de audit sin portar (decisión del 22 nov; inventario post-0.13)",
     },
     {
-      path: ["render"],
-      flags: ["workspace"],
-      reason: "render --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
-    },
-    {
       path: ["sync"],
       flags: ["workspace"],
       reason: "sync --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",

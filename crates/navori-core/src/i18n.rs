@@ -976,6 +976,28 @@ pub fn render_lang_fallback_ws(lang: Lang, workspace: &str, list: &str) -> Strin
     format!("[{workspace}] {}", render_lang_fallback(lang, list))
 }
 
+/// `sync.workspaceRequiresMonorepo`.
+#[must_use]
+pub const fn workspace_requires_monorepo(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "--workspace requiere un monorepo con workspaces declarados; este config no tiene. Corre 'navori scan' primero."
+        }
+        Lang::En => {
+            "--workspace requires a monorepo with declared workspaces; this config has none. Run 'navori scan' first."
+        }
+    }
+}
+
+/// `sync.workspaceNotFound(name, known)`.
+#[must_use]
+pub fn workspace_not_found(lang: Lang, name: &str, known: &str) -> String {
+    match lang {
+        Lang::Es => format!("Workspace '{name}' no encontrado. Conocidos: {known}"),
+        Lang::En => format!("Workspace '{name}' not found. Known: {known}"),
+    }
+}
+
 /// `render.orphanedWorkspaces(count, list)`.
 #[must_use]
 pub fn render_orphaned_workspaces(lang: Lang, count: usize, list: &str) -> String {

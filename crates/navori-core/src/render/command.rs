@@ -996,7 +996,8 @@ pub fn plan_target(
 
 /// `decideClaudeWorkspaceSkills(cwd, config, { rootRendered: true })` under `minimal`: per
 /// workspace path, the planned skills it must not write because the root writes the same bytes.
-/// The root plan answers "will the root hold it"; the rest of the root is read from the disk.
+/// The root plan answers "will the root hold it"; the rest of the root is read from the disk. With `root_rendered`
+/// false (`--workspace`) only what the root already has on disk counts.
 ///
 /// # Errors
 /// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced.
@@ -1006,6 +1007,7 @@ fn decide_minimal_omissions(
     repo_root: &Path,
     existing: &[(Workspace, PathBuf, Config, MonorepoContext)],
     all_declared: &[Workspace],
+    root_rendered: bool,
 ) -> Result<Vec<(String, BTreeSet<String>)>, RenderError> {
     let delegate = |_| RenderError::Delegate;
     let floor = config.harness_version();
@@ -1053,7 +1055,8 @@ fn decide_minimal_omissions(
         }
     };
     let root_ids: Vec<String> = root_plan.skills.iter().map(|s| s.id.clone()).collect();
-    let root_has = |name: &str| disk_root_has(view, SkillEngine::Claude, true, &root_ids, name);
+    let root_has =
+        |name: &str| disk_root_has(view, SkillEngine::Claude, root_rendered, &root_ids, name);
     let root_authorship = |name: &str| disk_root_authorship(view, SkillEngine::Claude, name);
     let root = DecisionRoot {
         config: config.data.clone(),
@@ -1085,7 +1088,7 @@ fn decide_minimal_omissions(
         root: &root,
         workspaces: &workspaces,
         all_workspaces: &all,
-        root_rendered: true,
+        root_rendered,
         kind_of: &kind_of,
         render: &render,
         root_has: &root_has,
@@ -1317,18 +1320,23 @@ pub fn run_render(
     let force = options.force;
     let budget_before = apply.is_some().then(|| claude_md_budget(view));
     // A prune the port cannot judge must delegate before the first commit.
-    if options.prune && apply.is_some() {
+    if options.prune && apply.is_some() && !matches!(options.workspaces, WorkspaceMode::Only(_)) {
         let orphans = scan_orphaned_engine_outputs(view, &config.data);
         if !orphans.is_empty() {
             let paths = orphan_paths(&orphans);
             prune_plan(repo_root, config, &paths, &engines(&config.data))?;
         }
     }
+    // `render --workspace <name>`: no root target, no ignore files, no prune.
+    let only = match &options.workspaces {
+        WorkspaceMode::Only(name) => Some(name.as_str()),
+        _ => None,
+    };
     // `full` and `minimal` are the harnesses a workspace is rendered under here; `root` delegates.
-    let declared = if options.workspaces == WorkspaceMode::Full {
-        enabled_workspaces(&config.data)
-    } else {
+    let declared = if options.workspaces == WorkspaceMode::Refuse {
         Vec::new()
+    } else {
+        enabled_workspaces(&config.data)
     };
     let mode = workspace_harness(&config.data);
     if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal") {
@@ -1336,35 +1344,72 @@ pub fn run_render(
     }
     let minimal = mode == "minimal";
     let all_declared = declared.clone();
-    let mut target = plan_target(view, config, &TargetScope::root(repo_root), options)?;
-    // Every workspace is planned before the root's first write, so a delegate leaves the disk
-    // untouched. A workspace reads only its own directory, which the root never writes.
-    let mut existing = Vec::new();
-    let mut orphaned_workspaces = Vec::new();
-    for workspace in declared {
+    let mut target = match only {
+        Some(_) => None,
+        None => Some(plan_target(
+            view,
+            config,
+            &TargetScope::root(repo_root),
+            options,
+        )?),
+    };
+    let make_target = |workspace: Workspace| {
         let cwd = repo_root.join(&workspace.path);
-        // #70: a declared workspace missing from disk is reported, never recreated.
-        if !cwd.exists() {
-            orphaned_workspaces.push(workspace.path);
-            continue;
-        }
         let ws_config = Config {
             data: effective_config_for_workspace(&config.data, &workspace),
             warnings: Vec::new(),
         };
         let context = build_monorepo_context(&config.data, &workspace);
-        existing.push((workspace, cwd, ws_config, context));
+        (workspace, cwd, ws_config, context)
+    };
+    // The match of `--workspace`, which the TS renders even when its directory is gone.
+    let only_target = match only {
+        Some(name) => Some(
+            declared
+                .iter()
+                .find(|w| w.name == name)
+                .cloned()
+                .map(make_target)
+                .ok_or(RenderError::Delegate)?,
+        ),
+        None => None,
+    };
+    // Every workspace is planned before the root's first write, so a delegate leaves the disk
+    // untouched. A workspace reads only its own directory, which the root never writes.
+    let mut existing = Vec::new();
+    let mut orphaned_workspaces = Vec::new();
+    for workspace in declared {
+        // #70: a declared workspace missing from disk is reported, never recreated (`--workspace`
+        // reports nothing and the decision just skips it).
+        if !repo_root.join(&workspace.path).exists() {
+            if only.is_none() {
+                orphaned_workspaces.push(workspace.path);
+            }
+            continue;
+        }
+        existing.push(make_target(workspace));
     }
     // Spec 0043: taken ONCE, before anything is written; the root's plan answers "will the root
     // hold this skill". Codex leaves `minimal` as it was, so only Claude decides.
     let has_claude = engines(&config.data).iter().any(|e| e == "claude");
     let omissions = if minimal && has_claude && !existing.is_empty() {
-        decide_minimal_omissions(view, config, repo_root, &existing, &all_declared)?
+        decide_minimal_omissions(
+            view,
+            config,
+            repo_root,
+            &existing,
+            &all_declared,
+            only.is_none(),
+        )?
     } else {
         Vec::new()
     };
     let mut planned = Vec::new();
-    for (workspace, cwd, ws_config, context) in existing {
+    let targets = match only_target {
+        Some(target) => vec![target],
+        None => existing,
+    };
+    for (workspace, cwd, ws_config, context) in targets {
         let ws_options = if minimal {
             RenderOptions {
                 harness_scope: Some(WorkspaceHarness::Minimal),
@@ -1403,13 +1448,18 @@ pub fn run_render(
         });
     }
     let engines = engines(&config.data);
-    if !planned.is_empty() && root_prune_candidate_exists(view, config, repo_root, &planned)? {
+    if only.is_none()
+        && !planned.is_empty()
+        && root_prune_candidate_exists(view, config, repo_root, &planned)?
+    {
         return Err(RenderError::Delegate);
     }
     let mut applied = None;
     if let Some(apply) = apply.as_deref_mut() {
-        let (backup_path, real_writes) =
-            commit_target(apply, &TargetScope::root(repo_root), &mut target, lang)?;
+        let (backup_path, real_writes) = match target.as_mut() {
+            Some(target) => commit_target(apply, &TargetScope::root(repo_root), target, lang)?,
+            None => (None, 0),
+        };
         applied = Some(Applied {
             backup_path,
             real_writes,
@@ -1418,6 +1468,7 @@ pub fn run_render(
         });
     }
     let mut workspaces = Vec::with_capacity(planned.len());
+    let mut only_extra_engines = Vec::new();
     for mut ws in planned {
         let mut backup_path = None;
         if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut()) {
@@ -1452,23 +1503,32 @@ pub fn run_render(
         if let Some(claude) = &ws.target.claude {
             trimmed_kept.extend(claude.trimmed_kept.iter().cloned());
         }
+        // `--workspace` has no root render to conflict with (#77): the workspace's other
+        // engines are reported at the top level.
+        let extra_engines = if only.is_some() {
+            only_extra_engines = ws.target.extra_engines;
+            Vec::new()
+        } else {
+            ws.target.extra_engines
+        };
         workspaces.push(WorkspacePlan {
             file_path: format!("{}/CLAUDE.md", ws.cwd.display()),
             path: ws.workspace.path,
             name: ws.workspace.name,
             claude: ws.target.claude,
-            extra_engines: ws.target.extra_engines,
+            extra_engines,
             backup_path,
             trimmed,
             trimmed_kept,
         });
     }
-    append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
-    let TargetPlan {
-        claude,
-        extra_engines,
-        ..
-    } = target;
+    let (claude, extra_engines) = match target {
+        Some(mut target) => {
+            append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
+            (target.claude, target.extra_engines)
+        }
+        None => (None, only_extra_engines),
+    };
     let floor = floor.as_deref();
     let mut ignore = |file: Option<IgnoreResult>,
                       applied: &mut Option<Applied>|
@@ -1486,12 +1546,22 @@ pub fn run_render(
         }
         Ok(Some(file))
     };
-    let gitignore = plan_gitignore(view, &config.data, force, lang, floor)
-        .map_err(|_| RenderError::Delegate)?
-        .map(IgnoreResult::from_ignore_file);
+    // `--workspace` renders no root, so it reconciles no ignore file and prunes nothing.
+    let gitignore = if only.is_some() {
+        None
+    } else {
+        plan_gitignore(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
     let gitignore = ignore(gitignore, &mut applied)?;
-    let mut nested = Vec::with_capacity(NESTED_GITIGNORE_DIRS.len());
-    for dir in NESTED_GITIGNORE_DIRS {
+    let nested_dirs: &[&str] = if only.is_some() {
+        &[]
+    } else {
+        &NESTED_GITIGNORE_DIRS
+    };
+    let mut nested = Vec::with_capacity(nested_dirs.len());
+    for &dir in nested_dirs {
         let enabled = (dir != ".navori").then_some(engines.as_slice());
         let file = plan_nested_gitignore(view, dir, enabled, force, lang, floor)
             .map_err(|_| RenderError::Delegate)?
@@ -1511,13 +1581,21 @@ pub fn run_render(
         nested.next().flatten(),
         nested.next().flatten(),
     );
-    let prettierignore = plan_prettierignore(view, &config.data, force, lang, floor)
-        .map_err(|_| RenderError::Delegate)?
-        .map(IgnoreResult::from_ignore_file);
+    let prettierignore = if only.is_some() {
+        None
+    } else {
+        plan_prettierignore(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
     let prettierignore = ignore(prettierignore, &mut applied)?;
-    let orphaned_engine_outputs = scan_orphaned_engine_outputs(view, &config.data);
+    let orphaned_engine_outputs = if only.is_some() {
+        Vec::new()
+    } else {
+        scan_orphaned_engine_outputs(view, &config.data)
+    };
     let mut pruned = None;
-    if options.prune && !orphaned_engine_outputs.is_empty() {
+    if options.prune && only.is_none() && !orphaned_engine_outputs.is_empty() {
         let paths = orphan_paths(&orphaned_engine_outputs);
         let plan = prune_plan(repo_root, config, &paths, &engines)?;
         if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut())

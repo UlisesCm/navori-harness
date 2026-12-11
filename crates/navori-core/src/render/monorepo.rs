@@ -13,8 +13,54 @@ pub enum WorkspaceMode {
     /// A monorepo with workspaces delegates to the TS (every caller but `render`).
     #[default]
     Refuse,
-    /// Render the root and every declared workspace (`workspaceHarness: "full"`).
+    /// Render the root and every declared workspace (`workspaceHarness: "full"` or `"minimal"`).
     Full,
+    /// `render --workspace <name>`: only that workspace, no root (the name is validated by
+    /// [`find_workspace`] before the render).
+    Only(String),
+}
+
+/// Why `--workspace <name>` cannot render.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FilterError {
+    /// No enabled monorepo workspaces: `workspace-requires-monorepo`.
+    RequiresMonorepo,
+    /// No workspace by that name: `workspace-not-found`, with the declared names joined by `, `.
+    NotFound {
+        /// The declared names.
+        known: String,
+    },
+}
+
+impl FilterError {
+    /// The stable `reasonCode` of the TS result.
+    #[must_use]
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::RequiresMonorepo => "workspace-requires-monorepo",
+            Self::NotFound { .. } => "workspace-not-found",
+        }
+    }
+}
+
+/// The `--workspace` match of `runRenderCore`: the enabled workspace called `name`.
+///
+/// # Errors
+/// [`FilterError`] when the config declares no enabled workspaces or none has that name.
+pub fn find_workspace(config: &JsValue, name: &str) -> Result<Workspace, FilterError> {
+    let declared = enabled_workspaces(config);
+    if declared.is_empty() {
+        return Err(FilterError::RequiresMonorepo);
+    }
+    let known = declared
+        .iter()
+        .map(|w| w.name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    declared
+        .into_iter()
+        .find(|w| w.name == name)
+        .ok_or(FilterError::NotFound { known })
 }
 
 /// One entry of `monorepo.workspaces[]`.
@@ -177,6 +223,34 @@ mod tests {
             config(r#"{"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#);
         assert!(enabled_workspaces(&off).is_empty());
         assert!(enabled_workspaces(&config("{}")).is_empty());
+    }
+
+    #[test]
+    fn the_workspace_filter_names_the_declared_workspaces_it_misses() {
+        let root = config(FULL);
+        assert_eq!(
+            find_workspace(&root, "web").map(|w| w.path),
+            Ok("apps/web".to_owned())
+        );
+        let missing = find_workspace(&root, "ghost").map(|w| w.path);
+        assert_eq!(
+            missing,
+            Err(FilterError::NotFound {
+                known: "api, web".to_owned()
+            })
+        );
+        assert_eq!(
+            missing.as_ref().err().map(FilterError::code),
+            Some("workspace-not-found")
+        );
+        let off =
+            config(r#"{"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#);
+        let error = find_workspace(&off, "a").map(|w| w.path);
+        assert_eq!(error, Err(FilterError::RequiresMonorepo));
+        assert_eq!(
+            error.as_ref().err().map(FilterError::code),
+            Some("workspace-requires-monorepo")
+        );
     }
 
     #[test]
