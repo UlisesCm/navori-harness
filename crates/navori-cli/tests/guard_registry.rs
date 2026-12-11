@@ -1,6 +1,6 @@
 //! Spec 0057 T28 (R11, R13): guard-destructive through the production registry. The rendered
 //! copies of every engine, signed for the compiled implementation, answer through `navori-rust`
-//! exactly as the shell does, and a native decision audits like the shell's exit trap.
+//! exactly as the shell does, and no path (native, shell or shadow) writes an audit event.
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -217,13 +217,6 @@ fn spool_events(spool: &Path) -> Result<Vec<serde_json::Value>, Box<dyn Error>> 
         .collect()
 }
 
-fn clear(spool: &Path) -> TestResult {
-    for entry in fs::read_dir(spool)? {
-        fs::remove_file(entry?.path())?;
-    }
-    Ok(())
-}
-
 /// Sibling projects of the scratch root, one per negative or tgrep-off install.
 const VARIANT_DIRS: [(&str, Variant); 4] = [
     ("off", Variant::Off),
@@ -339,30 +332,17 @@ fn child(project: &Path) -> TestResult {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 
-    // A native decision records the event the shell's exit trap records; shadow only the shell.
+    // audit is retired: with a live session log and spool, no decision path writes an event.
     let audits = Path::new(&std::env::var_os("NAVORI_AUDITS_ROOT").ok_or("audit root")?)
         .join(project.file_name().ok_or("project name")?);
     let spool = audits.join("spool-s1");
     let claude = scripts.first().ok_or("claude copy")?;
-    for (command, verdict) in [
-        ("rm -rf /", "block"),
-        ("git push origin feature", "allow"),
-        ("git status", "skip"),
-    ] {
+    for command in ["rm -rf /", "git push origin feature", "git status"] {
         let case = payload(&cwd, command);
-        clear(&spool)?;
         native(claude, &active, Mode::Rust, &case);
-        let decided = spool_events(&spool)?;
-        assert_eq!(decided.len(), 1, "{command}");
-        assert_eq!(decided[0]["metadata"]["verdict"], verdict, "{command}");
-        assert_eq!(decided[0]["metadata"]["tool"], "Bash", "{command}");
         shell(claude, &case)?;
-        let both = spool_events(&spool)?;
-        assert_eq!(both.len(), 2, "{command}");
-        assert_eq!(both[0], both[1], "{command}");
-        clear(&spool)?;
         native(claude, &manifest("shadow")?, Mode::Auto, &case);
-        assert_eq!(spool_events(&spool)?, decided, "{command}");
+        assert_eq!(spool_events(&spool)?, Vec::<serde_json::Value>::new(), "{command}");
     }
     Ok(())
 }
