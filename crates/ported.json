@@ -34,6 +34,7 @@
     { "path": ["configure", "plugins"], "flags": ["cwd"] },
     { "path": ["configure", "engines"], "flags": ["cwd"] },
     { "path": ["configure", "blocks"], "flags": ["cwd"] },
+    { "path": ["configure", "migrate"], "flags": ["cwd", "all", "apply", "dry-run", "yes", "scout", "scout-effort"] },
     { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
     { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },

@@ -5566,6 +5566,166 @@ impl Configure {
             "Run 'navori render --apply' or 'navori sync' to apply (excluded blocks are removed).",
         )
     }
+
+    /// `migrateNothingToDo`.
+    #[must_use]
+    pub fn migrate_nothing_to_do(self) -> &'static str {
+        self.pick(
+            "No hay claves retiradas: el navori.config.json ya está al día.",
+            "No retired keys: navori.config.json is already up to date.",
+        )
+    }
+
+    /// `migratePlanHeader`.
+    #[must_use]
+    pub fn migrate_plan_header(self) -> &'static str {
+        self.pick(
+            "Cambios a aplicar en navori.config.json:",
+            "Changes to apply to navori.config.json:",
+        )
+    }
+
+    /// `migrateRenamedLine(from, to)`.
+    #[must_use]
+    pub fn migrate_renamed_line(self, from: &str, to: &str) -> String {
+        format!("{from} → {to}")
+    }
+
+    /// `migrateDroppedLine(from, to)`.
+    #[must_use]
+    pub fn migrate_dropped_line(self, from: &str, to: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{from} se descarta ({to} ya está puesta)"),
+            Lang::En => format!("{from} dropped ({to} is already set)"),
+        }
+    }
+
+    /// `migrateRemovedLine(path)`.
+    #[must_use]
+    pub fn migrate_removed_line(self, path: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{path} se elimina (ya no tiene efecto)"),
+            Lang::En => format!("{path} removed (no longer has effect)"),
+        }
+    }
+
+    /// `migrateScoutPrompt(target)`.
+    #[must_use]
+    pub fn migrate_scout_prompt(self, target: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Dos claves retiradas mapean a {target}. ¿Cuál valor gana?"),
+            Lang::En => format!("Two retired keys map to {target}. Which value wins?"),
+        }
+    }
+
+    /// `migrateDecisionPending(targets)`.
+    #[must_use]
+    pub fn migrate_decision_pending(self, targets: &str) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "Falta decidir el valor de: {targets}. No se infiere (R40), así que no se escribió nada."
+            ),
+            Lang::En => format!(
+                "Still undecided: {targets}. It is not inferred (R40), so nothing was written."
+            ),
+        }
+    }
+
+    /// `migrateDecisionHint`.
+    #[must_use]
+    pub fn migrate_decision_hint(self) -> &'static str {
+        self.pick(
+            "Pásalo con --scout=<modelo> y --scout-effort=<nivel>, o corre el comando sin --yes para elegir.",
+            "Pass it with --scout=<model> and --scout-effort=<level>, or run the command without --yes to choose.",
+        )
+    }
+
+    /// `migrateConfirm(count)`.
+    #[must_use]
+    pub fn migrate_confirm(self, count: usize) -> String {
+        match self.0 {
+            Lang::Es => format!("¿Reescribir navori.config.json con {count} cambio(s)?"),
+            Lang::En => format!("Rewrite navori.config.json with {count} change(s)?"),
+        }
+    }
+
+    /// `migrateDryRun`.
+    #[must_use]
+    pub fn migrate_dry_run(self) -> &'static str {
+        self.pick(
+            "Dry-run: no se escribió nada.",
+            "Dry-run: nothing was written.",
+        )
+    }
+
+    /// `migrateApplied(count)`.
+    #[must_use]
+    pub fn migrate_applied(self, count: usize) -> String {
+        match self.0 {
+            Lang::Es => format!("navori.config.json migrado ({count} cambio(s))."),
+            Lang::En => format!("navori.config.json migrated ({count} change(s))."),
+        }
+    }
+
+    /// `migrateRenderHint`.
+    #[must_use]
+    pub fn migrate_render_hint(self) -> &'static str {
+        self.pick(
+            "Ahora corre 'navori render --apply' o 'navori sync'.",
+            "Now run 'navori render --apply' or 'navori sync'.",
+        )
+    }
+
+    /// `migrateAllHeader(count, path)`.
+    #[must_use]
+    pub fn migrate_all_header(self, count: usize, path: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{count} repo(s) del registry ({path})"),
+            Lang::En => format!("{count} repo(s) from the registry ({path})"),
+        }
+    }
+
+    /// `migrateAllPreviewHint`.
+    #[must_use]
+    pub fn migrate_all_preview_hint(self) -> &'static str {
+        self.pick(
+            "Preview (no se toca ningún archivo) — usa --apply para escribir.",
+            "Preview (no file touched) — use --apply to write.",
+        )
+    }
+
+    /// `migrateAllSummary(migrated, clean, pending, failed)`.
+    #[must_use]
+    pub fn migrate_all_summary(
+        self,
+        migrated: usize,
+        clean: usize,
+        pending: usize,
+        failed: usize,
+    ) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "{migrated} migrado(s) · {clean} al día · {pending} sin decidir · {failed} con error"
+            ),
+            Lang::En => format!(
+                "{migrated} migrated · {clean} up to date · {pending} undecided · {failed} failed"
+            ),
+        }
+    }
+}
+
+/// The R4 error of `configure migrate` when a decision has no flag that answers it (`harness.scout`
+/// exists only as a question) or a flag cannot cover every pending one. New in the port.
+#[must_use]
+pub fn migrate_needs_terminal(lang: Lang, targets: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: 'configure migrate' necesita una terminal para decidir {targets} (ningún flag lo responde)"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: 'configure migrate' needs a terminal to decide {targets} (no flag answers it)"
+        ),
+    }
 }
 
 /// The R4 error of a `configure` subcommand with no flag that answers its question (`plugins`,

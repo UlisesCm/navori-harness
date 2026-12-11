@@ -634,3 +634,204 @@ fn the_intro_and_dim_messages_are_painted_on_a_colour_terminal() {
         out.stdout
     );
 }
+
+// --- migrate (spec 0079 M4): the questions, with scripted answers -------------------------------
+
+const CLASH_MODELS: &str = r#"{"name":"g","preset":"custom","engines":["claude"],"language":"en","models":{"researcher":"opus","explorer":"haiku"},"harness":{"researcher":true,"explorer":false}}"#;
+
+/// A repo with `config` and a backup root beside it.
+struct Migrate {
+    base: PathBuf,
+    repo: PathBuf,
+}
+
+fn migrate_world(name: &str, config: &str) -> Migrate {
+    let base = std::env::temp_dir().join(format!("navori-mig-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let repo = base.join("repo");
+    std::fs::create_dir_all(&repo).expect("mkdir");
+    std::fs::write(repo.join("navori.config.json"), config).expect("config");
+    Migrate { base, repo }
+}
+
+impl Migrate {
+    fn config(&self) -> String {
+        std::fs::read_to_string(self.repo.join("navori.config.json")).expect("config")
+    }
+
+    fn backups(&self) -> usize {
+        std::fs::read_dir(self.base.join("backups")).map_or(0, Iterator::count)
+    }
+
+    /// `configure migrate <args>`; `None` is a delegation.
+    fn run(&self, args: &[&str], ask: &mut dyn Ask) -> Option<Output> {
+        let manifest = navori_core::manifest::Manifest::embedded().expect("manifest");
+        let mut argv: Vec<OsString> = ["configure", "migrate"]
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        argv.extend(args.iter().map(OsString::from));
+        argv.push("--cwd".into());
+        argv.push(self.repo.clone().into_os_string());
+        let (_, entry) = crate::dispatch(&manifest, &crate::parser::parse(&argv))?;
+        let host = migrate::Host {
+            home: Some(self.base.join("home")),
+            root: Ok(self.base.join("backups")),
+        };
+        migrate::execute(&argv, entry, &self.base, false, ask, &host).ok()
+    }
+}
+
+impl Drop for Migrate {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.base);
+    }
+}
+
+fn pick(index: usize) -> Result<Answer<usize>, ()> {
+    Ok(Answer::Picked(index))
+}
+
+// Covers: R5
+#[test]
+fn migrate_asks_each_decision_with_json_labels_and_keeps_the_json_type() {
+    let world = migrate_world("ask", CLASH_MODELS);
+    // Sections run harness, models, effort: pick the second candidate of each.
+    let mut ask =
+        Scripted::new(vec![Ok(Answer::Picked(true))]).with_selects(vec![pick(1), pick(1)]);
+    let out = world.run(&[], &mut ask).expect("native");
+    assert_eq!(out.code, 0, "{}", out.stdout);
+    assert_eq!(
+        ask.asked,
+        [
+            "Two retired keys map to harness.scout. Which value wins?",
+            "Two retired keys map to models.scout. Which value wins?",
+            "Rewrite navori.config.json with 4 change(s)?",
+        ]
+    );
+    assert_eq!(
+        ask.offered,
+        [
+            vec!["true (harness.researcher)", "false (harness.explorer)"],
+            vec![
+                "\"opus\" (models.researcher)",
+                "\"haiku\" (models.explorer)"
+            ],
+        ]
+    );
+    assert_eq!(ask.select_defaults, [0, 0]);
+    assert_eq!(ask.confirm_defaults, [true]);
+    let config = world.config();
+    assert!(config.contains("\"scout\": \"haiku\""), "{config}");
+    assert!(
+        config.contains("\"scout\": false"),
+        "a boolean stays a boolean: {config}"
+    );
+    assert_eq!(world.backups(), 1);
+}
+
+// Covers: R5
+#[test]
+fn migrate_cancel_exits_zero_and_writes_nothing() {
+    let world = migrate_world("cancel", CLASH_MODELS);
+    let mut ask = Scripted::new(vec![]).with_selects(vec![pick(0), Ok(Answer::Cancelled)]);
+    let out = world.run(&[], &mut ask).expect("native");
+    assert_eq!(out.code, 0);
+    assert!(out.stdout.ends_with("└  Cancelled\n\n"), "{:?}", out.stdout);
+    assert_eq!(world.config(), CLASH_MODELS);
+    assert_eq!(world.backups(), 0);
+}
+
+// Covers: R5
+#[test]
+fn migrate_declining_the_confirmation_aborts_without_a_backup() {
+    let world = migrate_world(
+        "decline",
+        r#"{"name":"g","preset":"custom","engines":["claude"],"language":"en","models":{"leader":"opus"}}"#,
+    );
+    for answer in [Ok(Answer::Picked(false)), Ok(Answer::Cancelled)] {
+        let mut ask = Scripted::new(vec![answer]);
+        let out = world.run(&[], &mut ask).expect("native");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.contains("└  Aborted"), "{:?}", out.stdout);
+    }
+    assert!(world.config().contains("leader"));
+    assert_eq!(world.backups(), 0);
+}
+
+// Covers: R5
+#[test]
+fn migrate_dry_run_still_asks_the_decisions_and_never_writes() {
+    let world = migrate_world("dry", CLASH_MODELS);
+    let mut ask = Scripted::new(vec![]).with_selects(vec![pick(0), pick(0)]);
+    let out = world.run(&["--dry-run"], &mut ask).expect("native");
+    assert_eq!(out.code, 0);
+    assert_eq!(ask.asked.len(), 2, "no confirmation under --dry-run");
+    assert!(
+        out.stdout.contains("Dry-run: nothing was written."),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(world.config(), CLASH_MODELS);
+    assert_eq!(world.backups(), 0);
+}
+
+// Covers: R5
+#[test]
+fn migrate_yes_prints_the_plan_then_the_pending_decision_and_exits_one() {
+    let world = migrate_world("yes", CLASH_MODELS);
+    let mut ask = Scripted::new(vec![]);
+    let out = world
+        .run(&["--yes", "--dry-run"], &mut ask)
+        .expect("native");
+    assert_eq!(out.code, 1);
+    assert!(ask.asked.is_empty());
+    assert!(
+        out.stdout
+            .contains("Still undecided: harness.scout, models.scout."),
+        "{}",
+        out.stdout
+    );
+    assert_eq!(world.config(), CLASH_MODELS);
+}
+
+// Covers: R6
+#[test]
+fn migrate_a_decision_that_would_not_validate_is_the_tss_before_the_first_question() {
+    // `models.explorer` is not a model: choosing it fails `writeConfig`, so the run never asks.
+    let config = CLASH_MODELS.replace("\"haiku\"", "\"nope\"");
+    let world = migrate_world("badcandidate", &config);
+    let mut ask = Scripted::new(vec![]).with_selects(vec![pick(0), pick(0)]);
+    assert!(world.run(&[], &mut ask).is_none());
+    assert!(ask.asked.is_empty());
+    assert_eq!(world.config(), config);
+    assert_eq!(world.backups(), 0);
+}
+
+// Covers: R5
+#[test]
+fn migrate_a_changed_file_after_the_plan_is_an_error_and_nothing_is_written() {
+    // The plan is computed once; a file that changes before the write is left alone.
+    let world = migrate_world(
+        "race",
+        r#"{"name":"g","preset":"custom","engines":["claude"],"language":"en","models":{"leader":"opus"}}"#,
+    );
+    struct Race<'a>(&'a Migrate);
+    impl Ask for Race<'_> {
+        fn confirm(&mut self, _: &str, _: bool) -> Result<Answer<bool>, PromptError> {
+            std::fs::write(self.0.repo.join("navori.config.json"), "changed").expect("write");
+            Ok(Answer::Picked(true))
+        }
+        fn select(&mut self, _: &str, _: &[&str], _: usize) -> Result<Answer<usize>, PromptError> {
+            Err(PromptError::NotInteractive)
+        }
+    }
+    let out = world.run(&[], &mut Race(&world)).expect("native");
+    assert_eq!(out.code, 1);
+    assert!(
+        out.stderr.contains("the file changed while migrating"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(world.config(), "changed");
+}

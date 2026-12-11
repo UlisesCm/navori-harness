@@ -448,6 +448,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: configure::run_blocks,
     },
     NativeCommand {
+        path: &["configure", "migrate"],
+        run: configure::run_migrate,
+    },
+    NativeCommand {
         path: &["scan"],
         run: scan::run,
     },

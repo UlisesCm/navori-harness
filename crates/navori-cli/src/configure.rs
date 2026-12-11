@@ -33,6 +33,8 @@ use crate::prompt::{self, Answer, Ask, Opt, PromptError, Terminal, TextSpec};
 use crate::render::resolve;
 use crate::{NativeCall, Outcome};
 
+mod migrate;
+
 /// `tscCommandFor(null)`: the suggestion of the fast gate when the config has none.
 const FAST_SUGGESTION: &str = "pnpm tsc --noEmit";
 
@@ -58,10 +60,12 @@ pub enum Sub {
     Engines,
     /// `configure blocks`.
     Blocks,
+    /// `configure migrate` (own flow in [`migrate`]).
+    Migrate,
 }
 
 impl Sub {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::QualityGate,
         Self::Language,
         Self::BranchBase,
@@ -70,6 +74,7 @@ impl Sub {
         Self::Plugins,
         Self::Engines,
         Self::Blocks,
+        Self::Migrate,
     ];
 
     /// The subcommand token.
@@ -84,6 +89,7 @@ impl Sub {
             Self::Plugins => "plugins",
             Self::Engines => "engines",
             Self::Blocks => "blocks",
+            Self::Migrate => "migrate",
         }
     }
 
@@ -91,7 +97,7 @@ impl Sub {
     const fn positional(self) -> bool {
         !matches!(
             self,
-            Self::QualityGate | Self::Plugins | Self::Engines | Self::Blocks
+            Self::QualityGate | Self::Plugins | Self::Engines | Self::Blocks | Self::Migrate
         )
     }
 }
@@ -109,8 +115,18 @@ pub struct ConfigureArgs {
     pub full: Option<String>,
     /// The positional `value`, verbatim.
     pub value: Option<String>,
-    /// `--yes` (`workspace`).
+    /// `--yes` (`workspace`, `migrate`).
     pub yes: bool,
+    /// `--all` (`migrate`).
+    pub all: bool,
+    /// `--apply` (`migrate --all`).
+    pub apply: bool,
+    /// `--dry-run` (`migrate`).
+    pub dry_run: bool,
+    /// `--scout` (`migrate`).
+    pub scout: Option<String>,
+    /// `--scout-effort` (`migrate`).
+    pub scout_effort: Option<String>,
 }
 
 /// Parses `args` (`configure <sub> …`). `None` delegates.
@@ -139,6 +155,11 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Con
         full: None,
         value: None,
         yes: false,
+        all: false,
+        apply: false,
+        dry_run: false,
+        scout: None,
+        scout_effort: None,
     };
     let mut cwd: Option<OsString> = None;
     while let Some(arg) = parser.next().ok()? {
@@ -158,6 +179,26 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Con
             Arg::Long("yes") if declared("yes") && !parsed.yes => {
                 parser.optional_value().is_none().then_some(())?;
                 parsed.yes = true;
+            }
+            Arg::Long("all") if declared("all") && !parsed.all => {
+                parser.optional_value().is_none().then_some(())?;
+                parsed.all = true;
+            }
+            Arg::Long("apply") if declared("apply") && !parsed.apply => {
+                parser.optional_value().is_none().then_some(())?;
+                parsed.apply = true;
+            }
+            Arg::Long("dry-run") if declared("dry-run") && !parsed.dry_run => {
+                parser.optional_value().is_none().then_some(())?;
+                parsed.dry_run = true;
+            }
+            Arg::Long("scout") if declared("scout") && parsed.scout.is_none() => {
+                parsed.scout = Some(flag_value(&mut parser)?.into_string().ok()?);
+            }
+            Arg::Long("scout-effort")
+                if declared("scout-effort") && parsed.scout_effort.is_none() =>
+            {
+                parsed.scout_effort = Some(flag_value(&mut parser)?.into_string().ok()?);
             }
             _ => return None,
         }
@@ -253,6 +294,12 @@ pub fn run_engines(call: &NativeCall<'_>) -> Outcome {
     run(call)
 }
 
+/// The native `configure migrate`.
+#[must_use]
+pub fn run_migrate(call: &NativeCall<'_>) -> Outcome {
+    migrate::run(call)
+}
+
 /// The native `configure blocks`.
 #[must_use]
 pub fn run_blocks(call: &NativeCall<'_>) -> Outcome {
@@ -311,6 +358,9 @@ fn execute(
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
+    if args.sub == Sub::Migrate {
+        return delegate();
+    }
     let Some(cwd) = args.cwd.to_str() else {
         return delegate();
     };
@@ -506,6 +556,8 @@ impl Run<'_> {
             Sub::Plugins => self.plugins(),
             Sub::Engines => self.engines(),
             Sub::Blocks => self.blocks(),
+            // Never reaches here: `migrate` has its own entry point.
+            Sub::Migrate => Ok(()),
         }
     }
 
