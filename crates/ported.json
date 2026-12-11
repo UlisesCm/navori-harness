@@ -10,6 +10,10 @@
     },
     { "path": ["adopt"], "flags": ["apply", "cwd"] },
     { "path": ["scan"], "flags": ["cwd", "yes"] },
+    {
+      "path": ["init"],
+      "flags": ["yes", "recommended", "full", "lang", "workspace", "scan-monorepo", "cwd", "render", "pre-commit-hook"]
+    },
     { "path": ["status"], "flags": ["cwd", "json"] },
     { "path": ["doctor"], "flags": ["cwd", "strict"] },
     {
@@ -22,6 +26,12 @@
       "flags": ["cwd", "yes"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
+    {
+      "path": ["add"],
+      "flags": ["cwd", "yes", "skip-install", "suggest"],
+      "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
+    },
+    { "path": ["update"], "flags": ["cwd", "yes", "dry-run", "config-only", "cli-only"] },
     { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
     { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },

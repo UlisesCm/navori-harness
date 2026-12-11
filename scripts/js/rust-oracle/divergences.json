@@ -121,5 +121,47 @@
       "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "init-wizard-no-tty",
+    "ref": "spec 0068",
+    "introducedBy": "a36f6a2ed23df4f45c1881be5fc7089ec82d0faf",
+    "reason": "The interactive wizard needs a terminal: without one (stdin or stdout not a tty) Rust fails before the intro with the R4 error naming --yes (exit 1) and never reads the pipe; the pinned TS reads its prompts from the piped stdin.",
+    "kind": "module",
+    "tests": [
+      "prompts_pty"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/init_wizard.rs::without_a_terminal_the_wizard_fails_naming_yes"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "init-wizard-render-unmodeled",
+    "ref": "spec 0068",
+    "introducedBy": "a36f6a2ed23df4f45c1881be5fc7089ec82d0faf",
+    "reason": "When the render after the config cannot be planned by the native subset, the wizard prints a notice asking for 'navori render --apply' and ends like a render that logged an error (config written, exit 0); the pinned TS renders with Node. The branch is not decidable before the intro without writing the config.",
+    "kind": "module",
+    "tests": [
+      "prompts_pty"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/init_wizard.rs::a_render_the_port_cannot_plan_prints_the_notice_and_ends_ok_with_the_config_written"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "init-replace-keeps-worktrees",
+    "ref": "spec 0068",
+    "introducedBy": "a36f6a2ed23df4f45c1881be5fc7089ec82d0faf",
+    "reason": "In replace mode init neither backs up nor removes .claude/worktrees (live git worktrees with uncommitted work, plus their .git/worktrees metadata); the pinned TS copies and removes the whole .claude directory.",
+    "kind": "module",
+    "tests": [
+      "prompts_pty"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/init/tests.rs::claude_worktrees_are_neither_backed_up_nor_removed"
+    ],
+    "rustOnly": true
   }
 ]

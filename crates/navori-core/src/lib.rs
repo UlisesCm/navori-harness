@@ -9,6 +9,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// written by Rust look newer than the TS CLI and freeze it behind the anti-rollback guard.
 pub const STAMP_VERSION: &str = env!("NAVORI_TS_CLI_VERSION");
 
+pub mod add;
 pub mod adopt;
 pub mod atomic;
 pub mod audit;
@@ -29,6 +30,7 @@ pub mod handoff;
 pub mod heavy_lock;
 pub mod http;
 pub mod i18n;
+pub mod init;
 pub mod integrity;
 pub mod js_json;
 pub mod js_re;

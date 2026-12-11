@@ -438,7 +438,7 @@ fn every_implementation_without_a_manifest_entry_is_delegated() -> TestResult {
     }
     // A listed command with a flag outside its list is delegated.
     assert!(dispatch(&embedded, &invocation(&["--version"], &["json"])).is_none());
-    assert!(dispatch(&embedded, &invocation(&["render"], &["workspace"])).is_none());
+    assert!(dispatch(&embedded, &invocation(&["render"], &["no-such-flag"])).is_none());
     Ok(())
 }
 
@@ -642,5 +642,238 @@ fn hook_audit_modes_reach_the_ts_with_the_same_argv_stdin_and_env() -> TestResul
         assert_eq!(line(&record, "marker"), Some("kept"), "{argv:?}");
         assert_eq!(line(&record, "delegated"), line(&record, "pid"), "{argv:?}");
     }
+    Ok(())
+}
+
+/// Every file of a tree with its bytes.
+type Tree = Vec<(PathBuf, Vec<u8>)>;
+
+/// A repo (`package.json`) and an empty HOME under a scratch dir, with the stub TS CLI recording
+/// into `record`.
+struct InitWorld {
+    root: PathBuf,
+    repo: PathBuf,
+    home: PathBuf,
+    ts: PathBuf,
+    record: PathBuf,
+}
+
+impl InitWorld {
+    fn new(name: &str, package_json: &str) -> Result<Self, Box<dyn Error>> {
+        let root = scratch(name)?;
+        let (repo, home) = (root.join("repo"), root.join("home"));
+        fs::create_dir_all(&repo)?;
+        fs::create_dir_all(&home)?;
+        fs::write(repo.join("package.json"), package_json)?;
+        let ts = root.join("ts.sh");
+        script(&ts, RECORDER)?;
+        let record = root.join("record");
+        Ok(Self {
+            root,
+            repo,
+            home,
+            ts,
+            record,
+        })
+    }
+
+    fn run(&self, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+        Ok(Command::new(BIN)
+            .current_dir(&self.repo)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &self.home)
+            .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
+            .env("NAVORI_TS_CLI", &self.ts)
+            .env("OUT", &self.record)
+            .args(args)
+            .output()?)
+    }
+
+    /// Every file under `dir` with its bytes, to compare before and after.
+    fn tree(dir: &Path) -> Result<Tree, Box<dyn Error>> {
+        let mut found = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(next) = stack.pop() {
+            for entry in fs::read_dir(&next)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else {
+                    let bytes = fs::read(&path)?;
+                    found.push((path, bytes));
+                }
+            }
+        }
+        found.sort();
+        Ok(found)
+    }
+
+    /// The run was handed to the TS with no output of its own and no effect on either tree.
+    fn assert_delegated(&self, args: &[&str]) -> TestResult {
+        let (repo_before, home_before) = (Self::tree(&self.repo)?, Self::tree(&self.home)?);
+        let output = self.run(args)?;
+        assert_eq!(output.status.code(), Some(42), "{args:?} was not delegated");
+        assert!(
+            output.stdout.is_empty(),
+            "{args:?} printed before delegating"
+        );
+        let record = fs::read_to_string(&self.record)?;
+        assert_eq!(line(&record, "arg"), Some("init"), "{args:?}");
+        assert_eq!(
+            Self::tree(&self.repo)?,
+            repo_before,
+            "{args:?} touched the repo"
+        );
+        assert_eq!(
+            Self::tree(&self.home)?,
+            home_before,
+            "{args:?} touched HOME"
+        );
+        Ok(())
+    }
+}
+
+// Covers: R1
+#[test]
+fn init_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestResult {
+    let world = InitWorld::new("init-argv", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    for args in [
+        &["init", "--yes", "--yes"][..],
+        &["init", "--yes=true"],
+        &["init", "--yes", "extra"],
+        &["init", "--yes", "--lang"],
+        &["init", "--yes", "--lang", ""],
+        &["init", "--yes", "--lang", "--full"],
+        &["init", "--yes", "--cwd"],
+        &["init", "-y"],
+        &["init", "--yes", "--"],
+    ] {
+        world.assert_delegated(args)?;
+    }
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn init_over_a_registry_the_ts_would_overwrite_is_delegated_untouched() -> TestResult {
+    let world = InitWorld::new("init-registry", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::create_dir_all(world.home.join(".navori"))?;
+    fs::write(world.home.join(".navori/registry.json"), "{not json")?;
+    world.assert_delegated(&["init", "--yes"])
+}
+
+// Covers: R1
+#[test]
+fn init_full_with_a_git_file_or_a_monorepo_with_workspaces_is_delegated_untouched() -> TestResult {
+    let world = InitWorld::new("init-full", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::write(world.repo.join(".git"), "gitdir: ../elsewhere\n")?;
+    world.assert_delegated(&["init", "--full"])?;
+    let mono = InitWorld::new(
+        "init-mono",
+        r#"{"name":"mono","private":true,"workspaces":["apps/*"]}"#,
+    )?;
+    fs::create_dir_all(mono.repo.join("apps/web"))?;
+    fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
+    mono.assert_delegated(&["init", "--full"])?;
+    mono.assert_delegated(&["init", "--yes", "--scan-monorepo"])
+}
+
+// Covers: R1
+#[test]
+fn init_over_conflict_markers_is_delegated_untouched() -> TestResult {
+    let world = InitWorld::new("init-conflict", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::write(
+        world.repo.join("CLAUDE.md"),
+        "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
+    )?;
+    world.assert_delegated(&["init", "--yes"])
+}
+
+// Covers: R1
+#[test]
+fn the_interactive_init_delegates_before_the_intro_when_the_port_cannot_reproduce_it() -> TestResult
+{
+    let mono = InitWorld::new(
+        "init-wiz-mono",
+        r#"{"name":"mono","private":true,"workspaces":["apps/*"]}"#,
+    )?;
+    fs::create_dir_all(mono.repo.join("apps/web"))?;
+    fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
+    mono.assert_delegated(&["init"])?;
+    let world = InitWorld::new("init-wiz-ws", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    world.assert_delegated(&["init", "--workspace", "ghost"])?;
+    fs::write(
+        world.repo.join("CLAUDE.md"),
+        "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
+    )?;
+    world.assert_delegated(&["init", "--lang", "en"])?;
+    // `--no-render` never renders, so the markers are not in its way.
+    let no_render = world.run(&["init", "--no-render", "--lang", "en"])?;
+    assert_ne!(no_render.status.code(), Some(42), "{no_render:?}");
+    Ok(())
+}
+
+// Covers: R1
+// Divergence: init-wizard-no-tty
+#[test]
+fn the_wizard_without_a_terminal_fails_naming_yes_and_writes_nothing() -> TestResult {
+    let world = InitWorld::new("init-wiz-notty", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    let before_repo = InitWorld::tree(&world.repo)?;
+    let output = world.run(&["init"])?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("--yes"), "{stdout}");
+    assert!(
+        !stdout.contains("navori init"),
+        "nothing before the error: {stdout}"
+    );
+    assert_eq!(InitWorld::tree(&world.repo)?, before_repo);
+    assert!(!world.home.join(".navori").exists());
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn init_yes_with_no_render_and_pre_commit_hook_runs_natively() -> TestResult {
+    let world = InitWorld::new("init-flags", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    fs::create_dir_all(world.repo.join(".git"))?;
+    let output = world.run(&[
+        "init",
+        "--yes",
+        "--no-render",
+        "--pre-commit-hook",
+        "--lang",
+        "en",
+    ])?;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    assert!(world.repo.join("navori.config.json").exists());
+    assert!(
+        !world.repo.join("CLAUDE.md").exists(),
+        "--no-render renders nothing"
+    );
+    assert!(
+        world.repo.join(".git/hooks/pre-commit").exists(),
+        "the hook was asked for"
+    );
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn init_yes_runs_natively_and_leaves_a_registered_config() -> TestResult {
+    let world = InitWorld::new("init-native", r#"{"name":"demo","version":"1.0.0"}"#)?;
+    let output = world.run(&["init", "--yes", "--lang", "en"])?;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    assert!(world.repo.join("navori.config.json").exists());
+    let registry = fs::read_to_string(world.home.join(".navori/registry.json"))?;
+    assert!(registry.contains("demo"));
+    // A second run finds the config and stops with exit 1, still natively.
+    let again = world.run(&["init", "--yes"])?;
+    assert_eq!(again.status.code(), Some(1));
+    assert!(!world.record.exists());
     Ok(())
 }

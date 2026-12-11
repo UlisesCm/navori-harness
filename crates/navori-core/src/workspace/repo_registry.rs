@@ -44,6 +44,37 @@ pub enum Refresh {
     Updated,
 }
 
+/// `RegisterResult`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Register {
+    /// The repo was not in the registry; it was appended.
+    Added,
+    /// The repo was there under another cached name; the name was rewritten.
+    Updated,
+    /// Nothing to write.
+    Unchanged,
+}
+
+/// `registerRepo`'s decision over `entries`: keyed by `path`, `Updated` only when a name is given
+/// and differs from the cached one. Mutates `entries` as the TS mutates the registry.
+fn apply_register(entries: &mut Vec<Entry>, path: &str, name: &str) -> Register {
+    let name = (!name.is_empty()).then(|| name.to_owned());
+    if let Some(existing) = entries.iter_mut().find(|entry| entry.path == path) {
+        return match name {
+            Some(name) if existing.name.as_deref() != Some(name.as_str()) => {
+                existing.name = Some(name);
+                Register::Updated
+            }
+            _ => Register::Unchanged,
+        };
+    }
+    entries.push(Entry {
+        path: path.to_owned(),
+        name,
+    });
+    Register::Added
+}
+
 /// What `pruneRegistry()` returns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Pruned {
@@ -101,13 +132,9 @@ impl<'a> RepoRegistry<'a> {
         parse(&text)
     }
 
-    /// `writeRegistry()`: sorted by path with `localeCompare`, `JSON.stringify(…, 2)` and a
-    /// newline, written in place like `writeFileSync`.
-    ///
-    /// # Errors
-    /// [`Delegate`] before writing when a path is not printable ASCII, the locale is not
-    /// modeled, or the write fails.
-    fn write(&self, entries: &[Entry]) -> Result<(), Delegate> {
+    /// The preconditions of [`Self::write`] that need no disk: a modeled locale and paths the
+    /// `localeCompare` port can order.
+    fn sortable(&self, entries: &[Entry]) -> Result<(), Delegate> {
         if !default_locale_modeled(self.env) {
             return Err(Delegate("locale not modeled"));
         }
@@ -117,6 +144,17 @@ impl<'a> RepoRegistry<'a> {
         {
             return Err(Delegate("non-ASCII registry path"));
         }
+        Ok(())
+    }
+
+    /// `writeRegistry()`: sorted by path with `localeCompare`, `JSON.stringify(…, 2)` and a
+    /// newline, written in place like `writeFileSync`.
+    ///
+    /// # Errors
+    /// [`Delegate`] before writing when a path is not printable ASCII, the locale is not
+    /// modeled, or the write fails.
+    fn write(&self, entries: &[Entry]) -> Result<(), Delegate> {
+        self.sortable(entries)?;
         let mut sorted = entries.to_vec();
         // Every path is ASCII-comparable, so the comparison always answers; the sort is stable
         // like `Array.prototype.sort`.
@@ -161,6 +199,43 @@ impl<'a> RepoRegistry<'a> {
             Err(LockError::Timeout) => Err(Delegate("registry lock timeout")),
             Err(LockError::Io(_)) => Err(Delegate("registry lock failed")),
         }
+    }
+
+    /// What [`Self::register`] would do, read-only (no lock, no directory, no write): the plan
+    /// `init` decides on before its first effect.
+    ///
+    /// # Errors
+    /// [`Delegate`] as [`Self::read`], and, when the registry would change, as the write's
+    /// preconditions (the locale and the paths must be orderable). A registry the TS would
+    /// overwrite as empty (corrupt, misshaped) delegates here, so the port never overwrites it.
+    pub fn plan_register(&self, repo_path: &str, name: &str) -> Result<Register, Delegate> {
+        let path = canonical(repo_path, repo_path).map_err(|_| Delegate("real path not UTF-8"))?;
+        let mut entries = self.read()?;
+        let result = apply_register(&mut entries, &path, name);
+        if result != Register::Unchanged {
+            self.sortable(&entries)?;
+        }
+        Ok(result)
+    }
+
+    /// `registerRepo(repoPath, name)`: registers or refreshes a repo under the registry lock,
+    /// re-reading inside it. `Unchanged` writes nothing but still takes the lock (and creates
+    /// `~/.navori`), as the TS does.
+    ///
+    /// # Errors
+    /// [`Delegate`] as [`Self::plan_register`], [`Self::locked`] and the write. After a plan that
+    /// succeeded this only fails when the registry changed underneath (the TS would overwrite or
+    /// throw, and `registerRepoSafe` returns `null` for a throw).
+    pub fn register(&self, repo_path: &str, name: &str) -> Result<Register, Delegate> {
+        let path = canonical(repo_path, repo_path).map_err(|_| Delegate("real path not UTF-8"))?;
+        self.locked(|| {
+            let mut entries = self.read()?;
+            let result = apply_register(&mut entries, &path, name);
+            if result != Register::Unchanged {
+                self.write(&entries)?;
+            }
+            Ok(result)
+        })
     }
 
     /// `pruneRegistry()`: drops entries whose repo has no `navori.config.json`; writes only when

@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "cases": [
+    { "id": "fresh-init:add-no-plugin", "fixture": "fresh-init", "args": ["add"], "native": true },
+    { "id": "claude-en:add-no-plugin", "fixture": "claude-en", "args": ["add"], "native": true },
+    { "id": "fresh-init:add-unknown", "fixture": "fresh-init", "args": ["add", "no-existe"], "native": true },
+    { "id": "claude-en:add-unknown", "fixture": "claude-en", "args": ["add", "no-existe"], "native": true },
+    { "id": "adopt:add-skip-install", "fixture": "adopt", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "aged-backups:add-skip-install", "fixture": "aged-backups", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "codex:add-skip-install", "fixture": "codex", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "codex-trusted:add-skip-install", "fixture": "codex-trusted", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "codex-untrusted:add-skip-install", "fixture": "codex-untrusted", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "drifted-block:add-skip-install", "fixture": "drifted-block", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "foreign-blocks:add-skip-install", "fixture": "foreign-blocks", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "gate:add-skip-install", "fixture": "gate", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "multi-engine-pi:add-skip-install", "fixture": "multi-engine-pi", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "pi:add-skip-install", "fixture": "pi", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "pi-controls:add-skip-install", "fixture": "pi-controls", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "pi-foreign:add-skip-install", "fixture": "pi-foreign", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "pi-mcp:add-skip-install", "fixture": "pi-mcp", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "plan-gate:add-skip-install", "fixture": "plan-gate", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "prose-engines:add-skip-install", "fixture": "prose-engines", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "prune:add-skip-install", "fixture": "prune", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "sync-conflicts:add-skip-install", "fixture": "sync-conflicts", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "tools:add-skip-install", "fixture": "tools", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "user-content:add-skip-install", "fixture": "user-content", "args": ["add", "tgrep", "--skip-install"] },
+    { "id": "fresh-init:add-retired", "fixture": "fresh-init", "args": ["add", "cognitive"], "native": true },
+    { "id": "empty:add-no-config", "fixture": "empty", "args": ["add", "tgrep"], "native": true },
+    { "id": "fresh-init:add-dir-not-found", "fixture": "fresh-init", "args": ["add", "tgrep", "--cwd", "nope"], "native": true },
+    {
+      "id": "fresh-init:add-skip-install",
+      "fixture": "fresh-init",
+      "args": ["add", "tgrep", "--skip-install"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-skip-install-twice",
+      "fixture": "fresh-init",
+      "setup": [["add", "tgrep", "--skip-install"]],
+      "args": ["add", "tgrep", "--skip-install"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "claude-en:add-codegraph-skip-install",
+      "fixture": "claude-en",
+      "args": ["add", "codegraph", "--skip-install"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "multi-engine:add-gh-skip-install",
+      "fixture": "multi-engine",
+      "args": ["add", "gh", "--skip-install"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "remove-plugin:add-already-enabled-installed",
+      "fixture": "remove-plugin",
+      "setup": [{ "write": ".bin/tgrep", "content": "#!/bin/sh\nexit 0\n", "mode": 493 }],
+      "args": ["add", "tgrep"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "remove-plugin:add-already-enabled-skip-install",
+      "fixture": "remove-plugin",
+      "args": ["add", "tgrep", "--skip-install"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-no-terminal-no-yes",
+      "fixture": "fresh-init",
+      "setup": [
+        { "write": ".bin/brew", "content": "#!/bin/sh\nexit 0\n", "mode": 493 }
+      ],
+      "args": ["add", "tgrep"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true,
+      "known": { "issue": "spec 0069 (0067 R4 convention)", "kinds": ["exit", "stdout"], "why": "Without a terminal on stdin and without --yes Rust does not ask the install question and does not read the pipe: it leaves the plugin registered and rendered and exits 1 naming --yes; the frozen TS asks anyway and ends on the closed input. Same convention as remove (0067 R4); Rust is right." }
+    },
+    {
+      "id": "fresh-init:add-yes-install-ok",
+      "fixture": "fresh-init",
+      "setup": [
+        {
+          "write": ".bin/brew",
+          "content": "#!/bin/sh\nprintf '#!/bin/sh\\n' > \"$(dirname \"$0\")/tgrep\"\nchmod +x \"$(dirname \"$0\")/tgrep\"\nexit 0\n",
+          "mode": 493
+        }
+      ],
+      "args": ["add", "tgrep", "--yes"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-yes-install-fails",
+      "fixture": "fresh-init",
+      "setup": [
+        { "write": ".bin/brew", "content": "#!/bin/sh\necho 'Error: no such formula' >&2\nexit 1\n", "mode": 493 }
+      ],
+      "args": ["add", "tgrep", "--yes"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-yes-install-silent-failure",
+      "fixture": "fresh-init",
+      "setup": [{ "write": ".bin/brew", "content": "#!/bin/sh\nexit 3\n", "mode": 493 }],
+      "args": ["add", "tgrep", "--yes"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "claude-en:add-yes-install-unreachable",
+      "fixture": "claude-en",
+      "setup": [{ "write": ".bin/brew", "content": "#!/bin/sh\nexit 0\n", "mode": 493 }],
+      "args": ["add", "codegraph", "--yes"],
+      "env": { "PATH": "@REPO@/.bin:/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "monorepo:add-delegates",
+      "fixture": "monorepo",
+      "args": ["add", "tgrep", "--skip-install"],
+      "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
+    },
+    {
+      "id": "fresh-init:add-suggest",
+      "fixture": "fresh-init",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "claude-en:add-suggest",
+      "fixture": "claude-en",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "remove-plugin:add-suggest",
+      "fixture": "remove-plugin",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-nothing",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "navori.config.json", "content": "{\"name\": \"x\", \"preset\": \"custom\", \"engines\": [\"claude\"], \"language\": \"en\", \"plugins\": {\"engram\": {\"enabled\": true}, \"acli\": {\"enabled\": true}, \"codegraph\": {\"enabled\": true}, \"gh\": {\"enabled\": true}, \"tgrep\": {\"enabled\": true}}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-preset",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "package.json", "content": "{\"name\": \"x\", \"dependencies\": {\"astro\": \"4.0.0\"}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-preset-next",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "package.json", "content": "{\"name\":\"x\",\"dependencies\":{\"next\":\"14.0.0\",\"react\":\"18.0.0\"}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "empty:add-suggest-no-config",
+      "fixture": "empty",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "monorepo:add-suggest-delegates",
+      "fixture": "monorepo",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
+    }
+  ]
+}

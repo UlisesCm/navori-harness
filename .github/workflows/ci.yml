@@ -1,6 +1,7 @@
 name: CI
 
-# `checks` always runs and is the one status `dev` requires: the Rust gate plus the cheap checks.
+# `checks` always runs and is the one status `dev` requires: it is green only when `gate` (the Rust
+# gate plus the cheap checks) and the `rust-tests` partitions are.
 # The TS suite is gone after the cutover; `asset-suites` keeps the tests that read shipped assets.
 on:
   push:
@@ -13,7 +14,7 @@ on:
 # Cancel a PR's in-flight run when a newer commit is pushed — no point burning
 # minutes on a superseded SHA. `main` pushes get a per-SHA group so releases
 # never cancel each other. Any label other than `full` gets a per-run group: its
-# run repeats only `checks`, so it must not cancel the PR's real run.
+# run repeats only `checks` and the jobs it needs, so it must not cancel the PR's real run.
 concurrency:
   group: >-
     ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}${{
@@ -21,9 +22,95 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The required status. It only aggregates: the Rust gate and the cheap checks run in `gate`, the
+  # cargo tests in the `rust-tests` partitions, all at once (14 min in one job before).
+  # `if: always()` (#1562): a skipped `checks` would count as a pass for a required check, so it
+  # runs even when a needed job failed or was cancelled, and is green only when every one succeeded.
   checks:
-    # No label filter (#1562): a run whose `checks` read skipped would count as a
-    # pass for a required check. Every label run repeats it for real.
+    if: always()
+    needs: [gate, rust-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every needed job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "gate and rust-tests: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
+
+  # The cargo tests of `check:post-cutover`, split by nextest across three runners; `gate` runs the
+  # rest of that gate with NAVORI_POST_CUTOVER_SKIP_CARGO_TEST=1. Same scope and flags as its
+  # `cargo test` step (cargoTestArgs with NAVORI_NEXTEST=1). No label filter: `checks` needs it.
+  rust-tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The parity tests import the frozen TS, which needs bun to install its npm dependencies.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
+
+      - run: bun install --frozen-lockfile
+
+      # Its own cache (the test binaries, which `gate` no longer builds), warmed from `gate`'s on a
+      # first run. One partition saves it, the others would only race for the same key.
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-rust-tests-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-rust-tests-
+            ${{ runner.os }}-cargo-checks-
+
+      - run: rustup show active-toolchain
+
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target/frozen-ts
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+      - name: Frozen TS
+        run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
+
+      - name: Rust tests (partition ${{ matrix.partition }}/3)
+        run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast --partition hash:${{ matrix.partition }}/3
+
+      - if: always() && matrix.partition == 1 && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+
+  gate:
+    # No label filter (#1562): `checks` needs it, and every label run repeats it for real.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,9 +142,9 @@ jobs:
         run: bun install --frozen-lockfile
 
       # C1 (spec 0062 T10): `dev` is the Rust product, so the required `checks` runs its gate:
-      # cargo fmt, clippy and test of the workspace, the hook oracle, the artifact suites and the
-      # docs checks (`check:post-cutover`). rustup reads the pinned toolchain, components and
-      # targets from rust-toolchain.toml.
+      # cargo fmt and clippy of the workspace, the hook oracle, the artifact suites and the docs
+      # checks (`check:post-cutover`) here, and the workspace's cargo tests in `rust-tests`.
+      # rustup reads the pinned toolchain, components and targets from rust-toolchain.toml.
       # Restore and save apart, the save always (as rust.yml does): a red run still warms the cache,
       # so one cold run cannot keep `checks` red.
       - id: cargo-cache
@@ -74,11 +161,11 @@ jobs:
       - run: rustup show active-toolchain
 
       # Compile what check:post-cutover runs, with its exact flags, before it starts timing: R18
-      # budgets the gate (900 s on CI since #1928), not a cold build (18 min uncached).
+      # budgets the gate, not a cold build (18 min uncached). Its cargo test step is skipped here
+      # (NAVORI_POST_CUTOVER_SKIP_CARGO_TEST below), so the test binaries are not built.
       - name: Build the Rust gate outside the R18 window
         run: |
           cargo clippy --workspace --exclude navori-oracle-tests --all-targets --locked -- -D warnings
-          cargo test --workspace --exclude navori-oracle-tests --locked --no-run
           cargo build -p navori-cli --locked
 
       # The ONE build: the e2e suite runs against dist/index.js + bundled assets.
@@ -111,8 +198,8 @@ jobs:
       - name: Harness mirror up to date
         run: bun run check:render
 
-      # The cargo tests import the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
-      # prepared before check:post-cutover so its R18 timing does not include it. Cold: ~30 s.
+      # check:post-cutover needs the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
+      # prepared before it so its R18 timing does not include it. Cold: ~30 s.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
@@ -120,7 +207,10 @@ jobs:
       - name: Frozen TS
         run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
 
+      # The cargo tests run in the parallel `rust-tests` jobs, which `checks` needs too.
       - name: Rust gate and post-cutover checks
+        env:
+          NAVORI_POST_CUTOVER_SKIP_CARGO_TEST: "1"
         run: bun run check:post-cutover
 
       - if: always() && steps.cargo-cache.outputs.cache-hit != 'true'

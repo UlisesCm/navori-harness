@@ -867,3 +867,452 @@ fn sync_asks_in_the_config_language() {
     let es = sync_parity("es", &[], &[("conflict(s). ¿Qué hago?", DOWN_DOWN_ENTER)]);
     assert!(es.seen.contains("Abortado"), "{}", es.seen);
 }
+
+// ---- init wizard (spec 0068 M3) ----
+
+/// What an `init` session left behind.
+struct InitRun {
+    code: i32,
+    tree: Vec<String>,
+    seen: String,
+    world: World,
+}
+
+/// Runs `init <args>` on `side` in a repo with `setup` applied and plays `script`.
+fn init_with(
+    side: Side,
+    setup: &dyn Fn(&World),
+    args: &[&str],
+    script: &[(&str, &[u8])],
+) -> InitRun {
+    // The inputs the pinned TS answers differently stay out of these cases: every run has a
+    // terminal (never a piped stdin) and a repo whose render the native port plans.
+    assert!(support::declared("init-wizard-no-tty"));
+    assert!(support::declared("init-wizard-render-unmodeled"));
+    let world = World::new("init", side);
+    fs::write(
+        world.repo().join("package.json"),
+        "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n",
+    )
+    .expect("package.json");
+    setup(&world);
+    let mut argv = vec!["init"];
+    argv.extend(args);
+    let mut pty = world.spawn(side, &argv);
+    for (question, keys) in script {
+        pty.expect(question);
+        pty.ready();
+        pty.send(keys);
+    }
+    let code = pty.finish();
+    InitRun {
+        code,
+        tree: world.tree(),
+        seen: pty.seen,
+        world,
+    }
+}
+
+const LANG_Q: &str = "¿En qué idioma quieres el wizard?";
+const ACCEPT_Q: &str = "¿Usar estos valores?";
+const PLUGINS_Q: &str = "Plugins a activar";
+const PREVIEW_Q: &str = "¿Está bien?";
+const PROJECT_Q: &str = "¿Quieres contestarlas ahora?";
+const RENDER_Q: &str = "¿Renderizar CLAUDE.md ahora?";
+const ADOPT_Q: &str = "¿Cómo quieres adoptar navori?";
+const REPLACE_Q: &str = "¿Continuar?";
+
+/// The happy path: accept, no plugins, save, skip the project questions, then `render_key`.
+fn happy_script(render_key: &'static [u8]) -> Vec<(&'static str, &'static [u8])> {
+    vec![
+        (LANG_Q, ENTER),
+        (ACCEPT_Q, ENTER),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, DOWN_ENTER),
+        (RENDER_Q, render_key),
+    ]
+}
+
+// Covers: R1, R2
+#[test]
+fn init_wizard_accept_without_render_matches_the_ts() {
+    let script = happy_script(b"n");
+    let nothing = |_: &World| {};
+    let ts = init_with(Side::Ts, &nothing, &[], &script);
+    let rust = init_with(Side::Rust, &nothing, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert_eq!(rust.code, 0);
+    assert!(
+        rust.tree
+            .iter()
+            .any(|l| l.starts_with("navori.config.json="))
+    );
+}
+
+// Covers: R1, R2
+#[test]
+fn init_wizard_accept_and_render_matches_the_ts() {
+    let script = happy_script(b"y");
+    let nothing = |_: &World| {};
+    let ts = init_with(Side::Ts, &nothing, &[], &script);
+    let rust = init_with(Side::Rust, &nothing, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert!(
+        rust.tree.iter().any(|l| l.starts_with("CLAUDE.md=")),
+        "rendered"
+    );
+}
+
+// Covers: R1
+#[test]
+fn init_wizard_adjust_name_and_engines_matches_the_ts() {
+    // Reject the values, pick name and engines, type a name, toggle codex on, save.
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ACCEPT_Q, b"n"),
+        ("¿Qué quieres cambiar?", b"\x1b[B\x1b[B\x1b[B \r"),
+        ("Engines a generar", b"\x1b[B \r"),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, DOWN_ENTER),
+        (RENDER_Q, b"n"),
+    ];
+    let nothing = |_: &World| {};
+    let ts = init_with(Side::Ts, &nothing, &[], &script);
+    let rust = init_with(Side::Rust, &nothing, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+}
+
+/// A foreign harness, with a live worktree under `.claude/`.
+fn foreign_harness(world: &World) {
+    let repo = world.repo();
+    for (rel, text) in [
+        ("CLAUDE.md", "# mine\n"),
+        (".claude/agents/mine.md", "agent\n"),
+        (".claude/worktrees/x/file", "uncommitted\n"),
+        ("specs/one/spec.md", "spec\n"),
+    ] {
+        let path = repo.join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    }
+}
+
+fn migrations_of(world: &World) -> Vec<PathBuf> {
+    let root = world.root.join("home/.navori/migrations");
+    let Ok(stamps) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    stamps
+        .filter_map(Result::ok)
+        .flat_map(|s| fs::read_dir(s.path()).into_iter().flatten())
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.ends_with("demo"))
+        .collect()
+}
+
+// Covers: R7
+// Divergence: init-replace-keeps-worktrees
+#[test]
+fn init_wizard_replace_backs_up_removes_and_keeps_the_worktrees() {
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ADOPT_Q, DOWN_ENTER),
+        (REPLACE_Q, b"y"),
+        (ACCEPT_Q, ENTER),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, DOWN_ENTER),
+        (RENDER_Q, b"n"),
+    ];
+    let run = init_with(Side::Rust, &foreign_harness, &[], &script);
+    assert_eq!(run.code, 0, "{}", run.seen);
+    let repo = run.world.repo();
+    assert!(repo.join("navori.config.json").is_file());
+    assert!(!repo.join("CLAUDE.md").exists());
+    assert!(!repo.join("specs").exists());
+    assert!(!repo.join(".claude/agents").exists());
+    assert_eq!(
+        fs::read_to_string(repo.join(".claude/worktrees/x/file")).expect("kept"),
+        "uncommitted\n"
+    );
+    let backups = migrations_of(&run.world);
+    assert_eq!(backups.len(), 1, "{backups:?}");
+    assert!(backups[0].join("CLAUDE.md").is_file());
+    assert!(backups[0].join(".claude/agents/mine.md").is_file());
+    assert!(
+        !backups[0].join(".claude/worktrees").exists(),
+        "worktrees are not backed up"
+    );
+}
+
+// Covers: R3, R7
+#[test]
+fn init_wizard_cancel_after_the_backup_leaves_the_repo_intact() {
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ADOPT_Q, DOWN_ENTER),
+        (REPLACE_Q, b"y"),
+        (ACCEPT_Q, b"\x03"),
+    ];
+    let run = init_with(Side::Rust, &foreign_harness, &[], &script);
+    assert_eq!(run.code, 0, "{}", run.seen);
+    let repo = run.world.repo();
+    assert!(!repo.join("navori.config.json").exists());
+    assert!(repo.join("CLAUDE.md").is_file());
+    assert!(repo.join(".claude/agents/mine.md").is_file());
+    assert!(repo.join("specs/one/spec.md").is_file());
+    assert_eq!(migrations_of(&run.world).len(), 1, "the backup stays");
+    assert!(run.seen.contains("Cancelado"), "{}", run.seen);
+}
+
+// Covers: R1
+#[test]
+fn init_wizard_hook_is_offered_only_after_a_render_inside_git() {
+    let git = |w: &World| fs::create_dir_all(w.repo().join(".git")).expect("git");
+    let mut script = happy_script(b"y");
+    script.push(("pre-commit hook", b"y"));
+    let ts = init_with(Side::Ts, &git, &[], &script);
+    let rust = init_with(Side::Rust, &git, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert!(run_has_hook(&rust.world));
+}
+
+fn run_has_hook(world: &World) -> bool {
+    world.repo().join(".git/hooks/pre-commit").is_file()
+}
+
+/// A foreign harness without live worktrees: replace behaves the same on both sides.
+fn foreign_harness_plain(world: &World) {
+    let repo = world.repo();
+    for (rel, text) in [
+        ("CLAUDE.md", "# mine\n"),
+        (".claude/agents/mine.md", "agent\n"),
+        ("specs/one/spec.md", "spec\n"),
+    ] {
+        let path = repo.join(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, text).expect("write");
+    }
+}
+
+/// Every file under `HOME/.navori/migrations` as `path=content`, with the timestamp directory of
+/// the new backup masked (the fixture's own fixed one is kept).
+fn migrations_tree(world: &World) -> Vec<String> {
+    fn walk(dir: &Path, base: &Path, out: &mut Vec<String>) {
+        let Ok(read) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<_> = read.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, base, out);
+            } else {
+                let rel = path
+                    .strip_prefix(base)
+                    .expect("prefix")
+                    .display()
+                    .to_string();
+                let text = fs::read_to_string(&path).unwrap_or_default();
+                out.push(format!("{rel}={}", text.trim_end()));
+            }
+        }
+    }
+    let base = world.root.join("home/.navori/migrations");
+    let mut out = Vec::new();
+    walk(&base, &base, &mut out);
+    let stamp = Regex::new(r"^\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d/").expect("regex");
+    let mut masked: Vec<String> = out
+        .into_iter()
+        .map(|line| {
+            if line.starts_with(World::MIGRATION) {
+                line
+            } else {
+                stamp.replace(&line, "<stamp>/").into_owned()
+            }
+        })
+        .collect();
+    masked.sort();
+    masked
+}
+
+/// The "backed up N item(s) in <path>" line with its path masked.
+fn backed_up_line(seen: &str) -> String {
+    let line = seen
+        .lines()
+        .find(|l| l.contains("Respaldé"))
+        .expect("the backed up line")
+        .to_owned();
+    let path = Regex::new(r"en \S+").expect("regex");
+    path.replace(&line, "en <path>").into_owned()
+}
+
+// Covers: R7 (acceptance step 10)
+#[test]
+fn init_wizard_replace_with_render_matches_the_ts() {
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ADOPT_Q, DOWN_ENTER),
+        (REPLACE_Q, b"y"),
+        (ACCEPT_Q, ENTER),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, DOWN_ENTER),
+        (RENDER_Q, b"y"),
+    ];
+    // Live worktrees under `.claude/worktrees` are the input the pinned TS answers differently.
+    let setup: &dyn Fn(&World) = if support::declared("init-replace-keeps-worktrees") {
+        &foreign_harness_plain
+    } else {
+        &foreign_harness
+    };
+    let ts = init_with(Side::Ts, setup, &[], &script);
+    let rust = init_with(Side::Rust, setup, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert_eq!(migrations_tree(&rust.world), migrations_tree(&ts.world));
+    assert!(
+        migrations_tree(&rust.world)
+            .iter()
+            .any(|l| l.starts_with("<stamp>/demo/CLAUDE.md="))
+    );
+    assert_eq!(backed_up_line(&rust.seen), backed_up_line(&ts.seen));
+}
+
+// Covers: R3, R7
+#[test]
+fn init_wizard_replace_then_cancel_leaves_both_sides_intact_with_a_backup() {
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ADOPT_Q, DOWN_ENTER),
+        (REPLACE_Q, b"y"),
+        (ACCEPT_Q, b"\x03"),
+    ];
+    let ts = init_with(Side::Ts, &foreign_harness_plain, &[], &script);
+    let rust = init_with(Side::Rust, &foreign_harness_plain, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert!(rust.tree.iter().any(|l| l.starts_with("CLAUDE.md=")));
+    assert!(
+        !rust
+            .tree
+            .iter()
+            .any(|l| l.starts_with("navori.config.json="))
+    );
+    assert_eq!(migrations_tree(&rust.world), migrations_tree(&ts.world));
+    assert!(
+        migrations_tree(&rust.world)
+            .iter()
+            .any(|l| l.starts_with("<stamp>/demo/"))
+    );
+}
+
+// Covers: R1
+#[test]
+fn init_wizard_preview_edit_loop_matches_the_ts() {
+    // Preview: adjust; pick "Branch base" (5th); type a value; back at the preview: save.
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ACCEPT_Q, ENTER),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, DOWN_ENTER),
+        ("¿Qué quieres ajustar?", b"\x1b[B\x1b[B\x1b[B\x1b[B\r"),
+        ("Branch base", b"develop\r"),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, DOWN_ENTER),
+        (RENDER_Q, b"n"),
+    ];
+    let nothing = |_: &World| {};
+    let ts = init_with(Side::Ts, &nothing, &[], &script);
+    let rust = init_with(Side::Rust, &nothing, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert!(
+        rust.tree
+            .iter()
+            .any(|l| l.starts_with("navori.config.json=") && l.contains("\"develop\"")),
+        "{:?}",
+        rust.tree
+    );
+}
+
+// Covers: R2
+#[test]
+fn init_wizard_project_prompts_match_the_ts() {
+    // Run them; answer the posture, skip the rest.
+    let script: Vec<(&str, &[u8])> = vec![
+        (LANG_Q, ENTER),
+        (ACCEPT_Q, ENTER),
+        (PLUGINS_Q, ENTER),
+        (PREVIEW_Q, ENTER),
+        (PROJECT_Q, ENTER),
+        ("¿En qué etapa está este repo?", DOWN_ENTER),
+        ("¿Qué tan estricto quieres el review?", DOWN_DOWN_ENTER),
+        ("regla de arquitectura", ENTER),
+        ("¿Qué áreas necesitan review extra?", ENTER),
+        (
+            "¿El código nuevo debe traer tests?",
+            b"\x1b[B\x1b[B\x1b[B\r",
+        ),
+        (RENDER_Q, b"n"),
+    ];
+    let nothing = |_: &World| {};
+    let ts = init_with(Side::Ts, &nothing, &[], &script);
+    let rust = init_with(Side::Rust, &nothing, &[], &script);
+    assert_eq!(
+        (rust.code, &rust.tree),
+        (ts.code, &ts.tree),
+        "TS:\n{}\nRust:\n{}",
+        ts.seen,
+        rust.seen
+    );
+    assert!(
+        rust.tree
+            .iter()
+            .any(|l| l.starts_with("navori.config.json=") && l.contains("\"production\"")),
+        "{:?}",
+        rust.tree
+    );
+}

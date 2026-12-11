@@ -1,0 +1,6 @@
+{
+  "name": "mono",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "devDependencies": { "prettier": "3.0.0" }
+}

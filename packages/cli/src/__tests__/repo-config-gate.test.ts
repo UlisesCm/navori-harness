@@ -199,9 +199,12 @@ function rootScripts(name: string): string {
   return pkg.scripts?.[name] ?? "";
 }
 
-/** Checks across the whole CI path: the required `checks` job plus the asset suites. */
+/**
+ * Checks across the whole CI path: the jobs the required `checks` aggregates (`gate` runs every
+ * bun check; `rust-tests` only cargo) plus the asset suites.
+ */
 function ciChecks(job?: string): Set<string> {
-  const jobs = job ? [job] : ["checks", "asset-suites"];
+  const jobs = job ? [job] : ["gate", "rust-tests", "asset-suites"];
   const checks = new Set<string>();
   for (const name of jobs) {
     const runs = [...jobBody(name).matchAll(/^\s*run: (.+)$/gm)].flatMap((m) => m[1] ?? []);
@@ -455,12 +458,14 @@ describe("pre-commit and CI's dev tier run no tests", () => {
   });
 
   it("CI's fast job runs only the check:fast set, no tests", () => {
-    const checks = ciChecks("checks");
+    const checks = ciChecks("gate");
     expect([...fast].filter((c) => !checks.has(c) && !EXEMPT_FROM_CI.has(c))).toEqual([]);
     expect([...checks].some((c) => c.startsWith("test"))).toBe(false);
-    // No branch or label filter: every run, label runs included, runs it (#1562).
-    expect(jobBody("checks")).not.toMatch(/^ {4}if:/m);
-    expect(jobBody("checks")).not.toMatch(/^\s*run: .*\b(?:test|vitest)\b/m);
+    // No branch or label filter: every run, label runs included, runs it (#1562). `checks`
+    // aggregates and runs even when a needed job failed, so it never reads skipped.
+    for (const name of ["gate", "rust-tests"]) expect(jobBody(name)).not.toMatch(/^ {4}if:/m);
+    expect(jobBody("checks")).toMatch(/^ {4}if: always\(\)$/m);
+    expect(jobBody("gate")).not.toMatch(/^\s*run: .*\b(?:test|vitest)\b/m);
   });
 
   // Covers: R23 R25
@@ -476,7 +481,9 @@ describe("pre-commit and CI's dev tier run no tests", () => {
     const workflow = readFileSync(CI_WORKFLOW, "utf-8");
     expect(workflow).toContain("branches: [main, dev]");
     expect(workflow).toMatch(/^  pull_request:/m);
-    expect(jobBody("checks")).not.toMatch(/^ {4}needs:/m);
+    // `checks` waits only for the jobs it aggregates, which run in every run (no label filter).
+    expect(jobBody("checks")).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    for (const name of ["gate", "rust-tests"]) expect(jobBody(name)).not.toMatch(/^ {4}needs:/m);
     // The TS suite jobs left with the cutover; nothing in ci.yml plans or shards tests any more.
     for (const gone of ["plan", "test", "test-merge", "affected"]) {
       expect(workflow).not.toMatch(new RegExp(`^ {2}${gone}:$`, "m"));
