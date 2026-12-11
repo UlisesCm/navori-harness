@@ -68,7 +68,8 @@ jobs:
   # The frozen TS as its own package (option E), never published here. `--from-pin` builds the
   # commit `packaging/legacy.json` pins (the one before the cutover, so it still has
   # packages/cli/src) at the pinned version; while the pin is empty it builds this commit. A pull
-  # request builds its own commit instead (see the step).
+  # request packs the pinned TS with this commit's assets and crates/ported.json instead (see the
+  # steps).
   legacy:
     runs-on: ubuntu-latest
     steps:
@@ -83,16 +84,18 @@ jobs:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
       # The release command, which dist-legacy-cutover.mjs reads from this exact `- run:` line.
-      # It runs on workflow_dispatch (the rehearsal before a release, where a stale pin must still
-      # fail) and on a pull request once the cutover removed packages/cli/src.
+      # It runs everywhere but on a pull request, e.g. workflow_dispatch: the rehearsal before a
+      # release, where a stale pin must still fail and the rebuilt tarball must match the pin.
       - run: node scripts/js/dist-assemble.mjs legacy --from-pin --out legacy-package --pin-out legacy-package/pin.json
-        if: github.event_name != 'pull_request' || hashFiles('packages/cli/src/cli.ts') == ''
-      # Before the cutover a pull request builds the legacy from its own commit (#1877): the
-      # binaries come from that commit too, and the package step requires both to carry the same
-      # crates/ported.json, which every re-signature on dev changes after the pin. The PR rehearsal
-      # thus checks the packaging, not the pin's age (assertPublishablePin still guards publishing).
-      - if: github.event_name == 'pull_request' && hashFiles('packages/cli/src/cli.ts') != ''
-        run: node scripts/js/dist-assemble.mjs legacy --from HEAD --out legacy-package --pin-out legacy-package/pin.json
+        if: github.event_name != 'pull_request'
+      # A pull request packs the pinned TS with this commit's assets and crates/ported.json (#1877):
+      # the binaries come from this commit, and the package step requires both to carry the same
+      # crates/ported.json, which every re-signature on dev changes after the pin. It is not the TS
+      # that gets published (neither was `--from HEAD`): the job proves packaging and delegation,
+      # while check-pin and workflow_dispatch keep proving the raw pin. It also keeps working while
+      # packages/cli/src is deleted area by area.
+      - if: github.event_name == 'pull_request'
+        run: node scripts/js/dist-assemble.mjs legacy --from-frozen --out legacy-package --pin-out legacy-package/pin.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: navori-legacy

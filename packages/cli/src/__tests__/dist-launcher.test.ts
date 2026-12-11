@@ -69,6 +69,7 @@ interface Assemble {
     tree: { hasTsSources: boolean },
   ) => { from: string; version: string | undefined };
   assertCleanCheckout: (porcelain: string, dir: string) => void;
+  parseLegacyArgs: (argv: string[]) => { fromFrozen: boolean; writePin: boolean; out: string };
   assertCommitSha: (commit: unknown) => void;
   assertRebuiltIntegrity: (pin: { integrity?: string | null }, integrity: string) => void;
   assertPublishablePin: (
@@ -510,6 +511,39 @@ describe("ensamblado", () => {
         `${workflow}\n      - run: node scripts/js/dist-assemble.mjs legacy --from HEAD\n`,
       ),
     ).toThrow("exactly once, found 2");
+  });
+
+  // Covers: R22
+  it("--from-frozen empaca el TS fijado, no publica y excluye los otros --from", () => {
+    const parsed = assemble.parseLegacyArgs(["--from-frozen", "--out", "o", "--pin-out", "p"]);
+    expect(parsed.fromFrozen).toBe(true);
+    expect(parsed.writePin).toBe(false);
+    expect(() => assemble.parseLegacyArgs(["--from-frozen", "--write-pin", "--out", "o"])).toThrow(
+      "never publishes",
+    );
+    expect(() =>
+      assemble.parseLegacyArgs(["--from-frozen", "--version", "1.0.0", "--out", "o"]),
+    ).toThrow("drop --version");
+    for (const other of [["--from", "HEAD"], ["--from-dir", "d"], ["--from-pin"]]) {
+      expect(() => assemble.parseLegacyArgs(["--from-frozen", ...other, "--out", "o"])).toThrow(
+        "exactly one of",
+      );
+    }
+  });
+
+  // Covers: R22
+  it("el workflow usa --from-frozen solo en pull_request y conserva la corrida --from-pin literal", () => {
+    const workflow = readFileSync(join(repo, ".github", "workflows", "rust-release.yml"), "utf8");
+    const pinStep = workflow.match(
+      /^\s*- run: node scripts\/js\/dist-assemble\.mjs legacy --from-pin .*\n\s*if: (.*)$/m,
+    );
+    expect(pinStep?.[1]).toBe("github.event_name != 'pull_request'");
+    const frozenStep = workflow.match(
+      /^\s*- if: (.*)\n\s*run: node scripts\/js\/dist-assemble\.mjs legacy --from-frozen /m,
+    );
+    expect(frozenStep?.[1]).toBe("github.event_name == 'pull_request'");
+    expect(workflow).not.toContain("legacy --from HEAD");
+    expect(workflow).not.toContain("hashFiles('packages/cli/src/cli.ts')");
   });
 
   // Covers: R22
