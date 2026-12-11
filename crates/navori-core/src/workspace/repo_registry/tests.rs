@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use super::{Delegate, Entry, Refresh, RepoRegistry};
+use super::{Delegate, Entry, Refresh, Register, RepoRegistry};
 use crate::lockfile::LockOptions;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -322,4 +322,50 @@ fn repo_registry_write_goes_through_a_symlinked_registry_like_write_file_sync() 
             .expect("target text")
             .contains(&a)
     );
+}
+
+#[test]
+fn register_adds_updates_and_leaves_an_unchanged_entry_alone() {
+    let home = Home::new(None);
+    let (a, b) = (home.repo("a", true), home.repo("b", true));
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.plan_register(&b, "b"), Ok(Register::Added));
+    assert_eq!(registry.register(&b, "b"), Ok(Register::Added));
+    assert_eq!(registry.register(&a, "a"), Ok(Register::Added));
+    let before = home.text();
+    assert_eq!(registry.register(&a, "a"), Ok(Register::Unchanged));
+    assert_eq!(home.text(), before);
+    assert_eq!(registry.register(&a, "renamed"), Ok(Register::Updated));
+    let text = home.text();
+    assert!(
+        text.find(&a).expect("a") < text.find(&b).expect("b"),
+        "sorted: {text}"
+    );
+    assert!(text.contains("renamed"));
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn plan_register_delegates_on_a_corrupt_registry_and_never_writes() {
+    let home = Home::new(Some("{not json"));
+    let repo = home.repo("r", true);
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert!(registry.plan_register(&repo, "r").is_err());
+    assert_eq!(home.text(), "{not json");
+}
+
+#[test]
+fn a_register_that_fails_after_a_good_plan_is_silent_for_the_caller() {
+    // `registerRepoSafe`: the plan passed, then the registry went bad; `register` errs and the
+    // caller ignores it, so init still exits 0 without a line.
+    let home = Home::new(None);
+    let repo = home.repo("r", true);
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.plan_register(&repo, "r"), Ok(Register::Added));
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::write(home.registry(), "{not json").expect("corrupt");
+    assert!(registry.register(&repo, "r").is_err());
 }

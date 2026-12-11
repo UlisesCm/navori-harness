@@ -10,6 +10,11 @@
     },
     { "path": ["adopt"], "flags": ["apply", "cwd"] },
     { "path": ["scan"], "flags": ["cwd", "yes"] },
+    {
+      "path": ["init"],
+      "flags": ["yes", "recommended", "full", "lang", "workspace", "scan-monorepo", "cwd"],
+      "requires": [["yes"], ["recommended"], ["full"]]
+    },
     { "path": ["status"], "flags": ["cwd", "json"] },
     { "path": ["doctor"], "flags": ["cwd", "strict"] },
     {
