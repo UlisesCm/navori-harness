@@ -22,7 +22,15 @@
     "full": "bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets",
     "ci": {
       "workflow": ".github/workflows/ci.yml",
-      "jobs": ["checks", "node-floor", "asset-suites"],
+      "jobs": [
+        "checks",
+        "gate",
+        "rust-tests (1)",
+        "rust-tests (2)",
+        "rust-tests (3)",
+        "node-floor",
+        "asset-suites"
+      ],
       "label": "full",
       "untrustedPaths": [
         ".github/**",
