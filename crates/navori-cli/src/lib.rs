@@ -23,6 +23,7 @@ pub mod help;
 pub mod hook;
 pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
+pub mod init;
 pub mod journal;
 pub(crate) mod js_path;
 pub mod merge;
@@ -271,6 +272,10 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["tools", "session-context"],
         run: tools::session_context_command,
+    },
+    NativeCommand {
+        path: &["init"],
+        run: init::run,
     },
     NativeCommand {
         path: &["render"],

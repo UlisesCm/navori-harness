@@ -156,18 +156,18 @@ impl Text {
 }
 
 /// `DetectedWorkspace`.
-struct Detected {
-    name: String,
-    path: String,
-    suggested_preset: String,
-    framework: Option<&'static str>,
-    libraries: Vec<String>,
-    migrations: Vec<ActiveMigration>,
+pub(crate) struct Detected {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) suggested_preset: String,
+    pub(crate) framework: Option<&'static str>,
+    pub(crate) libraries: Vec<String>,
+    pub(crate) migrations: Vec<ActiveMigration>,
 }
 
 /// `scanMonorepoWorkspaces(cwd)`: deduped, sorted by `localeCompare` of the path. `None` for any
 /// input the ports do not model, or a sort outside the modelled collation.
-fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
+pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
     let root = Path::new(cwd);
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let mut seen = HashSet::new();

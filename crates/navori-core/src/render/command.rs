@@ -421,6 +421,26 @@ fn commit_ignore_file(
     ))
 }
 
+/// The `commitWrites` of `ensurePrettierIgnore` (`init` runs it after the render): the planned
+/// `.prettierignore` written through the render's backup choke point. Returns the backup path and
+/// the real writes.
+///
+/// # Errors
+/// [`RenderError::Commit`] where the TS throws a `RenderWriteError`.
+pub fn commit_prettierignore(
+    apply: &mut Apply<'_>,
+    repo_root: &Path,
+    file: &IgnoreFile,
+    lang: Lang,
+) -> Result<(Option<String>, usize), RenderError> {
+    commit_ignore_file(
+        apply,
+        repo_root,
+        &IgnoreResult::from_ignore_file(file.clone()),
+        lang,
+    )
+}
+
 /// `prepareClaudeEngine(...).commit()`: one `commitWrites` with `CLAUDE.md` last and removals
 /// best-effort, then the collision warnings rewritten with the backup path. Returns the backup
 /// and the real writes; `claude.pending` is left in commit order.

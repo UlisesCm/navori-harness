@@ -4315,3 +4315,441 @@ pub fn prompt_not_interactive(lang: Lang, flag: &str) -> String {
         ),
     }
 }
+
+/// The strings of `init`'s non-interactive path (`commands/init.ts`, `commands/init-format.ts`),
+/// each one byte-identical to its `lib/i18n.ts` twin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Init(pub Lang);
+
+impl Init {
+    fn es(self) -> bool {
+        self.0 == Lang::Es
+    }
+
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.es() { es } else { en }
+    }
+
+    /// `dirNotFound`.
+    #[must_use]
+    pub fn dir_not_found(self, dir: &str) -> String {
+        if self.es() {
+            format!("Directorio no encontrado: {dir}")
+        } else {
+            format!("Directory not found: {dir}")
+        }
+    }
+
+    /// `configExists`.
+    #[must_use]
+    pub fn config_exists(self, path: &str) -> String {
+        if self.es() {
+            format!(
+                "navori.config.json ya existe en {path}. Para ponerte al día corre 'navori refresh'; para ajustar la config 'navori configure'; para re-renderizar 'navori render --apply'; para revisar el estado 'navori doctor'."
+            )
+        } else {
+            format!(
+                "navori.config.json already exists at {path}. Run 'navori refresh' to catch up; 'navori configure' to tweak config; 'navori render --apply' to re-render; 'navori doctor' to inspect state."
+            )
+        }
+    }
+
+    /// `workspaceNotFoundInit`.
+    #[must_use]
+    pub fn workspace_not_found_init(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "El workspace '{name}' no existe en esta máquina. Créalo con 'navori workspace init {name}', o corre el init sin --workspace y después 'navori workspace link {name}' para crearlo y registrar este repo."
+            )
+        } else {
+            format!(
+                "Workspace '{name}' does not exist on this machine. Create it with 'navori workspace init {name}', or run init without --workspace and then 'navori workspace link {name}' to create it and register this repo."
+            )
+        }
+    }
+
+    /// `workspaceAmbiguous`.
+    #[must_use]
+    pub fn workspace_ambiguous(self, names: &[String]) -> String {
+        let list = names.join(", ");
+        if self.es() {
+            format!(
+                "Este repo ya está registrado en más de un workspace ({list}) — no puedo elegir por ti. Pasa uno explícito con --workspace <name>."
+            )
+        } else {
+            format!(
+                "This repo is already registered in more than one workspace ({list}) — can't pick one for you. Pass one explicitly with --workspace <name>."
+            )
+        }
+    }
+
+    /// `workspaceDefaultsTitle`.
+    #[must_use]
+    pub fn workspace_defaults_title(self, name: &str) -> String {
+        if self.es() {
+            format!("Defaults del workspace · {name}")
+        } else {
+            format!("Workspace defaults · {name}")
+        }
+    }
+
+    /// `detectedTitle`.
+    #[must_use]
+    pub fn detected_title(self) -> &'static str {
+        self.pick("Detectado en este repo", "Detected from this repo")
+    }
+
+    /// `filesFoundTitle`.
+    #[must_use]
+    pub fn files_found_title(self) -> &'static str {
+        self.pick("Archivos encontrados", "Files found")
+    }
+
+    /// `presetGapNotice`.
+    #[must_use]
+    pub fn preset_gap_notice(self, stack: &str) -> String {
+        if self.es() {
+            format!(
+                "Detecté un proyecto '{stack}', pero todavía no hay un preset oficial para ese stack. Se instala el harness completo (agentes, gates, protocolo, SDD) y funciona desde ya; lo único que falta son skills específicas de '{stack}'. Quedas con el baseline (preset: custom). Para cubrir el hueco: crea tu preset local con 'navori preset init {stack}', o agrega skills sueltas en project.localSkills."
+            )
+        } else {
+            format!(
+                "Detected a '{stack}' project, but there's no official preset for that stack yet. The full harness installs (agents, gates, protocol, SDD) and works right away; the only thing missing are '{stack}'-specific skills. You stay on the baseline (preset: custom). To cover the gap: scaffold your local preset with 'navori preset init {stack}', or add individual skills via project.localSkills."
+            )
+        }
+    }
+
+    /// `placeholderNameNotice`.
+    #[must_use]
+    pub fn placeholder_name_notice(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "El name '{name}' parece un placeholder de scaffold (heredado del package.json sin renombrar). Renómbralo en package.json o edita \"name\" en navori.config.json si no es el nombre real del repo."
+            )
+        } else {
+            format!(
+                "The name '{name}' looks like a scaffold placeholder (carried over from an un-renamed package.json). Rename it in package.json or edit \"name\" in navori.config.json if it isn't the repo's real name."
+            )
+        }
+    }
+
+    /// `detectionFailedYes`.
+    #[must_use]
+    pub fn detection_failed_yes(self) -> &'static str {
+        self.pick(
+            "No detecté el nombre del proyecto. Corre sin --yes/--recommended para darlo.",
+            "Could not detect project name. Run without --yes/--recommended to provide one.",
+        )
+    }
+
+    /// `pluginsAlwaysOn`.
+    #[must_use]
+    pub fn plugins_always_on(self, list: &str) -> String {
+        if self.es() {
+            format!("Incluidos siempre con navori: {list} (no hace falta elegirlos)")
+        } else {
+            format!("Always included with navori: {list} (no need to pick them)")
+        }
+    }
+
+    /// `fullModeEnabled`.
+    #[must_use]
+    pub fn full_mode_enabled(self) -> &'static str {
+        self.pick(
+            "Modo full: plugins por defecto (codegraph es opt-in) + pre-commit hook + scan-monorepo + project block estricto (posture/reviewRigor/testsForNewCode).",
+            "Full mode: default plugins (codegraph is opt-in) + pre-commit hook + monorepo scan + strict project block (posture/reviewRigor/testsForNewCode).",
+        )
+    }
+
+    /// `recPluginsEnabled`.
+    #[must_use]
+    pub fn rec_plugins_enabled(self, list: &str) -> String {
+        if self.es() {
+            format!("Plugins recomendados activados: {list}")
+        } else {
+            format!("Recommended plugins enabled: {list}")
+        }
+    }
+
+    /// `monorepoDetectedYes`.
+    #[must_use]
+    pub fn monorepo_detected_yes(self, count: usize, list: &str) -> String {
+        if self.es() {
+            format!("Detectados {count} workspace(s) en monorepo: {list}")
+        } else {
+            format!("Detected {count} workspace(s) in monorepo: {list}")
+        }
+    }
+
+    /// `claudeEngineMissingWarning`.
+    #[must_use]
+    pub fn claude_engine_missing_warning(self) -> &'static str {
+        self.pick(
+            "Los engines elegidos no incluyen 'claude' — el harness no va a cargar en sesiones de Claude Code (CLAUDE.md/.claude/ no se generan). Agrega 'claude' a los engines si vas a usar Claude Code.",
+            "Selected engines don't include 'claude' — the harness will not load in Claude Code sessions (CLAUDE.md/.claude/ won't be generated). Add 'claude' to engines if you plan to use Claude Code.",
+        )
+    }
+
+    /// `wroteConfig`.
+    #[must_use]
+    pub fn wrote_config(self, path: &str) -> String {
+        if self.es() {
+            format!("Escribí {path}")
+        } else {
+            format!("Wrote {path}")
+        }
+    }
+
+    /// `qualityGateFallbackApplied`.
+    #[must_use]
+    pub fn quality_gate_fallback_applied(self, command: &str) -> String {
+        if self.es() {
+            format!("Quality gate fallback aplicado: {command}")
+        } else {
+            format!("Quality gate fallback applied: {command}")
+        }
+    }
+
+    /// `qualityGateNotDetected`.
+    #[must_use]
+    pub fn quality_gate_not_detected(self) -> &'static str {
+        self.pick(
+            "No detecté quality gate en package.json. El harness va a mostrar 'quality gate sin configurar' donde iría el comando y el hook pre-commit no se va a generar. Corre 'navori configure quality-gate' o agrega scripts (`typecheck`, `lint`, `test`) en package.json y re-renderea.",
+            "No quality gate detected in package.json. The harness will show 'quality gate sin configurar' where the command would go and the pre-commit hook will not be generated. Run 'navori configure quality-gate' or add scripts (`typecheck`, `lint`, `test`) to package.json and re-render.",
+        )
+    }
+
+    /// `existingInfraMerge`.
+    #[must_use]
+    pub fn existing_infra_merge(self) -> &'static str {
+        self.pick(
+            "Detecté CLAUDE.md, AGENTS.md o settings propios — navori los va a fusionar y tu contenido se conserva",
+            "Found your own CLAUDE.md, AGENTS.md or settings — navori will merge into them and your content is preserved",
+        )
+    }
+
+    /// `existingInfraYesMode`.
+    #[must_use]
+    pub fn existing_infra_yes_mode(self) -> &'static str {
+        self.pick(
+            "Detecté infraestructura Claude — uso modo 'coexist' (seguro)",
+            "Existing Claude infrastructure detected — using 'coexist' mode (safe)",
+        )
+    }
+
+    /// `doneExistingUntouched`.
+    #[must_use]
+    pub fn done_existing_untouched(self) -> &'static str {
+        self.pick(
+            "Listo — archivos existentes intactos. Corre 'navori render --apply' cuando quieras.",
+            "Done — existing files not touched. Run 'navori render --apply' when ready.",
+        )
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// `fullBinariesToInstall`.
+    #[must_use]
+    pub fn full_binaries_to_install(self, list: &str) -> String {
+        if self.es() {
+            format!(
+                "Faltan binarios de plugins activados (los hooks de esos plugins no corren hasta instalarlos; 'navori doctor' los reporta como advertencia): {list}"
+            )
+        } else {
+            format!(
+                "Enabled plugins are missing their binaries (their hooks won't run until installed; 'navori doctor' reports them as a warning): {list}"
+            )
+        }
+    }
+
+    /// `externalProviderSetupHint`.
+    #[must_use]
+    pub fn external_provider_setup_hint(self, url: &str) -> String {
+        if self.es() {
+            format!(
+                "codegraph/tgrep necesitan un paso extra después de instalar el binario (índice + aprobación del MCP): {url}"
+            )
+        } else {
+            format!(
+                "codegraph/tgrep need an extra step after the binary lands (index + MCP approval): {url}"
+            )
+        }
+    }
+
+    /// `binariesToInstall`.
+    #[must_use]
+    pub fn binaries_to_install(self, list: &str) -> String {
+        if self.es() {
+            format!(
+                "Faltan binarios de plugins habilitados (sus hooks/MCP no van a funcionar hasta instalarlos; 'navori doctor' los reporta como advertencia): {list}"
+            )
+        } else {
+            format!(
+                "Enabled plugins are missing their binaries (their hooks/MCP won't work until installed; 'navori doctor' reports them as a warning): {list}"
+            )
+        }
+    }
+
+    /// `binariesMultilineInstallHint`.
+    #[must_use]
+    pub fn binaries_multiline_install_hint(self) -> &'static str {
+        self.pick(
+            "el comando de instalación tiene varios pasos — corre 'navori doctor' para verlo completo",
+            "the install command has several steps — run 'navori doctor' to see it in full",
+        )
+    }
+
+    /// `prettierIgnoreWritten`.
+    #[must_use]
+    pub fn prettier_ignore_written(self, entries: &str) -> String {
+        if self.es() {
+            format!(
+                "Prettier detectado: agregué {entries} a .prettierignore. Si el formateador reescribe esos archivos invalida el hash de cada bloque managed y el harness se congela (#523)."
+            )
+        } else {
+            format!(
+                "Prettier detected: added {entries} to .prettierignore. If the formatter rewrites those files it invalidates every managed block's hash and freezes the harness (#523)."
+            )
+        }
+    }
+
+    /// `prettierIgnoreSkipped`.
+    #[must_use]
+    pub fn prettier_ignore_skipped(self) -> &'static str {
+        self.pick(
+            "El bloque managed de .prettierignore está editado a mano: lo conservé. Verifica que siga ignorando los archivos del harness o el formateador puede congelarlo (#523).",
+            "The managed block in .prettierignore was hand-edited: it was preserved. Check that it still ignores the harness files or the formatter can freeze it (#523).",
+        )
+    }
+
+    /// `preCommitHookWritten`.
+    #[must_use]
+    pub fn pre_commit_hook_written(self, path: &str) -> String {
+        if self.es() {
+            format!("Pre-commit hook escrito en {path} — sáltalo con 'git commit --no-verify'")
+        } else {
+            format!("Pre-commit hook written to {path} — bypass with 'git commit --no-verify'")
+        }
+    }
+
+    /// `preCommitHookExists`.
+    #[must_use]
+    pub fn pre_commit_hook_exists(self, path: &str) -> String {
+        if self.es() {
+            format!("Ya existe un pre-commit hook en {path} — no lo piso")
+        } else {
+            format!("A pre-commit hook already exists at {path} — leaving it alone")
+        }
+    }
+
+    /// `notDetectedAsk`.
+    #[must_use]
+    pub fn not_detected_ask(self) -> &'static str {
+        self.pick(
+            "(no detectado — voy a preguntar)",
+            "(not detected — will ask)",
+        )
+    }
+
+    /// `defaultNoGit`.
+    #[must_use]
+    pub fn default_no_git(self) -> &'static str {
+        self.pick("(default — no detecté git)", "(default — no git detected)")
+    }
+
+    /// `foundInRepo`.
+    #[must_use]
+    pub fn found_in_repo(self) -> &'static str {
+        self.pick("(encontrado en el repo)", "(found in repo)")
+    }
+
+    /// `defaultNothing`.
+    #[must_use]
+    pub fn default_nothing(self) -> &'static str {
+        self.pick(
+            "(default — no detecté nada)",
+            "(default — nothing detected)",
+        )
+    }
+
+    /// `suggested`.
+    #[must_use]
+    pub fn suggested(self) -> &'static str {
+        self.pick("(sugerido)", "(suggested)")
+    }
+
+    /// `assetDefaultEs`.
+    #[must_use]
+    pub fn asset_default_es(self) -> &'static str {
+        self.pick(
+            "(default — cámbialo en el wizard si necesitas 'en')",
+            "(default — change in wizard if you need 'en' fallback)",
+        )
+    }
+
+    /// `fromScripts`.
+    #[must_use]
+    pub fn from_scripts(self) -> &'static str {
+        self.pick(
+            "(de scripts en package.json)",
+            "(from package.json scripts)",
+        )
+    }
+
+    /// `from`.
+    #[must_use]
+    pub fn from(self, source: &str) -> String {
+        if self.es() {
+            format!("(de {source})")
+        } else {
+            format!("(from {source})")
+        }
+    }
+
+    /// `present`.
+    #[must_use]
+    pub fn present(self) -> &'static str {
+        self.pick("presente", "present")
+    }
+
+    /// `presentGitignored`.
+    #[must_use]
+    pub fn present_gitignored(self) -> &'static str {
+        self.pick("presente (gitignored)", "present (gitignored)")
+    }
+
+    /// `filesCount`.
+    #[must_use]
+    pub fn files_count(self, count: usize) -> String {
+        if self.es() {
+            format!("{count} archivo(s)")
+        } else {
+            format!("{count} file(s)")
+        }
+    }
+
+    /// `featuresCount`.
+    #[must_use]
+    pub fn features_count(self, count: usize) -> String {
+        format!("{count} feature(s)")
+    }
+
+    /// `wsNoDefaults`.
+    #[must_use]
+    pub fn ws_no_defaults(self) -> &'static str {
+        self.pick(
+            "(el workspace no tiene defaults configurados)",
+            "(workspace has no defaults configured)",
+        )
+    }
+
+    /// `noneEnabled`.
+    #[must_use]
+    pub fn none_enabled(self) -> &'static str {
+        self.pick("(ninguno activado)", "(none enabled)")
+    }
+}

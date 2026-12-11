@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "cases": [
+    { "id": "init:yes-python", "fixture": "init-python", "args": ["init", "--yes"], "native": true },
+    { "id": "init:yes-node-foreign", "fixture": "init-node-foreign", "files": { ".claude/agents/mia.md": "# Mia\n\nHand-made agent.\n", "CLAUDE.md": "# Mine\n\nMy notes.\n" }, "args": ["init", "--yes"], "native": true },
+    { "id": "init:recommended-lang-en", "fixture": "init-node-foreign", "args": ["init", "--recommended", "--lang", "en"], "native": true },
+    { "id": "init:recommended-lang-upper", "fixture": "init-python", "args": ["init", "--recommended", "--lang", " EN "], "native": true },
+    { "id": "init:full-single", "fixture": "init-node-foreign", "args": ["init", "--full"], "native": true },
+    { "id": "init:full-missing-tools", "fixture": "init-node-foreign", "args": ["init", "--full", "--lang", "en"], "env": { "PATH": "@REPO@/bin:@NODE_DIR@:/usr/bin:/bin" }, "native": true },
+    { "id": "init:full-husky", "fixture": "init-node-foreign", "files": { ".husky/_/.keep": "" }, "args": ["init", "--full"], "native": true },
+    { "id": "init:full-hook-exists", "fixture": "init-node-foreign", "files": { ".git/hooks/pre-commit": "#!/bin/sh\necho mine\n" }, "args": ["init", "--full"], "native": true },
+    { "id": "init:exists", "fixture": "fresh-init", "args": ["init", "--yes"], "native": true },
+    { "id": "init:dir-missing", "fixture": "empty", "args": ["init", "--yes", "--cwd", "nope"], "native": true },
+    { "id": "init:workspace-missing", "fixture": "init-python", "args": ["init", "--yes", "--workspace", "ghost"], "native": true },
+    { "id": "init:no-name", "fixture": "empty", "files": { "package.json": "{\"name\":\"!!!\"}\n" }, "args": ["init", "--yes"], "native": true },
+    { "id": "init:full-no-git-cwd", "fixture": "init-node-foreign", "files": { "sub/package.json": "{\"name\":\"subapp\",\"version\":\"1.0.0\"}\n" }, "args": ["init", "--full", "--cwd", "sub"], "native": true },
+    { "id": "init:fresh-existing-claude-md", "fixture": "init-python", "files": { "CLAUDE.md": "# Mine\n\nMy notes.\n" }, "args": ["init", "--recommended"], "native": true },
+    {
+      "id": "init:legacy-workspace-one",
+      "fixture": "init-python",
+      "setup": [
+        { "write": ".navori/workspaces/a.json", "in": "home", "content": "{\"name\":\"a\",\"defaults\":{\"language\":\"en\"}}\n" },
+        { "write": ".navori/workspaces/b.json", "in": "home", "content": "{\"name\":\"b\"}\n" }
+      ],
+      "args": ["init", "--yes", "--workspace", "a"],
+      "native": true
+    },
+    {
+      "id": "init:legacy-workspace-all",
+      "fixture": "init-python",
+      "setup": [
+        { "write": ".navori/workspaces/a.json", "in": "home", "content": "{\"name\":\"a\"}\n" },
+        { "write": ".navori/workspaces/b.json", "in": "home", "content": "{\"name\":\"b\"}\n" },
+        { "write": ".navori/workspaces/Not_Kebab.json", "in": "home", "content": "{}\n" }
+      ],
+      "args": ["init", "--yes"],
+      "native": true
+    },
+    {
+      "id": "init:workspace-lang-en",
+      "fixture": "init-python",
+      "setup": [{ "write": ".navori/workspaces/w/workspace.json", "in": "home", "content": "{\"name\":\"w\",\"defaults\":{\"language\":\"en\"}}\n" }],
+      "args": ["init", "--yes", "--workspace", "w"],
+      "native": true
+    },
+    {
+      "id": "init:registry-existing",
+      "fixture": "init-python",
+      "setup": [{ "write": ".navori/registry.json", "in": "home", "content": "{\"version\":1,\"repos\":[{\"path\":\"/zz/other\",\"name\":\"zz\"},{\"path\":\"/aa/other\",\"name\":\"aa\"}]}\n" }],
+      "args": ["init", "--yes"],
+      "native": true
+    },
+    { "id": "init-delegates:monorepo-scan-yes", "fixture": "init-monorepo", "args": ["init", "--yes", "--scan-monorepo"] },
+    { "id": "init-delegates:interactive", "fixture": "init-python", "args": ["init"] },
+    { "id": "init-delegates:no-render", "fixture": "init-python", "args": ["init", "--yes", "--no-render"] },
+    { "id": "init-delegates:full-monorepo", "fixture": "init-monorepo", "args": ["init", "--full"] },
+    { "id": "init-delegates:husky-file", "fixture": "init-node-foreign", "files": { ".husky": "not a directory\n" }, "args": ["init", "--full"] },
+    { "id": "init-delegates:conflict-markers", "fixture": "init-python", "files": { "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n" }, "args": ["init", "--yes"] },
+    { "id": "init-delegates:corrupt-registry", "fixture": "init-python", "setup": [{ "write": ".navori/registry.json", "in": "home", "content": "{not json" }], "args": ["init", "--yes"] }
+  ]
+}

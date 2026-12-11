@@ -29,6 +29,7 @@ pub mod handoff;
 pub mod heavy_lock;
 pub mod http;
 pub mod i18n;
+pub mod init;
 pub mod integrity;
 pub mod js_json;
 pub mod js_re;

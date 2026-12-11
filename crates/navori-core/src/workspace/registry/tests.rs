@@ -269,3 +269,71 @@ fn a_forged_commondir_does_not_lend_trust() {
         Ok(false)
     );
 }
+
+fn legacy_home(files: &[(&str, &str)]) -> (Temp, Vec<(OsString, OsString)>) {
+    let temp = Temp::new("legacy");
+    let home = temp.path("home");
+    let root = home.join(".navori/workspaces");
+    fs::create_dir_all(&root).expect("root");
+    for (name, text) in files {
+        fs::write(root.join(name), text).expect("legacy file");
+    }
+    let env = env_for(&home);
+    (temp, env)
+}
+
+#[test]
+fn migrate_legacy_moves_one_manifest_and_leaves_its_siblings() {
+    let (temp, env) = legacy_home(&[
+        ("a.json", "{\"name\":\"a\"}"),
+        ("b.json", "{\"name\":\"b\"}"),
+    ]);
+    let root = temp.path("home/.navori/workspaces");
+    let mut fs_ = crate::fs::RealFs::default();
+    super::migrate_legacy(&mut fs_, &env, "a").expect("migrate");
+    assert_eq!(
+        fs::read_to_string(root.join("a/workspace.json")).expect("moved"),
+        "{\"name\":\"a\"}"
+    );
+    assert!(!root.join("a.json").exists());
+    assert!(root.join("b.json").exists());
+    // Idempotent: a second run finds nothing to do.
+    super::migrate_legacy(&mut fs_, &env, "a").expect("again");
+}
+
+#[test]
+fn migrate_legacy_all_skips_names_that_are_not_kebab_case() {
+    let (temp, env) = legacy_home(&[
+        ("a.json", "{}"),
+        ("b-2.json", "{}"),
+        ("Not_Kebab.json", "{}"),
+    ]);
+    let root = temp.path("home/.navori/workspaces");
+    let mut fs_ = crate::fs::RealFs::default();
+    super::migrate_legacy_all(&mut fs_, &env).expect("migrate all");
+    assert!(root.join("a/workspace.json").exists());
+    assert!(root.join("b-2/workspace.json").exists());
+    assert!(root.join("Not_Kebab.json").exists());
+}
+
+#[test]
+fn migrate_legacy_keeps_a_current_manifest_over_the_legacy_one() {
+    let (temp, env) = legacy_home(&[("a.json", "old")]);
+    let dir = temp.path("home/.navori/workspaces/a");
+    fs::create_dir_all(&dir).expect("dir");
+    fs::write(dir.join("workspace.json"), "new").expect("current");
+    let mut fs_ = crate::fs::RealFs::default();
+    super::migrate_legacy(&mut fs_, &env, "a").expect("migrate");
+    assert_eq!(
+        fs::read_to_string(dir.join("workspace.json")).expect("read"),
+        "new"
+    );
+}
+
+#[test]
+fn migrate_legacy_all_without_a_root_is_a_no_op() {
+    let temp = Temp::new("legacy-none");
+    let env = env_for(&temp.path("home"));
+    let mut fs_ = crate::fs::RealFs::default();
+    assert_eq!(super::migrate_legacy_all(&mut fs_, &env), Ok(()));
+}
