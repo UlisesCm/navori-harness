@@ -3940,8 +3940,8 @@ impl Doctor {
     #[must_use]
     pub fn workspace_drift_hint(self) -> &'static str {
         self.pick(
-            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o promuévelo al workspace con 'navori workspace set-default'.",
-            "Informational: navori never applies it for you. Adopt it with 'navori configure', or promote it to the workspace with 'navori workspace set-default'.",
+            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o cámbialo en `defaults` del workspace.json de su workspace.",
+            "Informational: navori never applies it for you. Adopt it with 'navori configure', or change it in `defaults` of its workspace.json.",
         )
     }
 
@@ -6440,10 +6440,10 @@ impl Configure {
     pub fn remove_workspace_prompt(self, name: &str) -> String {
         match self.0 {
             Lang::Es => format!(
-                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace (tickets cross-repo, 'navori workspace render'); no afecta los archivos renderizados."
+                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace ('navori workspace render'); no afecta los archivos renderizados."
             ),
             Lang::En => format!(
-                "Remove workspace association '{name}'? This only detaches the repo from workspace commands (cross-repo tickets, 'navori workspace render'); rendered files are not affected."
+                "Remove workspace association '{name}'? This only detaches the repo from workspace commands ('navori workspace render'); rendered files are not affected."
             ),
         }
     }

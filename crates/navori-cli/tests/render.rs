@@ -1210,7 +1210,7 @@ fn render_all_with_an_empty_registry_prints_the_notice_and_exits_0() -> TestResu
         assert!(!world.marker.exists(), "handed to the TS");
         assert_eq!(
             stdout,
-            "\u{250c}  navori render --all\n\u{2502}\n\u{25cf}  No repos registered. Bootstrap with 'navori registry scan <dir>' or run 'navori init' in a repo.\n\u{2502}\n\u{2514}  Done\n\n"
+            "\u{250c}  navori render --all\n\u{2502}\n\u{25cf}  No repos registered. Run 'navori init', or 'navori refresh' in a repo that already uses navori.\n\u{2502}\n\u{2514}  Done\n\n"
         );
         assert_eq!(before, world.state()?, "an empty run wrote something");
 
