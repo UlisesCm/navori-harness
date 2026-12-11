@@ -44,10 +44,10 @@ fn squash(text: &str) -> String {
 /// help is compared without them.
 const NATIVE_ONLY_ROOTS: &[&str] = &["autonomy", "merge", "director"];
 
-/// Roots the pinned TS still lists but this binary hides because `navori audit` is retired (it
-/// answers exit 1 before the manifest). The golden is the TS's help, so it is compared without
-/// them; the oracle declares the difference.
-const RETIRED_ROOTS: &[&str] = &["audit"];
+/// Roots the pinned TS still lists but this binary hides because `navori audit`, `navori ticket` and
+/// `navori registry` are retired (each answers exit 1 before the manifest). The golden is the TS's
+/// help, so it is compared without them; the oracle declares the difference (`surface:--help`).
+const RETIRED_ROOTS: &[&str] = &["audit", "ticket", "registry"];
 
 /// `text` without `roots`: their name in the USAGE line and their row.
 fn without_roots(text: &str, roots: &[&str]) -> String {
@@ -92,10 +92,13 @@ fn golden_root_help() -> Result<String, Box<dyn Error>> {
         .split_once(')')
         .ok_or("unexpected golden help header")?;
     let help = format!("{head} (navori v{}){rest}", navori_core::VERSION);
-    Ok(without_roots(&help, RETIRED_ROOTS))
+    // The workspace line lost "+ tickets" with `navori ticket` (same declared difference).
+    Ok(without_roots(&help, RETIRED_ROOTS)
+        .replace("(cross-repo config + tickets)", "(cross-repo config)"))
 }
 
 // Covers: R5
+// Divergence: autonomy-help-roots
 #[test]
 fn root_help_matches_cli_surface_golden() -> Result<(), Box<dyn Error>> {
     let expected = golden_root_help()?;
