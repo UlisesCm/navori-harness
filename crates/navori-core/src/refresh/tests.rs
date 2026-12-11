@@ -74,6 +74,29 @@ fn parsed(text: &str) -> (Config, JsObject) {
 
 const BASE: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en"}"#;
 
+/// `plan_refresh` without workspaces to re-scope.
+fn plan_refresh(config: &Config, raw: &JsObject, detected: &DetectedProject) -> RefreshPlan {
+    super::plan_refresh(config, raw, detected, &[]).expect("plan")
+}
+
+fn scanned(path: &str, libraries: &[&str], migs: &[(&str, &str)]) -> ScannedWorkspace {
+    ScannedWorkspace {
+        name: path.to_owned(),
+        path: path.to_owned(),
+        suggested_preset: "custom".to_owned(),
+        framework: None,
+        libraries: names(libraries),
+        migrations: migs
+            .iter()
+            .map(|(legacy, preferred)| ActiveMigration {
+                legacy: (*legacy).to_owned(),
+                preferred: (*preferred).to_owned(),
+                domain: "ui",
+            })
+            .collect(),
+    }
+}
+
 fn mig(legacy: &str, preferred: &str) -> Migration {
     Migration {
         legacy: legacy.to_owned(),
@@ -381,4 +404,75 @@ fn the_preview_lists_twelve_files_and_counts_the_rest() {
     };
     assert!(text.starts_with("Files that would be updated (14):\n  ⇡ [root] f0 (created)"));
     assert!(text.ends_with("f11 (created)\n  … +2 more"));
+}
+
+const MONO: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":false,"workspaces":[{"name":"web","path":"apps/web","libraries":["old"]},{"name":"gone","path":"apps/gone","libraries":["keep"]},{"name":"api","path":"apps/api"}]}}"#;
+
+#[test]
+fn workspace_scopes_follow_the_scan_and_leave_missing_paths_alone() {
+    let (_, mut raw) = parsed(MONO);
+    let found = [
+        scanned("apps/web", &["react"], &[("moment", "dayjs")]),
+        scanned("apps/api", &[], &[]),
+    ];
+    assert_eq!(refresh_workspace_scopes(&mut raw, &found), Some(true));
+    let text = JsValue::Object(raw.clone()).stringify(None).expect("json");
+    assert!(text.contains(r#""libraries":["react"]"#), "{text}");
+    assert!(text.contains(r#""libraryMigrations":[{"legacy":"moment""#));
+    assert!(
+        text.contains(r#""libraries":["keep"]"#),
+        "missing path stays"
+    );
+    // Already scoped: a second pass changes nothing.
+    assert_eq!(refresh_workspace_scopes(&mut raw, &found), Some(false));
+}
+
+#[test]
+fn an_empty_scan_drops_the_stale_keys_and_a_config_without_workspaces_is_untouched() {
+    let (_, mut raw) = parsed(MONO);
+    let found = [scanned("apps/web", &[], &[])];
+    assert_eq!(refresh_workspace_scopes(&mut raw, &found), Some(true));
+    let text = JsValue::Object(raw).stringify(None).expect("json");
+    assert!(!text.contains("old"), "{text}");
+    let (_, mut plain) = parsed(BASE);
+    assert_eq!(refresh_workspace_scopes(&mut plain, &found), Some(false));
+}
+
+#[test]
+fn rehoming_writes_the_config_and_replaces_the_in_sync_notice() {
+    let (config, raw) = parsed(MONO);
+    let found = [scanned("apps/web", &["react"], &[])];
+    let plan = super::plan_refresh(&config, &raw, &detected(), &found).expect("plan");
+    assert!(plan.ws_scopes_changed && plan.will_write_config);
+    assert!(plan.new_raw.is_some());
+    let says = plan.preview_says(&Aggregated::default());
+    assert_eq!(says.len(), 1, "{says:?}");
+    assert!(matches!(&says[0], Say::Info(t) if t.starts_with("Re-homed per-workspace")));
+    assert!(!plan.up_to_date(&Aggregated::default()));
+}
+
+#[test]
+fn the_aggregate_lists_each_workspace_after_the_root() {
+    let dir = Temp::new("aggregate-ws");
+    std::fs::create_dir_all(dir.0.join("apps/web")).expect("mkdir");
+    let (config, _) = parsed(
+        r#"{"name":"demo","preset":"custom","engines":["claude","cursor"],"language":"en","monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[{"name":"web","path":"apps/web"},{"name":"gone","path":"apps/gone"}]}}"#,
+    );
+    let options = RenderOptions {
+        workspaces: crate::render::monorepo::WorkspaceMode::Full,
+        ..RenderOptions::default()
+    };
+    let plan = plan_render(&DiskView(&dir.0), &config, &dir.0, &options).expect("plan");
+    let agg = aggregate(&plan);
+    let scopes: Vec<&str> = agg.writes.iter().map(|w| w.scope.as_str()).collect();
+    let first_ws = scopes
+        .iter()
+        .position(|s| s.starts_with("web"))
+        .expect("web");
+    assert!(scopes[..first_ws].iter().all(|s| s.starts_with("root")));
+    assert!(
+        scopes.contains(&"web · cursor") || scopes.contains(&"web"),
+        "{scopes:?}"
+    );
+    assert!(scopes.iter().all(|s| !s.starts_with("gone")), "{scopes:?}");
 }

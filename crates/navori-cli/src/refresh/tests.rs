@@ -74,7 +74,7 @@ impl World {
                 &DiskView(&repo),
                 &parsed,
                 &repo,
-                &RenderOptions::default(),
+                &render_options(),
                 Some(&mut apply),
             );
         }
@@ -152,6 +152,47 @@ impl Drop for World {
 
 fn yes() -> Scripted {
     Scripted::new(vec![Ok(Answer::Picked(true))])
+}
+
+const MONOREPO: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[{"name":"web","path":"apps/web","libraries":["stale"]},{"name":"gone","path":"apps/gone","libraries":["keep"]}]}}"#;
+
+/// A monorepo `World` with one workspace on disk that ships `hono`.
+fn monorepo_world(name: &str) -> World {
+    let world = World::new(name, MONOREPO);
+    std::fs::create_dir_all(world.repo.join("apps/web")).expect("mkdir");
+    std::fs::write(
+        world.repo.join("package.json"),
+        r#"{"name":"demo","workspaces":["apps/*"],"devDependencies":{"typescript":"5.0.0"}}"#,
+    )
+    .expect("root package");
+    std::fs::write(
+        world.repo.join("apps/web/package.json"),
+        r#"{"name":"web","dependencies":{"hono":"4.0.0"}}"#,
+    )
+    .expect("workspace package");
+    world
+}
+
+#[test]
+fn a_monorepo_rehomes_its_workspaces_and_renders_them_natively() {
+    let world = monorepo_world("monorepo");
+    let (code, out) = world.run(&["--yes"], &mut Scripted::new(Vec::new()));
+    assert_eq!(code.expect("native"), 0);
+    let stdout = out.stdout();
+    assert!(
+        stdout.contains("Re-homed per-workspace library skills"),
+        "{stdout}"
+    );
+    let config = world.config_text();
+    assert!(config.contains("\"hono\""), "{config}");
+    assert!(!config.contains("\"stale\""), "{config}");
+    // A path that is gone is left as it is.
+    assert!(config.contains("\"keep\""), "{config}");
+    assert!(world.repo.join("apps/web/CLAUDE.md").exists());
+    // Re-homed once: the second run finds nothing to do.
+    let (code, out) = world.run(&["--yes", "--dry-run"], &mut Scripted::new(Vec::new()));
+    assert_eq!(code.expect("native"), 0);
+    assert!(!out.stdout().contains("Re-homed"), "{}", out.stdout());
 }
 
 #[test]
@@ -288,9 +329,7 @@ fn config_warnings_go_out_in_the_ts_order() {
 
 #[test]
 fn what_the_port_does_not_reproduce_delegates_before_any_output() {
-    let workspaces = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#;
     let cases = [
-        ("workspaces", workspaces.to_owned(), vec!["--yes"]),
         ("invalid", r#"{"name":1}"#.to_owned(), vec!["--yes"]),
         ("bom", format!("\u{feff}{CONFIG}"), vec!["--yes"]),
         ("argv", CONFIG.to_owned(), vec!["--yes=true"]),

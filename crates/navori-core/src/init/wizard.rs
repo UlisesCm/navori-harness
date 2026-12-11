@@ -7,7 +7,10 @@ use crate::i18n::Init;
 use crate::js_json::{JsObject, JsValue};
 use crate::render::context::Lang;
 
-use super::{ALWAYS_ON, RECOMMENDED_EFFORT, RECOMMENDED_MODELS, enabled, kv, pairs, strings};
+use super::{
+    ALWAYS_ON, RECOMMENDED_EFFORT, RECOMMENDED_MODELS, ScannedWorkspace, enabled, kv, pairs,
+    strings,
+};
 
 /// `ENGINE_OPTIONS`: `(value, label)` of the engines the wizard offers.
 pub const ENGINE_OPTIONS: [(&str, &str); 6] = [
@@ -348,20 +351,39 @@ pub fn wizard_config(detected: &DetectedProject, answers: &WizardAnswers<'_>) ->
     input
 }
 
-/// The `monorepo` block of a monorepo the scan found no workspaces in.
+/// The `monorepo` block: `enabled`, `tool`, then the workspace entries.
 #[must_use]
-pub fn empty_monorepo_block(tool: &str) -> JsValue {
+pub fn monorepo_block(tool: &str, workspaces: Vec<JsValue>) -> JsValue {
     let mut block = JsObject::new();
     block.insert("enabled", JsValue::Bool(true));
     block.insert("tool", JsValue::string(tool));
-    block.insert("workspaces", JsValue::Array(Vec::new()));
+    block.insert("workspaces", JsValue::Array(workspaces));
     JsValue::Object(block)
 }
 
-/// Whether the wizard delegates a monorepo whose scan found workspaces (until spec 0078 renders
-/// them natively): the interactive path would ask to add them and the render of the result is the
-/// TS's.
+/// The `monorepo` block of a monorepo the scan found no workspaces in, or the user declined.
 #[must_use]
-pub fn monorepo_needs_the_ts(is_monorepo: bool, scanned_workspaces: usize) -> bool {
-    is_monorepo && scanned_workspaces > 0
+pub fn empty_monorepo_block(tool: &str) -> JsValue {
+    monorepo_block(tool, Vec::new())
+}
+
+/// The message the interactive `buildMonorepoBlock` prints before it asks: the title, then one
+/// line per scanned workspace (`  · path [framework] → suggestedPreset`), plain text.
+#[must_use]
+pub fn monorepo_overview(found: &[ScannedWorkspace], lang: Lang) -> String {
+    let lines: Vec<String> = found
+        .iter()
+        .map(|w| {
+            let framework = w.framework.map_or(String::new(), |f| format!(" [{f}]"));
+            format!(
+                "  \u{b7} {}{framework} \u{2192} {}",
+                w.path, w.suggested_preset
+            )
+        })
+        .collect();
+    format!(
+        "{}\n{}",
+        Init(lang).monorepo_detected_title(),
+        lines.join("\n")
+    )
 }
