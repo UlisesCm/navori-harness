@@ -579,7 +579,14 @@ mod unknown_keys {
                 "hooks",
                 &rule(&["verifyOnStop", "modelAdvisor", "auditMode"]),
             ),
-            ("audit", &rule(&["mode"])),
+            // Retired (the key is only tolerated): any value, any nested key, no warning.
+            (
+                "audit",
+                &Rule {
+                    allow_extensions: true,
+                    ..rule(&[])
+                },
+            ),
             (
                 "sdd",
                 &Rule {
@@ -943,16 +950,16 @@ mod schema {
         Ok(Shape::new(value)?
             .defaulted("verifyOnStop", JsValue::Bool(false), boolean)?
             .defaulted("modelAdvisor", JsValue::Bool(false), boolean)?
-            .defaulted("auditMode", JsValue::Bool(false), boolean)?
+            // Retired: kept as written when present (any value), never injected.
+            .optional("auditMode", retired_key)?
             .strip())
     }
 
-    fn audit(value: &JsValue) -> Parsed {
-        Ok(Shape::new(value)?
-            .defaulted("mode", JsValue::string("opt-in"), |v| {
-                one_of(v, &["opt-in", "always"])
-            })?
-            .strip())
+    /// A retired key (`audit`, `hooks.auditMode`): accepted with any value, returned untouched.
+    /// The render still reads `audit.mode === "always"` and `hooks.auditMode === true`; every
+    /// other value counts as off.
+    fn retired_key(value: &JsValue) -> Parsed {
+        Ok(value.clone())
     }
 
     fn library_migration(value: &JsValue) -> Parsed {
@@ -1278,7 +1285,7 @@ mod schema {
             })?
             .optional("qualityGate", quality_gate)?
             .optional("hooks", hooks)?
-            .defaulted("audit", audit_default(), audit)?
+            .optional("audit", retired_key)?
             .optional("packageManager", |v| {
                 one_of(v, &["pnpm", "npm", "yarn", "bun"])
             })?
@@ -1293,11 +1300,5 @@ mod schema {
             .optional("project", project)?
             .optional("monorepo", monorepo)?
             .passthrough())
-    }
-
-    fn audit_default() -> JsValue {
-        let mut mode = JsObject::new();
-        mode.insert("mode", JsValue::string("opt-in"));
-        JsValue::Object(mode)
     }
 }

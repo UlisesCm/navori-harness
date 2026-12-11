@@ -221,14 +221,17 @@ export function declaredCaseIds(entries) {
 
 const USAGE = `usage: node scripts/js/rust-oracle/divergences.mjs [--check] [--pin <sha>]
   Validates scripts/js/rust-oracle/divergences.json (post-pin commit, exact fingerprints,
-  every entry pinned by a Rust test and the other way round). Exit 1 on any violation.`;
+  every entry pinned by a Rust test and the other way round) and the declared normalizations of
+  scripts/js/rust-oracle/normalizations.mjs (they expire when the pin moves). Exit 1 on any violation.`;
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   exitOnHelp(argv, USAGE);
   const at = argv.indexOf("--pin");
   const { readPin } = await import("../frozen-ts.mjs");
-  const errors = validate(readRegistry(), { pin: at === -1 ? readPin() : argv[at + 1] });
+  const pin = at === -1 ? readPin() : argv[at + 1];
+  const { NORMALIZATIONS, validateNormalizations } = await import("./normalizations.mjs");
+  const errors = [...validate(readRegistry(), { pin }), ...validateNormalizations(NORMALIZATIONS, { pin })];
   for (const err of errors) process.stderr.write(`divergences: ${err}\n`);
   process.exitCode = errors.length === 0 ? 0 : 1;
 }

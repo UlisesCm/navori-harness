@@ -1354,3 +1354,160 @@ describe("rust oracle", () => {
     expect(oracle.selectsNative(manifest, ["audit", "--start", "s"])).toBe(false);
   });
 });
+
+interface Normalizations {
+  NORMALIZATIONS: Array<{ id: string; file: string; pin: string; reason: string }>;
+  dropDefaultAudit: (text: string) => string;
+  normalizeDeclared: (text: string, path: string) => string;
+  validateNormalizations: (
+    entries: Normalizations["NORMALIZATIONS"],
+    ctx: { pin: string },
+  ) => string[];
+}
+interface TreeFile {
+  type: "file";
+  mode: number;
+  bytes: Buffer;
+}
+const normalizations = (await import(
+  pathToFileURL(resolve(root, "scripts", "js", "rust-oracle", "normalizations.mjs")).href
+)) as Normalizations;
+const compareTrees = (
+  oracle as unknown as {
+    compareTrees: (
+      root: string,
+      ts: Map<string, TreeFile>,
+      rust: Map<string, TreeFile>,
+      norm: (text: string) => string,
+      fileNorm: (text: string, path: string) => string,
+    ) => Difference[];
+  }
+).compareTrees;
+
+/** A navori.config.json as `JSON.stringify(_, null, 2)` prints it, with `audit` in `audit`'s slot. */
+const config = (audit: string | null, tail = ""): string =>
+  `{\n  "name": "x",\n  "hooks": {\n    "modelAdvisor": true\n  },${audit === null ? "" : `\n  "audit": ${audit},`}\n  "packageManager": "bun"${tail}\n}\n`;
+const DEFAULT_AUDIT = '{\n    "mode": "opt-in"\n  }';
+
+describe("declared normalization retired-audit-default", () => {
+  const drop = normalizations.dropDefaultAudit;
+
+  it("removes the exact default audit member wherever it sits, leaving every other byte", () => {
+    // middle
+    expect(drop(config(DEFAULT_AUDIT))).toBe(config(null));
+    // last member (its leading comma goes with it, no dangling comma is left)
+    const last = `{\n  "name": "x",\n  "audit": ${DEFAULT_AUDIT}\n}\n`;
+    expect(drop(last)).toBe('{\n  "name": "x"\n}\n');
+    // first member (the comma that follows goes with it)
+    const first = `{\n  "audit": ${DEFAULT_AUDIT},\n  "name": "x"\n}\n`;
+    expect(drop(first)).toBe('{\n  "name": "x"\n}\n');
+    // a trailing comma after the member stays as it was, byte for byte
+    const trailing = `{\n  "name": "x",\n  "audit": ${DEFAULT_AUDIT},\n}\n`;
+    expect(drop(trailing)).toBe('{\n  "name": "x",\n}\n');
+    // a BOM is kept
+    expect(drop(`﻿${config(DEFAULT_AUDIT)}`)).toBe(`﻿${config(null)}`);
+  });
+
+  it("leaves every other value, key, formatting or position visible", () => {
+    const keep = (text: string): void => expect(drop(text)).toBe(text);
+    keep(config('{\n    "mode": "always"\n  }'));
+    keep(config('{\n    "mode": "off"\n  }'));
+    keep(config('{\n    "mode": "opt-in",\n    "extra": 1\n  }'));
+    keep(config('{\n    "extra": 1,\n    "mode": "opt-in"\n  }'));
+    keep(config("{}"));
+    keep(config('"opt-in"'));
+    keep(config("null"));
+    // different formatting of the same value
+    keep(config('{"mode":"opt-in"}'));
+    keep(config('{\n      "mode": "opt-in"\n    }'));
+    keep(config('{\n    "mode":   "opt-in"\n  }'));
+    keep(config(DEFAULT_AUDIT).replaceAll("\n", "\r\n"));
+    // a key named audit that is not the top-level member
+    const nested = `{\n  "name": "x",\n  "project": {\n    "audit": ${DEFAULT_AUDIT.replace("\n  }", "\n    }")}\n  }\n}\n`;
+    keep(nested);
+    keep(
+      `{\n  "name": "x",\n  "plugins": [\n    {\n      "audit": {"mode":"opt-in"}\n    }\n  ]\n}\n`,
+    );
+    // a duplicated member, a sole member, text that is not an object
+    keep(`{\n  "audit": ${DEFAULT_AUDIT},\n  "audit": ${DEFAULT_AUDIT}\n}\n`);
+    keep(`{\n  "audit": ${DEFAULT_AUDIT}\n}\n`);
+    keep("[]");
+    keep("not json");
+    keep('{ "audit": ');
+  });
+
+  it("only applies to a file named navori.config.json, at any depth", () => {
+    const text = config(DEFAULT_AUDIT);
+    for (const path of ["navori.config.json", "apps/web/navori.config.json"]) {
+      expect(normalizations.normalizeDeclared(text, path), path).toBe(config(null));
+    }
+    for (const path of ["package.json", "navori.config.json.bak", "x/xnavori.config.json"]) {
+      expect(normalizations.normalizeDeclared(text, path), path).toBe(text);
+    }
+  });
+
+  it("compares the rest of the file byte for byte, on both sides", () => {
+    const file = (text: string): Map<string, TreeFile> =>
+      new Map([["navori.config.json", { type: "file", mode: 0o644, bytes: Buffer.from(text) }]]);
+    const same = (a: string, b: string): Difference[] =>
+      compareTrees("repo", file(a), file(b), (t) => t, normalizations.normalizeDeclared);
+    // the TS default against Rust's absence: no difference, in either direction
+    expect(same(config(DEFAULT_AUDIT), config(null))).toEqual([]);
+    expect(same(config(null), config(DEFAULT_AUDIT))).toEqual([]);
+    expect(same(config(DEFAULT_AUDIT), config(DEFAULT_AUDIT))).toEqual([]);
+    // anything else about audit is still a difference
+    for (const other of ['{\n    "mode": "always"\n  }', '{\n    "mode": "off"\n  }', "{}"]) {
+      expect(same(config(DEFAULT_AUDIT), config(other)).length, other).toBeGreaterThan(0);
+      expect(same(config(null), config(other)).length, other).toBeGreaterThan(0);
+    }
+    expect(same(config(DEFAULT_AUDIT), config('{"mode":"opt-in"}')).length).toBeGreaterThan(0);
+    // formatting and key order elsewhere are not hidden
+    const reindented = config(DEFAULT_AUDIT).replace('"name": "x"', '"name":  "x"');
+    expect(same(reindented, config(null)).length).toBeGreaterThan(0);
+    const reordered = `{\n  "hooks": {\n    "modelAdvisor": true\n  },\n  "name": "x",\n  "packageManager": "bun"\n}\n`;
+    expect(same(config(DEFAULT_AUDIT), reordered).length).toBeGreaterThan(0);
+    expect(same(config(DEFAULT_AUDIT), config(null, ',\n  "extra": 1')).length).toBeGreaterThan(0);
+    // hooks.auditMode is NOT normalized
+    const withMode = (value: string): string =>
+      config(null).replace(
+        '"modelAdvisor": true',
+        `"modelAdvisor": true,\n    "auditMode": ${value}`,
+      );
+    expect(same(withMode("false"), config(null)).length).toBeGreaterThan(0);
+    expect(same(withMode("false"), withMode("true")).length).toBeGreaterThan(0);
+    expect(same(withMode("false"), withMode("false"))).toEqual([]);
+  });
+
+  it("expires when the pin moves", () => {
+    const [entry] = normalizations.NORMALIZATIONS;
+    expect(entry?.id).toBe("retired-audit-default");
+    expect(
+      normalizations.validateNormalizations(normalizations.NORMALIZATIONS, { pin: entry.pin }),
+    ).toEqual([]);
+    const moved = "0".repeat(40);
+    const errors = normalizations.validateNormalizations(normalizations.NORMALIZATIONS, {
+      pin: moved,
+    });
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain("expired");
+    expect(errors[0]).toContain(moved);
+    // a declaration without a reason or a real pin is not accepted either
+    expect(
+      normalizations.validateNormalizations([{ ...entry, reason: " ", pin: "nope" }], {
+        pin: moved,
+      }),
+    ).toEqual([
+      expect.stringContaining("reason is empty"),
+      expect.stringContaining("pin must be a 40-hex commit"),
+    ]);
+  });
+
+  it("is declared against the pin of packaging/legacy.json", () => {
+    const legacy = JSON.parse(readFileSync(resolve(root, "packaging", "legacy.json"), "utf8")) as {
+      commit: string;
+    };
+    expect(
+      normalizations.validateNormalizations(normalizations.NORMALIZATIONS, { pin: legacy.commit }),
+    ).toEqual([]);
+  });
+});
