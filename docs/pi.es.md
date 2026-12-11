@@ -82,11 +82,8 @@ Esto se ejecuta únicamente en la sesión padre; los hijos no hacen nada. Todas 
 
 - **Salir o usar `/new`** (`session_shutdown` con motivo `quit` o `new`):
   1. `worktree-reclaim` se ejecuta con un límite de 12 s, solo si existe `.claude/worktrees`. La integración de Pi conserva cualquier worktree con trabajo no publicado o archivos ignorados bajo `.navori/state/`.
-  2. `audit-mode-close` se ejecuta con un límite de 3 s y sella únicamente un registro de auditoría existente.
 - **Recargar, reanudar y bifurcar**: no se ejecuta nada.
 - **Recordatorio de verificación** (`agent_before_settle`, solo cuando está definido `hooks.verifyOnStop`): si el árbol tiene cambios sin confirmar, se agrega como `custom_message` visible un recordatorio fijo en español para ejecutar el quality gate y hacer commit. No dispara otra solicitud al modelo.
-
-**Inicio de audit-mode.** En `session_start` (`startup` o `new`) y en `before_agent_start` del usuario, el padre consume un `navori audit --arm` pendiente (sin etiqueta o `--host pi`) e inicia su registro de auditoría. Con `audit.mode: always` (se emite como `controls.auditMode` opcional en `.pi/navori.json` tras `navori render`), el registro se inicia en el primer prompt del usuario. El modelo recibe un aviso único. Los hijos nunca inician un registro. Un arm sin etiqueta es del repo completo, así que una sesión Claude o Codex concurrente puede consumirlo antes.
 
 **Estado de sesión desactivado.** Con `harness.sessionState: false`, `navori render` emite el `controls.sessionState: false` opcional en `.pi/navori.json` (el campo se omite cuando la clave está activa) y Pi no inyecta `progress/` al inicio. Una CLI anterior considera ajeno un manifiesto con ese campo y se rehúsa a escribir recursos de Pi; volver a activar la clave elimina el campo.
 
@@ -99,7 +96,7 @@ La extensión de confianza ejecuta mediante un puente los scripts compartidos de
   - `guard-destructive`: `tool_call`, bash, `enforced`, padre e hijos.
   - `subagent-no-background`: `tool_call`, bash, `enforced`, solo hijos.
   - `managed-drift-watch`: `tool_result`, bash, edit y write, `advisory`, padre e hijos.
-  - `worktree-reclaim` y `audit-mode-close`: `session_shutdown`, solo padre, `lifecycle`.
+  - `worktree-reclaim`: `session_shutdown`, solo padre, `lifecycle`.
   - `stop-verify-reminder`: `agent_before_settle`, solo padre, `advisory`, se instala únicamente con `hooks.verifyOnStop`.
 
   La sección [Protecciones](#protecciones) describe qué bloquea cada uno.
@@ -427,8 +424,6 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 
 | Unidad | Estado | Clase | Límite |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | solo sella un registro existente (abierto por audit-mode-trigger), así que no hace nada hasta que se inicie uno. Las fallas son silenciosas |
-| `hook:audit-mode-trigger` | advisory | — | los handlers `session_start` y `before_agent_start` de la extensión (solo padre) consumen un `navori audit --arm` pendiente (sin etiqueta o `--host pi`) o, con `audit.mode: always`, inician el registro en el primer prompt del usuario; luego avisan al modelo. No se ejecuta el script compartido: la extensión llama `navori audit --start`. Un arm sin etiqueta es del repo completo, así que una sesión Claude/Codex concurrente puede consumirlo antes. Los hijos nunca inician un registro; las fallas son silenciosas |
 | `hook:bash-outcome-watch` | advisory | control `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | protección (clases de evasión anteriores) | un contenido en línea o ilegible solo se muestra como comando. No se muestran los contenidos stdin (`-F -`) ni una ruta construida por el shell (`$VAR`, `$(…)`). Hay una ventana entre la verificación y la ejecución. Las formas indirectas de shell lo omiten |
 | `hook:engram-write-guard` | n/a | — | Solo Codex: los hijos de Pi se ejecutan con `--no-mcp` y nunca reciben una herramienta de escritura de engram (solo las `navori_mem_*` de lectura; ver las filas `plugin-skill` de engram); `bash` sigue alcanzando el CLI de engram, que ningún control de Pi protege |

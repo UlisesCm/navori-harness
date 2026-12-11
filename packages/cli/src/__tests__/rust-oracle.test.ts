@@ -1584,7 +1584,8 @@ describe("declared normalization retired-audit-default", () => {
 
   it("expires when the pin moves", () => {
     const [entry] = normalizations.NORMALIZATIONS;
-    expect(entry?.id).toBe("retired-audit-default");
+    if (entry === undefined) throw new Error("no declared normalization");
+    expect(entry.id).toBe("retired-audit-default");
     expect(
       normalizations.validateNormalizations(normalizations.NORMALIZATIONS, { pin: entry.pin }),
     ).toEqual([]);

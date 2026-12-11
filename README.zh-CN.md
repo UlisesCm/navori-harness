@@ -95,7 +95,7 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 | `registry` | 管理 Navori 仓库的全局注册表（`ls` / `scan <dir>` / `add` / `remove` / `prune`）。`init` 和 `refresh` 会自动注册仓库；`scan` 会加入已有仓库。 |
 | `sync` | 通过冲突解决和备份刷新所有已配置的引擎。 |
 | `add` / `remove` / `configure` | 启用插件 / 停用插件并清理其区块和脚本 / 无需重新初始化即可调整配置。`configure migrate` 会重命名已弃用且导致配置无法加载的键（`--all` 会处理整个注册表）。 |
-| `doctor` / `status` / `audit` | 检查配置和漂移，并提示外部工具版本（仅供参考，不影响 `--strict`）/ 快速快照 / 衡量 harness 在会话中的使用情况（结果、可用时间窗口、快照比较）。 |
+| `doctor` / `status` | 检查配置和漂移，并提示外部工具版本（仅供参考，不影响 `--strict`）/ 快速快照。 |
 | `sync`（逐文件） | 除区块外，还可交互式替换没有标记的文件（`--accept-new-files` 一次接受全部文件）。 |
 | `spec <classify\|check>` | 将 spec 分类为一个 PR 或按交付拆分的多个 PR（`classify`），并验证其 `tasks.md`（`check`）：里程碑、标准、覆盖情况和纵向交付。 |
 | `plan <sub>` | 分级规划（`classify`、`render`、`update`、`check`、`gate`）；参见[分级规划](#分级规划)。 |
@@ -119,14 +119,14 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
   - 永久委托：`master`、`codex`、`workspace`、`ticket` 和 `registry`，以及 `doctor --json`；
-  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能、除 `--arm`/`--disarm` 之外的 `audit`，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
+  - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
 - 安装了平台二进制时，`crates/ported.json` 标记为 `active` 的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。其余钩子继续运行其 shell 主体。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过（#1660）。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`（#1747）。
 
 ## 迁移到 0.12
 
-- 已移除 `global` 命令和 launchd 收集器（`audit --collect` 仍保留）。`doctor --json` 不再输出 `globalScope`。
+- 已移除 `global` 命令、launchd 收集器和 `audit`。配置中遗留的 `audit` 或 `hooks.auditMode` 会被忽略。`doctor --json` 不再输出 `globalScope`。
 - 已移除 `jscpd` 和 `semgrep` 插件：执行 `navori add jscpd|semgrep` 会提示它们已弃用。
 - Pi 的最低版本升至 1.1.0：Pi 0.87.x 不再提供 `navori_subagent`。Node.js 最低版本：>= 22.12。
 - `navori update` 现在会更新 CLI（查询 npm、确认、安装，然后运行 `navori refresh`）。原有行为改由 `navori refresh` 执行，不再提供别名：此前用 `navori update` 重新同步 harness 的脚本必须改用 `navori refresh`。
