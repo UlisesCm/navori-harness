@@ -3,6 +3,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
+import { ASSET_SUITES, SERIAL_ASSET_SUITES } from "./asset-suites.mjs";
+import { ARTIFACT_SUITES } from "./post-cutover-check.mjs";
 
 /**
  * Spec 0054 R7-R9 and spec 0055 R21 — a rewritten test file must not lose coverage.
@@ -12,14 +14,16 @@ import { isMain } from "./is-main.mjs";
  * merge, the literal baseline. A removal must be declared in `test-preservation.config.json`:
  * `files[].removedCases` (`{ title, reason }`, the reason is mandatory) or `merges[]` (cases moved
  * between files). A `Covers:` token a kept file drops on purpose is declared in
- * `files[].removedCovers` (`{ token, reason }`, the reason is mandatory). Static analysis only: it
- * never runs the suite.
+ * `files[].removedCovers` (`{ token, reason }`, the reason is mandatory). A whole area retired with
+ * its TypeScript is declared once in `retired[]` (`{ reason, paths, uncovered }`), see
+ * {@link retiredViolations}. Static analysis only: it never runs the suite.
  *
  * Usage: node scripts/js/check-test-preservation.mjs [--base <ref>] [--config <path>]
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CASE_LINE = /^\s*(?:it|test)(?:\.[a-zA-Z]+)*\(/;
+const RETIRED_ROOT = "packages/cli/src/";
 const TITLE = /^\s*(?:it|test)(?:\.[a-zA-Z]+)*\(\s*(["'`])(.+?)\1/;
 
 /**
@@ -188,6 +192,138 @@ export function parseNameStatus(output) {
 }
 
 /**
+ * Spec-qualified coverage keys of a test file. `#<n>` is already unique. `R<n>`/`A<n>` are
+ * numbered per spec, so they are qualified by the spec the same `Covers:` line names
+ * (`spec 0054` or a bare 4-digit id) as `<spec>:R7`; a token whose line names no spec stays bare
+ * (`R7`), which can never be matched to another file (fail closed).
+ *
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+export function coverKeys(text) {
+  const keys = new Set();
+  for (const line of text.split("\n")) {
+    const at = line.indexOf("Covers:");
+    if (at === -1) continue;
+    const rest = line.slice(at + "Covers:".length);
+    const spec = /\b(?:[Ss]pec\s+)?(\d{4})\b/.exec(rest)?.[1];
+    for (const token of rest.split("—")[0].match(/\b(?:R|A)\d+\b|#\d+/g) ?? [])
+      keys.add(token.startsWith("#") || spec === undefined ? token : `${spec}:${token}`);
+  }
+  return keys;
+}
+
+/** A bare `R<n>`/`A<n>` key names no spec, so no other file can be told to cover it. */
+const isBare = (key) => /^(?:R|A)\d+$/.test(key);
+
+/** Whether `file` (repo-relative) is run by a suite filter of `suites` (relative to packages/cli; exact or prefix). */
+export function listedIn(suites, file) {
+  return suites.some((suite) => file.startsWith(`packages/cli/${suite}`));
+}
+
+/**
+ * The string entries of `export const <name> = [ ... ];` in a module's text (comments ignored), or
+ * null when the list is not found.
+ *
+ * @param {string} text
+ * @param {string} name
+ * @returns {string[] | null}
+ */
+export function parseSuiteList(text, name) {
+  const match = new RegExp(`export const ${name} = \\[([\\s\\S]*?)\\n?\\];`).exec(text);
+  if (!match) return null;
+  const body = match[1].split("\n").filter((line) => !line.trim().startsWith("//")).join("\n");
+  return [...body.matchAll(/"([^"]+)"/g)].map((item) => item[1]);
+}
+
+/**
+ * Validates the `retired[]` declarations (a whole area deleted with its TypeScript). A path ending
+ * in `/` is a prefix, any other is one exact file; globs are not accepted. Every entry needs a
+ * reason and paths under `packages/cli/src/`; no `*.test.ts` may survive under a declared path (a
+ * broad prefix must not hide a partial deletion) and no CI suite may still list it (vitest ignores
+ * a filter that matches no file, so a stale suite entry would pass silently). When the entry
+ * deletes files, its `uncovered` list must name exactly the `Covers:` keys of those files that no
+ * surviving test CI runs carries (see {@link coverKeys}: a bare token is always uncovered), and its
+ * `wasInCi` list must name exactly the deleted files the base's suite lists ran, so a suite
+ * dropped from `asset-suites.mjs` in the same diff is explicit.
+ *
+ * @param {{
+ *   retired: unknown[],
+ *   deleted: string[],
+ *   survivors: string[],
+ *   suites: string[],
+ *   baseSuites: string[] | null,
+ *   readBase: (path: string) => string | null,
+ *   readNow: (path: string) => string | null,
+ *   notes?: string[],
+ * }} input `suites` and `baseSuites` (null: unreadable) are the CI suite filters now and at the
+ * merge-base; `notes` receives one line per retired file, per file that ran in CI and per uncovered key
+ * @returns {{ violations: string[], retiredPaths: Set<string> }} the deleted files a declaration accounts for
+ */
+export function retiredViolations({ retired, deleted, survivors, suites, baseSuites = null, readBase, readNow, notes = [] }) {
+  const violations = [];
+  const retiredPaths = new Set();
+  // Only suites CI runs count as coverage: a test nobody runs proves nothing.
+  const covered = new Set(
+    survivors.filter((path) => listedIn(suites, path)).flatMap((path) => [...coverKeys(readNow(path) ?? "")]),
+  );
+  retired.forEach((entry, index) => {
+    const label = `retired[${index}]`;
+    const record = entry && typeof entry === "object" ? entry : {};
+    const paths = Array.isArray(record.paths) ? record.paths : [];
+    if (typeof record.reason !== "string" || record.reason.trim() === "")
+      violations.push(`${label}: retired area has no reason`);
+    if (paths.length === 0) violations.push(`${label}: retired area has no paths`);
+    const valid = [];
+    for (const path of paths) {
+      if (
+        typeof path !== "string" ||
+        !path.startsWith(RETIRED_ROOT) ||
+        path.split("/").includes("..") ||
+        /[*?[\]{}]/.test(path)
+      )
+        violations.push(`${label}: "${String(path)}" is not a literal path under ${RETIRED_ROOT}`);
+      else valid.push(path);
+    }
+    const under = (file) => valid.some((path) => (path.endsWith("/") ? file.startsWith(path) : file === path));
+    for (const file of survivors.filter(under))
+      violations.push(`${label}: ${file} still exists under a retired path`);
+    for (const path of valid) {
+      for (const suite of suites) {
+        const full = `packages/cli/${suite}`;
+        if (full.startsWith(path) || path.startsWith(full))
+          violations.push(`${label}: "${path}" is still listed in the CI suites ("${suite}")`);
+      }
+    }
+    const mine = deleted.filter(under);
+    for (const file of mine) {
+      retiredPaths.add(file);
+      notes.push(`retired ${file}`);
+    }
+    if (mine.length === 0) return;
+    if (baseSuites === null) violations.push(`${label}: cannot read the CI suite lists at the merge-base`);
+    const ran = baseSuites === null ? [] : mine.filter((file) => listedIn(baseSuites, file));
+    for (const file of ran) notes.push(`was in CI: ${file}`);
+    const wasInCi = Array.isArray(record.wasInCi) ? record.wasInCi : [];
+    for (const file of ran)
+      if (!wasInCi.includes(file)) violations.push(`${label}: ${file} ran in CI at the merge-base and is not in wasInCi`);
+    for (const file of wasInCi)
+      if (!ran.includes(file)) violations.push(`${label}: wasInCi lists "${file}" but it did not run in CI at the merge-base`);
+    const lost = new Set();
+    for (const file of mine)
+      for (const key of coverKeys(readBase(file) ?? "")) if (isBare(key) || !covered.has(key)) lost.add(key);
+    const declared = Array.isArray(record.uncovered) ? record.uncovered : [];
+    for (const token of lost) {
+      notes.push(`uncovered by any surviving test: ${token}`);
+      if (!declared.includes(token)) violations.push(`${label}: Covers "${token}" has no surviving CI-run test and is not in uncovered`);
+    }
+    for (const token of declared)
+      if (!lost.has(token)) violations.push(`${label}: uncovered lists "${token}" but a surviving CI-run test covers it or no retired file carried it`);
+  });
+  return { violations, retiredPaths };
+}
+
+/**
  * Pure core: compares every changed/deleted test against its baseline.
  *
  * @param {{
@@ -195,10 +331,15 @@ export function parseNameStatus(output) {
  *   changes: { modified: string[], deleted: string[] },
  *   readBase: (path: string) => string | null,
  *   readNow: (path: string) => string | null,
- * }} input
+ *   survivors?: string[],
+ *   suites?: string[],
+ *   baseSuites?: string[] | null,
+ *   notes?: string[],
+ * }} input `survivors` are the test files that exist now and `suites` the CI suite filters, both
+ * only needed for `config.retired`
  * @returns {string[]} violations
  */
-export function checkPreservation({ config, changes, readBase, readNow }) {
+export function checkPreservation({ config, changes, readBase, readNow, survivors = [], suites = [], baseSuites = null, notes }) {
   const violations = [];
   const files = config.files ?? [];
   const merges = config.merges ?? [];
@@ -215,6 +356,17 @@ export function checkPreservation({ config, changes, readBase, readNow }) {
     violations.push(...removalReasonViolations(merge.into, merge.removedCases));
   }
   const declared = (path) => files.find((file) => file.path === path);
+  const retired = retiredViolations({
+    retired: config.retired ?? [],
+    deleted: changes.deleted,
+    survivors,
+    suites,
+    baseSuites,
+    readBase,
+    readNow,
+    notes,
+  });
+  violations.push(...retired.violations);
   const handled = new Set();
   for (const merge of merges) {
     handled.add(merge.into);
@@ -273,7 +425,7 @@ export function checkPreservation({ config, changes, readBase, readNow }) {
     );
   }
   for (const path of changes.deleted) {
-    if (absorbed.has(path)) continue;
+    if (absorbed.has(path) || retired.retiredPaths.has(path)) continue;
     const base = readBase(path);
     if (base === null) continue;
     const titles = new Set(titlesOf(declared(path)?.removedCases));
@@ -285,6 +437,25 @@ export function checkPreservation({ config, changes, readBase, readNow }) {
       );
   }
   return violations;
+}
+
+/**
+ * The CI suite lists (ASSET_SUITES, SERIAL_ASSET_SUITES, ARTIFACT_SUITES) as the merge-base had
+ * them, or null when any of them cannot be read.
+ *
+ * @param {(path: string) => string | null} readBase
+ * @returns {string[] | null}
+ */
+export function baseSuiteLists(readBase) {
+  const assets = readBase("scripts/js/asset-suites.mjs");
+  const post = readBase("scripts/js/post-cutover-check.mjs");
+  if (assets === null || post === null) return null;
+  const lists = [
+    parseSuiteList(assets, "ASSET_SUITES"),
+    parseSuiteList(assets, "SERIAL_ASSET_SUITES"),
+    parseSuiteList(post, "ARTIFACT_SUITES"),
+  ];
+  return lists.some((list) => list === null) ? null : lists.flat();
 }
 
 /** @param {string[]} args */
@@ -339,13 +510,21 @@ function main(argv) {
   };
   const readNow = (path) =>
     existsSync(resolve(REPO_ROOT, path)) ? readFileSync(resolve(REPO_ROOT, path), "utf8") : null;
-  const violations = checkPreservation({ config, changes, readBase, readNow });
+  const survivors = git(["ls-files", "--cached", "--others", "--exclude-standard", "--", "*.test.ts"])
+    .split("\n")
+    .filter((path) => path !== "" && existsSync(resolve(REPO_ROOT, path)));
+  const suites = [...ASSET_SUITES, ...SERIAL_ASSET_SUITES, ...ARTIFACT_SUITES];
+  // The same lists at the merge-base: a suite dropped in this diff still counts as one CI ran.
+  const baseSuites = baseSuiteLists(readBase);
+  const notes = [];
+  const violations = checkPreservation({ config, changes, readBase, readNow, survivors, suites, baseSuites, notes });
   if (violations.length > 0) {
     process.stderr.write(
-      `check-test-preservation: FAILED\n${violations.map((v) => `  - ${v}`).join("\n")}\n`,
+      `check-test-preservation: FAILED\n${notes.map((n) => `  . ${n}`).join("\n")}${notes.length > 0 ? "\n" : ""}${violations.map((v) => `  - ${v}`).join("\n")}\n`,
     );
     return 1;
   }
+  for (const note of notes) process.stdout.write(`check-test-preservation: ${note}\n`);
   process.stdout.write(
     `check-test-preservation: ${changes.modified.length} changed and ${changes.deleted.length} deleted test files preserved vs ${usedRef} ${mergeBase.slice(0, 8)}\n`,
   );
