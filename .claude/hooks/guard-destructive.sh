@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:97c7a0eaad5e42e713b453617d9ba30780ca280b7fbd70e31979a22eb3454940 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
-# navori:managed start id="guard-destructive-base" hash="6d597fe3" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:edd483fe59d0ae0e6a49116fa6ee807b285968ea244b14622a9193a0d76f4dd4 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
+# navori:managed start id="guard-destructive-base" hash="b0bb14dc" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -81,7 +81,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -538,7 +538,7 @@ fi
 # The watchdog is a separate `$BASH -c` process (not a subshell: bash 3.2 has no $BASHPID),
 # detached from stdin/stdout/stderr so the host never waits for it. A `sleep` that cannot run
 # (a stripped PATH) disarms the watchdog instead of firing at once: the rules still evaluate.
-# It starts after the recorder's EXIT trap (bash keeps ONE EXIT trap, R5), which kills it with
+# It starts after the exit trap (bash keeps ONE EXIT trap, R5), which kills it with
 # KILL and reaps it; what runs before this point is the linear payload extraction. A TERM could
 # be lost when this shell exits within milliseconds of the launch (measured on bash 3.2), which
 # is why the trap sends KILL; the watchdog still sleeps in 1s steps and leaves as soon as this
@@ -1139,9 +1139,9 @@ navori_inert_skeleton
 # EXTERNAL = any host that is not `localhost`, `*.localhost`, `127/8`, `::1`, `0.0.0.0`,
 # `10/8`, `172.16/12` or `192.168/16`. Mixed hosts → external. `169.254/16` is external.
 #
-# NEVER ECHOES. Neither stderr nor the audit log carries the identifier or the command: the
-# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the audit
-# reason is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
+# NEVER ECHOES. Stderr never carries the identifier or the command: the
+# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the reason
+# is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
 # reason: `guard-destructive`'s prints the command.
 #
 # FAILURE CONTRACT (owned by the callers, executed through `navori_pii_finish`): the check
@@ -1465,7 +1465,6 @@ nv_pi_candidate() {
   done <<< "$nv_pi_rules"
   return 1
 }
-nv_copy_only=0
 if [ "${#cmd}" -le "$FAST_MAX" ]; then
   _fast=${cmd//\'/}
   _fast=${_fast//\"/}
@@ -1477,9 +1476,7 @@ if [ "${#cmd}" -le "$FAST_MAX" ]; then
     # lane (tgrep's search routing, spec 0039 D6) inspects them, and this early exit
     # would never let it run. `rg` needs a word edge: `*rg*` would match `merge`.
     *grep*|*rg\ *|*rg) ;;
-    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*)
-      if ! nv_pi_candidate; then nv_copy_only=1; fi
-      ;;
+    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*) ;;
     *)
       if ! nv_pi_candidate; then
         exit 0

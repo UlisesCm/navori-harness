@@ -122,8 +122,8 @@ set -uo pipefail
 # `Agent|Task`, correct by design).
 COVERED_TOOLS='Bash Edit Write NotebookEdit'
 
-# PostToolUse delivers its payload on stdin; this hook never needed it and the
-# audit recorder does (session_id/cwd), so it is captured rather than ignored.
+# PostToolUse delivers its payload on stdin; it is captured rather than ignored so the
+# hook-input adapter can read its fields.
 payload=$(cat 2>/dev/null) || payload=""
 nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }

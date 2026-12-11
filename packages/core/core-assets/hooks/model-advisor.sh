@@ -9,14 +9,12 @@ payload=$(cat 2>/dev/null) || payload=""
 mode=${1:-}
 
 nv_payload_fields=""
-navori_profile_verdict="skip"
 
 # Fixed native argument rewrite, before the advisory subagent skip. Recoverable
 # failures deny; an outer host timeout/crash can fail open and remains uncertain.
 if [ "$mode" = "codex-pretool-profile" ]; then
   if [ "${#payload}" -gt 1048576 ]; then
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"profile-hook-input-too-large; effective-selection-pending"}}'
-    navori_profile_verdict="block"
     exit 0
   fi
   profile_exit=0
@@ -99,19 +97,13 @@ PROFILE_NODE
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"profile-hook-supervisor-unavailable; effective-selection-pending"}}'
     profile_exit=2
   fi
-  case "$profile_exit" in
-    0) navori_profile_verdict="allow" ;;
-    3) navori_profile_verdict="skip" ;;
-    *) navori_profile_verdict="block" ;;
-  esac
   exit 0
 fi
 
 # `Stop` fires for the main agent, but a session started with `--agent` carries
 # `agent_type`, and any payload with `agent_id` belongs to a subagent: neither
 # can advise, so their `node` spawn is pure waste. Discard it here with a
-# fork-free substring test. It sits after the trap so audit mode still records
-# the firing.
+# fork-free substring test.
 case "$payload" in *'"agent_id"'* | *'"agent_type"'*) exit 0 ;; esac
 
 # Second layer of the same guard, for the main-thread `Stop` event (spec 0039

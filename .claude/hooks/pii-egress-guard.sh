@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:c119501633ad75d3088c3df9aa74d69197603d758a4945420843382d42b6f4b2 impl=sha256:4b1938b439b581d1615393e70ad3bcd5c11273b528101258af2bd74aaeccc82c
-# navori:managed start id="pii-egress-guard-base" hash="56471c36" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f148de8a47c50552dfbd52df1a76119588725351353fb22d27e1857b9662ed75 impl=sha256:4b1938b439b581d1615393e70ad3bcd5c11273b528101258af2bd74aaeccc82c
+# navori:managed start id="pii-egress-guard-base" hash="69ecf8f7" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -62,7 +62,7 @@ nv_payload_fields="permission_mode tool_input.command tool_input.query tool_inpu
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -300,9 +300,9 @@ payload_load() {
 # EXTERNAL = any host that is not `localhost`, `*.localhost`, `127/8`, `::1`, `0.0.0.0`,
 # `10/8`, `172.16/12` or `192.168/16`. Mixed hosts → external. `169.254/16` is external.
 #
-# NEVER ECHOES. Neither stderr nor the audit log carries the identifier or the command: the
-# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the audit
-# reason is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
+# NEVER ECHOES. Stderr never carries the identifier or the command: the
+# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the reason
+# is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
 # reason: `guard-destructive`'s prints the command.
 #
 # FAILURE CONTRACT (owned by the callers, executed through `navori_pii_finish`): the check

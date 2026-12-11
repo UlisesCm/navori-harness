@@ -1151,7 +1151,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -2076,7 +2076,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -2963,7 +2963,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -3288,7 +3288,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -3658,6 +3658,16 @@ nv_is_spawn_tool() {
 # Codex) is unaffected in practice — Codex does not honor `additionalContext`
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
 
 # The exit trap answers a remembered Pi `ask` rule and reaps the watchdog. It is a trap, NOT a
 # call at the end of the file: this hook's managed block ends before its `navori:user-section`,
@@ -3735,7 +3745,7 @@ fi
 # The watchdog is a separate `$BASH -c` process (not a subshell: bash 3.2 has no $BASHPID),
 # detached from stdin/stdout/stderr so the host never waits for it. A `sleep` that cannot run
 # (a stripped PATH) disarms the watchdog instead of firing at once: the rules still evaluate.
-# It starts after the recorder's EXIT trap (bash keeps ONE EXIT trap, R5), which kills it with
+# It starts after the exit trap (bash keeps ONE EXIT trap, R5), which kills it with
 # KILL and reaps it; what runs before this point is the linear payload extraction. A TERM could
 # be lost when this shell exits within milliseconds of the launch (measured on bash 3.2), which
 # is why the trap sends KILL; the watchdog still sleeps in 1s steps and leaves as soon as this
@@ -4275,9 +4285,9 @@ navori_inert_skeleton
 # EXTERNAL = any host that is not `localhost`, `*.localhost`, `127/8`, `::1`, `0.0.0.0`,
 # `10/8`, `172.16/12` or `192.168/16`. Mixed hosts → external. `169.254/16` is external.
 #
-# NEVER ECHOES. Neither stderr nor the audit log carries the identifier or the command: the
-# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the audit
-# reason is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
+# NEVER ECHOES. Stderr never carries the identifier or the command: the
+# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the reason
+# is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
 # reason: `guard-destructive`'s prints the command.
 #
 # FAILURE CONTRACT (owned by the callers, executed through `navori_pii_finish`): the check
@@ -4601,7 +4611,6 @@ nv_pi_candidate() {
   done <<< "$nv_pi_rules"
   return 1
 }
-nv_copy_only=0
 if [ "${#cmd}" -le "$FAST_MAX" ]; then
   _fast=${cmd//\'/}
   _fast=${_fast//\"/}
@@ -4613,9 +4622,7 @@ if [ "${#cmd}" -le "$FAST_MAX" ]; then
     # lane (tgrep's search routing, spec 0039 D6) inspects them, and this early exit
     # would never let it run. `rg` needs a word edge: `*rg*` would match `merge`.
     *grep*|*rg\ *|*rg) ;;
-    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*)
-      if ! nv_pi_candidate; then nv_copy_only=1; fi
-      ;;
+    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*) ;;
     *)
       if ! nv_pi_candidate; then
         exit 0
@@ -6589,8 +6596,8 @@ set -uo pipefail
 # `Agent|Task`, correct by design).
 COVERED_TOOLS='Bash Edit Write NotebookEdit'
 
-# PostToolUse delivers its payload on stdin; this hook never needed it and the
-# audit recorder does (session_id/cwd), so it is captured rather than ignored.
+# PostToolUse delivers its payload on stdin; it is captured rather than ignored so the
+# hook-input adapter can read its fields.
 payload=$(cat 2>/dev/null) || payload=""
 nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
@@ -6617,7 +6624,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -7186,7 +7193,7 @@ nv_payload_fields="permission_mode tool_input.command tool_input.query tool_inpu
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -7424,9 +7431,9 @@ payload_load() {
 # EXTERNAL = any host that is not `localhost`, `*.localhost`, `127/8`, `::1`, `0.0.0.0`,
 # `10/8`, `172.16/12` or `192.168/16`. Mixed hosts → external. `169.254/16` is external.
 #
-# NEVER ECHOES. Neither stderr nor the audit log carries the identifier or the command: the
-# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the audit
-# reason is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
+# NEVER ECHOES. Stderr never carries the identifier or the command: the
+# message names the rule and the SOURCE (git user.email / NAVORI_PERSONAL_IDS) and the reason
+# is the fixed code `pii-egress`. The caller's own `block()` is NOT used for this
 # reason: `guard-destructive`'s prints the command.
 #
 # FAILURE CONTRACT (owned by the callers, executed through `navori_pii_finish`): the check
@@ -7647,7 +7654,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -8103,8 +8110,7 @@ is_scan_trigger() {
 # and until this line it paid for that privilege twice: `extract_cmd` forks jq
 # (or node) to read the command, and the `skip` record forks jq again to write
 # "I ran and it was not a PR". Measured on a `git status` payload: 24.8 ms per
-# Bash call, half of the ~48 ms that already forced `audit-log.sh` to be
-# redesigned.
+# Bash call.
 #
 # `has_trigger_token` answers from the payload navori already has in memory,
 # with no fork at all, and its answer is a proof rather than a guess: the
@@ -8120,12 +8126,6 @@ has_trigger_token "${payload:-}" || exit 0
 
 payload_load
 cmd=$(extract_cmd)
-
-# Fail-open no-ops, overwritten by the real definitions the include brings in.
-# Same contract as the sibling gates: a recorder may never kill what it observes.
-
-# The verdict is derived once, in a trap, rather than by a call per branch —
-# this fires on EVERY Bash call and does real work on almost none of them.
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -8649,13 +8649,11 @@ navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
-  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   exit 0
@@ -8734,7 +8732,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -9101,6 +9099,22 @@ nv_is_spawn_tool() {
 # Codex) is unaffected in practice — Codex does not honor `additionalContext`
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
+navori_audit_begin() { :; }
+navori_audit_log() { :; }
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
+navori_audit_reason=""
+navori_audit_code=""
+navori_audit_ran_gate=0
+navori_audit_skip_reason=""
+navori_audit_ask_reason=""
+navori_audit_block_reason=""
+navori_audit_allow_reason=""
+navori_audit_signal=""
 # Can this gate hand a no-verdict outcome to the user instead of blocking?
 # Inlined at render time (see lib/render/hook-includes.ts). Decides only; the
 # JSON that speaks to the host stays in each script (partials never carry host
@@ -9182,9 +9196,6 @@ navori_gate_probe_hit() {
 }
 
 run_gate() {
-  # The host can kill this process at its hook timeout, before our EXIT trap
-  # records allow/block. Persist a start marker first; audit correlates it with
-  # the terminal record by tool_use_id and reports an unfinished gate.
   echo "[navori] running quality-gate fast: $1" >&2
   # Intended: running the configured qualityGate.fast string is this hook's job (shell-quoted at render time).
   # ast-grep-ignore: no-bash-eval
@@ -10276,7 +10287,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -11238,7 +11249,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -12027,7 +12038,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -12817,7 +12828,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -13220,7 +13231,7 @@ kept=""
 # This used to be `gh pr list --head "$branch"` INSIDE the loop: one round trip
 # per worktree. Measured it was cheap (mean 240 ms, max 2,265 ms, n=48), but
 # SessionEnd hooks share a budget — "the overall budget is automatically raised
-# to the highest per-hook timeout configured", so audit-close (10s) and this
+# to the highest per-hook timeout configured", so a 10s hook and this
 # hook (30s) get 30s TOTAL, not 40 — and the scenario this hook exists for is
 # the 27-worktree cleanup that motivated #527. At ~1s each that sweep dies
 # halfway through, with no signal that it did.
@@ -13347,8 +13358,8 @@ EOF
 # this hook has exactly one audience for prose, the debug log, and nothing it
 # prints here reaches either the user or the model during the session.
 #
-# The `removed` line is fine there: the deletion already happened and the audit
-# log records it. The KEPT line is not — "these hold work that exists nowhere
+# The `removed` line is fine there: the deletion already happened and it is
+# printed once. The KEPT line is not — "these hold work that exists nowhere
 # else" is the half that protects live work, and it had no reader at all.
 # It is persisted below instead, for the next SessionStart to re-emit.
 if [ -n "$removed" ]; then

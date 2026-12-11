@@ -1,4 +1,4 @@
-# navori:managed start id="critical-paths-guard-base" hash="73092356" version="0.13.1" source="@navori/core"
+# navori:managed start id="critical-paths-guard-base" hash="4c2b9239" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PreToolUse(Edit|Write|NotebookEdit) guard, CLAUDE CODE ONLY (spec 0076 R7). The main session
@@ -17,7 +17,7 @@
 # or more segments. Registered only when `project.criticalPaths` is non-empty.
 #
 # FAIL-OPEN. No config, an empty or unreadable `criticalPaths`, no resolvable path or repo, a
-# path outside the repo: exit 0 with the reason in the audit log. Best-effort against inertia,
+# path outside the repo: exit 0. Best-effort against inertia,
 # not a sandbox: it reads the config with `sed` (a glob that contains `]` or `"` is not seen).
 # Bash writes to a critical path are out of reach (no path in a command text is trustworthy).
 # Blocking classification (#1117): an edit of a critical path by the main session is hard (the
@@ -48,7 +48,7 @@ nv_payload_fields="agent_id cwd permission_mode tool_input.command tool_input.fi
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the

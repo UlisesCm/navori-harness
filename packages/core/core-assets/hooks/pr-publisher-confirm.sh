@@ -39,8 +39,7 @@ TRIGGER_TOKENS='create ready edit'
 # and until this line it paid for that privilege twice: `extract_cmd` forks jq
 # (or node) to read the command, and the `skip` record forks jq again to write
 # "I ran and it was not a PR". Measured on a `git status` payload: 24.8 ms per
-# Bash call, half of the ~48 ms that already forced `audit-log.sh` to be
-# redesigned.
+# Bash call.
 #
 # `has_trigger_token` answers from the payload navori already has in memory,
 # with no fork at all, and its answer is a proof rather than a guess: the
@@ -56,12 +55,6 @@ has_trigger_token "${payload:-}" || exit 0
 
 payload_load
 cmd=$(extract_cmd)
-
-# Fail-open no-ops, overwritten by the real definitions the include brings in.
-# Same contract as the sibling gates: a recorder may never kill what it observes.
-
-# The verdict is derived once, in a trap, rather than by a call per branch —
-# this fires on EVERY Bash call and does real work on almost none of them.
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -370,13 +363,11 @@ navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
-  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   exit 0

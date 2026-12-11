@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:8e3d4707416b494a162da1e35efc82328e57a98cdad9564f8915b874d5ac85c6 impl=sha256:d66f93c5f741bab59562cadae2d357408bfeeb614b6c1660a86812ee21687014
-# navori:managed start id="pr-publisher-confirm-base" hash="c5964973" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:1455c3e3f8397e972ad9932b370ee8b61eb31cbe4326d93e185d2978abb7cc1b impl=sha256:d66f93c5f741bab59562cadae2d357408bfeeb614b6c1660a86812ee21687014
+# navori:managed start id="pr-publisher-confirm-base" hash="cd41091f" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -57,7 +57,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -513,8 +513,7 @@ is_scan_trigger() {
 # and until this line it paid for that privilege twice: `extract_cmd` forks jq
 # (or node) to read the command, and the `skip` record forks jq again to write
 # "I ran and it was not a PR". Measured on a `git status` payload: 24.8 ms per
-# Bash call, half of the ~48 ms that already forced `audit-log.sh` to be
-# redesigned.
+# Bash call.
 #
 # `has_trigger_token` answers from the payload navori already has in memory,
 # with no fork at all, and its answer is a proof rather than a guess: the
@@ -530,12 +529,6 @@ has_trigger_token "${payload:-}" || exit 0
 
 payload_load
 cmd=$(extract_cmd)
-
-# Fail-open no-ops, overwritten by the real definitions the include brings in.
-# Same contract as the sibling gates: a recorder may never kill what it observes.
-
-# The verdict is derived once, in a trap, rather than by a call per branch —
-# this fires on EVERY Bash call and does real work on almost none of them.
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -1059,13 +1052,11 @@ navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
-  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
   exit 0

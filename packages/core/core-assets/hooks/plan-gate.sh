@@ -50,19 +50,14 @@
 # edited by hand.
 set -uo pipefail
 
-# The payload is captured (not streamed) because two readers need it: the audit
-# recorder below reads `session_id`/`cwd` from it, and `navori plan gate` gets
-# the same bytes re-piped unchanged. A pipe cannot be replayed, so one read.
+# The payload is captured (not streamed) because `navori plan gate` gets the same
+# bytes re-piped unchanged. A pipe cannot be replayed, so one read.
 payload=$(cat 2>/dev/null) || payload=""
 
 nv_payload_fields="hook_event_name permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 # navori:include gate-ask
-
-# The verdict is resolved in a trap, like `guard-destructive`: every exit below
-# (missing binary, allow, deny, outdated build) is recorded without a call per
-# branch, and the exit code itself stays untouched.
 
 # SHELL FAST PATH (spec 0054 R24, D11, challenge C7). Most spawns are not the
 # implementer (scout, reviewer, scribe…), and the CLI round trip costs ~150 ms to

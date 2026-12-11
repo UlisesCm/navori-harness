@@ -1,4 +1,4 @@
-# navori:managed start id="worktree-reclaim-base" hash="9971b2aa" version="0.13.1" source="@navori/core"
+# navori:managed start id="worktree-reclaim-base" hash="ee37d504" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori — worktree reclaim (SessionEnd) — #527
 #
@@ -64,7 +64,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -467,7 +467,7 @@ kept=""
 # This used to be `gh pr list --head "$branch"` INSIDE the loop: one round trip
 # per worktree. Measured it was cheap (mean 240 ms, max 2,265 ms, n=48), but
 # SessionEnd hooks share a budget — "the overall budget is automatically raised
-# to the highest per-hook timeout configured", so audit-close (10s) and this
+# to the highest per-hook timeout configured", so a 10s hook and this
 # hook (30s) get 30s TOTAL, not 40 — and the scenario this hook exists for is
 # the 27-worktree cleanup that motivated #527. At ~1s each that sweep dies
 # halfway through, with no signal that it did.
@@ -594,8 +594,8 @@ EOF
 # this hook has exactly one audience for prose, the debug log, and nothing it
 # prints here reaches either the user or the model during the session.
 #
-# The `removed` line is fine there: the deletion already happened and the audit
-# log records it. The KEPT line is not — "these hold work that exists nowhere
+# The `removed` line is fine there: the deletion already happened and it is
+# printed once. The KEPT line is not — "these hold work that exists nowhere
 # else" is the half that protects live work, and it had no reader at all.
 # It is persisted below instead, for the next SessionStart to re-emit.
 if [ -n "$removed" ]; then

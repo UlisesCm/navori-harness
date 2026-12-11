@@ -1,4 +1,4 @@
-# navori:managed start id="managed-drift-watch-base" hash="bcf5372d" version="0.13.1" source="@navori/core"
+# navori:managed start id="managed-drift-watch-base" hash="dec7a2c6" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PostToolUse watcher for managed-block drift (#530), on every tool that can
@@ -123,8 +123,8 @@ set -uo pipefail
 # `Agent|Task`, correct by design).
 COVERED_TOOLS='Bash Edit Write NotebookEdit'
 
-# PostToolUse delivers its payload on stdin; this hook never needed it and the
-# audit recorder does (session_id/cwd), so it is captured rather than ignored.
+# PostToolUse delivers its payload on stdin; it is captured rather than ignored so the
+# hook-input adapter can read its fields.
 payload=$(cat 2>/dev/null) || payload=""
 nv_payload_fields="agent_type cwd hook_event_name permission_mode tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
@@ -151,7 +151,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the

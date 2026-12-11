@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:e3d963d31b9b3b7b35735d4e634b6525e2afd49279271fd4f2cd1d3d4a2b9477 impl=sha256:cb04f3d7cd31c64c8e08de816d6b6c8d6cfe648221517bf0ded1c56702474450
-# navori:managed start id="subagent-no-background-base" hash="04ff39aa" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:03e6ad0a4f77643a56d91d84404824d033013f7679a2451ce731d7442d960d72 impl=sha256:cb04f3d7cd31c64c8e08de816d6b6c8d6cfe648221517bf0ded1c56702474450
+# navori:managed start id="subagent-no-background-base" hash="053cbece" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -109,7 +109,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the

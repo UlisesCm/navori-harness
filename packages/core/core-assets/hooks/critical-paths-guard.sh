@@ -16,7 +16,7 @@
 # or more segments. Registered only when `project.criticalPaths` is non-empty.
 #
 # FAIL-OPEN. No config, an empty or unreadable `criticalPaths`, no resolvable path or repo, a
-# path outside the repo: exit 0 with the reason in the audit log. Best-effort against inertia,
+# path outside the repo: exit 0. Best-effort against inertia,
 # not a sandbox: it reads the config with `sed` (a glob that contains `]` or `"` is not seen).
 # Bash writes to a critical path are out of reach (no path in a command text is trustworthy).
 # Blocking classification (#1117): an edit of a critical path by the main session is hard (the

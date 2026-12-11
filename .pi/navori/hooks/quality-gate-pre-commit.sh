@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:97106497d5f9e3c33165925aac19fb12b172a962d3c14b2e193c2aeff417cf83 impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
-# navori:managed start id="qg-pre-commit-base" hash="0510c5f0" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:217108b093db03980684d7bbb06bfb597054b515540f13377149a76e3f43d006 impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
+# navori:managed start id="qg-pre-commit-base" hash="8c1ed22b" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -64,7 +64,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -528,9 +528,6 @@ navori_gate_probe_hit() {
 }
 
 run_gate() {
-  # The host can kill this process at its hook timeout, before our EXIT trap
-  # records allow/block. Persist a start marker first; audit correlates it with
-  # the terminal record by tool_use_id and reports an unfinished gate.
   echo "[navori] running quality-gate fast: $1" >&2
   # Intended: running the configured qualityGate.fast string is this hook's job (shell-quoted at render time).
   # ast-grep-ignore: no-bash-eval

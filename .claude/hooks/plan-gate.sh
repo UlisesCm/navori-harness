@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:fa4536dc87b75d5b734942f041293695e3d967a1188464e1c54865f6f4afc0b2 impl=sha256:5d398fba62a9d8553e24382803a8469b362e157fc6f73a023ce8046c1c1b7a39
-# navori:managed start id="plan-gate-base" hash="f768ebaa" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:91878acd633e1d83493fa84d5b6b7d23cb52930fa669943877fd0bb6dbe9a63b impl=sha256:5d398fba62a9d8553e24382803a8469b362e157fc6f73a023ce8046c1c1b7a39
+# navori:managed start id="plan-gate-base" hash="aaad81ca" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -65,9 +65,8 @@ fi
 # edited by hand.
 set -uo pipefail
 
-# The payload is captured (not streamed) because two readers need it: the audit
-# recorder below reads `session_id`/`cwd` from it, and `navori plan gate` gets
-# the same bytes re-piped unchanged. A pipe cannot be replayed, so one read.
+# The payload is captured (not streamed) because `navori plan gate` gets the same
+# bytes re-piped unchanged. A pipe cannot be replayed, so one read.
 payload=$(cat 2>/dev/null) || payload=""
 
 nv_payload_fields="hook_event_name permission_mode tool_input.command"
@@ -95,7 +94,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -350,10 +349,6 @@ navori_can_ask() {
   esac
   return 1
 }
-
-# The verdict is resolved in a trap, like `guard-destructive`: every exit below
-# (missing binary, allow, deny, outdated build) is recorded without a call per
-# branch, and the exit code itself stays untouched.
 
 # SHELL FAST PATH (spec 0054 R24, D11, challenge C7). Most spawns are not the
 # implementer (scout, reviewer, scribe…), and the CLI round trip costs ~150 ms to

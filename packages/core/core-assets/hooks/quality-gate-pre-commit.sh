@@ -93,9 +93,6 @@ navori_gate_probe_hit() {
 }
 
 run_gate() {
-  # The host can kill this process at its hook timeout, before our EXIT trap
-  # records allow/block. Persist a start marker first; audit correlates it with
-  # the terminal record by tool_use_id and reports an unfinished gate.
   echo "[navori] running quality-gate fast: $1" >&2
   # Intended: running the configured qualityGate.fast string is this hook's job (shell-quoted at render time).
   # ast-grep-ignore: no-bash-eval
