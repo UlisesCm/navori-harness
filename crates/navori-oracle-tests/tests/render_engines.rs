@@ -498,6 +498,8 @@ fn codex_tree_matches_the_codex_snap_of_golden_render_tree() -> Result<(), Strin
     let input = CodexEngineInput {
         config: &read.data,
         repo_root: &root,
+        cwd: &root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
         catalog: None,
@@ -556,6 +558,8 @@ fn pi_tree_matches_the_pi_snap_of_golden_render_tree() -> Result<(), String> {
     let input = PiEngineInput {
         config: &read.data,
         repo_root: &root,
+        cwd: &root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
     };

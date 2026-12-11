@@ -254,6 +254,15 @@ pub struct PlanOptions {
     /// `options.transform`: rewrites navori's asset text before `{{...}}` interpolation, so the
     /// `project.*` values reach the output verbatim (Pi's vocabulary adapter).
     pub transform: Option<fn(&str) -> String>,
+    /// How a monorepo with workspaces is treated; [`WorkspaceMode::Refuse`] delegates it.
+    pub workspaces: crate::render::monorepo::WorkspaceMode,
+    /// `options.monorepoContext`: where the workspace being rendered sits (`None` for the root).
+    pub monorepo_context: Option<crate::render::monorepo::MonorepoContext>,
+    /// `options.harnessScope`: how much of the harness a workspace target writes (`None` is
+    /// `full`, which the root render always is).
+    pub harness_scope: Option<crate::render::workspace_skills::WorkspaceHarness>,
+    /// `options.workspaceSkills`: the skills this target no longer writes (spec 0043).
+    pub workspace_skills: Option<crate::render::workspace_skills::WorkspaceSkillsOption>,
 }
 
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {

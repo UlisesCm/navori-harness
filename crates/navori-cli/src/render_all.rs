@@ -5,7 +5,7 @@
 //!
 //! 1. **Silent pre-pass.** The registry is read and, with `--prune`, the post-prune list is
 //!    *computed* (not written). Every listed repo that exists and has a config is admitted like a
-//!    single-repo `render` and planned in preview. A repo with enabled monorepo workspaces, a
+//!    single-repo `render` and planned in preview. A monorepo with `workspaceHarness: root`, a
 //!    config the native cannot reproduce (including one the TS would report as zod-invalid), a
 //!    delegating plan, an unusable `HOME` or an unmodeled registry hands the WHOLE run to the TS
 //!    before any output or effect. Missing repos and repos without a config are rows, not
@@ -33,11 +33,13 @@ use navori_core::js_json::{JsObject, JsValue};
 use navori_core::manifest::Command;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{RenderOptions, RenderPlan, plan_render};
+use navori_core::render::monorepo::WorkspaceMode;
 use navori_core::render::report::{Clack, status_symbol, written};
 use navori_core::workspace::repo_registry::{Entry, RepoRegistry};
 
 use crate::render::{
-    Admitted, RenderArgs, admit, apply_render, config_name, configured_engines, home, parse_flags,
+    Admitted, RenderArgs, admit_with, apply_render, config_name, configured_engines, home,
+    parse_flags,
 };
 use crate::{Outcome, clack};
 
@@ -165,26 +167,39 @@ fn row_of(name: &str, plan: &RenderPlan, preview: bool) -> Row {
             }
         }
     };
-    if let Some(claude) = &plan.claude {
-        for (id, status) in &claude.claude_md_entries {
+    // The root's Claude engine and other engines, then each workspace's, in the TS's walk order.
+    let scopes: Vec<_> = std::iter::once((plan.claude.as_ref(), plan.extra_engines.as_slice()))
+        .chain(
+            plan.workspaces
+                .iter()
+                .map(|ws| (ws.claude.as_ref(), ws.extra_engines.as_slice())),
+        )
+        .collect();
+    // `allEntries`: every scope's CLAUDE.md blocks come before any engine file.
+    for (claude, _) in &scopes {
+        for (id, status) in claude.iter().flat_map(|c| &c.claude_md_entries) {
             if status.as_str() != "unchanged" {
                 changed.push((id.clone(), status.as_str().to_owned()));
             }
         }
-        for (path, status) in written(claude) {
-            if path != "CLAUDE.md" {
-                engine_files.push((path.to_owned(), status.to_owned()));
-            }
-        }
-        warn(&claude.warnings);
     }
-    for engine in &plan.extra_engines {
-        for (path, status) in engine.written() {
-            if path != "CLAUDE.md" {
-                engine_files.push((path.to_owned(), status.to_owned()));
+    for (claude, extra_engines) in scopes {
+        if let Some(claude) = claude {
+            for (path, status) in written(claude) {
+                if path != "CLAUDE.md" {
+                    engine_files.push((path.to_owned(), status.to_owned()));
+                }
             }
+            warn(&claude.warnings);
         }
-        warn(engine.warnings());
+        for engine in extra_engines {
+            for (path, status) in engine.written() {
+                if path != "CLAUDE.md" {
+                    engine_files.push((path.to_owned(), status.to_owned()));
+                }
+            }
+            warn(engine.warnings());
+        }
     }
     changed.extend(engine_files.into_iter().filter(|(_, s)| s != "unchanged"));
     let status = if plan.has_pending_writes() {
@@ -357,10 +372,12 @@ fn prepare(entry: &Entry, manifest_entry: &Command, force: bool) -> Option<Prepa
         apply: false,
         force,
         prune: false,
+        workspace: None,
     };
-    let Admitted { config, .. } = admit(args, manifest_entry)?;
+    let Admitted { config, .. } = admit_with(args, manifest_entry, true)?;
     let options = RenderOptions {
         force,
+        workspaces: WorkspaceMode::Full,
         ..RenderOptions::default()
     };
     let plan = plan_render(&DiskView(root), &config, root, &options).ok()?;
@@ -468,6 +485,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
     }
     let options = RenderOptions {
         force: flags.force,
+        workspaces: WorkspaceMode::Full,
         ..RenderOptions::default()
     };
     // ONE store for the batch: its counter keeps two repos with the same directory name apart.

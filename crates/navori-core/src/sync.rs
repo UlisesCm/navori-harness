@@ -34,8 +34,8 @@ use crate::render::claude::ClaudeEnginePlan;
 use crate::render::codex_hooks::codex_hook_extension_target;
 use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
 use crate::render::command::{
-    Apply, RenderError, RenderOptions, TargetPlan, append_codex_trust_hints, commit_target,
-    plan_target,
+    Apply, RenderError, RenderOptions, TargetPlan, TargetScope, append_codex_trust_hints,
+    commit_target, plan_target,
 };
 use crate::render::context::Lang;
 use crate::render::plugins::load_enabled_plugins;
@@ -222,7 +222,7 @@ fn plan(
         force_ids,
         ..RenderOptions::default()
     };
-    plan_target(view, config, repo_root, &options)
+    plan_target(view, config, &TargetScope::root(repo_root), &options)
 }
 
 /// `countTargetWrites(plan)`.
@@ -670,7 +670,8 @@ fn apply_pass(
         files_backup = committed.backup_path.map(|p| p.display().to_string());
         real_writes += committed.real_writes;
     }
-    let (claude_backup, engine_writes) = commit_target(apply, repo_root, &mut target, lang)?;
+    let (claude_backup, engine_writes) =
+        commit_target(apply, &TargetScope::root(repo_root), &mut target, lang)?;
     real_writes += engine_writes;
     let backups = claude_backup
         .map(|path| ("claude".to_owned(), path))

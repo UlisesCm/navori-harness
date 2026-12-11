@@ -964,6 +964,53 @@ pub fn render_lang_fallback(lang: Lang, list: &str) -> String {
     }
 }
 
+/// `render.rootLabel`: the same word in both languages.
+pub const RENDER_ROOT_LABEL: &str = "root";
+
+/// `render.workspaceLabel`: the same word in both languages.
+pub const RENDER_WORKSPACE_LABEL: &str = "workspace";
+
+/// `render.langFallbackWs(ws, list)`.
+#[must_use]
+pub fn render_lang_fallback_ws(lang: Lang, workspace: &str, list: &str) -> String {
+    format!("[{workspace}] {}", render_lang_fallback(lang, list))
+}
+
+/// `sync.workspaceRequiresMonorepo`.
+#[must_use]
+pub const fn workspace_requires_monorepo(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "--workspace requiere un monorepo con workspaces declarados; este config no tiene. Corre 'navori scan' primero."
+        }
+        Lang::En => {
+            "--workspace requires a monorepo with declared workspaces; this config has none. Run 'navori scan' first."
+        }
+    }
+}
+
+/// `sync.workspaceNotFound(name, known)`.
+#[must_use]
+pub fn workspace_not_found(lang: Lang, name: &str, known: &str) -> String {
+    match lang {
+        Lang::Es => format!("Workspace '{name}' no encontrado. Conocidos: {known}"),
+        Lang::En => format!("Workspace '{name}' not found. Known: {known}"),
+    }
+}
+
+/// `render.orphanedWorkspaces(count, list)`.
+#[must_use]
+pub fn render_orphaned_workspaces(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Workspaces declarados en config pero ausentes en disco ({count}) \u{2014} no se renderizaron (evita resucitar dirs borrados). Corre 'navori scan' o quita del config:\n{list}"
+        ),
+        Lang::En => format!(
+            "Workspaces declared in config but missing on disk ({count}) \u{2014} not rendered (avoids resurrecting deleted dirs). Run 'navori scan' or remove them from config:\n{list}"
+        ),
+    }
+}
+
 /// `render.downgradeWarning({ count, newest, ids })`.
 #[must_use]
 pub fn render_downgrade_warning(lang: Lang, count: usize, newest: &str, ids: &str) -> String {
@@ -5315,5 +5362,157 @@ impl Add {
             "revisa que el directorio de instalación esté en tu PATH.",
             "check that the install directory is on your PATH.",
         )
+    }
+}
+
+/// `blocks.monorepo.rootHeading` and `rootIntro(tool)` and `workspacesLead`.
+#[must_use]
+pub fn monorepo_root_block(lang: Lang, tool: &str) -> (&'static str, String, &'static str) {
+    match lang {
+        Lang::Es => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "Este repo es un monorepo `{tool}`. El código real vive en los workspaces, cada uno con su propio harness (`CLAUDE.md` + `.claude/`). Al orquestar, **enruta cada tarea al workspace dueño** y trabaja desde su `CLAUDE.md`, no desde aquí."
+            ),
+            "Workspaces:",
+        ),
+        Lang::En => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "This repo is a `{tool}` monorepo. The real code lives in the workspaces, each with its own harness (`CLAUDE.md` + `.claude/`). When orchestrating, **route each task to the owning workspace** and work from its `CLAUDE.md`, not from here."
+            ),
+            "Workspaces:",
+        ),
+    }
+}
+
+/// `blocks.monorepo` of a workspace under `workspaceHarness: "full"`: the heading, the intro, the
+/// siblings' lead, the "only workspace" line and the scoped-task hint.
+#[must_use]
+pub fn monorepo_workspace_block(
+    lang: Lang,
+    name: &str,
+    path: &str,
+    tool: &str,
+) -> (String, String, &'static str, &'static str, String) {
+    let heading = format!("## Monorepo \u{2014} workspace `{name}`");
+    match lang {
+        Lang::Es => (
+            heading,
+            format!(
+                "Eres el workspace **`{name}`** (`{path}`) de un monorepo `{tool}`. Tienes tu propio harness (este `CLAUDE.md` + `.claude/`); la config raíz y los archivos transversales (`turbo.json`, `pnpm-workspace.yaml`, tsconfig/eslint base) viven en la raíz del repo."
+            ),
+            "Workspaces hermanos \u{2014} no los edites desde aquí; el trabajo en un hermano se hace desde su propio harness:",
+            "Por ahora es el único workspace declarado.",
+            format!(
+                "Corre tareas acotadas con `--filter={name}`. No importes el código de un hermano por ruta relativa; consúmelo como paquete (`workspace:*`)."
+            ),
+        ),
+        Lang::En => (
+            heading,
+            format!(
+                "You are the **`{name}`** workspace (`{path}`) of a `{tool}` monorepo. You have your own harness (this `CLAUDE.md` + `.claude/`); the root config and cross-cutting files (`turbo.json`, `pnpm-workspace.yaml`, base tsconfig/eslint) live at the repo root."
+            ),
+            "Sibling workspaces \u{2014} don't edit them from here; work on a sibling happens from its own harness:",
+            "For now it's the only declared workspace.",
+            format!(
+                "Run scoped tasks with `--filter={name}`. Don't import a sibling's code by relative path; consume it as a package (`workspace:*`)."
+            ),
+        ),
+    }
+}
+
+/// `workspaceTrimmed`: files a `minimal` render removed from a workspace.
+#[must_use]
+pub fn workspace_trimmed(lang: Lang, workspace: &str, removed: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} archivo(s) retirados \u{2014} el workspace hereda agentes, hooks y settings de la ra\u{ed}z"
+        ),
+        Lang::En => format!(
+            "{workspace}: {removed} file(s) removed \u{2014} the workspace inherits agents, hooks and settings from the root"
+        ),
+    }
+}
+
+/// `workspaceTrimmedKept`: files in a trimmed path that navori did not write.
+#[must_use]
+pub fn workspace_trimmed_kept(lang: Lang, workspace: &str, kept: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {kept} archivo(s) conservados por no ser de navori \u{2014} rev\u{ed}salos, son tuyos"
+        ),
+        Lang::En => format!(
+            "{workspace}: {kept} file(s) kept because navori did not write them \u{2014} review them, they are yours"
+        ),
+    }
+}
+
+/// `workspaceSkillsTrimmed`: skill copies a workspace no longer writes.
+#[must_use]
+pub fn workspace_skills_trimmed(
+    lang: Lang,
+    workspace: &str,
+    removed: usize,
+    kept: usize,
+) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} skill(s) duplicadas de la ra\u{ed}z quitadas, {kept} conservadas"
+        ),
+        Lang::En => {
+            format!("{workspace}: {removed} skill(s) duplicated from the root removed, {kept} kept")
+        }
+    }
+}
+
+/// `blocks.monorepo.livesAtRoot`: the line a `root` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_lives_at_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace solo tiene su archivo de contexto: **las skills, los agentes, los hooks y la configuraci\u{f3}n viven en la ra\u{ed}z del repo** y se cargan desde all\u{ed}, no falta nada. Arranca Claude Code desde la ra\u{ed}z. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace holds only its context file: **the skills, agents, hooks and configuration live at the repo root** and load from there, nothing is missing. Start Claude Code from the root. Don't copy them back."
+        }
+    }
+}
+
+/// `blocks.monorepo.ownGate`: the workspace's own gate commands, named when they differ.
+#[must_use]
+pub fn monorepo_own_gate(lang: Lang, fast: Option<&str>, full: Option<&str>) -> String {
+    let (lead, fast_word, full_word) = match lang {
+        Lang::Es => (
+            "El gate de calidad de este workspace difiere del de la ra\u{ed}z, y las skills de la ra\u{ed}z mencionan el de la ra\u{ed}z. Para este workspace usa: ",
+            "r\u{e1}pido",
+            "completo",
+        ),
+        Lang::En => (
+            "This workspace's quality gate differs from the root's, and the root's skills mention the root's. For this workspace use: ",
+            "fast",
+            "full",
+        ),
+    };
+    let parts: Vec<String> = [(fast_word, fast), (full_word, full)]
+        .into_iter()
+        .filter_map(|(word, cmd)| {
+            cmd.filter(|c| !c.is_empty())
+                .map(|c| format!("{word} `{c}`"))
+        })
+        .collect();
+    format!("{lead}{}.", parts.join(", "))
+}
+
+/// `blocks.monorepo.inheritsFromRoot`: the line a `minimal` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_inherits_from_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace tiene su `CLAUDE.md` y sus skills; **los agentes, los hooks y los permisos son los de la ra\u{ed}z del repo**, no falta nada. Es deliberado: el motor los descubre hacia arriba desde donde arranca la sesi\u{f3}n, as\u{ed} que una copia aqu\u{ed} nunca se leer\u{ed}a. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace has its `CLAUDE.md` and its skills; **the agents, hooks and permissions are the repo root's**, nothing is missing. It is deliberate: the engine discovers them by walking up from where the session started, so a copy here would never be read. Don't copy them back."
+        }
     }
 }
