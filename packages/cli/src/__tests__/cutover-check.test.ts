@@ -225,10 +225,10 @@ describe("cutover-check (spec 0062 T8)", () => {
       expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
     }
     const sync = manifest.commands.find((c) => c.path.join(" ") === "sync");
-    expect(sync?.flags).toContain("interactive");
-    // --workspace is still debt: transitional, not permanent
+    expect(sync?.flags).toEqual(expect.arrayContaining(["interactive", "workspace"]));
+    // --workspace is native since 0078 E2: sync owes nothing to the TS.
     const debt = areas.TRANSITIONAL_DELEGATION.commands.find((c) => c.path.join(" ") === "sync");
-    expect(debt?.flags).toEqual(["workspace"]);
+    expect(debt).toBeUndefined();
   });
 
   // Covers: R20 (enmienda: hooks shell permanentes)

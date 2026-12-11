@@ -21,6 +21,14 @@ interface SurfaceCase {
 const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "index.js");
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as { cases: SurfaceCase[] };
 
+/**
+ * Commands that left the TypeScript CLI (they run from the frozen `navori-legacy` and the Rust
+ * binary). The golden keeps them because `crates/navori-cli` checks its parser against it, and the
+ * cases that print the whole command list (`--help`, unknown command) differ by design.
+ */
+const LEFT_TS = new Set(["master", "codex", "workspace", "ticket", "registry"]);
+const PRINTS_COMMAND_LIST = new Set(["--help", "no-such-command"]);
+
 describe("cli surface", () => {
   // Covers: R15
   it("la superficie del CLI coincide con el golden de la base", () => {
@@ -28,6 +36,9 @@ describe("cli surface", () => {
     try {
       const mismatches: string[] = [];
       for (const expected of golden.cases) {
+        const first = expected.args[0] ?? "";
+        if (LEFT_TS.has(first) || (expected.args.length === 1 && PRINTS_COMMAND_LIST.has(first)))
+          continue;
         const actual = runSurface(dist, expected.args, home);
         if (JSON.stringify(actual) !== JSON.stringify(expected)) {
           mismatches.push(`navori ${expected.args.join(" ")}`);

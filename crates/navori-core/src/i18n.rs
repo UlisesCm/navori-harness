@@ -1982,6 +1982,55 @@ impl Doctor {
         }
     }
 
+    /// `doctor.retiredPluginDeclaredRow`.
+    #[must_use]
+    pub fn retired_plugin_declared_row(self, id: &str, removed_in: &str) -> String {
+        if self.es() {
+            format!("{id}: plugin retirado de navori ({removed_in}); quítalo de navori.config.json")
+        } else {
+            format!(
+                "{id}: plugin retired from navori ({removed_in}); remove it from navori.config.json"
+            )
+        }
+    }
+
+    /// `doctor.retiredPluginAssetRow`: `reason` is why render keeps it, `None` when it removes it.
+    #[must_use]
+    pub fn retired_plugin_asset_row(self, reason: Option<&str>) -> String {
+        match (reason, self.es()) {
+            (None, true) => {
+                "— script de un plugin retirado (se borra en el próximo 'render --apply')"
+                    .to_owned()
+            }
+            (None, false) => {
+                "— retired plugin script (removed on the next 'render --apply')".to_owned()
+            }
+            (Some(reason), true) => {
+                format!("— script de un plugin retirado, se conserva: {reason}")
+            }
+            (Some(reason), false) => format!("— retired plugin script, kept: {reason}"),
+        }
+    }
+
+    /// `doctor.retiredPluginReferenceRow`.
+    #[must_use]
+    pub fn retired_plugin_reference_row(self, script: &str, script_missing: bool) -> String {
+        match (script_missing, self.es()) {
+            (true, true) => format!(
+                "— llama a {script}, que ya no existe: este hook va a fallar; quita la llamada"
+            ),
+            (true, false) => format!(
+                "— calls {script}, which no longer exists: this hook will fail; remove the call"
+            ),
+            (false, true) => format!(
+                "— llama a {script} (plugin retirado); por eso se conserva el script; apunta el hook a tu propio comando"
+            ),
+            (false, false) => format!(
+                "— calls {script} (retired plugin); that is why the script is kept; point the hook at your own command"
+            ),
+        }
+    }
+
     /// `doctor.retiredPluginBlockRow`.
     #[must_use]
     pub fn retired_plugin_block_row(self, a: &str) -> String {
@@ -2569,6 +2618,110 @@ impl Doctor {
             format!(
                 ".mcp.json incoherent with the plugin's manifest ({a}) — this checkout drifted; run 'navori render --apply' to regenerate it:\n{b}"
             )
+        }
+    }
+
+    /// `doctor.tgrepIndexStale`.
+    #[must_use]
+    pub fn tgrep_index_stale(self, age: &str, root_path: &str) -> String {
+        if self.es() {
+            format!(
+                "El índice de tgrep se actualizó hace {age} y no hay servidor corriendo: las búsquedas responden desde ese snapshot congelado, no desde el árbol actual. Corre 'tgrep serve {root_path}' para mantenerlo al día."
+            )
+        } else {
+            format!(
+                "The tgrep index was last updated {age} ago and no server is running: searches are answering from that frozen snapshot, not the current tree. Run 'tgrep serve {root_path}' to keep it fresh."
+            )
+        }
+    }
+
+    /// `doctor.codegraphIndexDrift`.
+    #[must_use]
+    pub fn codegraph_index_drift(self, built: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "El índice de codegraph fue construido con el motor {built}, pero el binario instalado es {current}. Corre 'codegraph index' para reconstruirlo con el motor actual."
+            )
+        } else {
+            format!(
+                "The codegraph index was built with engine {built}, but the installed binary is {current}. Run 'codegraph index' to rebuild it with the current engine."
+            )
+        }
+    }
+
+    /// `doctor.codegraphWiring`.
+    #[must_use]
+    pub fn codegraph_wiring(self, n: &str, lines: &str) -> String {
+        if self.es() {
+            format!(
+                "Cableado de codegraph incompleto ({n}) — mídelo solo cuando esté completo:\n{lines}"
+            )
+        } else {
+            format!(
+                "Codegraph wiring incomplete ({n}) — measure it only once it is complete:\n{lines}"
+            )
+        }
+    }
+
+    /// `doctor.codegraphDefaultPolicy`.
+    #[must_use]
+    pub fn codegraph_default_policy(self, evidence: &str) -> String {
+        if self.es() {
+            format!(
+                "Codegraph ya no se activa en instalaciones nuevas con --full tras T31. Tu configuración actual no cambió; es opt-in. Evidencia: {evidence}"
+            )
+        } else {
+            format!(
+                "Codegraph is no longer enabled by new --full installs after T31. Your current configuration is unchanged; it is opt-in. Evidence: {evidence}"
+            )
+        }
+    }
+
+    /// `doctor.codegraphIndexRow`.
+    #[must_use]
+    pub fn codegraph_index_row(self, state: &str) -> String {
+        if self.es() {
+            format!("— índice: {state}; corre 'codegraph init' o 'codegraph sync' tú mismo")
+        } else {
+            format!("— index: {state}; run 'codegraph init' or 'codegraph sync' yourself")
+        }
+    }
+
+    /// `doctor.codegraphNoGrantRow`.
+    #[must_use]
+    pub fn codegraph_no_grant_row(self) -> &'static str {
+        self.pick(
+            "— ningún agente tiene mcp__codegraph__codegraph_explore en sus tools",
+            "— no agent carries mcp__codegraph__codegraph_explore in its tools",
+        )
+    }
+
+    /// `doctor.codegraphUngrantedRow`.
+    #[must_use]
+    pub fn codegraph_ungranted_row(self, agents: &str) -> String {
+        if self.es() {
+            format!("— sin permiso para llamar a codegraph: {agents}")
+        } else {
+            format!("— no permission to call codegraph: {agents}")
+        }
+    }
+
+    /// `doctor.codegraphProjectPathRuleRow`.
+    #[must_use]
+    pub fn codegraph_project_path_rule_row(self) -> &'static str {
+        self.pick(
+            "— el bloque de enrutamiento inyectado no menciona la regla de projectPath",
+            "— the injected routing block does not state the projectPath rule",
+        )
+    }
+
+    /// `doctor.mcpCoherenceUnparseable`.
+    #[must_use]
+    pub fn mcp_coherence_unparseable(self, a: &str) -> String {
+        if self.es() {
+            format!("— .mcp.json no parsea: {a}")
+        } else {
+            format!("— .mcp.json doesn't parse: {a}")
         }
     }
 
@@ -3819,6 +3972,48 @@ impl Doctor {
         self.pick(
             "Vive en un subdirectorio que el config no declara como workspace, así que el render nunca entra ahí. Decláralo en 'monorepo.workspaces' o bórralo.",
             "It lives in a subdirectory the config does not declare as a workspace, so the render never goes there. Declare it in 'monorepo.workspaces' or delete it.",
+        )
+    }
+
+    /// `staleHarnessExplanation(h, td)`.
+    #[must_use]
+    pub fn stale_harness_explanation(
+        self,
+        reason: crate::diagnose::doctor_assets::StaleReason,
+        path: &str,
+    ) -> &'static str {
+        use crate::diagnose::doctor_assets::StaleReason;
+        if reason == StaleReason::UndeclaredWorkspace {
+            return self.stale_harness_undeclared();
+        }
+        if path.ends_with("/.claude/scripts") {
+            self.pick(
+                "Sobró del recorte por workspace. navori no lo borra porque un script de plugin no lleva marca de autoría y navori nunca borra lo que no puede probar que escribió: bórralo tú una vez, no vuelve a aparecer.",
+                "Left over from the per-workspace trim. navori does not delete it because a plugin script carries no authorship mark, and navori never deletes what it cannot prove it wrote: remove it once and it will not come back.",
+            )
+        } else {
+            self.pick(
+                "Este workspace corre bajo `workspaceHarness: \"root\"`: desde la raíz nada de esto se lee. `navori render --apply` quita lo que navori escribió sin cambios; lo demás es tuyo — muévelo a la raíz o bórralo.",
+                "This workspace runs under `workspaceHarness: \"root\"`: nothing here is read from the root. `navori render --apply` removes what navori wrote untouched; the rest is yours — move it to the root or delete it.",
+            )
+        }
+    }
+
+    /// `doctor.workspaceFullTitle`.
+    #[must_use]
+    pub fn workspace_full_title(self) -> &'static str {
+        self.pick(
+            "Workspaces con harness completo:",
+            "Workspaces with the full harness:",
+        )
+    }
+
+    /// `doctor.workspaceFullNote`.
+    #[must_use]
+    pub fn workspace_full_note(self) -> &'static str {
+        self.pick(
+            "Bajo `workspaceHarness: \"full\"` cada workspace lleva hooks, agentes, settings y `.mcp.json` propios, y Claude Code no los usa si la sesión arranca en la raíz. Si arrancas siempre desde la raíz, `\"root\"` (o el default `\"minimal\"`) los quita. Es informativo: no cambia el veredicto.",
+            "Under `workspaceHarness: \"full\"` each workspace carries its own hooks, agents, settings and `.mcp.json`, and Claude Code does not use them when the session starts at the root. If you always start from the root, `\"root\"` (or the default `\"minimal\"`) removes them. Informational: it does not change the verdict.",
         )
     }
 

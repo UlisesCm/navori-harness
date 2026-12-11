@@ -72,6 +72,22 @@ describe("runPlanStatus", () => {
     expect(out.stderr).toMatch(/S2 sin guion/);
   });
 
+  it("reports a mark outside the plan as an orphan mark", () => {
+    git(repo, "commit", "-q", "--allow-empty", "-m", "[S9] extra");
+    git(repo, "push", "-q", "origin", "qa");
+    const out = runPlanStatus(repo, { fetch: false });
+    expect(out.stderr).toContain("S9: marca huérfana");
+  });
+
+  it("hasScript reads spec.md inside a directory spec (no EISDIR)", () => {
+    const file = join(repo, "specs", "_plan", "PLAN.md");
+    writeFileSync(file, PLAN.replace("specs/s1/spec.md", "specs/s1"));
+    const out = runPlanStatus(repo, { qa: true, fetch: false });
+    expect(out.code).toBe(0);
+    expect(out.stderr).not.toContain("S1 sin guion");
+    expect(out.stderr).toContain("S2 sin guion");
+  });
+
   it("--line is one local line with the counts, open rejection tasks and no fetch", () => {
     git(repo, "remote", "set-url", "origin", join(repo, "no-such-remote"));
     const out = runPlanStatus(repo, { line: true, fetch: true });
