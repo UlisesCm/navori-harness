@@ -103,6 +103,7 @@ const ARGVS: &[&[&str]] = &[
     &["--stop", "sess-1"],
 ];
 
+// Divergence: audit-retired-stub
 #[test]
 fn any_argv_exits_one_with_one_stderr_line_and_touches_nothing() -> TestResult {
     let dir = scratch("retired-audit-argv")?;
@@ -473,5 +474,16 @@ fn audit_as_an_argument_of_another_command_is_not_the_stub() -> TestResult {
             "{argv:?}: {stderr:?}"
         );
     }
+    Ok(())
+}
+
+// Divergence: autonomy-help-roots
+#[test]
+fn the_root_help_no_longer_lists_audit() -> TestResult {
+    let (code, stdout, _, reached) = run_argv("retired-audit-root-help", &["--help"])?;
+    assert_eq!(code, Some(0));
+    assert!(!reached, "the root help reached the TS");
+    assert!(stdout.contains("|receipt|"), "{stdout}");
+    assert!(!stdout.contains("|audit|"), "{stdout}");
     Ok(())
 }

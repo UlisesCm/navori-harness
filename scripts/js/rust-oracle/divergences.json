@@ -68,13 +68,28 @@
     "id": "autonomy-help-roots",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have.",
+    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have, and no longer lists navori audit, retired after the pin (#2029).",
     "kind": "cli",
     "cases": {
-      "surface:--help": "sha256:3f7ef3b5d79a4aa2fe3e3cb7932be92235678f932f26fd3923febea7f01a5909"
+      "surface:--help": "sha256:ae52619f87d05751d00dd6237cf7f44e6bce72625712d1bb2998e8c8c4b6ce44"
     },
     "rustTests": [
-      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have"
+      "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have",
+      "crates/navori-cli/tests/retired_audit.rs::the_root_help_no_longer_lists_audit"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "audit-retired-stub",
+    "ref": "#2029",
+    "introducedBy": "986f508c998bfda6b6772495ac4f80c0d30c9db7",
+    "reason": "navori audit was retired after the pin: any argv, --help included, exits 1 with one stderr line naming the retirement. The pinned TS still prints the audit help.",
+    "kind": "cli",
+    "cases": {
+      "surface:audit_--help": "sha256:8e202d2d01b55f34493ff082b9d3545660051090f43707e10a4180c01daf33ad"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/retired_audit.rs::any_argv_exits_one_with_one_stderr_line_and_touches_nothing"
     ],
     "rustOnly": true
   },
