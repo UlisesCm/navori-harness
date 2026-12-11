@@ -103,7 +103,8 @@ export function initWithFrozenCli(args: readonly string[], env: NodeJS.ProcessEn
 
 /**
  * Runs one CLI command the way a suite that drives the built CLI needs it after `init` left this
- * package's TS: `init` goes through {@link initWithFrozenCli}, any other command runs `currentCli`.
+ * package's TS: `init` goes through {@link initWithFrozenCli}, `render` runs the Rust binary
+ * ({@link RUST_BIN}) and any other command runs `currentCli`.
  *
  * @param currentCli Absolute path of the built CLI (`dist/index.js`).
  * @param args The command and its arguments.
@@ -116,7 +117,10 @@ export function runCliWithFrozenInit(
   env: NodeJS.ProcessEnv,
 ): InitResult {
   if (args[0] === "init") return initWithFrozenCli(args.slice(1), env);
-  const r = spawnSync(process.execPath, [currentCli, ...args], { encoding: "utf-8", env });
+  const r =
+    args[0] === "render"
+      ? spawnSync(RUST_BIN, args, { encoding: "utf-8", env })
+      : spawnSync(process.execPath, [currentCli, ...args], { encoding: "utf-8", env });
   const stdout = r.stdout ?? "";
   const stderr = r.stderr ?? "";
   return { status: r.status ?? -1, stdout, stderr, combined: stdout + stderr };
@@ -129,13 +133,27 @@ export interface RenderFileEntry {
   reason?: string;
 }
 
+/** One engine's result inside `render --json`. */
+export interface RenderEngineJson {
+  engine: string;
+  written: RenderFileEntry[];
+  skipped: RenderFileEntry[];
+  warnings?: string[];
+}
+
 /** The part of `render --json` the suites read; the binary reports more. */
 export interface RenderJson {
   ok: boolean;
   reason?: string;
   mode?: string;
   root?: { written: RenderFileEntry[]; skipped: RenderFileEntry[] };
-  extraEngines?: { engine: string; written: RenderFileEntry[]; skipped: RenderFileEntry[] }[];
+  extraEngines?: RenderEngineJson[];
+  /** One entry per rendered workspace of a monorepo (`name` is the declared workspace name). */
+  workspaces?: { name: string; extraEngines?: RenderEngineJson[] }[];
+  /** True when the run (a preview) found something to write, update or remove. */
+  pending?: boolean;
+  /** The harness `.gitignore` block result; null when `gitignoreHarness` is `off`. */
+  gitignore?: { path: string; status: string } | null;
   prunedEngineOutputs?: string[];
   prunedBackupPath?: string;
   keptEngineOutputs?: { path: string; reason: string }[];

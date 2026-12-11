@@ -1,6 +1,4 @@
 import { describe, it, expect } from "vitest";
-import { formatDowngradeWarning } from "../../commands/render.ts";
-import type { UpdateAvailable } from "../render/render-plan.ts";
 import {
   t,
   tc,
@@ -220,30 +218,5 @@ describe("i18n — command catalog (tc)", () => {
     // Locale actually differentiates the copy (not a shared fallback).
     expect(tc("es").doctor.codexProjectUntrusted).toContain("no es de confianza");
     expect(tc("en").doctor.codexProjectUntrusted).toContain("isn't trusted");
-  });
-});
-
-describe("formatDowngradeWarning — localization (#284)", () => {
-  const downgrades: UpdateAvailable[] = [
-    { id: "formato-respuesta", source: "core", fromVersion: "9.9.9", toVersion: "1.0.0" },
-  ];
-
-  it("returns null when there is nothing to warn about", () => {
-    expect(formatDowngradeWarning([])).toBeNull();
-    expect(formatDowngradeWarning([], "en")).toBeNull();
-  });
-
-  it("localizes to the repo language (was hardcoded to DEFAULT_LANG in update)", () => {
-    const en = formatDowngradeWarning(downgrades, "en");
-    const es = formatDowngradeWarning(downgrades, "es");
-    expect(en).toContain("Your CLI is behind the repo");
-    expect(es).toContain("Tu CLI está detrás del repo");
-    expect(en).not.toContain("Tu CLI está detrás del repo");
-  });
-
-  it("defaults to Spanish (DEFAULT_LANG) when no lang is passed", () => {
-    // Guards the update.ts regression the other way: the default must stay es so
-    // an es repo that omits the arg is unaffected.
-    expect(formatDowngradeWarning(downgrades)).toContain("Tu CLI está detrás del repo");
   });
 });

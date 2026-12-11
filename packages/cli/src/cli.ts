@@ -14,7 +14,6 @@ export const main = defineCommand({
     description: "Multi-agent harness + SDD scaffolder",
   },
   subCommands: {
-    render: () => import("./commands/render.ts").then((m) => m.renderCommand),
     dominio: () => import("./commands/dominio.ts").then((m) => m.dominioCommand),
     tools: () => import("./commands/tools.ts").then((m) => m.toolsCommand),
     gate: () => import("./commands/gate.ts").then((m) => m.gateCommand),

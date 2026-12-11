@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { initWithFrozenCli, RUST_BIN } from "./helpers/frozen-cli.ts";
+import { FROZEN_CLI, initWithFrozenCli, RUST_BIN } from "./helpers/frozen-cli.ts";
 
 /**
  * #421 — the harness-mirror drift guard (`bun check:render` → this repo's
@@ -72,8 +72,10 @@ const runBin = (args: string[]): RunResult => {
     combined: (r.stdout ?? "") + (r.stderr ?? ""),
   };
 };
+// The binary delegates a render that fails (no config, ...) to the TS CLI, and `dist` has no `render`
+// any more: point it at the frozen CLI, the one the packaged binary falls back to.
 const runCheck = (repo: string, env: NodeJS.ProcessEnv = {}): RunResult =>
-  run(CHECK_SCRIPT, ["--cwd", repo], env);
+  run(CHECK_SCRIPT, ["--cwd", repo], { NAVORI_TS_CLI: FROZEN_CLI, ...env });
 
 /** Run fixture Git operations without inheriting a host checkout or index. */
 function fixtureGit(repo: string, args: string[]): void {

@@ -31,6 +31,7 @@ const LEFT_TS = new Set([
   "remove",
   "adopt",
   "sync",
+  "render",
   "master",
   "codex",
   "workspace",

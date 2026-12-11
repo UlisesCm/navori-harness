@@ -9,21 +9,17 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
-import { initWithFrozenCli } from "./helpers/frozen-cli.ts";
+import { initWithFrozenCli, RUST_BIN } from "./helpers/frozen-cli.ts";
 
 /**
- * Spec 0064 (4a) happy path against the BUILT binary: the layered `AGENTS.md`, the
+ * Spec 0064 (4a) happy path against the Rust binary (`render` is retired from the TS): the layered `AGENTS.md`, the
  * `claude-apendice` block in `CLAUDE.md`, Pi's parent-only `.pi/navori/orchestrator.md`, and the
  * guarantee that the user's own text survives render, prune and restore.
  *
  * Assertions use stable markers (file contents, `--json` shape), never full stdout snapshots.
  */
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLI = resolve(__dirname, "..", "..", "dist", "index.js");
 
 /** Throwaway HOME: keeps the registry AND the backup store away from the developer's real ones. */
 const E2E_HOME = mkdtempSync(join(tmpdir(), "navori-layers-home-"));
@@ -42,7 +38,7 @@ interface CliResult {
 }
 
 function run(args: string[]): CliResult {
-  const r = spawnSync("node", [CLI, ...args], {
+  const r = spawnSync(RUST_BIN, args, {
     encoding: "utf-8",
     env: { ...process.env, HOME: E2E_HOME, NO_COLOR: "1", NAVORI_BACKUP_ROOT: BACKUP_ROOT },
   });

@@ -26,17 +26,9 @@ const DYNAMIC_IMPORT = /\bimport\(\s*["'`]\.\/([^"'`]+\.js)["'`]\s*\)/g;
  */
 const KNOWN_COUPLINGS = new Set([
   "init -> doctor",
-  "init -> render",
-  "add -> render",
   "update -> refresh",
-  "update -> render",
-  "refresh -> render",
-  "doctor -> render",
   "status -> doctor",
-  "status -> render",
-  "workspace -> render",
   "handoff -> receipt",
-  "master -> render",
 ]);
 
 /** Prefer actual command names, then resolve the bundler's numeric collision suffixes. */
