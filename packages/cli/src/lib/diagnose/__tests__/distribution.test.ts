@@ -10,7 +10,6 @@ import {
 } from "../../config/schema.ts";
 import { scanDistribution } from "../distribution.ts";
 import { distributionLines } from "../../../commands/doctor.ts";
-import { distributionSummary } from "../../../commands/status.ts";
 import { tc } from "../../i18n.ts";
 
 /**
@@ -353,13 +352,6 @@ describe("scanDistribution — the four divergences", () => {
     expect(rows).toContain("0.7.7");
     expect(rows).toContain("origin/main");
     expect(rows).toContain("git diff --stat origin/main");
-    // `status`'s one-liner defers the sentence but must state the question.
-    // `plain` here too: `distributionSummary` returns raw text today, and the
-    // colour is added by its caller in `status.ts` — an arrangement no assert
-    // should have to know about, and one nobody would remember to re-check.
-    expect(plain(distributionSummary(report!, tc("es").status))).toContain(
-      "difieren vs origin/main",
-    );
   });
 
   it("caps the uncommitted sample instead of printing 55 paths", () => {

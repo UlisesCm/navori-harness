@@ -1,7 +1,16 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { NavoriConfigInput } from "../../lib/config/schema.ts";
 
 /**
@@ -17,34 +26,17 @@ import type { NavoriConfigInput } from "../../lib/config/schema.ts";
  * intact, and the "nothing to destroy" cases (creating the file, a no-op
  * re-render, a preview) still take no backup at all.
  *
- * @clack is mocked because `backup restore` prints and would prompt;
- * `safeHomedir` too, so nothing reaches the real `~/.navori`. The backup store
+ * The `backup restore` command left this package, so `restore` below copies the snapshot's files
+ * back, which is all the command did with `--yes`.
+ *
+ * `safeHomedir` is mocked, so nothing reaches the real `~/.navori`. The backup store
  * itself is redirected per spec file by `NAVORI_BACKUP_ROOT` (#404).
  */
 const home = vi.hoisted(() => ({ dir: "" }));
 vi.mock(import("../../lib/primitives/home.ts"), () => ({ safeHomedir: () => home.dir }));
 
-vi.mock("@clack/prompts", () => ({
-  intro: vi.fn(),
-  outro: vi.fn(),
-  cancel: vi.fn(),
-  note: vi.fn(),
-  confirm: vi.fn(),
-  isCancel: () => false,
-  log: {
-    message: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    success: vi.fn(),
-    step: vi.fn(),
-  },
-}));
-
-const { runCommand } = await import("citty");
 const { writeConfig } = await import("../../lib/config/config.ts");
 const { runRender } = await import("../render.ts");
-const { backupCommand } = await import("../backup.ts");
 const { backupRoot } = await import("../../lib/render/backup.ts");
 
 let cwd: string;
@@ -91,8 +83,13 @@ function backupIds(): string[] {
 
 const gitignore = (): string => readFileSync(join(cwd, ".gitignore"), "utf-8");
 
-const restore = (backupId: string): Promise<unknown> =>
-  runCommand(backupCommand, { rawArgs: ["restore", backupId, "--cwd", cwd, "--yes"] });
+/** What `backup restore --yes` did: copy every file of the snapshot back over the repo. */
+function restore(backupDir: string): void {
+  for (const rel of snapshotFiles(backupDir)) {
+    mkdirSync(dirname(join(cwd, rel)), { recursive: true });
+    copyFileSync(join(backupDir, rel), join(cwd, rel));
+  }
+}
 
 describe("render .gitignore — pre-write backup (#458)", () => {
   it("snapshots the user's file before injecting the managed block into it", () => {
@@ -112,7 +109,7 @@ describe("render .gitignore — pre-write backup (#458)", () => {
     expect(readFileSync(join(backup as string, ".gitignore"), "utf-8")).toBe(USER_RULES);
   });
 
-  it("snapshots it before UPDATING the block, and restore brings the user's lines back", async () => {
+  it("snapshots it before UPDATING the block, and restore brings the user's lines back", () => {
     config({ engines: ["claude", "codex"], gitignoreHarness: "full" });
     writeFileSync(join(cwd, ".gitignore"), USER_RULES);
     runRender(cwd, { dryRun: false });
@@ -129,7 +126,7 @@ describe("render .gitignore — pre-write backup (#458)", () => {
     // The scenario the snapshot exists for: the file comes back wrong (here,
     // clobbered outright) and the user has to get their own rules back.
     writeFileSync(join(cwd, ".gitignore"), "# clobbered, user rules gone\n");
-    await restore(basename(backup));
+    restore(backup);
 
     expect(gitignore()).toBe(beforeUpdate);
     expect(gitignore()).toContain(".env.local");

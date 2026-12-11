@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderClaudeEngine } from "../../engines/claude/index.ts";
-import { readRenderedVersion } from "../../commands/status.ts";
+import { localHarnessVersion as readRenderedVersion } from "../diagnose/distribution.ts";
 import { NavoriConfigSchema } from "../config/schema.ts";
 import type { NavoriConfig } from "../config/config.ts";
 

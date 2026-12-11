@@ -19,7 +19,7 @@ import { isMain } from "./is-main.mjs";
 /**
  * Spec 0055 R14 / D8 — probe of what lazy subcommands could save.
  *
- * For each hot subcommand (`tools`, `plan`) it bundles a minimal entry that imports ONLY that
+ * For each hot subcommand (`tools`, `gate`) it bundles a minimal entry that imports ONLY that
  * command, with the options of `tsdown.config.ts` and no splitting (an upper bound of what
  * chunking can reach), then compares the cold start of `node <entry> <sub> --help` with
  * `node dist/index.js <sub> --help`: `--runs` (default 10) alternated runs, median. Writes
@@ -36,7 +36,7 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PACKAGE_ROOT = join(REPO_ROOT, "packages", "cli");
 const DIST = join(PACKAGE_ROOT, "dist", "index.js");
 export const THRESHOLD_MS = 20;
-export const HOT_SUBCOMMANDS = ["tools", "plan"];
+export const HOT_SUBCOMMANDS = ["tools", "gate"];
 
 /**
  * @param {number[]} values
