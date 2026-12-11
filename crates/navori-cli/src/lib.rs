@@ -8,6 +8,7 @@ pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;
 pub(crate) mod clack;
+pub mod codex;
 pub mod codex_approval;
 pub mod commands;
 pub mod configure;
