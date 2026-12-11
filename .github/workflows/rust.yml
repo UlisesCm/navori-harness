@@ -31,7 +31,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       # rustup reads the pinned toolchain, components and targets from rust-toolchain.toml.
       - run: rustup show active-toolchain
@@ -79,7 +79,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run oracle:rust
@@ -125,7 +125,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run check:post-cutover

@@ -25,7 +25,6 @@ import { isMain } from "./is-main.mjs";
 import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
-import { normalizeDeclared } from "./rust-oracle/normalizations.mjs";
 
 /**
  * Spec 0057 R8-R10 / D5 - differential oracle: `navori` (TS `dist/`) vs `navori-rust`.
@@ -453,11 +452,9 @@ export function compareBytes(kind, a, b) {
  * @param {Map<string, TreeEntry>} ts
  * @param {Map<string, TreeEntry>} rust
  * @param {(text: string) => string} norm
- * @param {(text: string, path: string) => string} fileNorm applied to the text of a file after `norm`,
- *   with its tree-relative path (the declared normalizations of `rust-oracle/normalizations.mjs`)
  * @returns {Difference[]}
  */
-export function compareTrees(root, ts, rust, norm = (t) => t, fileNorm = (t) => t) {
+export function compareTrees(root, ts, rust, norm = (t) => t) {
   const rekey = (tree) => new Map([...tree].map(([path, entry]) => [norm(path), entry]));
   const a = rekey(ts);
   const b = rekey(rust);
@@ -483,9 +480,8 @@ export function compareTrees(root, ts, rust, norm = (t) => t, fileNorm = (t) => 
         detail: `${path}: mode ${left.mode.toString(8)} vs ${right.mode.toString(8)}`,
       });
     }
-    const each = (text) => fileNorm(norm(text), path);
-    const lb = left.type === "file" ? mapBuffer(left.bytes, each) : left.bytes;
-    const rb = right.type === "file" ? mapBuffer(right.bytes, each) : right.bytes;
+    const lb = left.type === "file" ? mapBuffer(left.bytes, norm) : left.bytes;
+    const rb = right.type === "file" ? mapBuffer(right.bytes, norm) : right.bytes;
     for (const d of compareBytes(`tree:${root}`, lb, rb)) {
       diffs.push({ kind: d.kind, detail: `${path}: ${d.detail}` });
     }
@@ -520,15 +516,7 @@ export function compareOutcomes(ts, rust, ctx, mask = []) {
     diffs.push(...compareBytes(stream, side(ts, "ts"), side(rust, "rust")));
   }
   for (const root of Object.keys(ts.trees)) {
-    diffs.push(
-      ...compareTrees(
-        root,
-        ts.trees[root],
-        rust.trees[root] ?? new Map(),
-        (t) => normalizeText(t, ctx.workDirs),
-        normalizeDeclared,
-      ),
-    );
+    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), (t) => normalizeText(t, ctx.workDirs)));
   }
   const tsCalls = (ts.calls ?? []).join("\n");
   const rustCalls = (rust.calls ?? []).join("\n");

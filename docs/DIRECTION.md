@@ -108,6 +108,12 @@ plane" no longer applies. These rules hold after the cutover:
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
   it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
   stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
+  The only change to the pin's code is the declared patch (`scripts/js/rust-oracle/frozen-ts.patch`
+  and `frozen-ts-patch.json`), for a retirement decided after the pin that every case would
+  otherwise show (`audit`, decided 2026-12-02). It names a closed list of files under
+  `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
+  apply fails the preparation, and its hash rebuilds the reference. The raw pin stays what
+  `--from-pin` and the release build.
 - **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
   `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
   `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),

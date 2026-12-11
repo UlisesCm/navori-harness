@@ -90,7 +90,8 @@
     ],
     "cases": {
       "doctor:no-session-state-en": "sha256:5e23936c4a68a7b88d3bb54e01fbd8f14313e374dee02e9808d6804536296bf5",
-      "doctor:no-session-state-es": "sha256:93d5a44911fd5691929f7af3732aaedfd01d13eead19c20edafe4e52ea7cc8eb"
+      "doctor:no-session-state-es": "sha256:93d5a44911fd5691929f7af3732aaedfd01d13eead19c20edafe4e52ea7cc8eb",
+      "self-hosted:doctor": "sha256:1aff3add13aa21dc4bceab722e45d778521c381f58662d8f2ea6eaf38a9cfdd1"
     }
   },
   {

@@ -1,0 +1,677 @@
+diff --git a/packages/cli/src/commands/doctor.ts b/packages/cli/src/commands/doctor.ts
+index 987a69a07..c5c121099 100644
+--- a/packages/cli/src/commands/doctor.ts
++++ b/packages/cli/src/commands/doctor.ts
+@@ -2350,12 +2350,10 @@ export async function scanOtelReceiver(
+   // developer happens to have a real receiver up.
+   opts: { port?: number } = {},
+ ): Promise<OtelReceiverReport | null> {
+-  if (config.audit?.mode !== "always") return null;
+-  const port = opts.port ?? OTEL_RECEIVER_PORT;
+-  return {
+-    port,
+-    responding: await probeReceiver(port),
+-  };
++  // retire-audit: audit is gone, so no repo audits every session and the receiver is never asked.
++  void config;
++  void opts;
++  return null;
+ }
+ 
+ interface OtelReceiverReport {
+diff --git a/packages/cli/src/engines/claude/build-settings.ts b/packages/cli/src/engines/claude/build-settings.ts
+index ec08772e3..4c2641aa1 100644
+--- a/packages/cli/src/engines/claude/build-settings.ts
++++ b/packages/cli/src/engines/claude/build-settings.ts
+@@ -103,8 +103,6 @@ const MASTER_PLAN_CONTEXT_HOOK_DEST = ".claude/hooks/master-plan-context.sh";
+ const MASTER_ACCEPT_CONFIRM_HOOK_DEST = ".claude/hooks/master-accept-confirm.sh";
+ const SESSION_START_HOOK_DEST = ".claude/hooks/session-start-context.sh";
+ const MODEL_ADVISOR_HOOK_DEST = ".claude/hooks/model-advisor.sh";
+-const AUDIT_TRIGGER_HOOK_DEST = ".claude/hooks/audit-mode-trigger.sh";
+-const AUDIT_CLOSE_HOOK_DEST = ".claude/hooks/audit-mode-close.sh";
+ const SUBAGENT_STOP_HOOK_DEST = ".claude/hooks/subagent-stop-handoff.sh";
+ const MANAGED_DRIFT_HOOK_DEST = ".claude/hooks/managed-drift-watch.sh";
+ const ROUTING_WATCH_HOOK_DEST = ".claude/hooks/routing-watch.sh";
+@@ -621,38 +619,6 @@ export function buildClaudeSettings(
+     });
+   }
+ 
+-  // The OTel events environment (#0021, R10/R11) — the third audit source.
+-  //
+-  // Tied to `audit.mode`, not to a per-session flag, because of WHEN the host
+-  // reads it: the OTel environment is read when the Claude Code process starts,
+-  // and `--arm`'s central case (#599) is arming the session ALREADY RUNNING.
+-  // A flag therefore cannot turn exporting on for a live session, so the only
+-  // honest place for this is a declaration the repo makes before the session
+-  // opens.
+-  //
+-  // `opt-in` emits NOTHING: there, most sessions are not audited, and a repo
+-  // that audits by session must not pay an export attempt every second in the
+-  // ones it did not ask to record.
+-  //
+-  // Metrics and raw API bodies stay OFF — `OTEL_METRICS_EXPORTER=none` says so
+-  // explicitly rather than by omission, since the metrics exporter is a
+-  // separate signal with a separate default, and this spec reads events only.
+-  // The protocol and endpoint variables are the PER-SIGNAL ones (`_LOGS_`) so
+-  // enabling this never drags along traces or metrics for an operator who
+-  // already configured OTel for something else.
+-  if (config.audit?.mode === "always") {
+-    settings = deepMerge(settings, {
+-      env: {
+-        CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+-        OTEL_LOGS_EXPORTER: "otlp",
+-        OTEL_METRICS_EXPORTER: "none",
+-        OTEL_EXPORTER_OTLP_LOGS_PROTOCOL: "http/json",
+-        OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:4318/v1/logs",
+-        OTEL_LOGS_EXPORT_INTERVAL: "1000",
+-      },
+-    });
+-  }
+-
+   // #530: the drift watcher, the first of the harness's two PostToolUse hooks
+   // (the routing watcher below is the other). The guard
+   // above decides by the SHAPE of the command, so it covers the write verbs
+@@ -661,8 +627,8 @@ export function buildClaudeSettings(
+   // write, a `perl -i`, or a formatter surfaces too. Unconditional like the
+   // guard: the freeze it detects is silent, and a defense that ships off
+   // protects nobody. The "a PostToolUse hook would fire thousands of times"
+-  // note further down still holds for audit-mode, which does real work per
+-  // call; this one costs one shasum pass against a stamp file (~35ms, the
++  // note further down still holds for the other hooks; this one costs one
++  // shasum pass against a stamp file (~35ms, the
+   // median of 13,692 recorded runs) unless a managed file actually changed.
+   // (It was a find/mtime probe at ~10ms until that proved unreliable in CI and
+   // was redesigned — see the COST section of the script's header.)
+@@ -828,60 +794,20 @@ export function buildClaudeSettings(
+     },
+   });
+ 
+-  // Audit-mode hooks. Registered only with `hooks.auditMode` or `audit.mode: "always"` (#1484), and INERT until a session
+-  // opts in by phrase — and even then the trigger only ASKS Claude to confirm
+-  // with the user; it never activates recording on its own, so a spurious
+-  // phrase match costs one question and leaves nothing on disk.
+-  //
+-  // Deliberately confined to UserPromptSubmit + SessionEnd. A PostToolUse hook
+-  // would fire thousands of times per session; these fire once per typed
+-  // prompt and once at the end. Both are fail-open: any error exits 0.
+-  if (isHookEnabled(config, "audit-mode-trigger")) {
+-    settings = deepMerge(settings, {
+-      hooks: {
+-        UserPromptSubmit: [
+-          {
+-            hooks: [
+-              {
+-                type: "command",
+-                command: claudeHookCommand("UserPromptSubmit", AUDIT_TRIGGER_HOOK_DEST),
+-                timeout: 10,
+-                statusMessage: "navori: audit-mode",
+-              },
+-            ],
+-          },
+-        ],
+-      },
+-    });
+-  }
+   settings = deepMerge(settings, {
+     hooks: {
+       SessionEnd: [
+         {
+           hooks: [
+-            ...(isHookEnabled(config, "audit-mode-close")
+-              ? [
+-                  {
+-                    type: "command",
+-                    command: claudeHookCommand("SessionEnd", AUDIT_CLOSE_HOOK_DEST),
+-                    timeout: 10,
+-                    statusMessage: "navori: audit-mode close",
+-                  },
+-                ]
+-              : []),
+             // #527: sweep agent worktrees whose work provably survived. It
+             // shares this event because the answer only exists at the end —
+             // when a subagent stops its PR usually does not exist yet, so
+             // nothing could prove the branch was safe to drop.
+             //
+-            // #805: the two `timeout` values below are NOT independent lanes.
+-            // Per the official docs, SessionEnd hooks share a single execution
+-            // budget (1.5s by default) that Claude Code raises to match the
+-            // highest per-hook `timeout` declared here, capped at 60s — so
+-            // `audit-mode-close` (10) and this hook (30) share 30s TOTAL, not
+-            // 10+30 in series. The 30 exists to raise that shared ceiling high
+-            // enough for this hook's `gh` calls; `audit-mode-close` free-rides
+-            // on it and does not get 10 extra seconds of its own.
++            // #805: SessionEnd hooks share a single execution budget (1.5s by
++            // default) that Claude Code raises to match the highest per-hook
++            // `timeout` declared here, capped at 60s. The 30 exists to raise that
++            // ceiling high enough for this hook's `gh` calls.
+             {
+               type: "command",
+               command: claudeHookCommand("SessionEnd", WORKTREE_RECLAIM_HOOK_DEST),
+diff --git a/packages/cli/src/engines/codex/hook-registrations.ts b/packages/cli/src/engines/codex/hook-registrations.ts
+index 34c1701d3..0f53ebc65 100644
+--- a/packages/cli/src/engines/codex/hook-registrations.ts
++++ b/packages/cli/src/engines/codex/hook-registrations.ts
+@@ -26,8 +26,8 @@ import { compareSemver } from "../../lib/primitives/semver.ts";
+  * NEW group that lands `Untrusted` until `navori codex trust` approves it,
+  * never renumbers an existing one.
+  *
+- * #1484: `model-advisor` (first SessionStart row), `routing-watch`, and the two
+- * `audit-mode-*` rows now carry a `when`. With the flags off they are absent, so
++ * #1484: `model-advisor` (first SessionStart row) and `routing-watch` now carry a
++ * `when`. With the flags off they are absent, so
+  * the rows after them in the same event shift position and need a one-time
+  * re-approval in `/hooks`; turning the flag on restores the old positions.
+  */
+@@ -164,26 +164,6 @@ export const CODEX_HOOK_REGISTRATIONS: readonly CodexHookRow[] = [
+       minVersion: "0.133.0",
+     },
+   },
+-  {
+-    script: "audit-mode-trigger",
+-    registration: {
+-      event: "UserPromptSubmit",
+-      timeout: 10,
+-      statusMessage: "navori: audit-mode",
+-      minVersion: "0.129.0",
+-      when: (config) => isHookEnabled(config, "audit-mode-trigger"),
+-    },
+-  },
+-  {
+-    script: "audit-mode-close",
+-    registration: {
+-      event: "SessionEnd",
+-      timeout: 3,
+-      statusMessage: "navori: audit-mode close",
+-      minVersion: "0.145.0",
+-      when: (config) => isHookEnabled(config, "audit-mode-close"),
+-    },
+-  },
+   {
+     // D6: Codex caps SessionEnd at 3s, too tight for `git worktree` cleanup —
+     // moved to the NEXT session's SessionStart(startup) instead.
+@@ -323,20 +303,6 @@ export const CODEX_HOOK_REGISTRATIONS: readonly CodexHookRow[] = [
+       late: true,
+     },
+   },
+-  {
+-    // Spec 0042 R8/R9: additive observation-only startup, never a handoff scan.
+-    // Append after every published core/plugin group to preserve trust indexes.
+-    // This new group remains untrusted until the operator approves it.
+-    script: "subagent-stop-handoff",
+-    registration: {
+-      event: "SubagentStart",
+-      args: "codex capture-start",
+-      timeout: 15,
+-      statusMessage: "navori: child capture",
+-      minVersion: "0.160.0",
+-      late: true,
+-    },
+-  },
+   {
+     // R13 precursor: append only. Concurrent native hooks do not guarantee rewrite precedence.
+     script: "model-advisor",
+diff --git a/packages/cli/src/engines/pi/extension-source.ts b/packages/cli/src/engines/pi/extension-source.ts
+index 777f4cb9f..c74cd8bb8 100644
+--- a/packages/cli/src/engines/pi/extension-source.ts
++++ b/packages/cli/src/engines/pi/extension-source.ts
+@@ -13,7 +13,7 @@ import {
+   type PiKnowledgeGrants,
+ } from "./knowledge-tools.ts";
+ import { mcpServerStates } from "./mcp-diagnosis.ts";
+-import { redactSecrets } from "../../lib/audit/parse.ts";
++import { redactSecrets } from "../../lib/primitives/redact-secrets.ts";
+ 
+ /**
+  * The knowledge client and its fixed tables, folded into an EXISTING interpolation of the template
+@@ -711,8 +711,7 @@ function runChild(cwd: string, role: RoleSpec, model: string, task: string, pare
+   return new Promise<ChildRun>((resolve, reject) => {
+     // The "ipc" stdio slot is the D6 relay channel; the child's model-run bash does not inherit it.
+     const childEnv: NodeJS.ProcessEnv = { ...process.env, NAVORI_PI_CHILD_DEPTH: "1", NAVORI_PI_CHILD_ROLE: role.name,
+-      NAVORI_PI_PARENT_SESSION: parentSession, NAVORI_PI_CHILD_ID: agentId,
+-      NAVORI_AUDIT_HOST: "pi", NAVORI_AUDIT_SESSION_ID: parentSession, NAVORI_AUDIT_AGENT_ID: agentId };
++      NAVORI_PI_PARENT_SESSION: parentSession, NAVORI_PI_CHILD_ID: agentId };
+     // An outer host's identity cannot describe this Pi child. Correlation never grants actor authority.
+     delete childEnv.CLAUDE_CODE_SESSION_ID;
+     delete childEnv.CLAUDE_CODE_CHILD_SESSION;
+@@ -940,10 +939,10 @@ function piSessionId(ctx: EvidenceContext): string {
+     ? parentSession : (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9._-]/g, "");
+ }
+ /**
+- * Audit-mode session id: the Pi id with every character outside the CLI's session-id charset dropped
+- * (so no "."), capped at its 256 limit. One value for start AND close so both name the same log; "" = unusable.
++ * Session id handed to the close-time lifecycle script: the Pi id with every character outside the
++ * session-id charset dropped (so no "."), capped at 256; "" = unusable.
+  */
+-function auditSessionId(ctx: LifecycleContext): string {
++function closeSessionId(ctx: LifecycleContext): string {
+   return (ctx.sessionManager?.getSessionId?.() ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 256);
+ }
+ type ToolRegistry = { getAllTools?: () => Array<{ name: string; sourceInfo?: { path?: string; source?: string } }> };
+@@ -1237,46 +1236,20 @@ function registerUnverifiedBlock(pi: ExtensionAPI): void {
+ const SESSION_END_REASONS: Record<string, string> = { quit: "prompt_input_exit", new: "clear" };
+ type LifecycleContext = { cwd: string; sessionManager?: { getSessionId?: () => string } };
+ 
+-/** Seal the audit log (3 s) and then reclaim safe worktrees (12 s); lifecycle scripts, so every failure is silent. Reclaim runs last: its kept-notice is written for the next session and must not delay the seal. */
++/** Reclaim safe worktrees (12 s); a lifecycle script, so every failure is silent. */
+ async function closeSession(event: { reason?: unknown }, ctx: LifecycleContext): Promise<void> {
+   if (process.env.NAVORI_PI_CHILD_DEPTH) return;
+   const reason = typeof event.reason === "string" && Object.hasOwn(SESSION_END_REASONS, event.reason) ? SESSION_END_REASONS[event.reason] : undefined;
+   if (reason === undefined) return;
+   const manifest = bridgeManifest(ctx.cwd);
+   if (!manifest.ok) return;
+-  const sessionId = auditSessionId(ctx);
+-  for (const script of ["audit-mode-close", "worktree-reclaim"]) {
+-    // Pi creates no worktrees: without the directory there is nothing to reclaim.
+-    if (script === "worktree-reclaim" && !existsSync(join(ctx.cwd, ".claude/worktrees"))) continue;
+-    // No usable id means no audit log was ever started under one: nothing to seal.
+-    if (script === "audit-mode-close" && !sessionId) continue;
+-    try {
+-      await runBridge(manifest.hooks.filter((hook) => hook.script === script), { event: "session_shutdown", hookEvent: "SessionEnd", reason,
+-        cwd: ctx.cwd, sessionId, hasUI: false }, undefined);
+-    } catch { /* Closing must never fail the session. */ }
+-  }
+-}
+-
+-// ---- Audit-mode trigger (spec pi-audit-mode), parent thread only: the Pi counterpart of Claude's audit-mode-trigger hook.
+-/** Session ids this process already started a log for, and the ones where "always" was already attempted (once each). */
+-const auditStarted = new Set<string>();
+-const auditAlwaysTried = new Set<string>();
+-/** Started sessions whose notice the model has not seen yet (session_start cannot return a message). */
+-const auditNoticeOwed = new Map<string, string>();
+-
+-/** Same root the CLI resolves ($NAVORI_AUDITS_ROOT or ~/.navori/audits); "" when it cannot be absolute. */
+-function piAuditsRoot(): string {
+-  const override = (process.env.NAVORI_AUDITS_ROOT ?? "").trim();
+-  const home = process.env.HOME ?? process.env.USERPROFILE ?? "";
+-  const root = override || (home ? join(home, ".navori", "audits") : "");
+-  return root && isAbsolute(root) ? resolve(root) : "";
+-}
+-
+-/** True when any repo under the audit root holds a pending .armed flag: one cheap scan instead of a spawn per prompt. */
+-function auditArmPending(root: string): boolean {
++  const sessionId = closeSessionId(ctx);
++  // Pi creates no worktrees: without the directory there is nothing to reclaim.
++  if (!existsSync(join(ctx.cwd, ".claude/worktrees"))) return;
+   try {
+-    return readdirSync(root, { withFileTypes: true }).some((entry) => entry.isDirectory() && existsSync(join(root, entry.name, ".armed")));
+-  } catch { return false; }
++    await runBridge(manifest.hooks.filter((hook) => hook.script === "worktree-reclaim"), { event: "session_shutdown", hookEvent: "SessionEnd", reason,
++      cwd: ctx.cwd, sessionId, hasUI: false }, undefined);
++  } catch { /* Closing must never fail the session. */ }
+ }
+ 
+ /** Session state is on unless the manifest carries controls.sessionState === false; a missing, unreadable or invalid manifest means on. */
+@@ -1287,58 +1260,6 @@ function sessionStateOn(cwd: string): boolean {
+   } catch { return true; }
+ }
+ 
+-/** Optional controls.auditMode === "always" in the manifest; a missing, unreadable or invalid manifest means off. */
+-function auditAlways(cwd: string): boolean {
+-  try {
+-    const manifest: unknown = JSON.parse(readFileSync(join(cwd, ".pi/navori.json"), "utf8"));
+-    return isRecord(manifest) && isRecord(manifest.controls) && manifest.controls.auditMode === "always";
+-  } catch { return false; }
+-}
+-
+-/** Run navori audit for this Pi session (runNavori enforces its own 10 s deadline); true only when the CLI started the log. */
+-async function runAuditStart(cwd: string, args: string[]): Promise<boolean> {
+-  try { return (await runNavori(cwd, ["audit", ...args], "", new AbortController().signal)).code === 0; }
+-  catch { return false; }
+-}
+-
+-/** Consume a pending arm for this session; the CLI only honors untagged or pi-tagged arms. Fail-open. */
+-async function consumeAuditArm(ctx: LifecycleContext): Promise<boolean> {
+-  const id = auditSessionId(ctx);
+-  const root = piAuditsRoot();
+-  if (!id || !root || auditStarted.has(id) || !auditArmPending(root)) return false;
+-  const started = await runAuditStart(ctx.cwd, ["--consume-arm", "--start", id, "--host", "pi", "--cwd", ctx.cwd, "--root", root]);
+-  if (started) {
+-    auditStarted.add(id);
+-    auditNoticeOwed.set(id, "navori: audit-mode ACTIVE from this message on (armed via navori audit --arm; the Pi extension ran --start " + id + ").");
+-  }
+-  return started;
+-}
+-
+-/** audit.mode = always: start the log on the first user prompt of this session id; arm consumption has already been tried. */
+-async function startAuditAlways(ctx: LifecycleContext): Promise<boolean> {
+-  const id = auditSessionId(ctx);
+-  if (!id || auditStarted.has(id) || auditAlwaysTried.has(id)) return false;
+-  auditAlwaysTried.add(id);
+-  if (!auditAlways(ctx.cwd)) return false;
+-  if (!(await runAuditStart(ctx.cwd, ["--start", id, "--host", "pi", "--cwd", ctx.cwd]))) return false;
+-  auditStarted.add(id);
+-  auditNoticeOwed.set(id, "navori: audit-mode ACTIVE from this message on (audit.mode=always; no --arm needed).");
+-  return true;
+-}
+-
+-/** before_agent_start, user runs only: consume a pending arm or honor "always", then hand the model the one-time notice. Fail-open. */
+-async function auditBeforeAgentStart(event: { messageType?: unknown }, ctx: LifecycleContext): Promise<{ message: { customType: string; content: string; display: boolean } } | undefined> {
+-  try {
+-    if (event.messageType !== "user") return undefined;
+-    if (!(await consumeAuditArm(ctx))) await startAuditAlways(ctx);
+-    const id = auditSessionId(ctx);
+-    const content = auditNoticeOwed.get(id);
+-    if (content === undefined) return undefined;
+-    auditNoticeOwed.delete(id);
+-    return { message: { customType: "navori-audit-mode", content, display: false } };
+-  } catch { return undefined; /* A recorder is never the reason a prompt fails. */ }
+-}
+-
+ /** The verification reminder as ONE visible custom_message entry; never sets continue, so no extra model request. */
+ async function settleReminder(event: { entries?: unknown[] }, ctx: LifecycleContext): Promise<{ entries: unknown[] } | undefined> {
+   if (process.env.NAVORI_PI_CHILD_DEPTH) return undefined;
+@@ -1501,9 +1422,8 @@ export default function (pi: ExtensionAPI): void {
+     // The draft is the exact CustomMessageEntryDraft shape; the cast only bridges unknown[] to the Pi entry union.
+     try { return (await settleReminder(event, ctx)) as never; } catch { return undefined; }
+   });
+-  pi.on("session_start", async (event, ctx) => {
++  pi.on("session_start", async (_event, ctx) => {
+     try { await injectContext(pi, ctx); } catch { /* Context is a convenience; session start must continue. */ }
+-    try { if (event.reason === "startup" || event.reason === "new") await consumeAuditArm(ctx); } catch { /* Recording never blocks a session. */ }
+   });
+   pi.on("before_agent_start", async (event, ctx) => {
+     try { injectOrchestrator(event, ctx); } catch { /* Advisory only; the user's prompt must continue. */ }
+@@ -1517,7 +1437,6 @@ export default function (pi: ExtensionAPI): void {
+         }
+       }
+     } catch { /* Advisory only; the user's prompt must continue. */ }
+-    return await auditBeforeAgentStart(event, ctx);
+   });
+   let active = 0;
+   pi.registerTool(defineTool({
+diff --git a/packages/cli/src/engines/pi/hook-bindings.ts b/packages/cli/src/engines/pi/hook-bindings.ts
+index af0ff8ccb..79d75ab38 100644
+--- a/packages/cli/src/engines/pi/hook-bindings.ts
++++ b/packages/cli/src/engines/pi/hook-bindings.ts
+@@ -161,7 +161,7 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
+     skipOnError: true,
+     when: (config) => isHookEnabled(config, "routing-watch"),
+   },
+-  // Spec 0048 R10 (D8): parent session close, 15 s in total. Runtime order is fixed in closeSession: audit seal (3 s) first, then reclaim (12 s).
++  // Spec 0048 R10 (D8): parent session close, 12 s in total (worktree reclaim, run by closeSession).
+   {
+     script: "worktree-reclaim",
+     on: "session_shutdown",
+@@ -170,15 +170,6 @@ export const PI_HOOK_BINDINGS: readonly PiHookBinding[] = [
+     interactive: false,
+     timeoutMs: 12_000,
+   },
+-  {
+-    script: "audit-mode-close",
+-    on: "session_shutdown",
+-    scope: "parent",
+-    class: "lifecycle",
+-    interactive: false,
+-    timeoutMs: 3_000,
+-    when: (config) => isHookEnabled(config, "audit-mode-close"),
+-  },
+   // Spec 0048 R11 (D8): advisory (its text is appended, never blocks); opt-in like Claude's Stop hook.
+   {
+     script: "stop-verify-reminder",
+diff --git a/packages/cli/src/engines/pi/index.ts b/packages/cli/src/engines/pi/index.ts
+index ec449141b..45b45348f 100644
+--- a/packages/cli/src/engines/pi/index.ts
++++ b/packages/cli/src/engines/pi/index.ts
+@@ -488,8 +488,6 @@ export function preparePiEngine(
+       planTiers: config.harness?.planTiers ?? false,
+       masterPlan: config.harness?.masterPlan ?? false,
+       scribeOwnsMarkdown,
+-      // Optional: emitted only for a non-default audit.mode so unset configs keep a byte-identical manifest.
+-      ...(config.audit?.mode === "always" ? { auditMode: "always" as const } : {}),
+       // Optional: emitted only when `harness.sessionState` is false (#1579), same byte-identity rule.
+       ...(config.harness?.sessionState === false ? { sessionState: false as const } : {}),
+     },
+diff --git a/packages/cli/src/engines/pi/owned-file.ts b/packages/cli/src/engines/pi/owned-file.ts
+index bc5326dd0..08e81827e 100644
+--- a/packages/cli/src/engines/pi/owned-file.ts
++++ b/packages/cli/src/engines/pi/owned-file.ts
+@@ -23,7 +23,7 @@ interface PiManifestBase {
+     planTiers: boolean;
+     masterPlan: boolean;
+     scribeOwnsMarkdown: boolean;
+-    /** Optional (pi-audit-mode): present only when audit.mode is "always". */
++    /** Retired: only read back from a manifest an older navori wrote, so its digest still verifies. */
+     auditMode?: "always";
+     /** Optional (#1579): present only when harness.sessionState is false. */
+     sessionState?: false;
+diff --git a/packages/cli/src/engines/shared/codex-parity.ts b/packages/cli/src/engines/shared/codex-parity.ts
+index 129e6c8bc..fc2571f4d 100644
+--- a/packages/cli/src/engines/shared/codex-parity.ts
++++ b/packages/cli/src/engines/shared/codex-parity.ts
+@@ -708,8 +708,6 @@ export const CODEX_PARITY: Readonly<Record<string, CodexParity>> = Object.freeze
+       "implementer-no-markdown",
+       "managed-drift-watch",
+       "routing-watch",
+-      "audit-mode-trigger",
+-      "audit-mode-close",
+       "stop-verify-reminder",
+     ]),
+     [
+diff --git a/packages/cli/src/engines/shared/harness-plan.ts b/packages/cli/src/engines/shared/harness-plan.ts
+index 8e4245e07..ea0a92769 100644
+--- a/packages/cli/src/engines/shared/harness-plan.ts
++++ b/packages/cli/src/engines/shared/harness-plan.ts
+@@ -91,9 +91,9 @@ export interface PlannedHook {
+  *     which is work, not a no-op.
+  *   - `pr-publisher-confirm` reads it to decide, and records the `allow` it
+  *     decided (`pr-publisher-confirm.sh:98-104`) — an observable, not nothing.
+- *   - The lifecycle hooks (`session-start-context`, `worktree-reclaim`,
+- *     `audit-mode-*`) ride events neither host fires for subagents, so they
+- *     cannot misfire and an entry would only add noise.
++ *   - The lifecycle hooks (`session-start-context`, `worktree-reclaim`) ride
++ *     events neither host fires for subagents, so they cannot misfire and an
++ *     entry would only add noise.
+  */
+ export const MAIN_THREAD_ONLY_HOOKS: ReadonlySet<string> = new Set(["model-advisor"]);
+ 
+@@ -133,8 +133,6 @@ export const GATED_HOOK_PREDICATES: Readonly<
+   // Codex also keeps the script for its `harness.codexIntegration` PreToolUse row.
+   "model-advisor": (c, engine) =>
+     c.hooks?.modelAdvisor === true || (engine === "codex" && c.harness?.codexIntegration === true),
+-  "audit-mode-trigger": (c) => c.hooks?.auditMode === true || c.audit?.mode === "always",
+-  "audit-mode-close": (c) => c.hooks?.auditMode === true || c.audit?.mode === "always",
+ };
+ 
+ /** Whether hook `id` is written for `config` (ungated hooks always are). */
+@@ -305,21 +303,6 @@ export function resolveHarnessPlan(
+       assetPath: join(coreAssets, "hooks/worktree-reclaim.sh"),
+       managedId: "worktree-reclaim-base",
+     },
+-    // Audit-mode (UserPromptSubmit + SessionEnd). Shipped unconditionally but
+-    // INERT until a session opts in by phrase: distribution is global so the
+-    // feature is versioned with the harness, activation stays per session.
+-    // Both run on rare events only — never PostToolUse — so an inactive repo
+-    // pays one cheap spawn per typed prompt.
+-    {
+-      id: "audit-mode-trigger",
+-      assetPath: join(coreAssets, "hooks/audit-mode-trigger.sh"),
+-      managedId: "audit-mode-trigger-base",
+-    },
+-    {
+-      id: "audit-mode-close",
+-      assetPath: join(coreAssets, "hooks/audit-mode-close.sh"),
+-      managedId: "audit-mode-close-base",
+-    },
+   ];
+   // #1445: `pii-egress-guard` (WebFetch/WebSearch; Claude-only through HOOK_ENGINES) is unconditional like
+   // `role-guard`; no identifier resolvable → no-op. Codex and Pi get the Bash half as a lane inside guard-destructive.
+diff --git a/packages/cli/src/engines/shared/native-overlap.ts b/packages/cli/src/engines/shared/native-overlap.ts
+index 10a1800f4..7d751a2d3 100644
+--- a/packages/cli/src/engines/shared/native-overlap.ts
++++ b/packages/cli/src/engines/shared/native-overlap.ts
+@@ -212,8 +212,6 @@ const HOOK_IDS: readonly string[] = [
+   "routing-watch",
+   "bash-outcome-watch",
+   "worktree-reclaim",
+-  "audit-mode-trigger",
+-  "audit-mode-close",
+   "master-plan-context",
+   "master-accept-confirm",
+   "role-guard",
+diff --git a/packages/cli/src/engines/shared/pi-parity.ts b/packages/cli/src/engines/shared/pi-parity.ts
+index 21fd77a37..07e8cbf17 100644
+--- a/packages/cli/src/engines/shared/pi-parity.ts
++++ b/packages/cli/src/engines/shared/pi-parity.ts
+@@ -274,22 +274,6 @@ const hookEntries = (): Array<[string, PiParity]> => {
+         "pi-extension:session_shutdown",
+       ),
+     ),
+-    h(
+-      "audit-mode-trigger",
+-      advisory(
+-        "the extension's session_start and before_agent_start handlers (parent only) consume a pending `navori audit --arm` (untagged or `--host pi`) or, with `audit.mode: always`, start the log on the first user prompt, then tell the model audit mode is active",
+-        "the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent",
+-        "pi-extension:before_agent_start",
+-      ),
+-    ),
+-    h(
+-      "audit-mode-close",
+-      advisory(
+-        "the extension's session_shutdown handler (parent only, reason quit or new) runs the shared script after the reclaim, 3 s, with a SessionEnd payload",
+-        "seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent",
+-        "pi-extension:session_shutdown",
+-      ),
+-    ),
+     h(
+       "comment-draft-confirm",
+       seatbelt(
+diff --git a/packages/cli/src/lib/audit/parse.ts b/packages/cli/src/lib/audit/parse.ts
+index 49971319b..c56c6daf9 100644
+--- a/packages/cli/src/lib/audit/parse.ts
++++ b/packages/cli/src/lib/audit/parse.ts
+@@ -53,6 +53,7 @@ import {
+ } from "./model.ts";
+ import { codexIdentityFingerprint, type RegisteredCodexChild } from "./discovery.ts";
+ import { projectRootFromCwd, readAuditJsonl } from "./paths.ts";
++import { redactSecrets } from "../primitives/redact-secrets.ts";
+ import { subtractIntervals } from "./task-metrics.ts";
+ import {
+   closedAgentResult,
+@@ -608,33 +609,6 @@ function toolUses(lines: Rec[]): Rec[] {
+  *  false positive, short enough that a pasted payload cannot ride along. */
+ const EXAMPLE_MAX_CHARS = 160;
+ 
+-/**
+- * Replace the shapes of secrets a shell command (or a provider error) can carry.
+- * Applied BEFORE truncation, so a secret cut in half by a limit cannot survive as
+- * a recognisable prefix. Self-contained on purpose (table inside the body): the
+- * Pi extension embeds it via `serializeAnonymousFunction`, so it must not
+- * reference anything outside its own scope.
+- */
+-export function redactSecrets(text: string): string {
+-  const redactions: Array<[RegExp, string]> = [
+-    [/\b(?:gh[opsu]|github_pat)_[A-Za-z0-9_]{8,}/g, "[redacted]"],
+-    [/\bsk-[A-Za-z0-9_-]{8,}/g, "[redacted]"],
+-    [/\bAKIA[0-9A-Z]{12,}/g, "[redacted]"],
+-    [/\bxox[abposr]-[A-Za-z0-9-]{8,}/g, "[redacted]"],
+-    [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]"],
+-    [/:\/\/[^\s/:@]+:[^\s/@]+@/g, "://[redacted]@"],
+-    [
+-      /((?:api[_-]?key|token|passw(?:or)?d|secret|authorization)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
+-      "$1[redacted]",
+-    ],
+-    [/(--(?:api[_-]?key|token|passw(?:or)?d|secret)[= ])\S+/gi, "$1[redacted]"],
+-    [/\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{40,}\b/g, "[redacted]"],
+-  ];
+-  let out = text;
+-  for (const [re, to] of redactions) out = out.replace(re, to);
+-  return out;
+-}
+-
+ /**
+  * A transcript command made safe to print as an example (R66): secrets and
+  * tokens replaced, whitespace collapsed, cut to 160 characters.
+diff --git a/packages/cli/src/lib/config/schema.ts b/packages/cli/src/lib/config/schema.ts
+index ca40ed594..871c8c5ea 100644
+--- a/packages/cli/src/lib/config/schema.ts
++++ b/packages/cli/src/lib/config/schema.ts
+@@ -100,7 +100,7 @@ const HooksSchema = z.object({
+   /** `model-advisor` (SessionStart/PostModelSwitch/Stop advice on Claude and Codex). */
+   modelAdvisor: z.boolean().default(false),
+   /** `audit-mode-*` recorder hooks; `audit.mode: "always"` implies them. */
+-  auditMode: z.boolean().default(false),
++  auditMode: z.boolean().optional(),
+ });
+ 
+ /**
+@@ -660,7 +660,7 @@ export const NavoriConfigSchema = z
+      * lands in the shell script as the "not configured" fallback string — which
+      * `doctor` then reports as a frozen interpolation token (#440). A default
+      * makes every config resolve it, including the ones that never declare it. */
+-    audit: AuditSchema.default({ mode: "opt-in" }),
++    audit: AuditSchema.optional(),
+     /** Package manager detected in the repo (pnpm/npm/yarn/bun). Persisted so
+      * `render` derives the `<pm> run …` permission allowlist from config alone
+      * (source of truth), not by re-scanning the filesystem. Configs written
+diff --git a/packages/cli/src/lib/i18n.ts b/packages/cli/src/lib/i18n.ts
+index a583ad98e..1a79ea8a1 100644
+--- a/packages/cli/src/lib/i18n.ts
++++ b/packages/cli/src/lib/i18n.ts
+@@ -2184,7 +2184,7 @@ const CMD_ES: CmdStrings = {
+       `sesiones pierden la tercera fuente (quién aprobó cada permiso, qué skill declaró el host). ` +
+       `Levántalo con 'navori audit --collect' (en primer plano o bajo el supervisor que prefieras).`,
+     auditRootOpen: (rows, command) =>
+-      `El audit root tiene directorios abiertos a otros usuarios; 'navori audit' los rechaza ('unsafe-audit-target'):\n${rows}\n` +
++      `El audit root tiene directorios abiertos a otros usuarios:\n${rows}\n` +
+       `Verifica la ruta y repáralo con: ${command}`,
+     tgrepIndexStale: (age, rootPath) =>
+       `El índice de tgrep se actualizó hace ${age} y no hay servidor corriendo: ` +
+@@ -2361,7 +2361,7 @@ const CMD_ES: CmdStrings = {
+     globalLayerLeftoverRow: (kind, path) => `  - ${kind}: ${path}`,
+     globalLayerStepLaunchAgent: (plist) =>
+       `  1. launchctl bootout gui/$(id -u)/com.navori.audit-collect y borra ${plist}`,
+-    globalLayerStepAuditAlways: `     (si usas audit.mode: always, el bootout detiene su receptor: corre 'navori audit --collect' con tu propio supervisor)`,
++    globalLayerStepAuditAlways: `     (si usas audit.mode: always, el bootout detiene su receptor)`,
+     globalLayerStepSettings: (settings, hook, manifest) =>
+       `  2. en ${settings}, quita las entradas SessionStart que apuntan a ${hook}${manifest ? ` y las reglas listadas en ownedPermissions de ${manifest}` : ""} (antes de borrar el manifiesto)`,
+     globalLayerStepFiles: (paths) => `  3. borra ${paths.join(" y ")}`,
+@@ -3607,7 +3607,7 @@ const CMD_EN: CmdStrings = {
+       `lose the third source (who approved each permission, which skill the host declared). ` +
+       `Start it with 'navori audit --collect' (in the foreground or under the supervisor you prefer).`,
+     auditRootOpen: (rows, command) =>
+-      `The audit root has directories open to other users; 'navori audit' refuses them ('unsafe-audit-target'):\n${rows}\n` +
++      `The audit root has directories open to other users:\n${rows}\n` +
+       `Verify the path, then repair with: ${command}`,
+     tgrepIndexStale: (age, rootPath) =>
+       `The tgrep index was last updated ${age} ago and no server is running: ` +
+@@ -3783,7 +3783,7 @@ const CMD_EN: CmdStrings = {
+     globalLayerLeftoverRow: (kind, path) => `  - ${kind}: ${path}`,
+     globalLayerStepLaunchAgent: (plist) =>
+       `  1. launchctl bootout gui/$(id -u)/com.navori.audit-collect, then delete ${plist}`,
+-    globalLayerStepAuditAlways: `     (if you use audit.mode: always, the bootout stops its receiver: run 'navori audit --collect' under your own supervisor)`,
++    globalLayerStepAuditAlways: `     (if you use audit.mode: always, the bootout stops its receiver)`,
+     globalLayerStepSettings: (settings, hook, manifest) =>
+       `  2. in ${settings}, remove the SessionStart entries pointing to ${hook}${manifest ? ` and the rules listed in ownedPermissions of ${manifest}` : ""} (before deleting the manifest)`,
+     globalLayerStepFiles: (paths) => `  3. delete ${paths.join(" and ")}`,
+diff --git a/packages/cli/src/lib/primitives/redact-secrets.ts b/packages/cli/src/lib/primitives/redact-secrets.ts
+new file mode 100644
+index 000000000..e862bc87a
+--- /dev/null
++++ b/packages/cli/src/lib/primitives/redact-secrets.ts
+@@ -0,0 +1,26 @@
++/**
++ * Replace the shapes of secrets a shell command (or a provider error) can carry.
++ * Applied BEFORE truncation, so a secret cut in half by a limit cannot survive as
++ * a recognisable prefix. Self-contained on purpose (table inside the body): the
++ * Pi extension embeds it via `serializeAnonymousFunction`, so it must not
++ * reference anything outside its own scope.
++ */
++export function redactSecrets(text: string): string {
++  const redactions: Array<[RegExp, string]> = [
++    [/\b(?:gh[opsu]|github_pat)_[A-Za-z0-9_]{8,}/g, "[redacted]"],
++    [/\bsk-[A-Za-z0-9_-]{8,}/g, "[redacted]"],
++    [/\bAKIA[0-9A-Z]{12,}/g, "[redacted]"],
++    [/\bxox[abposr]-[A-Za-z0-9-]{8,}/g, "[redacted]"],
++    [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi, "$1 [redacted]"],
++    [/:\/\/[^\s/:@]+:[^\s/@]+@/g, "://[redacted]@"],
++    [
++      /((?:api[_-]?key|token|passw(?:or)?d|secret|authorization)["']?\s*[:=]\s*)("[^"]*"|'[^']*'|\S+)/gi,
++      "$1[redacted]",
++    ],
++    [/(--(?:api[_-]?key|token|passw(?:or)?d|secret)[= ])\S+/gi, "$1[redacted]"],
++    [/\b(?=[A-Za-z_-]*\d)[A-Za-z0-9_-]{40,}\b/g, "[redacted]"],
++  ];
++  let out = text;
++  for (const [re, to] of redactions) out = out.replace(re, to);
++  return out;
++}
