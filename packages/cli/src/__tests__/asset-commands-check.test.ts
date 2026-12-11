@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * #490 — the unreleased-subcommand guard (`scripts/js/check-asset-commands.mjs`).
@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..", "..", "..", "..");
 const SCRIPT = resolve(REPO_ROOT, "scripts", "js", "check-asset-commands.mjs");
+const AREAS_SCRIPT = resolve(REPO_ROOT, "scripts", "js", "rust-areas.mjs");
 
 function run(cwd: string = REPO_ROOT, script: string = SCRIPT, ...args: string[]) {
   return spawnSync("node", [script, ...args], {
@@ -70,7 +71,7 @@ function write(repo: string, rel: string, content: string): void {
 interface FixtureSpec {
   /** subCommands the tagged (published) CLI had. `null` → the tag predates index.ts. */
   published: string[] | null;
-  /** subCommands the working tree registers. */
+  /** Commands the fixture's own inventory owns (`AREAS`), standing for the working tree. */
   registered: string[];
   /** `navori <cmd>` invocations the fixture asset carries. */
   cites: string[];
@@ -94,8 +95,13 @@ function makeFixture(spec: FixtureSpec): string {
   git(repo, "commit", "-qm", "published state");
   if (spec.tag !== false) git(repo, "tag", "v0.0.1");
 
-  // The working tree moves on past the tag — that gap is what the check reads.
-  write(repo, "packages/cli/src/index.ts", indexTs(spec.registered));
+  // The working tree moves on past the tag — that gap is what the check reads. Its commands are
+  // the fixture's `AREAS`, not a TS registry.
+  write(
+    repo,
+    "scripts/js/rust-areas.mjs",
+    `export const AREAS = { x: { commands: ${JSON.stringify(spec.registered)}, hooks: [] } };\n`,
+  );
   if (spec.assets !== false) {
     const lines = ["#!/usr/bin/env bash", ...spec.cites.map((c) => `navori ${c} --apply`)];
     write(repo, "packages/core/core-assets/hooks/demo.sh", `${lines.join("\n")}\n`);
@@ -226,14 +232,44 @@ describe("asset subcommand check — the three outcomes (#490, #504)", () => {
       registered: ["render"],
       cites: ["render"],
     });
-    // The parser is the load-bearing half: if it silently yielded nothing, every
+    // The inventory is the load-bearing half: if it silently yielded nothing, every
     // citation would read as prose and the check would flag nothing, forever.
-    write(repo, "packages/cli/src/index.ts", "export const main = defineCommand({});\n");
+    write(repo, "scripts/js/rust-areas.mjs", "export const AREAS = {};\n");
 
     const { status, stderr } = runFixture(repo);
 
     expect(status).toBe(1);
-    expect(stderr).toContain("could not parse subCommands");
+    expect(stderr).toContain("could not read the command inventory");
+  });
+});
+
+describe("asset subcommand check — the published side after the TS is deleted", () => {
+  it("reads the registry of the pinned frozen TS plus the tag's manifest roots", () => {
+    const repo = makeFixture({
+      published: ["render"],
+      registered: ["render", "audit", "gate"],
+      cites: ["audit", "gate"],
+    });
+    const frozen = spawnSync("git", ["-C", repo, "rev-parse", "v0.0.1"], { encoding: "utf-8" });
+    // The tag drops the registry but pins the commit that has it, and declares `gate` natively.
+    git(repo, "rm", "-q", "packages/cli/src/index.ts");
+    write(repo, "packaging/legacy.json", `${JSON.stringify({ commit: frozen.stdout.trim() })}\n`);
+    write(
+      repo,
+      "crates/ported.json",
+      `${JSON.stringify({ commands: [{ path: ["--version"] }, { path: ["gate"] }] })}\n`,
+    );
+    git(repo, "add", "-A");
+    git(repo, "commit", "-qm", "delete the TS");
+    git(repo, "tag", "-f", "v0.0.1");
+
+    const { status, stdout } = runFixture(repo);
+
+    // `audit` is in neither the pinned registry nor the manifest; `gate` is published natively.
+    expect(stdout).toContain("⚠ assets cite 1 subcommand(s)");
+    expect(stdout).toContain("navori audit");
+    expect(stdout).not.toContain("navori gate —");
+    expect(status).toBe(0);
   });
 });
 
@@ -260,15 +296,15 @@ describe("asset subcommand check — against this repo", () => {
     expect(stdout).toMatch(/\s{4}\S+\.(md|sh):\d+/);
   });
 
-  it("knows every subcommand the CLI registers", () => {
-    // The parser is the load-bearing half: if `subCommands` stops matching, the
+  it("knows every subcommand the CLI registers", async () => {
+    // The inventory is the load-bearing half: if `AREAS` stops yielding commands, the
     // check silently considers every citation prose and flags nothing.
-    const source = readFileSync(resolve(REPO_ROOT, "packages/cli/src/cli.ts"), "utf-8");
-    const block = source.match(/subCommands:\s*\{([\s\S]*?)\n\s*\},/)?.[1];
-    expect(block, "the check's own regex must still match cli.ts").toBeTypeOf("string");
-    const names = [...(block ?? "").matchAll(/^\s*([a-z][\w-]*)\s*:/gm)].map((m) => m[1]);
+    const { AREAS } = (await import(pathToFileURL(AREAS_SCRIPT).href)) as {
+      AREAS: Record<string, { commands: string[] }>;
+    };
+    const names = Object.values(AREAS).flatMap((area) => area.commands);
     expect(names).toContain("render");
     expect(names).toContain("audit");
-    expect(names.length).toBeGreaterThanOrEqual(20);
+    expect(names.length).toBeGreaterThanOrEqual(28);
   });
 });

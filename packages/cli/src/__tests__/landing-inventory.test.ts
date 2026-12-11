@@ -44,8 +44,16 @@ const releaseModule: unknown = await import(
 );
 const { RELEASES } = releaseModule as { RELEASES: readonly ReleaseEntry[] };
 
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+// Loaded by computed URL: a static import would pull the root script under this package's rootDir.
+const { AREAS } = (await import(
+  pathToFileURL(resolve(REPO_ROOT, "scripts", "js", "rust-areas.mjs")).href
+)) as {
+  AREAS: Record<string, { commands: string[] }>;
+};
+const areaCommands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
+
 const P = {
-  index: resolve(REPO_ROOT, "packages", "cli", "src", "cli.ts"),
   engines: resolve(REPO_ROOT, "packages", "cli", "src", "engines"),
   plugins: resolve(REPO_ROOT, "packages", "plugins"),
   presets: resolve(REPO_ROOT, "packages", "core", "core-assets", "presets"),
@@ -85,11 +93,9 @@ function captures(source: string, re: RegExp): string[] {
   return out;
 }
 
-/** Subcommand names registered in `cli.ts`'s `subCommands` block. */
+/** Subcommand names the CLI owns: the `AREAS` inventory. */
 function registeredCommands(): string[] {
-  const src = readFileSync(P.index, "utf8");
-  const block = src.slice(src.indexOf("subCommands: {"), src.indexOf("});"));
-  return captures(block, /^\s{4}(\w+):/gm).sort();
+  return [...areaCommands].sort();
 }
 
 /** `INVENTORY` as declared by the website, parsed from its literal. */
@@ -141,7 +147,7 @@ describe("landing inventory", () => {
    * failure message tells a reader to go fix.
    */
   const counts: { key: string; actual: number; source: string }[] = [
-    { key: "commands", actual: registeredCommands().length, source: "packages/cli/src/cli.ts" },
+    { key: "commands", actual: registeredCommands().length, source: "scripts/js/rust-areas.mjs" },
     { key: "presets", actual: listAssets(P.presets, "").length, source: "core-assets/presets/" },
     { key: "plugins", actual: listAssets(P.plugins, "").length, source: "packages/plugins/" },
     {

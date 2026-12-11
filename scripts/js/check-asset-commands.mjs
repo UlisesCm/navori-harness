@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, relative, resolve } from "node:path";
+import { AREAS } from "./rust-areas.mjs";
 
 /**
  * #490 — an asset that invokes a CLI subcommand is coupled to the PUBLISHED
@@ -42,14 +43,23 @@ import { dirname, join, relative, resolve } from "node:path";
  *      configuration regressed. Before this the skip printed a ⚠ and exited 0 —
  *      indistinguishable from a real run, which is the #421 blind spot again.
  *
+ * The command inventory is not the TS registry: the working tree's commands are `AREAS`
+ * (rust-areas.mjs) plus the roots of `crates/ported.json`, so the check survives the TS under
+ * `packages/cli/src` being deleted. The published side is the same union at the tag: its
+ * `crates/ported.json` plus the registry of the frozen TS `packaging/legacy.json` pins there
+ * (the commit the published legacy is built from), or, when the tag has no pin, the registry of the
+ * tag itself.
+ *
  * Usage: node scripts/check-asset-commands.mjs [--strict]
  */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // Spec 0055 R14: the command list lives in `cli.ts` (lazy entries); a release tag from before the
-// split still has it in `index.ts`, so the old path stays as the fallback.
+// split still has it in `index.ts`, so the old path stays as the fallback. Only the PUBLISHED side
+// reads them now.
 const SOURCES = ["packages/cli/src/cli.ts", "packages/cli/src/index.ts"];
-const INDEX_TS = SOURCES[0];
+const PORTED = "crates/ported.json";
+const PIN = "packaging/legacy.json";
 const ASSET_DIRS = ["packages/core/core-assets", "packages/plugins"];
 /** Turns "could not run" into a failure. CI passes it; a local clone does not. */
 const STRICT = process.argv.includes("--strict");
@@ -91,10 +101,27 @@ function firstParsed(read) {
   return null;
 }
 
-const known = firstParsed((path) => readFileSync(join(REPO_ROOT, path), "utf-8"));
+/** The command roots a `crates/ported.json` text declares (`--version` and `--help` are not commands). */
+function portedRoots(text) {
+  const manifest = JSON.parse(text);
+  return (manifest.commands ?? []).map((entry) => entry.path?.[0]).filter((name) => /^[a-z]/.test(name ?? ""));
+}
+
+/** The working tree's commands: every command an area owns plus the roots of the manifest. */
+function workingTreeCommands() {
+  const names = new Set(Object.values(AREAS).flatMap((area) => area.commands));
+  try {
+    for (const name of portedRoots(readFileSync(join(REPO_ROOT, PORTED), "utf-8"))) names.add(name);
+  } catch {
+    // no manifest in this layout: AREAS alone is the inventory
+  }
+  return names;
+}
+
+const known = workingTreeCommands();
 // A check that cannot run must be loud, never a silent pass — the blind spot
 // #421 is about.
-if (!known || known.size === 0) fail(`could not parse subCommands from ${INDEX_TS}`);
+if (known.size === 0) fail("could not read the command inventory (AREAS in rust-areas.mjs)");
 
 /** The newest release tag, or null in a shallow clone with no tags. */
 function latestTag() {
@@ -109,15 +136,39 @@ function latestTag() {
   }
 }
 
-/** Subcommands the CLI had at that tag — i.e. what users actually installed. */
+/** `git show <ref>:<path>`, throwing when it does not exist. */
+function gitShow(ref, path) {
+  return execFileSync("git", ["show", `${ref}:${path}`], {
+    cwd: REPO_ROOT,
+    encoding: "utf-8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+}
+
+/**
+ * Subcommands the CLI had at that tag — i.e. what users actually installed: the registry of the
+ * frozen TS the tag's pin names (else the tag's own registry), plus the roots of the tag's manifest.
+ */
 function publishedSubCommands(tag) {
-  return firstParsed((path) =>
-    execFileSync("git", ["show", `${tag}:${path}`], {
-      cwd: REPO_ROOT,
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }),
-  );
+  let source = tag;
+  try {
+    const { commit } = JSON.parse(gitShow(tag, PIN));
+    if (typeof commit === "string" && /^[0-9a-f]{40}$/.test(commit)) {
+      // The pinned commit must be in this clone.
+      execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: REPO_ROOT, stdio: "ignore" });
+      source = commit;
+    }
+  } catch {
+    // no pin at the tag, or its commit is not here: the tag's own registry
+  }
+  const registry = firstParsed((path) => gitShow(source, path));
+  if (!registry) return null;
+  try {
+    for (const name of portedRoots(gitShow(tag, PORTED))) registry.add(name);
+  } catch {
+    // the tag predates the manifest
+  }
+  return registry;
 }
 
 function* walk(dir) {
@@ -168,9 +219,9 @@ const published = tag ? publishedSubCommands(tag) : null;
 
 if (!published) {
   cannotRun(
-    tag ? `${INDEX_TS} is unreadable at ${tag}` : "there is no release tag to compare against",
+    tag ? `${SOURCES[0]} is unreadable at ${tag}` : "there is no release tag to compare against",
     tag
-      ? `\`git show ${tag}:${INDEX_TS}\` failed — a tag from before that path existed?`
+      ? `\`git show ${tag}:${SOURCES[0]}\` failed — a tag from before that path existed?`
       : "a shallow clone has no tags: `git fetch --tags` (CI uses actions/checkout with fetch-depth: 0)",
   );
 }

@@ -8,6 +8,7 @@ import { ui } from "../src/i18n/ui";
 import { INVENTORY } from "../src/consts";
 import { pageFragments } from "../src/content/pages";
 import { RELEASES } from "../src/content/releases";
+import { AREAS } from "../../../scripts/js/rust-areas.mjs";
 import pkg from "../../../packages/cli/package.json";
 import projectConfig from "../../../navori.config.json";
 
@@ -20,11 +21,8 @@ const base = ("/" + (process.env.SITE_BASE ?? "/").split("/").filter(Boolean).jo
 );
 const langs = ["en", "es", "zh-CN"] as const;
 const prefixes = { en: "", es: "es", "zh-CN": "zh-cn" };
-const registry = readFileSync(resolve(root, "packages/cli/src/cli.ts"), "utf8").match(
-  /subCommands:\s*\{([\s\S]*?)\n\s*\},/,
-)?.[1];
-assert.ok(registry, "CLI command registry must be independently readable");
-const commands = [...registry.matchAll(/^\s*([a-z][\w-]*)\s*:/gm)].map((match) => match[1]!);
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+const commands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
 assert.equal(
   commands.length,
   28,
