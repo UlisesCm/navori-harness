@@ -40,7 +40,8 @@ pub fn shell_exit_code(status: ExitStatus) -> i32 {
 
 /// Whether process `pid` is running. A probe that cannot run counts as alive (never steal a lock).
 ///
-/// Unix: `ps -p <pid>` succeeds. Windows: `tasklist /FI "PID eq <pid>" /NH` lists the pid.
+/// Unix: `ps -p <pid>` succeeds, trying `/bin/ps` before `PATH` so a `PATH` without `ps` does not
+/// make every dead holder immortal. Windows: `tasklist /FI "PID eq <pid>" /NH` lists the pid.
 #[must_use]
 pub fn pid_alive(pid: u32) -> bool {
     let mut command;
@@ -48,10 +49,18 @@ pub fn pid_alive(pid: u32) -> bool {
         command = Command::new("tasklist");
         command.args(["/FI", &format!("PID eq {pid}"), "/NH"]);
     } else {
-        command = Command::new("ps");
+        command = Command::new("/bin/ps");
         command.args(["-p", &pid.to_string()]);
     }
-    let Ok(output) = command.stdin(Stdio::null()).stderr(Stdio::null()).output() else {
+    let mut output = command.stdin(Stdio::null()).stderr(Stdio::null()).output();
+    if !cfg!(windows) && matches!(&output, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
+        output = Command::new("ps")
+            .args(["-p", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+    }
+    let Ok(output) = output else {
         return true;
     };
     if cfg!(windows) {
@@ -66,22 +75,25 @@ pub fn pid_alive(pid: u32) -> bool {
 /// The file that running `name` would execute, searching `env`'s `PATH`.
 ///
 /// Unix: `PATH` split on `:`, a regular file with an execute bit; relative entries are read from
-/// `base`, empty ones skipped. Windows: `PATH` split on `;`, trying `name` and `name` plus each
+/// `base`, and an empty entry is `base` itself, as `command -v` treats it as the working
+/// directory. Windows: `PATH` split on `;`, trying `name` and `name` plus each
 /// `PATHEXT` extension (default `.COM;.EXE;.BAT;.CMD`); a `.cmd`/`.bat` result must be run by its
 /// full path.
 #[must_use]
 pub fn resolve_program(env: &[(OsString, OsString)], base: &Path, name: &str) -> Option<PathBuf> {
     let path = super::env::get(env, "PATH")?;
     let extensions = extensions(env);
-    std::env::split_paths(path)
-        .filter(|dir| !dir.as_os_str().is_empty())
-        .find_map(|dir| {
-            let dir = base.join(dir);
-            extensions
-                .iter()
-                .map(|ext| dir.join(format!("{name}{ext}")))
-                .find(|candidate| is_runnable(candidate))
-        })
+    std::env::split_paths(path).find_map(|dir| {
+        let dir = if dir.as_os_str().is_empty() {
+            base.to_path_buf()
+        } else {
+            base.join(dir)
+        };
+        extensions
+            .iter()
+            .map(|ext| dir.join(format!("{name}{ext}")))
+            .find(|candidate| is_runnable(candidate))
+    })
 }
 
 fn extensions(env: &[(OsString, OsString)]) -> Vec<String> {
@@ -168,7 +180,12 @@ mod tests {
         std::fs::write(&tool, b"#!/bin/sh\n").unwrap();
         assert_eq!(resolve_program(&path_env(&dir), &dir, "tool"), None);
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(resolve_program(&path_env(&dir), &dir, "tool"), Some(tool));
+        assert_eq!(
+            resolve_program(&path_env(&dir), &dir, "tool"),
+            Some(tool.clone())
+        );
+        let empty_first = vec![(OsString::from("PATH"), OsString::from(":/nonexistent"))];
+        assert_eq!(resolve_program(&empty_first, &dir, "tool"), Some(tool));
         let killed = ExitStatus::from_raw(9);
         assert_eq!(exit_signal(killed), Some(9));
         assert_eq!(shell_exit_code(killed), 137);

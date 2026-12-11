@@ -10,6 +10,9 @@ use std::time::UNIX_EPOCH;
 /// Unix: mode `0o600` on creation (an existing file keeps its mode). Windows: no POSIX modes, so a
 /// plain create; privacy rests on the ACL inherited from the parent directory (divergence D1).
 ///
+/// It truncates an existing file: a site that must refuse an existing file (`create_new`) keeps its
+/// own options and only borrows the mode from here.
+///
 /// # Errors
 ///
 /// Any error of `OpenOptions::open`.
