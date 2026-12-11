@@ -744,13 +744,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         let rows = verdict
             .missing_preset_files
             .iter()
-            .map(|f| {
-                format!(
-                    "  {fail} {}  {}",
-                    f.id,
-                    td.missing_preset_file_row(&f.rel_path)
-                )
-            })
+            .map(|f| format!("  {fail} {}  {}", f.id, td.missing_preset_file_row(&f.path)))
             .collect();
         clack.log(
             Symbol::Warn,

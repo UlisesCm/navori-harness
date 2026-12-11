@@ -55,6 +55,16 @@
       "native": true
     },
     {
+      "id": "status:preset-missing-file",
+      "fixture": "fresh-init",
+      "files": {
+        "navori.config.json": "{\n  \"name\": \"x\",\n  \"version\": \"1.0.0\",\n  \"engines\": [\"claude\"],\n  \"preset\": \"loc\",\n  \"language\": \"es\"\n}\n",
+        ".navori/presets/loc/loc.json": "{\n  \"id\": \"loc\",\n  \"displayName\": \"Loc\",\n  \"extends\": \"core\",\n  \"extras\": {\n    \"managed\": [],\n    \"agents\": [],\n    \"skills\": [\n      {\n        \"id\": \"sk\",\n        \"relPath\": \"skills/sk.md\",\n        \"destRelPath\": \".claude/skills/sk/SKILL.md\"\n      }\n    ],\n    \"hooks\": []\n  }\n}\n"
+      },
+      "args": ["status"],
+      "native": true
+    },
+    {
       "id": "status:rendered-uncommitted",
       "fixture": "fresh-init",
       "setup": [["render", "--apply"]],

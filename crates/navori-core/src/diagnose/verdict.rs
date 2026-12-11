@@ -42,8 +42,8 @@ pub struct MissingInvariant {
 pub struct MissingPresetFile {
     /// The extra's id.
     pub id: String,
-    /// Its `relPath`.
-    pub rel_path: String,
+    /// `path` of the TS row: where the file should be, relative to the repo root.
+    pub path: String,
 }
 
 /// `HealthVerdict`, without the branches the native subset delegates.
@@ -181,14 +181,24 @@ fn scan_missing_preset_files(
         };
         for entry in entries {
             let rel_path = text_field(entry, "relPath")?;
-            let exists = match &loaded.asset_root {
-                AssetRoot::Local(dir) => dir.join(&rel_path).exists(),
-                AssetRoot::Bundled => assets::core(&format!("core-assets/{rel_path}")).is_some(),
+            // `relative(cwd, resolve(assetRoot, relPath))`: a local preset names its file from the
+            // repo root. A bundled one is never missing (the assets are embedded), so its row
+            // keeps the bare `relPath`.
+            let (exists, path) = match &loaded.asset_root {
+                AssetRoot::Local(dir) => {
+                    let abs = crate::posix::resolve(dir.to_str().ok_or(Unmodeled)?, &rel_path);
+                    let path = crate::posix::relative(cwd.to_str().ok_or(Unmodeled)?, &abs);
+                    (Path::new(&abs).exists(), path)
+                }
+                AssetRoot::Bundled => (
+                    assets::core(&format!("core-assets/{rel_path}")).is_some(),
+                    rel_path,
+                ),
             };
             if !exists {
                 missing.push(MissingPresetFile {
                     id: text_field(entry, "id")?,
-                    rel_path,
+                    path,
                 });
             }
         }
@@ -267,6 +277,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         dir
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_local_preset_names_its_missing_file_from_the_repo_root() -> Result<(), Unmodeled> {
+        let dir = temp("preset-path");
+        let preset = dir.join(".navori/presets/loc");
+        let _ = std::fs::create_dir_all(&preset);
+        let manifest = r#"{"id":"loc","displayName":"Loc","extends":"core","extras":{"managed":[],"agents":[],"skills":[{"id":"sk","relPath":"skills/sk.md","destRelPath":".claude/skills/sk/SKILL.md"}],"hooks":[]}}"#;
+        let _ = std::fs::write(preset.join("loc.json"), manifest);
+        let missing = scan_missing_preset_files(&dir, "loc")?;
+        assert_eq!(missing.len(), 1);
+        assert_eq!(missing[0].id, "sk");
+        assert_eq!(missing[0].path, ".navori/presets/loc/skills/sk.md");
+        let _ = std::fs::create_dir_all(preset.join("skills"));
+        let _ = std::fs::write(preset.join("skills/sk.md"), "x");
+        assert!(scan_missing_preset_files(&dir, "loc")?.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
     }
 
     // Covers: R73
