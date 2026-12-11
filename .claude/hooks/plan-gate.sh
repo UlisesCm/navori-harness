@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:e3f45298476a753118963815c945e38f4b6c959c140f0349b7da500234937443 impl=sha256:5d398fba62a9d8553e24382803a8469b362e157fc6f73a023ce8046c1c1b7a39
-# navori:managed start id="plan-gate-base" hash="b349aa08" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:fa4536dc87b75d5b734942f041293695e3d967a1188464e1c54865f6f4afc0b2 impl=sha256:5d398fba62a9d8553e24382803a8469b362e157fc6f73a023ce8046c1c1b7a39
+# navori:managed start id="plan-gate-base" hash="f768ebaa" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -31,7 +31,7 @@ fi
 # itself. Matcher `Agent` in settings.json already restricts which calls
 # reach this script, so there is nothing left to filter here.
 #
-# BINARY RESOLUTION. Same as `audit-mode-trigger.sh` / `session-start-context.sh`:
+# BINARY RESOLUTION. Same as `session-start-context.sh`:
 # `command -v navori`. Unlike those two (best-effort, silently absent), this
 # is a HARD gate — `harness.planTiers` promises the workplan is enforced, so a
 # real plan denial (exit 2 from `navori plan gate`) always stays a hard block.
@@ -70,15 +70,6 @@ set -uo pipefail
 # the same bytes re-piped unchanged. A pipe cannot be replayed, so one read.
 payload=$(cat 2>/dev/null) || payload=""
 
-navori_audit_name="plan-gate"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Agent"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN for the recorder: an undefined function here must never turn a raw,
-# un-rendered copy of this asset into exit 127 — which is neither contractual
-# code of this gate.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 nv_payload_fields="hook_event_name permission_mode tool_input.command"
 payload_load() { :; }
 # Shared hook boilerplate — inlined into each hook at render time (see the
@@ -359,18 +350,10 @@ navori_can_ask() {
   esac
   return 1
 }
-navori_audit_begin
 
 # The verdict is resolved in a trap, like `guard-destructive`: every exit below
 # (missing binary, allow, deny, outdated build) is recorded without a call per
 # branch, and the exit code itself stays untouched.
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # SHELL FAST PATH (spec 0054 R24, D11, challenge C7). Most spawns are not the
 # implementer (scout, reviewer, scribe…), and the CLI round trip costs ~150 ms to
@@ -424,7 +407,6 @@ plan_gate_fast_allow() {
   return 1
 }
 if plan_gate_fast_allow; then
-  navori_audit_reason="rol no implementer"
   exit 0
 fi
 payload_load
@@ -435,13 +417,9 @@ plan_gate_no_verdict() {
   codex_copy=0
   case "$0" in *".codex/hooks/"*) codex_copy=1 ;; esac
   if [ "$codex_copy" = 0 ] && navori_can_ask; then
-    navori_audit_verdict="ask"
-    navori_audit_reason="$1"
     jq -cn --arg reason "$3" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
     exit 0
   fi
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   echo "$2" >&2
   exit 2
 }
@@ -505,8 +483,6 @@ plan_gate_stale_cli_hint() {
 case "$navori_exit" in
   0) exit 0 ;;
   2)
-    navori_audit_verdict="block"
-    navori_audit_reason="plan-denied"
     plan_gate_stale_cli_hint
     exit 2
     ;;

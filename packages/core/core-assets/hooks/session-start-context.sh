@@ -63,9 +63,8 @@
 # The `{{...}}` placeholders are filled by `navori render`; do NOT edit by hand.
 set -euo pipefail
 
-# The payload was drained and discarded here; it is kept now because the audit
-# recorder reads `session_id`/`cwd` out of it. Draining is still the point: an
-# undrained stdin can leave the host writing into a closed pipe.
+# The payload is kept: the hook-input adapter reads its fields. Draining is also the point:
+# an undrained stdin can leave the host writing into a closed pipe.
 payload=$(cat 2>/dev/null) || payload=""
 nv_payload_fields="agent_type cwd hook_event_name permission_mode session_id source tool_input.agent_type tool_input.command tool_input.file_path tool_input.notebook_path tool_input.subagent_type tool_name"
 payload_load() { :; }
@@ -77,34 +76,15 @@ payload_load
 # would spend the budget twice for nothing new).
 # navori:include hook-input
 
-navori_audit_name="session-start-context"
-navori_audit_phase="SessionStart"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# They exist because this hook is FAIL-OPEN: if the file ever runs WITHOUT its
-# includes expanded — a raw copy of the asset, a render that half-finished — an
-# undefined function would be exit 127, and under `set -e` that KILLS the hook.
-# A recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
-
-# The verdict is a VARIABLE resolved in a trap, not a call per branch. These
-# hooks have several early exits each (no git, no worktrees, nothing to inject),
-# and wiring a call into every one is how the set drifts the next time somebody
-# adds an exit. Defaulting to `skip` makes a new early exit semantically correct
-# for free: it means "ran, decided it had nothing to do", which is exactly what
-# an unhandled early return is.
-navori_audit_verdict="skip"
-navori_audit_reason=""
 # Only this invocation's allocated diagnostic file belongs to the EXIT cleanup.
 navori_sc_err=""
-navori_audit_on_exit() {
+navori_sc_on_exit() {
   [ -z "${navori_sc_err:-}" ] || rm -f -- "$navori_sc_err" 2>/dev/null || true
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
   return 0
 }
-trap navori_audit_on_exit EXIT
+trap navori_sc_on_exit EXIT
+# Set once the context JSON went out: only then is a pending tool notice acked (legacy CLI path).
+navori_sc_injected=0
 
 
 ctx=""
@@ -287,41 +267,8 @@ if [ -n "$notice" ]; then
   esac
 fi
 
-navori_audit_consume_armed() { return 1; }
-# ─── Armed audit-mode (#597/#599): consume the flag `navori audit --arm` left.
-# The consumption protocol lives in the shared partial (also inlined into the
-# UserPromptSubmit recorder, which covers the RUNNING session); this hook covers
-# "armed before the session opened".
-_armed_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
-# The authoritative repo comes from the payload's `cwd`, same as the recorder
-# partial (#454): the hook process can start somewhere other than the session's
-# repo, and `--arm` wrote the flag under the name `basename(cwd)` resolves to.
-# One extraction for the three payload fields this hook reads (spec 0054 R22):
-# `cwd`, `session_id` and `source` used to cost a jq each.
-payload_fields _armed_cwd=cwd _armed_sid=session_id _ss_source=source
-[ -n "$_armed_cwd" ] || _armed_cwd=${CLAUDE_PROJECT_DIR:-$PWD}
-# Same charset guard the CLI and the recorder apply (#503): a path-shaped id
-# means the payload is not what we think it is — do nothing rather than guess.
-case "$_armed_sid" in
-  "" | *[!A-Za-z0-9_-]*) : ;;
-  *)
-    if navori_audit_consume_armed "$_armed_sid" "$_armed_cwd" "$_armed_root" "$nv_engine"; then
-      # Tell the MODEL, not just the log: the session should know it is being
-      # recorded, and the user should see the activation in the first turn.
-      add "navori: audit-mode ACTIVE for this session (armed via 'navori audit --arm'; the hook ran --start ${_armed_sid})."
-    fi
-    ;;
-esac
-
-# A hook export cannot reach later Codex tool shells. Deliver the exact pair
-# through the session context so an agent-initiated CLI command can pass it.
-if [ "$nv_engine" = codex ]; then
-  _audit_runtime_id=$_armed_sid
-  case "$_audit_runtime_id" in
-    "" | *[!A-Za-z0-9_-]*) : ;;
-    *) add "Audit CLI context for this session: NAVORI_AUDIT_HOST=codex NAVORI_AUDIT_SESSION_ID=${_audit_runtime_id}. Pass both variables to agent-initiated navori commands when audit correlation is needed." ;;
-  esac
-fi
+# One extraction for the payload field this hook reads (spec 0054 R22).
+payload_fields _ss_source=source
 
 # ─── Which of the five sources opened this session.
 #
@@ -601,30 +548,21 @@ fi
 # they never arrived — see "THE SIZE CONTRACT" at the top. They now go first.)
 
 if [ -z "$ctx" ]; then
-  navori_audit_verdict="noop"
-  navori_audit_reason="no habia contexto que inyectar"
   exit 0
 fi
 
 # Emit the JSON safely: node (best escaping) → jq → give up (exit 0, no context).
 if command -v node >/dev/null 2>&1; then
   CTX="$ctx" node -e 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:process.env.CTX}}))'
-  # `bytes` is what makes this measurable: session startup is the single largest
-  # context cost of a session, and this hook is one of its inputs.
-  navori_audit_verdict="inject"
-  navori_audit_reason="${#ctx} bytes"
+  navori_sc_injected=1
 elif command -v jq >/dev/null 2>&1; then
   jq -n --arg ctx "$ctx" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$ctx}}'
-  navori_audit_verdict="inject"
-  navori_audit_reason="${#ctx} bytes"
-else
-  navori_audit_verdict="noop"
-  navori_audit_reason="sin node ni jq: el contexto no se emitio"
+  navori_sc_injected=1
 fi
 
 # Legacy CLI only: stamp delivery AFTER the JSON went out. The modern frame explicitly
 # confirms its own reservation handling, so the common path never launches another CLI.
-if [ "$navori_audit_verdict" = "inject" ] && [ -n "$navori_notice_ack" ] && [ "$navori_sc_notice_handled" = 0 ]; then
+if [ "$navori_sc_injected" = 1 ] && [ -n "$navori_notice_ack" ] && [ "$navori_sc_notice_handled" = 0 ]; then
   navori tools notice --ack "$navori_notice_ack" >/dev/null 2>&1 || true
 fi
 exit 0

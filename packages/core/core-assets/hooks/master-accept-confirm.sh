@@ -31,20 +31,7 @@ has_trigger_token "${payload:-}" || exit 0
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="master-accept-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="skip"
-navori_audit_reason="el comando no registra una aprobación manual"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -53,14 +40,11 @@ trap navori_audit_on_exit EXIT
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan master-accept-confirm "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -118,13 +102,9 @@ esac
 # `comment-draft-confirm.sh` (spec 0041 D11). Never an allow.
 case "$0" in
   *".codex/hooks/"*)
-    navori_audit_verdict="deny"
-    navori_audit_reason="manual approval"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[navori] this records that the user approved %s, and Codex hooks cannot prompt. Show the user what it approves and let them confirm and run the command themselves."}}\n' "$approval_description"
     ;;
   *)
-    navori_audit_verdict="ask"
-    navori_audit_reason="manual approval"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] this records that you approved %s. Confirm only if you reviewed it."}}\n' "$approval_description"
     ;;
 esac

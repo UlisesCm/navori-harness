@@ -25,8 +25,7 @@
 # runs in a subshell; before the caller's network gate matches, any error ALLOWS; after it
 # matches, a status other than the explicit codes below DENIES ("could not verify").
 #
-# Requires, from the caller: the `navori_audit_verdict`/`navori_audit_reason` variables the
-# audit trap reads. Blocking classification (#1117):
+# Blocking classification (#1117):
 #   - an identifier in a request to an external host: hard — personal data leaving the machine
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
@@ -140,7 +139,5 @@ navori_pii_finish() {
   esac
   echo "[navori] BLOCKED by pii-egress-guard: ${_why}" >&2
   echo "[navori] Rule: never send the user's personal data to external services. Use a generic identifier instead, e.g. \"User-Agent: navori-agent/1.0\" or example@example.com." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="pii-egress"
   exit 2
 }

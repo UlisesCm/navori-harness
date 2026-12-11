@@ -29,7 +29,6 @@ struct Stub {
     session: Option<Called>,
     notice: &'static str,
     dominio: &'static str,
-    consume: bool,
     shadow: bool,
 }
 
@@ -101,10 +100,6 @@ impl Host for Run {
         self.effect("notice".to_owned())?;
         Ok(self.stub.notice.as_bytes().to_vec())
     }
-    fn consume_arm(&self, sid: &str, cwd: &str, host: &str, root: &str) -> Result<bool, Failure> {
-        self.effect(format!("arm {sid} {cwd} {host} {root}"))?;
-        Ok(self.stub.consume)
-    }
     fn take_kept_notice(&self, path: &str) -> Result<Vec<u8>, Failure> {
         self.effect(format!("kept {path}"))?;
         Ok(self.stub.files.get(path).cloned().unwrap_or_default())
@@ -142,7 +137,6 @@ fn context(codex: bool, budget: i64) -> Context<'static> {
         script: script.to_owned(),
         home: HOME.to_owned(),
         project_or_pwd: "/r".to_owned(),
-        audits_root: "/a".to_owned(),
         opted_out: false,
         budget,
         notice_reserve: ("300".to_owned(), 300),
@@ -295,33 +289,19 @@ fn veredictos_del_corpus_en_claude_y_codex() {
             effects: &["session-context 300", "notice"],
         },
         Case {
-            name: "audit armado en claude",
-            codex: false,
-            budget: 8000,
-            payload: r#"{"session_id":"s-1","cwd":"/w/proj"}"#,
-            stub: with(|s| {
-                s.path.remove("node");
-                s.consume = true;
-                file(s, "/a/proj/.armed", "");
-            }),
-            context: None,
-            effects: &["arm s-1 /w/proj claude /a"],
-        },
-        Case {
-            name: "codex: par de auditoría, arm fallido y resume",
+            name: "codex: resume sin contexto de auditoría",
             codex: true,
             budget: 8000,
             payload: r#"{"session_id":"cx-1","source":"resume"}"#,
             stub: with(|s| {
-                file(s, "/a/r/.armed", "");
                 s.resume = r#"{"status":"ok"}"#;
                 file(s, ".claude/context/10-x.md", "doctrina");
             }),
             context: Some(Box::leak(format!(
-                "Audit CLI context for this session: NAVORI_AUDIT_HOST=codex NAVORI_AUDIT_SESSION_ID=cx-1. Pass both variables to agent-initiated navori commands when audit correlation is needed.\nRevalidated continuity (claims not evaluated remain pending):\n{}\n",
+                "Revalidated continuity (claims not evaluated remain pending):\n{}\n",
                 fence(r#"{"status":"ok"}"#)
             ).into_boxed_str())),
-            effects: &["session-context 300", "notice", "arm cx-1 /r codex /a"],
+            effects: &["session-context 300", "notice"],
         },
         Case {
             name: "doctrina, compactación, rama y log",

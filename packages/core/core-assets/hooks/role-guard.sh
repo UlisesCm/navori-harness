@@ -50,29 +50,13 @@ payload_load
 # navori:include hook-input
 # navori:include review-edit-binding
 
-navori_audit_name="role-guard"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. Fork-free presence test: the main thread carries no top-level
 # `agent_type`, so the substring test proves absence without a process.
 case "$payload" in
   *'"agent_type"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_type (hilo principal)"
     exit 0
     ;;
 esac
@@ -81,22 +65,16 @@ esac
 # top-level `agent_type` from `tool_input.agent_type`; a wrong guess would deny
 # the main thread's own spawn. Let the call through instead (best-effort).
 if ! command -v jq >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin jq ni node: payload ilegible"
   exit 0
 fi
 
 navori_role=$(nv_event_agent_type)
 if [ -z "$navori_role" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="agent_type vacío (hilo principal)"
   exit 0
 fi
 
 block() {
   echo "[navori] BLOCKED by role-guard: $1" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -107,15 +85,11 @@ if nv_is_spawn_tool; then
 fi
 
 if [ "$(nv_tool)" != "Edit" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="tool_name no cubierto"
   exit 0
 fi
 
 case "$navori_role" in
   implementer | scribe)
-    navori_audit_verdict="skip"
-    navori_audit_reason="rol exento"
     exit 0
     ;;
 esac
@@ -246,8 +220,6 @@ navori_cwd=$(payload_field cwd)
 navori_cwd=${navori_cwd:-${nv_project_dir:-.}}
 navori_root=$(cd -P "${nv_project_dir:-$navori_cwd}" 2>/dev/null && pwd -P) || navori_root=""
 if [ -z "$navori_root" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="raíz del repo ilegible"
   exit 0
 fi
 
@@ -325,6 +297,4 @@ EOF
   fi
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="rutas dentro del rol"
 exit 0

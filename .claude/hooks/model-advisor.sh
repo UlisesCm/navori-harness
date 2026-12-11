@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7420ca0fa16c8f10055f7375808e518c52aaba8399fe10264f354a89163984f6 impl=sha256:76d2c80e272998467a5c3b5f4bc8989a026e74fd233c74bb940b7174ad3f56bf
-# navori:managed start id="model-advisor-base" hash="829d649e" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:9683d076ac1f49b559838054c6fcc6af106865dcd87d718ff11d05ecce1483d6 impl=sha256:76d2c80e272998467a5c3b5f4bc8989a026e74fd233c74bb940b7174ad3f56bf
+# navori:managed start id="model-advisor-base" hash="2133017c" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -23,26 +23,8 @@ set -euo pipefail
 payload=$(cat 2>/dev/null) || payload=""
 mode=${1:-}
 
-# Lifecycle advice has no permission effect; the fixed native PreToolUse mode
-# does affect tool control flow. Audit both through their explicit host phase.
-case "$mode" in
-  claude-session-start|codex-session-start) navori_audit_phase="SessionStart" ;;
-  claude-post-model-switch) navori_audit_phase="PostModelSwitch" ;;
-  claude-stop) navori_audit_phase="Stop" ;;
-  codex-pretool-profile) navori_audit_phase="PreToolUse" ;;
-  *) navori_audit_phase="unknown" ;;
-esac
-navori_audit_name="model-advisor"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 nv_payload_fields=""
-navori_audit_begin
 navori_profile_verdict="skip"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_profile_verdict" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # Fixed native argument rewrite, before the advisory subagent skip. Recoverable
 # failures deny; an outer host timeout/crash can fail open and remains uncertain.

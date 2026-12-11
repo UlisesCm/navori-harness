@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:9494f782726dd9b3bf4b099433c1435fe548a024d4a454e8da0714eb5493e9d7 impl=sha256:013a846e361d2f4afde2753a5edc0c0e52cdd17de89aca44065a80cdc42b54d5
-# navori:managed start id="implementer-no-markdown-base" hash="f9854023" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:5ce236b13e6979bfe4feb6a5d8aa0245ccfcb62db06b38875b548221de7dbd1f impl=sha256:013a846e361d2f4afde2753a5edc0c0e52cdd17de89aca44065a80cdc42b54d5
+# navori:managed start id="implementer-no-markdown-base" hash="4b2a7d62" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -473,23 +473,7 @@ nv_is_spawn_tool() {
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
 
-navori_audit_name="implementer-no-markdown"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127, and a
-# recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. This fires on EVERY Bash/Edit/Write/NotebookEdit call from
 # EVERY agent (and the main thread); only the implementer is ever in scope.
@@ -501,16 +485,12 @@ trap navori_audit_on_exit EXIT
 case "$payload" in
   *'"agent_type"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_type (hilo principal)"
     exit 0
     ;;
 esac
 
 navori_agent_type=$(payload_field agent_type)
 if [ "$navori_agent_type" != "implementer" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="no es el implementer"
   exit 0
 fi
 
@@ -521,14 +501,11 @@ fi
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan implementer-no-markdown "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 # A field this lane extracted as an empty value but that the payload carries as a non-empty string.
@@ -567,8 +544,6 @@ block() {
   # `placeHook` ships this byte-identical to Claude and Codex (#389), so the
   # message names the engine-neutral handoff home, never one engine's folder.
   echo "[navori] the implementer writes Markdown only for AI doctrine (spec 0052, R49), with the edit tools, under: ${navori_doctrine_prefixes[*]}. Absolute paths are accepted inside registered worktrees of this repo. Anything else (progress/, specs/, docs/, README, handoffs, paths with '..', other repos, symlinks) goes in \"markdownRequests\", inside .navori/state/handoffs/impl_<feature>.json — the scribe applies it in this worktree. Bash never writes Markdown." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -687,8 +662,6 @@ case "$navori_tool" in
     done <<EOF
 $(nv_edited_paths)
 EOF
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   NotebookEdit)
@@ -699,14 +672,10 @@ EOF
     if is_md_path "$navori_path" && ! is_doctrine_path "$navori_path"; then
       block "NotebookEdit sobre '$navori_path'"
     fi
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   Bash) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -716,8 +685,6 @@ if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_fail_safe "tool_input.command could not be read without jq or node" 1
 fi
 if [ -z "$cmd" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin comando que inspeccionar"
   exit 0
 fi
 
@@ -982,13 +949,9 @@ try {
 NAVORI_NODE_WRITE_ANALYZER
   if command -v node >/dev/null 2>&1; then
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_json_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="programa JSON estático reconocido"
       exit 0
     fi
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_node_write_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura JSON Node literal reconocida"
       exit 0
     fi
   fi
@@ -1241,15 +1204,11 @@ except Exception:
 NAVORI_PYTHON_DEST_ANALYZER
   if command -v python3 >/dev/null 2>&1; then
     if navori_python_result=$(printf '%s' "$cmd" | python3 -I -S -c "$navori_python_dest_analyzer" 2>/dev/null) && [ "$navori_python_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura Python con destinos literales no-md"
       exit 0
     fi
   fi
   block "intérprete con operación de escritura y ruta .md/.mdx"
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="comando no cubierto por R4"
 exit 0
 # navori:managed end id="implementer-no-markdown-base"

@@ -16,7 +16,7 @@
 # itself. Matcher `Agent` in settings.json already restricts which calls
 # reach this script, so there is nothing left to filter here.
 #
-# BINARY RESOLUTION. Same as `audit-mode-trigger.sh` / `session-start-context.sh`:
+# BINARY RESOLUTION. Same as `session-start-context.sh`:
 # `command -v navori`. Unlike those two (best-effort, silently absent), this
 # is a HARD gate — `harness.planTiers` promises the workplan is enforced, so a
 # real plan denial (exit 2 from `navori plan gate`) always stays a hard block.
@@ -55,31 +55,14 @@ set -uo pipefail
 # the same bytes re-piped unchanged. A pipe cannot be replayed, so one read.
 payload=$(cat 2>/dev/null) || payload=""
 
-navori_audit_name="plan-gate"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Agent"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN for the recorder: an undefined function here must never turn a raw,
-# un-rendered copy of this asset into exit 127 — which is neither contractual
-# code of this gate.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 nv_payload_fields="hook_event_name permission_mode tool_input.command"
 payload_load() { :; }
 # navori:include extract-cmd
 # navori:include gate-ask
-navori_audit_begin
 
 # The verdict is resolved in a trap, like `guard-destructive`: every exit below
 # (missing binary, allow, deny, outdated build) is recorded without a call per
 # branch, and the exit code itself stays untouched.
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # SHELL FAST PATH (spec 0054 R24, D11, challenge C7). Most spawns are not the
 # implementer (scout, reviewer, scribe…), and the CLI round trip costs ~150 ms to
@@ -133,7 +116,6 @@ plan_gate_fast_allow() {
   return 1
 }
 if plan_gate_fast_allow; then
-  navori_audit_reason="rol no implementer"
   exit 0
 fi
 payload_load
@@ -144,13 +126,9 @@ plan_gate_no_verdict() {
   codex_copy=0
   case "$0" in *".codex/hooks/"*) codex_copy=1 ;; esac
   if [ "$codex_copy" = 0 ] && navori_can_ask; then
-    navori_audit_verdict="ask"
-    navori_audit_reason="$1"
     jq -cn --arg reason "$3" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
     exit 0
   fi
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   echo "$2" >&2
   exit 2
 }
@@ -214,8 +192,6 @@ plan_gate_stale_cli_hint() {
 case "$navori_exit" in
   0) exit 0 ;;
   2)
-    navori_audit_verdict="block"
-    navori_audit_reason="plan-denied"
     plan_gate_stale_cli_hint
     exit 2
     ;;

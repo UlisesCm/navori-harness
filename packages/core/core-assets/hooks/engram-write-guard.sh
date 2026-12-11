@@ -35,50 +35,28 @@ payload_load() { :; }
 payload_load
 # navori:include hook-input
 
-navori_audit_name="engram-write-guard"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. Fork-free presence test: the main thread carries no top-level
 # `agent_type`, so the substring test proves absence without a process.
 case "$payload" in
   *'"agent_type"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_type (hilo principal)"
     exit 0
     ;;
 esac
 
 if ! command -v jq >/dev/null 2>&1 && ! command -v node >/dev/null 2>&1; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin jq ni node: payload ilegible"
   exit 0
 fi
 
 navori_role=$(nv_event_agent_type)
 if [ -z "$navori_role" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="agent_type vacío (hilo principal)"
   exit 0
 fi
 
 block() {
   echo "[navori] BLOCKED by engram-write-guard: $1" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -86,8 +64,6 @@ navori_tool=$(nv_tool)
 case "$navori_tool" in
   mcp__engram__* | mcp__plugin_engram_engram__*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -101,8 +77,6 @@ nv_engram_allowed() {
 
 while IFS= read -r navori_allowed; do
   if [ "$navori_allowed" = "*" ] || [ "$navori_allowed" = "$navori_name" ]; then
-    navori_audit_verdict="allow"
-    navori_audit_reason="$navori_name concedida a $navori_role"
     exit 0
   fi
 done <<EOF

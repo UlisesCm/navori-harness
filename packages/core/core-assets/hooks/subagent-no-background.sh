@@ -72,25 +72,7 @@ set -euo pipefail
 nv_payload_fields="permission_mode tool_input.command tool_input.run_in_background tool_name"
 payload_load() { :; }
 # navori:include extract-cmd
-
-navori_audit_name="subagent-no-background"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127, and a
-# recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 # navori:include inert-skeleton
-navori_audit_begin
-
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. This fires on EVERY Bash/Monitor call from EVERY agent (and
 # the main thread); only a subagent is ever in scope. Fork-free PRESENCE test
@@ -100,8 +82,6 @@ trap navori_audit_on_exit EXIT
 case "$payload" in
   *'"agent_id"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_id (hilo principal)"
     exit 0
     ;;
 esac
@@ -117,14 +97,11 @@ payload_fields navori_tool=tool_name navori_bg=tool_input.run_in_background cmd=
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan subagent-no-background "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -137,8 +114,6 @@ fi
 block() {
   echo "[navori] BLOCKED by subagent-no-background: $1" >&2
   echo "[navori] a subagent does not background its own work (verify-before-done: run chained steps one by one in the foreground, or report Status: BLOCKED)." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -148,8 +123,6 @@ case "$navori_tool" in
     ;;
   Bash) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -198,6 +171,4 @@ if [ -n "$cmd" ]; then
   fi
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="no backgrounded"
 exit 0

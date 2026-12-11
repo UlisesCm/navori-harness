@@ -29,20 +29,7 @@ case "${payload:-}" in
   *) exit 0 ;;
 esac
 
-navori_audit_name="general-purpose-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Agent"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="skip"
-navori_audit_reason="el subagente no es general-purpose"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 payload_load
 # Claude names the child `subagent_type`; Codex's `spawn_agent` names it `agent_type`.
@@ -55,15 +42,11 @@ payload_fields navori_gp_type=tool_input.subagent_type navori_gp_codex_type=tool
 # decided by `$0` like `comment-draft-confirm.sh`. Never an allow.
 case "$0" in
   *".codex/hooks/"*)
-    navori_audit_verdict="deny"
-    navori_audit_reason="general-purpose despachado; scout cubre lectura e investigación"
     printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"[navori] general-purpose is dispatched here and Codex hooks cannot prompt. For read-only exploration or web research dispatch the scout instead; if this task really needs general-purpose, ask the user to confirm and re-dispatch."}}'
     exit 0
     ;;
 esac
 
-navori_audit_verdict="ask"
-navori_audit_reason="general-purpose despachado; scout cubre lectura e investigación"
 
 # Fixed by construction: no repository content reaches the JSON, so this works
 # without jq or node.

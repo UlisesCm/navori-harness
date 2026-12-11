@@ -26,28 +26,12 @@ set -euo pipefail
 nv_payload_fields="agent_id cwd permission_mode tool_input.command tool_input.file_path tool_input.notebook_path tool_name"
 # navori:include extract-cmd
 
-navori_audit_name="critical-paths-guard"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the includes bring in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE: a payload with neither a file nor a notebook path has nothing to check.
 case "$payload" in
   *'"file_path"'* | *'"notebook_path"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin ruta de archivo"
     exit 0
     ;;
 esac
@@ -56,15 +40,11 @@ esac
 payload_fields cpg_agent=agent_id cpg_cwd=cwd cpg_file=tool_input.file_path cpg_notebook=tool_input.notebook_path
 
 if [ -n "$cpg_agent" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="subagente (agent_id)"
   exit 0
 fi
 
 cpg_target=${cpg_file:-$cpg_notebook}
 if [ -z "$cpg_target" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="ruta ilegible"
   exit 0
 fi
 
@@ -124,8 +104,6 @@ while [ "$cpg_i" -lt "${#cpg_root_n[@]}" ]; do
   cpg_i=$((cpg_i + 1))
 done
 if [ "$cpg_inside" -eq 0 ] || [ "${#cpg_abs_n[@]}" -le "${#cpg_root_n[@]}" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="ruta fuera del repo"
   exit 0
 fi
 cpg_path=("${cpg_abs_n[@]:${#cpg_root_n[@]}}")
@@ -140,8 +118,6 @@ cpg_globs() {
 }
 cpg_list=$(cpg_globs "$cpg_root/navori.config.json" || true)
 if [ -z "$cpg_list" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin project.criticalPaths"
   exit 0
 fi
 
@@ -186,13 +162,9 @@ while IFS= read -r cpg_glob; do
   [ -n "$cpg_glob" ] || continue
   IFS=/ read -r -a cpg_pat <<<"$cpg_glob"
   if cpg_walk 0 0; then
-    navori_audit_verdict="block"
-    navori_audit_reason="critical-area"
     printf '%s\n' "[navori] BLOCKED by critical-paths-guard: critical area ($cpg_glob): dispatch the implementer with a workplan; the reviewer signs a receipt" >&2
     exit 2
   fi
 done <<<"$cpg_list"
 
-navori_audit_verdict="skip"
-navori_audit_reason="fuera de las rutas críticas"
 exit 0

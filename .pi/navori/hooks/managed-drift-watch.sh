@@ -1,4 +1,4 @@
-# navori:managed start id="managed-drift-watch-base" hash="47fabc22" version="0.13.1" source="@navori/core"
+# navori:managed start id="managed-drift-watch-base" hash="bcf5372d" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PostToolUse watcher for managed-block drift (#530), on every tool that can
@@ -520,56 +520,7 @@ nv_is_spawn_tool() {
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
 
-navori_audit_name="managed-drift-watch"
-navori_audit_phase="PostToolUse"
-# The recorded tool used to be the literal "Bash", which was true while the
-# matcher was. Now that four tools reach here it has to be read — and read
-# without a fork, because this runs after every tool call: `#` and `%%` are
-# builtins, and a tool name carries no quote to escape. Anything the parse does
-# not recognise leaves the field EMPTY (the partial then omits it) rather than
-# guessing, since a wrong label in the audit log is how a lane gets measured as
-# working when it is not — this issue, one level up.
-navori_audit_tool=""
-case "$payload" in
-  *'"tool_name":"'*)
-    navori_audit_tool=${payload#*'"tool_name":"'}
-    navori_audit_tool=${navori_audit_tool%%'"'*}
-    case "$navori_audit_tool" in
-      "" | *[!A-Za-z_]*) navori_audit_tool="" ;;
-    esac
-    ;;
-esac
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# They exist because this hook is FAIL-OPEN: if the file ever runs WITHOUT its
-# includes expanded — a raw copy of the asset, a render that half-finished — an
-# undefined function would be exit 127, and under `set -e` that KILLS the hook.
-# A recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-# This hook has SEVEN early exits (no sha, no roots, no changes, …). Wiring a
-# call into each is how the set drifts the next time one is added, so the verdict
-# is derived once, from the exit code, in a trap.
-#
-# `navori_audit_reached_check` is what separates "ran and found nothing" from
-# "bailed before checking anything" — the distinction the whole exercise exists
-# for. Without it every early exit would report `clean`, i.e. would claim a
-# verification that never happened.
-navori_audit_reached_check=0
-navori_audit_on_exit() {
-  navori_audit_code=$?
-  if [ "$navori_audit_code" -eq 2 ]; then
-    navori_audit_log "dirty" "bloque managed con hash desalineado" advisory
-  elif [ "$navori_audit_reached_check" -eq 1 ]; then
-    navori_audit_log "clean"
-  else
-    navori_audit_log "skip" "sin nada que verificar"
-  fi
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 [ -n "${nv_project_dir:-}" ] || exit 0
 cd "$nv_project_dir" 2>/dev/null || exit 0
@@ -636,7 +587,6 @@ mark="$state_dir/managed-drift-mark"
 if [ -f "$mark" ] && [ -f "$stamp" ]; then
   # shellcheck disable=SC2086 — word splitting is how the root list is passed.
   if newer=$(find $roots -newer "$mark" -print -quit 2>/dev/null) && [ -z "$newer" ]; then
-    navori_audit_reached_check=1
     exit 0
   fi
 fi
@@ -700,7 +650,6 @@ done <<EOF
 $changed
 EOF
 
-navori_audit_reached_check=1
 [ -z "$drift" ] && exit 0
 
 # Exit 2 so the text reaches the model rather than scrolling past in a log: the

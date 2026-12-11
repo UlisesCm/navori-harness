@@ -50,20 +50,7 @@ has_trigger_token "${payload:-}" || exit 0
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="comment-draft-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="skip"
-navori_audit_reason="el comando no publica un comentario, una review ni un issue"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -72,14 +59,11 @@ trap navori_audit_on_exit EXIT
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan comment-draft-confirm "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -200,13 +184,11 @@ command -v jq >/dev/null 2>&1 && nv_have_jq=1
 nv_have_node=0
 command -v node >/dev/null 2>&1 && nv_have_node=1
 
-navori_audit_verdict="$nv_decision"
 
 # No parser at all → R12 prevails over any partial reading we could still do
 # with plain shell tools: never emit a hand-built JSON string carrying
 # arbitrary draft content without jq/node to escape it.
 if [ "$nv_have_jq" = 0 ] && [ "$nv_have_node" = 0 ]; then
-  navori_audit_reason="sin jq ni node: razón fija (R12)"
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"%s"}}\n' \
     "$nv_decision" "$NV_FALLBACK_REASON"
   exit 0
@@ -215,7 +197,6 @@ fi
 # navori:include draft-body
 navori_draft_body
 
-navori_audit_reason="$nv_body_source"
 
 # Spec 0048 D5 (R5): a Pi copy (decided by `$0`, like the Codex arm above) also names the file the
 # draft was read from in the top-level `navoriBodyFiles`, a key Claude never sees. The Pi extension

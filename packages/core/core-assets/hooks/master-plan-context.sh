@@ -4,19 +4,7 @@
 set +e
 
 payload=$(cat 2>/dev/null) || payload=""
-navori_audit_name="master-plan-context"
-navori_audit_phase="SessionStart"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 nv_payload_fields=""
-navori_audit_begin
-navori_audit_verdict="skip"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 specs_dir={{shq:sdd.specsDir}}
 NAVORI_MASTER_LINE_BUDGET=600
@@ -38,8 +26,6 @@ if command -v navori >/dev/null 2>&1; then
       *$'\n'* | *$'\r'*) ;;
       *)
         printf '%s\n' "$line"
-        navori_audit_verdict="allow"
-        navori_audit_reason="status-line"
         exit 0
         ;;
     esac
@@ -49,8 +35,6 @@ fi
 # A v2 plan beats the v1 index: point at PLAN.md when the status line is unavailable.
 if [ -r "$project_dir/$specs_dir/_plan/PLAN.md" ]; then
   printf 'Plan maestro — consulta %s/_plan/PLAN.md. %s\n' "$specs_dir" "$offer"
-  navori_audit_verdict="allow"
-  navori_audit_reason="plan-pointer"
   exit 0
 fi
 
@@ -66,14 +50,10 @@ case "$first_line" in
       '' | /* | *[!A-Za-z0-9._/-]*) ;;
       *)
         printf 'Plan maestro — consulta %s. %s\n' "$status_path" "$offer"
-        navori_audit_verdict="allow"
-        navori_audit_reason="status-pointer"
         exit 0
         ;;
     esac
     ;;
 esac
 printf 'Plan maestro — consulta %s/_master/INDEX.md. %s\n' "$specs_dir" "$offer"
-navori_audit_verdict="allow"
-navori_audit_reason="index-pointer"
 exit 0

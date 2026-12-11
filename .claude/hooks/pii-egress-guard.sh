@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:8acd3d86d32a73dd170b621bf2f36eeaacf2c11b0e7689cc00d0a2eddddeadc8 impl=sha256:4b1938b439b581d1615393e70ad3bcd5c11273b528101258af2bd74aaeccc82c
-# navori:managed start id="pii-egress-guard-base" hash="e5289ed7" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:c119501633ad75d3088c3df9aa74d69197603d758a4945420843382d42b6f4b2 impl=sha256:4b1938b439b581d1615393e70ad3bcd5c11273b528101258af2bd74aaeccc82c
+# navori:managed start id="pii-egress-guard-base" hash="56471c36" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -282,13 +282,6 @@ payload_load() {
 # `routing-watch.sh` — which includes this partial and runs after EVERY tool call
 # in every session — never reads `cmd`. Each consumer that wants it calls
 # `extract_cmd` itself, at the point where it already knows it needs it.
-
-navori_audit_name="pii-egress-guard"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the includes bring in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 # Shared PII-egress core (#1445) — inlined into `guard-destructive` (its Bash lane) and
 # `pii-egress-guard` (WebFetch/WebSearch) at render time (see the include directive in the
 # source scripts + lib/render/hook-includes.ts). DO NOT copy this body back into a hook by
@@ -316,8 +309,7 @@ navori_audit_log() { :; }
 # runs in a subshell; before the caller's network gate matches, any error ALLOWS; after it
 # matches, a status other than the explicit codes below DENIES ("could not verify").
 #
-# Requires, from the caller: the `navori_audit_verdict`/`navori_audit_reason` variables the
-# audit trap reads. Blocking classification (#1117):
+# Blocking classification (#1117):
 #   - an identifier in a request to an external host: hard — personal data leaving the machine
 #     cannot be recalled; the message names the rule and the source, and the route is a generic identifier.
 #   - a check that could not complete after the gate matched: hard — fail closed, nothing was verified.
@@ -431,26 +423,13 @@ navori_pii_finish() {
   esac
   echo "[navori] BLOCKED by pii-egress-guard: ${_why}" >&2
   echo "[navori] Rule: never send the user's personal data to external services. Use a generic identifier instead, e.g. \"User-Agent: navori-agent/1.0\" or example@example.com." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="pii-egress"
   exit 2
 }
-navori_audit_begin
-
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE: fork-free, on every call this hook is wired to.
 case "$payload" in
   *'"WebFetch"'* | *'"WebSearch"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="no network gate"
     exit 0
     ;;
 esac
@@ -494,7 +473,5 @@ navori_pii_rc=$?
 set -e
 
 navori_pii_finish "$navori_pii_rc"
-navori_audit_verdict="allow"
-navori_audit_reason="no identifier in an external request"
 exit 0
 # navori:managed end id="pii-egress-guard-base"

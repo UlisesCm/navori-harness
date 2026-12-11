@@ -1,4 +1,4 @@
-# navori:managed start id="bash-outcome-watch-base" hash="43ae9d00" version="0.13.1" source="@navori/core"
+# navori:managed start id="bash-outcome-watch-base" hash="a7817be0" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # PostToolUseFailure(Bash) advisory. The shared state helper also handles reset
 # from routing-watch on a successful PostToolUse(Bash).
@@ -888,16 +888,10 @@ $hits
 NAVORI_HITS
   return 0
 }
-navori_audit_name="bash-outcome-watch"
-navori_audit_phase="PostToolUseFailure"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 [ -n "${nv_project_dir:-}" ] || exit 0
 navori_bash_success_lane failure
 advice=$(navori_bash_failure_state failure)
 if [ -n "$advice" ]; then
-  navori_audit_log "advise" "same Bash failure reached three consecutive occurrences"
   NV_ADVICE="$advice" node -e 'process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PostToolUseFailure",additionalContext:process.env.NV_ADVICE}})+"\n")' 2>/dev/null || true
 fi
 exit 0

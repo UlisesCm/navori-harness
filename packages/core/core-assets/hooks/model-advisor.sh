@@ -8,26 +8,8 @@ set -euo pipefail
 payload=$(cat 2>/dev/null) || payload=""
 mode=${1:-}
 
-# Lifecycle advice has no permission effect; the fixed native PreToolUse mode
-# does affect tool control flow. Audit both through their explicit host phase.
-case "$mode" in
-  claude-session-start|codex-session-start) navori_audit_phase="SessionStart" ;;
-  claude-post-model-switch) navori_audit_phase="PostModelSwitch" ;;
-  claude-stop) navori_audit_phase="Stop" ;;
-  codex-pretool-profile) navori_audit_phase="PreToolUse" ;;
-  *) navori_audit_phase="unknown" ;;
-esac
-navori_audit_name="model-advisor"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 nv_payload_fields=""
-navori_audit_begin
 navori_profile_verdict="skip"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_profile_verdict" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # Fixed native argument rewrite, before the advisory subagent skip. Recoverable
 # failures deny; an outer host timeout/crash can fail open and remains uncertain.

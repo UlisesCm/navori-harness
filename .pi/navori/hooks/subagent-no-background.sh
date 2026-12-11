@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:6964e140ed2b1484104a546c762e8fc9557dc1289b0114007f33f2fbfd10c25f impl=sha256:cb04f3d7cd31c64c8e08de816d6b6c8d6cfe648221517bf0ded1c56702474450
-# navori:managed start id="subagent-no-background-base" hash="e8c9ef38" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:e3d963d31b9b3b7b35735d4e634b6525e2afd49279271fd4f2cd1d3d4a2b9477 impl=sha256:cb04f3d7cd31c64c8e08de816d6b6c8d6cfe648221517bf0ded1c56702474450
+# navori:managed start id="subagent-no-background-base" hash="04ff39aa" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -329,15 +329,6 @@ payload_load() {
 # `routing-watch.sh` — which includes this partial and runs after EVERY tool call
 # in every session — never reads `cmd`. Each consumer that wants it calls
 # `extract_cmd` itself, at the point where it already knows it needs it.
-
-navori_audit_name="subagent-no-background"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127, and a
-# recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 # Shared inert-content skeleton and command segmentation — inlined into
 # `guard-destructive` and `subagent-no-background` at render time (see the
 # include directive in the source scripts + lib/render/hook-includes.ts). DO NOT
@@ -690,15 +681,6 @@ segments=$(printf '%s' "$_split" | sed -E \
   -e 's/^[[:space:]]+//' \
   -e :a -e 's/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*([[:space:]]+|$)//' -e ta)
 }
-navori_audit_begin
-
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. This fires on EVERY Bash/Monitor call from EVERY agent (and
 # the main thread); only a subagent is ever in scope. Fork-free PRESENCE test
@@ -708,8 +690,6 @@ trap navori_audit_on_exit EXIT
 case "$payload" in
   *'"agent_id"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_id (hilo principal)"
     exit 0
     ;;
 esac
@@ -725,14 +705,11 @@ payload_fields navori_tool=tool_name navori_bg=tool_input.run_in_background cmd=
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan subagent-no-background "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -745,8 +722,6 @@ fi
 block() {
   echo "[navori] BLOCKED by subagent-no-background: $1" >&2
   echo "[navori] a subagent does not background its own work (verify-before-done: run chained steps one by one in the foreground, or report Status: BLOCKED)." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -756,8 +731,6 @@ case "$navori_tool" in
     ;;
   Bash) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -806,7 +779,5 @@ if [ -n "$cmd" ]; then
   fi
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="no backgrounded"
 exit 0
 # navori:managed end id="subagent-no-background-base"

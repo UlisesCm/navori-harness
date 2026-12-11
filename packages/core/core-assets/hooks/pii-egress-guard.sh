@@ -25,30 +25,12 @@ set -euo pipefail
 # Payload → $payload (shared body); fields are read below, only past the gate.
 nv_payload_fields="permission_mode tool_input.command tool_input.query tool_input.url tool_name"
 # navori:include extract-cmd
-
-navori_audit_name="pii-egress-guard"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the includes bring in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
 # navori:include pii-egress
-navori_audit_begin
-
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE: fork-free, on every call this hook is wired to.
 case "$payload" in
   *'"WebFetch"'* | *'"WebSearch"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="no network gate"
     exit 0
     ;;
 esac
@@ -92,6 +74,4 @@ navori_pii_rc=$?
 set -e
 
 navori_pii_finish "$navori_pii_rc"
-navori_audit_verdict="allow"
-navori_audit_reason="no identifier in an external request"
 exit 0

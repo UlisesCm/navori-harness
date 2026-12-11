@@ -48,34 +48,18 @@ esac
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="autonomy-guard"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
-navori_audit_verdict="skip"
-navori_audit_reason="no command"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # UNREADABLE COMMAND (#1895) — same fail-safe as guard-destructive: a command string this lane
 # could not read must not pass as "no command". The native `payload::unreadable_evaluation`
 # answers byte for byte like this.
 if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_safe_failure_plan autonomy-guard "tool_input.command could not be read without jq or node" 1
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 fi
 
@@ -123,8 +107,6 @@ M() { printf '%s' "$seg" | grep -Eq -- "$1"; }
 
 nv_deny() {
   echo "[navori] BLOCKED by autonomy-guard (rule $1): $2. Do not retry: this is a block, not a timeout." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -396,12 +378,8 @@ $nv_segments
 EOF
 
 if [ -n "$nv_first_rule" ]; then
-  navori_audit_verdict="ask"
-  navori_audit_reason="$nv_first_rule"
   printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] autonomy-guard (rule %s): %s. Confirm before it runs."}}\n' "$nv_first_rule" "$nv_first_text"
   exit 0
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="no autonomy rule matched"
 exit 0

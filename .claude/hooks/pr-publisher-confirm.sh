@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:9a830341cea40557859e99d0a5d0b7bdc1d3be908649b70f9a1377059b7c5a13 impl=sha256:d66f93c5f741bab59562cadae2d357408bfeeb614b6c1660a86812ee21687014
-# navori:managed start id="pr-publisher-confirm-base" hash="9cb33307" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:8e3d4707416b494a162da1e35efc82328e57a98cdad9564f8915b874d5ac85c6 impl=sha256:d66f93c5f741bab59562cadae2d357408bfeeb614b6c1660a86812ee21687014
+# navori:managed start id="pr-publisher-confirm-base" hash="c5964973" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -531,24 +531,11 @@ has_trigger_token "${payload:-}" || exit 0
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="pr-publisher-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
 # Fail-open no-ops, overwritten by the real definitions the include brings in.
 # Same contract as the sibling gates: a recorder may never kill what it observes.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 
 # The verdict is derived once, in a trap, rather than by a call per branch —
 # this fires on EVERY Bash call and does real work on almost none of them.
-navori_audit_verdict="skip"
-navori_audit_reason="el comando no abre un PR"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
@@ -557,14 +544,11 @@ trap navori_audit_on_exit EXIT
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan pr-publisher-confirm "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -612,8 +596,6 @@ esac
 # unconfirmed `gh pr create` happens. Fixed by construction: no jq needed.
 case "$0" in
   *".codex/hooks/"*)
-    navori_audit_verdict="deny"
-    navori_audit_reason="gh pr create requires user confirmation (Codex)"
     # The outer process deadline also covers synchronous Git/state resolution.
     # Only a complete deny is forwarded; a missing, stale or stalled CLI falls back.
     if command -v node >/dev/null 2>&1 && command -v navori >/dev/null 2>&1; then
@@ -656,8 +638,6 @@ esac
 # bound to its content. No parser at all still asks, with a fixed reason: this arm never goes quiet.
 case "$0" in
   *"/.pi/navori/"*)
-    navori_audit_verdict="ask"
-    navori_audit_reason="gh pr create requires user confirmation (Pi)"
     nv_kind="gh-pr-open"
     nv_label="a GitHub pull request"
     NV_FALLBACK_REASON="[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming."
@@ -1082,28 +1062,20 @@ navori_pr_reason='[navori] this `gh pr create` has no green full gate for these 
 navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
-    navori_audit_verdict="allow"
-    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
   navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
 # green; a non-draft keeps the full-green rule above.
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
-navori_audit_verdict="ask"
-navori_audit_reason="$navori_pr_why"
 
 # The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
 # without jq or node: the verdict is the same on every extraction lane.
@@ -1115,6 +1087,5 @@ if nv_unreadable_asks; then
   exit 0
 fi
 echo "$navori_pr_reason" >&2
-navori_audit_verdict="block"
 exit 2
 # navori:managed end id="pr-publisher-confirm-base"

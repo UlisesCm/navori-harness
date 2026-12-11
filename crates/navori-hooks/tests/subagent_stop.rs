@@ -69,14 +69,6 @@ impl Host for Run {
     fn tail(&self, path: &str, _: u64) -> Option<Vec<u8>> {
         self.read(path)
     }
-    fn toplevel(&self, _: &str) -> Option<String> {
-        Some("/w/repo".to_owned())
-    }
-    fn capture_child(&self, child: &str, root: &str, rollout: &str, cwd: &str) {
-        self.log
-            .borrow_mut()
-            .push(format!("capture {child} {root} {rollout} {cwd}"));
-    }
     fn write(&self, path: &str, content: &[u8]) -> Option<String> {
         self.log
             .borrow_mut()
@@ -117,7 +109,6 @@ fn context(codex_engine: bool, mode: &str) -> Context<'static> {
         pwd: "/w/repo".to_owned(),
         tmpdir: "/t".to_owned(),
         claude_project_dir: "/w/repo".to_owned(),
-        audits_root: Some("/a".to_owned()),
     }
 }
 
@@ -214,15 +205,11 @@ fn veredictos_del_corpus_en_claude_y_codex() {
                     ".navori/state/handoffs/impl_a.json",
                     &FULL.replace("\"DONE\"", "\"done\""),
                 );
-                put(s, "/a/repo/session-s1.log", "");
             }),
             stdout: &[
                 "{\n  \"systemMessage\": \"navori: handoff(s) de subagente incompletos — .navori/state/handoffs/impl_a.json con 'status' inválido",
             ],
-            log: &[
-                "capture c1 s1 /x.jsonl /w/repo",
-                "write /t/navori-handoff-repo-s1 ",
-            ],
+            log: &["write /t/navori-handoff-repo-s1 "],
             stderr: "",
         },
         Case {

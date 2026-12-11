@@ -30,8 +30,6 @@ const FIELDS: [&str; 11] = [
     "tool_input.subagent_type",
     "tool_name",
 ];
-const CWD: usize = 1;
-const SESSION_ID: usize = 3;
 const SOURCE: usize = 4;
 
 const FENCE_OPEN: &str =
@@ -98,11 +96,6 @@ pub trait Host {
     /// # Errors
     /// As [`Host::session_context`].
     fn tools_notice(&self) -> Result<Vec<u8>, Failure>;
-    /// `NAVORI_AUDITS_ROOT=root navori audit --consume-arm --start …`: whether it exited 0.
-    ///
-    /// # Errors
-    /// As [`Host::session_context`].
-    fn consume_arm(&self, sid: &str, cwd: &str, host: &str, root: &str) -> Result<bool, Failure>;
     /// `kept_body=$(cat path || true); : >path`.
     ///
     /// # Errors
@@ -135,8 +128,6 @@ pub struct Context<'a> {
     pub home: String,
     /// `${CLAUDE_PROJECT_DIR:-$PWD}`.
     pub project_or_pwd: String,
-    /// `${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}`.
-    pub audits_root: String,
     /// `NAVORI_NO_UPDATE_NOTIFIER` is `1`.
     pub opted_out: bool,
     /// `NAVORI_CTX_BUDGET`, default 8000.
@@ -406,30 +397,6 @@ fn source_fallback(payload: &[u8]) -> Vec<u8> {
     rest[..end].to_vec()
 }
 
-/// `navori_audit_consume_armed` then the activation line.
-fn armed(context: &Context<'_>, host: &dyn Host, sid: &str, cwd: &str) -> Result<bool, Failure> {
-    let root = context.audits_root.as_str();
-    let engine = context.engine();
-    if sid.is_empty() || cwd.is_empty() || root.is_empty() || !matches!(engine, "claude" | "codex")
-    {
-        return Ok(false);
-    }
-    let Some(repo) = navori_core::repo_name::repo_from_cwd(cwd) else {
-        return Ok(false);
-    };
-    if !host.is_file(&format!("{root}/{repo}/.armed")) || !host.on_path("navori") {
-        return Ok(false);
-    }
-    host.consume_arm(sid, cwd, engine, root)
-}
-
-fn session_id_ok(sid: &str) -> bool {
-    !sid.is_empty()
-        && sid
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-}
-
 /// `.claude/context/*.md` in glob order. Names must sort the same bytewise and with punctuation
 /// ignored (how a UTF-8 collation may order them); any other set is not modeled.
 fn doctrine_files(host: &dyn Host, dir: &str, locale: Locale) -> Result<Vec<String>, Failure> {
@@ -489,21 +456,7 @@ pub fn evaluate(
         reserve: &notice.reserve,
     };
 
-    let sid = field(SESSION_ID);
-    let mut cwd = field(CWD);
-    if cwd.is_empty() {
-        cwd.clone_from(&context.project_or_pwd);
-    }
-    if session_id_ok(&sid) && armed(context, host, &sid, &cwd)? {
-        ctx.add(
-            format!("navori: audit-mode ACTIVE for this session (armed via 'navori audit --arm'; the hook ran --start {sid}).")
-                .as_bytes(),
-        );
-    }
     let engine = context.engine();
-    if engine == "codex" && session_id_ok(&sid) {
-        ctx.add(format!("Audit CLI context for this session: NAVORI_AUDIT_HOST=codex NAVORI_AUDIT_SESSION_ID={sid}. Pass both variables to agent-initiated navori commands when audit correlation is needed.").as_bytes());
-    }
     let mut source = field(SOURCE).into_bytes();
     if source.is_empty() {
         source = source_fallback(&captured);

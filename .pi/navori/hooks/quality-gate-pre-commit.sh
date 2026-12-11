@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:3c802fe8a3ff832439b20e4d8674fbfa3d86e5e06750f0b41a306586531106c8 impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
-# navori:managed start id="qg-pre-commit-base" hash="e5241995" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:8dd06ceb1de2928d6c888e2d8685a87985758fe8481df318b3bd4106343f4cad impl=sha256:d61fec4b20b50f22c6fddabeb0eda5b16924e2d53e3dc84567da8952e20f0b20
+# navori:managed start id="qg-pre-commit-base" hash="90bcecbc" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -431,19 +431,6 @@ nv_is_spawn_tool() {
 # Codex) is unaffected in practice — Codex does not honor `additionalContext`
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
-
-navori_audit_name="quality-gate-pre-commit"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# They exist because this hook is FAIL-OPEN: if the file ever runs WITHOUT its
-# includes expanded — a raw copy of the asset, a render that half-finished — an
-# undefined function would be exit 127, and under `set -e` that KILLS the hook.
-# A recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-navori_audit_begin
 # Can this gate hand a no-verdict outcome to the user instead of blocking?
 # Inlined at render time (see lib/render/hook-includes.ts). Decides only; the
 # JSON that speaks to the host stays in each script (partials never carry host
@@ -479,48 +466,6 @@ navori_can_ask() {
   esac
   return 1
 }
-
-# This hook fires on EVERY Bash call and does real work on almost none of them,
-# so its verdict is derived from the exit code in a trap rather than from a call
-# per branch — the branch set here is the one most likely to grow.
-#
-# `navori_audit_ran_gate` is the distinction that matters: the recorded `ms` of a
-# run that actually executed the gate (tens of seconds) means something very
-# different from that of a run that looked at the command and moved on (single
-# digits). Collapsing both into `allow` would make the timing unreadable.
-navori_audit_ran_gate=0
-navori_audit_skip_reason="el comando no es un commit"
-# Set when the gate had NO verdict (runner missing) and the user was asked (#1117).
-navori_audit_ask_reason=""
-# Set right before each deliberate `exit 2`, so every block path records its own
-# cause (#1117). Empty means the exit came from somewhere unforeseen.
-navori_audit_block_reason=""
-# Reason code of an allow that ran the DESTINATION repo's gate (#1097); empty = own gate.
-navori_audit_allow_reason=""
-navori_audit_on_exit() {
-  navori_audit_code=$?
-  # A cancelled hook reaches this trap with `$?` == 0 (#797), so the exit code
-  # below cannot tell "finished green" from "was killed mid-gate". The signal
-  # handler can, it already recorded the run, and it is the only witness of the
-  # two that saw what happened.
-  if [ -n "${navori_audit_signal:-}" ]; then
-    return 0
-  fi
-  if [ "$navori_audit_code" -ne 0 ]; then
-    navori_audit_log "block" "${navori_audit_block_reason:-el quality gate no paso o no pudo correr}" hard || true
-  elif [ -n "$navori_audit_ask_reason" ]; then
-    navori_audit_log "ask" "$navori_audit_ask_reason" ask || true
-  elif [ "$navori_audit_ran_gate" -eq 1 ]; then
-    navori_audit_log "allow" "${navori_audit_allow_reason:-gate ejecutado y verde}" || true
-  else
-    navori_audit_log "skip" "$navori_audit_skip_reason" || true
-  fi
-  return 0
-}
-trap navori_audit_on_exit EXIT
-# Signal traps (TERM/INT/HUP) + `navori_audit_signal`. Shared body, single
-# source of truth: the three gates are killed the same way and must record it
-# the same way.
 
 # Detect the project's REAL package manager from lockfiles / package.json, so a
 # gate command hardcoded to one PM (e.g. `pnpm run ...`) can still run in a repo
@@ -567,16 +512,13 @@ navori_gate_probe_hit() {
 }
 
 run_gate() {
-  navori_audit_ran_gate=1
   # The host can kill this process at its hook timeout, before our EXIT trap
   # records allow/block. Persist a start marker first; audit correlates it with
   # the terminal record by tool_use_id and reports an unfinished gate.
-  navori_audit_log "gate-started" "inicio del quality gate" || true
   echo "[navori] running quality-gate fast: $1" >&2
   # Intended: running the configured qualityGate.fast string is this hook's job (shell-quoted at render time).
   # ast-grep-ignore: no-bash-eval
   eval "$1" || {
-    navori_audit_block_reason="quality gate en rojo: '$1' fallo, commit abortado"
     echo "[navori] quality-gate fast failed. Commit aborted." >&2
     echo "[navori] The gate ran in this working tree: $PWD" >&2
     echo "[navori] Stop and report the failure. The fix follows the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify." >&2
@@ -1349,7 +1291,6 @@ fi
 if [ "$run_needed" = 1 ] && [ -n "$cmd" ]; then
   navori_commit_landing "$cmd"
   if [ "$navori_landing" = foreign ]; then
-    navori_audit_skip_reason="foreign-repo"
     echo "[navori] quality-gate NOT run on this repository: this commit lands in another repository ($navori_landing_root), not the one this hook protects." >&2
     # The destination's gate (#1097) is the CLI's call, never an `eval` here: its
     # config is data from ANOTHER repo. `navori gate foreign` runs it shell-free, and
@@ -1373,7 +1314,6 @@ if [ "$run_needed" = 1 ] && [ -n "$cmd" ]; then
       echo "[navori] The destination's gate was NOT run: navori is not on PATH, so its registration cannot be checked. Run its gate there before relying on this commit." >&2
       exit 0
     fi
-    navori_audit_log "gate-started" "inicio del quality gate" || true
     echo "[navori] Evaluating the destination's qualityGate.fast: $navori_landing_root (it runs on the tree as it is BEFORE this command, so changes made by the same command are not covered)." >&2
     navori_fr_rc=0
     navori_fr_out=$(navori gate foreign --cwd "$navori_landing_root" 2>&1 </dev/null) || navori_fr_rc=$?
@@ -1391,8 +1331,6 @@ if [ "$run_needed" = 1 ] && [ -n "$cmd" ]; then
     esac
     case "$navori_fr_kind" in
       green)
-        navori_audit_ran_gate=1
-        navori_audit_allow_reason="foreign-gate"
         echo "[navori] The destination's quality-gate fast passed: $navori_landing_root" >&2
         exit 0
         ;;
@@ -1406,8 +1344,6 @@ if [ "$run_needed" = 1 ] && [ -n "$cmd" ]; then
         exit 0
         ;;
       red)
-        navori_audit_ran_gate=1
-        navori_audit_block_reason="foreign-gate"
         echo "[navori] quality-gate fast failed in the destination repository $navori_landing_root. Commit aborted." >&2
         printf '%s\n' "$navori_fr_out" >&2
         echo "[navori] Stop and report the failure. Fix it in that repository following the orquestacion routing table. Do not edit files to make the gate pass, and do not use --no-verify." >&2
@@ -1416,15 +1352,12 @@ if [ "$run_needed" = 1 ] && [ -n "$cmd" ]; then
     esac
     # No verdict: the gate could not be evaluated (crash, runner missing). Same route as
     # a missing runner (#1117): ask where the host shows the prompt, otherwise block (#88).
-    navori_audit_ran_gate=1
     printf '%s\n' "$navori_fr_out" >&2
     echo "[navori] The destination's quality gate produced no verdict ($navori_landing_root)." >&2
     if [ "$nv_engine" = codex ] || ! navori_can_ask; then
-      navori_audit_block_reason="quality gate del repo destino sin veredicto y sin forma de preguntar, commit bloqueado"
       echo "[navori] Commit BLOCKED to avoid skipping the destination's gate silently. Fix the cause, or if you really want to skip it run the commit yourself outside the agent." >&2
       exit 2
     fi
-    navori_audit_ask_reason="quality gate del repo destino sin veredicto"
     jq -cn --arg reason "[navori] The destination repository's quality gate gave no verdict ($navori_landing_root). Approve to commit WITHOUT that gate, or deny and fix the cause." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
     exit 0
   fi
@@ -1471,7 +1404,6 @@ navori_progress_ratchet() {
   navori_pr_size=$navori_pr_wt
   if [ "$navori_pr_idx" -gt "$navori_pr_size" ]; then navori_pr_size=$navori_pr_idx; fi
   if [ "$navori_pr_size" -gt "$navori_progress_hard_cap" ] && [ "$navori_pr_size" -gt "$navori_pr_head" ]; then
-    navori_audit_block_reason="el estado de sesion '$navori_pr_path' crecio a $navori_pr_size bytes, sobre el techo de $navori_progress_hard_cap; commit bloqueado"
     echo "[navori] Commit BLOCKED: $navori_pr_path is $navori_pr_size bytes, over the $navori_progress_hard_cap-byte ceiling, and larger than at HEAD ($navori_pr_head bytes)." >&2
     echo "[navori] It must hold only the current state and the next step. Trim it (move older checkpoints to progress/history.md) and commit again." >&2
     return 2
@@ -1511,7 +1443,6 @@ if [ "$run_needed" = 1 ]; then
   # fails with `cd: null directory` and would block every no-git run (#1541).
   gate_root=$(navori_worktree)
   cd "${gate_root:-${nv_project_dir:-.}}" || {
-    navori_audit_block_reason="no se pudo entrar al arbol del commit '${gate_root:-${nv_project_dir:-.}}'; el gate no corrio"
     exit 2
   }
   # Session-state ratchet (#1263): see the `progress-ratchet` partial for the rule,
@@ -1525,7 +1456,6 @@ if [ "$run_needed" = 1 ]; then
   # placeholder, which is not `1`, so the gate runs (fail closed).
   navori_native_fast=1
   if [ "$navori_native_fast" != 1 ] && navori_gate_probe_hit; then
-    navori_audit_skip_reason="gate omitido: resultado verde en cache para estos bytes (navori gate probe)"
     echo "[navori] quality-gate skipped: a green fast result is cached for exactly these bytes (navori gate probe --clean)." >&2
   elif [ "$navori_native_fast" != 1 ]; then
     # qualityGate.fast is shell-quoted at render time via the shq: marker (#197).
@@ -1554,17 +1484,14 @@ if [ "$run_needed" = 1 ]; then
         # The explicit engine test is the static proof (hook-claims-vs-scripts) that
         # the Codex path differs; `navori_can_ask` re-checks it with the payload.
         if [ "$nv_engine" = codex ] || ! navori_can_ask; then
-          navori_audit_block_reason="quality gate sin veredicto y sin forma de preguntar: '$gate_bin' no esta en PATH, commit bloqueado"
           echo "[navori] Commit BLOCKED to avoid skipping the gate silently. Install '$gate_bin', or if you really want to skip it run the commit yourself outside the agent." >&2
           exit 2
         fi
-        navori_audit_ask_reason="quality gate sin veredicto: '$gate_bin' no esta en PATH y no hay gestor alterno"
         jq -cn --arg reason "[navori] The quality gate did not run: '$gate_bin' (from qualityGate.fast) is not on PATH and no lockfile-detected package manager could run it, so there is no verdict. Approve to commit WITHOUT the quality gate, or deny and install '$gate_bin'." '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$reason}}'
         exit 0
       fi
     fi
   else
-    navori_audit_skip_reason="native-hook"
     echo "[navori] quality-gate skipped: qualityGate.nativeHooks is true, the native pre-commit runs it." >&2
   fi
 fi
