@@ -99,8 +99,60 @@
       "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
     },
     {
-      "id": "fresh-init:add-suggest-delegates",
+      "id": "fresh-init:add-suggest",
       "fixture": "fresh-init",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "claude-en:add-suggest",
+      "fixture": "claude-en",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "remove-plugin:add-suggest",
+      "fixture": "remove-plugin",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-nothing",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "navori.config.json", "content": "{\"name\": \"x\", \"preset\": \"custom\", \"engines\": [\"claude\"], \"language\": \"en\", \"plugins\": {\"engram\": {\"enabled\": true}, \"acli\": {\"enabled\": true}, \"codegraph\": {\"enabled\": true}, \"gh\": {\"enabled\": true}, \"tgrep\": {\"enabled\": true}}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-preset",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "package.json", "content": "{\"name\": \"x\", \"dependencies\": {\"astro\": \"4.0.0\"}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:add-suggest-preset-next",
+      "fixture": "fresh-init",
+      "setup": [{ "write": "package.json", "content": "{\"name\":\"x\",\"dependencies\":{\"next\":\"14.0.0\",\"react\":\"18.0.0\"}}\n" }],
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "empty:add-suggest-no-config",
+      "fixture": "empty",
+      "args": ["add", "--suggest"],
+      "env": { "PATH": "/usr/bin:/bin" },
+      "native": true
+    },
+    {
+      "id": "monorepo:add-suggest-delegates",
+      "fixture": "monorepo",
       "args": ["add", "--suggest"],
       "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
     }

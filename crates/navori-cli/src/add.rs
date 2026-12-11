@@ -1,12 +1,13 @@
-//! `navori add <plugin> [--yes] [--skip-install] [--cwd]` (spec 0069 M1), porting
-//! `commands/add.ts`.
+//! `navori add <plugin> [--yes] [--skip-install] [--cwd]` (spec 0069 M1) and
+//! `navori add --suggest` (M2), porting `commands/add.ts`.
 //!
 //! Native inside the manifest entry: one positional plugin id, `--yes`, `--skip-install` and
 //! `--cwd`, a config `readConfig` accepts before and after the plugin is enabled, within
 //! `when.engines`, without monorepo workspaces, and a plugin `load_plugin` models. `--suggest`
-//! is not a declared flag, so it goes to the TS (M2). Everything outside the envelope goes to
-//! the TS **before any output, question or effect**; what the TS prints for a missing plugin
-//! argument, directory, config, unknown or retired plugin is printed here, with its exit codes.
+//! prints the stack, engram and external-provider suggestions and writes nothing; colour on a
+//! terminal, a stack detection Rust does not model and a note clack could wrap go to the TS.
+//! Everything outside the envelope goes to the TS
+//! **before any output, question or effect**; what the TS prints for a missing plugin argument, directory, config, unknown or retired plugin is printed here, with its exit codes.
 //!
 //! Registration is never undone (R4): a render or an install that fails leaves the plugin in the
 //! config and exits 1. The install runs the manifest's shell command (`sh -c`, like
@@ -35,10 +36,14 @@ use navori_core::add::{
 use navori_core::backup::{BackupStore, backup_root};
 use navori_core::config::{self, Config};
 use navori_core::conflict_markers;
-use navori_core::diagnose::doctor_local::PROVIDERS_WITH_SETUP_RECIPE;
+use navori_core::diagnose::detect::detect_project;
+use navori_core::diagnose::doctor_local::{
+    PROVIDERS_WITH_SETUP_RECIPE, Unmodeled, list_available_external_providers,
+};
 use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::i18n::{self, Add};
 use navori_core::manifest::Command;
+use navori_core::process::RealRunner;
 use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{RenderOptions, plan_render};
@@ -48,7 +53,7 @@ use navori_core::render::plugins::{
 };
 use navori_core::render::report::Clack;
 
-use crate::clack::{paint, stdout_colors};
+use crate::clack::{paint, stdout_colors, width};
 use crate::native_io::Output;
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
 use crate::render::refuse_conflicts;
@@ -71,10 +76,12 @@ pub struct AddArgs {
     pub yes: bool,
     /// `--skip-install`.
     pub skip_install: bool,
+    /// `--suggest`.
+    pub suggest: bool,
 }
 
 /// Parses `args` (`add …`): one optional positional, `--yes`, `--skip-install` and `--cwd`.
-/// `None` delegates (`--suggest` among it: it is not a declared flag).
+/// `None` delegates.
 #[must_use]
 pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<AddArgs> {
     if args.iter().any(|arg| arg == "--") {
@@ -90,6 +97,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Add
     let mut cwd: Option<OsString> = None;
     let mut yes = false;
     let mut skip_install = false;
+    let mut suggest = false;
     while let Some(arg) = parser.next().ok()? {
         match arg {
             Arg::Value(value) if plugin.is_none() => {
@@ -115,6 +123,10 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Add
                 parser.optional_value().is_none().then_some(())?;
                 skip_install = true;
             }
+            Arg::Long("suggest") if declared_flag("suggest") && !suggest => {
+                parser.optional_value().is_none().then_some(())?;
+                suggest = true;
+            }
             _ => return None,
         }
     }
@@ -127,6 +139,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Add
         cwd,
         yes,
         skip_install,
+        suggest,
     })
 }
 
@@ -163,6 +176,8 @@ struct Host {
     path: OsString,
     /// `INSTALL_TIMEOUT_MS`.
     timeout: Duration,
+    /// `getColumns(stdout)`: the terminal width, 80 without one.
+    columns: usize,
 }
 
 impl Host {
@@ -176,6 +191,13 @@ impl Host {
             stdout_tty: std::io::stdout().is_terminal(),
             path: std::env::var_os("PATH").unwrap_or_default(),
             timeout: Duration::from_secs(INSTALL_TIMEOUT_SECS),
+            columns: if std::io::stdout().is_terminal() {
+                console::Term::stdout()
+                    .size_checked()
+                    .map_or(80, |(_, columns)| usize::from(columns))
+            } else {
+                80
+            },
         }
     }
 }
@@ -204,9 +226,10 @@ fn flush_all(out: &mut Output, colors: bool) {
     prompt::flush(out);
 }
 
-/// `p.cancel(message)` and `process.exit(1)`.
-fn cancel(clack: Clack, mut o: Output, message: &str) -> Output {
-    o.stdout.push_str(&clack.cancel(message));
+/// `p.cancel(message)` (red on a terminal) and `process.exit(1)`.
+fn cancel(clack: Clack, mut o: Output, message: &str, colors: bool) -> Output {
+    o.stdout
+        .push_str(&clack.cancel(&sgr(colors, "31", "39", message)));
     o.code = 1;
     o
 }
@@ -435,6 +458,170 @@ fn offer_post_install(ctx: &Ctx<'_>, o: &mut Output, args: &AddArgs, ask: &mut d
     !run_under_spinner(ctx, o, post, &start, step)
 }
 
+/// `isGitHubRepo(cwd)`: `git -C <cwd> config --get remote.origin.url` exits 0 and names github.com.
+fn is_github_repo(cwd: &Path) -> Result<bool, Unmodeled> {
+    let Ok(output) = Process::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["config", "--get", "remote.origin.url"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Ok(false);
+    };
+    if !output.status.success() {
+        return Ok(false);
+    }
+    let url = String::from_utf8(output.stdout).map_err(|_| Unmodeled)?;
+    Ok(url.to_lowercase().contains("github.com"))
+}
+
+/// `printSuggestions` after its intro: the note (or the empty-state outro) it prints, `None` when
+/// the run must go to the TS (a detection Rust does not model, a preset that is not text, a note
+/// clack could wrap).
+fn suggestions(clack: Clack, ta: Add, cwd: &Path, config: &Config, host: &Host) -> Option<String> {
+    let colors = host.colors;
+    let cyan = |text: &str| sgr(colors, "36", "39", text);
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let detected = detect_project(cwd, &RealRunner, &env).ok()?;
+    let current = match &config.data {
+        navori_core::js_json::JsValue::Object(object) => match object.get("preset") {
+            Some(navori_core::js_json::JsValue::String(text)) => text.to_rust()?,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let bullet = cyan("\u{b7}");
+    let mut lines: Vec<String> = Vec::new();
+    let suggested = detected.suggested_preset.as_str();
+    if !suggested.is_empty() && suggested != "custom" && suggested != current {
+        let what = detected
+            .stack
+            .ui
+            .or(detected.stack.framework)
+            .unwrap_or_else(|| detected.stack.language.as_str());
+        lines.push(format!(
+            "{bullet} {}",
+            ta.suggested_preset(&cyan(what), &cyan(suggested), &current)
+        ));
+    }
+    if !is_enabled(config, "engram") {
+        lines.push(format!("{bullet} {}", ta.suggested_engram()));
+    }
+    let mut github = || is_github_repo(cwd);
+    for id in list_available_external_providers(config, &mut github).ok()? {
+        lines.push(format!("{bullet} {}", ta.suggested_provider(&cyan(&id))));
+    }
+    if lines.is_empty() {
+        let message = sgr(colors, "32", "39", ta.nothing_to_suggest());
+        return Some(clack.outro(&message));
+    }
+    let note = wrapped_note(
+        &lines.join("\n"),
+        ta.suggestions_title(),
+        colors,
+        host.columns
+            .checked_sub(6)
+            .filter(|columns| *columns >= 20)?,
+    )?;
+    let outro = sgr(colors, "2", "22", ta.suggestions_outro());
+    Some(note + &clack.outro(&outro))
+}
+
+/// picocolors' `open text close` when `on`, the text itself otherwise.
+fn sgr(on: bool, open: &str, close: &str, text: &str) -> String {
+    if on {
+        format!("\x1b[{open}m{text}\x1b[{close}m")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// `width` of `text` without its SGR escapes (`\x1b[<n>m`), as clack measures coloured text.
+fn visible_width(text: &str) -> Option<usize> {
+    let mut plain = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            for next in chars.by_ref() {
+                if next == 'm' {
+                    break;
+                }
+            }
+        } else {
+            plain.push(c);
+        }
+    }
+    width(&plain)
+}
+
+/// `wrapAnsi(line, columns - 6, { hard: true, trim: false })`: words split on single spaces, and the space
+/// before a word that does not fit stays at the end of its row. A colour span never contains a
+/// space here, so it never straddles a break and wrapAnsi's re-opening of codes does not apply.
+/// `None` for a character Rust cannot measure or a word wider than a row (the hard-wrap path).
+fn wrap_line(line: &str, columns: usize) -> Option<Vec<String>> {
+    let mut rows = vec![String::new()];
+    let mut row_width = 0;
+    for (index, word) in line.split(' ').enumerate() {
+        if index != 0 {
+            if row_width >= columns {
+                rows.push(String::new());
+                row_width = 0;
+            }
+            if let Some(row) = rows.last_mut() {
+                row.push(' ');
+            }
+            row_width += 1;
+        }
+        let word_width = visible_width(word)?;
+        if word_width > columns {
+            return None;
+        }
+        if row_width + word_width > columns && row_width > 0 && word_width > 0 {
+            rows.push(String::new());
+            row_width = 0;
+        }
+        if let Some(row) = rows.last_mut() {
+            row.push_str(word);
+        }
+        row_width += word_width;
+    }
+    Some(rows)
+}
+
+/// `p.note(message, title)` wrapped at `columns` (the terminal width minus 6); with `colors` the guide, the title glyph and the frame
+/// are painted the way clack does (`gray`, `green`, a `reset` title).
+fn wrapped_note(message: &str, title: &str, colors: bool, columns: usize) -> Option<String> {
+    let mut lines = vec![String::new()];
+    for line in message.split('\n') {
+        lines.extend(wrap_line(line, columns)?);
+    }
+    lines.push(String::new());
+    let widths: Vec<usize> = lines
+        .iter()
+        .map(|l| visible_width(l))
+        .collect::<Option<_>>()?;
+    let title_width = width(title)?;
+    let inner = widths.iter().copied().max().unwrap_or(0).max(title_width) + 2;
+    let gray = |text: &str| sgr(colors, "90", "39", text);
+    let bar = gray("\u{2502}");
+    let rule = "\u{2500}".repeat(inner.saturating_sub(title_width + 1).max(1));
+    let mut text = format!(
+        "{bar}\n{}  {} {}\n",
+        sgr(colors, "32", "39", "\u{25c7}"),
+        sgr(colors, "0", "0", title),
+        gray(&format!("{rule}\u{256e}"))
+    );
+    for (line, w) in lines.iter().zip(widths) {
+        let pad = " ".repeat(inner - w);
+        text.push_str(&format!("{bar}  {line}{pad}{bar}\n"));
+    }
+    let base = format!("\u{251c}{}\u{256f}", "\u{2500}".repeat(inner + 2));
+    text.push_str(&format!("{}\n", gray(&base)));
+    Some(text)
+}
+
 /// `addCommand.run`, branch for branch. `Err` is a run that is not this function's output: a
 /// delegation (always before any output, effect or question) or the conflict refusal.
 #[allow(
@@ -472,25 +659,50 @@ fn execute(
     let lang = config.as_ref().map_or(Lang::Es, Config::lang);
     let ta = Add(lang);
     let clack = Clack::from_env();
-    let intro = match &args.plugin {
-        Some(id) => format!("navori add {id}"),
-        None => "navori add".to_owned(),
+    // `brand(suffix)`: bold cyan "navori", then the suffix dimmed (its plugin id cyan).
+    let colors = host.colors;
+    let suffix = match &args.plugin {
+        _ if args.suggest => "add --suggest".to_owned(),
+        Some(id) => format!("add {}", sgr(colors, "36", "39", id)),
+        None => "add".to_owned(),
     };
+    let intro = format!(
+        "{} {}",
+        sgr(colors, "1", "22", &sgr(colors, "36", "39", "navori")),
+        sgr(colors, "2", "22", &suffix)
+    );
     let mut o = Output {
         stdout: clack.intro(&intro),
         stderr: config.as_ref().map(warnings).unwrap_or_default(),
         code: 0,
     };
-    let Some(id) = args.plugin.as_deref() else {
-        return Ok(cancel(clack, o, ta.plugin_required()));
-    };
+    let id = args.plugin.as_deref();
+    if id.is_none() && !args.suggest {
+        return Ok(cancel(clack, o, ta.plugin_required(), host.colors));
+    }
     if !args.cwd.exists() {
         let message = i18n::common_dir_not_found(Lang::Es, cwd_text);
-        return Ok(cancel(clack, o, &message));
+        return Ok(cancel(clack, o, &message, host.colors));
     }
     let (Some(text), Some(config)) = (text, config) else {
         let message = i18n::common_no_config(Lang::Es, &config_path.to_string_lossy());
-        return Ok(cancel(clack, o, &message));
+        return Ok(cancel(clack, o, &message, host.colors));
+    };
+    if args.suggest {
+        if !within(&config, entry) || !clack.unicode {
+            return delegate();
+        }
+        // `printSuggestions` reads the config a second time.
+        o.stderr.push_str(&warnings(&config));
+        let Some(body) = suggestions(clack, ta, &args.cwd, &config, host) else {
+            return delegate();
+        };
+        o.stdout.push_str(&body);
+        return Ok(o);
+    }
+    // Validated above: without `--suggest` a missing plugin already stopped.
+    let Some(id) = id else {
+        return delegate();
     };
 
     let plugin = match load_plugin(id) {
@@ -504,7 +716,7 @@ fn execute(
                     ta.unknown_plugin(id, known)
                 }
             };
-            return Ok(cancel(clack, o, &message));
+            return Ok(cancel(clack, o, &message, host.colors));
         }
         Err(PluginLoadError::Delegate) => return delegate(),
     };
@@ -725,6 +937,7 @@ mod tests {
             stdout_tty: false,
             path: base.join("bin").into_os_string(),
             timeout: Duration::from_secs(5),
+            columns: 80,
         };
         World { base, repo, host }
     }
@@ -833,6 +1046,46 @@ mod tests {
         assert_eq!(out.code, 0);
         assert!(ask.asked.is_empty());
         assert!(!out.stdout.contains("Post-install"), "{}", out.stdout);
+    }
+
+    /// What the TS prints for `add --suggest` on a colour terminal, captured under a pty (the
+    /// `\r` of the tty stripped), for a repo with `plugins` and no stack.
+    fn coloured(plugins: &str, width: usize) -> String {
+        let mut world = world("suggest-colour");
+        world.host.colors = true;
+        world.host.columns = width;
+        let config = format!(
+            r#"{{"name":"x","preset":"custom","engines":["claude"],"language":"en","plugins":{plugins}}}"#
+        );
+        std::fs::write(world.repo.join("navori.config.json"), config).expect("config");
+        let mut ask = Scripted::new(vec![]);
+        let out = world.run(&["--suggest"], &mut ask).expect("native");
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        // `paint` runs in `run`, not in `execute`.
+        paint(&out.stdout, true)
+    }
+
+    // Covers: R2
+    #[test]
+    fn suggest_paints_like_the_ts_on_a_colour_terminal() {
+        let all = r#"{"engram":{"enabled":true},"acli":{"enabled":true},"codegraph":{"enabled":true},"gh":{"enabled":true},"tgrep":{"enabled":true}}"#;
+        assert_eq!(
+            coloured(all, 80),
+            "\x1b[90m┌\x1b[39m  \x1b[1m\x1b[36mnavori\x1b[39m\x1b[22m \x1b[2madd --suggest\x1b[22m\n\x1b[90m│\x1b[39m\n\x1b[90m└\x1b[39m  \x1b[32mNothing to suggest — the preset matches the stack, engram is already enabled, and there's no available external provider left to enable.\x1b[39m\n\n"
+        );
+        let note = coloured(r#"{"tgrep":{"enabled":true},"gh":{"enabled":true}}"#, 80);
+        let bar = "\x1b[90m│\x1b[39m";
+        let blank = format!("{bar}{}{bar}\n", " ".repeat(77));
+        let expected = format!(
+            "\x1b[90m┌\x1b[39m  \x1b[1m\x1b[36mnavori\x1b[39m\x1b[22m \x1b[2madd --suggest\x1b[22m\n{bar}\n\x1b[32m◇\x1b[39m  \x1b[0mSuggestions\x1b[0m \x1b[90m{}╮\x1b[39m\n{blank}{bar}  \x1b[36m·\x1b[39m Plugin engram: persistent memory across sessions — 'navori add engram'.  {bar}\n{bar}  \x1b[36m·\x1b[39m Available external provider: '\x1b[36macli\x1b[39m' — 'navori add \x1b[36macli\x1b[39m'.                 {bar}\n{bar}  \x1b[36m·\x1b[39m Available external provider: '\x1b[36mcodegraph\x1b[39m' — 'navori add \x1b[36mcodegraph\x1b[39m'.       {bar}\n{blank}\x1b[90m├{}╯\x1b[39m\n{bar}\n\x1b[90m└\x1b[39m  \x1b[2mSuggestions only, not applied — run 'navori add <id>' or 'navori configure'.\x1b[22m\n\n",
+            "─".repeat(63),
+            "─".repeat(77)
+        );
+        assert_eq!(note, expected);
+        // A narrower terminal wraps the same words earlier, and a coloured word never splits.
+        let narrow = coloured(r#"{"tgrep":{"enabled":true},"gh":{"enabled":true}}"#, 50);
+        assert!(narrow.contains("\x1b[36macli\x1b[39m"), "{narrow}");
+        assert!(!narrow.contains(&"─".repeat(77)), "{narrow}");
     }
 
     // Covers: R3

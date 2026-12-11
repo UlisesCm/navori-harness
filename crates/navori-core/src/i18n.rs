@@ -4763,7 +4763,7 @@ pub fn common_dir_not_found(lang: Lang, dir: &str) -> String {
     }
 }
 
-/// `tc(lang).add`: the strings `navori add` prints (the `--suggest` ones are not native yet).
+/// `tc(lang).add`: the strings `navori add` prints, `--suggest` included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Add(pub Lang);
 
@@ -4789,6 +4789,63 @@ impl Add {
     #[must_use]
     pub fn none(self) -> &'static str {
         self.pick("(ninguno)", "(none)")
+    }
+
+    /// `suggestedPreset(stack, preset, current)`.
+    #[must_use]
+    pub fn suggested_preset(self, stack: &str, preset: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "Preset: detecté {stack} → sugerido {preset} (actual: {current}) — cámbialo con 'navori configure' o edita navori.config.json."
+            )
+        } else {
+            format!(
+                "Preset: detected {stack} → suggested {preset} (current: {current}) — change it with 'navori configure' or edit navori.config.json."
+            )
+        }
+    }
+
+    /// `suggestedEngram`.
+    #[must_use]
+    pub fn suggested_engram(self) -> &'static str {
+        self.pick(
+            "Plugin engram: memoria persistente entre sesiones — 'navori add engram'.",
+            "Plugin engram: persistent memory across sessions — 'navori add engram'.",
+        )
+    }
+
+    /// `suggestedProvider(id)`.
+    #[must_use]
+    pub fn suggested_provider(self, id: &str) -> String {
+        if self.es() {
+            format!("Proveedor externo disponible: '{id}' — 'navori add {id}'.")
+        } else {
+            format!("Available external provider: '{id}' — 'navori add {id}'.")
+        }
+    }
+
+    /// `nothingToSuggest`.
+    #[must_use]
+    pub fn nothing_to_suggest(self) -> &'static str {
+        self.pick(
+            "Nada que sugerir — el preset coincide con el stack, engram ya está habilitado y no hay proveedores externos disponibles sin habilitar.",
+            "Nothing to suggest — the preset matches the stack, engram is already enabled, and there's no available external provider left to enable.",
+        )
+    }
+
+    /// `suggestionsTitle`.
+    #[must_use]
+    pub fn suggestions_title(self) -> &'static str {
+        self.pick("Sugerencias", "Suggestions")
+    }
+
+    /// `suggestionsOutro`.
+    #[must_use]
+    pub fn suggestions_outro(self) -> &'static str {
+        self.pick(
+            "Sugerencias, no aplicadas — corre 'navori add <id>' o 'navori configure'.",
+            "Suggestions only, not applied — run 'navori add <id>' or 'navori configure'.",
+        )
     }
 
     /// `unknownPlugin(id, known)`.

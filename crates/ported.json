@@ -29,7 +29,7 @@
     },
     {
       "path": ["add"],
-      "flags": ["cwd", "yes", "skip-install"],
+      "flags": ["cwd", "yes", "skip-install", "suggest"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },

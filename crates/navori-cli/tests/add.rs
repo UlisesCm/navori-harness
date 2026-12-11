@@ -30,7 +30,7 @@ fn argv(args: &[&str]) -> Vec<OsString> {
 
 // Covers: R1
 #[test]
-fn add_is_native_with_its_three_flags_and_not_with_suggest() -> TestResult {
+fn add_is_native_with_its_four_flags() -> TestResult {
     let manifest = Manifest::embedded()?;
     let selected = |args: &[&str]| dispatch(&manifest, &parser::parse(&argv(args))).map(|(_, e)| e);
     for args in [
@@ -38,10 +38,11 @@ fn add_is_native_with_its_three_flags_and_not_with_suggest() -> TestResult {
         &["add", "tgrep", "--yes"],
         &["add", "tgrep", "--skip-install", "--cwd", "x"],
         &["add"],
+        &["add", "--suggest"],
+        &["add", "--suggest", "--cwd", "x"],
     ] {
         assert!(selected(args).is_some(), "{args:?}");
     }
-    assert!(selected(&["add", "--suggest"]).is_none());
     let entry = selected(&["add", "tgrep"]).ok_or("entry")?;
     let base = Path::new("/repo");
     let parsed = |args: &[&str]| parse_args(&argv(args), entry, base);
@@ -57,10 +58,12 @@ fn add_is_native_with_its_three_flags_and_not_with_suggest() -> TestResult {
         &["add", "tgrep", "--yes", "--yes"],
         &["add", "tgrep", "-y"],
         &["add", "--", "tgrep"],
-        &["add", "tgrep", "--suggest"],
+        &["add", "--suggest=1"],
+        &["add", "--suggest", "--suggest"],
     ] {
         assert!(parsed(args).is_none(), "{args:?}");
     }
+    assert!(parsed(&["add", "--suggest"]).ok_or("suggest")?.suggest);
     Ok(())
 }
 
@@ -483,7 +486,7 @@ fn the_errors_of_the_typescript_write_nothing() -> TestResult {
 fn what_is_outside_the_native_envelope_goes_to_the_ts_before_any_output() -> TestResult {
     let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaces":[{"path":"apps/web","name":"web"}]},"plugins":{"engram":{"enabled":true}}}"#;
     for (name, config, args) in [
-        ("suggest", CONFIG_EN, &["add", "--suggest"][..]),
+        ("suggest-workspaces", monorepo, &["add", "--suggest"][..]),
         ("workspaces", monorepo, &["add", "tgrep", "--skip-install"]),
         ("invalid", "{ not json", &["add", "tgrep", "--skip-install"]),
     ] {
@@ -519,5 +522,137 @@ fn conflict_markers_refuse_before_the_registration() -> TestResult {
     assert!(stdout.contains("guard-destructive.sh:1"), "{stdout}");
     assert_eq!(w.config(), before);
     assert_eq!(w.brew_calls(), "");
+    Ok(())
+}
+
+/// Every file under `dir` with its bytes, to prove a run wrote nothing.
+type Files = Vec<(PathBuf, Vec<u8>)>;
+
+fn snapshot(dir: &Path) -> Result<Files, Box<dyn Error>> {
+    let mut found = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        for entry in fs::read_dir(&next)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = fs::read(&path)?;
+                found.push((path, bytes));
+            }
+        }
+    }
+    found.sort();
+    Ok(found)
+}
+
+const ALL_ENABLED: &str = r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"engram":{"enabled":true},"acli":{"enabled":true},"codegraph":{"enabled":true},"gh":{"enabled":true},"tgrep":{"enabled":true}}}"#;
+
+// Covers: R2
+#[test]
+fn suggest_with_nothing_to_suggest_prints_the_green_outro_and_writes_nothing() -> TestResult {
+    let w = World::new("suggest-empty", ALL_ENABLED)?;
+    let before = snapshot(&w.repo)?;
+    let (code, stdout, stderr) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert_eq!(
+        stdout,
+        "\u{250c}  navori add --suggest\n\u{2502}\n\u{2514}  Nothing to suggest \u{2014} the preset matches the stack, engram is already enabled, and there's no available external provider left to enable.\n\n"
+    );
+    assert_eq!(snapshot(&w.repo)?, before);
+    assert!(!w.reached_ts());
+    assert_eq!(w.brew_calls(), "");
+    Ok(())
+}
+
+// Covers: R2
+#[test]
+fn suggest_names_engram_and_every_provider_not_enabled() -> TestResult {
+    let w = World::new(
+        "suggest-engram",
+        CONFIG_EN
+            .replace(r#","plugins":{"engram":{"enabled":true}}"#, "")
+            .as_str(),
+    )?;
+    let before = snapshot(&w.repo)?;
+    let (code, stdout, _) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}");
+    assert!(
+        stdout.starts_with("\u{250c}  navori add --suggest\n\u{2502}\n\u{25c7}  Suggestions "),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("\u{2502}  \u{b7} Plugin engram: persistent memory across sessions \u{2014} 'navori add engram'."),
+        "{stdout}"
+    );
+    for id in ["acli", "codegraph", "tgrep"] {
+        assert!(
+            stdout.contains(&format!(
+                "\u{b7} Available external provider: '{id}' \u{2014} 'navori add {id}'."
+            )),
+            "{id}: {stdout}"
+        );
+    }
+    assert!(
+        stdout.ends_with("\u{2502}\n\u{2514}  Suggestions only, not applied \u{2014} run 'navori add <id>' or 'navori configure'.\n\n"),
+        "{stdout}"
+    );
+    assert_eq!(snapshot(&w.repo)?, before);
+    assert!(!w.reached_ts());
+    Ok(())
+}
+
+// Covers: R2
+#[test]
+fn suggest_names_the_detected_stack_when_the_preset_differs() -> TestResult {
+    let w = World::new("suggest-preset", ALL_ENABLED)?;
+    fs::write(
+        w.repo.join("package.json"),
+        r#"{"name":"demo","dependencies":{"astro":"4.0.0"}}"#,
+    )?;
+    let before = snapshot(&w.repo)?;
+    let (code, stdout, _) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}");
+    // The long line wraps at 74 columns, the space before the wrapped word stays on its row.
+    assert!(
+        stdout.contains(
+            "\u{2502}  \u{b7} Preset: detected astro \u{2192} suggested astro (current: custom) \u{2014} change it   \u{2502}\n\u{2502}  with 'navori configure' or edit navori.config.json.                        \u{2502}\n"
+        ),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Plugin engram"), "{stdout}");
+    assert_eq!(snapshot(&w.repo)?, before);
+    assert!(!w.reached_ts());
+    Ok(())
+}
+
+// Covers: R2
+#[test]
+fn suggest_speaks_the_repo_language_and_keeps_the_ts_errors() -> TestResult {
+    let es = ALL_ENABLED
+        .replace(r#""language":"en""#, r#""language":"es""#)
+        .replace(r#""engram":{"enabled":true},"#, "");
+    let w = World::new("suggest-es", &es)?;
+    let (code, stdout, _) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}");
+    assert!(
+        stdout.contains("Plugin engram: memoria persistente entre sesiones"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Sugerencias, no aplicadas"), "{stdout}");
+
+    let (code, stdout, _) = w.run(&["add", "--suggest", "--cwd", "nope"], "ok")?;
+    assert_eq!(code, 1);
+    assert!(
+        stdout.starts_with("\u{250c}  navori add --suggest\n"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("Directorio no encontrado:"), "{stdout}");
+    let bare = World::new("suggest-no-config", "")?;
+    let (code, stdout, _) = bare.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 1);
+    assert!(stdout.contains("No hay navori.config.json en"), "{stdout}");
+    assert!(!bare.config_path().exists());
+    assert!(!bare.reached_ts());
     Ok(())
 }
