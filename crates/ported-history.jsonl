@@ -100,3 +100,6 @@
 {"date":"2026-12-11","op":"port","id":"workspace link","reason":"workspace link nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
 {"date":"2026-12-11","op":"port","id":"workspace render","reason":"workspace render nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
 {"date":"2026-12-11","op":"port","id":"workspace","reason":"el grupo workspace se responde nativo con cualquier argv; rename, set-default, show y delete se retiran junto con todo ticket y registry (exit 1 con el reemplazo, antes del manifiesto)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"codex trust","reason":"codex trust nativo: el grupo codex se responde antes del manifiesto, sin delegar al TS (3d). PR PENDIENTE: el numero 99999 es un marcador","pr":99999}
+{"date":"2026-12-11","op":"port","id":"codex approval","reason":"codex approval request|relay nativo (siempre exit 0 y una linea JSON, nunca concede). PR PENDIENTE: el numero 99999 es un marcador","pr":99999}
+{"date":"2026-12-11","op":"port","id":"codex","reason":"el grupo codex se responde nativo con cualquier argv; evaluation, profile e integration se retiran (exit 1 con el reemplazo, antes del manifiesto). PR PENDIENTE: el numero 99999 es un marcador","pr":99999}

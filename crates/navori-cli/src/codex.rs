@@ -1,7 +1,7 @@
 //! `navori codex trust [--yes] [--cwd D]` (`commands/codex.ts`, `runCodexTrust`): approves the
 //! project's Codex hooks (root plus every codex workspace) in Codex's machine-global
-//! `config.toml`, after a confirmation, with a backup first. Not wired to the command table yet:
-//! [`run_codex_trust`] is the callable entry.
+//! `config.toml`, after a confirmation, with a backup first. [`answer`] is the whole `codex` group: it answers every
+//! argv of it natively, before the manifest, and [`run_codex_trust`] is its `trust` leaf.
 //!
 //! Order of the pinned TS, kept: config, targets, `CODEX_HOME`, hook check against the render,
 //! snapshot and table, nothing to do (exit 0, no backup), question, re-read plus hook re-check,
@@ -43,6 +43,7 @@ use navori_core::render::context::Lang;
 use navori_core::render::monorepo::{effective_config_for_workspace, enabled_workspaces};
 use navori_core::render::plugins::{LoadedPlugin, load_enabled_plugins};
 
+use crate::citty_args::{self, Arg, Command as CliCommand, Resolved, Target as UsageTarget, Value};
 use crate::clack::{Clack, Symbol, brand, paint, sgr, stdout_colors, terminal_columns};
 use crate::native_io::{Output, member};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
@@ -130,6 +131,99 @@ pub fn run_codex_trust(yes: bool, cwd: &Path) -> ExitCode {
         out.stdout = paint(&out.stdout, env.colors);
     }
     out.emit()
+}
+
+const TRUST_ARGS: &[Arg] = &[
+    Arg::string("cwd", "Directory (default: cwd)"),
+    Arg::boolean("yes", "Skip the confirmation (non-interactive)"),
+];
+const APPROVAL_ARGS: &[Arg] = &[
+    Arg::positional("operation", "request or relay"),
+    Arg::positional("id", "Request UUID for relay").optional(),
+    Arg::string("cwd", "Checkout for relay (default: cwd)"),
+];
+
+/// The `codex` group as the pinned TS declares it, minus the retired `evaluation`, `profile` and
+/// `integration` (answered by [`crate::retired`]), under the root that supplies the usage header.
+const ROOT: CliCommand = CliCommand {
+    name: "navori",
+    description: "Multi-agent harness + SDD scaffolder",
+    version: Some(navori_core::VERSION),
+    args: &[],
+    subs: &[CliCommand {
+        name: "codex",
+        description: "Codex-specific commands",
+        version: None,
+        args: &[],
+        subs: &[
+            CliCommand {
+                name: "trust",
+                description: "Approve this project's Codex hooks in ~/.codex/config.toml",
+                version: None,
+                args: TRUST_ARGS,
+                subs: &[],
+            },
+            CliCommand {
+                name: "approval",
+                description: "Prepare or relay a non-authorizing pending PR request",
+                version: None,
+                args: APPROVAL_ARGS,
+                subs: &[],
+            },
+        ],
+    }],
+};
+
+/// The manifest row of a `codex` command. [`crate::run`] answers the group before the manifest, so
+/// this is reached only through [`crate::dispatch_or_delegate`] (`update`'s in-process `refresh`),
+/// which never selects `codex`.
+#[must_use]
+pub fn run_listed(_call: &crate::NativeCall<'_>) -> crate::Outcome {
+    crate::Outcome::Delegate
+}
+
+fn usage(target: UsageTarget<'_>, color: bool, error: Option<String>) -> ExitCode {
+    crate::workspace::usage_output(target, color, error).emit()
+}
+
+/// `navori codex …`: every argv of the group is answered here, as citty does: an unknown or
+/// missing subcommand prints the group's usage and exits 1, `-h` and `--help` print the usage of
+/// the command they follow, undeclared flags are ignored. Nothing under `codex` reaches the TS.
+/// The retired subcommands are caught earlier ([`crate::retired`]).
+#[must_use]
+pub fn answer(args: &[OsString]) -> ExitCode {
+    let argv: Vec<String> = args
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    let color = !crate::help::citty_no_color();
+    match citty_args::run_main(&ROOT, &argv, color) {
+        Resolved::Help(target) => usage(target, color, None),
+        Resolved::Fail { target, message } => usage(target, color, Some(message)),
+        Resolved::Run { cmd, args, .. } if cmd.name == "trust" => {
+            // `--no-cwd` makes the flag a boolean; the pin crashes on it with a stack trace.
+            let cwd = match args.get("cwd") {
+                Some(Value::Str(text)) => PathBuf::from(text),
+                Some(Value::Bool(_)) => {
+                    eprintln!("navori: --cwd needs a directory");
+                    return ExitCode::from(1);
+                }
+                None => PathBuf::from("."),
+            };
+            run_codex_trust(args.flag("yes"), &cwd)
+        }
+        Resolved::Run { args, .. } => {
+            let text = |key: &str| match args.get(key) {
+                Some(Value::Str(text)) => Some(text.clone()),
+                _ => None,
+            };
+            crate::codex_approval::run(crate::codex_approval::Job {
+                operation: text("operation").unwrap_or_default(),
+                id: text("id"),
+                cwd: text("cwd"),
+            })
+        }
+    }
 }
 
 /// One render target (root, or a monorepo workspace) with `codex` enabled.

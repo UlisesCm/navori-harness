@@ -506,6 +506,18 @@ pub const NATIVE: &[NativeCommand] = &[
         path: &["workspace"],
         run: workspace::run_listed,
     },
+    NativeCommand {
+        path: &["codex", "trust"],
+        run: codex::run_listed,
+    },
+    NativeCommand {
+        path: &["codex", "approval"],
+        run: codex::run_listed,
+    },
+    NativeCommand {
+        path: &["codex"],
+        run: codex::run_listed,
+    },
 ];
 
 /// The native command that runs `invocation` and the entry that selected it, or `None` to
@@ -545,7 +557,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
     }
-    // A retired command (`audit`, `ticket`, `registry`, `workspace rename|set-default|show|delete`),
+    // A retired command (`audit`, `ticket`, `registry`, `workspace rename|set-default|show|delete`,
+    // `codex evaluation|profile|integration`),
     // with any argv, is answered here: before the manifest (no delegation to the TS, which would
     // still run it) and before stdin, notices and the update worker (no side effect at all).
     if retired::selects(args) {
@@ -555,6 +568,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // flag, a bad subcommand) can fall through the manifest to the TS.
     if argv::first_command(args).is_some_and(|command| command == "workspace") {
         return workspace::answer(args);
+    }
+    // Likewise `codex`: `trust` and `approval` are native, the rest of the group is retired or a
+    // usage error, and no argv of it reaches the TS.
+    if argv::first_command(args).is_some_and(|command| command == "codex") {
+        return codex::answer(args);
     }
     // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
     if self_link::selects(args) {
