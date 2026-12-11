@@ -25,6 +25,7 @@ import { isMain } from "./is-main.mjs";
 import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
+import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
 
 /**
  * Spec 0057 R8-R10 / D5 - differential oracle: `navori` (TS `dist/`) vs `navori-rust`.
@@ -85,7 +86,7 @@ const RUN_TIMEOUT_MS = 120_000;
  * @typedef {{ cmd: string, args: string[], version: string }} Runner  `version` feeds the notice and mask rules
  * @typedef {{ navori: string[], env?: Record<string, string> } | { write: string, content: string, in?: "home", mode?: number } | { chmod: string, mode: number, in?: "home" | "audits" } | { remove: string } | { git: string[] } | string[]} SetupStep  a bare argv runs the TS CLI
  * @typedef {{ issue: string, kinds: string[], why: string }} KnownDifference  see {@link applyKnown}
- * @typedef {{ id: string, fixture: string, args: string[], stdin?: string, env?: Record<string, string>, mask?: string[], native?: boolean, files?: Record<string, string>, setup?: SetupStep[], readonly?: string[], tools?: string[], note?: string, known?: KnownDifference }} OracleCase  `files` overlay the fixture copy; `setup` runs once and both sides start from its output; `tools` puts recorded stubs of those tools first on `PATH` (D42)
+ * @typedef {{ id: string, fixture: string, args: string[], stdin?: string, env?: Record<string, string>, mask?: string[], compare?: "json", native?: boolean, files?: Record<string, string>, setup?: SetupStep[], readonly?: string[], tools?: string[], note?: string, known?: KnownDifference }} OracleCase  `files` overlay the fixture copy; `setup` runs once and both sides start from its output; `tools` puts recorded stubs of those tools first on `PATH` (D42)
  *   `native`: the Rust run gets a decoy TS CLI, so a delegation shows up as a difference.
  *   `readonly`: repo directories made read-only during the measured run (a write-failure case).
  *   `note`: free text for humans (e.g. why a case is not native); the runner ignores it.
@@ -195,7 +196,7 @@ export const RULES = [
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, rustCli?: string, compare?: "json", selfCheck?: boolean, workDirs?: string[] }} ctx
  *   `selfCheck`: both sides are the TS, so the "rust" side gets the TS-side masks too (its core
  *   root is the same `assets/core`, not a Rust `(embedded)` line).
  * @param {{ stream: "stdout" | "stderr" | "file", mask: string[] }} where
@@ -494,7 +495,7 @@ export function compareTrees(root, ts, rust, norm = (t) => t) {
  *
  * @param {Outcome} ts
  * @param {Outcome} rust
- * @param {{ tsVersion: string, rustVersion: string, tsCli: string, selfCheck?: boolean, workDirs?: string[] }} ctx
+ * @param {{ tsVersion: string, rustVersion: string, tsCli: string, rustCli?: string, compare?: "json", selfCheck?: boolean, workDirs?: string[] }} ctx
  * @param {string[]} mask
  * @returns {Difference[]}
  */
@@ -513,6 +514,13 @@ export function compareOutcomes(ts, rust, ctx, mask = []) {
   for (const stream of /** @type {Array<"stdout" | "stderr">} */ (streams)) {
     const side = (outcome, which) =>
       mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask }), ctx.workDirs));
+    if (stream === "stdout" && ctx.compare === "json") {
+      // Field by field, with the closed path masks (see rust-oracle/json-compare.mjs).
+      diffs.push(
+        ...compareDoctorJson(side(ts, "ts").toString("utf8"), side(rust, "rust").toString("utf8"), ctx, mask),
+      );
+      continue;
+    }
     diffs.push(...compareBytes(stream, side(ts, "ts"), side(rust, "rust")));
   }
   for (const root of Object.keys(ts.trees)) {
@@ -871,7 +879,15 @@ export function runCase(testCase, opts) {
   };
   const rust = runOnce(work, opts.rust, testCase, rustOpts);
   if (layoutOpts.template) rmSync(layoutOpts.template, { recursive: true, force: true });
-  const ctx = { tsVersion: opts.ts.version, rustVersion: opts.rust.version, tsCli: opts.tsCli, selfCheck: opts.selfCheck, workDirs: opts.workDirs ?? [opts.base] };
+  const ctx = {
+    tsVersion: opts.ts.version,
+    rustVersion: opts.rust.version,
+    tsCli: opts.tsCli,
+    rustCli: opts.selfCheck ? opts.tsCli : opts.rust.cmd,
+    compare: testCase.compare,
+    selfCheck: opts.selfCheck,
+    workDirs: opts.workDirs ?? [opts.base],
+  };
   rmSync(work, { recursive: true, force: true });
   return {
     id: testCase.id,

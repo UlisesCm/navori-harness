@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -15,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createHash } from "node:crypto";
 import { computeManagedHash } from "../lib/render/marker.ts";
 
 /**
@@ -1479,5 +1481,175 @@ describe("rust oracle", () => {
     expect(oracle.selectsNative(manifest, ["audit", "--disarm", "--host", "pi"])).toBe(false);
     expect(oracle.selectsNative(manifest, ["audit", "--arm", "--disarm"])).toBe(false);
     expect(oracle.selectsNative(manifest, ["audit", "--start", "s"])).toBe(false);
+  });
+});
+
+interface JsonCompare {
+  compareDoctorJson: (
+    ts: string,
+    rust: string,
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; rustCli?: string },
+    mask: string[],
+  ) => Difference[];
+}
+const jsonCompare = (await import(
+  pathToFileURL(resolve(root, "scripts", "js", "rust-oracle", "json-compare.mjs")).href
+)) as JsonCompare;
+
+describe("rust oracle: doctor --json comparison", () => {
+  const sha = (file: string): string =>
+    createHash("sha256").update(readFileSync(file)).digest("hex");
+
+  /** Two entrypoints, a TS script and a Rust binary, and the reports each side would print. */
+  function sides(): {
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; rustCli: string };
+    ts: Record<string, unknown>;
+    rust: Record<string, unknown>;
+    other: string;
+  } {
+    const dir = tmp();
+    const tsCli = join(dir, "index.js");
+    const rustCli = join(dir, "navori-rust");
+    const other = join(dir, "other-bin");
+    writeFileSync(tsCli, "ts entrypoint");
+    writeFileSync(rustCli, "rust binary");
+    writeFileSync(other, "some other file");
+    const provenance = (cli: string, host: Record<string, unknown>, version: string) => ({
+      cwd: "@WORK@/w",
+      checkoutSha: null,
+      invokedCli: cli,
+      resolvedCli: realpathSync(cli),
+      cliVersion: version,
+      entrypointSha256: sha(cli),
+      host,
+    });
+    const common = {
+      ok: true,
+      corruptedSettings: [{ path: ".claude/settings.json", error: "V8 text" }],
+      mcpCoherenceIssues: [{ pluginId: "engram", kind: "unparseable", detail: "V8 text" }],
+      codexHealth: {
+        trust: {
+          hooks: [
+            { key: "a", status: "Trusted" },
+            { key: "b", status: "Untrusted" },
+          ],
+        },
+      },
+      engineInventory: { claude: { agents: ["a", "b"], skills: [] } },
+    };
+    return {
+      ctx: { tsVersion: "0.13.1", rustVersion: "0.13.2", tsCli, rustCli },
+      ts: {
+        ...common,
+        provenance: provenance(
+          tsCli,
+          { platform: "darwin", arch: "arm64", node: "v22.1.0", bun: null },
+          "0.13.1",
+        ),
+      },
+      rust: {
+        ...structuredClone(common),
+        corruptedSettings: [{ path: ".claude/settings.json", error: "serde text" }],
+        mcpCoherenceIssues: [{ pluginId: "engram", kind: "unparseable", detail: "serde text" }],
+        provenance: provenance(rustCli, { platform: "darwin", arch: "arm64" }, "0.13.2"),
+      },
+      other,
+    };
+  }
+  const mask = ["doctor-provenance", "parse-error", "version"];
+  const text = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+  const kinds = (ds: Difference[]): string[] => ds.map((d) => d.kind);
+
+  it("hides only the host versions, the entrypoint identity, the version and the parse text", () => {
+    const { ctx, ts, rust } = sides();
+    expect(jsonCompare.compareDoctorJson(text(ts), text(rust), ctx, mask)).toEqual([]);
+  });
+
+  it("a side that hashes the wrong file goes red, and so does a wrong resolved path", () => {
+    const { ctx, ts, rust, other } = sides();
+    const wrongHash = structuredClone(rust) as { provenance: Record<string, unknown> };
+    wrongHash.provenance.entrypointSha256 = sha(other);
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(wrongHash), ctx, mask))).toContain(
+      "json-mask",
+    );
+    // reports and hashes some other file, consistently: resolvedCli is asserted first
+    const wrongFile = structuredClone(rust) as { provenance: Record<string, unknown> };
+    wrongFile.provenance.resolvedCli = realpathSync(other);
+    wrongFile.provenance.entrypointSha256 = sha(other);
+    const diffs = jsonCompare.compareDoctorJson(text(ts), text(wrongFile), ctx, mask);
+    expect(diffs.map((d) => d.detail).join("\n")).toContain("provenance.resolvedCli");
+    expect(diffs.map((d) => d.detail).join("\n")).toContain("provenance.entrypointSha256");
+  });
+
+  it("any other field, a key order, a missing row or a host.node on the Rust side stays red", () => {
+    const { ctx, ts, rust } = sides();
+    const run = (mutate: (r: Record<string, any>) => void): string[] => {
+      const copy = structuredClone(rust) as Record<string, any>;
+      mutate(copy);
+      return kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask));
+    };
+    expect(run((r) => (r.ok = false))).toEqual(["json:ok"]);
+    expect(run((r) => (r.provenance.cwd = "@WORK@/x"))).toEqual(["json:provenance.cwd"]);
+    expect(
+      run((r) => {
+        const { ok, ...rest } = r;
+        for (const key of Object.keys(r)) delete r[key];
+        Object.assign(r, rest, { ok });
+      }),
+    ).toContain("json-keys:(root)");
+    expect(run((r) => r.codexHealth.trust.hooks.pop())).toEqual([
+      "json-row:codexHealth.trust.hooks#b",
+    ]);
+    expect(run((r) => r.codexHealth.trust.hooks.reverse())).toEqual([
+      "json-order:codexHealth.trust.hooks",
+    ]);
+    expect(run((r) => r.engineInventory.claude.agents.pop())).toEqual([
+      "json-row:engineInventory.claude.agents#b",
+    ]);
+    expect(run((r) => (r.provenance.host.node = "v22.1.0"))).toEqual(["json-keys:provenance.host"]);
+  });
+
+  it("reports every difference by path, and the TS host.node must be a version", () => {
+    const { ctx, ts, rust } = sides();
+    const copy = structuredClone(rust) as Record<string, any>;
+    copy.ok = false;
+    copy.checks = 1;
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask))).toEqual([
+      "json-keys:(root)",
+      "json:ok",
+    ]);
+    const badNode = structuredClone(ts) as Record<string, any>;
+    badNode.provenance.host.node = "22";
+    expect(kinds(jsonCompare.compareDoctorJson(text(badNode), text(rust), ctx, mask))).toContain(
+      "json-mask",
+    );
+  });
+
+  it("the parse-error and version masks are scoped to their paths", () => {
+    const { ctx, ts, rust } = sides();
+    const copy = structuredClone(rust) as Record<string, any>;
+    copy.codexHealth.trust.hooks[0].status = "serde text";
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask))).toEqual([
+      "json:codexHealth.trust.hooks#a.status",
+    ]);
+    const version = structuredClone(rust) as Record<string, any>;
+    version.provenance.cliVersion = "9.9.9";
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(version), ctx, mask))).toEqual([
+      "json:provenance.cliVersion",
+    ]);
+    // without the mask a real difference in the same field is not hidden either
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(rust), ctx, []))).toContain(
+      "json:corruptedSettings[0].error",
+    );
+  });
+
+  it("a stdout that is not JSON.stringify's formatting is a difference of its own", () => {
+    const { ctx, ts, rust } = sides();
+    const compact = `${JSON.stringify(rust)}\n`;
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), compact, ctx, mask))).toEqual([
+      "json-format",
+    ]);
+    const body = `${JSON.stringify({ ok: false, error: "config-missing" })}\n`;
+    expect(jsonCompare.compareDoctorJson(body, body, ctx, [])).toEqual([]);
   });
 });
