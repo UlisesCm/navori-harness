@@ -136,6 +136,6 @@
     { "id": "handoff:log-review-traversal-dir", "fixture": "handoff-json", "args": ["handoff", "log-review", "ok", "--dir", "../x", "--json"], "native": true },
     { "id": "handoff:log-review-bad-schema-delegates", "fixture": "handoff-json", "args": ["handoff", "log-review", "bad", "--dir", "state"] },
     { "id": "handoff:log-review-bad-json-delegates", "fixture": "handoff-json", "args": ["handoff", "log-review", "badjson", "--dir", "state"] },
-    { "id": "handoff:log-review-audit-session-delegates", "fixture": "handoff-json", "env": { "NAVORI_AUDIT_HOST": "claude", "NAVORI_AUDIT_SESSION_ID": "s1" }, "args": ["handoff", "log-review", "ok", "--dir", "state"] }
+    { "id": "handoff:log-review-audit-env-native", "fixture": "handoff-json", "env": { "NAVORI_AUDIT_HOST": "claude", "NAVORI_AUDIT_SESSION_ID": "s1" }, "args": ["handoff", "log-review", "ok", "--dir", "state"], "native": true }
   ]
 }

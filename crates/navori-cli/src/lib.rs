@@ -3,7 +3,6 @@
 pub mod add;
 pub mod adopt;
 pub mod audit_arm;
-pub(crate) mod audit_target;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;

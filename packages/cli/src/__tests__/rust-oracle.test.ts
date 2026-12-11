@@ -1222,13 +1222,14 @@ describe("rust oracle", () => {
       expect(diff.some((c) => c.args.includes("--json") === json && c.native)).toBe(true);
     }
     expect(diff.find((c) => c.id === "plan-diff:base-inexistente")?.native).toBeUndefined();
-    // Git evidence, audit events, escalation records and acknowledge's zod and citty errors stay
-    // with the TS.
+    // An audit session in the environment no longer sends update or escalation-reset to the TS.
+    for (const id of ["update-audit-env-native", "reset-audit-env-native"]) {
+      expect(cases.find((c) => c.id === `plan-cmd:${id}`)?.native, id).toBe(true);
+    }
+    // Git evidence, escalation records and acknowledge's zod and citty errors stay with the TS.
     for (const id of [
       "update-evidence-session-delegates",
-      "update-audit-delegates",
       "reset-escalation-record-delegates",
-      "reset-audit-delegates",
       "acknowledge-invalid-reference-delegates",
       "acknowledge-extra-positional-delegates",
       "acknowledge-missing-opening-delegates",

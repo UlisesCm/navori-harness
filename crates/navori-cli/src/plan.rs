@@ -1153,7 +1153,7 @@ fn evidence_session() -> bool {
         || var("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty())
 }
 
-/// `rejectCumplido` without its audit event (an audit session delegates).
+/// `rejectCumplido`.
 fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
     let what = format!("{id} not marked cumplido — no valid evidence");
     let why = "comparison not recorded for the current expected value";
@@ -1180,8 +1180,8 @@ fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
 }
 
 fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // An audit session records a rejected `cumplido`; an identified session needs git evidence.
-    if crate::audit_target::audit_may_write() || evidence_session() {
+    // An identified session needs git evidence.
+    if evidence_session() {
         return None;
     }
     let mut out = Output::default();
@@ -1348,10 +1348,6 @@ fn escalation_records_absent(root: &StateRoot, feature: &str) -> Option<()> {
 }
 
 fn reset_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // The reset ends with an audit event (`appendCliEvent`, T18).
-    if crate::audit_target::audit_may_write() {
-        return None;
-    }
     let mut out = Output::default();
     let path = state_files::artifact_path(root, &format!("workplan_{feature}.json")).ok()?;
     let Some(text) = read_artifact(&path)? else {
