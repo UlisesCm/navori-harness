@@ -15,8 +15,9 @@
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
-//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex repo
-//!   with `.codex/`, until its health is ported);
+//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex scan
+//!   that cannot be read, a plugin that declares hooks, a machine `config.toml` whose TOML the
+//!   two parsers might read differently);
 //! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
 //!   receiver) or to this repo (a master plan registry under the specs dir);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
@@ -33,6 +34,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
+use navori_core::diagnose::codex_health::CodexHealth;
 use navori_core::diagnose::critical_coverage::CriticalCoverage;
 use navori_core::diagnose::distribution::DistributionReport;
 use navori_core::diagnose::doctor_assets::{
@@ -72,6 +74,7 @@ use navori_core::diagnose::verdict::HealthVerdict;
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
 use navori_core::process::{Env, ProcessRunner, RealRunner, Request};
+use navori_core::render::codex_trust::TrustStatus;
 use navori_core::render::context::Lang;
 
 use crate::backup::parse_leaf;
@@ -215,6 +218,79 @@ fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
     }
     if pi.pi_map_migration {
         rows.push(format!("  {update} {}", td.pi_map_migration()));
+    }
+    Some(rows)
+}
+
+/// The rows of the `Codex` note, in the TS's order (`doctor.ts`: `codexHealth`); `None` delegates
+/// (a value that is not plain ASCII).
+fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    if codex.config_malformed {
+        rows.push(format!("  {fail} {}", td.codex_config_malformed()));
+    }
+    for hook in &codex.hooks_not_executable {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_hook_not_executable(ascii(hook)?)
+        ));
+    }
+    if let Some(warning) = &codex.version_warning {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_warning(ascii(&warning.found)?, &warning.against)
+        ));
+    }
+    if let Some(unverified) = &codex.version_unverified {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_unverified(ascii(&unverified.found)?, &unverified.against)
+        ));
+    }
+    for worktree in &codex.worktree_hooks_unapproved {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_worktree_hook_unapproved(ascii(&worktree.hook)?, ascii(&worktree.path)?)
+        ));
+    }
+    // A relative CODEX_HOME: the TS doctor then throws while building the engine evidence (it
+    // reads the trust state unguarded there), so the run is the TS's.
+    if codex.trust_read_error.is_some() {
+        return None;
+    }
+    // An untrusted project preempts the hook count: Codex loads nothing at all from it.
+    if !codex.trust.project_trusted {
+        rows.push(format!("  {fail} {}", td.codex_project_untrusted()));
+    } else {
+        let unapproved = codex
+            .trust
+            .hooks
+            .iter()
+            .filter(|hook| hook.status != TrustStatus::Trusted)
+            .count();
+        if unapproved > 0 {
+            rows.push(format!(
+                "  {update} {}",
+                td.codex_hooks_unapproved(unapproved)
+            ));
+        }
+    }
+    if !codex.guard_not_versioned.is_empty() {
+        let guards = codex.guard_not_versioned.join(", ");
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_guard_not_versioned(ascii(&guards)?)
+        ));
+    }
+    for model in &codex.stale_models {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_model_stale(
+                ascii(&model.agent)?,
+                ascii(&model.rendered)?,
+                ascii(&model.current)?
+            )
+        ));
     }
     Some(rows)
 }
@@ -1127,6 +1203,14 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     .map(|s| format!("  {bullet} {s}"))
     .collect();
     note(&mut clack, &steps.join("\n"), td.next_steps_title())?;
+
+    // Spec 0007 M5: Codex health. A malformed block and an untrusted project flip `ok`.
+    if let Some(codex) = &verdict.codex_health {
+        let rows = codex_rows(codex, td, fail, update)?;
+        if !rows.is_empty() {
+            note(&mut clack, &lines(rows), "Codex")?;
+        }
+    }
 
     // Spec 0048 D4/D10: advisory Pi runtime findings; never flips `ok` or `--strict`.
     if let Some(pi) = &report.pi_health {
@@ -2388,6 +2472,75 @@ mod tests {
             ..clean
         };
         assert_eq!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn the_codex_note_rows_follow_the_ts_order_and_the_untrusted_project_preempts_the_count() {
+        use navori_core::diagnose::codex_health::{StaleCodexModel, VersionFinding, WorktreeHook};
+        use navori_core::render::codex_trust::{CodexTrustState, HookTrust};
+        let hook = |status| HookTrust {
+            script: "guard".to_owned(),
+            event: "PreToolUse".to_owned(),
+            matcher: None,
+            key: "k".to_owned(),
+            expected_hash: "h".to_owned(),
+            status,
+        };
+        let mut health = CodexHealth {
+            config_malformed: true,
+            hooks_not_executable: vec![".codex/hooks/a.sh".to_owned()],
+            version_warning: Some(VersionFinding {
+                found: "0.100.0".to_owned(),
+                against: "0.162.1".to_owned(),
+            }),
+            version_unverified: Some(VersionFinding {
+                found: "1.0.0".to_owned(),
+                against: "0.160.0".to_owned(),
+            }),
+            trust: CodexTrustState {
+                project_trusted: false,
+                hooks: vec![hook(TrustStatus::Untrusted), hook(TrustStatus::Trusted)],
+            },
+            trust_read_error: None,
+            worktree_hooks_unapproved: vec![WorktreeHook {
+                hook: "guard".to_owned(),
+                path: "/w/other".to_owned(),
+            }],
+            guard_not_versioned: vec![
+                ".codex/hooks/a.sh".to_owned(),
+                ".codex/hooks/b.sh".to_owned(),
+            ],
+            stale_models: vec![StaleCodexModel {
+                agent: "implementer".to_owned(),
+                rendered: "gpt-6-luna".to_owned(),
+                current: "gpt-6.1-luna".to_owned(),
+            }],
+        };
+        let (fail, update) = ("\u{2717}", "\u{21e1}");
+        let en = codex_rows(&health, Doctor(Lang::En), fail, update).unwrap_or_default();
+        assert_eq!(en.len(), 8);
+        assert!(en[0].starts_with("  \u{2717} .codex/config.toml: unbalanced managed block"));
+        assert!(en[1].starts_with("  \u{21e1} .codex/hooks/a.sh missing executable bit"));
+        assert_eq!(en[2], "  \u{21e1} codex 0.100.0 < 0.162.1 required");
+        assert!(en[3].contains("codex 1.0.0 > 0.160.0 (last verified version)"));
+        assert!(en[4].contains("hook 'guard' unapproved in worktree /w/other"));
+        // An untrusted project is the error; the unapproved count is not shown beside it.
+        assert!(en[5].starts_with("  \u{2717} This project isn't trusted for Codex"));
+        assert!(en[6].contains(".codex/hooks/a.sh, .codex/hooks/b.sh not versioned in git"));
+        assert!(en[7].contains("agent 'implementer' renders model gpt-6-luna"));
+        // Trusted project: the unapproved hooks are counted; an unreadable trust state wins.
+        health.trust.project_trusted = true;
+        let counted = codex_rows(&health, Doctor(Lang::Es), fail, update).unwrap_or_default();
+        assert_eq!(
+            counted[5],
+            "  \u{21e1} 1 hook(s) de Codex sin aprobar \u{2014} corre 'navori codex trust'"
+        );
+        health.trust_read_error = Some("CODEX_HOME must be an absolute path (got 'x').".to_owned());
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        // Text a note cannot carry unchanged delegates.
+        health.worktree_hooks_unapproved[0].path = "/w/\u{f1}".to_owned();
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
     }
 
     // Covers: R73

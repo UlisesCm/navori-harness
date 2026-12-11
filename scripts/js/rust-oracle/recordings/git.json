@@ -10,6 +10,109 @@
       "status": 0,
       "stdout": "git version 2.54.0 (Apple Git-157)\n",
       "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "rev-parse",
+        "--is-inside-work-tree"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": "true\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/comment-draft-confirm.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/comment-draft-confirm.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/engram-write-guard.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/engram-write-guard.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/general-purpose-confirm.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/general-purpose-confirm.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/guard-destructive.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/guard-destructive.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/managed-drift-watch.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/managed-drift-watch.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "ls-files",
+        "--error-unmatch",
+        ".codex/hooks/pr-publisher-confirm.sh"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": ".codex/hooks/pr-publisher-confirm.sh\n",
+      "stderr": ""
+    },
+    {
+      "args": [
+        "-C",
+        "@REPO@",
+        "worktree",
+        "list",
+        "--porcelain"
+      ],
+      "scenario": "codex-worktrees",
+      "status": 0,
+      "stdout": "worktree @REPO@\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/main\n\nworktree @REPO@/other\nHEAD 0000000000000000000000000000000000000000\nbranch refs/heads/other\n\n",
+      "stderr": ""
     }
   ]
 }

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "tool": "codex",
+  "version": "0.162.1",
+  "responses": [
+    { "args": ["--version"], "status": 0, "stdout": "codex-cli 0.162.1\n", "stderr": "" },
+    { "args": ["--version"], "scenario": "codex-old", "status": 0, "stdout": "codex-cli 0.100.0\n", "stderr": "" },
+    { "args": ["--version"], "scenario": "codex-future", "status": 0, "stdout": "codex-cli 1.0.0\n", "stderr": "" },
+    { "args": ["--version"], "scenario": "codex-garbage", "status": 0, "stdout": "codex without a number\n", "stderr": "" },
+    { "args": ["--version"], "scenario": "codex-failing", "status": 1, "stdout": "", "stderr": "codex: failed\n" }
+  ]
+}
