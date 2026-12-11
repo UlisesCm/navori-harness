@@ -58,7 +58,7 @@ Core  →  Preset  →  Workspace  →  Project config  →  Engine adapters
 - **Core** — baseline universal: agentes, skills, hooks, protocolo SDD.
 - **Preset** — capa por stack, con bases neutras (`vite-react-ts`, `express`) y variantes especializadas encima (Next.js, NestJS, Express+Mongoose, Vite+Mantine, Astro, Medusa, background-worker…).
 - **Library skills** — skills modulares **transversales a presets**, inyectadas por *detección de dependencia*: un repo recibe `socketio`, `mongoose`, `redux-toolkit`, `formik`, `zod`, etc. cuando trae esa dependencia, sin importar el preset.
-- **Workspace** — defaults heredables y tickets cross-repo cuando un cambio toca varios repos.
+- **Workspace** — defaults heredables cuando un cambio toca varios repos.
 - **Project config** — tus overrides en `navori.config.json`.
 - **Engine adapters** — Claude Code (`.claude/`) y Codex, congelado (`AGENTS.md`, `.agents/skills`, `.codex/agents`, hooks y MCP), además de `AGENTS.md` universal, Cursor y Copilot. Pi es opt-in (`.pi/` con extensión y agentes, skills en `.agents/skills`); versión mínima 1.1.0 y probada 1.4.0; Pi requiere Node >= 22.19. Matriz y límites en [docs/pi.md](./docs/pi.es.md).
 
@@ -120,7 +120,7 @@ clasificador contra el diff real y avisa cuando el trabajo se salió del nivel d
 | `tools notice` | Emite los avisos de versiones de herramientas externas pendientes para el hook de arranque (`--ack` marca como entregados) |
 | `master <sub>` | Plan maestro v2: un PLAN.md de slices que el usuario acepta (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`, `template`). Los comandos v1 por etapas son de solo lectura; corre `master migrate` |
 | `adopt` | Toma bajo gestión de navori un archivo del harness que escribiste a mano (envuelve, no reescribe) |
-| `workspace` / `ticket` / `dominio` | Config y tickets cross-repo, y la base de conocimiento durable del workspace |
+| `workspace` / `dominio` | Config cross-repo y la base de conocimiento durable del workspace |
 | `preset` / `scan` / `backup` / `migrations` | Presets locales, monorepos, restore, migraciones |
 
 → Tabla completa, presets y plugins en [`packages/cli/README.md`](./packages/cli/README.es.md).
@@ -292,7 +292,7 @@ donde verlo antes — o sea, CI no valida el árbol del release hasta que ya ate
    5. `navori`: `dist-assemble.mjs --out <dir> --pack` con un `--binary <platform>=<path>` por
       plataforma baja `navori-legacy` de npm y lo verifica contra el pin; publica el tarball.
    6. Prueba de humo en un directorio temporal: `npm i navori@next`; `npx navori --version` imprime
-      `X.Y.Z`, `npx navori workspace ls` responde con el CLI de TypeScript embebido y
+      `X.Y.Z`, `npx navori master status` responde con el CLI de TypeScript embebido y
       `scripts/js/dist-legacy-smoke.mjs` pasa con el binario instalado y el tarball del legacy
       bajado del registro.
    7. `npm dist-tag add <paquete>@X.Y.Z latest` en el mismo orden (legacy, paquetes de plataforma,

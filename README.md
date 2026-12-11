@@ -54,7 +54,7 @@ Core  →  Preset  →  Workspace  →  Project config  →  Engine adapters
 - **Core** — the universal baseline: agents, skills, hooks, and the SDD protocol.
 - **Preset** — a stack-specific layer with neutral bases (`vite-react-ts`, `express`) and specialized variants on top (Next.js, NestJS, Express+Mongoose, Vite+Mantine, Astro, Medusa, background-worker…).
 - **Library skills** — modular skills that work across presets and are injected through dependency detection. A repository gets `socketio`, `mongoose`, `redux-toolkit`, `formik`, `zod`, and similar skills when it has the matching dependency, regardless of its preset.
-- **Workspace** — inheritable defaults and cross-repository tickets for changes that span repositories.
+- **Workspace** — inheritable defaults for changes that span repositories.
 - **Project config** — your overrides in `navori.config.json`.
 - **Engine adapters** — Claude Code (`.claude/`) and Codex, frozen (`AGENTS.md`, `.agents/skills`, `.codex/agents`, hooks, and MCP), plus universal `AGENTS.md`, Cursor, and Copilot. Pi is opt-in (`.pi/` with an extension and agents, and skills in `.agents/skills`); its minimum version is 1.1.0 and its tested version is 1.4.0, and it requires Node.js >= 22.19. See [docs/pi.md](./docs/pi.md) for the matrix and limits.
 
@@ -106,7 +106,7 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 | `tools notice` | Emits pending external-tool version notices for the startup hook (`--ack` marks them as delivered). |
 | `master <sub>` | Master plan v2: a PLAN.md of slices the user accepts (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`, `template`). v1 stage commands are read-only; run `master migrate`. |
 | `adopt` | Brings a harness file you wrote by hand under Navori management (wraps it, does not rewrite it). |
-| `workspace` / `ticket` / `dominio` | Cross-repository config and tickets, plus the durable workspace knowledge base. |
+| `workspace` / `dominio` | Cross-repository config, plus the durable workspace knowledge base. |
 | `preset` / `scan` / `backup` / `migrations` | Local presets, monorepos, restore, and migrations. |
 
 → Full command table, presets, and plugins: [`packages/cli/README.md`](./packages/cli/README.md).
@@ -233,7 +233,7 @@ Releases are manual and must follow **this order**. The flow is `dev` → `main`
    3. The four platform packages (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) from `npm-packages/`.
    4. `npm view <package>@X.Y.Z version` for those five. If one is missing, do not publish `navori`.
    5. `navori`: `dist-assemble.mjs --out <dir> --pack` with one `--binary <platform>=<path>` per platform downloads `navori-legacy` from npm and verifies it against the pin; publish the tarball.
-   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori workspace ls` answers through the embedded TypeScript CLI, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
+   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori master status` answers through the embedded TypeScript CLI, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
    7. `npm dist-tag add <package>@X.Y.Z latest` in the same order (legacy, platform packages, `navori` last), then `npm view navori version`.
 
    Never `npm unpublish`. If something fails before step 7, fix it and publish the next patch. After step 7, `npm dist-tag add navori@<previous> latest` sends users back and `npm deprecate` marks the broken version. npm does not allow republishing a version: `navori` pins the exact version of its platform packages and of the legacy, so a broken one means publishing the next version of the whole set.

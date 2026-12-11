@@ -128,7 +128,6 @@ cache files in both directories.
 | `handoff <check\|log-review>` | `check` validates the implementer's handoff (`impl_<feature>.json`) before the next agent is dispatched. `log-review <feature>` validates `review_<feature>.json` and adds findings with score >= 50 to `findings.jsonl` (`navori handoff check <feature> [--for scribe] [--produced-by reviewer [--since <iso>]] [--dir <path>] [--cwd <checkout>] [--json]`). |
 | `plan <sub>` | Tiered planning (`harness.planTiers`): `classify [--files\|--diff]` measures task complexity and level; `render`/`update` keep the Markdown workplan in sync with its JSON; `check` validates its schema and rules; `gate` is the `PreToolUse(Agent)` hook that denies dispatch without a valid workplan. |
 | `master <sub>` | Guided, staged master-plan flow (`init`, `ux`, `mode`, `template`, `check`, `advance`, `status`, `part`, `close`) and deliveries for its parts: `delivery-slice`, `delivery-check`, `delivery-baseline`, `delivery-queue`, `delivery-criterion`, `delivery-review`, `delivery-present`, `delivery-decision`, `delivery-publication`, `delivery-revoke`. Commands that authorize or approve require `--approved-by`. || `workspace <sub>` | Manages cross-repository workspaces (`init`, `ls`, `show`, `link`, `add-repo`, `set-default`, `render`, `rename`, `delete`). |
-| `ticket <sub>` | Manages tickets as files in a workspace (`new`, `list`, `show`, `archive`, `delete`). |
 | `dominio <sub>` | Manages the durable workspace knowledge base (`init`, `list`, `show`, `reindex`, `doctor`, `inject`). |
 | `codex <sub>` | Codex-specific commands; currently, `trust` approves project hooks in `~/.codex/config.toml`. |
 | `backup <sub>` | Lists and restores backups from `~/.navori/backups/`. |
@@ -252,9 +251,9 @@ without lowering protections for dangerous operations:
 
 **Ephemeral state outside the tree**: The two harness hooks (`managed-drift-watch.sh` and `routing-watch.sh`) write their state to `<git-common-dir>/navori/` — outside the working tree, invisible to `git status`. Additionally, `render` and `sync` write a versioned `.claude/.gitignore` that ignores `progress/`, `worktrees/`, and `settings.local.json`, preventing those paths from appearing as untracked in `git status`. If `codex` is enabled, it also outputs `.codex/.gitignore` with only ephemeral entries from that directory. For updated repos, also ignore legacy files `.claude/.managed-drift-stamp` and `.claude/.routing-watch/`. Nothing the engines need is ignored.
 
-## Workspaces and cross-repository tickets
+## Cross-repository workspaces
 
-If a ticket touches multiple repos (frontend + backend + microservice), the workspace gives you a single point:
+If a change touches multiple repos (frontend + backend + microservice), the workspace gives you a single point:
 
 ```bash
 # Crear workspace
@@ -263,27 +262,13 @@ navori workspace init bonum --description "Bonum platform"
 # Registrar repos del workspace
 navori workspace add-repo bonum --name webapp --path ~/dev/bonum/webapp --stack vite-react-ts-mantine
 navori workspace add-repo bonum --name backend --path ~/dev/bonum/nexus --stack nestjs
-
-# Crear ticket
-navori ticket new bonum BNM-123 --title "Checkout flow rebuild"
-
-# En cada repo que toca el ticket, agrega una referencia:
-# echo "ticket: BNM-123" >> progress/current.md
-
-# Ver el ticket + en qué repos aparece
-navori ticket show bonum BNM-123
 ```
 The workspace also saves inheritable defaults:
 
 ```bash
 navori init --workspace bonum    # hereda engines, plugins, branchBase, etc.
-
-# Ajustar un default sin editar el manifest a mano
-navori workspace set-default bonum branchBase main
-navori workspace set-default bonum prTarget develop      # PRs van a develop, no a main
-navori workspace set-default bonum engines claude,cursor
-navori workspace set-default bonum plugins.engram.enabled true
 ```
+To change a default, edit `defaults` in `~/.navori/workspaces/<name>/workspace.json`.
 Re-render all repositories in the workspace at once:
 
 ```bash
@@ -309,14 +294,9 @@ a notice that **names** repositories with hand-edited blocks (conflicts, which r
 overwrite), and a summary: `ok · changed · conflict · failed`.
 
 The registry (`~/.navori/registry.json`) populates automatically: each `navori init` /
-`navori refresh` registers the repository. To add repositories that were already installed,
-scan once:
-
-```bash
-navori registry scan ~/dev ~/otra-carpeta   # registra todo lo que tenga navori.config.json
-navori registry ls                          # ver el registro (✓ presente / ✗ missing)
-navori registry prune                       # quitar los que ya no existen
-```
+`navori refresh` registers the repository. To add a repository that was already installed, run
+`navori refresh` in it. `navori render --all` previews every registered repository and reports
+the missing ones; `navori render --all --prune` drops them.
 The registry is independent of workspaces: it records which repositories exist; the workspace
 defines the policy profile (`branchBase`/`prTarget`) each repository inherits.
 
