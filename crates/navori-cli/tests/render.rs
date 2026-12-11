@@ -1192,6 +1192,7 @@ fn render_all_renders_the_repo_when_the_name_refresh_cannot_write_the_registry()
     Ok(())
 }
 
+// Divergence: render-all-empty-registry-hint
 // Covers: R3
 #[test]
 fn render_all_with_an_empty_registry_prints_the_notice_and_exits_0() -> TestResult {

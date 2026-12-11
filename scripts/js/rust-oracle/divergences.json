@@ -266,5 +266,22 @@
       "crates/navori-cli/src/workspace/tests.rs::render_reports_a_missing_path_as_a_row_and_keeps_going"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "render-all-empty-registry-hint",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "render --all with no repos registered no longer suggests navori registry scan, retired after the pin: it says to run navori init, or navori refresh in a repo that already uses navori.",
+    "kind": "cli",
+    "cases": {
+      "all:empty-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:no-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:prune-empties-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:workspace-flag-ignored": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/render.rs::render_all_with_an_empty_registry_prints_the_notice_and_exits_0"
+    ],
+    "rustOnly": true
   }
 ]
