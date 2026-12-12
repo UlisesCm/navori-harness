@@ -6,8 +6,7 @@
 //! differently, a config `readConfig` rejects, a JSON `JSON.parse` or zod would reject (their
 //! messages are V8's and zod's), a file that is not UTF-8, review evidence the core does not
 //! model (`navori_core::handoff::review_evidence`), a `--since` that is not ISO UTC, the
-//! scribe's `--parallel` authority, a state root the TS would throw on outside a caught path,
-//! and a possible audit event (`log-review` with an audit session).
+//! scribe's `--parallel` authority, a state root the TS would throw on outside a caught path.
 //! `attest` is native over `navori_core::handoff::attest`. The parallel producers
 //! (`prepare-parallel`, `begin-parallel`, `complete-parallel`, `finalize-parallel`) are not in the
 //! manifest: they always delegate.
@@ -1368,10 +1367,6 @@ fn log_review_result(
 
 /// `handoff log-review`.
 fn log_review(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<Output> {
-    // `emitReviewOutcome` writes an audit event when a session is in the environment (T18).
-    if crate::audit_target::audit_may_write() {
-        return None;
-    }
     let mut fs = RealFs::default();
     let result = log_review_result(feature, options, process_cwd, &mut fs)?;
     if let LogResult::Crash(message) = &result {

@@ -95,7 +95,7 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 | `registry` | Global registry of your Navori repositories (`ls` / `scan <dir>` / `add` / `remove` / `prune`). `init` and `refresh` register repositories automatically; `scan` adds existing ones. |
 | `sync` | Refreshes all configured engines with conflict resolution and backups. |
 | `add` / `remove` / `configure` | Enables a plugin / disables it and cleans up its blocks and scripts / adjusts a config section without re-init. `configure migrate` renames retired keys that prevent the config from loading (`--all` applies to the whole registry). |
-| `doctor` / `status` / `audit` | Audits config and drift, and reports external tool versions (informational; does not affect `--strict`) / quick snapshot / measures how the harness was used in your sessions (results, availability windows, snapshot comparison). |
+| `doctor` / `status` | Audits config and drift, and reports external tool versions (informational; does not affect `--strict`) / quick snapshot. |
 | `sync` (per file) | In addition to blocks, offers interactive per-file replacement for unmarked files (`--accept-new-files` accepts them all at once). |
 | `spec <classify\|check>` | Classifies a spec as a PR or delivery PR (`classify`) and validates its `tasks.md` (`check`): milestones, criteria, coverage, and vertical deliveries. |
 | `plan <sub>` | Planning by levels (`classify`, `render`, `update`, `check`, `gate`); see [Planning by levels](#planning-by-levels). |
@@ -119,14 +119,14 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 - With npm 12 or later, the package's postinstall is skipped unless `allow-scripts` covers `navori` (npm 11 only warns and still runs it). The three bins then stay Node launchers: navori still works, but every hook pays about 30 ms of extra Node startup, and `navori doctor` reports it. Fix A: `npm config set allow-scripts=navori --location=user` and reinstall, or `npm i -g navori --allow-scripts=navori`. Fix B: run `navori self-link` once. It copies the `navori-<os>-<cpu>` binary over the three bins (all or none); running it is the consent, so there is no prompt. It refuses, with the reason, under pnpm, in a development checkout, when `bin/` is read-only, or when a bin is a symlink or owned by another user. Hooks never run it. A later `npm i -g navori` restores the launchers, so run it again. `npm rebuild navori` does not run a blocked postinstall. With `node_modules` shared across operating systems, `self-link` links the binary of the OS that runs it.
 - Some commands still run on that frozen TypeScript CLI; you do not need to install anything else:
   - for good: `master`, `codex`, `workspace`, `ticket` and `registry`, plus `doctor --json`;
-  - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, most of `tools`, `audit` except `--arm`/`--disarm`, and `render --workspace` and `sync --workspace` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
+  - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, most of `tools`, and `render --workspace` and `sync --workspace` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
 - The hooks that `crates/ported.json` marks `active` decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. The other hooks keep running their shell body.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it (#1660).
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json` (#1747).
 
 ## Migrating to 0.12
 
-- The `global` command and launchd collector were removed (`audit --collect` remains). `doctor --json` no longer emits `globalScope`.
+- The `global` command, the launchd collector and `audit` were removed. An `audit` or `hooks.auditMode` key left in your config is ignored. `doctor --json` no longer emits `globalScope`.
 - The `jscpd` and `semgrep` plugins were removed: `navori add jscpd|semgrep` reports that they are retired.
 - The Pi floor rises to 1.1.0: Pi 0.87.x no longer provides `navori_subagent`. Minimum Node.js version: >= 22.12.
 - `navori update` now updates the CLI (checks npm, confirms, installs, then runs `navori refresh`). The previous behavior is now `navori refresh`, with no alias: scripts that used `navori update` to resync the harness must switch to `navori refresh`.

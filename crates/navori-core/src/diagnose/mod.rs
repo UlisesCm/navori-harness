@@ -1,5 +1,6 @@
 //! Ports of `lib/diagnose/`.
 
+pub mod codex_health;
 pub mod critical_coverage;
 pub mod detect;
 pub mod distribution;
@@ -10,6 +11,7 @@ pub mod doctor_user_scope;
 pub mod health;
 pub mod native_hooks;
 pub mod operational_tools;
+pub mod provenance_probes;
 pub mod receipt;
 pub mod receipt_ci;
 pub mod receipt_sign;

@@ -22,6 +22,7 @@ import {
 import { attestHandoff, readOwnership } from "../actor-provenance.ts";
 import { beginReview } from "../review-evidence.ts";
 import { checkHandoff } from "../check.ts";
+import { FROZEN_CLI } from "../../../__tests__/helpers/frozen-cli.ts";
 
 const cli = resolve(dirname(fileURLToPath(import.meta.url)), "../../../index.ts");
 const liveScript = resolve(dirname(cli), "../../../scripts/js/check-scribe-parallel-live.mjs");
@@ -571,7 +572,8 @@ describe("parallel delivery authorization", () => {
     const run = (
       ...args: string[]
     ): { code: number | null; result: { status: string; runId?: string } } => {
-      const child = spawnSync("bun", [cli, "handoff", ...args, "--json"], {
+      // `handoff` left this package: the frozen CLI serves it.
+      const child = spawnSync(process.execPath, [FROZEN_CLI, "handoff", ...args, "--json"], {
         cwd,
         encoding: "utf8",
         env: process.env,

@@ -554,38 +554,26 @@ const HOOK_AUDIT_ARGVS: &[&[&str]] = &[
     ],
 ];
 
-/// Flags the hooks pass that must never be natively selected for `audit`.
-const FORBIDDEN_AUDIT_FLAGS: &[&str] = &[
-    "record-metadata",
-    "consume-arm",
-    "start",
-    "capture-child",
-    "root-session",
-    "rollout",
-    "repo",
-    "root",
-];
-
 fn flags_of<'a>(argv: &[&'a str]) -> Vec<&'a str> {
     argv.iter().filter_map(|a| a.strip_prefix("--")).collect()
 }
 
 // Covers: R7
 #[test]
-fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestResult {
+fn hook_audit_argvs_are_not_selected_by_the_manifest() -> TestResult {
     let embedded = Manifest::embedded()?;
     for argv in HOOK_AUDIT_ARGVS {
         let flags = flags_of(argv);
         assert!(
             dispatch(&embedded, &invocation(&["audit"], &flags)).is_none(),
-            "{argv:?} must delegate"
+            "{argv:?} must not select a native command"
         );
         for extra in ["arm", "disarm"] {
             let mut combined = flags.clone();
             combined.push(extra);
             assert!(
                 dispatch(&embedded, &invocation(&["audit"], &combined)).is_none(),
-                "{argv:?} + --{extra} must delegate"
+                "{argv:?} + --{extra} must not select a native command"
             );
         }
     }
@@ -594,53 +582,57 @@ fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestRe
 
 // Covers: R7
 #[test]
-fn no_audit_manifest_entry_declares_a_hook_audit_flag() -> TestResult {
+fn the_manifest_declares_no_audit_entry() -> TestResult {
     let embedded = Manifest::embedded()?;
-    let mut seen = 0;
-    for entry in embedded.commands.iter().filter(|c| c.path == ["audit"]) {
-        seen += 1;
-        for flag in FORBIDDEN_AUDIT_FLAGS {
-            assert!(
-                !entry.flags.iter().any(|f| f == flag),
-                "audit entry {:?} declares forbidden flag --{flag}",
-                entry.flags
-            );
-        }
-    }
-    assert!(seen > 0, "no audit entry found; the guard would be vacuous");
+    assert!(
+        !embedded.commands.iter().any(|c| c.path == ["audit"]),
+        "audit is retired: it is answered before the manifest, not declared in it"
+    );
+    assert!(
+        !embedded.commands.is_empty(),
+        "an empty manifest would make the check above vacuous"
+    );
     Ok(())
 }
 
 // Covers: R5
 #[test]
-fn hook_audit_modes_reach_the_ts_with_the_same_argv_stdin_and_env() -> TestResult {
+fn hook_audit_argvs_are_answered_as_retired_and_never_reach_the_ts() -> TestResult {
     let dir = scratch("audit-hook-modes")?;
     let ts = dir.join("ts.sh");
     script(&ts, RECORDER)?;
     for (n, argv) in HOOK_AUDIT_ARGVS.iter().enumerate() {
         let out_file = dir.join(format!("record-{n}.txt"));
-        let output = run_with_stdin(
-            Command::new(BIN)
-                .current_dir(&dir)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("NAVORI_TS_CLI", &ts)
-                .env("NAVORI_AUDITS_ROOT", "/tmp/audits")
-                .env("OUT", &out_file)
-                .env("MARKER", "kept")
-                .args(*argv),
-            "{\"metadata\":1}\n",
-        )?;
-        assert_eq!(output.status.code(), Some(42), "{argv:?}");
-        let record = fs::read_to_string(&out_file)?;
-        let got: Vec<&str> = record
-            .lines()
-            .filter_map(|l| l.strip_prefix("arg:"))
-            .collect();
-        assert_eq!(&got, argv, "argv must be passed verbatim");
-        assert_eq!(line(&record, "stdin"), Some("{\"metadata\":1}"), "{argv:?}");
-        assert_eq!(line(&record, "marker"), Some("kept"), "{argv:?}");
-        assert_eq!(line(&record, "delegated"), line(&record, "pid"), "{argv:?}");
+        let mut child = Command::new(BIN)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("NAVORI_TS_CLI", &ts)
+            .env("NAVORI_AUDITS_ROOT", dir.join("audits"))
+            .env("HOME", dir.join("home"))
+            .env("OUT", &out_file)
+            .args(*argv)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // The command never reads stdin, so the child may be gone before this write.
+        let _ = child
+            .stdin
+            .take()
+            .ok_or("no stdin pipe")?
+            .write_all(b"{\"metadata\":1}\n");
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(1), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        assert!(
+            !out_file.exists(),
+            "{argv:?} reached the TS CLI stub (record written)"
+        );
+        assert!(
+            !dir.join("audits").exists() && !dir.join("home").exists(),
+            "{argv:?} created audit files"
+        );
     }
     Ok(())
 }
@@ -765,18 +757,10 @@ fn init_over_a_registry_the_ts_would_overwrite_is_delegated_untouched() -> TestR
 
 // Covers: R1
 #[test]
-fn init_full_with_a_git_file_or_a_monorepo_with_workspaces_is_delegated_untouched() -> TestResult {
+fn init_full_with_a_git_file_is_delegated_untouched() -> TestResult {
     let world = InitWorld::new("init-full", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::write(world.repo.join(".git"), "gitdir: ../elsewhere\n")?;
-    world.assert_delegated(&["init", "--full"])?;
-    let mono = InitWorld::new(
-        "init-mono",
-        r#"{"name":"mono","private":true,"workspaces":["apps/*"]}"#,
-    )?;
-    fs::create_dir_all(mono.repo.join("apps/web"))?;
-    fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
-    mono.assert_delegated(&["init", "--full"])?;
-    mono.assert_delegated(&["init", "--yes", "--scan-monorepo"])
+    world.assert_delegated(&["init", "--full"])
 }
 
 // Covers: R1
@@ -800,7 +784,11 @@ fn the_interactive_init_delegates_before_the_intro_when_the_port_cannot_reproduc
     )?;
     fs::create_dir_all(mono.repo.join("apps/web"))?;
     fs::write(mono.repo.join("apps/web/package.json"), r#"{"name":"web"}"#)?;
-    mono.assert_delegated(&["init"])?;
+    // A monorepo with workspaces is the wizard's own now: without a terminal it fails like any
+    // other wizard run, with the TS never reached.
+    let output = mono.run(&["init"])?;
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(!mono.record.exists(), "the TS must not run");
     let world = InitWorld::new("init-wiz-ws", r#"{"name":"demo","version":"1.0.0"}"#)?;
     world.assert_delegated(&["init", "--workspace", "ghost"])?;
     fs::write(
@@ -911,9 +899,7 @@ fn refresh_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> Test
 #[test]
 fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_is_delegated_untouched()
 -> TestResult {
-    let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":false,"workspaces":[{"name":"a","path":"a"}]}}"#;
     for (name, config) in [
-        ("monorepo", monorepo.to_owned()),
         ("invalid", r#"{"name":1}"#.to_owned()),
         ("bom", format!("\u{feff}{REFRESH_CONFIG}")),
     ] {

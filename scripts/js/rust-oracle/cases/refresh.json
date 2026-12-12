@@ -698,20 +698,152 @@
       "native": true
     },
     {
-      "id": "refresh-delegates:monorepo-workspaces",
+      "id": "refresh:monorepo-workspaces",
       "fixture": "monorepo",
       "args": [
         "refresh",
         "--yes"
-      ]
+      ],
+      "native": true
     },
     {
-      "id": "refresh-delegates:monorepo-workspaces-dry-run",
+      "id": "refresh:monorepo-workspaces-dry-run",
       "fixture": "monorepo",
       "args": [
         "refresh",
         "--dry-run"
-      ]
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-stale-and-hand-written-libraries",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\",\"libraries\":[\"stale\"]},{\"name\":\"web\",\"path\":\"apps/web\",\"libraries\":[\"hand-written\"]}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-stale-libraries-dry-run",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\",\"libraries\":[\"stale\"]},{\"name\":\"web\",\"path\":\"apps/web\",\"libraries\":[\"hand-written\"]}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-absent-libraries",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\"},{\"name\":\"web\",\"path\":\"apps/web\"}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-missing-workspace-path",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\",\"libraries\":[\"hono\"]},{\"name\":\"gone\",\"path\":\"apps/gone\",\"libraries\":[\"keep\"]}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-disabled-with-workspaces",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":false,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\",\"libraries\":[\"stale\"]},{\"name\":\"web\",\"path\":\"apps/web\"}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-config-only",
+      "fixture": "monorepo",
+      "files": {
+        "navori.config.json": "{\"name\":\"mono\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"npm\",\"workspaces\":[{\"name\":\"api\",\"path\":\"apps/api\",\"libraries\":[\"stale\"]},{\"name\":\"web\",\"path\":\"apps/web\"}],\"workspaceHarness\":\"minimal\"}}\n"
+      },
+      "args": [
+        "refresh",
+        "--yes",
+        "--config-only"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-full-yes",
+      "fixture": "monorepo-full",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-full-dry-run",
+      "fixture": "monorepo-full",
+      "args": [
+        "refresh",
+        "--dry-run"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-full-twice",
+      "fixture": "monorepo-full",
+      "setup": [
+        [
+          "refresh",
+          "--yes"
+        ]
+      ],
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-root-yes",
+      "fixture": "monorepo-root",
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
+    },
+    {
+      "id": "refresh:monorepo-root-twice",
+      "fixture": "monorepo-root",
+      "setup": [
+        [
+          "refresh",
+          "--yes"
+        ]
+      ],
+      "args": [
+        "refresh",
+        "--yes"
+      ],
+      "native": true
     },
     {
       "id": "refresh-delegates:conflict-markers-dry-run",

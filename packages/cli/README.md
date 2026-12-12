@@ -121,7 +121,6 @@ cache files in both directories.
 | `scan` | Detects new workspaces in monorepos (`pnpm-workspace.yaml` / `package.json#workspaces`). |
 | `doctor` | Audits config and drift for each managed block (`CLAUDE.md` **and `AGENTS.md`**), canonical ordering, malformed markers, monorepo desynchronization, and missing external tools (`--strict` for CI). Informational findings do not affect `--strict`: installed versions with known issues (`externalTool.versionAdvisory`) and new tool version notices (`navori tools notice`). |
 | `status` | Shows a quick snapshot: config, active plugins, drift count, and next steps. |
-| `audit` | Reports how the harness actually ran: token attribution, adherence gaps, review and receipt outcomes, tool availability over time, and efficiency and lifecycle for each accepted task. `--snapshot` saves a named snapshot of a range; `--compare` compares it with another by cohort, with causes and evidence. |
 | `gate <fast\|full>` | Runs `qualityGate.fast` or `qualityGate.full`, writing full output to a log (`.navori/state/gate/`) and only a compact verdict to stdout. Flag: `--cwd <path>`. |
 | `receipt <sub>` | Records the reviewed bytes before publishing: `sign` (`--feature <id>`, `--gate-ran scoped\|full`, `--spec <dir> --milestone <Mn>` or `--phase <name\|index>`), `check`, `gate --spec <dir> --milestone <Mn>` or `--phase <name\|index>` (decides whether a milestone needs the scoped or full gate), and `review begin` / `review seal --nonce <n>` (review sidecar with content identity). Common flags: `--target <ref>`, `--dir <path>`, `--json`. |
 | `spec <classify\|check> <feature>` | `classify` decides whether a spec ships in one PR or one PR per delivery (based on `sdd.deliveries` thresholds); `check` validates its `tasks.md`: milestones, criteria, coverage, and vertical deliveries. Flags: `--cwd`, `--json`. |
@@ -394,14 +393,14 @@ soft limit.
 - Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.1`. Node.js >= 22.12 is still the minimum.
 - From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
 - The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`), and the postinstall puts it in place of the JS bins. When the postinstall does not run (pnpm, `--ignore-scripts`), the JS launcher starts the same binary. On other platforms, or when optional dependencies are skipped, the package runs the frozen TypeScript CLI that ships inside it.
-- Some commands still run on that frozen TypeScript CLI; you do not need to install anything else: `master`, `codex`, `workspace`, `ticket`, `registry`, most of `audit` and, until they are ported in 0.13.x, `init`, `add`, `configure`, `update`, `refresh` and most of `tools`.
+- Some commands still run on that frozen TypeScript CLI; you do not need to install anything else: `master`, `codex`, `workspace`, `ticket`, `registry` and, until they are ported in 0.13.x, `init`, `add`, `configure`, `update`, `refresh` and most of `tools`.
 - The ported hooks decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. Rendered hooks carry a `navori:native-hook` signature line before the managed block.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it. Resolve the conflict and run the command again.
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json`.
 
 ## Migrating to 0.12
 
-- The `global` command and launchd collector were removed (`audit --collect` remains). `doctor --json` no longer outputs `globalScope`.
+- The `global` command, the launchd collector and `audit` were removed. An `audit` or `hooks.auditMode` key left in your config is ignored. `doctor --json` no longer outputs `globalScope`.
 - The `jscpd` and `semgrep` plugins have been retired: `navori add jscpd|semgrep` responds that they are retired.
 - The Pi minimum rises to 1.1.0: Pi 0.87.x no longer provides `navori_subagent`. Minimum Node.js version: >= 22.12.
 - `navori update` now updates the CLI (query npm, commit, install and then run `navori refresh`). The previous behavior is now `navori refresh`, without aliases: scripts that used `navori update` to re-synchronize the harness should change to `navori refresh`.

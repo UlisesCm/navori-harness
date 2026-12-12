@@ -12,7 +12,6 @@ import { CORE_AGENTS, CORE_SKILLS, WORKFLOW_SKILLS } from "../harness-assets.ts"
 import { AGENT_ROLE_KEYS } from "../../../lib/config/config.ts";
 import { AGENT_ROLES } from "../../../lib/config/plugins.ts";
 import { CANONICAL_HARNESS_KEY, LEGACY_AGENT_ALIASES } from "../../../lib/assets/legacy-agents.ts";
-import { RECOMMENDED_MODELS, RECOMMENDED_EFFORT } from "../../../lib/config/recommended.ts";
 import { tc } from "../../../lib/i18n.ts";
 
 /**
@@ -116,16 +115,6 @@ describe("roster-parity", () => {
         target,
       );
     }
-    assertRosterIds(
-      "recommended.RECOMMENDED_MODELS",
-      rosterHarnessKeys,
-      Object.keys(RECOMMENDED_MODELS),
-    );
-    assertRosterIds(
-      "recommended.RECOMMENDED_EFFORT",
-      rosterHarnessKeys,
-      Object.keys(RECOMMENDED_EFFORT),
-    );
     assertRosterIds(
       "i18n.blocks.agentsIndex.when (es)",
       ROSTER_INDEXED_AGENT_IDS,

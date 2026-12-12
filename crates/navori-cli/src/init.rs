@@ -45,11 +45,11 @@ use navori_core::manifest::Command;
 use navori_core::markers::InjectStatus;
 use navori_core::posix::js_trim;
 use navori_core::process::{Env, Failure, ProcessRunner, RealRunner, Request};
-use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{Apply, RenderOptions, commit_prettierignore, plan_render};
 use navori_core::render::context::Lang;
 use navori_core::render::ignore_files::plan_prettierignore;
+use navori_core::render::monorepo::WorkspaceMode;
 use navori_core::render::report::Clack as Report;
 use navori_core::tools::notice::Plugins;
 use navori_core::workspace::patterns::Unmodeled;
@@ -286,6 +286,7 @@ pub(crate) fn scanned(cwd: &str) -> Option<Vec<ScannedWorkspace>> {
                 name: d.name,
                 path: d.path,
                 suggested_preset: d.suggested_preset,
+                framework: d.framework,
                 libraries: d.libraries,
                 migrations: d.migrations,
             })
@@ -526,19 +527,24 @@ fn prepare(args: &InitArgs) -> Prepared {
 /// The render config and the hook target a fresh-mode run is admitted with.
 type Admitted = (Option<Config>, Option<(PathBuf, String)>);
 
+/// The render `init` runs after the config (`runRender`): the root and every declared workspace.
+pub(crate) fn render_options() -> RenderOptions {
+    RenderOptions {
+        workspaces: WorkspaceMode::Full,
+        ..RenderOptions::default()
+    }
+}
+
 /// What follows the config write in a fresh-mode run, decided before anything is written: the
-/// render must be one the native subset plans (no enabled monorepo workspaces, engines within the
-/// entry's, no conflict markers), and, under `--full`, the hook path must be a plain directory
-/// chain. `None` delegates. A coexist run renders nothing and needs neither.
+/// render must be one the native subset plans (root and workspaces, engines within the entry's,
+/// no conflict markers), and, under `--full`, the hook path must be a plain directory chain.
+/// `None` delegates. A coexist run renders nothing and needs neither.
 fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
     let hook = admit_hook(run, cwd)?;
     if !run.steps.contains(&Step::Render) {
         return Some((None, hook));
     }
     let config = config::read(run.config_text.as_bytes()).ok()?;
-    if has_monorepo_workspaces(&config.data) {
-        return None;
-    }
     let engines = configured_engines(&config.data);
     if engines.is_empty() || !engines.iter().all(|e| RENDER_ENGINES.contains(&e.as_str())) {
         return None;
@@ -548,7 +554,7 @@ fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
     }
     // The preview over the repo before the config exists: the render reads `navori.config.json`
     // only when it records `harnessVersion`, so the plan is the one the apply will make.
-    plan_render(&DiskView(cwd), &config, cwd, &RenderOptions::default()).ok()?;
+    plan_render(&DiskView(cwd), &config, cwd, &render_options()).ok()?;
     Some((Some(config), hook))
 }
 
@@ -642,7 +648,7 @@ fn commit(ready: Ready) -> ExitCode {
                 for warning in &config.warnings {
                     let _ = writeln!(std::io::stderr(), "{warning}");
                 }
-                match apply_render(&cwd, config, &RenderOptions::default(), &mut backups) {
+                match apply_render(&cwd, config, &render_options(), &mut backups) {
                     Ok((plan, stderr)) => {
                         let _ = std::io::stderr().write_all(stderr.as_bytes());
                         if !emit(&render_summary(&plan, &cwd_text)) {

@@ -28,7 +28,10 @@ assert.equal(
   28,
   "Update the expected inventory intentionally when adding commands",
 );
-const topics = ["", "quickstart", "deep-dive", "releases", ...commands.map((id) => "docs/" + id)];
+// `audit` stays in AREAS as a retired stub (exit 1, one stderr line); the site no longer documents it.
+const retired = new Set(["audit"]);
+const documented = commands.filter((id) => !retired.has(id));
+const topics = ["", "quickstart", "deep-dive", "releases", ...documented.map((id) => "docs/" + id)];
 const canonical = new Set<string>();
 const expectedAgentArtifacts = new Set<string>();
 const repository = pkg.repository.url.replace(/^git\+/, "").replace(/\.git$/, "");

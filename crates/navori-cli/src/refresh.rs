@@ -10,9 +10,10 @@
 //! plan that no longer holds cancels with nothing written).
 //!
 //! Native only inside the manifest entry's flags (`cwd`, `yes`, `dry-run`, `config-only`), its
-//! `when.engines`, no `monorepo.workspaces` (`refreshWorkspaceScopes` waits for 0078), a config
-//! `readConfig` accepts that has no BOM (the TS reads the raw file with a plain `JSON.parse`),
-//! and no conflict markers in managed files.
+//! `when.engines`, a config `readConfig` accepts that has no BOM (the TS reads the raw file with
+//! a plain `JSON.parse`), no conflict markers in managed files, and a workspace scan and render
+//! the port models (`refreshWorkspaceScopes` runs on the raw config, enabled or not; both
+//! renders cover the root and every declared workspace, `WorkspaceMode::Full`).
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -32,14 +33,15 @@ use navori_core::manifest::Command;
 use navori_core::process::RealRunner;
 use navori_core::refresh::{Aggregated, RefreshPlan, aggregate, plan_refresh};
 use navori_core::render::collect::DiskView;
-use navori_core::render::command::{RenderOptions, plan_render};
+use navori_core::render::command::plan_render;
 use navori_core::render::context::Lang;
+
 use navori_core::render::report::{Clack as Report, downgrade_warning};
 use navori_core::workspace::registry;
 use navori_core::workspace::repo_registry::RepoRegistry;
 
 use crate::clack::{paint, stdout_colors};
-use crate::init::say_text;
+use crate::init::{render_options, say_text, scanned};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
 use crate::render::{apply_render, configured_engines, resolve};
 use crate::{NativeCall, Outcome};
@@ -196,12 +198,12 @@ fn admit_apply(cwd: &Path, current: &Config, new_text: Option<&str>) -> Option<C
     }
     // The render reads `navori.config.json` only to record `harnessVersion`, so the plan before
     // the write is the one the apply will make (as `init`'s `admit_render`).
-    plan_render(&DiskView(cwd), &next, cwd, &RenderOptions::default()).ok()?;
+    plan_render(&DiskView(cwd), &next, cwd, &render_options()).ok()?;
     Some(next)
 }
 
 /// A non-empty `monorepo.workspaces` of the RAW config: `refreshWorkspaceScopes` acts on it
-/// enabled or not, and the workspace render is not native until 0078.
+/// enabled or not, and it is the only case that scans the workspaces.
 fn has_workspaces(raw: &JsObject) -> bool {
     match raw.get("monorepo") {
         Some(JsValue::Object(monorepo)) => {
@@ -258,26 +260,23 @@ fn gather(args: RefreshArgs, entry: &Command, host: &Host) -> Result<Prepared, O
             return Err(delegate());
         }
     }
-    if has_workspaces(&raw) {
-        return Err(delegate());
-    }
     // As `init`: markers are the TS's in every mode.
     if !conflict_markers::scan(&args.cwd, &configured_engines(&config.data)).is_empty() {
         return Err(delegate());
     }
     let detected = detect_project(&args.cwd, &RealRunner, &host.env).map_err(|_| delegate())?;
-    let plan = plan_refresh(&config, &raw, &detected);
+    let workspaces = if has_workspaces(&raw) {
+        scanned(&cwd_text).ok_or_else(delegate)?
+    } else {
+        Vec::new()
+    };
+    let plan = plan_refresh(&config, &raw, &detected, &workspaces).ok_or_else(delegate)?;
     let new_text = match &plan.new_raw {
         Some(next) => Some(config::write_config(next).map_err(|_| delegate())?),
         None => None,
     };
-    let preview = plan_render(
-        &DiskView(&args.cwd),
-        &config,
-        &args.cwd,
-        &RenderOptions::default(),
-    )
-    .map_err(|_| delegate())?;
+    let preview = plan_render(&DiskView(&args.cwd), &config, &args.cwd, &render_options())
+        .map_err(|_| delegate())?;
     let preview = aggregate(&preview);
     let warnings: String = config.warnings.iter().map(|w| format!("{w}\n")).collect();
     let mut ready = Ready {
@@ -466,12 +465,7 @@ fn commit(ready: Ready, host: &Host, ask: &mut dyn Ask, sink: &mut dyn Sink) -> 
         .collect();
     p.sink.err(&new_warnings);
     let mut backups = BackupStore::new(host.root.clone(), std::process::id());
-    let applied = match apply_render(
-        &args.cwd,
-        &next_config,
-        &RenderOptions::default(),
-        &mut backups,
-    ) {
+    let applied = match apply_render(&args.cwd, &next_config, &render_options(), &mut backups) {
         Ok((rendered, stderr)) => {
             p.sink.err(&stderr);
             rendered

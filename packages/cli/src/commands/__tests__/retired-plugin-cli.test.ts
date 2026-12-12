@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 
 /**
- * `navori add` / `navori remove` for a RETIRED plugin, through the built CLI.
+ * `navori remove` for a RETIRED plugin, through the built CLI.
  * `cognitive` is the one real retired id (`deleteForeign`, so its marker-free
  * leftovers are navori's to purge).
  */
@@ -39,17 +39,6 @@ const writeConfig = (plugins: Record<string, unknown>): void =>
       plugins,
     }),
   );
-
-describe("navori add <retired plugin>", () => {
-  it("says the plugin was retired (not 'unknown') and exits 1", () => {
-    writeConfig({});
-    const r = run(["add", "cognitive"]);
-    expect(r.status).toBe(1);
-    expect(r.out).toMatch(/retir/i);
-    expect(r.out).toContain("#130");
-    expect(r.out).not.toMatch(/desconocido|unknown plugin/i);
-  });
-});
 
 describe("navori remove <retired plugin>", () => {
   const script = (): string => join(cwd, ".claude/scripts/check-cognitive.sh");

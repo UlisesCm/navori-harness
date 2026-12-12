@@ -335,6 +335,5 @@ fn shell_once(
         verdict,
         stdout: output.stdout,
         stderr: output.stderr,
-        audit: None,
     })
 }

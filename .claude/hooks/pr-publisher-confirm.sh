@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:e923209de923e95d252af79a4f35b1f6573efedd42095a52635a34a4dcac0de6 impl=sha256:2605ab7bb8308ccf47150db87828e25ad51e44ae4a4e7b22bff207d5dd6dd78e
-# navori:managed start id="pr-publisher-confirm-base" hash="8860eda4" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:1455c3e3f8397e972ad9932b370ee8b61eb31cbe4326d93e185d2978abb7cc1b impl=sha256:d66f93c5f741bab59562cadae2d357408bfeeb614b6c1660a86812ee21687014
+# navori:managed start id="pr-publisher-confirm-base" hash="cd41091f" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -57,7 +57,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -513,8 +513,7 @@ is_scan_trigger() {
 # and until this line it paid for that privilege twice: `extract_cmd` forks jq
 # (or node) to read the command, and the `skip` record forks jq again to write
 # "I ran and it was not a PR". Measured on a `git status` payload: 24.8 ms per
-# Bash call, half of the ~48 ms that already forced `audit-log.sh` to be
-# redesigned.
+# Bash call.
 #
 # `has_trigger_token` answers from the payload navori already has in memory,
 # with no fork at all, and its answer is a proof rather than a guess: the
@@ -531,256 +530,6 @@ has_trigger_token "${payload:-}" || exit 0
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="pr-publisher-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-# Fail-open no-ops, overwritten by the real definitions the include brings in.
-# Same contract as the sibling gates: a recorder may never kill what it observes.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-# Shared audit repository resolver (#764) — inlined into every audit hook at
-# render time. A nested agent worktree lives below the repository's
-# `.claude/worktrees/` directory, but its basename is an ephemeral agent id.
-#
-# navori_audit_repo_from_cwd <cwd> — prints the stable parent repo name.
-# This only uses shell builtins before the existing `basename` call: audit hooks
-# run often, so discovering the Git common directory would add an avoidable fork
-# per invocation.
-navori_audit_repo_from_cwd() {
-  navori_audit_repo_cwd=$1
-  case "$navori_audit_repo_cwd" in
-    */.claude/worktrees | */.claude/worktrees/*)
-      navori_audit_repo_cwd=${navori_audit_repo_cwd%%/.claude/worktrees*}
-      ;;
-  esac
-  basename "$navori_audit_repo_cwd" 2>/dev/null
-}
-# Shared advisory metadata recorder. The CLI is the single writer of the session log.
-# The only shell write is one noclobber event file inside the CLI-created 0700 spool dir.
-# The CLI re-validates every file before it reaches the log. No human content, no other
-# redirects and no fallback writes are permitted here (spec 0054 D8; pinned by a drift test).
-# Missing CLI or failed validation leaves an observation gap, never a hook failure.
-# zsh replaces $0 with the function name; preserve the enclosing script identity.
-navori_audit_script=$0
-# Spec 0055 D4: the session's own id, read with builtins only. Succeeds (sets
-# navori_audit_sid) only when the key "session_id" appears exactly once and its value
-# is the same `id` shape the jq in navori_audit_record_metadata accepts. Anything else
-# (absent, duplicated, escaped, odd value) fails: the caller falls back to auditing.
-navori_audit_sid_read() {
-  navori_audit_sid=
-  case ${payload:-} in *'"session_id"'*) ;; *) return 1 ;; esac
-  # Consume quote-delimited chunks in this shell: wildcard prefix searches and
-  # duplicate scans can become quadratic with a large input before or after the key.
-  navori_audit_sr=
-  {
-    IFS= read -r -d '"' navori_audit_sv || :
-    while IFS= read -r -d '"' navori_audit_sv; do
-      if [ "$navori_audit_sv" = session_id ]; then
-        IFS= read -r -d '' navori_audit_sr || :
-        break
-      fi
-    done
-  } <<< "$payload"
-  case $navori_audit_sr in *'"session_id"'*) return 1 ;; esac
-  navori_audit_sr=${navori_audit_sr#"${navori_audit_sr%%[![:space:]]*}"}
-  case $navori_audit_sr in :*) navori_audit_sr=${navori_audit_sr#:} ;; *) return 1 ;; esac
-  navori_audit_sr=${navori_audit_sr#"${navori_audit_sr%%[![:space:]]*}"}
-  case $navori_audit_sr in \"*) navori_audit_sr=${navori_audit_sr#\"} ;; *) return 1 ;; esac
-  navori_audit_sv=${navori_audit_sr%%\"*}
-  [ "$navori_audit_sv" != "$navori_audit_sr" ] || return 1
-  case $navori_audit_sv in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
-  [ "${#navori_audit_sv}" -le 256 ] || return 1
-  navori_audit_sid=$navori_audit_sv
-}
-
-# Is there a regular, non-symlink file named "$1" in any repo dir under the audit root
-# (dot-prefixed repo names included: the default glob skips them)? "$1" is
-# `session-<id>.log` or `.armed`. Builtins and globs only. zsh needs null_glob
-# (localised here) or an unmatched glob aborts the hook.
-navori_audit_has_file() {
-  [ -z "${ZSH_VERSION:-}" ] || setopt local_options null_glob
-  for navori_audit_hf in "$navori_audit_root"/*/"$1" "$navori_audit_root"/.[!.]*/"$1" "$navori_audit_root"/..?*/"$1"; do
-    [ -f "$navori_audit_hf" ] && [ ! -L "$navori_audit_hf" ] && return 0
-  done
-  return 1
-}
-
-# Audit only when the session has an active log (or an arm to consume). With a readable
-# session id and no log there is nothing to record, so no timestamp (no perl) is paid.
-# Doubt of any kind keeps today's behaviour: audit on.
-navori_audit_begin() {
-  navori_audit_on=0
-  navori_audit_gate_pending=0
-  navori_audit_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
-  [ -n "${HOME:-}${NAVORI_AUDITS_ROOT:-}" ] || return 0
-  [ -d "$navori_audit_root" ] || return 0
-  if navori_audit_sid_read; then
-    if navori_audit_has_file "session-$navori_audit_sid.log"; then
-      :
-    elif case "${navori_audit_phase:-}" in SessionStart | UserPromptSubmit) true ;; *) false ;; esac &&
-      navori_audit_has_file ".armed"; then
-      :
-    else
-      navori_audit_gate_pending=1
-      return 0
-    fi
-  fi
-  navori_audit_on=1
-  navori_audit_t0=$(navori_audit_now)
-}
-
-navori_audit_now() {
-  if [ -n "${EPOCHREALTIME:-}" ]; then
-    # `1756... .123456` → milliseconds, with pure parameter expansion.
-    navori_audit_epoch=${EPOCHREALTIME/,/.}
-    printf '%s%s' "${navori_audit_epoch%%.*}" "$(printf '%.3s' "${navori_audit_epoch#*.}")"
-    return 0
-  fi
-  perl -MTime::HiRes=time -e 'printf "%.0f", time*1000' 2>/dev/null \
-    || printf '%s' $(( $(date +%s 2>/dev/null || echo 0) * 1000 ))
-}
-
-# One spool file per event: `{"v":1,"host":…,"metadata":{…}}`, built by a single jq so the
-# JSON is well-formed whatever the payload held. Args: metadata JSON. Needs
-# navori_audit_spool and navori_audit_host. Returns non-zero when nothing was written.
-navori_audit_spool_write() {
-  navori_audit_event=$(jq -cn --arg host "$navori_audit_host" --argjson m "$1" \
-    '{v:1,host:$host,metadata:$m}' 2>/dev/null) || return 1
-  [ -n "$navori_audit_event" ] && [ "${#navori_audit_event}" -le 4096 ] || return 1
-  navori_audit_stamp=${EPOCHREALTIME:-0}
-  navori_audit_stamp=${navori_audit_stamp//[.,]/}
-  # A per-process sequence keeps the events of one invocation apart where the stamp and
-  # $RANDOM cannot: without EPOCHREALTIME (bash < 5) the stamp is 0, and before bash 5.1 a
-  # subshell repeats its parent's next $RANDOM, so a second event (gate-started, then the
-  # verdict) took the first one's name and noclobber dropped it. Counted in this shell, never
-  # in the subshell below; it starts at 1000 so the names sort in write order.
-  navori_audit_seq=$(( ${navori_audit_seq:-1000} + 1 ))
-  ( set -C; umask 077; printf '%s\n' "$navori_audit_event" > "$navori_audit_spool/$navori_audit_stamp-$$-$navori_audit_seq-$RANDOM.json" ) 2>/dev/null || return 1
-  return 0
-}
-
-# Resolve one exact marker before invoking the metadata writer. Startup may
-# offer a repo-scoped arm candidate; the CLI authoritatively validates private
-# modes, ownership and header identity before either append or spool creation.
-navori_audit_record_metadata() {
-  [ -n "${payload:-}" ] || return 0
-  navori_audit_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
-  [ -n "${HOME:-}${NAVORI_AUDITS_ROOT:-}" ] || return 0
-  [ -d "$navori_audit_root" ] || return 0
-  command -v jq >/dev/null 2>&1 || return 0
-  navori_audit_fields=$(printf '%s' "$payload" | jq -er '
-    def id: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_-]+$");
-    def agent: id or (type == "string" and length <= 256 and test("^pi-[a-z]+-[A-Za-z0-9_:-]+$"));
-    select(.session_id | id) |
-    [.session_id, (if (.cwd | type) == "string" then .cwd else "" end),
-     ([.agent_id, .subagent_id] | map(select(agent)) | first) // "orchestrator", "."] | .[]' 2>/dev/null) || return 0
-  navori_audit_session=${navori_audit_fields%%
-*}
-  navori_audit_rest=${navori_audit_fields#*
-}
-  navori_audit_cwd=${navori_audit_rest%%
-*}
-  navori_audit_rest=${navori_audit_rest#*
-}
-  navori_audit_agent=${navori_audit_rest%%
-*}
-  [ -n "$navori_audit_cwd" ] || navori_audit_cwd=$PWD
-  navori_audit_repo=$(navori_audit_repo_from_cwd "$navori_audit_cwd") || return 0
-  case "$navori_audit_repo" in "" | . | .. | *[!A-Za-z0-9_.-]*) return 0 ;; esac
-  navori_audit_file=$navori_audit_root/$navori_audit_repo/session-$navori_audit_session.log
-  if [ ! -f "$navori_audit_file" ] || [ -L "$navori_audit_file" ]; then
-    [ "${navori_audit_phase:-}" = SessionStart ] || return 0
-    navori_audit_arm=$navori_audit_root/$navori_audit_repo/.armed
-    [ -f "$navori_audit_arm" ] && [ ! -L "$navori_audit_arm" ] || return 0
-  fi
-  case "${nv_engine:-}" in
-    claude | codex | pi) navori_audit_host=$nv_engine ;;
-    *) case "$navori_audit_script" in
-      *".codex/hooks/"* | *".codex/scripts/"*) navori_audit_host=codex ;;
-      *".pi/navori/hooks/"* | *".pi/navori/scripts/"*) navori_audit_host=pi ;;
-      *) navori_audit_host=claude ;;
-    esac ;;
-  esac
-  # Spool lane (spec 0054 R26, D8): when `navori audit --start` created this session's
-  # spool dir, drop ONE event file there instead of starting the CLI. The dir must be a
-  # real directory we own (not a symlink); the file is created with noclobber (O_EXCL:
-  # never overwrites, never follows a symlink planted at that name) under umask 077.
-  # The CLI re-validates host, categories and size when it consolidates. Anything
-  # unusual — no dir, wrong owner, failed write — falls through to the CLI bridge below.
-  navori_audit_spool=$navori_audit_root/$navori_audit_repo/spool-$navori_audit_session
-  # `navori_audit_no_spool` (set by audit-mode-close) forces the CLI: the session-end
-  # event is what makes the CLI consolidate the spool.
-  if [ -z "${navori_audit_no_spool:-}" ] && [ -d "$navori_audit_spool" ] && [ ! -L "$navori_audit_spool" ] && [ -O "$navori_audit_spool" ]; then
-    navori_audit_spool_write "$1" && return 0
-  fi
-  command -v navori >/dev/null 2>&1 || return 0
-  # The writer assigns eventId/wireVersion before first persistence. Replay
-  # keeps those identifiers; this transport never generates replacement IDs.
-  printf '%s' "$1" | navori audit --record-metadata --host "$navori_audit_host" \
-    --root-session "$navori_audit_session" --repo "$navori_audit_repo" \
-    --root "$navori_audit_root" >/dev/null 2>&1 || :
-  return 0
-}
-
-# Only closed categories and bounded technical identifiers cross this bridge.
-# Args: verdict, reason, kind. `reason` is recorded only when it is one of the
-# allowlisted codes below (mirrored by HOOK_REASON_CODES in lib/audit/model.ts,
-# pinned by a drift test); any other non-empty text is stored as "unspecified".
-# `kind` defaults from the verdict (block -> hard, ask -> ask); `deny` stays
-# explicit because the confirm hooks use it as deny-as-confirmation on Codex.
-navori_audit_log() {
-  navori_audit_race=0
-  if [ "${navori_audit_on:-0}" != 1 ]; then
-    # The log may have been born during this hook (audit-mode-trigger, or a parallel hook
-    # of the same event): record with ms 0, there was no t0 (spec 0055 R9).
-    [ "${navori_audit_gate_pending:-0}" = 1 ] && [ -n "${navori_audit_sid:-}" ] || return 0
-    navori_audit_has_file "session-$navori_audit_sid.log" || return 0
-    navori_audit_race=1
-  fi
-  command -v jq >/dev/null 2>&1 || return 0
-  if [ "${NAVORI_AUDIT_SKIP_NOOPS:-0}" = 1 ]; then
-    case "${1:-}" in skip | noop) return 0 ;; esac
-  fi
-  navori_audit_end=$(navori_audit_now)
-  [ "$navori_audit_end" -ge 0 ] 2>/dev/null || navori_audit_end=0
-  navori_audit_ms=$(( navori_audit_end - ${navori_audit_t0:-$navori_audit_end} ))
-  [ "$navori_audit_ms" -ge 0 ] 2>/dev/null || navori_audit_ms=0
-  [ "$navori_audit_race" = 0 ] || navori_audit_ms=0
-  navori_audit_metadata=$(printf '%s' "${payload:-}" | jq -c \
-    --arg name "${navori_audit_name:-unknown}" --arg phase "${navori_audit_phase:-unknown}" \
-    --arg verdict "${1:-unknown}" --arg reason "${2:-}" \
-    --arg tool "${navori_audit_tool:-}" --arg source "${navori_audit_source:-core}" \
-    --arg kind "${3:-}" --argjson ms "$navori_audit_ms" --argjson tsMs "$navori_audit_end" '
-    def id: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_-]+$");
-    def agent: id or (type == "string" and length <= 256 and test("^pi-[a-z]+-[A-Za-z0-9_:-]+$"));
-    def invocation: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_:-]+$");
-    def technical_label: if length <= 256 and test("^[A-Za-z0-9_.:-]+$") then . else "unknown" end;
-    {event:"hook",name:($name|technical_label),source:($source|technical_label),ms:$ms,tsMs:$tsMs,
-     phase:(if (["PreToolUse","PostToolUse","SessionStart","SessionEnd","Stop","SubagentStart","SubagentStop","UserPromptSubmit","PreCompact"]|index($phase)) != null then $phase else "unknown" end),
-     verdict:(if (["allow","ask","block","deny","skip","noop","clean","dirty","inject","repeat","partial","compact-advice","gate-started","gate-killed","fail-open"]|index($verdict)) != null then $verdict else "unknown" end),
-     agentId:(([.agent_id,.subagent_id]|map(select(agent))|first)//"orchestrator")}
-     + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
-     + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
-     + (if $reason == "" then {}
-        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
-        else {reason:"unspecified"} end)
-     + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
-        | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
-  navori_audit_record_metadata "$navori_audit_metadata"
-  return 0
-}
-navori_audit_begin
-
-# The verdict is derived once, in a trap, rather than by a call per branch —
-# this fires on EVERY Bash call and does real work on almost none of them.
-navori_audit_verdict="skip"
-navori_audit_reason="el comando no abre un PR"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
-
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
 # field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
@@ -788,14 +537,11 @@ trap navori_audit_on_exit EXIT
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan pr-publisher-confirm "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -843,8 +589,6 @@ esac
 # unconfirmed `gh pr create` happens. Fixed by construction: no jq needed.
 case "$0" in
   *".codex/hooks/"*)
-    navori_audit_verdict="deny"
-    navori_audit_reason="gh pr create requires user confirmation (Codex)"
     # The outer process deadline also covers synchronous Git/state resolution.
     # Only a complete deny is forwarded; a missing, stale or stalled CLI falls back.
     if command -v node >/dev/null 2>&1 && command -v navori >/dev/null 2>&1; then
@@ -887,8 +631,6 @@ esac
 # bound to its content. No parser at all still asks, with a fixed reason: this arm never goes quiet.
 case "$0" in
   *"/.pi/navori/"*)
-    navori_audit_verdict="ask"
-    navori_audit_reason="gh pr create requires user confirmation (Pi)"
     nv_kind="gh-pr-open"
     nv_label="a GitHub pull request"
     NV_FALLBACK_REASON="[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming."
@@ -1310,31 +1052,21 @@ navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
-    navori_audit_verdict="allow"
-    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
-  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
 # green; a non-draft keeps the full-green rule above.
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
-navori_audit_verdict="ask"
-navori_audit_reason="$navori_pr_why"
 
 # The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
 # without jq or node: the verdict is the same on every extraction lane.
@@ -1346,6 +1078,5 @@ if nv_unreadable_asks; then
   exit 0
 fi
 echo "$navori_pr_reason" >&2
-navori_audit_verdict="block"
 exit 2
 # navori:managed end id="pr-publisher-confirm-base"
