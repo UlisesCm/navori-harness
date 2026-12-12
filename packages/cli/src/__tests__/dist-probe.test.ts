@@ -27,7 +27,9 @@ interface Probe {
     platformPackage?: string,
   ) => Plan;
   resolvedBinary: (project: string, platformPackage: string) => string | undefined;
-  delegationProbe: (list?: Array<{ path: string[] }>) => string[];
+  delegationProbe: (
+    list?: Array<{ path: string[]; subtree?: boolean; flags?: string[]; reason: string }>,
+  ) => string[];
   blockingCase: () => { hook: string; engine: string; expected: { off: { status: number } } };
   isScript: (file: string) => boolean;
   hookPath: (node?: string) => string;

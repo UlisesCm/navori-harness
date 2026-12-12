@@ -181,6 +181,7 @@ export function laneFailure(native, output) {
  * The subcommand that must delegate: a whole-subtree permanent delegation, else an unknown one (F45).
  * Retired entries are answered by `retired.rs` (exit 1) and flag-only entries leave the command
  * native, so neither reaches the TS and neither can prove delegation.
+ * @param {ReadonlyArray<import("./rust-areas.mjs").Delegation>} [list]
  */
 export function delegationProbe(list = PERMANENT_DELEGATION) {
   const entry = list.find((e) => e.subtree === true && !/retired\.rs/.test(e.reason));
