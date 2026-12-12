@@ -15,7 +15,8 @@ import { isMain } from "./is-main.mjs";
  *   node scripts/js/rust-hooks-sync.mjs --check       exit 1 if a hash or the rendered tree is stale
  *
  * Only the stale hash strings of `crates/ported.json` change; the file keeps its formatting. The
- * render rewrites the signed wrappers, which embed those hashes, and the binary has to be rebuilt
+ * render rewrites the signed wrappers, which embed those hashes, the frozen TS gets the manifest
+ * overlaid again (its Codex render signs with that copy), and the binary has to be rebuilt
  * because `navori-rust` refuses a wrapper whose `impl` its compiled registry does not know.
  */
 
@@ -116,6 +117,9 @@ export function main(argv, seams = {}) {
     for (const entry of stale) process.stderr.write(`rust-hooks-sync: updated ${describe(entry)}\n`);
   }
   if (run("bun", ["run", "render:apply"]) !== 0) return 1;
+  // The frozen TS signs the Codex mirror with its own copy of the manifest, overlaid from this
+  // checkout only when it is prepared: refresh it, or the Codex-lane tests see the old hashes.
+  if (run("node", ["scripts/js/frozen-ts.mjs"]) !== 0) return 1;
   const cargo = argv.includes("--no-install")
     ? ["build", "-p", "navori-cli", "--locked"]
     : ["install", "--path", "crates/navori-cli", "--locked"];

@@ -86,6 +86,7 @@ it("un impl desfasado deja --check en rojo y la sincronización lo corrige", ():
   expect(sync.main([], { root, run })).toBe(0);
   expect(calls).toEqual([
     "bun run render:apply",
+    "node scripts/js/frozen-ts.mjs",
     "cargo install --path crates/navori-cli --locked",
   ]);
   // Only the two hash strings changed: the layout of the file is kept byte for byte.
