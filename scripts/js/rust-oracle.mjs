@@ -794,9 +794,10 @@ function runOnce(work, runner, testCase, opts) {
       audits: snapshotTree(join(work, "audits")),
       // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`
       // (skipped) and, with it, an otherwise empty `~/.codex` that Rust never creates.
-      // `gh` writes its device id under `~/.local/state/gh` on its first run in a fresh HOME. It is
-      // the host tool's state, and a `gh` still running from the previous case can write it into
-      // this one (the work path is reused), so it is skipped like `.codex/tmp`.
+      // `gh` writes its device id under `~/.local/state/gh` on its first run in a fresh HOME, within
+      // the case's own run (only the side that calls `gh` gets it). It is the host tool's state, not
+      // navori's, so it is skipped like `.codex/tmp`. Leaks between cases are ruled out by
+      // `runCases` (a work dir per case, #2032).
       home: dropEmptyHomeDirs(snapshotTree(join(work, "home"), skipHomeNoise)),
     },
   };
