@@ -24,6 +24,9 @@ const ROSTER_WRITES: [(&str, Option<&[&str]>); 7] = [
     ("architect", Some(&SPEC_WRITES)),
 ];
 
+/// `RETIRED_ROLES`: denied explicitly, never routed to the unknown-role fallback.
+const RETIRED_ROLES: [&str; 1] = ["publisher"];
+
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
     match value {
         JsValue::Object(object) => object.get(key),
@@ -169,6 +172,9 @@ pub fn build_engram_policy_shell() -> Option<String> {
     let mut lines = vec!["  case \"$1\" in".to_owned()];
     for (id, names) in &grants {
         lines.push(format!("    {id}) {} ;;", print_tools(names)));
+    }
+    for id in RETIRED_ROLES {
+        lines.push(format!("    {id}) {} ;;", print_tools(&[])));
     }
     lines.push(format!("    *) {} ;;", print_tools(&fallback)));
     lines.push("  esac".to_owned());
