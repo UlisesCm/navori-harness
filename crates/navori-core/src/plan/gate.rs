@@ -700,38 +700,62 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
 // ---------------------------------------------------------------------------------------------
 // Escalation: only the "no rejection on record" fast path is native.
 
+/// What a gate run reads and decides, shared with the evaluators (`RecoveryContext`): `files` are
+/// `context.files` in the order read, `opening` the dispatch line, and `binding` the acknowledged
+/// escalation the allow must burn.
+#[derive(Debug, Default)]
+struct Cap {
+    files: Vec<(String, Option<String>)>,
+    opening: String,
+    /// `navori plan acknowledge`: the rejection history is read, not recorded or enforced.
+    acknowledging: bool,
+    binding: Option<crate::plan::escalation::Binding>,
+}
+
 /// `evaluateEscalation(root, feature, level, ...) ?? ALLOW`: records the current review's
 /// rejection in the gate log (through [`crate::fs_write`]), then allows below two rejections. At
 /// two or more, a level under 2 needs a solution and its challenge written after the latest
-/// rejection pair; level 2 and above bind an acknowledgement, which this port does not model.
+/// rejection pair; level 2 and above need the bound acknowledgement of `navori plan acknowledge`
+/// (recorded in `cap.binding` for the allow to burn).
 fn no_rejections(
     root: &StateRoot,
     feature: &str,
     level: u8,
+    cap: Option<&mut Cap>,
     _ctx: &Context<'_>,
     _p: &Patterns,
 ) -> R<()> {
+    use crate::plan::escalation::{self, Stop as Escalation};
     let now = crate::handoff::review::iso_now();
     let mut fs = crate::fs::RealFs::default();
-    let active = match crate::plan::escalation::record_for_gate(
-        &mut fs,
-        &root.cwd.to_string_lossy(),
-        &root.path.to_string_lossy(),
-        feature,
-        &now,
-    ) {
-        Ok(active) => active,
-        Err(crate::plan::escalation::Stop::Message(message)) => return deny(message),
-        Err(crate::plan::escalation::Stop::Unmodeled) => {
+    let (files, opening) = cap.as_deref().map_or((Vec::new(), String::new()), |c| {
+        (c.files.clone(), c.opening.clone())
+    });
+    let scope = AckScope {
+        cwd: root.cwd.to_string_lossy().into_owned(),
+        state: root.path.to_string_lossy().into_owned(),
+        level,
+        files,
+    };
+    let state = match escalation::gate_state(&mut fs, &scope, feature, &opening, &now) {
+        Ok(state) => state,
+        Err(Escalation::Message(message)) => return deny(message),
+        Err(Escalation::Unmodeled) => {
             return delegate("rejection history the port does not model");
         }
     };
+    let active = state.active;
     let rejections = active.len();
     if rejections < 2 {
         return Ok(());
     }
     if level >= 2 {
-        return delegate("escalation acknowledgement");
+        // An acknowledged escalation allows, and the allow burns it (`consumeEscalation`).
+        match (state.binding, cap) {
+            (Some(binding), Some(cap)) => cap.binding = Some(binding),
+            _ => return delegate("escalation acknowledgement"),
+        }
+        return Ok(());
     }
     let pair = active
         .get(2 * (rejections / 2) - 1)
@@ -906,7 +930,7 @@ fn evaluate_nivel0(
             result.level, result.score
         ));
     }
-    no_rejections(&root, feature, 0, ctx, p)
+    no_rejections(&root, feature, 0, None, ctx, p)
 }
 
 /// `evaluateWorkplan`.
@@ -922,7 +946,7 @@ fn evaluate_workplan(
     warnings: &mut Vec<String>,
     ctx: &Context<'_>,
     p: &Patterns,
-    ack: Option<&mut Vec<(String, Option<String>)>>,
+    mut ack: Option<&mut Cap>,
 ) -> R<u8> {
     let path = root.artifact(&format!("workplan_{feature}.json"))?;
     if !exists(&path) {
@@ -934,9 +958,10 @@ fn evaluate_workplan(
     let Some(text) = read_snapshot(&path)? else {
         return delegate("workplan vanished");
     };
-    let acknowledging = ack.is_some();
-    if let Some(files) = ack {
-        files.push((path.to_string_lossy().into_owned(), Some(text.clone())));
+    let acknowledging = ack.as_deref().is_some_and(|cap| cap.acknowledging);
+    if let Some(cap) = ack.as_deref_mut() {
+        cap.files
+            .push((path.to_string_lossy().into_owned(), Some(text.clone())));
     }
     let raw = match js_json::parse_checked(&text) {
         Ok(raw) => raw,
@@ -982,7 +1007,7 @@ fn evaluate_workplan(
         return deny("workplan feature does not match opening");
     }
     if !acknowledging {
-        no_rejections(root, feature, level, ctx, p)?;
+        no_rejections(root, feature, level, ack, ctx, p)?;
     }
     Ok(level)
 }
@@ -999,7 +1024,7 @@ fn evaluate_spec(
     warnings: &mut Vec<String>,
     ctx: &Context<'_>,
     p: &Patterns,
-    mut ack: Option<&mut Vec<(String, Option<String>)>>,
+    mut ack: Option<&mut Cap>,
 ) -> R<u8> {
     let specs_dir = match member(&config.data, "sdd").and_then(|s| member(s, "specsDir")) {
         Some(JsValue::String(s)) => match s.to_rust() {
@@ -1017,8 +1042,8 @@ fn evaluate_spec(
     };
     let tasks_path = format!("{dir}/tasks.md");
     let snapshot = read_snapshot(Path::new(&tasks_path))?;
-    if let Some(files) = ack.as_deref_mut() {
-        files.push((tasks_path.clone(), snapshot.clone()));
+    if let Some(cap) = ack.as_deref_mut() {
+        cap.files.push((tasks_path.clone(), snapshot.clone()));
     }
     let text = snapshot.unwrap_or_default();
     let Some(tasks) = parse_tasks(&text) else {
@@ -1112,7 +1137,12 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
         if opening != format!("workplan: {feature}") && spec_feature.as_deref() != Some(feature) {
             return deny("exact normal dispatch opening required");
         }
-        let mut files = vec![(config_path.to_string_lossy().into_owned(), snapshot)];
+        let mut cap = Cap {
+            files: vec![(config_path.to_string_lossy().into_owned(), snapshot)],
+            opening: opening.to_owned(),
+            acknowledging: true,
+            binding: None,
+        };
         let mut warnings = Vec::new();
         let level = match &spec {
             Some(s) => {
@@ -1128,7 +1158,7 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
                     &mut warnings,
                     ctx,
                     p,
-                    Some(&mut files),
+                    Some(&mut cap),
                 )?
             }
             None => evaluate_workplan(
@@ -1139,14 +1169,14 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
                 &mut warnings,
                 ctx,
                 p,
-                Some(&mut files),
+                Some(&mut cap),
             )?,
         };
         Ok(AckScope {
             cwd: root.cwd.to_string_lossy().into_owned(),
             state: root.path.to_string_lossy().into_owned(),
             level,
-            files,
+            files: cap.files,
         })
     };
     match run() {
@@ -1267,6 +1297,15 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
         consume = Some((hit.file, hit.raw));
         dispatch_feature = Some(hit.feature);
     }
+    let mut cap = Cap {
+        files: vec![(
+            snapshot_path.to_string_lossy().into_owned(),
+            snapshot.clone(),
+        )],
+        opening: first_line.clone(),
+        acknowledging: false,
+        binding: None,
+    };
     let workplan = p.workplan.captures(&first_line);
     let nivel0 = p.nivel0.captures(&first_line);
     let spec = p.spec.captures(&first_line);
@@ -1308,9 +1347,41 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
             let milestone = format!("M{}", group(s, 3).unwrap_or_default());
             let name = group(s, 1).unwrap_or_default();
             let target = (name.as_str(), delivery.as_str(), milestone.as_str());
-            evaluate_spec(&root, &config, target, &feature, warnings, ctx, p, None)?;
+            evaluate_spec(
+                &root,
+                &config,
+                target,
+                &feature,
+                warnings,
+                ctx,
+                p,
+                Some(&mut cap),
+            )?;
         } else {
-            evaluate_workplan(&root, &feature, &config, false, warnings, ctx, p, None)?;
+            evaluate_workplan(
+                &root,
+                &feature,
+                &config,
+                false,
+                warnings,
+                ctx,
+                p,
+                Some(&mut cap),
+            )?;
+        }
+    }
+    if let Some(binding) = cap.binding.take() {
+        // `consumeEscalation`: a Codex dispatch burns it between the claim and the delete.
+        if consume.is_some() {
+            return delegate("escalation acknowledgement of a Codex dispatch");
+        }
+        let mut fs = crate::fs::RealFs::default();
+        match crate::plan::escalation::consume_for_gate(&mut fs, &binding) {
+            Ok(()) => {}
+            Err(crate::plan::escalation::Stop::Message(message)) => return deny(message),
+            Err(crate::plan::escalation::Stop::Unmodeled) => {
+                return delegate("escalation consumption the port does not model");
+            }
         }
     }
     if let Some((file, raw)) = consume
