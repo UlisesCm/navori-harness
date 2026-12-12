@@ -264,7 +264,10 @@ fn list_migrations(root: &Path) -> Option<Vec<Entry>> {
 
 fn list(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     let migrations = list_migrations(root)?;
-    let limit = int_flag(options.get("limit"), Some(20))?.unwrap_or(20);
+    let limit = match int_flag(options.get("limit"), "limit", Some(20)) {
+        Ok(limit) => limit.unwrap_or(20),
+        Err(out) => return Some(out),
+    };
     let shown = usize::try_from(limit)
         .unwrap_or(usize::MAX)
         .min(migrations.len());
