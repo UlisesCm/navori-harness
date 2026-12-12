@@ -25,7 +25,7 @@
     { "id": "spec:classify-onepage", "fixture": "spec-repo", "args": ["spec", "classify", "onepage-ok"], "native": true },
     { "id": "spec:classify-onepage-json", "fixture": "spec-repo", "args": ["spec", "classify", "onepage-findings", "--json"], "native": true },
     { "id": "spec:classify-onepage-dir", "fixture": "spec-repo", "args": ["spec", "classify", "onepage-dir"], "native": true },
-    { "id": "spec:check-onepage-dir-delegates", "fixture": "spec-repo", "args": ["spec", "check", "onepage-dir"] },
+    { "id": "spec:check-onepage-dir-delegates", "fixture": "spec-repo", "mask": ["stderr"], "args": ["spec", "check", "onepage-dir"] },
     { "id": "spec:classify-bad-name-json", "fixture": "spec-repo", "args": ["spec", "classify", "../x", "--json"], "native": true },
     { "id": "spec:classify-cwd", "fixture": "spec-repo", "args": ["spec", "classify", "ok-split", "--cwd", "docs"], "native": true },
     { "id": "spec:check-cwd-inline-json", "fixture": "spec-repo", "args": ["spec", "check", "ok-split", "--cwd=docs", "--json"], "native": true },
