@@ -182,6 +182,7 @@ pub fn build_engram_policy_shell() -> Option<String> {
 }
 
 #[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::*;
 
