@@ -45,6 +45,8 @@ pub struct Arg {
     pub aliases: &'static [&'static str],
     /// `description`.
     pub description: &'static str,
+    /// `default`, only for a boolean flag. `None` is `undefined`.
+    pub default: Option<bool>,
 }
 
 impl Arg {
@@ -57,6 +59,7 @@ impl Arg {
             required: true,
             aliases: &[],
             description,
+            default: None,
         }
     }
 
@@ -69,6 +72,7 @@ impl Arg {
             required: false,
             aliases: &[],
             description,
+            default: None,
         }
     }
 
@@ -81,6 +85,7 @@ impl Arg {
             required: false,
             aliases: &[],
             description,
+            default: None,
         }
     }
 
@@ -95,6 +100,14 @@ impl Arg {
     #[must_use]
     pub const fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    /// `default: <value>` on a boolean flag. The usage then shows `(Default: <value>)` and, for
+    /// `true`, a `--no-<name>` line.
+    #[must_use]
+    pub const fn default_bool(mut self, value: bool) -> Self {
+        self.default = Some(value);
         self
     }
 
@@ -134,6 +147,10 @@ pub enum Value {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Parsed {
     values: Vec<(String, Value)>,
+    /// `args._`: every positional of the argv, the ones a named positional took included.
+    positionals: Vec<String>,
+    /// `rawArgs` of the leaf: the tokens it received, unparsed.
+    raw: Vec<String>,
 }
 
 impl Parsed {
@@ -159,6 +176,19 @@ impl Parsed {
         self.raw(key)
             .or_else(|| self.raw(&camel_case(key)))
             .or_else(|| self.raw(&kebab_case(key)))
+    }
+
+    /// `args._`: all the positionals in order. citty copies the list before it hands the named
+    /// positionals their share, so those are in here too.
+    #[must_use]
+    pub fn positionals(&self) -> &[String] {
+        &self.positionals
+    }
+
+    /// `rawArgs`: the tokens the leaf was given (after its own name), unparsed.
+    #[must_use]
+    pub fn raw_args(&self) -> &[String] {
+        &self.raw
     }
 
     /// `args[key]` when it is a string (a flag with a value, or a positional).
@@ -391,6 +421,8 @@ struct RawOptions {
     booleans: Vec<String>,
     strings: Vec<String>,
     alias: Vec<(String, Vec<String>)>,
+    /// `default` of the boolean flags that declare one.
+    defaults: Vec<(String, bool)>,
 }
 
 /// What `parseRawArgs` returns: the `out` object and `out._`.
@@ -444,6 +476,9 @@ fn parse_raw_args(args: &[String], opts: &RawOptions) -> RawParsed {
             push_unique(&mut all, target);
         }
     }
+    for (name, _) in &opts.defaults {
+        push_unique(&mut all, name);
+    }
     let mut node = NodeOptions(
         all.iter()
             .map(|name| NodeOption {
@@ -477,7 +512,15 @@ fn parse_raw_args(args: &[String], opts: &RawOptions) -> RawParsed {
         processed.push(arg.clone());
     }
 
-    let (values, positionals) = node_parse(&processed, &node);
+    let (mut values, positionals) = node_parse(&processed, &node);
+    // `util.parseArgs` fills the defaults last, in the order of its options.
+    for name in &all {
+        if let Some((_, default)) = opts.defaults.iter().find(|(key, _)| key == name)
+            && lookup(&values, name).is_none()
+        {
+            values.push((name.clone(), Value::Bool(*default)));
+        }
+    }
     let mut out = Parsed::default();
     for (key, value) in values {
         let coerced = match value {
@@ -505,6 +548,14 @@ fn parse_raw_args(args: &[String], opts: &RawOptions) -> RawParsed {
             let value = out.raw(main).cloned();
             out.set(alias, value);
         }
+        // A value given under an alias beats the default of the main name.
+        if out.raw(alias) != out.raw(main)
+            && let Some((_, default)) = opts.defaults.iter().find(|(key, _)| key == main)
+            && out.raw(main) == Some(&Value::Bool(*default))
+        {
+            let value = out.raw(alias).cloned();
+            out.set(main, value);
+        }
     }
     RawParsed { out, positionals }
 }
@@ -522,8 +573,14 @@ pub fn parse_args(raw: &[String], defs: &[Arg]) -> Result<Parsed, ArgError> {
         booleans: Vec::new(),
         strings: Vec::new(),
         alias: Vec::new(),
+        defaults: Vec::new(),
     };
     for arg in defs {
+        if let Some(default) = arg.default
+            && arg.kind != Kind::Positional
+        {
+            opts.defaults.push((arg.name.to_owned(), default));
+        }
         let mut aliases: Vec<String> = arg.aliases.iter().map(|a| (*a).to_owned()).collect();
         match arg.kind {
             Kind::Positional => continue,
@@ -545,6 +602,8 @@ pub fn parse_args(raw: &[String], defs: &[Arg]) -> Result<Parsed, ArgError> {
         mut out,
         positionals,
     } = parse_raw_args(raw, &opts);
+    out.positionals.clone_from(&positionals);
+    out.raw = raw.to_vec();
     let mut positionals = positionals.into_iter();
     for arg in defs {
         match arg.kind {
@@ -782,6 +841,13 @@ fn value_hint(arg: &Arg) -> String {
     }
 }
 
+/// `/^no[-A-Z]/.test(name)`.
+fn starts_with_negation(name: &str) -> bool {
+    name.strip_prefix("no")
+        .and_then(|rest| rest.chars().next())
+        .is_some_and(|c| c == '-' || c.is_ascii_uppercase())
+}
+
 /// `renderUsage(cmd, parent)`, without the trailing blank line `showUsage` adds.
 #[must_use]
 pub fn render_usage(target: Target<'_>, color: bool) -> String {
@@ -804,11 +870,18 @@ pub fn render_usage(target: Target<'_>, color: bool) -> String {
         } else {
             String::new()
         };
-        let description = [arg.description, required_hint.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let default_hint = arg
+            .default
+            .map_or_else(String::new, |d| gray(&format!("(Default: {d})")));
+        let description = [
+            arg.description,
+            required_hint.as_str(),
+            default_hint.as_str(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         if arg.kind == Kind::Positional {
             let name = arg.name.to_uppercase();
             positionals.push(vec![cyan(&format!("{name}{hint}")), description]);
@@ -828,6 +901,20 @@ pub fn render_usage(target: Target<'_>, color: bool) -> String {
                 cyan(&format!("{}{hint}", names.join(", "))),
                 description,
             ]);
+            // citty also lists `--no-<name>` for a flag that is on by default, unless the name
+            // already starts with `no-` or `no<Upper>`.
+            if arg.kind == Kind::Boolean
+                && arg.default == Some(true)
+                && !starts_with_negation(arg.name)
+            {
+                let negated: Vec<String> = arg
+                    .aliases
+                    .iter()
+                    .map(|a| format!("--no-{a}"))
+                    .chain(std::iter::once(format!("--no-{}", arg.name)))
+                    .collect();
+                options.push(vec![cyan(&negated.join(", ")), required_hint.clone()]);
+            }
             if arg.required {
                 usage_line.push(format!("--{}{hint}", arg.name));
             }
@@ -1061,6 +1148,77 @@ mod tests {
         assert!(root.ends_with(
             "Use navori workspace <command> --help for more information about a command."
         ));
+    }
+
+    const VERDICT: Command = Command {
+        name: "accept",
+        description: "Record a verdict",
+        version: None,
+        args: &[
+            Arg::positional("ids", "Ids").optional(),
+            Arg::string("notes", "Notes"),
+            Arg::string("approved-by", "Who"),
+            Arg::boolean("fetch", "Fetch first").default_bool(true),
+            Arg::string("cwd", "Dir"),
+        ],
+        subs: &[],
+    };
+
+    fn verdict(items: &[&str]) -> Parsed {
+        parse_args(&v(items), VERDICT.args).expect("parses")
+    }
+
+    #[test]
+    fn a_boolean_default_applies_until_negated_or_set() {
+        assert!(verdict(&[]).flag("fetch"));
+        assert!(!verdict(&["--no-fetch"]).flag("fetch"));
+        assert!(!verdict(&["--fetch=false"]).flag("fetch"));
+        assert!(verdict(&["--fetch"]).flag("fetch"));
+        assert!(verdict(&["--no-fetch", "--"]).get("fetch").is_some());
+        assert_eq!(verdict(&["S1"]).get("fetch"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn positionals_keep_every_token_even_the_named_one() {
+        let parsed = verdict(&["S1", "--cwd", "x", "S2", "--", "--no-fetch"]);
+        assert_eq!(parsed.text("ids"), Some("S1"));
+        assert_eq!(parsed.positionals(), ["S1", "S2", "--no-fetch"]);
+        assert!(parsed.flag("fetch"));
+    }
+
+    #[test]
+    fn raw_args_are_the_leaf_tokens_unparsed() {
+        let root = Command {
+            name: "master",
+            description: "Group",
+            version: None,
+            args: &[],
+            subs: &[VERDICT],
+        };
+        let Resolved::Run { args, .. } = run_main(
+            &root,
+            &v(&["accept", "S1", "--notes", "a", "--notes=b"]),
+            false,
+        ) else {
+            panic!("a leaf must run");
+        };
+        assert_eq!(args.raw_args(), ["S1", "--notes", "a", "--notes=b"]);
+        // citty keeps the last value of a repeated flag.
+        assert_eq!(args.text("notes"), Some("b"));
+    }
+
+    #[test]
+    fn usage_lists_the_default_and_the_negated_flag() {
+        let text = render_usage(
+            Target {
+                cmd: &VERDICT,
+                parent: None,
+            },
+            false,
+        );
+        assert!(text.contains("Fetch first (Default: true)"), "{text}");
+        assert!(text.contains("--no-fetch"), "{text}");
+        assert!(text.contains("USAGE accept [OPTIONS] [IDS]"), "{text}");
     }
 
     #[test]

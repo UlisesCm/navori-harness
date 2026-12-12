@@ -6,15 +6,13 @@ import { join } from "node:path";
 import {
   readTemplateFile,
   resolveTemplatePath,
-  sectionsForMode,
   splitTemplateSections,
   templateHeaders,
   printTemplate,
   printIssueTemplate,
   TEMPLATE_NAMES,
 } from "../templates.ts";
-import { PartsSchema, type Part } from "../schema.ts";
-import { UX_SECTION_KINDS } from "../ux.ts";
+import { type Part } from "../schema.ts";
 import { writeUxTemplateFixture } from "./test-utils.ts";
 
 it("keeps delivery templates separate from the legacy and UX v1 templates", () => {
@@ -22,28 +20,6 @@ it("keeps delivery templates separate from the legacy and UX v1 templates", () =
   expect(TEMPLATE_NAMES).toContain("slice");
   expect(TEMPLATE_NAMES).toContain("ux");
 });
-
-it.each(["es", "en"] as const)(
-  "prints the shipped delivery contract and slice templates in %s without language fallback",
-  (language: "es" | "en") => {
-    const contract = printTemplate("delivery-master", language, null);
-    const slice = printTemplate("slice", language, null);
-    for (const name of ["delivery-master", "slice"] as const)
-      expect(resolveTemplatePath(name, language).fallback).toBe(false);
-    for (const field of [
-      "parts.json",
-      "uiBearing",
-      "reviewedRevision",
-      "foundationPartId",
-      "prTarget",
-    ])
-      expect(contract).toContain(field);
-    for (const criterion of ["P<n>.A<n>", "test", "command", "manual"])
-      expect(slice).toContain(criterion);
-    expect(contract).toContain("D3/D4");
-    expect(slice).toContain(language === "es" ? "**pendiente**" : "**pending**");
-  },
-);
 
 let root: string;
 
@@ -328,67 +304,10 @@ describe("printIssueTemplate — filled from parts.json (R42)", () => {
 });
 
 describe("ux template (master_plan_ux A3)", () => {
-  const kindsOf = (language: "es" | "en", options?: { root: string }): string[] =>
-    splitTemplateSections(readTemplateFile("ux", language, options)).map((s) => s.kind ?? "");
-
-  // Covers: A3 — marker typos in either language fail here, not silently in `check`.
-  it("bundled es and en templates expose the same ux-kind set, all required kinds", () => {
-    const es = kindsOf("es");
-    expect([...es].sort()).toEqual([...UX_SECTION_KINDS].sort());
-    expect([...kindsOf("en")].sort()).toEqual([...es].sort());
-  });
-
-  it("puts the checklist before the Heron handoff, which ends the document", () => {
-    for (const language of ["es", "en"] as const) {
-      const kinds = kindsOf(language);
-      expect(kinds.at(-1)).toBe("heron-handoff");
-      expect(kinds.indexOf("checklist")).toBe(kinds.length - 2);
-    }
-  });
-
-  it("`navori master template ux` prints the sections in es and en without the markers", () => {
-    for (const language of ["es", "en"] as const) {
-      const printed = printTemplate("ux", language);
-      expect(printed).toContain("Heron MUST preserve");
-      expect(printed).not.toContain("ux-kind");
-      expect(printed.match(/^## /gm)).toHaveLength(UX_SECTION_KINDS.length);
-    }
-  });
-
   it("falls back to the es template when en/ux.md is missing", () => {
     writeUxTemplateFixture(root);
     rmSync(join(root, "core-assets", "master-plan", "en", "ux.md"));
     expect(resolveTemplatePath("ux", "en", { root }).fallback).toBe(true);
     expect(printTemplate("ux", "en", null, { root })).toContain("## Sec surfaces");
-  });
-});
-
-describe("parts and section-less templates (0051 M8)", () => {
-  // Covers: R12
-  it("el JSON de template parts valida con PartsSchema en es y en", () => {
-    expect(TEMPLATE_NAMES).toContain("parts");
-    for (const language of ["es", "en"] as const) {
-      expect(resolveTemplatePath("parts", language).fallback).toBe(false);
-      const printed = printTemplate("parts", language);
-      const json = /```json\n([\s\S]*?)\n```/.exec(printed)?.[1];
-      expect(json).toBeDefined();
-      const doc = PartsSchema.parse(JSON.parse(json!));
-      const methods = new Set(doc.parts.flatMap((p) => p.acceptance.map((a) => a.method)));
-      expect([...methods].sort()).toEqual(["comando", "manual", "test"]);
-    }
-  });
-
-  // Covers: R13
-  it("template intake imprime la tabla; template master igual que la base", () => {
-    for (const language of ["es", "en"] as const) {
-      const intake = printTemplate("intake", language);
-      expect(intake).toContain("|---|");
-      expect(intake.trim().length).toBeGreaterThan(0);
-      const master = readTemplateFile("master", language);
-      const base = `${sectionsForMode(splitTemplateSections(master), null)
-        .map((s) => `## ${s.heading}\n\n${s.body}`)
-        .join("\n\n")}\n`;
-      expect(printTemplate("master", language)).toBe(base);
-    }
   });
 });

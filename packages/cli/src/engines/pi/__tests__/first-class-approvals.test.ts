@@ -691,7 +691,7 @@ describe("Pi publishing confirmations and shared ask rules", () => {
       PR,
       "gh pr comment 7 --body-file pr-body.txt",
       "gh issue create --title T --body-file pr-body.txt",
-      "navori master close",
+      "navori master accept S1",
     ];
 
     // Confirmed in the interactive parent: the dialog shows the content, the call is then allowed.

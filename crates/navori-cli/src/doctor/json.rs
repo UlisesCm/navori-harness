@@ -33,7 +33,7 @@ use navori_core::js_json::{self, JsObject, JsValue};
 
 use super::facts::Facts;
 use crate::cause::{Cause, CauseId, Refusal, Stop};
-use crate::native_io::{Output, member, object};
+use crate::native_io::{Output, member, object, specs_dir};
 
 /// An object under construction: members in insertion order, `undefined` ones skipped.
 struct Obj(JsObject);
@@ -1371,6 +1371,13 @@ pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Outp
         ]));
     }
     let config = read_config_or_stop(&config_path)?;
+    // The TS report carries `scanMasterPlan` of a v1 registry; this port does not (the text
+    // report notes it instead), so `--json` stops before any output.
+    let specs = specs_dir(Some(&config)).cause(CauseId::DoctorConfigShape)?;
+    let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
+    if Path::new(&master).exists() {
+        return Err(Stop::Unmodeled(CauseId::DoctorMasterRegistry));
+    }
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let facts = Facts::gather(cwd, &config, process_cwd, &env)
         .map_err(|stop| refuse_relative_env(stop, &config, &env))?;
