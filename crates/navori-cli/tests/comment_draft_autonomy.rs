@@ -2,6 +2,11 @@
 //! `orchestrated` consent a main-session issue or comment with a body file in the own repo gets no
 //! verdict; everything else keeps asking. The shell form never grants.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

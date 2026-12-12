@@ -666,7 +666,7 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
         ctx.pid,
         js_json::number_to_js(ctx.now_ms)
     ));
-    if let Err(error) = fs::rename(file, &claim) {
+    if let Err(error) = crate::fs_write::rename(file, &claim) {
         return if error.kind() == ErrorKind::NotFound {
             Ok(Some(
                 "dispatch already claimed by a concurrent spawn.".to_owned(),
@@ -684,8 +684,8 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
         None
     };
     // Only the selected bytes are deleted; anything else returns to its public name when free.
-    if unchanged() || fs::hard_link(&claim, file).is_ok() {
-        let _ = fs::remove_file(&claim);
+    if unchanged() || crate::fs_write::hard_link(&claim, file).is_ok() {
+        let _ = crate::fs_write::remove_file(&claim);
     }
     Ok(verdict)
 }

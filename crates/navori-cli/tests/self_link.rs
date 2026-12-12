@@ -1,5 +1,10 @@
 //! `navori self-link` on the native binary: it reports, writes nothing and never reaches the TS.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::process::Command;

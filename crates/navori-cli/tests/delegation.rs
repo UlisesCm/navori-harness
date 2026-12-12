@@ -1,6 +1,11 @@
 //! Delegation to the TS CLI (D3): pass-through, 69/70, resolution order and R7 by construction.
 //! The "TS CLI" is a stub script, so nothing here depends on node or on a built `dist/`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::ffi::OsString;

@@ -15,6 +15,7 @@
 //! private files (0600) written with exclusive create + rename. Symlinked or group/other-writable
 //! locations are ignored and never written. Any doubt is a miss, and a miss probes the host.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -154,7 +155,7 @@ impl FactsCache {
     /// Write `body` as the private entry `name`: exclusive create, then rename.
     fn write(&self, name: &str, body: &Value) {
         let directory = self.directory();
-        if fs::create_dir_all(directory.parent().unwrap_or(&self.root)).is_err()
+        if navori_core::fs_write::create_dir_all(directory.parent().unwrap_or(&self.root)).is_err()
             || !self.ancestors_are_real()
         {
             return;
@@ -174,12 +175,13 @@ impl FactsCache {
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(&temporary)
+            .open_write(&temporary)
             .and_then(|mut file| file.write_all(body.as_bytes()));
         if written.is_err()
-            || fs::rename(&temporary, directory.join(format!("{name}.json"))).is_err()
+            || navori_core::fs_write::rename(&temporary, directory.join(format!("{name}.json")))
+                .is_err()
         {
-            let _ = fs::remove_file(&temporary);
+            let _ = navori_core::fs_write::remove_file(&temporary);
         }
     }
 }

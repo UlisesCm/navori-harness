@@ -4,6 +4,7 @@
 //! feed nothing it reads afterwards, so in shadow this host skips them and predicts the error a
 //! failed redirection prints; the whole decision is compared with the shell.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
@@ -164,7 +165,7 @@ impl Host for SystemHost<'_> {
             .create(true)
             .truncate(true)
             .mode(0o666)
-            .open(&path)
+            .open_write(&path)
             .map_err(|e| strerror(&e));
         match written {
             // `printf` failing after the open prints to the silenced stderr.

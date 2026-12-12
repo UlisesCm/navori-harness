@@ -11,6 +11,7 @@
 //! (`plan::gate::acknowledge_front` and `plan::escalation`) delegate where their cores do; the
 //! group delegates `gate`, which has its own manifest row.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -1038,7 +1039,7 @@ impl PlanStateLock {
             .write(true)
             .create_new(true)
             .mode(0o666)
-            .open(&path)
+            .open_write(&path)
             .map_err(|e| format!("cannot take {path}: {e}"))?;
         let _ = writeln!(file, "{}", std::process::id());
         Ok(Self { path })
@@ -1047,7 +1048,7 @@ impl PlanStateLock {
 
 impl Drop for PlanStateLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = navori_core::fs_write::remove_file(&self.path);
     }
 }
 

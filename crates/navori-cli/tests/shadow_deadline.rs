@@ -1,5 +1,10 @@
 //! Shadow wall-clock deadline: process-group kill, non-blocking stdin and the deadline table.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

@@ -1,7 +1,8 @@
 //! `lib/primitives/atomic.ts` (`writeFileAtomic`) and the random values the ported primitives
 //! draw from Node's `crypto`, read from `/dev/urandom`.
 
-use std::fs::{self, File, OpenOptions};
+use crate::fs_write::OpenWrite as _;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -58,14 +59,14 @@ pub fn write_file_atomic(dest: &Path, content: &[u8]) -> io::Result<()> {
             .create(true)
             .truncate(true)
             .mode(0o644)
-            .open(&temporary)?;
+            .open_write(&temporary)?;
         file.write_all(content)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, dest)
+        crate::fs_write::rename(&temporary, dest)
     })();
     if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = crate::fs_write::remove_file(&temporary);
     }
     written
 }

@@ -1,4 +1,9 @@
 //! Injectable transport for external processes (spec 0060 D42, T18).
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 use navori_core::process::{Call, Failure, ProcessRunner, RealRunner, RecordedRunner, Request};
 use std::error::Error;
 use std::ffi::OsString;

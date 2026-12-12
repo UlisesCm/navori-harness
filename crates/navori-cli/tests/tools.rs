@@ -3,6 +3,11 @@
 //! flag and the token written to `attempts.json`. It opens no sockets: its only network path is the
 //! `curl` of `PATH`, here a fake that records its argv and fails, so `latest.json` stays absent.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};

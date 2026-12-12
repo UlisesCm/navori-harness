@@ -2,6 +2,11 @@
 //! copies of every engine, signed for the compiled implementation, answer through `navori-rust`
 //! exactly as the shell does, and no path (native, shell or shadow) writes an audit event.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

@@ -1,6 +1,11 @@
 //! Native `render` (spec 0058 E3 M6): what runs natively and what is handed to the TS (R39).
 //! `ENTRY` is the entry `crates/ported.json` lists (T17).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;

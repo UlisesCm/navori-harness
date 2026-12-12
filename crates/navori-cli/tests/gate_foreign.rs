@@ -2,6 +2,11 @@
 //! private log on disk), not recorded process calls. The destination repos are real `git init`
 //! checkouts registered in an isolated `HOME`; steps are stub scripts found through `PATH`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};

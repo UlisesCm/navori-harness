@@ -1,0 +1,21 @@
+# Every filesystem mutation goes through `navori_core::fs_write`, which raises the WROTE flag the
+# CLI's exit function reads (legacy-cut, design A2). `fs_write` itself and the exempted legacy
+# modules carry `#[allow(clippy::disallowed_methods)]`; test code is exempt as a whole.
+disallowed-methods = [
+    { path = "std::fs::write", reason = "use navori_core::fs_write::write" },
+    { path = "std::fs::rename", reason = "use navori_core::fs_write::rename" },
+    { path = "std::fs::remove_file", reason = "use navori_core::fs_write::remove_file" },
+    { path = "std::fs::remove_dir", reason = "use navori_core::fs_write::remove_dir" },
+    { path = "std::fs::remove_dir_all", reason = "use navori_core::fs_write::remove_dir_all" },
+    { path = "std::fs::create_dir", reason = "use navori_core::fs_write::create_dir" },
+    { path = "std::fs::create_dir_all", reason = "use navori_core::fs_write::create_dir_all" },
+    { path = "std::fs::copy", reason = "use navori_core::fs_write::copy" },
+    { path = "std::fs::set_permissions", reason = "use navori_core::fs_write::set_permissions" },
+    { path = "std::fs::hard_link", reason = "use navori_core::fs_write::hard_link" },
+    { path = "std::os::unix::fs::symlink", reason = "use navori_core::fs_write::symlink" },
+    { path = "std::fs::File::create", reason = "use navori_core::fs_write::create" },
+    { path = "std::fs::File::create_new", reason = "use navori_core::fs_write::create_new" },
+    { path = "std::fs::File::set_permissions", reason = "mutate through navori_core::fs_write" },
+    { path = "std::fs::File::set_len", reason = "mutate through navori_core::fs_write" },
+    { path = "std::fs::OpenOptions::open", reason = "use navori_core::fs_write::OpenWrite::open_write (File::open to read)" },
+]

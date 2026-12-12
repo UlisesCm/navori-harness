@@ -1,5 +1,14 @@
 //! `navori-rust`: parser, native command table and delegation to the TS CLI.
 
+// Test code builds its fixtures with `std::fs` directly; only shipped code goes through `fs_write`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )
+)]
+
 pub mod add;
 pub mod adopt;
 mod argv;
@@ -50,7 +59,17 @@ pub mod receipt_sign;
 pub mod receipt_usage;
 pub mod refresh;
 pub mod remove;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: render migrates after #2037/#2038/master land"
+)]
 pub mod render;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: render_all migrates after #2037/#2038/master land"
+)]
 pub mod render_all;
 pub mod retired_audit;
 pub mod scan;
@@ -60,6 +79,11 @@ pub mod shadow;
 pub mod spec;
 pub mod status;
 pub mod subagent_stop;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: sync migrates after #2037/#2038/master land"
+)]
 pub mod sync;
 pub mod tools;
 pub mod update;

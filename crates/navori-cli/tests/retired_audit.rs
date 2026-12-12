@@ -5,6 +5,11 @@
 //!
 //! Every run uses a scratch `HOME` and `NAVORI_AUDITS_ROOT` inside the scratch directory.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;

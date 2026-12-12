@@ -58,8 +58,8 @@ impl Host for SystemHost<'_> {
         if self.shadow {
             return Ok(());
         }
-        fs::create_dir_all(self.path(dir)).map_err(|e| thrown(&e))?;
-        fs::write(self.path(path), content).map_err(|e| thrown(&e))
+        navori_core::fs_write::create_dir_all(self.path(dir)).map_err(|e| thrown(&e))?;
+        navori_core::fs_write::write(self.path(path), content).map_err(|e| thrown(&e))
     }
 
     fn sentinel(&self, dir: &str, name: Option<&str>) -> Result<(), Failure> {
@@ -70,13 +70,14 @@ impl Host for SystemHost<'_> {
             if Some(other) == name {
                 continue;
             }
-            match fs::remove_file(self.path(&format!("{dir}/{other}"))) {
+            match navori_core::fs_write::remove_file(self.path(&format!("{dir}/{other}"))) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(thrown(&e)),
                 _ => {}
             }
         }
         if let Some(name) = name {
-            fs::write(self.path(&format!("{dir}/{name}")), "").map_err(|e| thrown(&e))?;
+            navori_core::fs_write::write(self.path(&format!("{dir}/{name}")), "")
+                .map_err(|e| thrown(&e))?;
         }
         Ok(())
     }

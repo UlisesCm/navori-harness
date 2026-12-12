@@ -1,5 +1,10 @@
 //! Executable shadow transport and safe failure contract (0057 R11/R12).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::cell::Cell;
 use std::error::Error;
 use std::ffi::OsString;

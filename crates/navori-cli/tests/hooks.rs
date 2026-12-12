@@ -1,5 +1,10 @@
 //! Native hook CLI entry and preflight contract (spec 0057 R12-R13).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

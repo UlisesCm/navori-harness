@@ -12,6 +12,7 @@
 //! the default disposition kills navori; the signal thread emulates that default
 //! (`emulate_default_handler`). Only `signal-hook`'s safe API is used (no `unsafe`).
 
+use crate::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
@@ -463,11 +464,11 @@ pub fn private_log(base: &Path, now: jiff::Timestamp) -> io::Result<PrivateLog> 
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(&path)
+        .open_write(&path)
     {
         Ok(file) => Ok(PrivateLog { dir, path, file }),
         Err(error) => {
-            let _ = fs::remove_dir(&dir);
+            let _ = crate::fs_write::remove_dir(&dir);
             Err(error)
         }
     }
@@ -497,7 +498,7 @@ pub fn prune_foreign_logs(base: &Path, keep: usize, own_uid: u32, skip: &Path) {
         .collect();
     dirs.sort_by_key(|dir| std::cmp::Reverse(dir.0));
     for (_, path) in dirs.into_iter().skip(keep) {
-        let _ = fs::remove_dir_all(path);
+        let _ = crate::fs_write::remove_dir_all(path);
     }
 }
 
@@ -840,7 +841,7 @@ fn quality_command(data: &JsValue, kind: &str) -> Result<Option<String>, ()> {
 fn append_log(path: &Path, text: &str) -> bool {
     OpenOptions::new()
         .append(true)
-        .open(path)
+        .open_write(path)
         .and_then(|mut file| file.write_all(text.as_bytes()))
         .is_ok()
 }
@@ -1035,7 +1036,7 @@ pub fn run_gate(req: &GateRun<'_>) -> GateOutcome {
             .write(true)
             .create_new(true)
             .mode(0o644)
-            .open(&log_path)
+            .open_write(&log_path)
     });
     let Ok(log) = opened else {
         // `ensureStateDirectory` and `openSync` throw uncaught.

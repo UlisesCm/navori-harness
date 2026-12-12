@@ -8,6 +8,11 @@
 //! and what it left on disk. The decoy TS CLI (`NAVORI_TS_CLI`) records its argv as well: a call
 //! to it there would be a delegation.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

@@ -7,6 +7,7 @@
 //! fsync, close and rename; on any failure the temporary is removed and the error is reported as
 //! `friendlyFsError` reports it.
 
+use crate::fs_write::OpenWrite as _;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -185,7 +186,7 @@ impl Fs for RealFs {
             .create(true)
             .truncate(true)
             .mode(mode)
-            .open(path)?;
+            .open_write(path)?;
         self.next += 1;
         self.open.insert(self.next, file);
         Ok(self.next)
@@ -207,7 +208,7 @@ impl Fs for RealFs {
     }
 
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::rename(from, to)
+        crate::fs_write::rename(from, to)
     }
 
     fn remove(&mut self, path: &Path, recursive: bool) -> io::Result<()> {
@@ -217,9 +218,9 @@ impl Fs for RealFs {
             Err(error) => return Err(error),
         };
         let result = if !meta.is_dir() {
-            std::fs::remove_file(path)
+            crate::fs_write::remove_file(path)
         } else if recursive {
-            std::fs::remove_dir_all(path)
+            crate::fs_write::remove_dir_all(path)
         } else {
             // `rmSync` on a directory without `recursive` throws `ERR_FS_EISDIR`.
             Err(io::Error::from_raw_os_error(errno::EISDIR))
@@ -231,15 +232,15 @@ impl Fs for RealFs {
     }
 
     fn mkdir_all(&mut self, path: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(path)
+        crate::fs_write::create_dir_all(path)
     }
 
     fn copy(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::copy(from, to).map(drop)
+        crate::fs_write::copy(from, to).map(drop)
     }
 
     fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        crate::fs_write::set_permissions(path, std::fs::Permissions::from_mode(mode))
     }
 
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -247,7 +248,7 @@ impl Fs for RealFs {
             .append(true)
             .create(true)
             .mode(0o666)
-            .open(path)?
+            .open_write(path)?
             .write_all(bytes)
     }
 
@@ -258,7 +259,7 @@ impl Fs for RealFs {
         }
         // `removeEmptyDirs` swallows every `rmdirSync` error: `ENOTEMPTY` means something of the
         // user's survived, anything else (EACCES, EBUSY…) means the directory is not ours to drop.
-        let _ = std::fs::remove_dir(path);
+        let _ = crate::fs_write::remove_dir(path);
         Ok(())
     }
 }

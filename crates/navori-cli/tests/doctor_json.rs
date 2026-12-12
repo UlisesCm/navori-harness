@@ -2,6 +2,11 @@
 //! (`NAVORI_TS_CLI` points nowhere, exit 69 if it were asked), every answer is native: the report,
 //! a compact error body, or a refusal / unmodeled body with its own exit code.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};

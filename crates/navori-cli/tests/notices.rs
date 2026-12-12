@@ -2,6 +2,11 @@
 //! notice before a command and answers the two private workers itself. The behavior is compared
 //! with the TS in `navori-oracle-tests/tests/notices_parity.rs`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

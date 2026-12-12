@@ -2,6 +2,11 @@
 //! run without a terminal and the delegations. A decoy TS CLI records any hand-off in `marker`.
 //! The questions with a terminal are the lib tests' (scripted) and the PTY acceptance's.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;

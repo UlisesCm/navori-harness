@@ -1,5 +1,14 @@
 //! Shared core of the navori Rust migration.
 
+// Test code builds its fixtures with `std::fs` directly; only shipped code goes through `fs_write`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )
+)]
+
 /// Internal prerelease of `navori-rust`, declared once in the workspace `Cargo.toml` (R25).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -24,6 +33,7 @@ pub mod content_identity;
 pub mod diagnose;
 pub mod diff;
 pub mod fs;
+pub mod fs_write;
 pub mod gate;
 pub mod handoff;
 pub mod heavy_lock;
@@ -41,13 +51,28 @@ pub mod posix;
 pub mod process;
 pub mod refresh;
 pub mod remove;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: render/codex/master code migrates after #2037/#2038/master land"
+)]
 pub mod render;
 pub mod semver;
 pub mod spec;
 pub mod state_files;
 pub mod state_root;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: sync migrates after #2037/#2038/master land"
+)]
 pub mod sync;
 pub mod tools;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: workspace migrates after #2037/#2038/master land"
+)]
 pub mod workspace;
 mod zod;
 

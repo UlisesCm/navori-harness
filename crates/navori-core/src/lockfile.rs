@@ -5,6 +5,7 @@
 //! the stale threshold is taken over by renaming it to a unique name (atomic: one racer wins) and
 //! deleting that; a contended lock is polled every 50 ms until the wait timeout.
 
+use crate::fs_write::OpenWrite as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -54,7 +55,7 @@ struct Held {
 impl Drop for Held {
     fn drop(&mut self) {
         drop(self.file.take());
-        let _ = fs::remove_file(&self.path);
+        let _ = crate::fs_write::remove_file(&self.path);
     }
 }
 
@@ -74,8 +75,8 @@ fn steal(path: &Path) -> io::Result<()> {
     let mut stolen = path.as_os_str().to_owned();
     stolen.push(format!(".{}.{millis}.stale", std::process::id()));
     let stolen = PathBuf::from(stolen);
-    fs::rename(path, &stolen)?;
-    let _ = fs::remove_file(&stolen);
+    crate::fs_write::rename(path, &stolen)?;
+    let _ = crate::fs_write::remove_file(&stolen);
     Ok(())
 }
 
@@ -94,7 +95,7 @@ pub fn with_file_lock<T>(
         match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(lock_path)
+            .open_write(lock_path)
         {
             Ok(mut file) => {
                 // Breadcrumb for stuck locks; the file's existence is what matters.

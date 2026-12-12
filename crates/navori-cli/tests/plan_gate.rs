@@ -3,6 +3,11 @@
 //! runs twice, with and without them, and must leave the same exit code, stdout, stderr and
 //! dispatch-marker state, without ever reaching the TS CLI (a stub that records its call).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::Write as _;
