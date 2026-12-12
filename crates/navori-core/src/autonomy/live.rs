@@ -414,7 +414,7 @@ impl Facts for Live<'_> {
         if sidecar.feature != feature || !approved {
             return Ok(ReviewState::NotApproved);
         }
-        let Ok(sealed) = check_sealed_evidence(&root, &sidecar) else {
+        let Ok(sealed) = check_sealed_evidence(&root, &sidecar, self.env) else {
             return missing("the sealed evidence cannot be verified".to_owned());
         };
         match sealed {
