@@ -426,6 +426,51 @@ fn claude_commands_never_hand_the_run_to_the_ts() -> TestResult {
     Ok(())
 }
 
+/// A `project.localSkills` id with no source under `.claude/skills/<id>/` is `missing`: with Claude
+/// and Codex together the render stays native (exit 0), names it once and writes no pointer; an id
+/// whose source exists is a pointer this port does not model, so it stops as unmodeled (69).
+#[test]
+fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
+    let dir = scratch("local-skill-missing")?;
+    let repo = dir.join("repo");
+    let home = dir.join("home");
+    let backups = dir.join("backups");
+    fs::create_dir_all(&repo)?;
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&backups)?;
+    fs::write(
+        repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","project":{"localSkills":["ghost"]}}"#,
+    )?;
+    let run = || {
+        Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(["render", "--dry-run"])
+            .current_dir(&repo)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", &home)
+            .env("NAVORI_BACKUP_ROOT", &backups)
+            .env("NO_COLOR", "1")
+            .stdin(Stdio::null())
+            .output()
+    };
+    let out = run()?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.matches("Project-local skill 'ghost'").count(),
+        1,
+        "{stdout}"
+    );
+    assert!(!repo.join(".agents/skills/ghost").exists());
+
+    let source = repo.join(".claude/skills/ghost");
+    fs::create_dir_all(&source)?;
+    fs::write(source.join("SKILL.md"), "---\nname: ghost\n---\n")?;
+    assert_eq!(run()?.status.code(), Some(69));
+    Ok(())
+}
+
 /// `refreshRepoName`'s pre-check: only an entry for this very repo under another name rewrites
 /// the registry; an absent, foreign or malformed registry never does.
 // Covers: R47

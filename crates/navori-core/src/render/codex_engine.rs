@@ -7,7 +7,7 @@
 //! its workspaces and the root dirs a previous hoist may have left, and, for a workspace under
 //! `root`, what it keeps (`codex_root_scope`).
 //!
-//! Not modeled, and delegated: `project.localSkills`, a plugin that declares `hooks` (enabled or
+//! Not modeled, and delegated: a `project.localSkills` id whose source exists (`emit`, `foreign`), a plugin that declares `hooks` (enabled or
 //! disabled), a plugin script on disk navori does not own untouched, and the cases each piece
 //! module names.
 
@@ -45,6 +45,7 @@ use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
 use crate::render::harness_plan::{HarnessPlan, resolve_harness_plan};
 use crate::render::library_skills::unknown_libraries;
+use crate::render::local_skill_pointer::local_skill_source_rel;
 use crate::render::managed_file::RenderManagedFileInput;
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
@@ -207,7 +208,13 @@ fn prepare<'a>(
     {
         return Err(CodexDelegate);
     }
-    if !strings(get(&config, "project").and_then(|p| get(p, "localSkills"))).is_empty() {
+    // A declared local skill whose source is absent is `missing` (R11): no pointer, any earlier
+    // one pruned as an orphan, and `render` (not this engine) names it. One whose source exists
+    // would be `emit` or `foreign`, which this port does not model.
+    if strings(get(&config, "project").and_then(|p| get(p, "localSkills")))
+        .iter()
+        .any(|id| local_skill_source_rel(view, id).is_some())
+    {
         return Err(CodexDelegate);
     }
     let mut warnings: Vec<String> = enabled
