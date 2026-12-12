@@ -439,10 +439,13 @@ fn errors_and_consumed_receipts_read_the_same() {
 fn a_behind_branch_and_a_missing_target_fail_the_same() {
     let t = checkout(Origin::None, false, false);
     t.git(&["checkout", "-q", "main"]);
-    t.write("m.txt", b"m");
+    // main touches a file the branch also changes: behind on both sides (a base advance that
+    // touches nothing of the branch is the declared divergence `base-advance-neutral`, below).
+    t.write("a.txt", b"main\n");
     t.git(&["add", "-A"]);
     t.git(&["commit", "-q", "-m", "m"]);
     t.git(&["checkout", "-q", "feat"]);
+    dirty(&t);
     let (behind, _) = same(&t, &sign());
     assert!(
         behind.stdout.contains("branch is behind main"),
@@ -470,10 +473,11 @@ fn a_local_origin_is_fetched_like_the_ts_does() {
     let t = checkout(Origin::Local, false, false);
     dirty(&t);
     same(&t, &sign());
-    // Another clone advances origin/main: the fetch makes the branch behind.
+    // Another clone advances origin/main over a file the branch changes: the fetch makes the
+    // branch behind on both sides.
     let other = t.base.join("other");
     git_in(&t.base, &["clone", "-q", "origin.git", "other"]);
-    fs::write(other.join("n.txt"), "n").expect("write");
+    fs::write(other.join("a.txt"), "other\n").expect("write");
     git_in(&other, &["add", "-A"]);
     git_in(&other, &["commit", "-q", "-m", "n"]);
     git_in(&other, &["push", "-q", "origin", "main"]);
@@ -489,6 +493,34 @@ fn a_local_origin_is_fetched_like_the_ts_does() {
     );
     undo();
     same_with(&t, &sign(), &undo);
+}
+
+// Divergence: base-advance-neutral
+#[test]
+fn a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt() {
+    let t = checkout(Origin::None, false, false);
+    dirty(&t);
+    t.git(&["checkout", "-q", "-b", "next", "main"]);
+    t.write("m.txt", b"m");
+    t.git(&["add", "m.txt"]);
+    t.git(&["commit", "-q", "-m", "m"]);
+    t.git(&["checkout", "-q", "main"]);
+    t.git(&["merge", "-q", "--ff-only", "next"]);
+    t.git(&["checkout", "-q", "feat"]);
+    let theirs = ts(&t, &sign());
+    assert!(
+        theirs.stdout.contains("branch is behind main"),
+        "{}",
+        theirs.stdout
+    );
+    let before = files(&t);
+    let ours = rust(&t, &sign()).expect("Rust answers natively");
+    if support::declared("base-advance-neutral") {
+        assert_eq!((ours.code, ours.stdout.as_str()), (0, "OK\n"), "{ours:?}");
+    } else {
+        assert_eq!(ours, theirs);
+        assert_eq!(files(&t), before);
+    }
 }
 
 #[test]
