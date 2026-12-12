@@ -99,13 +99,18 @@ describe("dist-probe", () => {
 
     // F45: a permanent delegation entry when there is one, else a subcommand nobody ports
     expect(probe.delegationProbe([])).toEqual(["__navori-dist-probe"]);
-    expect(probe.delegationProbe([{ path: ["codex", "trust"] }])).toEqual([
-      "codex",
-      "trust",
-      "--help",
-    ]);
-    // the real list probes the permanently delegated `master` subtree
-    expect(probe.delegationProbe()).toEqual(["master", "mode", "--help"]);
+    expect(
+      probe.delegationProbe([{ path: ["codex", "trust"], subtree: true, reason: "delegated" }]),
+    ).toEqual(["codex", "trust", "--help"]);
+    // retired entries (answered by retired.rs) and flag-only entries never reach the TS
+    expect(
+      probe.delegationProbe([
+        { path: ["audit"], subtree: true, reason: "audit retirado: lo responde retired.rs" },
+        { path: ["doctor"], flags: ["json"], reason: "doctor --json" },
+      ]),
+    ).toEqual(["__navori-dist-probe"]);
+    // the real list has no delegated subtree left: the probe is a subcommand nobody ports
+    expect(probe.delegationProbe()).toEqual(["__navori-dist-probe"]);
 
     // the hook runs under Node's directory and the system's, never a package manager's tools
     expect(probe.hookPath("/opt/node/bin/node")).toBe(
