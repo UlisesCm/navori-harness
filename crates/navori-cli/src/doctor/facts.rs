@@ -55,6 +55,7 @@ use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
 use navori_core::diagnose::operational_tools::{
     CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
 };
+use navori_core::diagnose::provenance_probes::run_provenance_probes;
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -274,6 +275,9 @@ impl Facts {
         let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
         let stale_harness = scan_stale_harness(root, config, env).ok()?;
         let workspace_full_harness = scan_workspace_full_harness(config);
+        // `buildDoctorProvenance` runs on the text report too: its child processes are repeated, its
+        // results (only `--json` prints them) dropped.
+        run_provenance_probes(&host, cwd);
         let flat_skills = scan_flat_skills(root, &home()?, env).ok()?;
         let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
         let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
