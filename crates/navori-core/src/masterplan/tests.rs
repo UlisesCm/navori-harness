@@ -161,6 +161,7 @@ fn an_unmerged_mark_warns_after_three_days() {
     );
 }
 
+// Divergence: master-state-reads
 #[test]
 fn marks_outside_the_local_and_origin_branches_do_not_count() {
     let repo = Repo::new();
@@ -175,6 +176,7 @@ fn marks_outside_the_local_and_origin_branches_do_not_count() {
     assert_eq!(state.slices[1].state, SliceState::Pendiente);
 }
 
+// Divergence: master-state-reads
 #[test]
 fn a_branch_name_that_is_a_refspec_is_refused_before_git_runs() {
     let repo = Repo::new();
@@ -261,6 +263,7 @@ fn line(id: &str, verdict: &str, commit: &str, extra: &str) -> String {
     )
 }
 
+// Divergence: master-state-reads
 #[test]
 fn the_log_is_the_descendant_of_the_local_and_the_remote_branch() {
     let repo = Repo::new();
@@ -313,6 +316,7 @@ fn the_log_is_the_descendant_of_the_local_and_the_remote_branch() {
     assert!(error.0.contains("perderías los veredictos"), "{error}");
 }
 
+// Divergence: master-state-reads
 #[test]
 fn an_absent_log_is_empty_but_an_unreadable_one_is_an_error() {
     let repo = Repo::new();

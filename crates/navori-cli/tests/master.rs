@@ -383,6 +383,7 @@ fn an_invalid_batch_records_nothing() {
     );
 }
 
+// Divergence: master-verdicts-fail-closed
 #[test]
 fn a_verdict_needs_the_user_flag_the_master_plan_flag_and_a_plain_argv() {
     let world = World::new(PLAN, CONFIG);
@@ -568,6 +569,7 @@ fn an_unpublished_verdict_is_read_by_status_and_published_with_the_next_one() {
     assert_eq!(world.remote_log().len(), 2);
 }
 
+// Divergence: master-state-reads
 #[test]
 fn a_branch_that_is_a_refspec_is_refused_before_git_touches_a_ref() {
     let plan = PLAN.replace(
@@ -589,6 +591,7 @@ fn a_branch_that_is_a_refspec_is_refused_before_git_touches_a_ref() {
     assert_eq!(git(&a, &["rev-parse", "work"]), before);
 }
 
+// Divergence: master-verdicts-fail-closed
 #[test]
 fn an_unreadable_log_stops_the_verdict_instead_of_hiding_the_earlier_ones() {
     let world = World::new(PLAN, CONFIG);
@@ -716,6 +719,7 @@ fn the_wip_gate_reads_the_base_and_counts_the_marks_of_the_pr() {
     );
 }
 
+// Divergence: master-errors-one-line
 #[test]
 fn without_a_plan_status_and_check_say_how_to_create_one() {
     let world = World::new(PLAN, CONFIG);
@@ -730,6 +734,7 @@ fn without_a_plan_status_and_check_say_how_to_create_one() {
     );
 }
 
+// Divergence: master-help-surface
 #[test]
 fn the_group_answers_help_and_unknown_commands_itself() {
     let world = World::new(PLAN, CONFIG);
@@ -875,6 +880,7 @@ fn migrate_write_creates_the_plan_turns_the_flag_on_and_renders() {
     assert!(a.join("specs/_master/01-demo/parts.json").exists());
 }
 
+// Divergence: master-migrate-tolerant
 #[test]
 fn migrate_write_again_finishes_a_pending_step_and_never_overwrites() {
     let (_world, a, _sha) = v1_repo(CANONICAL);
@@ -948,6 +954,7 @@ fn migrate_write_stops_before_the_plan_when_the_flag_cannot_be_written() {
     assert!(plan_file(&a).exists());
 }
 
+// Divergence: master-migrate-tolerant
 #[test]
 fn migrate_refuses_to_write_through_a_symlink() {
     let (_world, a, _sha) = v1_repo(CANONICAL);
@@ -970,6 +977,7 @@ fn migrate_refuses_to_write_through_a_symlink() {
     );
 }
 
+// Divergence: master-migrate-tolerant
 #[test]
 fn migrate_warns_about_codex_only_when_the_flag_turns_on() {
     let (_world, a, _sha) = v1_repo(CANONICAL_CODEX);
@@ -1044,6 +1052,7 @@ fn migrate_reads_a_deliveries_stage_and_suggests_its_acceptances() {
     );
 }
 
+// Divergence: master-migrate-tolerant
 #[test]
 fn migrate_rescues_a_registry_with_an_orphan_folder_and_names_what_it_cannot_do() {
     let (_world, a, _sha) = v1_repo(CANONICAL);
@@ -1156,6 +1165,7 @@ fn init_creates_the_plan_and_the_flag_then_keeps_it() {
     );
 }
 
+// Divergence: master-errors-one-line
 #[test]
 fn init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry() {
     let (_world, a, _sha) = v1_repo(CANONICAL);
@@ -1274,6 +1284,7 @@ fn no_argv_of_the_master_group_reaches_the_ts() {
     );
 }
 
+// Divergence: master-help-surface
 #[test]
 fn the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing() {
     let bin = Bin::new();

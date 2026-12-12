@@ -2367,6 +2367,13 @@ fn drift_row(d: &DriftReport, td: Doctor, update: &str) -> String {
 mod tests {
     use super::*;
 
+    // Divergence: master-v1-registry-doctor-note
+    #[test]
+    fn the_v1_master_stage_note_points_to_migrate_in_both_languages() {
+        assert!(master_migrate_note(Lang::Es).contains("navori master migrate"));
+        assert!(master_migrate_note(Lang::En).contains("navori master migrate"));
+    }
+
     // Covers: R76
     #[test]
     fn the_js_launcher_note_survives_a_delegated_doctor() {

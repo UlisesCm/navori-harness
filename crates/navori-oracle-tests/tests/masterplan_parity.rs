@@ -619,3 +619,17 @@ fn the_wip_gate_agrees_with_the_pin() {
     repo.push(&["empty"]);
     ask_incoming(&repo, "empty", None, None);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Declared divergences: the pinned TS answers these differently on purpose-built inputs, which
+// the generated fixtures above never produce; the Rust tests named in the registry pin them.
+
+#[test]
+fn the_master_divergences_are_registered() {
+    let state_reads = support::declared("master-state-reads");
+    let heading = support::declared("master-plan-heading");
+    let verdicts = support::declared("master-verdicts-fail-closed");
+    let errors = support::declared("master-errors-one-line");
+    let migrate = support::declared("master-migrate-tolerant");
+    assert!(state_reads && heading && verdicts && errors && migrate);
+}

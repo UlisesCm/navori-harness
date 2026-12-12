@@ -514,6 +514,7 @@ mod tests {
         );
     }
 
+    // Divergence: master-plan-heading
     #[test]
     fn headings_lose_accents_and_backticks() {
         let sections = sections("## `Aceptación`\nx\n## SLICES \ny\n");

@@ -8,59 +8,8 @@
 //!
 //! # DIVERGENCES
 //!
-//! Declared differences from the pinned TS, in the order `scripts/js/rust-oracle/divergences.json`
-//! will list them (P6 moves them there):
-//!
-//! - **D1** an unreadable log or config is one line naming the file, exit 1; the pin prints a
-//!   stack trace (also exit 1).
-//! - **D2** `accept` / `reject` fail when the log branch exists and cannot be read; the pin takes
-//!   it for empty (`accept.ts` `linesAt`) and publishes a record without the earlier verdicts.
-//! - **D6** no token is accepted between `master` and `accept` / `reject` (`master -x accept`,
-//!   `master --cwd=. accept`): exit 1, nothing read or written. citty would run them, and the
-//!   confirmation hook only recognizes the adjacent form.
-//! - **D7** without `PLAN.md`, `status` and `check` exit 1 naming `navori master init <slug>`
-//!   (the v1 flow they used to fall back to is gone); `status --line` exits 1 silently.
-//! - **D9** `master --help` lists the six native subcommands; `check` no longer declares
-//!   `--stage`, `--part`, `--fit` or `--json`, and the group no longer says "v1 read-only".
-//! - **D10** the warnings `readConfig` prints on stderr (retired or unknown keys) are not
-//!   repeated by `master`.
-//! - **B1(1)** `accept` / `reject` need `harness.masterPlan: true` (the hook that asks for the
-//!   user's confirmation only exists with the flag): exit 1 naming `navori master init`.
-//! - **C1** a branch of `PLAN.md` is validated (`git check-ref-format --branch` plus a refusal
-//!   list) and handed to git as an explicit, fully qualified refspec after `--`; the pin passes
-//!   the raw text as a `git fetch` argument, where a value like `+refs/heads/a:refs/heads/b`
-//!   rewrites a local branch.
-//! - **C2** `status` and `check` fetch `navori/acceptance` too, and read the descendant of the
-//!   local and the remote ref (the pin reads the local one first, hiding other people's
-//!   verdicts); when they diverge the read fails closed naming both.
-//! - **C3** an absent ref and a ref whose `git show` fails are different: the second is an error
-//!   (the pin reads both as an empty log).
-//! - **C4** `--no-fetch` stays for parity; the report adds `aviso: sin fetch: refs locales`.
-//! - **C8** marks are read from `refs/heads/*` and `refs/remotes/origin/*`, not from `--all`
-//!   (no stash, no other remotes); a git timeout fails closed.
-//! - **Refs** every ref the state reads is spelled in full (`refs/remotes/origin/<b>`), so a
-//!   local branch named `origin/<b>` cannot shadow it.
-//! - **Heading** `\p{Diacritic}` also strips ``^`´¨¯·¸`` from headings, as the pin does; the
-//!   rest of that property (spacing modifier letters) is not reproduced.
-//! - **D3** `migrate` puts the slice table into the template literally; the pin's
-//!   `replace(…, "$1${table}")` reads `$&` and friends inside an outcome.
-//! - **D4** `migrate` reads v1 with a tolerant reader (`core::masterplan::v1`): it checks only the
-//!   fields it uses, so a document the pin rejects over another field can be rescued; a folder
-//!   with no entry (or an entry with no folder) is a warning, not an error. Unknown versions and
-//!   two active stages still fail.
-//! - **D5** `init` fails naming `_master/index.json` when it exists and cannot be read; the pin
-//!   took it for "no stage" and went on.
-//! - **D8** `init` and `migrate --write` re-render natively; a repo the native render cannot plan
-//!   is an error naming `navori render --apply`, never a delegate to the TS.
-//! - **C5** `migrate --write` turns the flag on first, writes the plan last and atomically, then
-//!   renders; running it again with the plan it would write finishes the pending step (exit 0).
-//!   A hand-formatted config still gets the plan written, as the message says.
-//! - **C6** turning the flag on in a repo with the `codex` engine prints
-//!   `aviso: Codex: corre \`navori codex trust\``, from `init` and `migrate --write`.
-//! - **Symlinks** `init` and `migrate --write` refuse (`symlink_metadata`) when `PLAN.md` or its
-//!   folder is a symlink.
-//! - **Stage** `migrate --stage` takes decimal forms only (`Number("0x10")` would give 16).
-//! - **Wip** a `WIP:` beyond 2^53 loses the digits JS keeps no better.
+//! Declared differences from the pinned TS live in `scripts/js/rust-oracle/divergences.json`
+//! (the `master-*` entries, #2040), each pinned by the Rust tests it names.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

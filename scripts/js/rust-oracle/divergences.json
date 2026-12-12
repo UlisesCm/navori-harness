@@ -433,5 +433,113 @@
       "crates/navori-cli/src/codex_approval.rs::an_open_stdin_is_answered_at_the_outer_deadline"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "master-state-reads",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "navori validates a plan branch (git check-ref-format --branch plus a refusal list) and hands it to git as an explicit, fully qualified refspec after --. status and check also fetch navori/acceptance and read the descendant of the local and the remote ref; when they diverge the read fails closed naming both. An absent ref and a ref whose git show fails are different: the second is an error. Marks come from refs/heads/* and refs/remotes/origin/*, every ref is spelled in full, a git timeout fails closed, and --no-fetch adds the line `aviso: sin fetch: refs locales`.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/masterplan/tests.rs::a_branch_name_that_is_a_refspec_is_refused_before_git_runs",
+      "crates/navori-core/src/masterplan/tests.rs::the_log_is_the_descendant_of_the_local_and_the_remote_branch",
+      "crates/navori-core/src/masterplan/tests.rs::an_absent_log_is_empty_but_an_unreadable_one_is_an_error",
+      "crates/navori-core/src/masterplan/tests.rs::marks_outside_the_local_and_origin_branches_do_not_count",
+      "crates/navori-cli/tests/master.rs::a_branch_that_is_a_refspec_is_refused_before_git_touches_a_ref"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-plan-heading",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "Plan headings lose accents and the diacritics the pin also strips (the grave, the acute, the diaeresis, the macron, the middle dot and the cedilla); the rest of the Unicode Diacritic property (spacing modifier letters) is not reproduced.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/masterplan/plan.rs::headings_lose_accents_and_backticks"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-verdicts-fail-closed",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "accept and reject need harness.masterPlan: true (exit 1 naming navori master init) and no token between master and the verb: any other form exits 1 with nothing read or written. When the acceptance log branch exists and cannot be read, the verdict stops with one line naming the cause instead of publishing a record without the earlier verdicts.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::a_verdict_needs_the_user_flag_the_master_plan_flag_and_a_plain_argv",
+      "crates/navori-cli/tests/master.rs::an_unreadable_log_stops_the_verdict_instead_of_hiding_the_earlier_ones"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-errors-one-line",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "An unreadable log, config or _master/index.json is one line naming the file, exit 1. Without a plan file, status and check exit 1 naming navori master init <slug> (status --line exits 1 silently). The warnings readConfig prints on stderr are not repeated by master.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::without_a_plan_status_and_check_say_how_to_create_one",
+      "crates/navori-cli/tests/master.rs::init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-migrate-tolerant",
+    "ref": "#2040",
+    "introducedBy": "ae1b85a02ba1ab655f1eb80fc456a2715f7c7cc8",
+    "reason": "migrate puts the slice table into the template literally and reads v1 with a tolerant reader that checks only the fields it uses; a folder without entry (or an entry without folder) is a warning. migrate --write enables the flag first, writes the plan last and atomically, then renders natively; running it again finishes the pending step. It refuses symlinked plan files or folders, takes decimal --stage values only, and names the codex trust step when the flag turns on in a repo with the codex engine.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::migrate_rescues_a_registry_with_an_orphan_folder_and_names_what_it_cannot_do",
+      "crates/navori-cli/tests/master.rs::migrate_write_again_finishes_a_pending_step_and_never_overwrites",
+      "crates/navori-cli/tests/master.rs::migrate_refuses_to_write_through_a_symlink",
+      "crates/navori-cli/tests/master.rs::migrate_warns_about_codex_only_when_the_flag_turns_on"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-help-surface",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "master --help lists the six native subcommands (init, migrate, status, check, accept, reject); check no longer declares --stage, --part, --fit or --json, and the group no longer says v1 read-only. The retired v1 subcommands exit 1 naming their replacement.",
+    "kind": "cli",
+    "cases": {
+      "surface:master_--help": "sha256:6f21a3e8969d39024740353917d642e23276d9ce7e47a2a0ec5a80a4ddc3d47d"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::the_group_answers_help_and_unknown_commands_itself",
+      "crates/navori-cli/tests/master.rs::the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-v1-registry-doctor-note",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "doctor warns when a v1 master-plan stage has no plan file (or its registry cannot be read) and points to navori master migrate; the pinned TS has no such note.",
+    "kind": "cli",
+    "cases": {
+      "doctor:master-v1-registry-note": "sha256:4af1bf6b9f9cea97eeab8e0152dc883f97ad92797c7fc3b3ebb578effaebe9ca"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/doctor.rs::the_v1_master_stage_note_points_to_migrate_in_both_languages"
+    ],
+    "rustOnly": true
   }
 ]
