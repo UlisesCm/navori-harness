@@ -1239,3 +1239,27 @@ mod tests {
         assert!(!datetime_offset("2026-11-01T00:00:00+02:60"));
     }
 }
+
+/// `recordRejections(root, feature)` as the gate runs it outside an acknowledgement: appends the
+/// current review's rejection to `workplan_<feature>.gate.jsonl` when it is new (through `fs`),
+/// and returns the active rejection timestamps.
+///
+/// # Errors
+/// [`Stop::Message`] with the text the TS throws, [`Stop::Unmodeled`] where the answer depends on
+/// something this port does not reproduce.
+pub fn record_for_gate(
+    fs: &mut dyn crate::fs::Fs,
+    cwd: &str,
+    state: &str,
+    feature: &str,
+    now: &str,
+) -> R<Vec<String>> {
+    let paths = Paths {
+        cwd: cwd.to_owned(),
+        state: state.to_owned(),
+    };
+    let mut view = View::default();
+    let history = record_rejections(&mut view, &paths, feature, now)?;
+    apply(fs, &view.writes).map_err(|_| Stop::Unmodeled)?;
+    Ok(history.active)
+}

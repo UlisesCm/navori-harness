@@ -68,6 +68,7 @@ pub mod state_root;
 )]
 pub mod sync;
 pub mod tools;
+pub mod v8_json;
 // legacy-cut P6: migrated after #2037/#2038/master land
 #[allow(
     clippy::disallowed_methods,

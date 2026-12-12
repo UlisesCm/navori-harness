@@ -455,3 +455,159 @@ pub fn check_workplan(raw: &JsValue, feature: &str, project: &ProjectContext) ->
     });
     verdict.unwrap_or(Checked::NeedsTs)
 }
+
+/// What `checkWorkplan(raw, { cwd, feature })` reports, with the findings the gate prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckReport {
+    /// `ok`, with the workplan's `level` and `feature`.
+    Ok {
+        /// The declared level.
+        level: u8,
+        /// The declared feature.
+        feature: String,
+    },
+    /// Not ok: `(rule, message)` per finding, in the TS's order.
+    Failed(Vec<(String, String)>),
+    /// A schema failure (zod's text), a `source` projection, a lone surrogate or evidence notes:
+    /// Rust does not reproduce the TS's output for it.
+    NeedsTs,
+}
+
+/// [`check_workplan`] that also names each finding (`checkStructural` and `checkLevel`).
+#[must_use]
+pub fn check_workplan_report(
+    raw: &JsValue,
+    feature: &str,
+    project: &ProjectContext,
+) -> CheckReport {
+    let Parsed::Valid(plan) = parse_workplan(raw) else {
+        return CheckReport::NeedsTs;
+    };
+    let mut findings: Vec<(String, String)> = Vec::new();
+    let mut add = |rule: &str, message: String| findings.push((rule.to_owned(), message));
+    if plan.feature != feature {
+        add(
+            "feature-mismatch",
+            format!("workplan feature \"{}\" is not \"{feature}\"", plan.feature),
+        );
+    }
+    if let Some((path, verdict)) = &plan.solution
+        && verdict == "BLOCKED"
+    {
+        add(
+            "solution-blocked",
+            format!("solution {path} has verdict BLOCKED"),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for c in &plan.acceptance {
+        if !seen.insert(c.id.as_str()) {
+            add(
+                "acceptance-duplicate-id",
+                format!("acceptance id {} is declared more than once", c.id),
+            );
+        }
+    }
+    for c in &plan.acceptance {
+        if js_trim(&c.command).is_empty() {
+            add(
+                "acceptance-command",
+                format!("{} is missing a command", c.id),
+            );
+        }
+        if js_trim(&c.expected).is_empty() {
+            add(
+                "acceptance-expected",
+                format!("{} is missing expected output", c.id),
+            );
+        }
+        match parse_expected(&c.expected) {
+            None => return CheckReport::NeedsTs,
+            Some(Expected::Invalid(reason)) => {
+                add("acceptance-expected-invalid", format!("{}: {reason}", c.id));
+            }
+            Some(Expected::NeedsJs) => {
+                if crate::plan::expected::matches_compiles(&c.expected) != Some(true) {
+                    return CheckReport::NeedsTs;
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    for (id, _) in &plan.progress {
+        if !seen.contains(id.as_str()) {
+            add(
+                "progress-unknown-id",
+                format!("progress references unknown id {id}"),
+            );
+        }
+    }
+    for (name, ids) in plan.phases.as_deref().unwrap_or_default() {
+        for id in ids {
+            if !seen.contains(id.as_str()) {
+                add(
+                    "phase-unknown-id",
+                    format!("phase \"{name}\" references unknown id {id}"),
+                );
+            }
+        }
+    }
+    if plan.level >= 2 {
+        if plan.solution.is_none() {
+            add(
+                "level2-solution",
+                "level 2 requires a solution section".to_owned(),
+            );
+        }
+        if plan.phases.as_ref().is_none_or(Vec::is_empty) {
+            add(
+                "level2-phases",
+                "level 2 requires at least one phase".to_owned(),
+            );
+        }
+        if plan.risks.as_ref().is_none_or(Vec::is_empty) {
+            add(
+                "level2-risks",
+                "level 2 requires at least one risk with rollback".to_owned(),
+            );
+        }
+    }
+    let input = ClassifyInput {
+        files: plan.file_paths(),
+        critical_paths: project.critical_paths.clone().unwrap_or_default(),
+        local_skill_ids: project
+            .local_skill_ids
+            .as_ref()
+            .map(|ids| ids.iter().cloned().collect()),
+        ..declared_flags_from_signals(&plan.signals)
+    };
+    let Some(recomputed) = classify(&input).map(|r| r.level) else {
+        return CheckReport::NeedsTs;
+    };
+    let expected = plan.classification_level.max(recomputed);
+    if expected > plan.level {
+        let winner = if recomputed > plan.classification_level {
+            format!("recomputed level {recomputed}")
+        } else {
+            format!("embedded level {}", plan.classification_level)
+        };
+        add(
+            "level-below-classification",
+            format!(
+                "declared level {} is below classify's level {expected} ({winner})",
+                plan.level
+            ),
+        );
+    }
+    if findings.is_empty() {
+        return CheckReport::Ok {
+            level: plan.level,
+            feature: plan.feature.clone(),
+        };
+    }
+    // `formatCheckResult` appends evidence warnings after the findings: not reproduced.
+    if plan.progress.iter().any(|(_, status)| status == "cumplido") {
+        return CheckReport::NeedsTs;
+    }
+    CheckReport::Failed(findings)
+}

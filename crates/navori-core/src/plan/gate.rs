@@ -18,7 +18,7 @@ use regex::Regex;
 use crate::config::{self, Config};
 use crate::js_json::{self, JsValue};
 use crate::js_re::{DOT, non_ws, ws};
-use crate::plan::check::{Checked, ProjectContext, check_workplan};
+use crate::plan::check::{CheckReport, ProjectContext, check_workplan_report};
 use crate::plan::classify::{
     ClassifyInput, classify, declared_flags_from_signals, matches_critical_paths,
     normalize_repo_path,
@@ -121,7 +121,6 @@ struct Patterns {
     dispatch_file: Regex,
     verify_tail: Regex,
     verify_head: Regex,
-    final_verdict: Regex,
     receipt: Regex,
     created_at: Regex,
 }
@@ -143,7 +142,6 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
         dispatch_file: Regex::new(r"^dispatch_([a-z0-9][a-z0-9._-]*)\.json$").ok()?,
         verify_head: Regex::new(&format!("^verify:{s}+")).ok()?,
         verify_tail: Regex::new(&format!("^{s}+(?:→|->){s}+({ns}{DOT}*)$")).ok()?,
-        final_verdict: Regex::new(&format!(r"\*\*Final verdict:\*\*{s}*([A-Z_]+)")).ok()?,
         receipt: Regex::new(&format!(r"^# navori-receipt v[0-9]+ feature=({ns}+)")).ok()?,
         created_at: Regex::new(
             r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?(?:(Z)|([+-])([0-9]{2}):([0-9]{2}))$",
@@ -270,8 +268,13 @@ fn read_draft_signals(path: &Path) -> R<Option<Vec<String>>> {
     let Some(text) = read_snapshot(path)? else {
         return delegate("workplan vanished");
     };
-    let Some(raw) = js_json::parse(&text) else {
-        return delegate("workplan JSON error message");
+    let raw = match js_json::parse_checked(&text) {
+        Ok(raw) => raw,
+        // A file the TS cannot parse keeps blocking `nivel-0:`, like a full workplan.
+        Err(js_json::ParseFailure::Invalid(_)) => return Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("workplan JSON the port cannot model");
+        }
     };
     match workplan_draft_signals(&raw) {
         Some(signals) => Ok(signals),
@@ -537,9 +540,13 @@ fn read_dispatch(
         let content = read_snapshot(&file)?;
         let json = match &content {
             None => JsValue::Undefined,
-            Some(text) => match js_json::parse(text) {
-                Some(value) => value,
-                None => return delegate("dispatch JSON outside the ported model"),
+            Some(text) => match js_json::parse_checked(text) {
+                Ok(value) => value,
+                // `JSON.parse` threw: the TS goes on with `undefined`, which no schema accepts.
+                Err(js_json::ParseFailure::Invalid(_)) => JsValue::Undefined,
+                Err(js_json::ParseFailure::Unmodeled) => {
+                    return delegate("dispatch JSON outside the ported model");
+                }
             },
         };
         if let (Some(session), JsValue::Object(o)) = (session, &json) {
@@ -693,62 +700,62 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
 // ---------------------------------------------------------------------------------------------
 // Escalation: only the "no rejection on record" fast path is native.
 
-/// `evaluateEscalation(...) === null` without writing, or delegation when the history, the
-/// review's last verdict or any escalation state could change the answer or append a line.
-fn no_rejections(root: &StateRoot, feature: &str, ctx: &Context<'_>, p: &Patterns) -> R<()> {
-    let log = root.artifact(&format!("workplan_{feature}.gate.jsonl"))?;
-    match fs::metadata(&log) {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        _ => return delegate("rejection history present"),
-    }
-    let review = root.artifact(&format!("review_{feature}.md"))?;
-    if let Some(text) = read_snapshot(&review)? {
-        let last = p
-            .final_verdict
-            .captures_iter(&text)
-            .last()
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_owned());
-        if last.as_deref() == Some("CHANGES_REQUESTED") {
-            return delegate("review requests changes");
-        }
-    }
-    let handoffs = resolve_state_root(
+/// `evaluateEscalation(root, feature, level, ...) ?? ALLOW`: records the current review's
+/// rejection in the gate log (through [`crate::fs_write`]), then allows below two rejections. At
+/// two or more, a level under 2 needs a solution and its challenge written after the latest
+/// rejection pair; level 2 and above bind an acknowledgement, which this port does not model.
+fn no_rejections(
+    root: &StateRoot,
+    feature: &str,
+    level: u8,
+    _ctx: &Context<'_>,
+    _p: &Patterns,
+) -> R<()> {
+    let now = crate::handoff::review::iso_now();
+    let mut fs = crate::fs::RealFs::default();
+    let active = match crate::plan::escalation::record_for_gate(
+        &mut fs,
         &root.cwd.to_string_lossy(),
+        &root.path.to_string_lossy(),
         feature,
-        Some(NEUTRAL_DIR),
-        ctx,
-        p,
-    )?;
-    if !exists(&handoffs.path) {
+        &now,
+    ) {
+        Ok(active) => active,
+        Err(crate::plan::escalation::Stop::Message(message)) => return deny(message),
+        Err(crate::plan::escalation::Stop::Unmodeled) => {
+            return delegate("rejection history the port does not model");
+        }
+    };
+    let rejections = active.len();
+    if rejections < 2 {
         return Ok(());
     }
-    let Ok(entries) = fs::read_dir(&handoffs.path) else {
-        return delegate("unreadable escalation directory");
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return delegate("unreadable escalation directory");
+    if level >= 2 {
+        return delegate("escalation acknowledgement");
+    }
+    let pair = active
+        .get(2 * (rejections / 2) - 1)
+        .and_then(|ts| iso_date_ms(ts));
+    let is_fresh = |path: &Path| -> bool {
+        let Ok(meta) = fs::metadata(path) else {
+            return false;
         };
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("escalation_") && !is_private_temporary(&name) {
-            return delegate("escalation state present");
-        }
+        let Some(pair) = pair else {
+            return true;
+        };
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|d| d.as_secs_f64() * 1000.0 >= pair)
+    };
+    let solution = root.artifact(&format!("solution_{feature}.md"))?;
+    let challenge = root.artifact(&format!("solution_review_{feature}.md"))?;
+    if !is_fresh(&solution) || !is_fresh(&challenge) {
+        return deny(format!(
+            "feature \"{feature}\" has {rejections} recorded CHANGES_REQUESTED — produce a NEW solution_{feature}.md and its challenge (solution_review_{feature}.md), written after the latest rejection pair, before the next dispatch, skill `plan-advanced`."
+        ));
     }
     Ok(())
-}
-
-/// `^escalation_private_[a-f0-9-]{36}\.tmp$`.
-fn is_private_temporary(name: &str) -> bool {
-    name.strip_prefix("escalation_private_")
-        .and_then(|rest| rest.strip_suffix(".tmp"))
-        .is_some_and(|id| {
-            id.len() == 36
-                && id
-                    .bytes()
-                    .all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9' | b'-'))
-        })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -840,7 +847,12 @@ fn evaluate_nivel0(
         ));
     };
     match parse_expected(&expected) {
-        None | Some(Expected::NeedsJs) => return delegate("matches: needs a JS RegExp"),
+        None => return delegate("expected clause the port cannot parse"),
+        Some(Expected::NeedsJs)
+            if crate::plan::expected::matches_compiles(&expected) != Some(true) =>
+        {
+            return delegate("matches: needs a JS RegExp");
+        }
         Some(Expected::Invalid(reason)) => {
             return deny(format!(
                 "`nivel-0:` invalid structured expected — {reason}."
@@ -894,7 +906,7 @@ fn evaluate_nivel0(
             result.level, result.score
         ));
     }
-    no_rejections(&root, feature, ctx, p)
+    no_rejections(&root, feature, 0, ctx, p)
 }
 
 /// `evaluateWorkplan`.
@@ -926,19 +938,38 @@ fn evaluate_workplan(
     if let Some(files) = ack {
         files.push((path.to_string_lossy().into_owned(), Some(text.clone())));
     }
-    let Some(raw) = js_json::parse(&text) else {
-        return delegate("workplan JSON error message");
+    let raw = match js_json::parse_checked(&text) {
+        Ok(raw) => raw,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            let Some(message) = crate::v8_json::error_message(&text) else {
+                return delegate("workplan JSON error message");
+            };
+            return deny(format!(
+                "{} is not valid JSON ({message}) — fix it and run `navori plan check {feature}`.",
+                path.display()
+            ));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("workplan JSON the port cannot model");
+        }
     };
     let project = ProjectContext {
         critical_paths: config_strings(config, "project", "criticalPaths"),
         local_skill_ids: config_strings(config, "project", "localSkills"),
     };
-    let Checked::Ok {
-        level,
-        feature: declared,
-    } = check_workplan(&raw, feature, &project)
-    else {
-        return delegate("workplan check fails");
+    let (level, declared) = match check_workplan_report(&raw, feature, &project) {
+        CheckReport::Ok { level, feature } => (level, feature),
+        CheckReport::Failed(findings) => {
+            let lines: Vec<String> = findings
+                .iter()
+                .map(|(rule, message)| format!("{rule}: {message}"))
+                .collect();
+            return deny(format!(
+                "`navori plan check {feature}` fails:\n{}\nFix it, then re-run `navori plan check {feature}` — skill `plan-simple`/`plan-advanced`.",
+                lines.join("\n")
+            ));
+        }
+        CheckReport::NeedsTs => return delegate("workplan check output the port cannot model"),
     };
     // `checkLevel` re-reads the config through `projectClassifyContext`, warnings included.
     warnings.extend(config.warnings.iter().cloned());
@@ -951,7 +982,7 @@ fn evaluate_workplan(
         return deny("workplan feature does not match opening");
     }
     if !acknowledging {
-        no_rejections(root, feature, ctx, p)?;
+        no_rejections(root, feature, level, ctx, p)?;
     }
     Ok(level)
 }
@@ -1173,12 +1204,18 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
     let Ok(text) = std::str::from_utf8(stdin) else {
         return delegate("stdin is not UTF-8");
     };
-    // An unparsable payload (UNREADABLE_PAYLOAD) is rare, and js_json cannot tell it from JSON
-    // it does not model: both go to the TS.
-    let Some(raw) = js_json::parse(text) else {
-        return delegate("payload is not JSON the port models");
+    // `UNREADABLE_PAYLOAD`: text `JSON.parse` rejects. A text only this parser rejects is not
+    // that, and stops unmodeled.
+    let (raw, parsed) = match js_json::parse_checked(text) {
+        Ok(raw) => {
+            let parsed = parse_payload(&raw, force_codex)?;
+            (raw, parsed)
+        }
+        Err(js_json::ParseFailure::Invalid(_)) => (JsValue::Null, Err("payload is not valid JSON")),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("payload is not JSON the port models");
+        }
     };
-    let parsed = parse_payload(&raw, force_codex)?;
     if let Ok(payload) = &parsed {
         // JS and Rust case mappings agree on ASCII; any other role goes to the TS.
         if !payload.role.as_deref().unwrap_or("").is_ascii() {
