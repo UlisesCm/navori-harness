@@ -328,7 +328,7 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     }
     // The TS re-verifies what it just wrote and refuses with the failed check's message. A
     // throw it does not word itself (zod, filesystem) keeps the generic one.
-    match review_gate_check(&ready.root, &ready.stamp, Some(req.target)) {
+    match review_gate_check(&ready.root, &ready.stamp, Some(req.target), req.host.env) {
         Ok(Ok(_)) => Reviewed::Done(done),
         Ok(Err(Some(message))) => say(&message),
         _ => say("gate run does not match this review"),

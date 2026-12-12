@@ -503,9 +503,10 @@ pub fn seal_review(req: &Request<'_>, nonce: &str) -> Result<Seal, Unmodeled> {
             Err(message) => return Ok(Seal::Error(caught(&message))),
             // A reservation a failed gate left, or a run that does not verify: its message is
             // the TS's (zod, ENOENT, ...), so the TS answers.
-            Ok(path) if Path::new(&path).exists() => {
-                Some(review_gate_digest(&root, &stamp, Some(req.target))?.ok_or(Unmodeled)?)
-            }
+            Ok(path) if Path::new(&path).exists() => Some(
+                review_gate_digest(&root, &stamp, Some(req.target), req.host.env)?
+                    .ok_or(Unmodeled)?,
+            ),
             Ok(_) => None,
         }
     } else {
@@ -759,7 +760,7 @@ mod tests {
     }
 
     use super::test_repo::{DIR, Repo};
-    use crate::handoff::review_evidence::review_evidence_warning;
+    use crate::handoff::review_evidence::{gate_run_follows_stamp, review_evidence_warning};
     use crate::process::RealRunner;
 
     fn request<'a>(repo: &'a Repo) -> Request<'a> {
@@ -885,6 +886,44 @@ mod tests {
         repo.advance_dev("c.txt", "dev\n");
         std::fs::write(format!("{}/new.txt", repo.cwd), "new\n").expect("new file");
         assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_seal_refuses_a_rewritten_publish_set_after_the_pr_changed() {
+        let repo = Repo::new("rewritten-publish");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        std::fs::write(format!("{}/a.txt", repo.cwd), "edited after begin\n").expect("edit");
+        // The publish file is rewritten to describe the edited PR: it no longer proves anything.
+        let now = crate::content_identity::publish_set(
+            std::path::Path::new(&repo.cwd),
+            &repo.env,
+            "origin/main",
+        )
+        .expect("publish set");
+        let file = format!("{}/{DIR}/review_f.{nonce}.publish.json", repo.cwd);
+        std::fs::write(
+            &file,
+            super::line(super::publish_value(&nonce, &now)).expect("line"),
+        )
+        .expect("rewrite");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_gate_run_of_another_fingerprint_does_not_follow_the_stamp() {
+        let repo = Repo::new("gate-fingerprint");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        let root = resolve_state_root(&repo.cwd, &repo.cwd, "f", Some(DIR)).expect("root");
+        let stamp = read_stamp(&root, "f", &nonce)
+            .expect("modeled")
+            .expect("stamp");
+        let mut run = stamp.shape.identity.clone();
+        run.base = Some(repo.git(&["rev-parse", "origin/main"]));
+        assert!(gate_run_follows_stamp(&repo.cwd, &repo.env, &stamp, &run));
+        run.fingerprint = "0".repeat(64);
+        assert!(!gate_run_follows_stamp(&repo.cwd, &repo.env, &stamp, &run));
     }
 
     #[test]

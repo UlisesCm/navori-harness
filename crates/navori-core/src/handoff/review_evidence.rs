@@ -145,7 +145,7 @@ pub(super) fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
 }
 
 /// Whether `current` is a neutral advance of the base the stamp recorded (#2025): same gate and
-/// inputs, a new base that descends from the old one, and a publish set equal to the stamped one
+/// inputs, the same content fingerprint (only the base moved), a new base that descends from the old one, and a publish set equal to the stamped one
 /// that the advance did not touch (see [`content_identity::neutral_advance`]). A stamp without a
 /// publish set never is: it keeps the exact comparison.
 // Declared limit: a semantic clash without a shared file passes; dev's CI after the merge covers
@@ -160,7 +160,8 @@ pub(super) fn neutral_advance_of(
     let (Some(from), Some(to), Some(publish)) = (&then.base, &current.base, &stamp.publish) else {
         return false;
     };
-    then.gate == current.gate
+    then.fingerprint == current.fingerprint
+        && then.gate == current.gate
         && then.inputs == current.inputs
         && content_identity::neutral_advance(Path::new(cwd), env, from, to, publish)
 }
@@ -183,9 +184,14 @@ fn evidence_follows_stamp(stamp: &Stamp, evidence: &Evidence) -> bool {
     }
 }
 
-/// The gate run is of the stamp's identity, or of its neutral advance: same gate and inputs and a
-/// base that descends from the stamp's (the run itself checked the rest when it started).
-fn gate_run_follows_stamp(cwd: &str, stamp: &Stamp, run: &IdentityFields) -> bool {
+/// The gate run is of the stamp's identity, or of its neutral advance: same fingerprint, gate and
+/// inputs and a base that descends from the stamp's (the run itself checked the rest when it started).
+pub(super) fn gate_run_follows_stamp(
+    cwd: &str,
+    env: &Env,
+    stamp: &Stamp,
+    run: &IdentityFields,
+) -> bool {
     let then = &stamp.shape.identity;
     if same_identity(then, run) {
         return true;
@@ -193,11 +199,11 @@ fn gate_run_follows_stamp(cwd: &str, stamp: &Stamp, run: &IdentityFields) -> boo
     let (Some(from), Some(to)) = (&then.base, &run.base) else {
         return false;
     };
-    let env: Vec<_> = std::env::vars_os().collect();
-    then.gate == run.gate
+    then.fingerprint == run.fingerprint
+        && then.gate == run.gate
         && then.inputs == run.inputs
         && stamp.publish.is_some()
-        && content_identity::is_strict_ancestor(Path::new(cwd), &env, from, to)
+        && content_identity::is_strict_ancestor(Path::new(cwd), env, from, to)
 }
 
 /// `IdentityShape`, parsed: the identity, `head`, `startedAt`, `reviewer` and `ownership`.
@@ -500,8 +506,9 @@ pub(super) fn review_gate_digest(
     root: &StateRoot,
     stamp: &Stamp,
     target: Option<&str>,
+    env: &Env,
 ) -> Result<Option<String>, Unmodeled> {
-    Ok(review_gate_check(root, stamp, target)?.ok())
+    Ok(review_gate_check(root, stamp, target, env)?.ok())
 }
 
 /// [`review_gate_digest`] with the message the TS throws: `Err(Some(message))` for the three
@@ -510,6 +517,7 @@ pub(super) fn review_gate_check(
     root: &StateRoot,
     stamp: &Stamp,
     target: Option<&str>,
+    env: &Env,
 ) -> Result<Result<String, Option<String>>, Unmodeled> {
     let mismatch = || Ok(Err(Some("gate run does not match this review".to_owned())));
     let path = artifact(
@@ -534,7 +542,7 @@ pub(super) fn review_gate_check(
         || run.cwd != root.cwd
         || Some(&run.target) != stamp.target.as_ref()
         || target.is_some_and(|t| run.target != t)
-        || !gate_run_follows_stamp(&root.cwd, stamp, &run.identity)
+        || !gate_run_follows_stamp(&root.cwd, env, stamp, &run.identity)
         || run.started_at < stamp.shape.started_at
         || run.finished_at < run.started_at
         || run.finished_at > now
@@ -571,7 +579,7 @@ pub(super) fn review_gate_check(
         .rsplit('\n')
         .next()
         .unwrap_or_default();
-    let sentinel = crate::gate::cache::pass_sentinel("full", &run.identity.fingerprint);
+    let sentinel = crate::gate::cache::pass_sentinel("full", &stamp.shape.identity.fingerprint);
     if sha256(&log) != run.log_hash || last != sentinel {
         return Ok(Err(Some(
             "gate log is missing, changed or incomplete".to_owned(),
@@ -680,6 +688,7 @@ impl SealedCheck {
 pub fn check_sealed_evidence(
     root: &StateRoot,
     sidecar: &Sidecar,
+    env: &Env,
 ) -> Result<SealedCheck, Unmodeled> {
     let invalid = Ok(SealedCheck::Failed("invalid"));
     let Some(raw) = &sidecar.evidence else {
@@ -718,7 +727,7 @@ pub fn check_sealed_evidence(
         return invalid;
     }
     if let Some(gate_run) = &evidence.gate_run
-        && review_gate_digest(root, &stamp, None)?.as_ref() != Some(gate_run)
+        && review_gate_digest(root, &stamp, None, env)?.as_ref() != Some(gate_run)
     {
         return invalid;
     }
@@ -825,7 +834,7 @@ pub fn correlate_review(
     options: Option<&EvidenceOptions<'_>>,
     env: &Env,
 ) -> Result<Correlation, Unmodeled> {
-    let (status, evidence) = match check_sealed_evidence(root, sidecar)? {
+    let (status, evidence) = match check_sealed_evidence(root, sidecar, env)? {
         SealedCheck::Failed(status) => {
             return Ok(Correlation {
                 correlation: status,
@@ -940,7 +949,7 @@ pub fn review_evidence_warning(
             (found.correlation, "correlated", found.differs)
         }
         None => (
-            check_sealed_evidence(root, &sidecar)?.status(),
+            check_sealed_evidence(root, &sidecar, env)?.status(),
             "sealed",
             Vec::new(),
         ),

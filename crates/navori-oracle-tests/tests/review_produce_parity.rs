@@ -691,7 +691,7 @@ fn verify(t: &Tree, who: &Who) -> (Value, (String, String)) {
         .as_ref()
         .and_then(parse_sidecar)
         .expect("sidecar parses");
-    let status = match check_sealed_evidence(&root, &sidecar).expect("modeled") {
+    let status = match check_sealed_evidence(&root, &sidecar, &env).expect("modeled") {
         SealedCheck::Failed(status) | SealedCheck::Verified(status, ..) => status.to_owned(),
     };
     let options = EvidenceOptions {
