@@ -57,6 +57,15 @@ pub fn check_review_handoff(
     target_from_stamp: bool,
     env: &Env,
 ) -> Result<ReviewCheck, Unmodeled> {
+    // `Date.parse` is NaN for a text of letters and spaces only; any other non-ISO text may not be.
+    if let Some(text) =
+        since.filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic() || b == b' '))
+    {
+        return Ok(ReviewCheck::Failures(vec![(
+            "fresh",
+            format!("--since \"{text}\" is not a date"),
+        )]));
+    }
     let since_ms = since.map(|s| iso_utc_ms(s).ok_or(Unmodeled)).transpose()?;
     let path = |name: String| match artifact_path(root, &name) {
         Ok(path) => Ok(Ok(path)),
@@ -84,11 +93,26 @@ pub fn check_review_handoff(
         failures.push(("exists", format!("{json_path} not found")));
         return Ok(ReviewCheck::Failures(failures));
     };
-    let value = js_json::parse(&raw).ok_or(Unmodeled)?;
+    let value = match js_json::parse_checked(&raw) {
+        Ok(value) => value,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            failures.push(("parse", format!("{json_path} does not parse as JSON")));
+            return Ok(ReviewCheck::Failures(failures));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => return Err(Unmodeled),
+    };
     if super::ownership::has_lone_surrogate(&value) {
         return Err(Unmodeled);
     }
-    let sidecar = parse_sidecar(&value).ok_or(Unmodeled)?;
+    let Some(sidecar) = parse_sidecar(&value) else {
+        return match super::review::sidecar_issues(&value) {
+            Some(issues) if !issues.is_empty() => {
+                failures.push(("parse", issues.join("; ")));
+                Ok(ReviewCheck::Failures(failures))
+            }
+            _ => Err(Unmodeled),
+        };
+    };
     if sidecar.feature != feature {
         failures.push((
             "feature",

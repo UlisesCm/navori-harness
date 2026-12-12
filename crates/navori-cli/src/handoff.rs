@@ -417,10 +417,10 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "begin-parallel" => (&BEGIN, Row::Begin),
         "complete-parallel" => (&COMPLETE, Row::Complete),
         "finalize-parallel" => (&FINALIZE, Row::Finalize),
-        name if row != Row::Group
-            || PROTOTYPE_KEYS.contains(&name)
-            || HANDOFF.sub_commands.iter().any(|(sub, _)| *sub == name) =>
-        {
+        name if row == Row::Group && PROTOTYPE_KEYS.contains(&name) => {
+            return Some(Output::default().emit());
+        }
+        name if row != Row::Group || HANDOFF.sub_commands.iter().any(|(sub, _)| *sub == name) => {
             return None;
         }
         name => {
@@ -569,6 +569,15 @@ fn realpath(path: &str) -> Option<Option<String>> {
     match std::fs::canonicalize(path) {
         Ok(real) => real.to_str().map(|s| Some(s.to_owned())),
         Err(_) => Some(None),
+    }
+}
+
+/// An error the TS lets escape as an uncaught exception: its message on stderr, exit 1.
+fn thrown(message: &str) -> Output {
+    Output {
+        stdout: String::new(),
+        stderr: format!("Error: {message}\n"),
+        code: 1,
     }
 }
 
@@ -805,8 +814,25 @@ fn check_base(
             .push(("exists", format!("{path} not found")));
         return Some(result.settle());
     };
-    // A JSON or zod failure prints V8's or zod's text: the TS's.
-    let data = implementation::parse(&js_json::parse(&raw)?)?;
+    let value = match js_json::parse_checked(&raw) {
+        Ok(value) => value,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            let message = navori_core::v8_json::error_message(&raw)?;
+            result
+                .failures
+                .push(("parse", format!("{path} does not parse as JSON: {message}")));
+            return Some(result.settle());
+        }
+        Err(js_json::ParseFailure::Unmodeled) => return None,
+    };
+    let Some(data) = implementation::parse(&value) else {
+        let issues = implementation::parse_issues(&value)?;
+        if issues.is_empty() {
+            return None;
+        }
+        result.failures.push(("parse", issues.join("; ")));
+        return Some(result.settle());
+    };
     if data.feature != feature {
         result.failures.push((
             "feature",
@@ -892,12 +918,21 @@ fn check(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<
         _ => "orchestrator",
     };
     let cwd = options.get("cwd").unwrap_or(process_cwd);
-    // An uncaught throw in the TS: its stack trace is the TS's.
-    let root =
-        state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir")).ok()?;
+    // An uncaught throw in the TS: its message on stderr and exit 1 (the stack trace is the TS's).
+    let root = match state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir"))
+    {
+        Ok(root) => root,
+        Err(Refusal::Message(message)) => return Some(thrown(&message)),
+        Err(Refusal::Unmodeled) => return None,
+    };
     // `readConfig` twice: for `scribeOwnsMarkdown` (a failure is caught) and in
     // `resolveReceiptOptions` (a failure throws). Only a config both accept stays native.
-    let config = read_config(&root.cwd)??;
+    let Some(config) = read_config(&root.cwd)? else {
+        let path = format!("{}/navori.config.json", root.cwd);
+        return Some(thrown(&format!(
+            "Cannot read {path}: ENOENT: no such file or directory, open '{path}'"
+        )));
+    };
     let mut out = Output::default();
     print_warnings(&mut out, &config);
     print_warnings(&mut out, &config);
@@ -923,10 +958,6 @@ fn check(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<
         )?
     } else if options.parallel {
         let failure = if consumer == "scribe" && !legacy {
-            // `bindings` reads the config again: its warnings would print once more per read.
-            if !config.warnings.is_empty() {
-                return None;
-            }
             let ctx = navori_core::handoff::parallel::Context {
                 root: &root,
                 feature,
@@ -939,8 +970,20 @@ fn check(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<
                 now: "",
             };
             match navori_core::handoff::parallel::check(&ctx)? {
-                navori_core::handoff::parallel::Planned::Error(message) => Some(message),
-                navori_core::handoff::parallel::Planned::Done { .. } => None,
+                // `bindings` reads the config again, printing its warnings once more per read; a
+                // stop on a missing file is known to have read it only for the two reads above.
+                navori_core::handoff::parallel::Planned::Error(message)
+                    if config.warnings.is_empty() || message.starts_with("ENOENT:") =>
+                {
+                    Some(message)
+                }
+                navori_core::handoff::parallel::Planned::Error(_) => return None,
+                navori_core::handoff::parallel::Planned::Done { .. } => {
+                    if !config.warnings.is_empty() {
+                        return None;
+                    }
+                    None
+                }
             }
         } else {
             Some("parallel check requires --for scribe, target and scribeOwnsMarkdown".to_owned())
@@ -973,13 +1016,6 @@ fn check(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<
 
 // ---------------------------------------------------------------------------------------------
 // parallel producers
-
-/// The config `bindings` reads on every call: one that prints warnings would print them once
-/// per read, a count this port does not track.
-fn quiet_config(root: &StateRoot) -> Option<Config> {
-    let config = read_config(&root.cwd)??;
-    config.warnings.is_empty().then_some(config)
-}
 
 /// `projectClassifyContext(cwd)` for a config already read.
 fn project(config: &Config) -> Option<navori_core::plan::check::ProjectContext> {
@@ -1037,7 +1073,7 @@ fn producer(
     let root =
         state_files::resolve_state_root(process_cwd, process_cwd, feature, options.get("dir"))
             .ok()?;
-    let config = quiet_config(&root)?;
+    let config = read_config(&root.cwd)??;
     let (target, _) = receipt_target_gate(&config, options.get("target"))?;
     let env = navori_core::plan::evidence::process_env();
     let uuid = navori_core::atomic::random_uuid().ok()?;
@@ -1096,6 +1132,13 @@ fn producer(
         ),
         _ => (parallel::finalize(&ctx)?, "finalized"),
     };
+    // `bindings` reads the config on every call, printing its warnings each time; only a stop
+    // on a missing request or run file is known to have read it once.
+    if !config.warnings.is_empty()
+        && !matches!(&planned, Planned::Error(message) if message.starts_with("ENOENT:"))
+    {
+        return None;
+    }
     let result = match planned {
         Planned::Error(message) => Err(message),
         Planned::Done {
@@ -1237,7 +1280,23 @@ fn render_handoff(
             root.dir
         )));
     };
-    let data = implementation::parse(&js_json::parse(&raw)?)?;
+    let value = match js_json::parse_checked(&raw) {
+        Ok(value) => value,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            return Some(Err(format!("impl_{feature}.json is not valid JSON")));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => return None,
+    };
+    let Some(data) = implementation::parse(&value) else {
+        let issues = implementation::parse_issues(&value)?;
+        if issues.is_empty() {
+            return None;
+        }
+        return Some(Err(format!(
+            "impl_{feature}.json is invalid: {}",
+            issues.join("; ")
+        )));
+    };
     if data.feature != feature {
         return Some(Err(format!(
             "impl_{feature}.json belongs to feature \"{}\", not \"{feature}\"",
@@ -1335,7 +1394,28 @@ fn log_review_result(
             &format!("write {name} next to review_{feature}.md and re-run"),
         ));
     };
-    let sidecar = review::parse_sidecar(&js_json::parse(&raw)?)?;
+    let value = match js_json::parse_checked(&raw) {
+        Ok(value) => value,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            return Some(reject(
+                &format!("{name} is not valid JSON"),
+                "the log only accepts structured records",
+                "fix the JSON syntax",
+            ));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => return None,
+    };
+    let Some(sidecar) = review::parse_sidecar(&value) else {
+        let issues = review::sidecar_issues(&value)?;
+        if issues.is_empty() {
+            return None;
+        }
+        return Some(reject(
+            &format!("{name} failed validation: {}", issues.join("; ")),
+            "each finding needs category, severity, score (0-100) and file",
+            "correct the listed fields and re-run",
+        ));
+    };
     if sidecar.feature != feature {
         return Some(reject(
             &format!(
