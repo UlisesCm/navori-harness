@@ -325,3 +325,34 @@ export function managedHash(body: string): string {
   const normalized = body.replace(/\r\n?/g, "\n").trimEnd();
   return createHash("sha1").update(normalized).digest("hex").slice(0, 8);
 }
+
+/**
+ * A managed block in the exact bytes the render writes it: start marker with the body hash,
+ * the body with trailing whitespace trimmed, end marker.
+ *
+ * @param id The block id.
+ * @param body The managed body.
+ * @param version The navori version the marker records.
+ * @param style `html` for Markdown, `shell` for `.sh`, `.toml` and `.gitignore`.
+ * @returns The block, newline-terminated.
+ */
+export function managedSection(
+  id: string,
+  body: string,
+  version: string,
+  style: "html" | "shell" = "html",
+): string {
+  const attrs = `id="${id}" hash="${managedHash(body)}" version="${version}" source="@navori/core"`;
+  const text = `${body.replace(/\r\n?/g, "\n").trimEnd()}\n`;
+  return style === "html"
+    ? `<!-- navori:managed ${attrs} -->\n${text}<!-- /navori:managed id="${id}" -->\n`
+    : `# navori:managed start ${attrs}\n${text}# navori:managed end id="${id}"\n`;
+}
+
+/** The version of this checkout's CLI package, the one its managed markers record. */
+export function cliVersion(): string {
+  const manifest = JSON.parse(
+    readFileSync(join(import.meta.dirname, "../../../package.json"), "utf-8"),
+  ) as { version: string };
+  return manifest.version;
+}
