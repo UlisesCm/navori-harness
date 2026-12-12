@@ -231,11 +231,28 @@ fn manifest(id: &str, skill: &str) -> Option<String> {
     Some(format!("{}\n", JsValue::Object(doc).stringify(Some(2))?))
 }
 
+/// V8's message for a config whose text `JSON.parse` rejects; `None` for any other reason the
+/// config is not modeled.
+fn invalid_json_message(config_path: &str) -> Option<String> {
+    let text = String::from_utf8(std::fs::read(config_path).ok()?).ok()?;
+    match navori_core::js_json::parse_checked(&text) {
+        Err(navori_core::js_json::ParseFailure::Invalid(_)) => {
+            navori_core::v8_json::error_message(&text)
+        }
+        _ => None,
+    }
+}
+
 fn init(id: &str, cwd: &str) -> Option<Output> {
     let config_path = format!("{cwd}/navori.config.json");
     // `repoLang`: a config `readConfig` rejects reads as Spanish, but one Rust does not model is
     // the TS's.
-    let first = read_config(cwd)?;
+    // A config that is not JSON reads as absent for the language (`repoLang` catches), and the
+    // second read, after the scaffold is written, throws uncaught.
+    let (first, invalid_json) = match read_config(cwd) {
+        Some(first) => (first, None),
+        None => (None, Some(invalid_json_message(&config_path)?)),
+    };
     let lang = first.as_ref().map_or(Lang::resolve(None), |c| c.lang());
     let es = lang == Lang::Es;
     let mut clack = Clack::default();
@@ -322,6 +339,13 @@ fn init(id: &str, cwd: &str) -> Option<Output> {
         Symbol::Bar,
         &format!("  · {id}.json\n  · managed/stack.md\n  · skills/{skill}.md"),
     );
+    if let Some(message) = invalid_json {
+        clack.out.stderr.push_str(&format!(
+            "Error: Invalid JSON in {config_path}: {message}\n"
+        ));
+        clack.out.code = 1;
+        return Some(clack.out);
+    }
     match (rewrite, &first) {
         (Some(text), Some(config)) => {
             for warning in &config.warnings {
