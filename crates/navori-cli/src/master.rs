@@ -780,6 +780,7 @@ fn rerender(cwd: &Path) -> std::result::Result<String, String> {
     let config = read_config(cwd).map_err(|e| e.0)?;
     let options = crate::init::render_options();
     if navori_core::diagnose::health::existing_workspaces(cwd, &config.data).is_err()
+        || navori_core::diagnose::health::render_refuses_workspaces(cwd, &config.data)
         || plan_render(&DiskView(cwd), &config, cwd, &options).is_err()
     {
         return Err(text::RENDER_NOT_PLANNABLE.to_owned());

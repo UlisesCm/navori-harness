@@ -373,8 +373,11 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// `countRenderStatuses` except `unchanged` and the `*-skipped` refusals. `None` when the native
 /// render delegates (its subset excludes every `ok: false` result), so the caller delegates too.
 pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
-    // A workspace path that is a regular file: the TS render refuses (`null`), so delegate.
     navori_core::diagnose::health::existing_workspaces(cwd, &config.data).ok()?;
+    // A workspace path that is a regular file: the TS render refuses (`null`).
+    if navori_core::diagnose::health::render_refuses_workspaces(cwd, &config.data) {
+        return None;
+    }
     // `runRender(cwd, { dryRun: true })` visits every declared workspace.
     let options = RenderOptions {
         workspaces: WorkspaceMode::Full,
@@ -397,6 +400,12 @@ pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
 /// With Codex among the engines the dry run ends in `appendCodexTrustHint`, which throws when
 /// `CODEX_HOME` is relative (or the home directory unusable): the pending count is then unknown.
 pub(crate) fn pending_changes_or_unknown(cwd: &Path, config: &Config) -> Option<Option<usize>> {
+    if navori_core::diagnose::health::existing_workspaces(cwd, &config.data).is_err() {
+        return None;
+    }
+    if navori_core::diagnose::health::render_refuses_workspaces(cwd, &config.data) {
+        return Some(None);
+    }
     if configured_engines(&config.data)
         .iter()
         .any(|e| e == "codex")

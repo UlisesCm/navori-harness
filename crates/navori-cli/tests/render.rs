@@ -1048,6 +1048,24 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     Ok(())
 }
 
+/// A workspace path that is a regular file: the TS render refuses it, so `status` degrades the
+/// pending count to unknown (exit 0) instead of stopping.
+#[test]
+fn status_survives_a_workspace_path_that_is_a_regular_file() -> TestResult {
+    let fixture = Fixture::rendered("status-ws-file")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"web","path":"apps/web"}],"workspaceHarness":"minimal"}}"#,
+    )?;
+    fs::create_dir_all(fixture.repo.join("apps"))?;
+    fs::write(fixture.repo.join("apps/web"), "not a directory\n")?;
+    let out = fixture.run(&["status"], &[("NO_COLOR", "1")])?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(69), "{stderr}");
+    assert!(!out.stdout.is_empty());
+    Ok(())
+}
+
 /// `render` resolves `TERM=linux` itself: native, with the ASCII glyphs and no Unicode ones.
 #[test]
 fn render_with_term_linux_stays_native_with_ascii_glyphs() -> TestResult {
