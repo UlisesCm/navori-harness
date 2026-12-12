@@ -214,6 +214,9 @@ causes! {
     AutonomyGroup => "autonomy-group",
     /// `status` with an argv or repo this version does not read.
     Status => "status",
+    /// `status` over a Codex home `config.toml` that this crate's TOML parser and the TS's may read
+    /// differently (invalid, or valid for one only). Stops for P9 to decide.
+    StatusCodexHomeConfig => "status-codex-home-config",
     /// `director` reached through its group node with a subcommand whose own entry is missing.
     DirectorGroup => "director-group",
     /// `director queue` reached with a subcommand whose own entry is missing.
@@ -481,6 +484,7 @@ mod tests {
                 "backup-prune",
                 "autonomy-group",
                 "status",
+                "status-codex-home-config",
                 "director-group",
                 "director-queue",
                 "preset-init",

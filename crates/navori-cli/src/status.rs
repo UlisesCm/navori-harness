@@ -23,6 +23,7 @@ use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use navori_core::config::Config;
 use navori_core::diagnose::distribution::{
@@ -41,17 +42,30 @@ use navori_core::render::plugins::load_enabled_plugins;
 use crate::backup::parse_leaf;
 use crate::clack::{Clack, paint, stdout_colors, width};
 use crate::native_io::{Output, json_line, member, number, object, read_config, string};
-use crate::render::pending_changes;
+use crate::render::pending_changes_or_unknown;
 use crate::{NativeCall, Outcome};
 
 /// Columns clack wraps a note's message at (`getColumns()` of a non-TTY minus 6).
 const NOTE_COLUMNS: usize = 74;
 
+/// Raised when the health verdict stopped over a Codex home `config.toml` (see
+/// [`CauseId::StatusCodexHomeConfig`]); the process runs one `status`, so a flag is enough.
+static CODEX_HOME_CONFIG_STOP: AtomicBool = AtomicBool::new(false);
+
 /// `navori status`. On a terminal the notes wrap at the fixed [`NOTE_COLUMNS`] (74), not at the
 /// terminal width.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Unmodeled(CauseId::Status), Outcome::Exit)
+    run_args(call.args).map_or_else(
+        || {
+            Outcome::Unmodeled(if CODEX_HOME_CONFIG_STOP.load(Ordering::Relaxed) {
+                CauseId::StatusCodexHomeConfig
+            } else {
+                CauseId::Status
+            })
+        },
+        Outcome::Exit,
+    )
 }
 
 fn run_args(args: &[OsString]) -> Option<ExitCode> {
@@ -235,14 +249,24 @@ fn status(cwd: &str, json: bool) -> Option<Output> {
     let claude_md_exists = root.join("CLAUDE.md").exists();
     let plugins = load_enabled_plugins(member(Some(&config.data), "plugins")).ok()?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let verdict = compute_health_verdict(root, &config, &plugins, &RealRunner, &env).ok()?;
+    let Ok(verdict) = compute_health_verdict(root, &config, &plugins, &RealRunner, &env) else {
+        // Node reads the machine `config.toml` with `smol-toml`; a file this crate's parser
+        // rejects or accepts differently is the one stop of the verdict that names a cause.
+        let codex = navori_core::diagnose::health::configured_engines(&config.data)
+            .is_some_and(|engines| engines.iter().any(|e| e == "codex"));
+        let file = navori_core::render::codex_trust::default_codex_home_config_path();
+        if codex && file.is_some_and(|path| path.exists()) {
+            CODEX_HOME_CONFIG_STOP.store(true, Ordering::Relaxed);
+        }
+        return None;
+    };
     let known = known_drift_sources(&plugins.loaded);
     let drifts = scan_managed_drift(root, &config, &known, navori_core::STAMP_VERSION).ok()?;
     let distribution = scan_distribution(root, &config.data, &RealRunner, &env).ok()?;
     // `computeRenderPending`: the dry run only happens with `CLAUDE.md`, and a native render that
-    // would delegate makes the whole command delegate.
+    // would delegate makes the whole command delegate; one the TS throws on (`CODEX_HOME`) is `null`.
     let render_pending = if claude_md_exists {
-        Some(pending_changes(root, &config)?)
+        pending_changes_or_unknown(root, &config)?
     } else {
         None
     };

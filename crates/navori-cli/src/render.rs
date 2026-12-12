@@ -391,6 +391,22 @@ pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
     )
 }
 
+/// [`pending_changes`] as `computeRenderPending` answers it: `Some(None)` where the TS dry run
+/// throws and the caller degrades (`null`), `None` where the native render declines.
+///
+/// With Codex among the engines the dry run ends in `appendCodexTrustHint`, which throws when
+/// `CODEX_HOME` is relative (or the home directory unusable): the pending count is then unknown.
+pub(crate) fn pending_changes_or_unknown(cwd: &Path, config: &Config) -> Option<Option<usize>> {
+    if configured_engines(&config.data)
+        .iter()
+        .any(|e| e == "codex")
+        && navori_core::render::codex_trust::default_codex_home_config_path().is_none()
+    {
+        return Some(None);
+    }
+    pending_changes(cwd, config).map(Some)
+}
+
 /// What an apply printed besides the report: the error that stopped it, or the stderr of
 /// `recordHarnessVersionIfWritten`.
 ///

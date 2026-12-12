@@ -1017,6 +1017,37 @@ fn status_with_term_linux_stops_unmodeled_unless_json() -> TestResult {
     Ok(())
 }
 
+/// `status` of a rendered Claude+Codex repo stays native where the TS dry run degrades to an
+/// unknown pending count (a relative `CODEX_HOME`) or reads a broken model catalog as empty; a
+/// Codex home `config.toml` the two TOML parsers may read differently stops with its own cause.
+#[test]
+fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> TestResult {
+    let fixture = Fixture::rendered("status-codex")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","models":{"implementer":"sonnet"},"plugins":{"tgrep":{"enabled":true}}}"#,
+    )?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(0), "codex render failed");
+
+    let out = fixture.run(&["status"], &[("CODEX_HOME", "relative/dir")])?;
+    assert_ne!(out.status.code(), Some(69));
+    assert!(!out.stdout.is_empty());
+
+    fs::create_dir_all(fixture.home.join(".codex"))?;
+    fs::write(fixture.home.join(".codex/models_cache.json"), "{ nope")?;
+    let out = fixture.run(&["status"], &[])?;
+    assert_ne!(out.status.code(), Some(69));
+    assert!(!out.stdout.is_empty());
+
+    fs::write(fixture.home.join(".codex/config.toml"), "= broken\n")?;
+    let out = fixture.run(&["status"], &[])?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(69), "{stderr}");
+    assert!(stderr.contains("(status-codex-home-config)"), "{stderr}");
+    Ok(())
+}
+
 /// `render` resolves `TERM=linux` itself: native, with the ASCII glyphs and no Unicode ones.
 #[test]
 fn render_with_term_linux_stays_native_with_ascii_glyphs() -> TestResult {
