@@ -146,7 +146,7 @@ Hay dos niveles:
 2. **Si tocaste cualquier cosa que alimente el render**: `bun run check:render` desde la raíz. Este
    repo se auto-hospeda —`.claude/` y `CLAUDE.md` son salida de `navori render`—, así que el PR
    debe incluir el re-render del espejo (`bun run render:apply` desde la raíz, que es exactamente
-   `bun run --filter navori build && node packages/cli/dist/index.js render --apply`) o el
+   `cargo build -p navori-cli --locked && target/debug/navori-rust render --apply`) o el
    job `quality` queda en rojo (#421). **El build de esa cadena NO es opcional**: sin él el
    render compara contra los assets del último build, no contra tu árbol de trabajo — te dice
    `unchanged` y un `--apply` llega a *revertir* el espejo. Por eso existe el alias: para que no
@@ -333,8 +333,8 @@ cd .claude/worktrees/<name> && bun install && claude   # o: pi
   `bun run --filter navori build`.
 - Renderiza desde un worktree con el CLI compilado de ese mismo worktree, nunca con el `navori` global: el
   global renderiza los assets del checkout principal encima de los de la rama. `bun run render:apply` en la
-  raíz del worktree compila el CLI de ese worktree y renderiza con él; después de ese build, corre cualquier
-  otro comando como `node packages/cli/dist/index.js <comando>`.
+  raíz del worktree compila el binario de Rust de ese worktree y renderiza con él; después de ese build, corre
+  cualquier otro comando como `target/debug/navori-rust <comando>`.
 - `worktree-reclaim` borra un worktree cuando está limpio, empujado y con su PR mergeada; la siguiente tarea
   empieza en uno nuevo. Lo propio de Pi: [docs/pi.es.md](docs/pi.es.md#sesiones-en-paralelo).
 

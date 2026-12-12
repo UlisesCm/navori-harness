@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { renderNonClaudeEngines } from "../../../commands/render.ts";
+import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
 import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
 import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
 import { renderPiEngine } from "../index.ts";
@@ -35,6 +35,19 @@ function cfg(engines: string[]) {
     branchBase: "main",
     qualityGate: { fast: "bun test", full: "bun test" },
   });
+}
+/**
+ * Writes `config` and renders it with the Rust binary (`navori render --apply`), the render the
+ * product ships; returns the summary of every non-Claude engine it rendered.
+ */
+function renderEngines(
+  dir: string,
+  config: ReturnType<typeof cfg>,
+): NonNullable<RenderRun["json"]["extraEngines"]> {
+  writeFileSync(join(dir, "navori.config.json"), JSON.stringify(config, null, 2));
+  const run = renderWithRust(dir);
+  expect(run.json.ok, run.stdout + run.stderr).toBe(true);
+  return run.json.extraEngines ?? [];
 }
 const BLOCK_OPEN = /<!-- navori:managed id="navori-agents"/g;
 const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), "utf-8");
@@ -69,11 +82,11 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   // Covers: R16, R11
   it("keeps a single AGENTS.md writer through Pi -> Pi+Codex -> Pi", () => {
     const dir = freshDir();
-    renderNonClaudeEngines(dir, cfg(["pi"]), ["pi"], false);
+    renderEngines(dir, cfg(["pi"]));
     expect(blockCount(read(dir, "AGENTS.md"))).toBe(1);
 
     const both = cfg(["pi", "codex"]);
-    const multi = renderNonClaudeEngines(dir, both, ["pi", "codex"], false);
+    const multi = renderEngines(dir, both);
     const piSummary = multi.find((s) => s.engine === "pi")!;
     expect(piSummary.written.map((w) => w.path)).not.toContain("AGENTS.md");
     expect(piSummary.skipped.map((s) => s.path)).not.toContain("AGENTS.md");
@@ -84,11 +97,11 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
     expect(blockCount(shared)).toBe(1);
 
     // Re-render is idempotent: neither engine rewrites AGENTS.md a second time.
-    const again = renderNonClaudeEngines(dir, both, ["pi", "codex"], false);
+    const again = renderEngines(dir, both);
     expect(again.flatMap((s) => s.written).map((w) => w.path)).not.toContain("AGENTS.md");
     expect(read(dir, "AGENTS.md")).toBe(shared);
 
-    renderNonClaudeEngines(dir, cfg(["pi"]), ["pi"], false);
+    renderEngines(dir, cfg(["pi"]));
     expect(blockCount(read(dir, "AGENTS.md"))).toBe(1);
   });
 
@@ -97,12 +110,12 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
     const dir = freshDir();
     const foreign = "# Team rules\n\nNever deploy on Fridays.\n";
     writeFileSync(join(dir, "AGENTS.md"), foreign);
-    renderNonClaudeEngines(dir, cfg(["pi"]), ["pi"], false);
+    renderEngines(dir, cfg(["pi"]));
     let text = read(dir, "AGENTS.md");
     expect(text).toContain("Never deploy on Fridays.");
     expect(blockCount(text)).toBe(1);
-    renderNonClaudeEngines(dir, cfg(["pi", "codex"]), ["pi", "codex"], false);
-    renderNonClaudeEngines(dir, cfg(["pi"]), ["pi"], false);
+    renderEngines(dir, cfg(["pi", "codex"]));
+    renderEngines(dir, cfg(["pi"]));
     text = read(dir, "AGENTS.md");
     expect(text).toContain("Never deploy on Fridays.");
     expect(blockCount(text)).toBe(1);
@@ -122,13 +135,13 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   // Covers: R11
   it("writes nothing to AGENTS.md when Pi is disabled", () => {
     const dir = freshDir();
-    const result = renderNonClaudeEngines(dir, cfg(["claude"]), ["claude"], false);
+    const result = renderEngines(dir, cfg(["claude"]));
     expect(result).toEqual([]);
     expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
     // Disabling Pi after a render leaves the shared file and its content untouched.
     renderPiEngine(dir, cfg(["pi"]));
     const before = read(dir, "AGENTS.md");
-    renderNonClaudeEngines(dir, cfg(["claude"]), ["claude"], false);
+    renderEngines(dir, cfg(["claude"]));
     expect(read(dir, "AGENTS.md")).toBe(before);
   });
 
@@ -136,10 +149,10 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   it("a partial Pi render under shared ownership does not become a second writer", () => {
     const dir = freshDir();
     const both = cfg(["pi", "codex"]);
-    renderNonClaudeEngines(dir, both, ["codex"], false);
+    renderEngines(dir, both);
     const owned = read(dir, "AGENTS.md");
     // Only Pi is requested, but Codex is still configured and owns the file.
-    const partial = renderNonClaudeEngines(dir, both, ["pi"], false);
+    const partial = [renderPiEngine(dir, both)];
     expect(partial.flatMap((s) => s.written).map((w) => w.path)).not.toContain("AGENTS.md");
     expect(read(dir, "AGENTS.md")).toBe(owned);
     expect(blockCount(owned)).toBe(1);
@@ -148,7 +161,7 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   // Covers: R11
   it("dedups with agents-md and dry-run never writes", () => {
     const dir = freshDir();
-    renderNonClaudeEngines(dir, cfg(["pi", "agents-md"]), ["pi", "agents-md"], false);
+    renderEngines(dir, cfg(["pi", "agents-md"]));
     expect(blockCount(read(dir, "AGENTS.md"))).toBe(1);
     const clean = freshDir();
     const dry = renderPiEngine(clean, cfg(["pi"]), { dryRun: true });

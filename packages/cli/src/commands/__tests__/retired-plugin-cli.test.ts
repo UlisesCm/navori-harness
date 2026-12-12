@@ -1,16 +1,15 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { RUST_BIN } from "../../__tests__/helpers/frozen-cli.ts";
 
 /**
- * `navori remove` for a RETIRED plugin, through the built CLI.
+ * `navori remove` for a RETIRED plugin, through the Rust binary (the TS `remove` is retired).
  * `cognitive` is the one real retired id (`deleteForeign`, so its marker-free
  * leftovers are navori's to purge).
  */
-const CLI = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "dist", "index.js");
 const HOME = mkdtempSync(join(tmpdir(), "navori-retired-cli-home-"));
 afterAll(() => rmSync(HOME, { recursive: true, force: true }));
 
@@ -21,7 +20,7 @@ beforeEach(() => {
 afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
 function run(args: string[]): { status: number; out: string } {
-  const r = spawnSync("node", [CLI, ...args, "--cwd", cwd], {
+  const r = spawnSync(RUST_BIN, [...args, "--cwd", cwd], {
     encoding: "utf-8",
     env: { ...process.env, HOME, NO_COLOR: "1" },
   });

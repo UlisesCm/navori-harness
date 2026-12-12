@@ -44,7 +44,7 @@ There are two levels:
 
    **CI and semgrep.** The `quality` job (`main`) and `fast` job (`dev`) run `check:dup` and `check:ast`. The `semgrep` job runs only on `main` (pushes and PRs to `main`): it uses the official Docker image pinned by digest, `p/default`, a diff scan with `--baseline-commit` and `--error` (which blocks only new findings), and uploads SARIF to code scanning. All workflow actions are pinned to SHAs, as required by a test. This repo no longer uses navori's jscpd/semgrep plugins; the product still distributes them.
 
-2. **If you changed anything that feeds rendering**, run `bun run check:render` from the root. This repo is self-hosted: `.claude/` and `CLAUDE.md` are output from `navori render`, so the PR must include a mirror re-render (`bun run render:apply` from the root, exactly `bun run --filter navori build && node packages/cli/dist/index.js render --apply`) or the `quality` job will fail (#421). **The build in that chain is not optional.** Without it, rendering compares against assets from the last build instead of your working tree; it reports `unchanged`, and `--apply` can revert the mirror. The alias prevents running only part of the sequence. Any of these four changes requires a re-render:
+2. **If you changed anything that feeds rendering**, run `bun run check:render` from the root. This repo is self-hosted: `.claude/` and `CLAUDE.md` are output from `navori render`, so the PR must include a mirror re-render (`bun run render:apply` from the root, exactly `cargo build -p navori-cli --locked && target/debug/navori-rust render --apply`) or the `quality` job will fail (#421). **The build in that chain is not optional.** Without it, rendering compares against assets from the last build instead of your working tree; it reports `unchanged`, and `--apply` can revert the mirror. The alias prevents running only part of the sequence. Any of these four changes requires a re-render:
    - **Core assets**: `packages/core/core-assets/**`.
    - **Plugin assets**: `packages/plugins/*/{managed,scripts,skills,hooks}/**` and the `plugin.json` that declares them. The build packages them just like core assets (`packages/cli/scripts/copy-assets.mjs`), and they render blocks in `CLAUDE.md` and files under `.claude/`. **This is how #429 slipped through**: it changed a plugin asset, not a core asset, and the mirror was out of date for a day.
    - **A version bump in `packages/cli/package.json`**: each managed-block marker stamps `readCliVersion()`, so a version bump makes the **entire** mirror stale. In the measured 0.6.0 → 0.6.1 change, **30 files** were `updated`, including 16 `CLAUDE.md` blocks. A `chore(release)` commit is **not** an exception; see "Releases" in `README.md`.
@@ -193,8 +193,8 @@ cd .claude/worktrees/<name> && bun install && claude   # or: pi
   build. After each pull of `dev` there, rebuild it: `bun run --filter navori build`.
 - Render from a worktree with that worktree's own compiled CLI, never the global `navori`: the global one
   renders the main checkout's assets over the branch's. `bun run render:apply` at the worktree root builds
-  this worktree's CLI and renders with it; after that build, run any other command as
-  `node packages/cli/dist/index.js <command>`.
+  this worktree's Rust binary and renders with it; after that build, run any other command as
+  `target/debug/navori-rust <command>`.
 - `worktree-reclaim` removes a worktree once it is clean, pushed and its PR is merged; the next task starts
   in a new one. Pi specifics: [docs/pi.md](docs/pi.md#parallel-sessions).
 

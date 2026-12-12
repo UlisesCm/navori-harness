@@ -26,8 +26,7 @@ import { isMain } from "./is-main.mjs";
  * which wipes the seal when a build starts.
  *
  * The caller owns the dist lock for the whole time it uses `dist/`
- * (`vitest.globalSetup.ts`, `check-render-locked.ts`, or this file's own entry
- * point). The lock is not reentrant, so `ensureDist` never acquires it.
+ * (`vitest.globalSetup.ts` or this file's own entry point). The lock is not reentrant, so `ensureDist` never acquires it.
  */
 
 const SEAL_FILE = ".build-fingerprint";
@@ -123,7 +122,7 @@ function inputPaths(repoRoot: string, packageRoot: string): string[] {
     "bun.lock",
     "bun.lockb",
     ...listDirFiles(repoRoot, /^tsconfig.*\.json$/),
-    ...["package.json", "tsdown.config.ts", "scripts/copy-assets.mjs", "scripts/bundle-comments.ts", "scripts/bundle-render-data.ts"].map(
+    ...["package.json", "tsdown.config.ts", "scripts/copy-assets.mjs", "scripts/bundle-comments.ts"].map(
       (name) => `${cliRel}/${name}`,
     ),
     ...listDirFiles(packageRoot, /^tsconfig.*\.json$/).map((name) => `${cliRel}/${name}`),
