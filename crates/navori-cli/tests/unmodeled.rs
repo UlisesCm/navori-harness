@@ -476,6 +476,120 @@ fn dominio_list_paints_like_the_ts_with_force_color() -> TestResult {
     Ok(())
 }
 
+/// A scratch HOME with the workspace `acme` (one entry) and a repo that belongs to it.
+fn dominio_world(name: &str) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
+    let base = repo(name)?;
+    let home = base.join("home");
+    let work = base.join("work");
+    let workspace = home.join(".navori/workspaces/acme");
+    fs::create_dir_all(workspace.join("dominio"))?;
+    fs::create_dir_all(&work)?;
+    fs::write(
+        workspace.join("workspace.json"),
+        format!(
+            r#"{{"name":"acme","defaults":{{"language":"en"}},"repos":[{{"name":"repo","path":"{}"}}]}}"#,
+            work.display()
+        ),
+    )?;
+    fs::write(
+        workspace.join("dominio/users.md"),
+        "---\ntitle: Users\ntype: architecture\napplies-to: [api, web]\nstatus: canonical\n---\n# The user model\nbody\n",
+    )?;
+    Ok((base, home, work))
+}
+
+fn dominio_run(
+    home: &Path,
+    work: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Result<Output, Box<dyn Error>> {
+    let mut command = Command::new(BIN);
+    command
+        .args(args)
+        .current_dir(work)
+        .env("HOME", home)
+        .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
+        .env_remove("NO_COLOR")
+        .env_remove("FORCE_COLOR")
+        .env_remove("CI")
+        .stdin(Stdio::null());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    Ok(command.output()?)
+}
+
+/// Every `dominio` subcommand answers colour, `TERM=linux` and the coloured cancels with the TS's
+/// exact bytes (captured from the frozen TS).
+#[test]
+fn dominio_styles_and_glyphs_match_the_ts() -> TestResult {
+    let (_base, home, work) = dominio_world("dominio-styles")?;
+    // `TERM=linux`: clack's ASCII guides.
+    let out = dominio_run(
+        &home,
+        &work,
+        &["dominio", "list", "--workspace", "acme"],
+        &[("TERM", "linux")],
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "T  navori dominio list\n|\no  Dominio for 'acme' — 1 entry ------------------+\n|                                                 |\n|    · Users [users · api, web] — The user model  |\n|                                                 |\n+-------------------------------------------------+\n|\n—  Read a full entry with 'navori dominio show <id>'.\n\n"
+    );
+    // A cancel is red and exits 1.
+    let out = dominio_run(
+        &home,
+        &work,
+        &["dominio", "show", "nope", "--workspace", "acme"],
+        &[("FORCE_COLOR", "1")],
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "\u{1b}[90m└\u{1b}[39m  \u{1b}[31mNo entry 'nope' in the Dominio.\u{1b}[39m\n\n"
+    );
+    assert_eq!(out.status.code(), Some(1));
+    // `reindex`: a green outro.
+    let out = dominio_run(
+        &home,
+        &work,
+        &["dominio", "reindex", "--workspace", "acme"],
+        &[("FORCE_COLOR", "1")],
+    )?;
+    let index = home.join(".navori/workspaces/acme/dominio/DOMINIO.md");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!(
+            "\u{1b}[90m┌\u{1b}[39m  \u{1b}[1m\u{1b}[36mnavori\u{1b}[39m\u{1b}[22m \u{1b}[2mdominio reindex\u{1b}[22m\n\u{1b}[90m│\u{1b}[39m\n\u{1b}[90m└\u{1b}[39m  \u{1b}[32mIndex rebuilt (1 entry): {}\u{1b}[39m\n\n",
+            index.display()
+        )
+    );
+    // `doctor` with a finding: yellow bullet, dim id, yellow outro.
+    fs::remove_file(&index)?;
+    let out = dominio_run(
+        &home,
+        &work,
+        &["dominio", "doctor", "--workspace", "acme"],
+        &[("FORCE_COLOR", "1")],
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "\u{1b}[90m┌\u{1b}[39m  \u{1b}[1m\u{1b}[36mnavori\u{1b}[39m\u{1b}[22m \u{1b}[2mdominio doctor\u{1b}[22m\n\u{1b}[90m│\u{1b}[39m\n\u{1b}[32m◇\u{1b}[39m  \u{1b}[0mDominio for 'acme'\u{1b}[0m \u{1b}[90m────────────────────────────────────────────╮\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m                                                                 \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m    \u{1b}[33m⇡\u{1b}[39m \u{1b}[2m[DOMINIO.md]\u{1b}[22m index missing — run `navori dominio reindex`  \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m                                                                 \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m├─────────────────────────────────────────────────────────────────╯\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m\n\u{1b}[90m└\u{1b}[39m  \u{1b}[33m1 warning(s) — check the above\u{1b}[39m\n\n"
+    );
+    // No workspace for the directory: the cancel after the intro, in red.
+    let outside = dominio_world("dominio-outside")?;
+    let out = dominio_run(
+        &outside.1,
+        &outside.0,
+        &["dominio", "list"],
+        &[("FORCE_COLOR", "1")],
+    )?;
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "\u{1b}[90m┌\u{1b}[39m  \u{1b}[1m\u{1b}[36mnavori\u{1b}[39m\u{1b}[22m \u{1b}[2mdominio list\u{1b}[22m\n\u{1b}[90m└\u{1b}[39m  \u{1b}[31mEste directorio no pertenece a ningún workspace. Pasa --workspace <nombre> o corre desde un repo registrado.\u{1b}[39m\n\n"
+    );
+    Ok(())
+}
+
 /// A group node reached for a subcommand whose own manifest entry is missing stops with its cause.
 #[test]
 fn group_nodes_without_their_subcommand_entry_are_unmodeled() -> TestResult {
