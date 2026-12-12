@@ -484,6 +484,10 @@
         {
           "title": "does not require an implementation handoff before its first producer exists",
           "reason": "Risk routing replaces the every-change-through-implementer-reviewer rule; the pinned phrase no longer exists in the orchestration/publisher assets (orquestacion-por-riesgo, #1467)."
+        },
+        {
+          "title": "its hardcoded required-key list matches REQUIRED_IMPL_KEYS exactly",
+          "reason": "TS wave 5: REQUIRED_IMPL_KEYS leaves with the TS handoff schema. Replaced in the same file by \"its hardcoded required-key list is exactly what `handoff check` requires\", which derives the required set from navori-rust handoff check."
         }
       ]
     },
@@ -1411,6 +1415,19 @@
         {
           "title": "ships the ceilings inside the published bundle",
           "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/bash-outcome-watch.test.ts",
+      "removedCases": [
+        {
+          "title": "agrees with the TypeScript tree on every file kind under %s",
+          "reason": "TS wave 5: the reference reader is Rust now. The same file kinds (clean, dirty, deleted, untracked, odd names, gitlink, leading-dash symlink and the documented group-only divergence) run against fingerprint_tree in crates/navori-core/tests/tree_fingerprint_shell.rs::shell_fingerprint_agrees_with_rust_on_every_file_kind."
+        },
+        {
+          "title": "tolerates inherited git env and never touches the real index in %s",
+          "reason": "TS wave 5: moved with its reference to Rust, crates/navori-core/tests/tree_fingerprint_shell.rs::shell_fingerprint_tolerates_inherited_git_env_and_keeps_the_index (bogus GIT_INDEX_FILE, explicit GIT_DIR, index bytes and mtime unchanged)."
         }
       ]
     }
