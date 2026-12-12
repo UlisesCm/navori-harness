@@ -246,6 +246,57 @@ describe.runIf(runsBash)("master-accept-confirm.sh", () => {
     expectAsk(payload(command));
   });
 
+  // Covers: spec 0063 — citty runs a token between `master` and the verb, so the hook asks on it
+  // (the CLI refuses those forms too, but a pre-existing install may still carry the old CLI).
+  it.each([
+    "navori master -x accept S1 --approved-by user",
+    "navori master --cwd=. accept S1 --approved-by user",
+    "navori master --cwd . reject S1 --notes a --approved-by user",
+    "navori --cwd . master accept S1 --approved-by user",
+    "navori --yes master -x reject S2 --notes a --approved-by=user",
+    "npx navori master -y accept S1",
+    "node /x/packages/cli/dist/index.js master --x accept S1 --approved-by user",
+    "cd x && navori master -x accept S1",
+    "navori master -xy reject S1 --notes a;true",
+  ])("asks on an interleaved form: %s", (command) => {
+    expectAsk(payload(command));
+  });
+
+  // Covers: spec 0063 — the verb is only known to the shell: any navori master command that
+  // carries `$` or a backtick asks, whatever it spells.
+  it.each([
+    "navori master $(echo accept) S1 --approved-by user",
+    'navori master "$(echo accept)" S1 --approved-by user',
+    "x=accept; navori master $x S1 --approved-by user",
+    "navori master $VERB S1 --approved-by user",
+    "navori master `echo accept` S1 --approved-by user",
+    "navori master --cwd=$PWD reject S1",
+    "npx navori master ${V:-accept} S1",
+    "navori --cwd $PWD master status",
+    'navori master status --cwd "$PWD"',
+    "navori master check &&\\\n navori master $v S1",
+    "cd $x && navori master status",
+  ])("asks on a master command built by the shell: %s", (command) => {
+    const result = run(payload(command), undefined, CONTINUATION_SENSITIVE);
+    expect(result.code).toBe(0);
+    const out = JSON.parse(result.stdout) as {
+      hookSpecificOutput?: { permissionDecision?: string };
+    };
+    expect(out.hookSpecificOutput?.permissionDecision).toBe("ask");
+  });
+
+  // Covers: spec 0063 — a `$` or a backtick next to something that is not a navori master command
+  // stays silent.
+  it.each([
+    "echo $HOME master",
+    "git diff $BASE -- master.txt",
+    "echo master $x",
+    "navori status --cwd $PWD",
+    "navori plan check demo $F",
+  ])("stays silent on a `$` outside a navori master command: %s", (command) => {
+    expect(run(payload(command)).stdout.trim()).toBe("");
+  });
+
   // Covers: R58
   it.each([
     "git push origin master",

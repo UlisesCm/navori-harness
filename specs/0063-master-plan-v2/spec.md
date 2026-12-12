@@ -21,7 +21,7 @@ Del objetivo al primer slice listo en horas, con estado visible sin archivos que
   - `pendiente`: sin commits marcados. `integrado`: alguno es ancestro de la rama de aceptación (`git merge-base --is-ancestor`), o el `Commit` del índice (slices previos a la v2).
   - `en curso`: marcado sin integrar, o integrado con rechazo vigente.
   - `aceptado`: aceptación vigente. Commits marcados posteriores solo se avisan.
-- **Log**: `acceptance.jsonl` en la rama huérfana `navori/acceptance` (compartida por worktrees; ningún PR la toca). Solo lo escriben `accept` y `reject`, siempre con `--approved-by user`: veredicto, fecha, entorno, head de la rama de aceptación y evidencia o notas. Escriben con compare-and-swap y push (un reintento); sin push, "sin publicar": `status` lee la rama local; la CI, la remota.
+- **Log**: `acceptance.jsonl` en la rama huérfana `navori/acceptance` (compartida por worktrees; ningún PR la toca). Solo lo escriben `accept` y `reject`, siempre con `--approved-by user`: veredicto, fecha, entorno, head de la rama de aceptación y evidencia o notas. Escriben con compare-and-swap y push (un reintento); sin push, "sin publicar": `status` lee la rama local; la CI, la remota. El `by: "user"` es texto plano en esa rama, no una firma: la garantía es el hook de confirmación más la protección de la rama en el servidor.
   - `accept S1 S3 [--evidence <url>]`: lote atómico, solo de slices `integrado`. Evidencia opcional y externa (Notion, video): aprueba el usuario.
   - `reject S2 --notes "…"` (obligatorio, repetible, se acumula): cada nota es una tarea abierta de S2 que muestran `status S2` y `master-plan-context`, hasta aceptarlo.
 - **Confirmación.** Claude: `master-accept-confirm` pregunta ante `master accept|reject` (cualquier invocador) o `navori/acceptance`; Pi pide "yes, run it" (`extension-source.ts:435-464`); Codex niega.
@@ -49,7 +49,9 @@ Se elimina: fases, `architect` ×3, etapas, `UX.md`, `DIGEST.md`, `CODEBASE.md`,
 ## Impacto en Rust
 
 - **Se borran sin portar** 9,334 líneas `*master*` de `origin/migration/rust`: `navori-core/src/master/` (con `index.rs` y `delivery_parts.rs`, que #1527 iba a reubicar), `navori-cli/src/master*.rs`, los hooks `master_*` y el mapeo R22 de `spec.rs:563-576`.
-- **No se agrega nada.** `master` sigue en TS, único lector de `PLAN.md` y del log; con `harness.masterPlan` y los dos hooks bash intactos, el render Rust solo cambia assets.
+- **Reversión: `master` es nativo.** Antes se delegaba al TS por diseño (#1503); ahora el binario responde `init`, `status`, `check`, `accept`, `reject` y `migrate`, y `retired.rs` contesta los subcomandos v1 con exit 1 y `navori master migrate` (`crates/navori-cli/tests/delegation.rs`). Los dos hooks siguen en shell y `harness.masterPlan` no cambia.
+- **CI.** `check` lee refs de `origin`: el checkout usa `fetch-depth: 0`.
+- **Pi.** El detector `APPROVAL_CLAIM` de la extensión (`crates/navori-core/assets/pi/extension.ts.in`) no cambia.
 
 ## Estados
 

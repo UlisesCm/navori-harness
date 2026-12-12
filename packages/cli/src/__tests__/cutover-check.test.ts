@@ -125,6 +125,25 @@ const ready = (): Input => ({
   postCutover: { ok: true, seconds: 200 },
 });
 
+const MASTER_RETIRED = [
+  "mode",
+  "ux",
+  "advance",
+  "part",
+  "close",
+  "delivery-slice",
+  "delivery-baseline",
+  "delivery-queue",
+  "delivery-revoke",
+  "delivery-criterion",
+  "delivery-review",
+  "delivery-present",
+  "delivery-decision",
+  "delivery-publication",
+  "delivery-check",
+  "template",
+];
+
 describe("cutover-check (spec 0062 T8)", () => {
   // Covers: R20
   it("falla con un hook en shadow o un subcomando fuera del manifiesto y de la lista de delegación", () => {
@@ -513,11 +532,14 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("la lista de delegación permanente declara master y los grupos congelados de E3 como subárboles, doctor --json por bandera, y cada entrada lleva motivo", () => {
+  it("la lista de delegación permanente declara los subcomandos v1 de master y los grupos congelados de E3 como subárboles, doctor --json por bandera, y cada entrada lleva motivo", () => {
     for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
-      "master",
-      "codex",
+      ...MASTER_RETIRED.map((name) => `master ${name}`),
+      "master check",
+      "codex evaluation",
+      "codex profile",
+      "codex integration",
       "workspace rename",
       "workspace set-default",
       "workspace show",
@@ -527,16 +549,31 @@ describe("cutover-check (spec 0062 T8)", () => {
       "registry",
       "doctor",
     ]);
-    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 9)) expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION[9]?.flags).toEqual(["json"]);
+    const byFlag = ["master check", "doctor"];
+    for (const entry of areas.PERMANENT_DELEGATION.filter(
+      (e) => !byFlag.includes(e.path.join(" ")),
+    ))
+      expect(entry.subtree).toBe(true);
+    expect(areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === "doctor")?.flags).toEqual([
+      "json",
+    ]);
+    expect(
+      areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === "master check")?.flags,
+    ).toEqual(["stage", "part", "fit", "json"]);
     expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
-    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(true);
+    expect(areas.permanentlyDelegated(["codex", "profile"], "yes")).toBe(true);
+    // codex trust, approval and the group itself are ported: only the three retired leaves are listed
+    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(false);
+    expect(areas.permanentlyDelegated(["codex"])).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"])).toBe(false);
-    expect(areas.permanentlyDelegated(["master"])).toBe(true);
+    // master is native: only its retired v1 subcommands are listed, the group and its six leaves are ported
+    expect(areas.permanentlyDelegated(["master"])).toBe(false);
+    expect(areas.permanentlyDelegated(["master", "status"])).toBe(false);
     expect(areas.permanentlyDelegated(["master", "close"])).toBe(true);
-    expect(areas.permanentlyDelegated(["master", "inventado"])).toBe(true);
+    expect(areas.permanentlyDelegated(["master", "delivery-queue"])).toBe(true);
+    expect(areas.permanentlyDelegated(["master", "template"])).toBe(true);
     expect(areas.permanentlyDelegated(["masterx"])).toBe(false);
     expect(areas.permanentlyDelegated(["plan", "master"])).toBe(false);
     // audit is retired: the binary answers it (exit 1) before the manifest, so it needs no native port
@@ -617,7 +654,7 @@ describe("cutover-check (spec 0062 T8)", () => {
     const input = ready();
     delete input.delegation;
     input.history.push({ date: "2026-11-10", op: "unport", id: "master close" });
-    input.history.push({ date: "2026-11-10", op: "unport", id: "master" });
+    input.history.push({ date: "2026-11-10", op: "unport", id: "master delivery-queue" });
     expect(cutover.cutoverFindings(input)).toEqual([]);
     // a command outside the subtree still blocks
     input.history.push({ date: "2026-11-10", op: "unport", id: "masterx" });
@@ -677,7 +714,10 @@ describe("cutover-check (spec 0062 T8)", () => {
     for (const entry of [...list.commands, ...list.hooks]) expect(entry.reason.trim()).not.toBe("");
     expect(list.hooks.map((h) => h.hook).sort()).toEqual(["autonomy-guard"]);
     expect(() =>
-      areas.validateTransitional({ commands: [{ path: ["master"], reason: "r" }], hooks: [] }),
+      areas.validateTransitional({
+        commands: [{ path: ["master", "close"], reason: "r" }],
+        hooks: [],
+      }),
     ).toThrow(/repeats PERMANENT_DELEGATION/);
     expect(() =>
       areas.validateTransitional({ commands: [], hooks: [{ hook: "routing-watch", reason: "r" }] }),

@@ -6,7 +6,7 @@ metadata:
   maxWords: 600
 ---
 
-<!-- navori:managed id="master-plan" hash="ae26e443" version="0.12.3" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="master-plan" hash="40066ca6" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # Master plan — slices the user accepts
 
 ## Lock: explicit request only
@@ -38,7 +38,7 @@ An accepted slice's spec stops being maintained and stops being a source of trut
 
 - No remote branch or a shallow clone: the command fails closed and names the fix (`git fetch origin <branch>`, `fetch-depth: 0`). Apply it, do not bypass it.
 - `sdd.enabled` is false: explain that the plan needs SDD and ask the user before enabling it.
-- A v1 stage is active: `init` resumes it and warns that `migrate` is coming; do not mix it with `PLAN.md`.
+- A v1 stage is active: `init` refuses; run `navori master migrate` (`--write` creates `PLAN.md`). Never mix both by hand.
 <!-- /navori:managed id="master-plan" -->
 
 <!-- user: añade aquí convenciones locales para planes maestros de este repositorio. -->

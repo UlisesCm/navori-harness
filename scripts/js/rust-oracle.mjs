@@ -794,9 +794,10 @@ function runOnce(work, runner, testCase, opts) {
       audits: snapshotTree(join(work, "audits")),
       // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`
       // (skipped) and, with it, an otherwise empty `~/.codex` that Rust never creates.
-      // `gh` writes its device id under `~/.local/state/gh` on its first run in a fresh HOME. It is
-      // the host tool's state, and a `gh` still running from the previous case can write it into
-      // this one (the work path is reused), so it is skipped like `.codex/tmp`.
+      // `gh` writes its device id under `~/.local/state/gh` on its first run in a fresh HOME, within
+      // the case's own run (only the side that calls `gh` gets it). It is the host tool's state, not
+      // navori's, so it is skipped like `.codex/tmp`. Leaks between cases are ruled out by
+      // `runCases` (a work dir per case, #2032).
       home: dropEmptyHomeDirs(snapshotTree(join(work, "home"), skipHomeNoise)),
     },
   };
@@ -927,6 +928,36 @@ export function runCaseOrSetupFailure(testCase, opts) {
     const message = error instanceof Error ? error.message : String(error);
     return { id: testCase.id, exit: null, differences: [{ kind: "setup", detail: message.split("\n")[0] }] };
   }
+}
+
+/**
+ * Runs `cases` one by one, each in a work dir of its own: a fresh `mkdtemp` under `tmpRoot`
+ * (`navori-rust-oracle-<suffix>`), removed after the case. A process a case leaves behind (a
+ * detached `gh`, say) can still write by path into that case's `HOME`, but never into the next
+ * case's (#2032). Every dir has the same length as the one a whole run used to share, so the
+ * normalized output, its byte offsets and the fingerprints of `divergences.json` do not move.
+ *
+ * @param {OracleCase[]} cases
+ * @param {{ ts: Runner, rust: Runner, tsCli: string, fixturesDir?: string, selfCheck?: boolean, binDir?: string, tmpRoot?: string }} opts
+ * @param {(result: { id: string, exit: number | null, differences: Difference[], known?: Difference[] }, testCase: OracleCase) => void} [onResult]
+ * @returns {Array<{ id: string, exit: number | null, differences: Difference[], known?: Difference[] }>}
+ */
+export function runCases(cases, opts, onResult = () => {}) {
+  const { tmpRoot = tmpdir(), ...caseOpts } = opts;
+  const results = [];
+  for (const testCase of cases) {
+    const made = mkdtempSync(join(tmpRoot, "navori-rust-oracle-"));
+    const base = realpathSync(made);
+    try {
+      // Both spellings of the case's directory are normalized (the raw one differs on macOS).
+      const result = runCaseOrSetupFailure(testCase, { ...caseOpts, base, workDirs: [base, made] });
+      results.push(result);
+      onResult(result, testCase);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  }
+  return results;
 }
 
 /** `computeManagedHash(body)` (`marker.ts`): sha1 of the body with CRLF/CR folded and the end trimmed. */
@@ -1189,30 +1220,18 @@ export function main(argv) {
     if (invalid.length > 0) return 1;
   }
   const declaredCases = declaredCaseIds(registry);
-  const made = mkdtempSync(join(tmpdir(), "navori-rust-oracle-"));
-  const base = realpathSync(made);
-  // Both spellings of the run's directory are normalized (the raw one differs on macOS).
-  const workDirs = [base, made];
   // The measured binary goes first on `PATH`, where an install puts it (the hook scripts and
   // `doctor` look `navori-rust` up there); a self-check measures no binary.
   const binDir = selfCheck ? undefined : dirname(rust.cmd);
-  /** @type {Array<{ id: string, exit: number | null, differences: Difference[], known?: Difference[] }>} */
-  const results = [];
-  try {
-    for (const testCase of cases) {
-      const result = runCaseOrSetupFailure(testCase, { ts, rust, tsCli: dist, base, selfCheck, binDir, workDirs });
-      results.push(result);
-      const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
-      for (const d of result.differences) {
-        process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
-      }
-      for (const d of result.known ?? []) {
-        process.stdout.write(`KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`);
-      }
+  const results = runCases(cases, { ts, rust, tsCli: dist, selfCheck, binDir }, (result, testCase) => {
+    const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
+    for (const d of result.differences) {
+      process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
     }
-  } finally {
-    rmSync(base, { recursive: true, force: true });
-  }
+    for (const d of result.known ?? []) {
+      process.stdout.write(`KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`);
+    }
+  });
   // A declared case that no longer differs (stale) or differs otherwise (changed) is an error.
   const applied = applyCli(registry, results, { partial: only !== undefined });
   for (const err of applied.errors) process.stderr.write(`rust-oracle: ${err}\n`);

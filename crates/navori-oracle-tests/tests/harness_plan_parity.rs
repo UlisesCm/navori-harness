@@ -101,7 +101,6 @@ fn config() -> BoxedStrategy<String> {
         field("scribeOwnsMarkdown", flag()),
         field("authoring", flag()),
         field("masterPlan", flag()),
-        field("codexIntegration", flag()),
     ]);
     let project = object(vec![
         field(

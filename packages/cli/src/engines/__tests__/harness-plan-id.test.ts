@@ -170,7 +170,7 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
     expect(ids({}, { auditMode: true }).hooks).not.toContain("audit-mode-trigger");
   });
 
-  it("audit.mode always plans no audit hooks; codexIntegration keeps model-advisor on Codex only", () => {
+  it("audit.mode always plans no audit hooks; codexIntegration is retired and plans nothing", () => {
     const always = resolveHarnessPlan(
       NavoriConfigSchema.parse({
         name: "gates",
@@ -192,7 +192,7 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
     });
     const idsOn = (engine: string) =>
       resolveHarnessPlan(integration, "/core", null, { engine }).hooks.map((h) => h.id);
-    expect(idsOn("codex")).toContain("model-advisor");
+    expect(idsOn("codex")).not.toContain("model-advisor");
     expect(idsOn("claude")).not.toContain("model-advisor");
   });
 });

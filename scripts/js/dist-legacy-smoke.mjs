@@ -38,11 +38,11 @@ const STEPS = [
   { kind: "native", args: ["doctor"] },
   { kind: "native", args: ["sync", "--dry-run"] },
   { kind: "delegated", args: ["doctor", "--json"] },
-  { kind: "delegated", args: ["master", "status"] },
-  { kind: "delegated", args: ["master", "check"], mayFail: true },
-  { kind: "delegated", args: ["master", "init"], mayFail: true },
-  { kind: "delegated", args: ["master", "status"] },
-  { kind: "delegated", args: ["codex", "trust", "--yes"], mayFail: true },
+  // master is native end to end and its v1 subcommands exit 1 before the TS: no step delegates it
+  // any more. `doctor --json` above is still delegated, so the legacy TS keeps a smoke step.
+  // codex is native end to end (trust, approval) and its retired subcommands exit 1 before the TS:
+  // `approval relay` always answers one pending line with exit 0, whatever the config.
+  { kind: "native", args: ["codex", "approval", "relay", "not-a-uuid"] },
   // workspace is native; its retired subcommands, `ticket` and `registry` answer exit 1 and never reach the TS.
   { kind: "native", args: ["workspace", "init", "w1", "--yes"] },
   { kind: "native", args: ["workspace", "link", "w1"] },
@@ -55,7 +55,7 @@ const STEPS = [
 ];
 
 /** Invalid configs: these steps must exit 1 with the schema error. */
-const INVALID_FAILS = new Set(["render --apply", "status", "doctor", "sync --dry-run", "doctor --json", "master status"]);
+const INVALID_FAILS = new Set(["render --apply", "status", "doctor", "sync --dry-run", "doctor --json"]);
 
 /**
  * @param {string} cmd

@@ -76,7 +76,7 @@ fn config() -> BoxedStrategy<String> {
             r#"{"scribeOwnsMarkdown":true}"#,
             r#"{"scribeOwnsMarkdown":true,"scribe":false,"publisher":false}"#,
             r#"{"authoring":true,"scribeOwnsMarkdown":true}"#,
-            r#"{"planTiers":true,"codexIntegration":true}"#,
+            r#"{"planTiers":true,"authoring":true}"#,
         ])),
         prop::option::of(pick(&[r#"{"full":"bun check","fast":"bun run check:fast"}"#])),
         prop::option::of(pick(&[

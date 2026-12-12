@@ -101,13 +101,59 @@ export function validateDelegation(list) {
   }
 }
 
+/**
+ * The v1 subcommands of `master`, retired in the master v2 port (0063): `retired.rs` answers them.
+ * @type {ReadonlyArray<string>}
+ */
+const RETIRED_MASTER_V1 = [
+  "mode",
+  "ux",
+  "advance",
+  "part",
+  "close",
+  "delivery-slice",
+  "delivery-baseline",
+  "delivery-queue",
+  "delivery-revoke",
+  "delivery-criterion",
+  "delivery-review",
+  "delivery-present",
+  "delivery-decision",
+  "delivery-publication",
+  "delivery-check",
+  "template",
+];
+
 /** @type {ReadonlyArray<Delegation>} */
 export const PERMANENT_DELEGATION = [
-  { path: ["master"], subtree: true, reason: "master plan v2 vive en TS por diseño (#1503, 0063)" },
-  {
-    path: ["codex"],
+  ...RETIRED_MASTER_V1.map((name) => ({
+    path: ["master", name],
     subtree: true,
-    reason: "Codex queda en TS por delegación y no bloquea el corte (#1503)",
+    reason: `master ${name} retirado con la v1 del plan maestro: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS`,
+  })),
+  {
+    path: ["master", "check"],
+    flags: ["stage", "part", "fit", "json"],
+    reason:
+      "flags v1 de master check: el plan v2 ya las ignoraba y la v1 se retiró; el binario no las declara (D9) y las ignora como citty",
+  },
+  {
+    path: ["codex", "evaluation"],
+    subtree: true,
+    reason:
+      "codex evaluation retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "profile"],
+    subtree: true,
+    reason:
+      "codex profile retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "integration"],
+    subtree: true,
+    reason:
+      "codex integration retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
   {
     path: ["workspace", "rename"],
@@ -170,11 +216,13 @@ validateDelegation(PERMANENT_DELEGATION);
 export const PERMANENT_SHELL_HOOKS = [
   {
     hook: "master-plan-context",
-    reason: "master plan frozen in dev; permanent delegation (#1503)",
+    reason:
+      "shell only (0063): the master plan is native, this hook stays shell as a confirmation guard with no native port planned",
   },
   {
     hook: "master-accept-confirm",
-    reason: "master plan frozen in dev; permanent delegation (#1503)",
+    reason:
+      "shell only (0063): the master plan is native, this hook stays shell as a confirmation guard with no native port planned",
   },
   { hook: "stop-verify-reminder", reason: "frozen behind its flag in dev (#1503)" },
   { hook: "role-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
