@@ -79,7 +79,7 @@ use navori_core::render::codex_trust::TrustStatus;
 use navori_core::render::context::Lang;
 
 use crate::backup::parse_leaf;
-use crate::cause::CauseId;
+use crate::cause::{CauseId, Stop};
 use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
@@ -525,11 +525,14 @@ struct Report {
 
 /// The scans `doctor` runs for this repo: the report's [`Facts`] first, then the text-only
 /// [`Extras`], merged into the renderer's view; `None` delegates.
-fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
+fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Result<Report, Stop> {
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let facts = Facts::gather(cwd, config, process_cwd, &env).ok()?;
-    let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)?;
-    Some(Report::new(facts, extras))
+    let facts = Facts::gather(cwd, config, process_cwd, &env)
+        .map_err(|stop| json::refuse_relative_env(stop, config, &env))?;
+    json::refuse_relative_codex_home(facts.verdict.codex_health.as_ref())?;
+    let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)
+        .ok_or(Stop::Unmodeled(CauseId::DoctorText))?;
+    Ok(Report::new(facts, extras))
 }
 
 impl Report {
@@ -639,7 +642,17 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         return Some(clack.out);
     }
     let config = read_config(cwd)??;
-    let report = gather(cwd, &config, process_cwd)?;
+    let report = match gather(cwd, &config, process_cwd) {
+        Ok(report) => report,
+        // A relative `CODEX_HOME` makes the TS throw after the intro: its stack trace is not
+        // reproducible, so the refusal names the variable on stderr, exit 1.
+        Err(stop @ Stop::Refused(_)) => {
+            clack.out.stderr.push_str(&stop.stderr());
+            clack.out.code = stop.code().into();
+            return Some(clack.out);
+        }
+        Err(Stop::Unmodeled(_)) => return None,
+    };
     let td = Doctor(report.lang);
     let lang = report.lang;
 

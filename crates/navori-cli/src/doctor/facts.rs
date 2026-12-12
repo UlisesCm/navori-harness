@@ -67,7 +67,7 @@ use navori_core::tools::notice::Plugins;
 use super::{HooksInShell, current_uid, git_succeeds, hooks_in_shell, project_strings, text};
 use crate::cause::{Cause, CauseId, Stop};
 use crate::native_io::{member, specs_dir};
-use crate::render::{home, pending_changes};
+use crate::render::{home, pending_changes_or_unknown};
 
 /// The scan set of the report: every finding `doctorCommand.run` computes, whatever it prints.
 pub(super) struct Facts {
@@ -290,7 +290,7 @@ impl Facts {
             None
         };
         let render_pending = if claude_md_exists {
-            Some(pending_changes(root, config).cause(CauseId::DoctorAssetScans)?)
+            pending_changes_or_unknown(root, config).cause(CauseId::DoctorAssetScans)?
         } else {
             None
         };

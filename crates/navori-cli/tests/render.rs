@@ -1048,6 +1048,27 @@ fn status_with_codex_survives_a_relative_codex_home_and_a_broken_catalog() -> Te
     Ok(())
 }
 
+/// `doctor` with Codex and a relative `CODEX_HOME`: the TS throws after the intro (exit 1).
+#[test]
+fn doctor_with_codex_refuses_a_relative_codex_home() -> TestResult {
+    let fixture = Fixture::rendered("doctor-codex-relative")?;
+    fs::write(
+        fixture.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en"}"#,
+    )?;
+    let out = fixture.run(&["render", "--apply"], &[("NO_COLOR", "1")])?;
+    assert_eq!(out.status.code(), Some(0), "codex render failed");
+    let out = fixture.run(&["doctor"], &[("CODEX_HOME", "relative/dir")])?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("CODEX_HOME must be an absolute path (got 'relative/dir')"),
+        "{stderr}"
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("navori doctor"));
+    Ok(())
+}
+
 /// A workspace path that is a regular file: the TS render refuses it, so `status` degrades the
 /// pending count to unknown (exit 0) instead of stopping.
 #[test]
