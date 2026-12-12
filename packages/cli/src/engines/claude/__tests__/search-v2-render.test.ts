@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   mkdtempSync,
   rmSync,
@@ -11,7 +11,6 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCommand } from "citty";
 import { renderClaudeEngine } from "../index.ts";
 import { NavoriConfigSchema, type NavoriConfig } from "../../../lib/config/schema.ts";
 import { splitFrontmatter, getFrontmatterField } from "../../../lib/render/frontmatter.ts";
@@ -24,34 +23,8 @@ import {
 } from "../../../lib/config/plugins.ts";
 import { countWords } from "../../../lib/assets/skill-meta.ts";
 import { getCoreRoot, getPluginPath } from "../../../lib/render/bundled-assets.ts";
-import { writeConfig } from "../../../lib/config/config.ts";
-import { removeCommand } from "../../../commands/remove.ts";
 import { effectiveConfigForWorkspace } from "../../../lib/workspace/monorepo.ts";
 import { injectManagedSection } from "../../../lib/render/marker.ts";
-
-// `removeCommand` prompts via @clack/prompts when `--yes` is absent; R08's
-// remove scenario always passes `--yes`, but `remove.ts` still calls
-// `p.intro`/`p.log.*`/`p.outro` (and so does `runRender`, which it calls
-// internally) purely for terminal output. Mocked so those calls are no-ops
-// instead of writing to the test runner's stdout — same shape as
-// `commands/__tests__/backup-restore.test.ts`, which exercises another
-// clack-based command directly via `runCommand`.
-vi.mock("@clack/prompts", () => ({
-  intro: vi.fn(),
-  outro: vi.fn(),
-  cancel: vi.fn(),
-  note: vi.fn(),
-  confirm: vi.fn(),
-  isCancel: () => false,
-  log: {
-    message: vi.fn(),
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-    success: vi.fn(),
-    step: vi.fn(),
-  },
-}));
 
 /**
  * search-v2.md §7 P2 — routing, agents and render.
@@ -430,18 +403,14 @@ describe("R08 — enable/disable/enable and `navori remove` leave no orphans", (
     expect(allow.filter((a) => a === "Bash(tgrep search *)")).toHaveLength(1);
   });
 
-  // `navori remove` (commands/remove.ts) is a DIFFERENT scenario from the two
-  // toggle tests above: Phase 1 renders with `{ enabled: false }` (the same
-  // cleanup the toggle tests already pin), but Phase 2 then DELETES the
-  // `codegraph` key from navori.config.json outright — a key that is wholly
-  // ABSENT is a config shape neither toggle test exercises, and
+  // A config whose `codegraph` key is wholly ABSENT (what `navori remove` leaves after it
+  // renders with `{ enabled: false }` and deletes the key) is a DIFFERENT scenario from the two
+  // toggle tests above: a key that is ABSENT is a config shape neither toggle test exercises, and
   // `loadDisabledPlugins`/`loadPluginsWhere` (lib/plugins.ts) only iterate
   // keys PRESENT in `config.plugins`, so an absent key is invisible to that
-  // cleanup path. Phase 2 is safe only because Phase 1's render already ran
+  // cleanup path. It is safe only because the `{ enabled: false }` render runs
   // first (search-v2.md §7 R08, §3.5).
-  it("navori remove codegraph: deletes the config key (not just enabled:false) and a later render stays orphan-free", async () => {
-    const configPath = join(cwd, "navori.config.json");
-    writeConfig(configPath, baseConfig(pluginsFor({ codegraph: true })));
+  it("a codegraph key deleted from the config after the disabled render keeps a later render orphan-free", () => {
     renderClaudeEngine(cwd, baseConfig(pluginsFor({ codegraph: true })));
 
     const on = readFileSync(agentPath(cwd, "orchestrator"), "utf-8");
@@ -449,16 +418,10 @@ describe("R08 — enable/disable/enable and `navori remove` leave no orphans", (
     expect(readMcp(cwd)?.mcpServers.codegraph).toBeDefined();
     expect(readSettings(cwd).permissions.allow).toContain("mcp__codegraph__codegraph_explore");
 
-    await runCommand(removeCommand, { rawArgs: ["codegraph", "--cwd", cwd, "--yes"] });
+    // Phase 1: the disabled render, before the key is deleted from the config.
+    renderClaudeEngine(cwd, baseConfig(pluginsFor({ codegraph: false })));
 
-    // Phase 2's actual effect: the key is gone, not merely `enabled: false`.
-    const rawPlugins = (
-      JSON.parse(readFileSync(configPath, "utf-8")) as { plugins?: Record<string, unknown> }
-    ).plugins;
-    expect(rawPlugins?.codegraph).toBeUndefined();
-
-    // Phase 1's render already ran before the key was deleted, so the
-    // cleanup is visible immediately after `remove` returns.
+    // The cleanup is visible immediately, before the key is gone.
     const offAfterRemove = readFileSync(agentPath(cwd, "orchestrator"), "utf-8");
     expect(agentTools(offAfterRemove)).not.toContain("mcp__codegraph__*");
     expect(offAfterRemove).not.toContain("codegraph-access-v2-orchestrator");
@@ -466,7 +429,7 @@ describe("R08 — enable/disable/enable and `navori remove` leave no orphans", (
     expect(readSettings(cwd).permissions.allow).not.toContain("mcp__codegraph__codegraph_explore");
 
     // A later render against the now-key-absent config — e.g. a teammate
-    // pulling the repo after `remove` and running `navori render` again —
+    // pulling the repo after the key was deleted and running `navori render` again —
     // must stay a no-op: an absent key renders exactly as clean as
     // `{ enabled: false }` does, with no artifact left to resurface it.
     renderClaudeEngine(cwd, baseConfig(pluginsFor({})));

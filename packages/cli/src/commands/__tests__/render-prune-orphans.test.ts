@@ -1,13 +1,14 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { renderWithRust, type RenderJson } from "../../__tests__/helpers/frozen-cli.ts";
 import { listFiles, makeSandboxDirs, navoriAuthored } from "./prune-fixtures.ts";
 
 /**
  * #312: outputs left behind by an engine removed from config.engines[] (a stale
  * AGENTS.md / .codex after narrowing to claude) must be reported by render, and
- * deleted only with `--prune` on an apply run — never in preview. createBackup
- * writes under ~/.navori/backups, so safeHomedir is mocked to a throwaway home.
+ * deleted only with `--prune` on an apply run — never in preview. The Rust binary renders
+ * here, with a throwaway HOME and backup root (the backups go under NAVORI_BACKUP_ROOT).
  *
  * #496: and only the FILES navori itself wrote. The orphan scan reports paths
  * from a static per-engine map, so "`.cursor/` belongs to a disabled engine" is
@@ -18,18 +19,47 @@ import { listFiles, makeSandboxDirs, navoriAuthored } from "./prune-fixtures.ts"
  * for `createBackup(cwd, [])` left the whole 2124-test suite green.
  */
 
-const home = vi.hoisted(() => ({ dir: "" }));
-vi.mock(import("../../lib/primitives/home.ts"), () => ({ safeHomedir: () => home.dir }));
+const home = { dir: "" };
 
-const { runCommand } = await import("citty");
 const { writeConfig, readConfig, effectiveConfig } = await import("../../lib/config/config.ts");
 const { parseAsset } = await import("../../engines/claude/parse-asset.ts");
 const { interpolate } = await import("../../lib/render/interpolate.ts");
-const { runRender, renderCommand } = await import("../render.ts");
 const { injectManagedSection } = await import("../../lib/render/marker.ts");
 const { readCliVersion, getCoreRoot } = await import("../../lib/render/bundled-assets.ts");
 
 let cwd: string;
+
+/** The prune fields of `render --json` the cases read, beyond what {@link RenderJson} carries. */
+interface PruneResult extends Omit<RenderJson, "prunedBackupPath"> {
+  orphanedEngineOutputs?: { engine: string; paths: string[] }[];
+  strippedEngineOutputs?: string[];
+  /** The backup the prune took, `null` when it took none (the binary does not report it). */
+  prunedBackupPath: string | null;
+}
+
+/** Every directory under `root` that holds at least one file: the leaves a backup is made of. */
+function backupLeaves(root: string): string[] {
+  return [...new Set(listFiles(root).map((rel) => join(root, rel.split("/")[0] ?? "")))];
+}
+
+/**
+ * Renders `dir` with the Rust binary, in the sandbox home, and finds the backup the run took as
+ * the one the backup store gained (the binary reports no `prunedBackupPath`).
+ */
+function runRender(dir: string, options: { dryRun: boolean; prune?: boolean }): PruneResult {
+  const backupRoot = join(home.dir, "backups");
+  const known = existsSync(backupRoot) ? backupLeaves(backupRoot) : [];
+  const flags = [...(options.dryRun ? [] : ["--apply"]), ...(options.prune ? ["--prune"] : [])];
+  const run = renderWithRust(dir, flags, {
+    ...process.env,
+    HOME: home.dir,
+    NAVORI_BACKUP_ROOT: backupRoot,
+  });
+  const gained = existsSync(backupRoot)
+    ? backupLeaves(backupRoot).filter((leaf) => !known.includes(leaf))
+    : [];
+  return { ...run.json, prunedBackupPath: gained.at(-1) ?? null } as PruneResult;
+}
 
 const AGENTS_MD = navoriAuthored("agentes-disponibles", "rendered by navori");
 const CODEX_TOML = navoriAuthored("codex-config", 'sandbox_mode = "read-only"', "shell");
@@ -340,24 +370,12 @@ describe("render --json publishes what the prune SPARED, not only what it delete
     keptEngineOutputs: Array<{ path: string; reason: string }>;
   }
 
-  it("carries keptEngineOutputs next to prunedEngineOutputs", async () => {
+  it("carries keptEngineOutputs next to prunedEngineOutputs", () => {
     // The fixture's AGENTS.md is navori's; hand-written, it becomes the spared
     // half, so the payload has to report both at once.
     writeFileSync(join(cwd, "AGENTS.md"), "escrito a mano\n");
 
-    const lines: string[] = [];
-    const spy = vi.spyOn(console, "log").mockImplementation((msg: unknown) => {
-      lines.push(String(msg));
-    });
-    try {
-      await runCommand(renderCommand, {
-        rawArgs: ["--cwd", cwd, "--apply", "--prune", "--json"],
-      });
-    } finally {
-      spy.mockRestore();
-    }
-
-    const payload = JSON.parse(lines.at(-1) as string) as PrunePayload;
+    const payload = runRender(cwd, { dryRun: false, prune: true }) as unknown as PrunePayload;
     expect(payload.prunedEngineOutputs).toEqual([".codex/config.toml"]);
     expect(payload.keptEngineOutputs).toEqual([{ path: "AGENTS.md", reason: "foreign" }]);
   });

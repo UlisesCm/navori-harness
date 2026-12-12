@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { prepareRenderTarget } from "../../../commands/render.ts";
+import { writeConfig } from "../../../lib/config/config.ts";
+import { renderWithRust } from "../../../__tests__/helpers/frozen-cli.ts";
 import { load } from "../../pi/__tests__/fixtures/load-extension.ts";
 import { GUARD_CATALOG, type CatalogRow, type GuardDecision } from "./fixtures/guard-catalog.ts";
 
@@ -35,9 +36,8 @@ beforeAll((): void => {
     harness: { scribe: true, scribeOwnsMarkdown: true },
     qualityGate: { fast: "true", full: "true" },
   });
-  const owner = prepareRenderTarget(cwd, config, config.engines, false);
-  owner.finalize();
-  owner.commit();
+  writeConfig(join(cwd, "navori.config.json"), config);
+  expect(renderWithRust(cwd).json.ok).toBe(true);
 });
 afterAll((): void => {
   rmSync(cwd, { recursive: true, force: true });

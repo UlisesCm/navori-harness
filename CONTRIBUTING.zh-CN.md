@@ -44,7 +44,7 @@
 
    **CI 与 semgrep。** `quality`（`main`）和 `fast`（`dev`）job 都运行 `check:dup` 和 `check:ast`。`semgrep` job 只在 `main` 上运行（推送和面向 `main` 的 PR）：使用按 digest 固定版本的官方 Docker 镜像、`p/default`、带 `--baseline-commit` 和 `--error` 的 diff-scan（只会阻止新增发现），并将 SARIF 上传到 code scanning。所有 workflow actions 都固定到 SHA，这是测试的要求。此仓库不再使用 navori 的 jscpd/semgrep 插件，但产品仍会分发这些插件。
 
-2. **如果改动会影响渲染**，请在仓库根目录运行 `bun run check:render`。此仓库采用自托管模式：`.claude/` 和 `CLAUDE.md` 是 `navori render` 的输出，因此 PR 必须包含镜像重新渲染（在根目录运行 `bun run render:apply`；其完整命令是 `bun run --filter navori build && node packages/cli/dist/index.js render --apply`），否则 `quality` job 会失败（#421）。**这条命令中的 build 不可省略。** 不先构建，渲染会拿上一次 build 的 assets 与当前结果比较，而不是使用工作树中的 assets；它可能报告 `unchanged`，而 `--apply` 甚至会还原镜像。这个别名可确保整条命令链完整执行。以下四类改动中的任何一类都要求重新渲染：
+2. **如果改动会影响渲染**，请在仓库根目录运行 `bun run check:render`。此仓库采用自托管模式：`.claude/` 和 `CLAUDE.md` 是 `navori render` 的输出，因此 PR 必须包含镜像重新渲染（在根目录运行 `bun run render:apply`；其完整命令是 `cargo build -p navori-cli --locked && target/debug/navori-rust render --apply`），否则 `quality` job 会失败（#421）。**这条命令中的 build 不可省略。** 不先构建，渲染会拿上一次 build 的 assets 与当前结果比较，而不是使用工作树中的 assets；它可能报告 `unchanged`，而 `--apply` 甚至会还原镜像。这个别名可确保整条命令链完整执行。以下四类改动中的任何一类都要求重新渲染：
    - **core assets**：`packages/core/core-assets/**`。
    - **plugin assets**：`packages/plugins/*/{managed,scripts,skills,hooks}/**`，以及声明这些 assets 的 `plugin.json`。build 会通过 `packages/cli/scripts/copy-assets.mjs` 将它们与 core assets 一样打包，然后渲染到 `CLAUDE.md` 的区块和 `.claude/` 下的文件中。**#429 就是这样漏过的**：它改了 plugin asset 而非 core asset，导致镜像有一天没有更新。
    - **`packages/cli/package.json` 版本升级**：每个 managed 区块的 marker 都会记录 `readCliVersion()`，所以升级版本会使**整个**镜像过期。实测从 0.6.0 升到 0.6.1 时，`updated` 了 **30 个文件**，其中包括 `CLAUDE.md` 的 16 个区块。`chore(release)` 提交也不例外；参见 `README.md` 中的 "Releases"。
@@ -175,8 +175,8 @@ cd .claude/worktrees/<name> && bun install && claude   # 或：pi
 - 全局 `navori` 链接到主检出的 `packages/cli/dist`，因此每个 worktree 都运行该构建。每次在那里 pull `dev`
   之后都要重新构建：`bun run --filter navori build`。
 - 在 worktree 中渲染时，要用该 worktree 自己编译的 CLI，绝不要用全局 `navori`：全局的会把主检出的 assets 渲染到分支之上。
-  在 worktree 根目录运行 `bun run render:apply`，它会构建该 worktree 的 CLI 并用它渲染；构建之后，其他命令都以
-  `node packages/cli/dist/index.js <命令>` 运行。
+  在 worktree 根目录运行 `bun run render:apply`，它会构建该 worktree 的 Rust 二进制并用它渲染；构建之后，其他命令都以
+  `target/debug/navori-rust <命令>` 运行。
 - `worktree-reclaim` 会在 worktree 干净、已推送且其 PR 已合并后将其删除；下一项任务从新的 worktree 开始。
   Pi 的细节：[docs/pi.zh-CN.md](docs/pi.zh-CN.md#并行会话)。
 

@@ -1,5 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as prompts from "@clack/prompts";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   existsSync,
   mkdirSync,
@@ -16,23 +15,17 @@ import {
   extractManagedContent,
   computeManagedHash,
   readMarkerAttrs,
-  injectManagedSection,
 } from "../../lib/render/marker.ts";
 import { prepareCodexEngine, renderCodexEngine, planCodexSkills } from "../codex/index.ts";
 import { OwnedPathInventory } from "../shared/owned-path-inventory.ts";
-import { prepareRenderTarget } from "../../commands/render.ts";
-import { prepareSyncApply, collectTargetConflicts, syncCommand } from "../../commands/sync.ts";
 import { prepareClaudeEngine } from "../claude/index.ts";
 import { preparePiEngine } from "../pi/index.ts";
-
-vi.mock(import("@clack/prompts"), { spy: true });
 
 let cwd: string;
 beforeEach((): void => {
   cwd = mkdtempSync(join(tmpdir(), "codex-owned-"));
 });
 afterEach((): void => {
-  vi.restoreAllMocks();
   rmSync(cwd, { recursive: true, force: true });
 });
 
@@ -41,65 +34,7 @@ function mixedConfig(): NavoriConfig {
   return NavoriConfigSchema.parse({ ...config(), engines: ["claude", "codex", "pi"] });
 }
 
-/** Commit through the same seam used by root/workspace command orchestration. */
-function renderMixed(cfg: NavoriConfig): void {
-  const owner = prepareRenderTarget(cwd, cfg, cfg.engines, false);
-  owner.finalize();
-  owner.commit();
-}
-
-describe("T6 target ownership and sync preparation", (): void => {
-  // Covers: R8
-  it("retains the anti-rollback floor during late Pi context writes and clears it afterward", (): void => {
-    const cfg = NavoriConfigSchema.parse({
-      name: "floor-probe",
-      preset: "custom",
-      engines: ["pi"],
-      harnessVersion: "999.0.0",
-    });
-    const meta = { version: "0.1.0", source: "@navori/core" };
-    const before = injectManagedSection("", "navori-agents", "OLD", meta).output;
-    const path = join(cwd, "AGENTS.md");
-    writeFileSync(path, before);
-    const owner = prepareSyncApply(
-      [{ label: "root", cwd, repoRoot: cwd, config: cfg }],
-      [],
-      new Map(),
-    );
-    expect(readFileSync(path, "utf8")).toBe(before);
-    owner.commit();
-    expect(readFileSync(path, "utf8")).toBe(before);
-    // The command must not leak one target's floor into the next render.
-    expect(
-      injectManagedSection(before, "navori-agents", "NEW", { ...meta, version: "0.2.0" }).status,
-    ).toBe("updated");
-  });
-
-  // Covers: R8
-  it("finalizes all three guards with one exact union before the first engine writes", (): void => {
-    const cfg = mixedConfig();
-    const owner = prepareRenderTarget(cwd, cfg, cfg.engines, false);
-    expect(readdirSync(cwd)).toEqual([]);
-    expect(() => owner.commit()).toThrow("finalized");
-    const plans = owner.finalize();
-    expect(readdirSync(cwd)).toEqual([]);
-    const sealed = owner.inventory.requireSealed();
-    for (const path of [
-      "CLAUDE.md",
-      "AGENTS.md",
-      ".pi/agents/implementer.md",
-      ".codex/agents/implementer.toml",
-    ])
-      expect(sealed.paths).toContain(path);
-    const guards = plans
-      .flatMap((plan) => plan.pending)
-      .filter((write) => write.relPath.endsWith("/guard-destructive.sh"));
-    expect(guards).toHaveLength(3);
-    for (const guard of guards) expectGuard(guard.content, sealed.value);
-    owner.commit();
-    for (const guard of guards) expect(readFileSync(guard.path, "utf-8")).toBe(guard.content);
-  });
-
+describe("T6 target ownership", (): void => {
   // Covers: R8
   it("keeps direct owners effect-free until sealed and retains mixed plugin targets", (): void => {
     const inventory = new OwnedPathInventory();
@@ -120,18 +55,6 @@ describe("T6 target ownership and sync preparation", (): void => {
   });
 
   // Covers: R8
-  it("does not commit Claude if a later Pi destination changed after selection", (): void => {
-    const cfg = mixedConfig();
-    const owner = prepareRenderTarget(cwd, cfg, cfg.engines, false);
-    mkdirSync(join(cwd, ".pi"));
-    writeFileSync(join(cwd, ".pi/navori.json"), "User collision\n");
-    expect(() => owner.finalize()).toThrow("Prepared destination changed");
-    expect(() => owner.commit()).toThrow("finalized");
-    expect(existsSync(join(cwd, "CLAUDE.md"))).toBe(false);
-    expect(existsSync(join(cwd, ".codex"))).toBe(false);
-  });
-
-  // Covers: R8
   it("registers the single eligible Pi context writer and excludes vetoed new resources", (): void => {
     const cfg = NavoriConfigSchema.parse({ ...config(), engines: ["pi"] });
     mkdirSync(join(cwd, ".pi"));
@@ -147,98 +70,6 @@ describe("T6 target ownership and sync preparation", (): void => {
     expect(existsSync(join(cwd, ".pi/extensions/navori.ts"))).toBe(false);
     expect(readFileSync(join(cwd, ".pi/navori.json"), "utf-8")).toBe("User manifest\n");
   });
-
-  // Covers: R8
-  it("keeps edited Pi whole files protected while vetoing their generation", (): void => {
-    const cfg = mixedConfig();
-    renderMixed(cfg);
-    const manifest = join(cwd, ".pi/navori.json");
-    const edited = readFileSync(manifest, "utf-8").replace('"agents":', '"changedAgents":');
-    writeFileSync(manifest, edited);
-    const owner = prepareRenderTarget(cwd, cfg, cfg.engines, false);
-    const plans = owner.finalize();
-    expect(owner.inventory.requireSealed().paths).toContain(".pi/navori.json");
-    expect(
-      plans.flatMap((plan) => plan.pending).some((write) => write.relPath === ".pi/navori.json"),
-    ).toBe(false);
-    owner.commit();
-    expect(readFileSync(manifest, "utf-8")).toBe(edited);
-  });
-
-  // Covers: R8
-  it("refuses stale accepted preview bytes before any forced or ordinary write", (): void => {
-    const cfg = mixedConfig();
-    renderMixed(cfg);
-    const guard = join(cwd, GUARD);
-    writeFileSync(
-      guard,
-      readFileSync(guard, "utf-8").replace("nv_owned_paths=", "nv_edited_paths="),
-    );
-    const target = { cwd, config: cfg, repoRoot: cwd, label: "root" };
-    const preview = prepareRenderTarget(cwd, cfg, cfg.engines, true);
-    preview.finalize();
-    const result = preview.commit();
-    const conflicts = collectTargetConflicts({
-      target,
-      claude: result.claude,
-      engines: result.extraEngines,
-    });
-    const accepted = conflicts.filter(
-      (
-        conflict,
-      ): conflict is typeof conflict & { resolution: NonNullable<typeof conflict.resolution> } =>
-        conflict.resolution !== undefined,
-    );
-    expect(accepted).toHaveLength(1);
-    writeFileSync(guard, "Changed after preview\n");
-    expect(() => prepareSyncApply([target], accepted, new Map())).toThrow("changed since preview");
-    expect(readFileSync(guard, "utf-8")).toBe("Changed after preview\n");
-  });
-
-  // Covers: R8
-  it.each([false, true])(
-    "seals accepted acquisitions before the first guard write (interactive=%s)",
-    async (interactive): Promise<void> => {
-      const cfg = mixedConfig();
-      renderMixed(cfg);
-      const scriptRel = ".claude/scripts/guard-search-routing.sh";
-      const script = join(cwd, scriptRel);
-      writeFileSync(script, "User script without markers\n");
-      const guardPath = join(cwd, GUARD);
-      writeFileSync(
-        guardPath,
-        readFileSync(guardPath, "utf-8").replace("nv_owned_paths=", "nv_edited_paths="),
-      );
-      writeFileSync(join(cwd, "navori.config.json"), JSON.stringify(cfg));
-      vi.spyOn(console, "log").mockImplementation(() => {});
-      vi.spyOn(prompts, "select").mockResolvedValue("accept");
-      vi.spyOn(prompts, "confirm").mockResolvedValue(true);
-      vi.spyOn(prompts.log, "message").mockImplementation(() => {});
-      vi.spyOn(prompts.log, "warn").mockImplementation(() => {});
-      await syncCommand.run?.({
-        rawArgs: [],
-        cmd: syncCommand,
-        args: {
-          _: [],
-          cwd,
-          ...(interactive
-            ? { interactive: true }
-            : { json: true, apply: true, "accept-new-files": true }),
-        },
-      } as unknown as Parameters<NonNullable<typeof syncCommand.run>>[0]);
-      const content = readFileSync(guardPath, "utf-8");
-      const body = extractManagedContent(content, "guard-destructive-base", "shell")!;
-      expect(body).toContain("nv_owned_paths='");
-      expect(body.includes(`\n${scriptRel}\n`)).toBe(interactive);
-      expect(content).toContain('id="tgrep-search-lane"');
-      expect(readMarkerAttrs(content, "guard-destructive-base", "shell")?.existingHash).toBe(
-        computeManagedHash(body),
-      );
-      expect(readFileSync(script, "utf-8").includes("User script without markers")).toBe(
-        !interactive,
-      );
-    },
-  );
 });
 
 function config(): NavoriConfig {

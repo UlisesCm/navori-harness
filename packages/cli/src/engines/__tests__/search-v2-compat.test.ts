@@ -9,7 +9,7 @@ import { renderCursorEngine } from "../cursor/index.ts";
 import { renderCopilotEngine } from "../copilot/index.ts";
 import { renderAgentsMdEngine } from "../agents-md/index.ts";
 import { writeConfig } from "../../lib/config/config.ts";
-import { runRender } from "../../commands/render.ts";
+import { renderWithRust } from "../../__tests__/helpers/frozen-cli.ts";
 import { extractManagedContent } from "../../lib/render/marker.ts";
 import { splitFrontmatter, getFrontmatterField } from "../../lib/render/frontmatter.ts";
 
@@ -146,14 +146,14 @@ describe("C02 — .gitignore: byte-identical off, local/full gated strictly per 
 
   it("off never writes .gitignore, regardless of which v2 plugins are active", () => {
     write("off", { codegraph: { enabled: true }, tgrep: { enabled: true } });
-    const result = runRender(cwd, { dryRun: false });
+    const result = renderWithRust(cwd).json;
     expect(result.gitignore == null).toBe(true);
     expect(existsSync(join(cwd, ".gitignore"))).toBe(false);
   });
 
   it("local/full add each entry only under its own plugin, never duplicated", () => {
     write("full", { codegraph: { enabled: true } });
-    runRender(cwd, { dryRun: false });
+    renderWithRust(cwd);
     const content = readFileSync(join(cwd, ".gitignore"), "utf-8");
     const block = extractManagedContent(content, "gitignore-harness", "shell") ?? "";
     const lines = block.split("\n");
@@ -178,7 +178,7 @@ describe("C03 — base Cubo A/B rules, manual preservation, backup and dry-run s
       plugins: { codegraph: { enabled: true }, tgrep: { enabled: true } },
     });
     writeFileSync(join(cwd, ".gitignore"), "# my own rule\ncoverage/\n");
-    const result = runRender(cwd, { dryRun: false });
+    const result = renderWithRust(cwd).json;
     expect(result.gitignore?.status).toBe("created");
     const content = readFileSync(join(cwd, ".gitignore"), "utf-8");
     expect(content).toContain("coverage/");
@@ -195,7 +195,7 @@ describe("C03 — base Cubo A/B rules, manual preservation, backup and dry-run s
       gitignoreHarness: "local",
       plugins: { codegraph: { enabled: true }, tgrep: { enabled: true } },
     });
-    const result = runRender(cwd, { dryRun: true });
+    const result = renderWithRust(cwd, []).json;
     expect(result.gitignore?.status).toBe("created");
     expect(existsSync(join(cwd, ".gitignore"))).toBe(false);
   });

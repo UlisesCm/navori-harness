@@ -14,12 +14,7 @@ export const main = defineCommand({
     description: "Multi-agent harness + SDD scaffolder",
   },
   subCommands: {
-    remove: () => import("./commands/remove.ts").then((m) => m.removeCommand),
-    adopt: () => import("./commands/adopt.ts").then((m) => m.adoptCommand),
-    render: () => import("./commands/render.ts").then((m) => m.renderCommand),
-    sync: () => import("./commands/sync.ts").then((m) => m.syncCommand),
     dominio: () => import("./commands/dominio.ts").then((m) => m.dominioCommand),
-    audit: () => import("./commands/audit.ts").then((m) => m.auditCommand),
     tools: () => import("./commands/tools.ts").then((m) => m.toolsCommand),
     gate: () => import("./commands/gate.ts").then((m) => m.gateCommand),
   },

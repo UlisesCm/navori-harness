@@ -5,10 +5,9 @@ message: "No fixed-time waits in tests (spec 0055 R20): poll an observable signa
 files:
   - "**/*.test.ts"
   - "**/__tests__/**"
-ignores:
+ignores: []
   # Allowlist: each wait is part of what the test measures (not a stand-in for an event). A new
   # file must justify itself here.
-  - "packages/cli/src/commands/__tests__/audit.test.ts" # asserts the log is UNCHANGED for a window before EOF (an absence, nothing to poll)
 rule:
   any:
     - pattern: Atomics.wait($$$)
