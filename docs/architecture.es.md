@@ -17,7 +17,7 @@
 - **El CLI de TypeScript congelado** (`navori-legacy`, fijado en
   [packaging/legacy.json](../packaging/legacy.json)) viaja dentro del paquete como `legacy/`. Responde
   en las plataformas sin binario y en la **delegación permanente** de
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `master`, `codex`, `workspace`,
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `codex`, `workspace`,
   `ticket` y `registry`, `doctor --json`, y las formas interactivas de `sync`, `remove`,
   `backup restore` y `migrations restore`. Por ahora también atiende la **delegación transitoria**
   del mismo archivo (`TRANSITIONAL_DELEGATION`: comandos y banderas todavía sin portar). Una
@@ -173,11 +173,11 @@ flowchart LR
 
 El plan maestro (v2) es una página, `specs/_plan/PLAN.md`: una tabla de slices S<n> (actor -> resultado) más decisiones D<n>. `navori master init` la crea y enciende `harness.masterPlan`; el plan es prosa Markdown, validada por estructura.
 
-Un slice se construye en una rama `slice/S<n>-…` o se marca `[S<n>]` en el título del PR. `navori master check --incoming <ref> --base <rama>` es el gate de WIP de los slices que trae un PR: lee `origin/<base>` (`--base` es obligatorio) y falla cerrado sin fetch o en un clon superficial. `navori master status` (`--qa`, `--line`, `--json`) deriva el estado del plan y de git, solo lectura.
+Un slice se construye en una rama `slice/S<n>-…` o se marca `[S<n>]` en el título del PR. `navori master check --incoming <ref> --base <rama>` es el gate de WIP de los slices que trae un PR: lee `origin/<base>` (`--base` es obligatorio) y falla cerrado sin fetch o en un clon superficial (en CI, haz checkout con `fetch-depth: 0`). `navori master status` (`--qa`, `--line`, `--json`) deriva el estado del plan y de git, solo lectura.
 
-La aceptación es del usuario: `navori master accept|reject S<n>|D<n> --approved-by user` registra el veredicto en la rama `navori/acceptance` (`reject` exige `--notes`, una tarea abierta). El hook `master-accept-confirm` pide confirmación humana y cubre las escrituras directas a esa rama; un agente no puede aprobarse a sí mismo.
+La aceptación es del usuario: `navori master accept|reject S<n>|D<n> --approved-by user` registra el veredicto en la rama `navori/acceptance` (`reject` exige `--notes`, una tarea abierta). El hook `master-accept-confirm` pide confirmación humana y cubre las escrituras directas a esa rama; un agente no puede aprobarse a sí mismo. El `by: "user"` de un veredicto es texto plano en esa rama, no una firma: la garantía es el hook de confirmación más la protección de `navori/acceptance` en el servidor.
 
-**La v1 es de solo lectura.** El flujo por etapas (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`) sale con 1 y apunta a `navori master migrate`, que imprime el plan v2 desde una etapa v1 (dry-run) o lo escribe con `--write`; las etapas cerradas siguen legibles.
+**La v1 se retiró.** `navori master` es nativo y solo v2. Los subcomandos por etapas (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) salen con 1 y apuntan a `navori master migrate`, que imprime el plan v2 desde una etapa v1 abierta (dry-run) o lo escribe con `--write`; los archivos v1 quedan intactos en disco.
 
 ### 4.1 Specs en entregas — `navori spec classify` y `check`
 

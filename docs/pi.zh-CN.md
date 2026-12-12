@@ -57,7 +57,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 当 Pi 自己写入共享文件时（未启用 Codex 和 `agents-md`），它会写入与 Codex 相同的规范内容，并使用 Pi 的术语：
 
 - `AGENTS.md` 只包含共享文案，不包含技能索引（Pi 会原生列出 `.agents/skills`）。它还包含风险路由所读取的 `project.*` 规则，包括关键领域。orchestrator 层（计划层级、角色、会话启动、代理名册）写入 `.pi/navori/orchestrator.md`；见上文「Orchestrator 指令」条目。
-- `.agents/skills` 包含 `master-plan` 和 `context-intake`。`master-plan-context` hook 仍不会在 Pi 上运行。
+- `.agents/skills` 包含 `master-plan` 和 `context-intake`（现仅为指向 `navori master migrate` 的提示）。`master-plan-context` hook 仍不会在 Pi 上运行。
 - 委派使用 `navori_subagent`，手动调用技能使用 `/skill:<name>`，技能位于 `.agents/skills/`。
 - 不包含仅属于 Codex 的内容（派发标记、执行检查点、`spawn_agent`）和仅属于 Claude 的内容（`SendMessage`、`AskUserQuestion`、`TaskCreate`）。
 
@@ -429,7 +429,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 | `hook:guard-destructive` | enforced | 安全带（上述绕过方式类别） | 对命令字符串实施文本策略：共享脚本中的破坏性规则、其 PII 外泄通道（发往外部主机且携带 git 邮箱或 `NAVORI_PERSONAL_IDS` 条目的 `curl`/`wget` 请求；从不回显两者中的任何一个）、共享 `deny` 权限规则、对 Pi 控制平面（`.pi/navori/**`、`.pi/extensions/**`、`.pi/settings.json`、`.pi/navori.json`）的写入，以及 `pi --no-extensions`。共享 `ask` 规则会给出 `ask`（见对应行）。 |
 | `hook:implementer-no-markdown` | advisory | 控制项 `markdown-ownership` | — |
 | `hook:managed-drift-watch` | advisory | — | 不会阻止操作；只会检查带有哈希标记的区块（AGENTS.md、skills、hook 副本）。扩展、manifest 和角色文件没有逐区块哈希，因此改由防护规则和 edit/write 通道保护。无法评估的漂移会静默处理。 |
-| `hook:master-accept-confirm` | enforced | 安全带（上述绕过方式类别） | 覆盖 `navori master accept` 和 `master reject`，以及对 `navori/acceptance` 的直接写入；v1 写入形式已不再写入；间接 shell 形式（`sh -c`、磁盘上的脚本）可以绕过。该确认是安全带，不是沙箱。 |
+| `hook:master-accept-confirm` | enforced | 安全带（上述绕过方式类别） | 覆盖 `navori master accept` 和 `master reject`，以及对 `navori/acceptance` 的直接写入；v1 子命令已退役；间接 shell 形式（`sh -c`、磁盘上的脚本）可以绕过。该确认是安全带，不是沙箱。 |
 | `hook:master-plan-context` | advisory | 控制项 `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | 移植到 Pi 需要脚本提供 Pi 模式并添加绑定；目前没有计划（模型通过 `/model` 选择并传给子进程，spec 0047 R17）。 |
 | `hook:pii-egress-guard` | n/a | — | 仅 Claude：它防护 WebFetch 和 WebSearch，而 Pi 没有这些工具。Pi 的 `bash` 由 guard-destructive 中的 PII 外泄通道覆盖（见其所在行） |

@@ -57,7 +57,7 @@ Pi también detecta de forma nativa las skills de proyecto de confianza en `.age
 Cuando Pi escribe él mismo los archivos compartidos (sin Codex ni `agents-md`), escribe la misma doctrina que escribiría Codex, con el vocabulario de Pi:
 
 - `AGENTS.md` lleva solo la doctrina compartida, sin índice de skills (Pi lista `.agents/skills` de forma nativa). También lleva las reglas de `project.*`, áreas críticas incluidas, que lee el ruteo por riesgo. La capa del orquestador (niveles de plan, rol, arranque de sesión, catálogo de agentes) va a `.pi/navori/orchestrator.md`; ver la viñeta «Doctrina del orquestador» más arriba.
-- `.agents/skills` incluye `master-plan` y `context-intake`. El hook `master-plan-context` sigue sin correr en Pi.
+- `.agents/skills` incluye `master-plan` y `context-intake` (ahora solo un aviso que apunta a `navori master migrate`). El hook `master-plan-context` sigue sin correr en Pi.
 - La delegación es `navori_subagent`, una skill manual es `/skill:<name>` y las skills viven en `.agents/skills/`.
 - Quedan fuera las líneas solo de Codex (marcadores de despacho, checkpoints de ejecución, `spawn_agent`) y las solo de Claude (`SendMessage`, `AskUserQuestion`, `TaskCreate`).
 
@@ -431,7 +431,7 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 | `hook:guard-destructive` | enforced | protección (clases de evasión anteriores) | política textual sobre la cadena del comando: reglas destructivas del script compartido, su carril de egreso de PII (una petición `curl`/`wget` a un host externo que lleva el email de git o una entrada de `NAVORI_PERSONAL_IDS`; nunca muestra ninguno de los dos), reglas de permisos compartidas `deny`, escrituras al plano de control de Pi (`.pi/navori/**`, `.pi/extensions/**`, `.pi/settings.json`, `.pi/navori.json`) y `pi --no-extensions`. Las reglas compartidas `ask` responden `ask` (su propia fila) |
 | `hook:implementer-no-markdown` | advisory | control `markdown-ownership` | — |
 | `hook:managed-drift-watch` | advisory | — | nunca bloquea y solo detecta bloques con marcador hash (AGENTS.md, skills, copias de hooks); la extensión, el manifiesto y los archivos de roles no tienen hash por bloque y están protegidos por la protección y la ruta de edit/write. La deriva que no puede evaluar pasa inadvertida |
-| `hook:master-accept-confirm` | enforced | protección (clases de evasión anteriores) | cubre `navori master accept` y `master reject`, y las escrituras directas a `navori/acceptance`; las formas de escritura v1 ya no escriben; las formas indirectas de shell (`sh -c`, un script en disco) la omiten. La confirmación es una protección, no un entorno aislado |
+| `hook:master-accept-confirm` | enforced | protección (clases de evasión anteriores) | cubre `navori master accept` y `master reject`, y las escrituras directas a `navori/acceptance`; los subcomandos v1 se retiraron; las formas indirectas de shell (`sh -c`, un script en disco) la omiten. La confirmación es una protección, no un entorno aislado |
 | `hook:master-plan-context` | advisory | control `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | Un port a Pi necesita un modo Pi en el script y un binding; no está planeado (el modelo se elige con `/model` y se pasa a los hijos, especificación 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Solo Claude: protege WebFetch y WebSearch, que Pi no tiene. El `bash` de Pi lo cubre el carril de egreso de PII dentro de guard-destructive (su fila) |

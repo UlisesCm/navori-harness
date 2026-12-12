@@ -114,7 +114,7 @@ navori init
 | `tools notice [--ack <pluginId@x.y.z,…>]` | 为启动 hook 发出待处理的外部工具版本提示；`--ack` 将它们标记为已送达。 |
 | `handoff <check\|log-review>` | `check` 在派遣下一个 agent 前验证 implementer 的 handoff（`impl_<feature>.json`）；`log-review <feature>` 验证 `review_<feature>.json`，并将 score >= 50 的 findings 追加到 `findings.jsonl`（`navori handoff check <feature> [--for scribe] [--produced-by reviewer [--since <iso>]] [--dir <path>] [--cwd <checkout>] [--json]`）。 |
 | `plan <sub>` | 分级规划（`harness.planTiers`）：`classify [--files\|--diff]` 衡量任务复杂度和级别；`render`/`update` 保持 Markdown workplan 与 JSON 同步；`check` 验证其 schema 和规则；`gate` 是 `PreToolUse(Agent)` hook，会拒绝没有有效 workplan 的 dispatch。 |
-| `master <sub>` | 分阶段 master plan 引导流程（`init`、`ux`、`mode`、`template`、`check`、`advance`、`status`、`part`、`close`）及其分项交付：`delivery-slice`、`delivery-check`、`delivery-baseline`、`delivery-queue`、`delivery-criterion`、`delivery-review`、`delivery-present`、`delivery-decision`、`delivery-publication`、`delivery-revoke`。用于授权或批准的命令需要 `--approved-by`。 || `workspace <sub>` | 管理跨仓库 workspace（`init`、`ls`、`link`、`add-repo`、`render`）。 |
+| `master <sub>` | 主计划 v2：由用户验收 slice 的 PLAN.md（`init`、`status`、`check`、`accept`、`reject`、`migrate`）；`accept` 和 `reject` 需要 `--approved-by user`。v1 阶段子命令（`mode`、`ux`、`advance`、`part`、`close`、`delivery-*`、`template`）已退役；`master migrate` 会把未关闭的 v1 阶段迁移到 v2 计划。 || `workspace <sub>` | 管理跨仓库 workspace（`init`、`ls`、`link`、`add-repo`、`render`）。 |
 | `dominio <sub>` | 管理持久的 workspace 知识库（`init`、`list`、`show`、`reindex`、`doctor`、`inject`）。 |
 | `codex <sub>` | Codex 专用命令；目前 `trust` 用于批准 `~/.codex/config.toml` 中的项目 hooks。 |
 | `backup <sub>` | 列出并恢复 `~/.navori/backups/` 中的备份。 |
@@ -340,7 +340,7 @@ Navori 不会猜测——它会询问，或使用 `--scout=<model> --scout-effor
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。Node.js 最低版本仍为 >= 22.12。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现为原生二进制程序，支持 macOS（arm64、x64）和 Linux（arm64、x64）。npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它，postinstall 会用它替换 JS bin。postinstall 未运行时（pnpm、`--ignore-scripts`），JS 启动器会启动同一个二进制程序。在其他平台上，或跳过可选依赖时，该包会运行随包发布的冻结 TypeScript CLI。
-- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`master`、`codex`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
+- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`codex`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
 - 安装了平台二进制时，已移植的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。渲染出的钩子在 managed block 之前带有一行 `navori:native-hook` 签名。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过。解决冲突后重新运行该命令。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`。
