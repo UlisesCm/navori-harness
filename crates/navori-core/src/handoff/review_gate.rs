@@ -18,8 +18,8 @@ use super::native_actor::env_var;
 use super::review::{iso_now, parse_sidecar};
 use super::review_edit_binding::Host;
 use super::review_evidence::{
-    EvidenceOptions, Stamp, current_identity_full, parse_evidence, read_stamp, review_gate_check,
-    same_identity, sha256, uuid,
+    EvidenceOptions, IdentityFields, Stamp, current_identity_full, neutral_advance_of,
+    parse_evidence, read_stamp, review_gate_check, same_identity, sha256, uuid,
 };
 use crate::fs::{Fs as _, RealFs, Syscall, node_message};
 use crate::gate::run::{GateDone, GateKind, GateOutcome, GateRun, run_gate};
@@ -90,15 +90,27 @@ fn executor_session(host: &Host<'_>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn identity_matches(req: &ReviewGate<'_>, root: &StateRoot, stamp: &Stamp) -> bool {
+/// The identity the gate run covers: the stamp's own when the content is unchanged, the current
+/// one when the base advanced neutrally (#2025); `None` when anything else changed.
+fn matched_identity(
+    req: &ReviewGate<'_>,
+    root: &StateRoot,
+    stamp: &Stamp,
+) -> Option<IdentityFields> {
     let options = EvidenceOptions {
         target: req.target,
         gate: req.gate,
         current_content: None,
         timeout: None,
     };
-    current_identity_full(root, &options, req.host.env)
-        .is_some_and(|c| same_identity(&stamp.shape.identity, &c.identity))
+    let current = current_identity_full(root, &options, req.host.env)?.identity;
+    if same_identity(&stamp.shape.identity, &current) {
+        Some(stamp.shape.identity.clone())
+    } else if neutral_advance_of(&root.cwd, req.host.env, stamp, &current) {
+        Some(current)
+    } else {
+        None
+    }
 }
 
 /// Whether `review_<feature>.json` already carries this review's evidence. `None` when the TS
@@ -150,7 +162,7 @@ fn prepare(req: &ReviewGate<'_>) -> Result<Ready, Reviewed> {
             ));
         }
     };
-    if !identity_matches(req, &root, &stamp) || stamp.shape.identity.gate.is_none() {
+    if matched_identity(req, &root, &stamp).is_none() || stamp.shape.identity.gate.is_none() {
         return Err(say(
             "review content, base, inputs or gate changed since begin",
         ));
@@ -204,12 +216,11 @@ fn reserve(ready: &Ready) -> Result<(), String> {
 /// The `ReviewGate` record, keys in the order `runReviewGate` writes them.
 fn record_value(
     req: &ReviewGate<'_>,
-    stamp: &Stamp,
+    id: &IdentityFields,
     window: (&str, &str),
     log: (&str, &str),
     cached: Option<&str>,
 ) -> JsValue {
-    let id = &stamp.shape.identity;
     let text = JsValue::string;
     let mut o = JsObject::new();
     o.insert("v", JsValue::Number(1.0));
@@ -281,9 +292,9 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
 /// leaves the reservation in place, as the TS does.
 fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone) -> Reviewed {
     let say = |message: &str| refused(done.warnings.clone(), message);
-    if !identity_matches(req, &ready.root, &ready.stamp) {
+    let Some(identity) = matched_identity(req, &ready.root, &ready.stamp) else {
         return say("review content changed during the gate");
-    }
+    };
     let cached = done.cached.as_deref();
     let Some(log) = cached
         .map(|hit| hit.log.as_str())
@@ -300,7 +311,7 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     };
     let record = record_value(
         req,
-        &ready.stamp,
+        &identity,
         (started_at, &iso_now()),
         (log, &sha256(&bytes)),
         cached.map(|hit| hit.ts.as_str()),
@@ -326,7 +337,70 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
 
 #[cfg(test)]
 mod tests {
-    use super::completed_log;
+    #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
+
+    use super::super::review_produce::test_repo::{DIR, Repo};
+    use super::super::review_produce::{Begin, Request, begin_review};
+    use super::{Host, ReviewGate, Reviewed, completed_log, prepare};
+    use crate::process::RealRunner;
+
+    /// `prepare` for a review begun on the fixture: `Ok` when the gate run may start.
+    fn review_gate_ready(repo: &Repo, nonce: &str) -> Result<(), Reviewed> {
+        let host = Host {
+            process_cwd: &repo.cwd,
+            env: &repo.env,
+            runner: &RealRunner,
+        };
+        let req = ReviewGate {
+            host,
+            cwd: &repo.cwd,
+            feature: "f",
+            nonce,
+            target: "main",
+            dir: Some(DIR),
+            gate: "true",
+            now_millis: None,
+        };
+        prepare(&req).map(drop)
+    }
+
+    fn review_gate_begin(repo: &Repo) -> String {
+        let req = Request {
+            host: Host {
+                process_cwd: &repo.cwd,
+                env: &repo.env,
+                runner: &RealRunner,
+            },
+            cwd: &repo.cwd,
+            feature: "f",
+            dir: DIR,
+            target: "main",
+            gate: "true",
+        };
+        match begin_review(&req).expect("modeled") {
+            Begin::Begun { nonce, .. } => nonce,
+            Begin::Error(message) => panic!("begin failed: {message}"),
+        }
+    }
+
+    #[test]
+    fn review_gate_runs_after_a_neutral_base_advance() {
+        let repo = Repo::new("gate-neutral");
+        let nonce = review_gate_begin(&repo);
+        assert!(review_gate_ready(&repo, &nonce).is_ok());
+        repo.advance_dev("c.txt", "dev\n");
+        assert!(review_gate_ready(&repo, &nonce).is_ok());
+    }
+
+    #[test]
+    fn review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile() {
+        for (label, path) in [("gate-overlap", "a.txt"), ("gate-lock", "bun.lock")] {
+            let repo = Repo::new(label);
+            let nonce = review_gate_begin(&repo);
+            repo.advance_dev(path, "dev\n");
+            assert!(review_gate_ready(&repo, &nonce).is_err(), "{path}");
+        }
+    }
 
     #[test]
     fn the_log_is_read_from_the_sentinel_line_like_the_regex() {

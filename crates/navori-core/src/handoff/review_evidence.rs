@@ -16,7 +16,9 @@ use super::ownership::{
     OwnershipQuery, current_ownership, independent_actor, parse_actor, read_json, strict,
 };
 use super::review::{Sidecar, iso_now, parse_sidecar};
-use crate::content_identity::{self, CONTENT_ALG, CONTENT_MAX_BYTES, CONTENT_TIMEOUT, hex};
+use crate::content_identity::{
+    self, CONTENT_ALG, CONTENT_MAX_BYTES, CONTENT_TIMEOUT, PublishEntry, hex,
+};
 use crate::diagnose::receipt::evidence_identity;
 use crate::js_json::{JsObject, JsValue};
 use crate::process::Env;
@@ -142,6 +144,62 @@ pub(super) fn same_identity(a: &IdentityFields, b: &IdentityFields) -> bool {
     a == b
 }
 
+/// Whether `current` is a neutral advance of the base the stamp recorded (#2025): same gate and
+/// inputs, a new base that descends from the old one, and a publish set equal to the stamped one
+/// that the advance did not touch (see [`content_identity::neutral_advance`]). A stamp without a
+/// publish set never is: it keeps the exact comparison.
+// Declared limit: a semantic clash without a shared file passes; dev's CI after the merge covers
+// it, with an immediate revert if red.
+pub(super) fn neutral_advance_of(
+    cwd: &str,
+    env: &Env,
+    stamp: &Stamp,
+    current: &IdentityFields,
+) -> bool {
+    let then = &stamp.shape.identity;
+    let (Some(from), Some(to), Some(publish)) = (&then.base, &current.base, &stamp.publish) else {
+        return false;
+    };
+    then.gate == current.gate
+        && then.inputs == current.inputs
+        && content_identity::neutral_advance(Path::new(cwd), env, from, to, publish)
+}
+
+/// The sealed evidence is the stamp's own identity, or the stamp's identity with the base it was
+/// sealed against after a neutral advance (`baseAdvancedFrom` names the stamp's base).
+fn evidence_follows_stamp(stamp: &Stamp, evidence: &Evidence) -> bool {
+    let (then, sealed) = (&stamp.shape.identity, &evidence.shape.identity);
+    match &evidence.base_advanced_from {
+        None => same_identity(then, sealed),
+        Some(from) => {
+            evidence.state == "validated"
+                && then.base.as_ref() == Some(from)
+                && sealed.base.is_some()
+                && sealed.base != then.base
+                && sealed.fingerprint == then.fingerprint
+                && sealed.gate == then.gate
+                && sealed.inputs == then.inputs
+        }
+    }
+}
+
+/// The gate run is of the stamp's identity, or of its neutral advance: same gate and inputs and a
+/// base that descends from the stamp's (the run itself checked the rest when it started).
+fn gate_run_follows_stamp(cwd: &str, stamp: &Stamp, run: &IdentityFields) -> bool {
+    let then = &stamp.shape.identity;
+    if same_identity(then, run) {
+        return true;
+    }
+    let (Some(from), Some(to)) = (&then.base, &run.base) else {
+        return false;
+    };
+    let env: Vec<_> = std::env::vars_os().collect();
+    then.gate == run.gate
+        && then.inputs == run.inputs
+        && stamp.publish.is_some()
+        && content_identity::is_strict_ancestor(Path::new(cwd), &env, from, to)
+}
+
 /// `IdentityShape`, parsed: the identity, `head`, `startedAt`, `reviewer` and `ownership`.
 #[derive(Debug, Clone)]
 pub(super) struct Shape {
@@ -187,6 +245,9 @@ pub(super) struct Stamp {
     pub(super) feature: String,
     pub(super) target: Option<String>,
     pub(super) shape: Shape,
+    /// The publish set and its blobs at `begin` (#2025), read from its own file next to the stamp;
+    /// `None` (a stamp begun without it, or an unreadable file) is compared exactly.
+    pub(super) publish: Option<Vec<PublishEntry>>,
 }
 
 /// `ReviewEditBindingSchema`.
@@ -203,6 +264,23 @@ fn edit_binding(value: &JsValue) -> Option<()> {
     }
     str_where(o.get("stateDir")?, |t| t == ".navori/state/handoffs")?;
     Some(())
+}
+
+/// `publish`: `[{ path, blob }]`, a blob being a git sha or `deleted`.
+fn publish_entries(value: &JsValue) -> Option<Vec<PublishEntry>> {
+    let JsValue::Array(items) = value else {
+        return None;
+    };
+    items
+        .iter()
+        .map(|item| {
+            let o = strict(item, &["path", "blob"])?;
+            Some((
+                str_where(o.get("path")?, |p| !p.is_empty())?,
+                str_where(o.get("blob")?, |b| b == "deleted" || git_sha(b))?,
+            ))
+        })
+        .collect()
 }
 
 fn parse_stamp(value: &JsValue) -> Option<Stamp> {
@@ -231,6 +309,7 @@ fn parse_stamp(value: &JsValue) -> Option<Stamp> {
         feature: str_where(o.get("feature")?, |f| !f.is_empty())?,
         target: opt(o, "target", |v| str_where(v, |_| true))?,
         shape: shape(o)?,
+        publish: None,
     })
 }
 
@@ -245,6 +324,8 @@ pub struct Evidence {
     pub sealed_at: String,
     seal: String,
     gate_run: Option<String>,
+    /// The base the stamp recorded when the seal accepted a neutral advance of it (#2025).
+    base_advanced_from: Option<String>,
     shape: Shape,
     raw: JsObject,
 }
@@ -280,6 +361,7 @@ pub(super) fn parse_evidence(value: &JsValue) -> Option<Evidence> {
         "gate",
         "reviewer",
         "ownership",
+        "baseAdvancedFrom",
     ];
     if !only_keys(o, &required, &optional) || !number_is(o.get("v"), 1.0) {
         return None;
@@ -287,6 +369,7 @@ pub(super) fn parse_evidence(value: &JsValue) -> Option<Evidence> {
     str_where(o.get("alg")?, |a| a == CONTENT_ALG)?;
     opt(o, "sealedFingerprint", |v| str_where(v, hex64))?;
     Some(Evidence {
+        base_advanced_from: opt(o, "baseAdvancedFrom", |v| str_where(v, git_sha))?,
         nonce: str_where(o.get("nonce")?, uuid)?,
         state: str_where(o.get("state")?, |s| {
             s == "validated" || s == "changed-during-review"
@@ -386,7 +469,29 @@ pub(super) fn read_stamp(
         return Ok(None);
     }
     let stamp = read_json(&path)?.as_ref().and_then(parse_stamp);
-    Ok(stamp.filter(|s| s.nonce == nonce && s.feature == feature))
+    let mut stamp = stamp.filter(|s| s.nonce == nonce && s.feature == feature);
+    if let Some(stamp) = &mut stamp {
+        stamp.publish = read_publish(root, feature, nonce);
+    }
+    Ok(stamp)
+}
+
+/// The name of the file holding a review's publish set (#2025). It lives next to the stamp, not in
+/// it: the stamp's schema is strict and the pinned TS refuses a stamp with a key it does not know.
+pub(super) fn publish_name(feature: &str, nonce: &str) -> String {
+    format!("review_{feature}.{nonce}.publish.json")
+}
+
+/// `{ v: 1, nonce, publish: [{ path, blob }] }`, a blob being a git sha or `deleted`. Anything
+/// missing or unreadable is `None`: the stamp is then compared exactly.
+fn read_publish(root: &StateRoot, feature: &str, nonce: &str) -> Option<Vec<PublishEntry>> {
+    let path = artifact_path(root, &publish_name(feature, nonce)).ok()?;
+    let value = read_json(&path).ok()??;
+    let o = strict(&value, &["v", "nonce", "publish"])?;
+    if !number_is(o.get("v"), 1.0) || str_where(o.get("nonce")?, |n| n == nonce).is_none() {
+        return None;
+    }
+    publish_entries(o.get("publish")?)
 }
 
 /// `ReviewGateSchema` checks, then `reviewGateDigest(root, stamp)`: the digest of a finished,
@@ -429,7 +534,7 @@ pub(super) fn review_gate_check(
         || run.cwd != root.cwd
         || Some(&run.target) != stamp.target.as_ref()
         || target.is_some_and(|t| run.target != t)
-        || !same_identity(&stamp.shape.identity, &run.identity)
+        || !gate_run_follows_stamp(&root.cwd, stamp, &run.identity)
         || run.started_at < stamp.shape.started_at
         || run.finished_at < run.started_at
         || run.finished_at > now
@@ -466,7 +571,7 @@ pub(super) fn review_gate_check(
         .rsplit('\n')
         .next()
         .unwrap_or_default();
-    let sentinel = crate::gate::cache::pass_sentinel("full", &stamp.shape.identity.fingerprint);
+    let sentinel = crate::gate::cache::pass_sentinel("full", &run.identity.fingerprint);
     if sha256(&log) != run.log_hash || last != sentinel {
         return Ok(Err(Some(
             "gate log is missing, changed or incomplete".to_owned(),
@@ -599,7 +704,7 @@ pub fn check_sealed_evidence(
         return invalid;
     };
     let reviewer = |v: &Option<JsValue>| v.as_ref().and_then(canonical);
-    if !same_identity(&stamp.shape.identity, &evidence.shape.identity)
+    if !evidence_follows_stamp(&stamp, &evidence)
         || stamp.shape.head != evidence.shape.head
         || stamp.shape.started_at != evidence.shape.started_at
         || reviewer(&stamp.shape.reviewer) != reviewer(&evidence.shape.reviewer)
@@ -769,7 +874,16 @@ pub fn correlate_review(
             return done("unavailable", evidence);
         }
     }
-    if same_identity(&current, &evidence.shape.identity) {
+    let advanced = || {
+        read_stamp(root, &sidecar.feature, &evidence.nonce)
+            .ok()
+            .flatten()
+            .is_some_and(|stamp| {
+                evidence_follows_stamp(&stamp, &evidence)
+                    && neutral_advance_of(&root.cwd, env, &stamp, &current)
+            })
+    };
+    if same_identity(&current, &evidence.shape.identity) || advanced() {
         done("correlated", evidence)
     } else {
         let then = &evidence.shape.identity;
