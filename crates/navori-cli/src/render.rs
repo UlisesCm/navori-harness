@@ -45,6 +45,7 @@ use navori_core::render::monorepo::{
     FilterError, WorkspaceMode, find_workspace, workspace_harness,
 };
 use navori_core::render::report::Clack;
+use navori_core::workspace::repo_registry::RepoRegistry;
 
 use crate::cause::CauseId;
 use crate::{NativeCall, Outcome};
@@ -326,6 +327,17 @@ pub fn registry_needs_refresh(home: &Path, cwd: &Path, name: Option<&str>) -> bo
         .is_some_and(|(_, current)| current.as_deref() != name)
 }
 
+/// `refreshRepoName(cwd, config.name)` of an apply: rewrites the cached name of a repo already
+/// registered, never adds. Like the TS it never fails the render: a registry the port cannot
+/// refresh (unreadable shape, lock) or a failed write leaves the registry as it was.
+pub(crate) fn refresh_registry_name(home: &Path, cwd: &Path, config: &Config) {
+    let (Some(name), Some(cwd_text)) = (config_name(config), cwd.to_str()) else {
+        return;
+    };
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let _ = RepoRegistry::new(home, &env).refresh_name(cwd_text, &name);
+}
+
 /// `config.name`.
 pub(crate) fn config_name(config: &Config) -> Option<String> {
     match &config.data {
@@ -450,13 +462,7 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
         let Some(home) = home() else {
             return Outcome::Unmodeled(CauseId::Render);
         };
-        if registry_needs_refresh(
-            &home,
-            &admitted.args.cwd,
-            config_name(&admitted.config).as_deref(),
-        ) {
-            return Outcome::Unmodeled(CauseId::Render);
-        }
+        refresh_registry_name(&home, &admitted.args.cwd, &admitted.config);
     }
     let lang = admitted.config.lang();
     let reason = match error {
@@ -550,9 +556,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         let Some(home) = home() else {
             return Outcome::Unmodeled(CauseId::Render);
         };
-        if registry_needs_refresh(&home, &cwd, config_name(&admitted.config).as_deref()) {
-            return Outcome::Unmodeled(CauseId::Render);
-        }
+        refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
         // A single repo keeps its own rule: a drifted registry name delegates (above) and

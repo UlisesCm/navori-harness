@@ -2,6 +2,7 @@
   "schema": 1,
   "cases": [
     { "id": "fresh-init:render-apply", "fixture": "fresh-init", "args": ["render", "--apply"], "mask": ["provenance"] },
+    { "id": "fresh-init:render-apply-stale-registry-name", "fixture": "fresh-init", "setup": [{ "write": ".navori/registry.json", "in": "home", "content": "{\"repos\":[{\"path\":\"@REPO@\",\"name\":\"stale\"}]}\n" }], "args": ["render", "--apply", "--json"], "mask": ["provenance"] },
     { "id": "fresh-init:render-apply-json", "fixture": "fresh-init", "args": ["render", "--apply", "--json"], "mask": ["provenance"] },
     { "id": "fresh-init:render-apply-dry-run", "fixture": "fresh-init", "args": ["render", "--apply", "--dry-run"], "mask": ["provenance"] },
     { "id": "claude-en:render-apply", "fixture": "claude-en", "args": ["render", "--apply"], "mask": ["provenance"] },

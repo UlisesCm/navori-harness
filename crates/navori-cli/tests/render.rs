@@ -366,11 +366,14 @@ fn render_without_apply_performs_no_real_operation() -> TestResult {
     );
     assert_eq!(home_before, snapshot(&home)?);
 
-    // Under another name `refreshRepoName` would rewrite the registry: the apply goes to the TS
-    // (this checkout's `dist`, when built), never native.
+    // Under another name `refreshRepoName` rewrites the cached name and the apply stays native.
     registry("old")?;
     let out = run(&["render", "--apply"])?;
-    assert!(!String::from_utf8(out.stdout)?.contains("core: (embedded)"));
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("core: (embedded)"), "{stdout}");
+    let rewritten = fs::read_to_string(home.join(".navori/registry.json"))?;
+    assert!(rewritten.contains(r#""name": "demo""#), "{rewritten}");
     Ok(())
 }
 
