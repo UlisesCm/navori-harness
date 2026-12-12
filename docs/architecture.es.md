@@ -17,8 +17,7 @@
 - **El CLI de TypeScript congelado** (`navori-legacy`, fijado en
   [packaging/legacy.json](../packaging/legacy.json)) viaja dentro del paquete como `legacy/`. Responde
   en las plataformas sin binario y en la **delegación permanente** de
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `codex`, `workspace`,
-  `ticket` y `registry`, `doctor --json`, y las formas interactivas de `sync`, `remove`,
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `doctor --json`, y las formas interactivas de `sync`, `remove`,
   `backup restore` y `migrations restore`. Por ahora también atiende la **delegación transitoria**
   del mismo archivo (`TRANSITIONAL_DELEGATION`: comandos y banderas todavía sin portar). Una
   invocación que no coincide con ninguna entrada de [crates/ported.json](../crates/ported.json)

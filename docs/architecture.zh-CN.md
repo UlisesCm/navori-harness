@@ -12,8 +12,7 @@
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
 - **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
   以 `legacy/` 随包发布。它负责无二进制的平台，以及
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`codex`、
-  `workspace`、`ticket` 与 `registry`，`doctor --json`，以及 `sync`、`remove`、`backup restore`
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`doctor --json`，以及 `sync`、`remove`、`backup restore`
   和 `migrations restore` 的交互形式。目前它还负责同一文件中的**过渡委托**
   （`TRANSITIONAL_DELEGATION`：尚未移植的命令和标志）。与 [crates/ported.json](../crates/ported.json)
   中任何条目都不匹配的调用也会被委托。
