@@ -55,5 +55,10 @@ proptest! {
 #[test]
 fn engram_policy_matches_ts() {
     let reply = NODE.ask(&json!({ "engram": true }));
-    assert_eq!(reply, Ok(json!(build_engram_policy_shell())));
+    let mut rust = build_engram_policy_shell();
+    // The pinned TS predates the retired-role arm; compare the rest of the body.
+    if support::declared("engram-retired-role-deny") {
+        rust = rust.map(|body| body.replace("\n    publisher) : ;;", ""));
+    }
+    assert_eq!(reply, Ok(json!(rust)));
 }

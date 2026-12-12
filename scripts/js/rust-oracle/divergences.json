@@ -559,5 +559,19 @@
       "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "engram-retired-role-deny",
+    "ref": "#2041",
+    "introducedBy": "0e956ccb4064ebb58ec5265d94f4e2de3d549b8d",
+    "reason": "The engram policy gives a retired role (publisher) an explicit empty arm, so a stale thread that still announces it is denied every engram tool instead of falling into the unknown-role read fallback; the pinned TS has no such arm.",
+    "kind": "module",
+    "tests": [
+      "codex_policies_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/codex_policies.rs::retired_role_gets_an_empty_arm_before_the_fallback"
+    ],
+    "rustOnly": true
   }
 ]

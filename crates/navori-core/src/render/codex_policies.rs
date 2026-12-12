@@ -180,3 +180,27 @@ pub fn build_engram_policy_shell() -> Option<String> {
     lines.push("  esac".to_owned());
     Some(lines.join("\n"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Divergence: engram-retired-role-deny
+    #[test]
+    fn retired_role_gets_an_empty_arm_before_the_fallback() {
+        let shell = build_engram_policy_shell().expect("bundled engram manifest");
+        let lines: Vec<&str> = shell.lines().collect();
+        let retired = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("publisher)"));
+        let fallback = lines.iter().position(|l| l.trim_start().starts_with("*)"));
+        let (Some(retired), Some(fallback)) = (retired, fallback) else {
+            panic!("missing publisher or fallback arm:\n{shell}");
+        };
+        assert!(
+            retired < fallback,
+            "retired arm must precede the fallback:\n{shell}"
+        );
+        assert_eq!(lines[retired], "    publisher) : ;;");
+    }
+}
