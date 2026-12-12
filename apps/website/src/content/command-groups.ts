@@ -41,7 +41,6 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
       "doctor",
       "status",
       "scan",
-      "registry",
       "codex",
       "receipt",
       "gate",
@@ -55,7 +54,7 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
     id: "scale",
     labelKey: "commands.group.scale",
     accent: "var(--color-violet-400)",
-    commands: ["workspace", "dominio", "ticket", "tools"],
+    commands: ["workspace", "dominio", "tools"],
   },
 ] as const;
 

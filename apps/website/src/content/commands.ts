@@ -431,57 +431,18 @@ const es: Record<string, CommandDoc> = {
       "monorepo.workspaceHarness decide cuánto harness recibe cada workspace: minimal (default, su archivo de contexto más las skills que el root no tiene), full (todo) o root (solo su archivo de contexto; el root escribe además las skills de librería y preset de los workspaces). root exige un navori que lo conozca en cada máquina y en CI.",
     ],
   },
-  registry: {
-    id: "registry",
-    title: "registry",
-    summary:
-      "Registro global de todos los repos con navori de esta máquina. Es lo que hace posible 'render --all'.",
-    usage: "navori registry <ls|scan|add|remove|prune> [args]",
-    flags: [
-      { flag: "ls", desc: "Lista cada repo registrado." },
-      {
-        flag: "scan <dir...> [--depth=<n>]",
-        desc: "Recorre uno o más directorios y registra todos los repos navori que encuentre. Profundidad máxima: 4.",
-      },
-      { flag: "add <path>", desc: "Registra un repo por ruta." },
-      { flag: "remove <path>", desc: "Lo saca del registro; sus archivos no se tocan." },
-      { flag: "prune", desc: "Quita las entradas cuyo repo ya no existe en disco." },
-    ],
-    example: [
-      {
-        title: "Registrar todo lo que hay bajo un directorio",
-        code: "$ navori registry scan ~/dev --depth=3\n│    · conocido  demo  /Users/tu/dev/demo\n│    ~ worktree  /Users/tu/dev/wt-BT-123\n└  Listo 0 agregado(s) · 1 ya registrado(s)",
-      },
-      {
-        title: "Ver el registro",
-        code: "$ navori registry ls\n│    ✓ demo\n│        /Users/tu/dev/demo\n└  1 repo(s)",
-      },
-      {
-        title: "Limpiar lo que ya no existe",
-        code: "$ navori registry prune\n└  Nada que limpiar · 1 repo(s) registrado(s)",
-      },
-    ],
-    notes: [
-      "El registro vive en ~/.navori/ y es machine-local: no se commitea ni viaja con el repo.",
-      "'ls' marca con missing los repos que ya no están en disco y te sugiere el prune.",
-      "'remove' es solo desregistrar: nunca borra archivos del repo.",
-      "'scan' omite los git worktrees: traen el árbol del repo padre, harness incluido, y registrarlos haría que 'render --all' escriba en las ramas de sus tickets. Te los reporta aparte; si de verdad quieres uno, 'registry add <ruta>'.",
-      "El 'name' que ves aquí es una copia de tu navori.config.json, y 'render' la refresca en cada corrida con --apply.",
-    ],
-  },
   workspace: {
     id: "workspace",
     title: "workspace",
     summary:
-      "Config y tickets compartidos entre varios repos: defaults que aplican a todos y un render de la flota completa.",
-    usage: "navori workspace <init|ls|show|link|add-repo|set-default|render|rename|delete> [args]",
+      "Config compartida entre varios repos: el registro de los repos del equipo y un render de la flota completa.",
+    usage: "navori workspace <init|ls|link|add-repo|render> [args]",
     flags: [
       {
         flag: "init <nombre> [--description <txt>] [--yes]",
         desc: "Crea el workspace en ~/.navori/workspaces/<nombre>.json.",
       },
       { flag: "ls [--json]", desc: "Lista los workspaces conocidos." },
-      { flag: "show <nombre> [--json]", desc: "Muestra rutas, defaults y repos registrados." },
       {
         flag: "link [<nombre>] [--cwd <dir>]",
         desc: "Registra el repo actual en el workspace y lo anota en su navori.config.json. Sin nombre, usa el que declare el config.",
@@ -491,24 +452,14 @@ const es: Record<string, CommandDoc> = {
         desc: "Registra un repo por ruta, sin estar parado en él.",
       },
       {
-        flag: "set-default <workspace> <key> <value>",
-        desc: "Default que aplica a todos los repos del workspace (engines: separados por coma; plugins: true|false).",
-      },
-      {
         flag: "render <workspace> [--apply] [--force] [--verbose]",
         desc: "Renderiza cada repo registrado. Sin --apply es preview.",
       },
-      { flag: "rename <de> <a> [--yes]", desc: "Renombra conservando tickets, repos y defaults." },
-      { flag: "delete <nombre> [--yes]", desc: "Lo manda a ~/.navori/.trash (recuperable)." },
     ],
     example: [
       {
         title: "Crear y enlazar",
         code: "$ navori workspace init bonum --yes\n◆  Escribí ~/.navori/workspaces/bonum/workspace.json\n\n$ navori workspace link bonum\n◆  Registré 'demo' en el workspace 'bonum'.\n◆  workspace → 'bonum' guardado en navori.config.json",
-      },
-      {
-        title: "Inspeccionar",
-        code: '$ navori workspace show bonum\n│    ticketsDir : tickets\n│    defaults   : {"engines":["claude"]}\n│    repos      : 1\n│  Repos:\n│      · demo  /Users/tu/dev/demo',
       },
       {
         title: "Render de la flota (preview)",
@@ -519,46 +470,6 @@ const es: Record<string, CommandDoc> = {
       "El workspace vive en ~/.navori/workspaces/: es machine-local. Lo único que queda en el repo es la clave 'workspace' de navori.config.json.",
       "'link' es el camino corto desde adentro del repo; 'add-repo' es el mismo registro pero desde afuera y por ruta.",
       "'render' sin --apply previsualiza los repos completos, así que sirve para medir el impacto de un cambio de preset antes de aplicarlo.",
-      "'delete' no borra: mueve a ~/.navori/.trash.",
-    ],
-  },
-  ticket: {
-    id: "ticket",
-    title: "ticket",
-    summary:
-      "Tickets como archivos dentro de un workspace, para que el trabajo que cruza repos tenga un lugar común.",
-    usage: "navori ticket <list|show|new|archive|unarchive|delete> <workspace> [args]",
-    flags: [
-      {
-        flag: "list <workspace> [--archive] [--json]",
-        desc: "Lista los tickets activos; --archive incluye los archivados.",
-      },
-      {
-        flag: "show <workspace> <id> [--json]",
-        desc: "Muestra el ticket y los repos que lo referencian.",
-      },
-      {
-        flag: "new <workspace> <id> [--title <txt>]",
-        desc: "Crea el ticket a partir de la plantilla.",
-      },
-      { flag: "archive <workspace> <id>", desc: "Lo mueve a _archive (reversible)." },
-      { flag: "unarchive <workspace> <id>", desc: "Lo regresa a la carpeta activa." },
-      { flag: "delete <workspace> <id> [--yes]", desc: "Lo borra definitivamente." },
-    ],
-    example: [
-      {
-        title: "Crear uno",
-        code: "$ navori ticket new bonum BNM-123 --title 'Login rompe en Safari'\n◆  Escribí ~/.navori/workspaces/bonum/tickets/BNM-123.md\n└  Referéncialo desde el progress/current.md de un repo con:\n  ticket: BNM-123",
-      },
-      {
-        title: "Listar",
-        code: "$ navori ticket list bonum\n│    · BNM-123  Login rompe en Safari\n└  1 ticket",
-      },
-    ],
-    notes: [
-      "El ticket es un .md con secciones (Goal, Repos affected, Scope): está hecho para que lo lean los agentes, no solo las personas.",
-      "'show' cruza el id contra el progress/current.md de cada repo del workspace, así que te dice quién lo está trabajando.",
-      "El id se valida: letras, dígitos, guiones y guiones bajos, empezando con alfanumérico.",
     ],
   },
   dominio: {
@@ -1396,57 +1307,18 @@ const en: Record<string, CommandDoc> = {
       "monorepo.workspaceHarness decides how much harness each workspace gets: minimal (default, its context file plus the skills the root lacks), full (everything) or root (only its context file; the root also writes the workspaces' library and preset skills). root requires a navori that knows it on every machine and in CI.",
     ],
   },
-  registry: {
-    id: "registry",
-    title: "registry",
-    summary:
-      "Global registry of every navori repo on this machine. It is what makes 'render --all' possible.",
-    usage: "navori registry <ls|scan|add|remove|prune> [args]",
-    flags: [
-      { flag: "ls", desc: "List every registered repo." },
-      {
-        flag: "scan <dir...> [--depth=<n>]",
-        desc: "Walk one or more directories and register every navori repo found. Max depth: 4.",
-      },
-      { flag: "add <path>", desc: "Register a repo by path." },
-      { flag: "remove <path>", desc: "Unregister it; its files are left untouched." },
-      { flag: "prune", desc: "Drop entries whose repo no longer exists on disk." },
-    ],
-    example: [
-      {
-        title: "Register everything under a directory",
-        code: "$ navori registry scan ~/dev --depth=3\n│    · known  demo  /Users/you/dev/demo\n│    ~ worktree  /Users/you/dev/wt-BT-123\n└  Done 0 added · 1 already registered",
-      },
-      {
-        title: "See the registry",
-        code: "$ navori registry ls\n│    ✓ demo\n│        /Users/you/dev/demo\n└  1 repo(s)",
-      },
-      {
-        title: "Clean up what is gone",
-        code: "$ navori registry prune\n└  Nothing to prune · 1 repo(s) registered",
-      },
-    ],
-    notes: [
-      "The registry lives in ~/.navori/ and is machine-local: it is never committed and never travels with the repo.",
-      "'ls' tags repos that are no longer on disk as missing and points you at the prune.",
-      "'remove' only unregisters: it never deletes files from the repo.",
-      "'scan' skips git worktrees: they carry the parent repo's tree, harness included, and registering them would make 'render --all' write into their ticket branches. They are reported separately; to register one on purpose, use 'registry add <path>'.",
-      "The 'name' shown here is a copy of your navori.config.json, and 'render' refreshes it on every --apply run.",
-    ],
-  },
   workspace: {
     id: "workspace",
     title: "workspace",
     summary:
-      "Config and tickets shared across repos: defaults that apply to all of them, and one render for the whole fleet.",
-    usage: "navori workspace <init|ls|show|link|add-repo|set-default|render|rename|delete> [args]",
+      "Config shared across repos: the registry of the team's repos, and one render for the whole fleet.",
+    usage: "navori workspace <init|ls|link|add-repo|render> [args]",
     flags: [
       {
         flag: "init <name> [--description <txt>] [--yes]",
         desc: "Create the workspace at ~/.navori/workspaces/<name>.json.",
       },
       { flag: "ls [--json]", desc: "List the known workspaces." },
-      { flag: "show <name> [--json]", desc: "Show paths, defaults and registered repos." },
       {
         flag: "link [<name>] [--cwd <dir>]",
         desc: "Register the current repo in the workspace and record it in its navori.config.json. With no name it uses the one the config declares.",
@@ -1456,27 +1328,14 @@ const en: Record<string, CommandDoc> = {
         desc: "Register a repo by path, without standing in it.",
       },
       {
-        flag: "set-default <workspace> <key> <value>",
-        desc: "A default applied to every repo in the workspace (engines: comma-separated; plugins: true|false).",
-      },
-      {
         flag: "render <workspace> [--apply] [--force] [--verbose]",
         desc: "Render every registered repo. Without --apply it is a preview.",
       },
-      {
-        flag: "rename <from> <to> [--yes]",
-        desc: "Rename, preserving tickets, repos and defaults.",
-      },
-      { flag: "delete <name> [--yes]", desc: "Move it to ~/.navori/.trash (recoverable)." },
     ],
     example: [
       {
         title: "Create and link",
         code: "$ navori workspace init bonum --yes\n◆  Wrote ~/.navori/workspaces/bonum/workspace.json\n\n$ navori workspace link bonum\n◆  Registered 'demo' in workspace 'bonum'.\n◆  workspace → 'bonum' saved in navori.config.json",
-      },
-      {
-        title: "Inspect it",
-        code: '$ navori workspace show bonum\n│    ticketsDir : tickets\n│    defaults   : {"engines":["claude"]}\n│    repos      : 1\n│  Repos:\n│      · demo  /Users/you/dev/demo',
       },
       {
         title: "Fleet render (preview)",
@@ -1487,46 +1346,6 @@ const en: Record<string, CommandDoc> = {
       "The workspace lives in ~/.navori/workspaces/: it is machine-local. All that stays in the repo is the 'workspace' key in navori.config.json.",
       "'link' is the short path from inside the repo; 'add-repo' is the same registration from outside, by path.",
       "'render' without --apply previews whole repos, so it measures the blast radius of a preset change before you apply it.",
-      "'delete' does not delete: it moves to ~/.navori/.trash.",
-    ],
-  },
-  ticket: {
-    id: "ticket",
-    title: "ticket",
-    summary:
-      "Tickets as files inside a workspace, so work that crosses repos has one place to live.",
-    usage: "navori ticket <list|show|new|archive|unarchive|delete> <workspace> [args]",
-    flags: [
-      {
-        flag: "list <workspace> [--archive] [--json]",
-        desc: "List active tickets; --archive includes archived ones.",
-      },
-      {
-        flag: "show <workspace> <id> [--json]",
-        desc: "Show the ticket and which repos reference it.",
-      },
-      {
-        flag: "new <workspace> <id> [--title <txt>]",
-        desc: "Create the ticket from the template.",
-      },
-      { flag: "archive <workspace> <id>", desc: "Move it to _archive (reversible)." },
-      { flag: "unarchive <workspace> <id>", desc: "Move it back to the active folder." },
-      { flag: "delete <workspace> <id> [--yes]", desc: "Delete it permanently." },
-    ],
-    example: [
-      {
-        title: "Create one",
-        code: "$ navori ticket new bonum BNM-123 --title 'Login breaks on Safari'\n◆  Wrote ~/.navori/workspaces/bonum/tickets/BNM-123.md\n└  Reference it from a repo's progress/current.md with:\n  ticket: BNM-123",
-      },
-      {
-        title: "List them",
-        code: "$ navori ticket list bonum\n│    · BNM-123  Login breaks on Safari\n└  1 ticket",
-      },
-    ],
-    notes: [
-      "The ticket is a .md with sections (Goal, Repos affected, Scope): it is built to be read by agents, not only by people.",
-      "'show' cross-references the id against every repo's progress/current.md in the workspace, so it tells you who is working on it.",
-      "The id is validated: letters, digits, hyphens and underscores, starting alphanumeric.",
     ],
   },
   dominio: {
@@ -2452,60 +2271,11 @@ const zhCN: Record<string, CommandDoc> = {
       "monorepo.workspaceHarness 控制内容：minimal 为默认，仅上下文和根目录缺失技能；full 为全部；root 仅上下文，库与预设技能由根目录写入。root 要求每台机器与 CI 使用理解该模式的 navori。",
     ],
   },
-  registry: {
-    id: "registry",
-    title: "registry",
-    summary: "机器上所有 navori 仓库的全局注册表，支持 render --all。",
-    usage: "navori registry <ls|scan|add|remove|prune> [args]",
-    flags: [
-      {
-        flag: "ls",
-        desc: "列出全部注册仓库。",
-      },
-      {
-        flag: "scan <dir...> [--depth=<n>]",
-        desc: "遍历目录并注册 navori 仓库，最大深度 4。",
-      },
-      {
-        flag: "add <path>",
-        desc: "按路径注册仓库。",
-      },
-      {
-        flag: "remove <path>",
-        desc: "取消注册，保留文件。",
-      },
-      {
-        flag: "prune",
-        desc: "移除磁盘上已不存在仓库的条目。",
-      },
-    ],
-    example: [
-      {
-        title: "注册目录下所有仓库",
-        code: "$ navori registry scan ~/dev --depth=3\n│    · known  demo  /Users/you/dev/demo\n│    ~ worktree  /Users/you/dev/wt-BT-123\n└  Done 0 added · 1 already registered",
-      },
-      {
-        title: "查看注册表",
-        code: "$ navori registry ls\n│    ✓ demo\n│        /Users/you/dev/demo\n└  1 repo(s)",
-      },
-      {
-        title: "清理失效条目",
-        code: "$ navori registry prune\n└  Nothing to prune · 1 repo(s) registered",
-      },
-    ],
-    notes: [
-      "注册表在 ~/.navori/，仅属于本机，不提交也不随仓库分发。",
-      "ls 将已不存在的仓库标为 missing，并提示 prune。",
-      "remove 只取消注册，不删除仓库文件。",
-      "scan 跳过 git worktree，它们已有父仓库及 harness；注册会让 render --all 改写任务分支。它们单独报告，要主动注册可用 registry add <path>。",
-      "name 来自 navori.config.json，每次 render --apply 刷新。",
-    ],
-  },
   workspace: {
     id: "workspace",
     title: "workspace",
-    summary: "跨仓库共享配置与任务，统一默认值，一次渲染整个仓库集合。",
-    usage: "navori workspace <init|ls|show|link|add-repo|set-default|render|rename|delete> [args]",
+    summary: "跨仓库共享配置：登记团队的各个仓库，并一次渲染整个仓库集合。",
+    usage: "navori workspace <init|ls|link|add-repo|render> [args]",
     flags: [
       {
         flag: "init <name> [--description <txt>] [--yes]",
@@ -2516,10 +2286,6 @@ const zhCN: Record<string, CommandDoc> = {
         desc: "列出已知工作区。",
       },
       {
-        flag: "show <name> [--json]",
-        desc: "显示路径、默认值和注册仓库。",
-      },
-      {
         flag: "link [<name>] [--cwd <dir>]",
         desc: "注册当前仓库并记录到 navori.config.json；未传名称时使用配置声明的工作区。",
       },
@@ -2528,30 +2294,14 @@ const zhCN: Record<string, CommandDoc> = {
         desc: "按路径注册仓库，无需进入目录。",
       },
       {
-        flag: "set-default <workspace> <key> <value>",
-        desc: "适用于工作区所有仓库的默认值：engines 逗号分隔，plugins 使用 true|false。",
-      },
-      {
         flag: "render <workspace> [--apply] [--force] [--verbose]",
         desc: "渲染全部注册仓库，不带 --apply 只预览。",
-      },
-      {
-        flag: "rename <from> <to> [--yes]",
-        desc: "重命名并保留任务、仓库及默认值。",
-      },
-      {
-        flag: "delete <name> [--yes]",
-        desc: "移到 ~/.navori/.trash，可恢复。",
       },
     ],
     example: [
       {
         title: "创建并关联",
         code: "$ navori workspace init bonum --yes\n◆  Wrote ~/.navori/workspaces/bonum/workspace.json\n\n$ navori workspace link bonum\n◆  Registered 'demo' in workspace 'bonum'.\n◆  workspace → 'bonum' saved in navori.config.json",
-      },
-      {
-        title: "查看详情",
-        code: '$ navori workspace show bonum\n│    ticketsDir : tickets\n│    defaults   : {"engines":["claude"]}\n│    repos      : 1\n│  Repos:\n│      · demo  /Users/you/dev/demo',
       },
       {
         title: "批量渲染预览",
@@ -2562,54 +2312,6 @@ const zhCN: Record<string, CommandDoc> = {
       "工作区在 ~/.navori/workspaces/，仅属于本机，仓库只保留 navori.config.json 的 workspace 键。",
       "link 在仓库内关联，add-repo 从外部按路径执行相同注册。",
       "render 无 --apply 时预览完整仓库，以衡量预设变更的影响范围。",
-      "delete 移到 ~/.navori/.trash，不直接删除。",
-    ],
-  },
-  ticket: {
-    id: "ticket",
-    title: "ticket",
-    summary: "将任务作为工作区文件保存，为跨仓库工作提供统一位置。",
-    usage: "navori ticket <list|show|new|archive|unarchive|delete> <workspace> [args]",
-    flags: [
-      {
-        flag: "list <workspace> [--archive] [--json]",
-        desc: "列出活跃任务；--archive 包括归档任务。",
-      },
-      {
-        flag: "show <workspace> <id> [--json]",
-        desc: "显示任务及引用它的仓库。",
-      },
-      {
-        flag: "new <workspace> <id> [--title <txt>]",
-        desc: "从模板创建任务。",
-      },
-      {
-        flag: "archive <workspace> <id>",
-        desc: "移到 _archive，可撤销。",
-      },
-      {
-        flag: "unarchive <workspace> <id>",
-        desc: "恢复到活跃目录。",
-      },
-      {
-        flag: "delete <workspace> <id> [--yes]",
-        desc: "永久删除。",
-      },
-    ],
-    example: [
-      {
-        title: "创建任务",
-        code: "$ navori ticket new bonum BNM-123 --title 'Login breaks on Safari'\n◆  Wrote ~/.navori/workspaces/bonum/tickets/BNM-123.md\n└  Reference it from a repo's progress/current.md with:\n  ticket: BNM-123",
-      },
-      {
-        title: "列出任务",
-        code: "$ navori ticket list bonum\n│    · BNM-123  Login breaks on Safari\n└  1 ticket",
-      },
-    ],
-    notes: [
-      "任务为含 Goal、Repos affected、Scope 等章节的 .md 文件，供人和智能体共同阅读。",
-      "show 在工作区各仓库的 progress/current.md 交叉查找 id，确认谁正在处理。",
-      "id 仅允许字母、数字、连字符和下划线，以字母或数字开头。",
     ],
   },
   dominio: {
@@ -3102,9 +2804,7 @@ export const commandOrder = [
   "codex",
   "backup",
   "migrations",
-  "registry",
   "workspace",
-  "ticket",
   "dominio",
   "tools",
   "receipt",
