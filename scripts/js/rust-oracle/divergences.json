@@ -76,6 +76,7 @@
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have",
       "crates/navori-cli/tests/retired_audit.rs::the_root_help_no_longer_lists_audit",
+      "crates/navori-cli/tests/parser.rs::root_help_matches_cli_surface_golden",
       "crates/navori-cli/tests/workspace.rs::the_root_help_lists_neither_ticket_nor_registry"
     ],
     "rustOnly": true
