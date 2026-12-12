@@ -1,5 +1,9 @@
 //! Helpers shared by the CLI test targets.
 #![allow(dead_code, reason = "each test binary uses a part of it")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 
 use std::error::Error;
 use std::fs;

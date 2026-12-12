@@ -518,7 +518,10 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
       "master",
       "codex",
-      "workspace",
+      "workspace rename",
+      "workspace set-default",
+      "workspace show",
+      "workspace delete",
       "ticket",
       "audit",
       "registry",
@@ -536,6 +539,12 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.permanentlyDelegated(["plan", "master"])).toBe(false);
     // audit is retired: the binary answers it (exit 1) before the manifest, so it needs no native port
     expect(areas.permanentlyDelegated(["audit"])).toBe(true);
+    // workspace, ticket and registry are retired the same way; the five ported workspace leaves are not
+    expect(areas.permanentlyDelegated(["workspace", "rename"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "show"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "link"])).toBe(false);
+    expect(areas.permanentlyDelegated(["workspace"])).toBe(false);
+    expect(areas.permanentlyDelegated(["ticket", "new"])).toBe(true);
     // doctor --json es nativo: ni el comando ni ninguna de sus banderas siguen delegados
     expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"], "strict")).toBe(false);

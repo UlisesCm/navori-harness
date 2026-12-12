@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "a9e80a66474416d65d4c4d96e47fbfbe29e399a30e56c66875902b27de73bce2"
+    "hash": "d7fae5a26df352b9a1e1ea7306c55fdec344a8abec8b58df61a2395e9b319b40"
   },
   "schemaVersion": 2,
   "agents": [
@@ -203,6 +203,7 @@
       "Bash(navori master delivery-revoke:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
+      "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
       "Bash(navori workspace init:*)"
     ],

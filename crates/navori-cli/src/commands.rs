@@ -42,10 +42,6 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
         "Re-detect workspaces in a monorepo and add new ones to navori.config.json",
     ),
     (
-        "registry",
-        "Global registry of every navori repo on this machine (for 'render --all')",
-    ),
-    (
         "doctor",
         "Inspect navori.config.json and report resolved state + managed blocks",
     ),
@@ -53,11 +49,7 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
         "status",
         "Quick snapshot: config, plugins, drift, and suggested next steps",
     ),
-    (
-        "workspace",
-        "Manage navori workspaces (cross-repo config + tickets)",
-    ),
-    ("ticket", "Manage tickets-as-files inside a workspace"),
+    ("workspace", "Manage navori workspaces (cross-repo config)"),
     ("backup", "List and restore navori backups"),
     (
         "migrations",

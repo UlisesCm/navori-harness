@@ -94,3 +94,9 @@
 {"date":"2026-12-11","op":"resign","id":"session-start-context","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
 {"date":"2026-12-11","op":"resign","id":"subagent-no-background","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
 {"date":"2026-12-11","op":"resign","id":"subagent-stop-handoff","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"port","id":"workspace init","reason":"workspace init nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace ls","reason":"workspace ls nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace add-repo","reason":"workspace add-repo nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace link","reason":"workspace link nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace render","reason":"workspace render nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace","reason":"el grupo workspace se responde nativo con cualquier argv; rename, set-default, show y delete se retiran junto con todo ticket y registry (exit 1 con el reemplazo, antes del manifiesto)","pr":2033}
