@@ -358,14 +358,15 @@ fn bare_configure_is_a_usage_refusal_with_exit_2() -> TestResult {
 }
 
 #[test]
-fn removing_engram_is_a_refusal_not_a_bug_report() -> TestResult {
+fn removing_engram_cancels_on_stdout_like_the_ts() -> TestResult {
     let dir = repo("remove-engram")?;
     let before = snapshot(&dir)?;
     let out = run(&dir, &words(&["remove", "engram"]), b"")?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(1), "{stderr}");
-    assert!(stderr.contains("(remove-engram-plugin)"), "{stderr}");
-    assert!(!stderr.contains("Report it"), "{stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(stdout.contains("navori remove engram"), "{stdout}");
+    assert!(stdout.contains("engram es always-on con navori"), "{stdout}");
+    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
     assert_eq!(snapshot(&dir)?, before);
     Ok(())
 }

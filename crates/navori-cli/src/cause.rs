@@ -170,8 +170,6 @@ causes! {
     UpdateRefresh => "update-refresh",
     /// `remove` with an argv, config or plan this version does not read.
     Remove => "remove",
-    /// `remove engram`: engram is always on. Refused.
-    RemoveEngramPlugin => "remove-engram-plugin",
     /// `configure <subcommand>` with an argv, config or plan this version does not read.
     Configure => "configure",
     /// `configure` without a subcommand. Refused, usage.
@@ -421,7 +419,6 @@ mod tests {
                 "update",
                 "update-refresh",
                 "remove",
-                "remove-engram-plugin",
                 "configure",
                 "configure-usage",
                 "migrations-group",

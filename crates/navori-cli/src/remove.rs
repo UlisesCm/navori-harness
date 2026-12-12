@@ -169,16 +169,21 @@ fn execute(
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
-    if args.plugin == "engram" {
-        // Always on (#68): a refusal, not an unmodeled case. The TS reads the repo's language
-        // only after this check, so the default locale speaks.
-        return Err(Outcome::Refused(crate::cause::Refusal {
-            id: CauseId::RemoveEngramPlugin,
-            message: i18n::remove_engram_always_on(navori_core::render::context::Lang::Es)
-                .to_owned(),
-            advice: String::new(),
+    if args.plugin == "engram" && args.cwd.join("navori.config.json").exists() {
+        // Always on (#68): the TS cancels its own intro on stdout, in the default locale (it reads
+        // the repo's language only after this check), and exits 1.
+        let clack = Clack::from_env();
+        return Ok(Output {
+            stdout: format!(
+                "{}{}",
+                clack.intro("navori remove engram"),
+                clack.cancel(i18n::remove_engram_always_on(
+                    navori_core::render::context::Lang::Es
+                ))
+            ),
+            stderr: String::new(),
             code: 1,
-        }));
+        });
     }
     if args.cwd.to_str().is_none() {
         return delegate();
