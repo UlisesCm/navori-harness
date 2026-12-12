@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { getPluginAssetsRoot } from "../../lib/render/bundled-assets.ts";
 import { renderWithRust } from "./frozen-cli.ts";
 
@@ -136,6 +136,41 @@ interface PluginManifest {
   scripts?: Array<{ src: string; dest: string }> | null;
 }
 
+/** Every bundled plugin's parsed `plugin.json`, by plugin id. */
+function pluginManifests(): Array<{ plugin: string; manifest: PluginManifest }> {
+  const root = getPluginAssetsRoot();
+  return readdirSync(root)
+    .sort()
+    .filter((plugin) => existsSync(join(root, plugin, "plugin.json")))
+    .map((plugin) => ({
+      plugin,
+      manifest: JSON.parse(
+        readFileSync(join(root, plugin, "plugin.json"), "utf-8"),
+      ) as PluginManifest,
+    }));
+}
+
+/** Absolute source of the script `dest` that `manifest` ships, when it exists on disk. */
+function shippedScript(plugin: string, manifest: PluginManifest, dest: string): string | undefined {
+  const shipped = (manifest.scripts ?? []).find((s) => basename(s.dest) === dest);
+  const src = shipped === undefined ? undefined : join(getPluginAssetsRoot(), plugin, shipped.src);
+  return src !== undefined && existsSync(src) ? src : undefined;
+}
+
+/**
+ * Where a bundled plugin ships the script installed as `dest`.
+ *
+ * @param dest The installed script's file name, e.g. `guard-search-routing.sh`.
+ * @returns Absolute path of its source, or `undefined` when no plugin ships it.
+ */
+export function pluginScriptSource(dest: string): string | undefined {
+  for (const { plugin, manifest } of pluginManifests()) {
+    const src = shippedScript(plugin, manifest, dest);
+    if (src !== undefined) return src;
+  }
+  return undefined;
+}
+
 /**
  * Every hook a bundled plugin's `plugin.json` registers whose script the plugin ships, read from
  * the manifests directly. A hook whose command names no `.sh`, or a script the manifest does not
@@ -144,18 +179,13 @@ interface PluginManifest {
  * @returns The plugin hooks, sorted by plugin id.
  */
 export function pluginHookScripts(): PluginHookScript[] {
-  const root = getPluginAssetsRoot();
   const found: PluginHookScript[] = [];
-  for (const plugin of readdirSync(root).sort()) {
-    const manifestPath = join(root, plugin, "plugin.json");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as PluginManifest;
+  for (const { plugin, manifest } of pluginManifests()) {
     for (const hook of manifest.hooks ?? []) {
       const script = /([\w-]+\.sh)/.exec(hook.command)?.[1];
       if (script === undefined) continue;
-      const shipped = (manifest.scripts ?? []).find((s) => s.dest === script);
-      const src = shipped === undefined ? undefined : join(root, plugin, shipped.src);
-      if (src === undefined || !existsSync(src)) continue;
+      const src = shippedScript(plugin, manifest, script);
+      if (src === undefined) continue;
       found.push({
         plugin,
         event: hook.event,

@@ -11,12 +11,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { buildClaudeSettings } from "../engines/claude/build-settings.ts";
 import { getCoreRoot, listBundledPluginIds } from "../lib/render/bundled-assets.ts";
-import { loadPlugin } from "../lib/config/plugins.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../lib/config/schema.ts";
+import { minimalConfig, pluginScriptSource, renderHarness } from "./helpers/rust-render.ts";
 
 /**
  * The hooks the harness REGISTERS still resolve to a source asset, and the two
@@ -29,13 +27,8 @@ import { NavoriConfigSchema, type NavoriConfig } from "../lib/config/schema.ts";
  */
 
 /** A config that turns on every optional hook, so nothing escapes by being off. */
-function fullConfig(pluginIds: string[]): NavoriConfig {
-  return NavoriConfigSchema.parse({
-    name: "fx",
-    engines: ["claude"],
-    preset: "custom",
-    branchBase: "main",
-    qualityGate: { fast: "pnpm test", full: "pnpm test" },
+function fullConfig(pluginIds: string[]): Record<string, unknown> {
+  return minimalConfig({
     // `verifyOnStop` gates `stop-verify-reminder.sh`, which is opt-in and would
     // otherwise never appear in a settings object built from a default config.
     hooks: { verifyOnStop: true, modelAdvisor: true },
@@ -72,9 +65,9 @@ describe("every registered hook resolves to a source asset", () => {
     expect(exit).toBeLessThan(hook.indexOf("navori_handoff_key="));
   });
 
-  const pluginIds = listBundledPluginIds();
-  const plugins = pluginIds.map((id) => loadPlugin(id));
-  const settings = buildClaudeSettings(fullConfig(pluginIds), plugins);
+  const settings = renderHarness(fullConfig(listBundledPluginIds())).json<Record<string, unknown>>(
+    ".claude/settings.json",
+  );
   const commands = registeredCommands(settings);
 
   /** `bash "$CLAUDE_PROJECT_DIR/.claude/hooks/x.sh"` → `x.sh`. */
@@ -86,15 +79,11 @@ describe("every registered hook resolves to a source asset", () => {
     ),
   ].sort();
 
-  /** Where each registered script's SOURCE asset lives (`scriptAssets[].src` is absolute). */
+  /** Where each registered script's SOURCE asset lives: core hooks, then the plugins' scripts. */
   function sourcePath(name: string): string | null {
     const core = join(getCoreRoot(), "core-assets/hooks", name);
     if (existsSync(core)) return core;
-    for (const plugin of plugins) {
-      const script = plugin.scriptAssets.find((s) => basename(s.dest) === name);
-      if (script && existsSync(script.src)) return script.src;
-    }
-    return null;
+    return pluginScriptSource(name) ?? null;
   }
 
   it("registers the hooks this harness is known to wire", () => {
