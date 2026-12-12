@@ -13524,6 +13524,11 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["navori", "codex", "trust"],
+    decision = "prompt",
+)
+
+prefix_rule(
     pattern = ["navori", "workspace", "add-repo"],
     decision = "prompt",
 )
