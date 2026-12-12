@@ -53,9 +53,9 @@ use navori_core::diagnose::doctor_local::{
 };
 use navori_core::diagnose::doctor_machine::{
     AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap, GlobalClaudeMdIssue,
-    Host, MissingExternalTool, MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli,
-    ToolUpdates, VersionAdvisoryHit, WorkspaceDeadReposIssue, WorkspaceDriftReport,
-    WorkspaceLinkIssue, host_platform_package, scan_js_launcher_on_path,
+    MissingExternalTool, MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates,
+    VersionAdvisoryHit, WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue,
+    host_platform_package,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
@@ -80,6 +80,7 @@ use navori_core::render::codex_trust::TrustStatus;
 use navori_core::render::context::Lang;
 
 use crate::backup::parse_leaf;
+use crate::cause::CauseId;
 use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
@@ -106,7 +107,10 @@ const SETUP_RECIPE_URL: &str = "https://github.com/UlisesCm/navori-harness/blob/
 /// `navori doctor` (text).
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    match run_args(call.args) {
+        Ok(code) => Outcome::Exit(code),
+        Err(id) => Outcome::Unmodeled(id),
+    }
 }
 
 /// `doctor --json`: the report, or the stop (a refusal or an unmodeled case) as a JSON body with
@@ -123,73 +127,43 @@ fn emit_json(cwd: &str, strict: bool, process_cwd: &Path) -> ExitCode {
     }
 }
 
-fn run_args(args: &[OsString]) -> Option<ExitCode> {
-    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
-    let (first, rest) = argv.split_first()?;
+/// The text report, or the cause of the case this version does not answer. `--json` has its own
+/// stops ([`emit_json`]); nothing is printed before the whole outcome is known.
+fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
+    let shape = || CauseId::DoctorTextArgs;
+    let argv: Vec<&str> = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<_>>()
+        .ok_or_else(shape)?;
+    let (first, rest) = argv.split_first().ok_or_else(shape)?;
     if *first != "doctor" || rest.contains(&"--") {
-        return None;
+        return Err(shape());
     }
-    let options = parse_leaf(rest, &["cwd"], &["strict", "json"])?;
+    let options = parse_leaf(rest, &["cwd"], &["strict", "json"]).ok_or_else(shape)?;
     if !options.positionals.is_empty() {
-        return None;
+        return Err(shape());
     }
-    // `--json` never delegates: every case this version does not model is a refusal or an
-    // unmodeled stop with its own JSON body and exit code (see `cause`).
     let json = options.flag("json");
-    let process_cwd = std::env::current_dir().ok()?;
-    let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
+    let process_cwd = std::env::current_dir().map_err(|_| shape())?;
+    let cwd = navori_core::posix::resolve(
+        process_cwd.to_str().ok_or_else(shape)?,
+        options.get("cwd").unwrap_or(""),
+    );
     if json {
-        return Some(emit_json(&cwd, options.flag("strict"), &process_cwd));
+        return Ok(emit_json(&cwd, options.flag("strict"), &process_cwd));
     }
     // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
-    // `TERM=linux` delegates: the TS draws clack's ASCII glyphs there and this module's `Clack`
-    // only has the Unicode ones (`doctor` is read-only, so delegating is safe).
+    // `TERM=linux` stops: the TS drew clack's ASCII glyphs there and this module's `Clack` only has
+    // the Unicode ones.
     let native = if std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         None
     } else {
         doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let Some(mut out) = native else {
-        // The frozen TS that answers instead has no such note; the binary is what knows the package.
-        let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-        let note = js_launcher_note_before_delegating(&cwd, &env, &process_cwd);
-        if !note.is_empty() {
-            let mut stderr = std::io::stderr().lock();
-            // A closed stderr must not stop the delegation.
-            let _ = std::io::Write::write_all(&mut stderr, note.as_bytes());
-        }
-        return None;
-    };
+    let mut out = native.ok_or(CauseId::DoctorText)?;
     out.stdout = paint(&out.stdout, stdout_colors());
-    Some(out.emit())
-}
-
-/// The js-launcher note, as `doctor` logs it, for a run that delegates to the frozen TS (a project
-/// with `pi`, `tgrep`, `engram` or `codegraph`, the common case): empty when no bin on `PATH` is
-/// the package's Node launcher. Language from the config, Spanish without one, as the TS does.
-fn js_launcher_note_before_delegating(
-    cwd: &str,
-    env: &[(OsString, OsString)],
-    process_cwd: &Path,
-) -> String {
-    let host = Host {
-        env,
-        process_cwd,
-        runner: &RealRunner,
-    };
-    let bins = scan_js_launcher_on_path(&host);
-    if bins.is_empty() {
-        return String::new();
-    }
-    let lang = read_config(cwd)
-        .flatten()
-        .map_or(Lang::Es, |config| config.lang());
-    let mut clack = Clack::default();
-    clack.log(
-        Symbol::Warn,
-        &Doctor(lang).js_launcher_on_path(&bins.join("', '"), host_platform_package()),
-    );
-    clack.out.stdout
+    Ok(out.emit())
 }
 
 /// `sym.fail`, `sym.update` and `sym.bullet` of a non-TTY run.
@@ -2377,50 +2351,6 @@ fn drift_row(d: &DriftReport, td: Doctor, update: &str) -> String {
 mod tests {
     use super::*;
 
-    // Covers: R76
-    #[test]
-    fn the_js_launcher_note_survives_a_delegated_doctor() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir =
-            std::env::temp_dir().join(format!("navori-doctor-launcher-{}", std::process::id()));
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).ok();
-        let launcher = bin.join("navori-rust");
-        std::fs::write(
-            &launcher,
-            "#!/usr/bin/env node\nrequire(\"../lib/launcher.js\").launch(\"navori-rust\", \"/p\");\n",
-        )
-        .ok();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).ok();
-        let project = dir.join("project");
-        std::fs::create_dir_all(&project).ok();
-        let cwd = project.to_str().unwrap_or_default();
-        let env = |path: &Path| vec![(OsString::from("PATH"), path.as_os_str().to_owned())];
-
-        // No config: Spanish, as the TS.
-        let es = js_launcher_note_before_delegating(cwd, &env(&bin), &dir);
-        assert!(
-            es.starts_with("│\n▲  'navori-rust' en el PATH es el lanzador de Node del paquete")
-        );
-        // The config's language.
-        std::fs::write(
-            project.join("navori.config.json"),
-            r#"{"name":"p","engines":["claude","pi"],"preset":"custom","language":"en"}"#,
-        )
-        .ok();
-        let en = js_launcher_note_before_delegating(cwd, &env(&bin), &dir);
-        assert!(
-            en.contains("'navori-rust' on PATH is the package's Node launcher"),
-            "{en}"
-        );
-        // Nothing when no bin on PATH is the launcher.
-        assert_eq!(
-            js_launcher_note_before_delegating(cwd, &env(&project), &dir),
-            ""
-        );
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
     fn drift(kind: DriftKind) -> DriftReport {
         DriftReport {
             file_path: "CLAUDE.md".to_owned(),
@@ -2642,10 +2572,10 @@ mod tests {
     #[test]
     fn argv_shapes_citty_could_read_differently_delegate() {
         let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(OsString::from).collect() };
-        assert!(run_args(&args(&["doctor", "--json", "extra"])).is_none());
-        assert!(run_args(&args(&["doctor", "extra"])).is_none());
-        assert!(run_args(&args(&["doctor", "--", "x"])).is_none());
-        assert!(run_args(&args(&["doctor", "--cwd"])).is_none());
+        assert!(run_args(&args(&["doctor", "--json", "extra"])).is_err());
+        assert!(run_args(&args(&["doctor", "extra"])).is_err());
+        assert!(run_args(&args(&["doctor", "--", "x"])).is_err());
+        assert!(run_args(&args(&["doctor", "--cwd"])).is_err());
     }
 
     fn machine() -> Machine {

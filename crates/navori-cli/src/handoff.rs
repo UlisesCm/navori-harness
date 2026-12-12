@@ -15,6 +15,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
 
+use crate::cause::CauseId;
 use navori_core::config::Config;
 use navori_core::fs::{Fs, RealFs};
 use navori_core::handoff::attest::{Attest, AttestInput, plan_attest};
@@ -315,59 +316,77 @@ enum Row {
 /// `handoff prepare-parallel`.
 #[must_use]
 pub fn run_prepare(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Prepare))
+    outcome(call.args, Row::Prepare)
 }
 
 /// `handoff begin-parallel`.
 #[must_use]
 pub fn run_begin(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Begin))
+    outcome(call.args, Row::Begin)
 }
 
 /// `handoff complete-parallel`.
 #[must_use]
 pub fn run_complete(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Complete))
+    outcome(call.args, Row::Complete)
 }
 
 /// `handoff finalize-parallel`.
 #[must_use]
 pub fn run_finalize(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Finalize))
+    outcome(call.args, Row::Finalize)
 }
 
 /// `handoff attest`.
 #[must_use]
 pub fn run_attest(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Attest))
+    outcome(call.args, Row::Attest)
 }
 
 /// `handoff` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(call.args, Row::Group)
 }
 
 /// `handoff check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(call.args, Row::Check)
 }
 
 /// `handoff render`.
 #[must_use]
 pub fn run_render(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Render))
+    outcome(call.args, Row::Render)
 }
 
 /// `handoff log-review`.
 #[must_use]
 pub fn run_log_review(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::LogReview))
+    outcome(call.args, Row::LogReview)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+impl Row {
+    /// The cause of a row that stops with `None`.
+    const fn cause(self) -> CauseId {
+        match self {
+            Self::Group => CauseId::HandoffGroup,
+            Self::Check => CauseId::HandoffCheck,
+            Self::Render => CauseId::HandoffRender,
+            Self::LogReview => CauseId::HandoffLogReview,
+            Self::Attest => CauseId::HandoffAttest,
+            Self::Prepare => CauseId::HandoffPrepareParallel,
+            Self::Begin => CauseId::HandoffBeginParallel,
+            Self::Complete => CauseId::HandoffCompleteParallel,
+            Self::Finalize => CauseId::HandoffFinalizeParallel,
+        }
+    }
+}
+
+/// Runs `row` and maps a `None` to its unmodeled stop.
+fn outcome(args: &[OsString], row: Row) -> Outcome {
+    run(args, row).map_or(Outcome::Unmodeled(row.cause()), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {

@@ -575,15 +575,20 @@ fn delegated(world: &World, ts: &OsStr, args: &[&str]) -> Result<Output, Box<dyn
         .output()?)
 }
 
-// Covers: gate foreign delegating prints no version notice; any other command does
+// Covers: gate foreign stops unmodeled without any notice; any other delegated command prints it
 #[test]
-fn a_delegated_gate_foreign_prints_no_version_notice_but_other_commands_do() -> TestResult {
+fn an_unmodeled_gate_foreign_prints_no_version_notice_but_delegated_commands_do() -> TestResult {
     let world = World::new("notice")?;
     let ts = ts_stub(&world)?;
-    // `--force` is outside the native subset, so this delegates.
+    // `--force` is outside the native subset: it stops with its cause, never reaching the TS.
     let foreign = delegated(&world, ts.as_os_str(), &["gate", "foreign", "--force"])?;
-    assert_eq!(foreign.status.code(), Some(7));
-    assert_eq!(text(&foreign.stderr), "");
+    assert_eq!(foreign.status.code(), Some(69));
+    let stderr = text(&foreign.stderr);
+    assert!(
+        stderr.contains("(gate-routing). Nothing was written."),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("warning: delegating"), "{stderr}");
     let other = delegated(&world, ts.as_os_str(), &["workspace", "ls"])?;
     assert_eq!(other.status.code(), Some(7));
     assert!(text(&other.stderr).contains("warning: delegating to TS navori 9.9.9"));

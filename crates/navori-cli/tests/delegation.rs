@@ -421,9 +421,9 @@ fn every_implementation_without_a_manifest_entry_is_delegated() -> TestResult {
             );
             let argv: Vec<OsString> = native.path.iter().map(OsString::from).collect();
             let call = NativeCall { args: &argv, entry };
-            assert_eq!(
-                (ancestor.run)(&call),
-                Outcome::Delegate,
+            // Never answered natively: it stops (an unmodeled cause or a refusal) or delegates.
+            assert!(
+                !matches!((ancestor.run)(&call), Outcome::Exit(_)),
                 "{:?}",
                 native.path
             );

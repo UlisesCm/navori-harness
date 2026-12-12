@@ -18,6 +18,7 @@ use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::process::ExitCode;
 
+use crate::cause::CauseId;
 use navori_core::config::Config;
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{self, JsValue};
@@ -325,53 +326,84 @@ enum Row {
 /// `plan` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(call.args, Row::Group)
 }
 
 /// `plan classify`.
 #[must_use]
 pub fn run_classify(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Classify))
+    outcome(call.args, Row::Classify)
 }
 
 /// `plan check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(call.args, Row::Check)
 }
 
 /// `plan render`.
 #[must_use]
 pub fn run_render(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Render))
+    outcome(call.args, Row::Render)
 }
 
 /// `plan update`.
 #[must_use]
 pub fn run_update(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Update))
+    outcome(call.args, Row::Update)
 }
 
 /// `plan escalation-reset`.
 #[must_use]
 pub fn run_escalation_reset(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::EscalationReset))
+    outcome(call.args, Row::EscalationReset)
 }
 
 /// `plan acknowledge`.
 #[must_use]
 pub fn run_acknowledge(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Acknowledge))
+    outcome(call.args, Row::Acknowledge)
 }
 
 /// `plan resume`.
 #[must_use]
 pub fn run_resume(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Resume))
+    outcome(call.args, Row::Resume)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+thread_local! {
+    /// Set when `plan acknowledge` stops at its front matter, so the stop names that cause.
+    static FRONT_UNMODELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Row {
+    /// The cause of a row that stops with `None`.
+    const fn cause(self) -> CauseId {
+        match self {
+            Self::Group => CauseId::PlanGroup,
+            Self::Classify => CauseId::PlanClassify,
+            Self::Check => CauseId::PlanCheck,
+            Self::Render => CauseId::PlanRender,
+            Self::Update => CauseId::PlanUpdate,
+            Self::EscalationReset => CauseId::PlanEscalationReset,
+            Self::Acknowledge => CauseId::PlanAcknowledge,
+            Self::Resume => CauseId::PlanResume,
+        }
+    }
+}
+
+/// Runs `row` and maps a `None` to its unmodeled stop.
+fn outcome(args: &[OsString], row: Row) -> Outcome {
+    run(args, row).map_or_else(
+        || {
+            Outcome::Unmodeled(if FRONT_UNMODELED.take() {
+                CauseId::PlanAcknowledgeFront
+            } else {
+                row.cause()
+            })
+        },
+        Outcome::Exit,
+    )
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
@@ -1507,7 +1539,10 @@ fn acknowledge_command(
     };
     let cwd = options.get("cwd").unwrap_or(process_cwd);
     let scope = match acknowledge_front(cwd, feature, opening, &ctx) {
-        AckFront::Delegate => return None,
+        AckFront::Delegate => {
+            FRONT_UNMODELED.set(true);
+            return None;
+        }
         AckFront::Deny(error) => {
             acknowledge_denied(&mut out, json, &error);
             return Some(out);

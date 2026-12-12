@@ -1,0 +1,283 @@
+//! Legacy-cut P4: the former delegation sites of gate, plan, handoff, doctor and receipt end in a
+//! native stop that names its cause. Each case checks the exit code, the message shape and that the
+//! working tree is byte-identical afterwards (an unmodeled stop writes nothing).
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
+use std::collections::BTreeMap;
+use std::error::Error;
+use std::ffi::OsString;
+use std::fs;
+use std::io::Write as _;
+use std::os::unix::ffi::OsStringExt as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
+
+type TestResult = Result<(), Box<dyn Error>>;
+
+/// A scratch repo with a config and a few files, under cargo's per-target tmp dir.
+fn repo(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("unmodeled-{name}-{}", std::process::id()));
+    if dir.exists() {
+        fs::remove_dir_all(&dir)?;
+    }
+    fs::create_dir_all(dir.join("src"))?;
+    fs::create_dir_all(dir.join(".navori/state/handoffs"))?;
+    fs::write(dir.join("navori.config.json"), "{}\n")?;
+    fs::write(dir.join("src/a.ts"), "export const a = 1;\n")?;
+    fs::write(dir.join(".navori/state/handoffs/note.json"), "{\"x\":1}\n")?;
+    Ok(dir)
+}
+
+/// Every file under `root`, relative path to bytes.
+fn snapshot(root: &Path) -> Result<BTreeMap<String, Vec<u8>>, Box<dyn Error>> {
+    fn walk(
+        dir: &Path,
+        root: &Path,
+        out: &mut BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), Box<dyn Error>> {
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                walk(&path, root, out)?;
+            } else {
+                out.insert(
+                    path.strip_prefix(root)?.display().to_string(),
+                    fs::read(&path)?,
+                );
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    walk(root, root, &mut out)?;
+    Ok(out)
+}
+
+/// Runs the binary in `dir` with a decoy TS that would fail the test if it were reached.
+fn run(dir: &Path, args: &[OsString], stdin: &[u8]) -> Result<Output, Box<dyn Error>> {
+    let mut child = Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .env("NAVORI_TS_CLI", "/nonexistent/decoy-ts")
+        .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child.stdin.take().ok_or("stdin")?.write_all(stdin)?;
+    Ok(child.wait_with_output()?)
+}
+
+fn words(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
+/// `items` followed by one argument that is not UTF-8.
+fn with_bad_utf8(items: &[&str]) -> Vec<OsString> {
+    let mut args = words(items);
+    args.push(OsString::from_vec(vec![b'f', 0xff, b'x']));
+    args
+}
+
+/// One migrated command that stops unmodeled: exit 69, the cause in the message, nothing written.
+fn assert_unmodeled(name: &str, args: &[OsString], command: &str, cause: &str) -> TestResult {
+    let dir = repo(name)?;
+    let before = snapshot(&dir)?;
+    let out = run(&dir, args, b"")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(69), "{name}: {stderr}");
+    assert!(
+        stderr.starts_with(&format!(
+            "navori: {command}: this case is not supported by navori "
+        )),
+        "{name}: {stderr}"
+    );
+    assert!(
+        stderr.contains(&format!("({cause}). Nothing was written.")),
+        "{name}: {stderr}"
+    );
+    assert!(stderr.contains("pin navori@0.13.1"), "{name}: {stderr}");
+    assert!(
+        stderr.contains("Report it: https://github.com/"),
+        "{name}: {stderr}"
+    );
+    assert!(out.stdout.is_empty(), "{name}: stdout {:?}", out.stdout);
+    assert_eq!(snapshot(&dir)?, before, "{name}: the tree changed");
+    fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+#[test]
+fn doctor_text_stops_unmodeled() -> TestResult {
+    assert_unmodeled(
+        "doctor",
+        &words(&["doctor", "--", "x"]),
+        "doctor",
+        "doctor-text-args",
+    )
+}
+
+#[test]
+fn gate_run_stops_unmodeled() -> TestResult {
+    assert_unmodeled(
+        "gate-fast",
+        &words(&["gate", "fast", "--", "x"]),
+        "gate fast",
+        "gate-args",
+    )
+}
+
+#[test]
+fn gate_through_the_node_with_an_unadmitted_flag_is_unmodeled() -> TestResult {
+    assert_unmodeled(
+        "gate-routing",
+        &words(&["gate", "foreign", "--force"]),
+        "gate",
+        "gate-routing",
+    )
+}
+
+#[test]
+fn plan_verbs_stop_unmodeled() -> TestResult {
+    for (verb, cause) in [
+        ("classify", "plan-classify"),
+        ("check", "plan-check"),
+        ("render", "plan-render"),
+        ("update", "plan-update"),
+        ("escalation-reset", "plan-escalation-reset"),
+        ("acknowledge", "plan-acknowledge"),
+        ("resume", "plan-resume"),
+    ] {
+        assert_unmodeled(
+            &format!("plan-{verb}"),
+            &words(&["plan", verb, "feat", "--", "x"]),
+            &format!("plan {verb}"),
+            cause,
+        )?;
+    }
+    assert_unmodeled(
+        "plan-group",
+        &words(&["plan", "--", "x"]),
+        "plan",
+        "plan-group",
+    )
+}
+
+#[test]
+fn handoff_verbs_stop_unmodeled() -> TestResult {
+    for (verb, cause) in [
+        ("check", "handoff-check"),
+        ("render", "handoff-render"),
+        ("log-review", "handoff-log-review"),
+        ("attest", "handoff-attest"),
+        ("prepare-parallel", "handoff-prepare-parallel"),
+        ("begin-parallel", "handoff-begin-parallel"),
+        ("complete-parallel", "handoff-complete-parallel"),
+        ("finalize-parallel", "handoff-finalize-parallel"),
+    ] {
+        assert_unmodeled(
+            &format!("handoff-{verb}"),
+            &words(&["handoff", verb, "feat", "--", "x"]),
+            &format!("handoff {verb}"),
+            cause,
+        )?;
+    }
+    assert_unmodeled(
+        "handoff-group",
+        &words(&["handoff", "--", "x"]),
+        "handoff",
+        "handoff-group",
+    )
+}
+
+#[test]
+fn receipt_commands_stop_unmodeled() -> TestResult {
+    assert_unmodeled(
+        "receipt",
+        &words(&["receipt", "--", "x"]),
+        "receipt",
+        "receipt-usage",
+    )?;
+    for (args, command, cause) in [
+        (
+            with_bad_utf8(&["receipt", "sign"]),
+            "receipt sign",
+            "receipt-sign",
+        ),
+        (
+            with_bad_utf8(&["receipt", "check"]),
+            "receipt check",
+            "receipt-sign",
+        ),
+        (
+            with_bad_utf8(&["receipt", "ci"]),
+            "receipt ci",
+            "receipt-ci",
+        ),
+        (
+            with_bad_utf8(&["receipt", "gate"]),
+            "receipt gate",
+            "receipt-gate",
+        ),
+        (
+            with_bad_utf8(&["receipt", "review", "begin"]),
+            "receipt review begin",
+            "receipt-review",
+        ),
+    ] {
+        assert_unmodeled(cause, &args, command, cause)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_gate_flag_before_the_kind_is_a_usage_refusal_with_exit_2() -> TestResult {
+    let dir = repo("gate-usage")?;
+    let before = snapshot(&dir)?;
+    let out = run(&dir, &words(&["gate", "--cwd", "x"]), b"")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("expected the kind first"), "{stderr}");
+    assert!(stderr.contains("(gate-usage)"), "{stderr}");
+    assert!(
+        !stderr.contains("Report it"),
+        "a refusal is not a bug report: {stderr}"
+    );
+    assert_eq!(snapshot(&dir)?, before);
+    Ok(())
+}
+
+#[test]
+fn plan_gate_denies_with_exit_2_never_69() -> TestResult {
+    let dir = repo("plan-gate")?;
+    let before = snapshot(&dir)?;
+    let out = run(&dir, &words(&["plan", "gate", "extra"]), b"{}")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("(plan-gate-args)"), "{stderr}");
+    assert!(stderr.contains("blocked"), "{stderr}");
+    assert_eq!(snapshot(&dir)?, before);
+    Ok(())
+}
+
+#[test]
+fn doctor_json_keeps_its_own_stop_codes() -> TestResult {
+    // `--json` never goes through the text exit: a positional is still the argv-shape stop (69).
+    let dir = repo("doctor-json")?;
+    let out = run(&dir, &words(&["doctor", "--json", "--", "x"]), b"")?;
+    assert_eq!(
+        out.status.code(),
+        Some(69),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(())
+}

@@ -10,6 +10,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::process::ExitCode;
 
+use crate::cause::{CauseId, Refusal};
 use crate::help::{ArgDef, ArgKind, CommandDef, Parent};
 use crate::native_io::Output;
 use crate::{NativeCall, Outcome, gate_foreign, gate_probe, gate_run};
@@ -106,25 +107,31 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     }
     match call.args {
         [gate, kind, rest @ ..] if gate == "gate" => route(call, kind, rest),
-        _ => Outcome::Delegate,
+        _ => Outcome::Unmodeled(CauseId::GateArgs),
     }
 }
 
 fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
     let Some(kind) = kind.to_str() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::GateArgs);
     };
     // A kind with its own manifest entry reaches the `gate` node only when that entry is missing
-    // or does not admit the flags (D3): the TS answers it.
+    // or does not admit the flags (D3): this version stops with its own cause.
     let by_node = call.entry.path.len() == 1;
     match kind {
-        "fast" | "full" | "probe" | "foreign" if by_node => Outcome::Delegate,
+        "fast" | "full" | "probe" | "foreign" if by_node => {
+            Outcome::Unmodeled(CauseId::GateRouting)
+        }
         "fast" | "full" => gate_run::run(call),
         "probe" => gate_probe::run(call),
         "foreign" => gate_foreign::run(call),
-        // `--help`, a flag before the kind, or any flag at all (the review check runs first in the
-        // TS, and `--cwd` could be what citty reads as the kind) is the TS's.
-        kind if kind.starts_with('-') || !rest.is_empty() => Outcome::Delegate,
+        // A flag before the kind, or arguments after an unknown kind (`--cwd` could be what citty
+        // reads as the kind): a usage refusal, never a guess at what was meant.
+        kind if kind.starts_with('-') || !rest.is_empty() => Outcome::Refused(Refusal::usage(
+            CauseId::GateUsage,
+            format!("navori gate: expected the kind first, got \"{kind}\""),
+            "Usage: navori gate <fast | full | probe | foreign> [flags]; see `navori gate --help`.",
+        )),
         kind => {
             let _ = std::io::stderr()
                 .lock()
@@ -138,6 +145,7 @@ fn route(call: &NativeCall<'_>, kind: &OsString, rest: &[OsString]) -> Outcome {
 #[allow(clippy::expect_used, reason = "test assertions")]
 mod tests {
     use super::{GATE_LEAF, ROOT, run, unknown_kind, usage};
+    use crate::cause::CauseId;
     use crate::help::{Paint, render_usage};
     use crate::{NativeCall, Outcome};
     use navori_core::manifest::Manifest;
@@ -155,8 +163,8 @@ mod tests {
     }
 
     #[test]
-    fn a_kind_reached_through_the_gate_node_is_the_ts() {
-        // Only the group entry: each kind's own entry is missing, so the node hands it over (D3).
+    fn a_kind_reached_through_the_gate_node_is_unmodeled() {
+        // Only the group entry: each kind's own entry is missing, so the node stops (D3).
         let manifest =
             Manifest::parse(r#"{"schema":2,"commands":[{"path":["gate"]}]}"#).expect("manifest");
         let entry = &manifest.commands[0];
@@ -164,7 +172,7 @@ mod tests {
             let args: Vec<OsString> = vec!["gate".into(), kind.into()];
             assert_eq!(
                 run(&NativeCall { args: &args, entry }),
-                Outcome::Delegate,
+                Outcome::Unmodeled(CauseId::GateRouting),
                 "{kind}"
             );
         }
