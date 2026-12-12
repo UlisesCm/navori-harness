@@ -77,6 +77,51 @@ pub fn read(bytes: &[u8]) -> Result<Config, Delegate> {
     Ok(Config { data, warnings })
 }
 
+/// The zod issues (`path: message`) of a config whose only schema failure is `claudePlugins`: a
+/// key that is not `plugin@marketplace` ("Invalid key in record") or a value that is not a boolean.
+/// `None` when the config reads fine, fails for any other reason, or the failure is not entirely
+/// `claudePlugins`' (the rest of the config must validate without it).
+#[must_use]
+pub fn claude_plugins_issues(bytes: &[u8]) -> Option<Vec<String>> {
+    if !matches!(read(bytes), Err(Delegate::Schema)) {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let JsValue::Object(mut raw) = js_json::parse(text)? else {
+        return None;
+    };
+    let JsValue::Object(plugins) = raw.get("claudePlugins")?.clone() else {
+        return None;
+    };
+    let mut issues = Vec::new();
+    for (key, value) in plugins.entries() {
+        let name = key.to_rust()?;
+        let key_ok = schema::claude_plugin_id(key);
+        let value_issue = match value {
+            JsValue::Bool(_) => None,
+            JsValue::Undefined => Some("undefined"),
+            JsValue::Null => Some("null"),
+            JsValue::Number(_) => Some("number"),
+            JsValue::String(_) => Some("string"),
+            JsValue::Array(_) => Some("array"),
+            JsValue::Object(_) => Some("object"),
+        };
+        match (key_ok, value_issue) {
+            (true, None) => {}
+            (false, None) => issues.push(format!("claudePlugins.{name}: Invalid key in record")),
+            (true, Some(received)) => issues.push(format!(
+                "claudePlugins.{name}: Invalid input: expected boolean, received {received}"
+            )),
+            // zod's order and wording for a key and a value that both fail is not reproduced.
+            (false, Some(_)) => return None,
+        }
+    }
+    raw.remove("claudePlugins");
+    schema::navori_config(&JsValue::Object(raw)).ok()?;
+    (!issues.is_empty()).then_some(issues)
+}
+
 /// `schemaUrl("navori.config.v1.json")`, the `$schema` `writeConfig` stamps.
 pub const SCHEMA_URL: &str =
     "https://ulisescm.github.io/navori-harness/schema/navori.config.v1.json";
@@ -1165,7 +1210,7 @@ mod schema {
 
     /// `ClaudePluginIdSchema`: `/^[^@\s]+@[^@\s]+$/` over UTF-16 units (one `@`, both sides
     /// non-empty, no JS whitespace).
-    fn claude_plugin_id(key: &JsString) -> bool {
+    pub(super) fn claude_plugin_id(key: &JsString) -> bool {
         let units = key.units();
         let at = u16::from(b'@');
         let blank = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(is_js_whitespace);

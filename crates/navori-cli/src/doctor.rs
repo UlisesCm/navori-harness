@@ -153,6 +153,9 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     if json {
         return Ok(emit_json(&cwd, options.flag("strict"), &process_cwd));
     }
+    if let Some(out) = claude_plugins_refusal(&cwd) {
+        return Ok(out.emit());
+    }
     // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
     // `TERM=linux` stops: the TS drew clack's ASCII glyphs there and this module's `Clack` only has
     // the Unicode ones.
@@ -164,6 +167,30 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     let mut out = native.ok_or(CauseId::DoctorText)?;
     out.stdout = paint(&out.stdout, stdout_colors());
     Ok(out.emit())
+}
+
+/// The TS's refusal for a config whose only schema failure is `claudePlugins`: the intro, the
+/// cancel "Validation failed for <path>" on stdout, the issues on stderr, exit 1.
+fn claude_plugins_refusal(cwd: &str) -> Option<Output> {
+    let path = format!("{cwd}/navori.config.json");
+    let issues = navori_core::config::claude_plugins_issues(&std::fs::read(&path).ok()?)?;
+    let report = navori_core::render::report::Clack::from_env();
+    let mut stderr = String::new();
+    for issue in issues {
+        stderr.push_str(&format!("  - {issue}\n"));
+    }
+    Some(Output {
+        stdout: paint(
+            &format!(
+                "{}{}",
+                report.intro("navori doctor"),
+                report.cancel(&format!("Validation failed for {path}"))
+            ),
+            stdout_colors(),
+        ),
+        stderr,
+        code: 1,
+    })
 }
 
 /// `sym.fail`, `sym.update` and `sym.bullet` of a non-TTY run.
