@@ -140,7 +140,10 @@ fn a_js_target_runs_through_node_and_warns_once_on_version_mismatch() -> TestRes
     let node_args = fs::read_to_string(&out_file)?;
     assert_eq!(
         node_args,
-        format!("{}\ntools\nrust-shadow\n", pkg.join("dist/index.js").display())
+        format!(
+            "{}\ntools\nrust-shadow\n",
+            pkg.join("dist/index.js").display()
+        )
     );
     let stderr = String::from_utf8(output.stderr)?;
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
