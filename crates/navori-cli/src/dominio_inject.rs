@@ -18,6 +18,16 @@ pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
 
 /// The argv-level implementation of [`run`].
 fn run_args(args: &[OsString]) -> Option<ExitCode> {
+    if args.len() == 3 && (args[2] == "--help" || args[2] == "-h") {
+        return Some(
+            crate::native_io::Output::usage(
+                &crate::dominio::INJECT,
+                crate::dominio::DOMINIO_PARENT,
+                None,
+            )
+            .emit(),
+        );
+    }
     if args.len() != 2 {
         return None;
     }

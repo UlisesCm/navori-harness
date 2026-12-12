@@ -45,6 +45,10 @@ const INIT: CommandDef = leaf("init", "Create the Dominio store for a workspace"
 const LIST: CommandDef = leaf("list", "List the Dominio entries of a workspace");
 const REINDEX: CommandDef = leaf("reindex", "Rebuild DOMINIO.md from the entry files");
 const DOCTOR: CommandDef = leaf("doctor", "Validate a workspace's Dominio (warnings only)");
+pub(crate) const INJECT: CommandDef = leaf(
+    "inject",
+    "Emit the workspace Dominio index for the SessionStart hook (dominio inject)",
+);
 const SHOW: CommandDef = CommandDef {
     name: "show",
     description: "Print a Dominio entry",
@@ -97,7 +101,7 @@ const ROOT: Parent<'static> = Parent {
     version: Some(navori_core::VERSION),
 };
 
-const DOMINIO_PARENT: Parent<'static> = Parent {
+pub(crate) const DOMINIO_PARENT: Parent<'static> = Parent {
     name: "dominio",
     version: None,
 };
@@ -178,10 +182,23 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "show" => (&SHOW, Row::Show),
         "reindex" => (&REINDEX, Row::Reindex),
         "doctor" => (&DOCTOR, Row::Doctor),
-        name if row != Row::Group
-            || PROTOTYPE_KEYS.contains(&name)
-            || DOMINIO.sub_commands.iter().any(|(sub, _)| *sub == name) =>
-        {
+        // citty looks the name up on a plain object: `valueOf` and friends are found and crash.
+        name if row == Row::Group && PROTOTYPE_KEYS.contains(&name) => {
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: "TypeError: Cannot convert undefined or null to object\n".to_owned(),
+                    code: 1,
+                }
+                .emit(),
+            );
+        }
+        // `inject` has its own manifest entry; its help reaches the group node when that entry
+        // does not admit `--help`.
+        "inject" if row == Row::Group && help => {
+            return Some(Output::usage(&INJECT, DOMINIO_PARENT, None).emit());
+        }
+        name if row != Row::Group || DOMINIO.sub_commands.iter().any(|(sub, _)| *sub == name) => {
             return None;
         }
         name => {
@@ -205,15 +222,40 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         let error = "Missing required positional argument: ID".to_owned();
         return Some(Output::usage(def, DOMINIO_PARENT, Some(error)).emit());
     }
+    // Colour (a terminal, `FORCE_COLOR`, `CI`) styles the title, rows and borders beyond the
+    // glyph at column zero, and `TERM=linux` draws ASCII glyphs: neither layout is native.
     if !plain_output() {
         return None;
     }
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let out = match command(row, &env, workspace, positional) {
-        Ok(out) => out,
-        Err(Stop::Throw | Stop::Delegate(_)) => return None,
-    };
+    let mut clack = Clack::default();
+    let result = command(row, &env, workspace, positional, &mut clack);
+    let mut out = clack.out;
+    match result {
+        Ok(()) => {}
+        // An uncaught throw of the TS: what it printed so far stays, its message goes to stderr.
+        Err(Stop::Throw) => {
+            out.stderr = match workspace {
+                Some(name) if !kebab(name) => format!("Error: Invalid workspace name: {name}\n"),
+                Some(name) => format!("Error: Workspace '{name}' not found\n"),
+                None => "Error: the workspace could not be loaded\n".to_owned(),
+            };
+            out.code = 1;
+        }
+        Err(Stop::Delegate(_)) => return None,
+    }
     Some(out.emit())
+}
+
+/// `/^[a-z0-9]+(-[a-z0-9]+)*$/`, the shape of a workspace name.
+fn kebab(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('-').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
 
 /// The first positional and `--workspace`; `None` for any shape citty could read differently.
@@ -323,7 +365,7 @@ fn utf8(path: &Path) -> Result<String, Stop> {
 fn require_workspace(env: &Env, workspace: &str) -> Result<(), Stop> {
     match registry::load(env, workspace)? {
         Some(_) => Ok(()),
-        None => Err(Stop::Delegate("workspace not found")),
+        None => Err(Stop::Throw),
     }
 }
 
@@ -353,8 +395,13 @@ fn entry_row(e: &Entry) -> String {
     format!("  · {}{tag} [{} · {scope}]{summary}", e.title, e.id)
 }
 
-fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Result<Output, Stop> {
-    let mut clack = Clack::default();
+fn command(
+    row: Row,
+    env: &Env,
+    explicit: Option<&str>,
+    id: Option<&str>,
+    clack: &mut Clack,
+) -> Result<(), Stop> {
     let name = match row {
         Row::Init => "init",
         Row::List => "list",
@@ -365,8 +412,8 @@ fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Res
     if !name.is_empty() {
         clack.intro(&format!("navori dominio {name}"));
     }
-    let Some(ws) = resolve_target(env, explicit, &mut clack)? else {
-        return Ok(clack.out);
+    let Some(ws) = resolve_target(env, explicit, clack)? else {
+        return Ok(());
     };
     let lang = dominio::workspace_lang(env, &ws)?;
     let es = lang == Lang::Es;
@@ -406,7 +453,7 @@ fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Res
                 } else {
                     format!("The Dominio for '{ws}' has no entries yet.")
                 });
-                return Ok(clack.out);
+                return Ok(());
             }
             let count = entries.len();
             let title = if es {
@@ -415,9 +462,7 @@ fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Res
                 format!("Dominio for '{ws}' — {count} {}", entries_en(count))
             };
             let rows: Vec<String> = entries.iter().map(entry_row).collect();
-            clack
-                .note(&rows.join("\n"), &title)
-                .ok_or(Stop::Delegate("note outside the measured width"))?;
+            note(clack, &rows.join("\n"), &title);
             clack.outro(if es {
                 "Lee una entrada completa con 'navori dominio show <id>'."
             } else {
@@ -473,18 +518,14 @@ fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Res
                 } else {
                     "Dominio is consistent."
                 };
-                clack
-                    .note(&format!("  ✓ {clean}"), &title)
-                    .ok_or(Stop::Delegate("note outside the measured width"))?;
+                note(clack, &format!("  ✓ {clean}"), &title);
                 clack.outro("OK");
             } else {
                 let lines: Vec<String> = findings
                     .iter()
                     .map(|f| format!("  ⇡ [{}] {}", f.id, f.message))
                     .collect();
-                clack
-                    .note(&lines.join("\n"), &title)
-                    .ok_or(Stop::Delegate("note outside the measured width"))?;
+                note(clack, &lines.join("\n"), &title);
                 let count = findings.len();
                 clack.outro(&if es {
                     format!("{count} aviso(s) — revisa lo anterior")
@@ -495,7 +536,15 @@ fn command(row: Row, env: &Env, explicit: Option<&str>, id: Option<&str>) -> Res
         }
         Row::Group => return Err(Stop::Delegate("group")),
     }
-    Ok(clack.out)
+    Ok(())
+}
+
+/// `note(message, title)` on a non-terminal (80 columns): one box when every row fits, else
+/// clack's wrapped layout.
+fn note(clack: &mut Clack, message: &str, title: &str) {
+    if clack.note(message, title).is_none() {
+        clack.note_wrapped(message, title, 80);
+    }
 }
 
 #[cfg(test)]
