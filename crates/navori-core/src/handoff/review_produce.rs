@@ -809,6 +809,7 @@ mod tests {
         review_evidence_warning(&root, "f", Some(&options), &repo.env).expect("modeled")
     }
 
+    // Divergence: base-advance-neutral
     #[test]
     fn review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr() {
         let repo = Repo::new("neutral");

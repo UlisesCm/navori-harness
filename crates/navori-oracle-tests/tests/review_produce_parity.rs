@@ -350,8 +350,15 @@ fn normalize_files(files: &Files, stdout: &str) -> (Files, String) {
             .map_or_else(|| text.to_owned(), |n| text.replace(n, "<nonce>"));
         normalize(&text)
     };
+    // Divergence: base-advance-neutral
+    // Begin also writes the publish set file, which the pinned TS never does.
+    let publish_file = support::declared("base-advance-neutral");
     (
-        files.iter().map(|(k, v)| (scrub(k), scrub(v))).collect(),
+        files
+            .iter()
+            .filter(|(k, _)| !(publish_file && k.ends_with(".publish.json")))
+            .map(|(k, v)| (scrub(k), scrub(v)))
+            .collect(),
         scrub(stdout),
     )
 }

@@ -780,6 +780,7 @@ mod tests {
         assert_eq!((result.status, result.error), ("ok", None));
     }
 
+    // Divergence: base-advance-neutral
     #[test]
     fn receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr() {
         let repo = Repo::new("receipt-behind");

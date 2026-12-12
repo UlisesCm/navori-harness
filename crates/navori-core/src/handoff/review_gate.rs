@@ -383,6 +383,7 @@ mod tests {
         }
     }
 
+    // Divergence: base-advance-neutral
     #[test]
     fn review_gate_runs_after_a_neutral_base_advance() {
         let repo = Repo::new("gate-neutral");
