@@ -265,6 +265,11 @@ pub struct CodexScanScope<'a> {
     pub floor: Option<&'a str>,
     /// The expected bytes of the root-only scans; set with `root`.
     pub root_fresh: Option<&'a RootFresh>,
+    /// The `project.localSkills` ids whose pointer is desired (`emit` and `foreign`); empty under
+    /// `root`.
+    pub local: &'a [String],
+    /// The `emit` ids whose source is manual-only: their `agents/openai.yaml` is desired.
+    pub local_manual: &'a [String],
 }
 
 impl CodexScanScope<'_> {

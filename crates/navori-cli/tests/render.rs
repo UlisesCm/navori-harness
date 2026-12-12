@@ -426,35 +426,65 @@ fn claude_commands_never_hand_the_run_to_the_ts() -> TestResult {
     Ok(())
 }
 
-/// A `project.localSkills` id with no source under `.claude/skills/<id>/` is `missing`: with Claude
-/// and Codex together the render stays native (exit 0), names it once and writes no pointer; an id
-/// whose source exists is a pointer this port does not model, so it stops as unmodeled (69).
-#[test]
-fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
-    let dir = scratch("local-skill-missing")?;
-    let repo = dir.join("repo");
-    let home = dir.join("home");
-    let backups = dir.join("backups");
-    fs::create_dir_all(&repo)?;
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&backups)?;
-    fs::write(
-        repo.join("navori.config.json"),
-        r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","project":{"localSkills":["ghost"]}}"#,
-    )?;
-    let run = || {
+/// A repo for the `project.localSkills` tests: a config with `engines` and `ids` declared and no
+/// home registry.
+struct LocalSkills {
+    repo: PathBuf,
+    home: PathBuf,
+    backups: PathBuf,
+}
+
+impl LocalSkills {
+    fn new(name: &str, engines: &str, ids: &str) -> Result<Self, Box<dyn Error>> {
+        let dir = scratch(name)?;
+        let world = Self {
+            repo: dir.join("repo"),
+            home: dir.join("home"),
+            backups: dir.join("backups"),
+        };
+        for path in [&world.repo, &world.home, &world.backups] {
+            fs::create_dir_all(path)?;
+        }
+        fs::write(
+            world.repo.join("navori.config.json"),
+            format!(
+                r#"{{"name":"demo","preset":"custom","engines":{engines},"language":"en","project":{{"localSkills":{ids}}}}}"#
+            ),
+        )?;
+        Ok(world)
+    }
+
+    fn source(&self, id: &str, text: &str) -> TestResult {
+        let dir = self.repo.join(".claude/skills").join(id);
+        fs::create_dir_all(&dir)?;
+        fs::write(dir.join("SKILL.md"), text)?;
+        Ok(())
+    }
+
+    fn run(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
         Process::new(env!("CARGO_BIN_EXE_navori-rust"))
-            .args(["render", "--dry-run"])
-            .current_dir(&repo)
+            .args(args)
+            .current_dir(&self.repo)
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", &home)
-            .env("NAVORI_BACKUP_ROOT", &backups)
+            .env("HOME", &self.home)
+            .env("NAVORI_BACKUP_ROOT", &self.backups)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
             .output()
-    };
-    let out = run()?;
+    }
+}
+
+/// A `project.localSkills` id with no source under `.claude/skills/<id>/` is `missing`: with Claude
+/// and Codex together the render stays native (exit 0), names it once and writes no pointer.
+#[test]
+fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
+    let world = LocalSkills::new(
+        "local-skill-missing",
+        r#"["claude","codex"]"#,
+        r#"["ghost"]"#,
+    )?;
+    let out = world.run(&["render", "--dry-run"])?;
     let stdout = String::from_utf8(out.stdout)?;
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert_eq!(
@@ -462,7 +492,9 @@ fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
         1,
         "{stdout}"
     );
-    assert!(!repo.join(".agents/skills/ghost").exists());
+    assert!(!world.repo.join(".agents/skills/ghost").exists());
+    Ok(())
+}
 
     let source = repo.join(".claude/skills/ghost");
     fs::create_dir_all(&source)?;
@@ -1016,12 +1048,12 @@ fn registry_of(entries: &[String]) -> String {
 fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
     let world = All::new("delegates")?;
     let good = world.repo("good", Some(CONFIG))?;
-    // A monorepo under `root` renders natively now; what still delegates is a plan the port cannot
-    // give: `localSkills` without Claude has no engine to attach its warning to.
+    // A monorepo under `root` renders natively now; what still stops is a plan the port declines
+    // on purpose: a Codex plugin script destination navori does not own.
     let mono = world.repo(
         "mono",
         Some(
-            r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","project":{"localSkills":["mine"]},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"root"}}"#,
+            r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
         ),
     )?;
     let gone = world.repos.join("gone");
@@ -1124,6 +1156,11 @@ fn render_all_applies_the_valid_repos_and_json_is_one_object() -> TestResult {
     let good = world.repo("good", Some(CONFIG))?;
     let gone = world.repos.join("gone");
     world.set_registry(&registry_of(&[
+    fs::create_dir_all(mono.join(".codex/scripts"))?;
+    fs::write(
+        mono.join(".codex/scripts/guard-search-routing.sh"),
+        "#!/bin/sh\necho mine\n",
+    )?;
         entry_json(&good, Some("good")),
         entry_json(&gone, None),
     ]))?;
