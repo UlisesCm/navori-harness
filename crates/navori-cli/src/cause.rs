@@ -222,6 +222,14 @@ causes! {
     PresetInit => "preset-init",
     /// `preset` alone, `--help` or an unknown subcommand shape.
     PresetGroup => "preset-group",
+    /// `tools` alone, `--help` or an unknown subcommand shape.
+    ToolsGroup => "tools-group",
+    /// `tools notice` with an argv or state this version does not read.
+    ToolsNotice => "tools-notice",
+    /// `tools session-context` with an argv or state this version does not read.
+    ToolsSessionContext => "tools-session-context",
+    /// A native command invoked with a flag or shape its manifest entry does not admit and that has no cause of its own.
+    NativeArgv => "native-argv",
 }
 
 /// A protective refusal: what happened, what to do, and the exit code the domain defines.
@@ -445,6 +453,10 @@ mod tests {
                 "director-queue",
                 "preset-init",
                 "preset-group",
+                "tools-group",
+                "tools-notice",
+                "tools-session-context",
+                "native-argv",
             ]
         );
     }

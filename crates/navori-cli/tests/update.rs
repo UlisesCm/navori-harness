@@ -715,23 +715,16 @@ fn a_directory_that_does_not_exist_reports_in_the_default_language_and_refresh_f
 
 // Covers: R5
 #[test]
-fn a_positional_or_an_unknown_flag_stops_unmodeled_before_any_output() -> TestResult {
+fn update_help_is_citty_usage_and_never_reaches_the_ts_or_the_registry() -> TestResult {
     let w = World::new("delegates", CONFIG_EN, None)?;
     let registry = Registry::version(CURRENT)?;
-    for args in [
-        &["update", "extra"][..],
-        &["update", "--help"],
-        &["update", "--yes=1"],
-    ] {
+    for args in [&["update", "--help"][..], &["update", "-h"]] {
         let run = w.run(args, &registry.url, &[])?;
-        // Stopped unmodeled (exit 69): no output, no registry query, no TS.
-        assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
-        // `update extra` reaches the command and stops (69); a flag the manifest entry does not
-        // admit (`--help`, `--yes=1`) is still handed over by the dispatch itself (P9).
+        assert_eq!(run.code, 0, "{args:?}");
         assert!(
-            run.code == 69 || w.calls().iter().any(|c| c.starts_with("decoy.sh update")),
+            run.stdout.contains("navori update [OPTIONS]"),
             "{args:?}: {}",
-            run.code
+            run.stdout
         );
     }
     assert_eq!(registry.hits(), 0);

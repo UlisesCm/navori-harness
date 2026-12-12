@@ -26,6 +26,7 @@ pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
 pub mod facts_cache;
+pub(crate) mod fallback;
 pub mod gate;
 pub mod gate_foreign;
 pub mod gate_probe;
@@ -43,6 +44,7 @@ pub mod merge;
 pub mod migrations;
 pub mod model_advisor;
 pub(crate) mod native_io;
+pub(crate) mod native_surface;
 pub mod notices;
 pub mod parser;
 pub mod pii_egress_guard_hook;
@@ -640,6 +642,9 @@ pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
             return Dispatched::Done(ExitCode::FAILURE);
         }
     };
+    if let Some(answer) = fallback::pre(args) {
+        return answer;
+    }
     let invocation = parser::parse(args);
     if let Some((native, entry)) = dispatch(&manifest, &invocation) {
         let command = entry.path.join(" ");
@@ -660,18 +665,8 @@ pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
             Outcome::Delegate => {}
         }
     }
-    // `configure` alone has no native entry: citty's usage, here a usage refusal (exit 2).
-    if args.len() == 1 && args[0] == "configure" {
-        return Dispatched::Stopped {
-            command: "configure".to_owned(),
-            stop: cause::Stop::Refused(cause::Refusal::usage(
-                cause::CauseId::ConfigureUsage,
-                "navori configure: expected a subcommand (quality-gate | language | branch-base | pr-target | workspace | plugins | engines | blocks | migrate)",
-                "Usage: navori configure <subcommand>; see `navori --help`.",
-            )),
-        };
-    }
-    Dispatched::Delegate
+    // An argv the manifest does not select: citty's answer, or an unmodeled stop (see `fallback`).
+    fallback::answer(args).unwrap_or(Dispatched::Delegate)
 }
 
 /// Runs `args` natively when the manifest selects a native command, else hands them to the TS.

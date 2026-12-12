@@ -752,15 +752,12 @@ impl InitWorld {
 fn init_with_an_argv_the_port_does_not_model_stops_untouched() -> TestResult {
     let world = InitWorld::new("init-argv", r#"{"name":"demo","version":"1.0.0"}"#)?;
     for args in [
-        &["init", "--yes", "--yes"][..],
-        &["init", "--yes=true"],
-        &["init", "--yes", "extra"],
-        &["init", "--yes", "--lang"],
+        // Spellings citty reads as the canonical `init --yes` (`--yes --yes`, `--yes=true`, `-y`,
+        // an extra positional) run natively through `fallback`: see tests/unmodeled.rs.
+        &["init", "--yes", "--lang"][..],
         &["init", "--yes", "--lang", ""],
         &["init", "--yes", "--lang", "--full"],
         &["init", "--yes", "--cwd"],
-        &["init", "-y"],
-        &["init", "--yes", "--"],
     ] {
         world.assert_delegated(args)?;
     }
@@ -901,16 +898,7 @@ fn refresh_world(name: &str, config: &str) -> Result<InitWorld, Box<dyn Error>> 
 #[test]
 fn refresh_with_an_argv_the_port_does_not_model_stops_untouched() -> TestResult {
     let world = refresh_world("refresh-argv", REFRESH_CONFIG)?;
-    for args in [
-        &["refresh", "--yes", "--yes"][..],
-        &["refresh", "--yes=true"],
-        &["refresh", "--yes", "extra"],
-        &["refresh", "--cwd"],
-        &["refresh", "--cwd", ""],
-        &["refresh", "-y"],
-        &["refresh", "--yes", "--"],
-        &["refresh", "--no-yes"],
-    ] {
+    for args in [&["refresh", "--cwd"][..], &["refresh", "--cwd", ""]] {
         world.assert_delegated(args)?;
     }
     Ok(())

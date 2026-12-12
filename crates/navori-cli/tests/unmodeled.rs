@@ -117,12 +117,7 @@ fn assert_unmodeled(name: &str, args: &[OsString], command: &str, cause: &str) -
 
 #[test]
 fn doctor_text_stops_unmodeled() -> TestResult {
-    assert_unmodeled(
-        "doctor",
-        &words(&["doctor", "--", "x"]),
-        "doctor",
-        "doctor-text-args",
-    )
+    assert_unmodeled("doctor", &words(&["doctor"]), "doctor", "doctor-text")
 }
 
 #[test]
@@ -270,15 +265,13 @@ fn plan_gate_denies_with_exit_2_never_69() -> TestResult {
 
 #[test]
 fn doctor_json_keeps_its_own_stop_codes() -> TestResult {
-    // `--json` never goes through the text exit: a positional is still the argv-shape stop (69).
+    // `--json` never goes through the text exit; a positional after `--` is ignored, as citty does.
     let dir = repo("doctor-json")?;
     let out = run(&dir, &words(&["doctor", "--json", "--", "x"]), b"")?;
-    assert_eq!(
-        out.status.code(),
-        Some(69),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let plain = run(&dir, &words(&["doctor", "--json"]), b"")?;
+    assert_eq!(out.status.code(), plain.status.code());
+    assert_eq!(out.stdout, plain.stdout);
+    assert_ne!(out.status.code(), Some(69));
     Ok(())
 }
 
@@ -345,15 +338,62 @@ fn p5_group_commands_stop_unmodeled() -> TestResult {
 }
 
 #[test]
-fn bare_configure_is_a_usage_refusal_with_exit_2() -> TestResult {
+fn bare_configure_prints_citty_usage_and_exits_1() -> TestResult {
     let dir = repo("configure-usage")?;
     let before = snapshot(&dir)?;
     let out = run(&dir, &words(&["configure"]), b"")?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(stderr.contains("(configure-usage)"), "{stderr}");
-    assert!(!stderr.contains("Report it"), "{stderr}");
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(
+        stdout.contains("COMMANDS") && stdout.contains("quality-gate"),
+        "{stdout}"
+    );
+    assert_eq!(stderr, "No command specified.\n");
     assert_eq!(snapshot(&dir)?, before);
+    Ok(())
+}
+
+/// An unknown flag and another spelling of a known one read as citty reads them: the command runs
+/// natively as if the canonical argv had been typed, never through the TS.
+#[test]
+fn unknown_flags_and_other_spellings_run_the_canonical_argv_natively() -> TestResult {
+    let dir = repo("spelling")?;
+    for (typed, canonical) in [
+        (&["status", "-x"][..], &["status"][..]),
+        (&["status", "--bogus", "extra"], &["status"]),
+        (&["refresh", "--yes=true"], &["refresh", "--yes"]),
+        (&["refresh", "-y"], &["refresh", "--yes"]),
+    ] {
+        let typed_run = run(&dir, &words(typed), b"")?;
+        let canonical_run = run(&dir, &words(canonical), b"")?;
+        assert_eq!(
+            typed_run.status.code(),
+            canonical_run.status.code(),
+            "{typed:?}"
+        );
+        assert_eq!(typed_run.stdout, canonical_run.stdout, "{typed:?}");
+        assert_eq!(typed_run.stderr, canonical_run.stderr, "{typed:?}");
+    }
+    Ok(())
+}
+
+/// `--help` of a native command the manifest does not list it for is citty's usage, exit 0.
+#[test]
+fn help_of_the_older_native_commands_is_citty_usage() -> TestResult {
+    let dir = repo("help-native")?;
+    for (args, needle) in [
+        (&["init", "--help"][..], "navori init [OPTIONS]"),
+        (&["update", "-h"], "navori update [OPTIONS]"),
+        (&["configure", "language", "--help"], "configure language"),
+        (&["adopt", "--help"], "navori adopt [OPTIONS] <PATH>"),
+    ] {
+        let out = run(&dir, &words(args), b"")?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        assert!(stdout.contains(needle), "{args:?}: {stdout}");
+        assert!(out.stderr.is_empty());
+    }
     Ok(())
 }
 
