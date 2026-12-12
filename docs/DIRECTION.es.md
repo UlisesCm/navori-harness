@@ -159,17 +159,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    gate completo en verde, un subagente y todo merge siguen preguntando. `merge` exige
    `autonomy.mode: "orchestrated"` con consentimiento vigente, y mergea el director como se
    describe abajo.
-   Excepción opt-in por proyecto: una integración nativa de Codex
-   puede observar perfiles y evaluación del host y autorizar una sola publicación fija de PR,
-   con decisión humana autenticada y alcance inmutable. El engine conserva la ejecución normal;
-   la excepción no admite API genérica de ejecución, runner, broker de modelos, dependencia nueva,
-   superficie always-on, escritura global de permisos/configuración/trust ni waiver de R6/A9/A10.
-   El alcance aprobado permite implementar un controlador de navegador del host con autorización
-   humana; no afirma que el controlador, el efecto de publicación o la observación de perfiles
-   ya estén implementados o aceptados. Se prefiere ownership soportado existente del host cuando
-   satisface las garantías; cualquier cliente parent nuevo debe imponer el mismo alcance inmutable
-   y límite de entrada humana ([regla](../specs/0050-codex-resultados-equivalentes/design.md)).
-   Un proyecto también puede activar `autonomy.mode: "routine"`, diseñado para la extensión de Pi
+   Un proyecto puede activar `autonomy.mode: "routine"`, diseñado para la extensión de Pi
    en la [Spec 0065](../specs/0065-autonomia/spec.md) y todavía no entregado: hoy se valida y no
    concede nada más que `off`. Según el diseño, con el consentimiento vigente del usuario, la
    extensión de Pi responderá ella misma la confirmación de cuatro operaciones en el repo propio
