@@ -1175,3 +1175,130 @@ fn init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry() {
         CANONICAL
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// The binary: every `master` argv is answered natively, never by the TS CLI.
+
+/// A scratch repo with a plan, a `HOME`, and a TS CLI stub that records any call and exits 42.
+struct Bin {
+    root: PathBuf,
+    called: PathBuf,
+    ts: PathBuf,
+}
+
+impl Drop for Bin {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+impl Bin {
+    fn new() -> Self {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let root =
+            std::env::temp_dir().join(format!("navori-master-bin-{}-{n}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("home")).expect("home");
+        fs::create_dir_all(root.join("repo")).expect("repo");
+        let called = root.join("ts-called");
+        let ts = root.join("ts.sh");
+        support::install_executable(
+            &ts,
+            &format!("#!/bin/sh\n: > '{}'\nexit 42\n", called.display()),
+            0o755,
+        )
+        .expect("stub");
+        Self { root, called, ts }
+    }
+
+    fn run(&self, argv: &[&str]) -> std::process::Output {
+        Command::new(env!("CARGO_BIN_EXE_navori-rust"))
+            .args(argv)
+            .current_dir(self.root.join("repo"))
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", self.root.join("home"))
+            .env("NO_COLOR", "1")
+            .env("NAVORI_TS_CLI", &self.ts)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .expect("binary runs")
+    }
+}
+
+#[test]
+fn no_argv_of_the_master_group_reaches_the_ts() {
+    let bin = Bin::new();
+    let argvs: &[&[&str]] = &[
+        &["master"],
+        &["master", "--help"],
+        &["master", "foo"],
+        &["master", "status"],
+        &["master", "status", "--line"],
+        &["master", "check", "--no-fetch"],
+        &["master", "accept", "S1", "--approved-by", "user"],
+        &[
+            "master",
+            "reject",
+            "S1",
+            "--approved-by",
+            "user",
+            "--notes",
+            "x",
+        ],
+        &["master", "-x", "accept", "S1", "--approved-by", "user"],
+        &["master", "--cwd=.", "reject", "S1", "--approved-by", "user"],
+        &["master", "init", "--workflow", "legacy"],
+        &["master", "migrate"],
+        &["--yes", "master", "status"],
+        &["--yes", "master", "close"],
+        &["master", "close", "--help"],
+        &["master", "--x", "close"],
+        &["master", "template"],
+        &["master", "mode", "legacy"],
+        &["master", "delivery-check"],
+        &["master", "delivery-slice", "x"],
+        &["master", "advance"],
+        &["master", "ux"],
+        &["master", "part"],
+    ];
+    for argv in argvs {
+        let output = bin.run(argv);
+        assert!(!bin.called.exists(), "{argv:?} reached the TS CLI");
+        assert_ne!(output.status.code(), Some(42), "{argv:?}");
+    }
+    assert!(!bin.root.join("repo/navori.config.json").exists());
+    assert_eq!(
+        fs::read_dir(bin.root.join("repo")).expect("repo").count(),
+        0
+    );
+}
+
+#[test]
+fn the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing() {
+    let bin = Bin::new();
+    for (argv, replacement) in [
+        (&["master", "close"][..], "navori master migrate"),
+        (
+            &["--yes", "master", "close", "--help"],
+            "navori master migrate",
+        ),
+        (
+            &["master", "--x", "delivery-queue"],
+            "navori master migrate",
+        ),
+        (&["master", "template"], "navori master init <slug>"),
+    ] {
+        let output = bin.run(argv);
+        assert_eq!(output.status.code(), Some(1), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert_eq!(stderr.lines().count(), 1, "{argv:?}: {stderr}");
+        assert!(stderr.contains(replacement), "{argv:?}: {stderr}");
+        assert!(!bin.called.exists());
+    }
+    assert_eq!(
+        fs::read_dir(bin.root.join("repo")).expect("repo").count(),
+        0
+    );
+}

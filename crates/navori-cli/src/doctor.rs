@@ -18,8 +18,7 @@
 //!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex scan
 //!   that cannot be read, a plugin that declares hooks, a machine `config.toml` whose TOML the
 //!   two parsers might read differently);
-//! - a config the port does not model ([`doctor_config_modeled`]) or a repo that carries one
-//!   (a master plan registry under the specs dir);
+//! - a config the port does not model ([`doctor_config_modeled`]);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 //!
 //! Native-only notes (the TS has no such section, so a delegated run does not print them): the
@@ -420,6 +419,8 @@ struct Machine {
     heavy_fast: Vec<String>,
     /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
     obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0063): a v1 master-plan stage waits for `navori master migrate`.
+    master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     critical_coverage: Option<CriticalCoverage>,
     empty_sections: Vec<EmptyUserSection>,
@@ -520,6 +521,7 @@ impl Report {
             gate_repeated: extras.gate_repeated,
             heavy_fast: extras.heavy_fast,
             obsolete_publisher_keys: extras.obsolete_publisher_keys,
+            master_migrate: extras.master_migrate,
             critical_coverage: extras.critical_coverage,
             empty_sections: facts.empty_sections,
             triggerless: facts.triggerless,
@@ -1810,6 +1812,19 @@ const MAX_ARTIFACT_ROWS: usize = 10;
 
 /// The quality gate, empty user sections, triggerless skills and interpolation leftovers
 /// (`doctor.ts` 990-1049).
+/// The note for a v1 master-plan stage that has no plan file (or whose registry cannot be read).
+/// The v1 commands that used to manage it are retired; `migrate` is the way out.
+const fn master_migrate_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Hay una etapa v1 del plan maestro sin PLAN.md (o su registro _master/index.json no se puede leer): corre `navori master migrate` para ver cómo pasa al plan v2."
+        }
+        Lang::En => {
+            "A v1 master-plan stage has no PLAN.md (or its _master/index.json registry cannot be read): run `navori master migrate` to see how it moves to the v2 plan."
+        }
+    }
+}
+
 fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
     let mut out: Logs = Vec::new();
     if !m.gate.is_empty() {
@@ -1848,6 +1863,9 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
             Symbol::Warn,
             td.obsolete_publisher_keys(&m.obsolete_publisher_keys.join(", ")),
         ));
+    }
+    if m.master_migrate {
+        out.push((Symbol::Warn, master_migrate_note(td.0).to_owned()));
     }
     if let Some(coverage) = &m.critical_coverage {
         let top = coverage
@@ -2630,6 +2648,7 @@ mod tests {
             gate_repeated: Vec::new(),
             heavy_fast: Vec::new(),
             obsolete_publisher_keys: Vec::new(),
+            master_migrate: false,
             critical_coverage: None,
             empty_sections: Vec::new(),
             triggerless: Vec::new(),
@@ -2644,6 +2663,23 @@ mod tests {
             workspace_link: None,
             dead_repos: Vec::new(),
             probe_extension: None,
+        }
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_pending_v1_stage_adds_one_migrate_note_in_both_languages() {
+        let mut m = machine();
+        assert!(readiness_logs(&m, Doctor(Lang::En)).is_empty());
+        m.master_migrate = true;
+        for (lang, said) in [(Lang::En, "has no PLAN.md"), (Lang::Es, "sin PLAN.md")] {
+            let notes = readiness_logs(&m, Doctor(lang));
+            assert_eq!(notes.len(), 1);
+            assert!(
+                notes[0].1.contains("navori master migrate") && notes[0].1.contains(said),
+                "{}",
+                notes[0].1
+            );
         }
     }
 

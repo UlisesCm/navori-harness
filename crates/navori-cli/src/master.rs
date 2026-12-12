@@ -1,7 +1,7 @@
-//! `navori master status | check | accept | reject` (and, in the next phase, `init` and `migrate`)
+//! `navori master init | migrate | status | check | accept | reject`
 //! of the master plan v2 (spec 0063), ported from `commands/master.ts` and `lib/masterplan/report.ts`
-//! of the pinned TS. The group is not wired into the binary yet: [`run_group`] is the entry the
-//! wiring phase will register, [`execute`] the same thing as a function.
+//! of the pinned TS. The binary answers every argv of the group through [`answer`] before the
+//! manifest; [`execute`] is the same thing as a function.
 //!
 //! The group answers every argv itself, as citty does ([`citty_args`]); texts live in [`text`],
 //! not in `i18n.rs`.
@@ -64,6 +64,7 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 use navori_core::backup::{BackupStore, backup_root};
 use navori_core::js_json::{self, JsValue, number_to_js};
@@ -232,11 +233,21 @@ fn guarded<T>(result: Result<T>, then: impl FnOnce(T) -> Ran) -> Ran {
     }
 }
 
-/// `navori master …`: every argv of the group, answered natively. `argv` starts at `master`.
+/// The row of the native table for `master` and its leaves: the cutover check reads the manifest
+/// to see them as ported, and the group is answered before the manifest ([`answer`]), so a row
+/// selected by mistake only hands the argv to the TS.
 #[must_use]
-pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    let argv: Vec<String> = call
-        .args
+pub fn run_listed(_call: &NativeCall<'_>) -> Outcome {
+    Outcome::Delegate
+}
+
+/// `navori master …`: every argv of the group, answered natively, as citty does: an unknown or
+/// missing subcommand prints the group's usage and exits 1, `-h` and `--help` print the usage of
+/// the command they follow. Nothing under `master` reaches the TS. The retired v1 subcommands are
+/// caught earlier ([`crate::retired`]). `args` is the whole argv, flags before `master` included.
+#[must_use]
+pub fn answer(args: &[OsString]) -> ExitCode {
+    let argv: Vec<String> = args
         .iter()
         .map(|a: &OsString| a.to_string_lossy().into_owned())
         .collect();
@@ -244,14 +255,12 @@ pub fn run_group(call: &NativeCall<'_>) -> Outcome {
         Ok(cwd) => execute(&argv, &cwd, !citty_no_color()),
         Err(_) => fail("No puedo leer el directorio actual."),
     };
-    Outcome::Exit(
-        Output {
-            stdout: ran.stdout,
-            stderr: ran.stderr,
-            code: ran.code,
-        }
-        .emit(),
-    )
+    Output {
+        stdout: ran.stdout,
+        stderr: ran.stderr,
+        code: ran.code,
+    }
+    .emit()
 }
 
 fn usage(target: Target<'_>, color: bool, error: Option<String>) -> Ran {

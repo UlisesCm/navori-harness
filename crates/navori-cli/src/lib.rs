@@ -508,6 +508,34 @@ pub const NATIVE: &[NativeCommand] = &[
         run: workspace::run_listed,
     },
     NativeCommand {
+        path: &["master", "init"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "migrate"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "check"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "accept"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "reject"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "status"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master"],
+        run: master::run_listed,
+    },
+    NativeCommand {
         path: &["codex", "trust"],
         run: codex::run_listed,
     },
@@ -574,6 +602,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // usage error, and no argv of it reaches the TS.
     if argv::first_command(args).is_some_and(|command| command == "codex") {
         return codex::answer(args);
+    }
+    // `master` is native and answered whole too: its v1 subcommands are retired above, and any
+    // other argv (an unknown subcommand, a flag in front of the leaf) gets the group's own answer.
+    if argv::first_command(args).is_some_and(|command| command == "master") {
+        return master::answer(args);
     }
     // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
     if self_link::selects(args) {

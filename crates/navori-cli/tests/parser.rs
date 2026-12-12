@@ -92,9 +92,14 @@ fn golden_root_help() -> Result<String, Box<dyn Error>> {
         .split_once(')')
         .ok_or("unexpected golden help header")?;
     let help = format!("{head} (navori v{}){rest}", navori_core::VERSION);
-    // The workspace line lost "+ tickets" with `navori ticket` (same declared difference).
+    // The workspace line lost "+ tickets" with `navori ticket` (same declared difference), and the
+    // master line lost "v1 read-only" with the v1 subcommands (master-plan-v1-retired).
     Ok(without_roots(&help, RETIRED_ROOTS)
-        .replace("(cross-repo config + tickets)", "(cross-repo config)"))
+        .replace("(cross-repo config + tickets)", "(cross-repo config)")
+        .replace(
+            "Master-plan project flow (v2 plan; v1 read-only)",
+            "Master-plan project flow (v2 plan)",
+        ))
 }
 
 // Covers: R5

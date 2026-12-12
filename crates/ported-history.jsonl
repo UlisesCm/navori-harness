@@ -104,3 +104,10 @@
 {"date":"2026-12-11","op":"port","id":"codex approval","reason":"codex approval request|relay nativo (siempre exit 0 y una linea JSON, nunca concede). PR #2037","pr":2037}
 {"date":"2026-12-11","op":"port","id":"codex","reason":"el grupo codex se responde nativo con cualquier argv; evaluation, profile e integration se retiran (exit 1 con el reemplazo, antes del manifiesto). PR #2037","pr":2037}
 {"date":"2026-12-11","op":"resign","id":"model-advisor","reason":"retiro de codex profile e integration: el hook ya no tiene el modo codex-pretool-profile ni el bloque que ejecutaba navori codex profile hook. PR #2037","pr":2037}
+{"date":"2026-12-11","op":"port","id":"master init","reason":"master init nativo: el grupo master se responde antes del manifiesto, sin delegar al TS (3d); init se niega con una etapa v1 activa. PR #99999 (placeholder: el numero real se conoce al abrir el PR)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master migrate","reason":"master migrate nativo: lector v1 tolerante, nunca escribe _master/ ni sobrescribe el plan. PR #99999 (placeholder)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master check","reason":"master check nativo (plan y --incoming), con fetch salvo --no-fetch. PR #99999 (placeholder)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master accept","reason":"master accept nativo: exige harness.masterPlan y ningun token entre master y la hoja; registro en navori/acceptance con CAS. PR #99999 (placeholder)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master reject","reason":"master reject nativo: igual que accept, con --notes obligatorio. PR #99999 (placeholder)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master status","reason":"master status nativo (tabla, detalle, --qa, --json, --line). PR #99999 (placeholder)","pr":99999}
+{"date":"2026-12-11","op":"port","id":"master","reason":"el grupo master se responde nativo con cualquier argv; los subcomandos v1 (mode, ux, advance, part, close, delivery-*, template) se retiran (exit 1 con el reemplazo, antes del manifiesto). PR #99999 (placeholder)","pr":99999}

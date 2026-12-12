@@ -74,7 +74,7 @@ pub const ROOT_COMMANDS: &[(&str, &str)] = &[
         "handoff",
         "Validate the implementer's handoff before dispatch",
     ),
-    ("master", "Master-plan project flow (v2 plan; v1 read-only)"),
+    ("master", "Master-plan project flow (v2 plan)"),
     ("tools", "Machine commands about external tools"),
     (
         "autonomy",
