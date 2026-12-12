@@ -468,12 +468,13 @@ fn master_and_its_subcommands_delegate_to_the_ts() -> TestResult {
 }
 
 // Covers: R20
-/// `codex`, `workspace`, `ticket` and `registry` stay in the TS for good (#1503): neither the
-/// group nor any subcommand is selected, and none of them has a native implementation.
+/// `codex` stays in the TS for good (#1503): neither the group nor any subcommand is selected, and
+/// it has no native implementation. `workspace`, `ticket` and `registry` are not here: the
+/// binary answers them itself, before the manifest (`tests/workspace.rs`).
 #[test]
 fn frozen_e3_groups_and_their_subcommands_delegate_to_the_ts() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for group in ["codex", "workspace", "ticket", "registry"] {
+    for group in ["codex"] {
         for path in [vec![group], vec![group, "ls"], vec![group, "nope"]] {
             assert!(
                 dispatch(&embedded, &invocation(&path, &[])).is_none(),

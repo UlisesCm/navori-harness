@@ -102,7 +102,6 @@ navori init
 | `refresh` | 一步完成仓库重新检测、配置刷新和同步。 |
 | `update` | 从 npm 更新 Navori，然后用新二进制运行 `refresh`（参见[更新 Navori](#更新-navori)）。 |
 | `render` | 为每个已配置引擎生成原生文件（默认预览；`--apply` 写入）。`--all` 渲染全局注册表中的所有仓库；`--prune` 清理已不存在的仓库。 |
-| `registry <sub>` | 管理 `render --all` 使用的 Navori 仓库全局注册表（`ls`、`scan <dir>`、`add`、`remove`、`prune`）。 |
 | `sync` | 通过冲突解决和备份刷新所有已配置的引擎。区块冲突可用 `--interactive` 逐项解决（查看 diff 并选择 keep-mine / accept-new），也可用 `--accept-new` / `--keep-mine` 批量处理。交互模式会逐个解决没有标记的完整文件（查看 diff 并选择 keep / accept）；`--accept-new-files` 会一次接受所有可解决文件。 |
 | `preset init <id>` | 在 `.navori/presets/<id>/` 中搭建本地预设。 |
 | `scan` | 检测 monorepo 中的新 workspace（`pnpm-workspace.yaml` / `package.json#workspaces`）。 |
@@ -115,8 +114,7 @@ navori init
 | `tools notice [--ack <pluginId@x.y.z,…>]` | 为启动 hook 发出待处理的外部工具版本提示；`--ack` 将它们标记为已送达。 |
 | `handoff <check\|log-review>` | `check` 在派遣下一个 agent 前验证 implementer 的 handoff（`impl_<feature>.json`）；`log-review <feature>` 验证 `review_<feature>.json`，并将 score >= 50 的 findings 追加到 `findings.jsonl`（`navori handoff check <feature> [--for scribe] [--produced-by reviewer [--since <iso>]] [--dir <path>] [--cwd <checkout>] [--json]`）。 |
 | `plan <sub>` | 分级规划（`harness.planTiers`）：`classify [--files\|--diff]` 衡量任务复杂度和级别；`render`/`update` 保持 Markdown workplan 与 JSON 同步；`check` 验证其 schema 和规则；`gate` 是 `PreToolUse(Agent)` hook，会拒绝没有有效 workplan 的 dispatch。 |
-| `master <sub>` | 分阶段 master plan 引导流程（`init`、`ux`、`mode`、`template`、`check`、`advance`、`status`、`part`、`close`）及其分项交付：`delivery-slice`、`delivery-check`、`delivery-baseline`、`delivery-queue`、`delivery-criterion`、`delivery-review`、`delivery-present`、`delivery-decision`、`delivery-publication`、`delivery-revoke`。用于授权或批准的命令需要 `--approved-by`。 || `workspace <sub>` | 管理跨仓库 workspace（`init`、`ls`、`show`、`link`、`add-repo`、`set-default`、`render`、`rename`、`delete`）。 |
-| `ticket <sub>` | 在 workspace 中以文件形式管理 tickets（`new`、`list`、`show`、`archive`、`delete`）。 |
+| `master <sub>` | 分阶段 master plan 引导流程（`init`、`ux`、`mode`、`template`、`check`、`advance`、`status`、`part`、`close`）及其分项交付：`delivery-slice`、`delivery-check`、`delivery-baseline`、`delivery-queue`、`delivery-criterion`、`delivery-review`、`delivery-present`、`delivery-decision`、`delivery-publication`、`delivery-revoke`。用于授权或批准的命令需要 `--approved-by`。 || `workspace <sub>` | 管理跨仓库 workspace（`init`、`ls`、`link`、`add-repo`、`render`）。 |
 | `dominio <sub>` | 管理持久的 workspace 知识库（`init`、`list`、`show`、`reindex`、`doctor`、`inject`）。 |
 | `codex <sub>` | Codex 专用命令；目前 `trust` 用于批准 `~/.codex/config.toml` 中的项目 hooks。 |
 | `backup <sub>` | 列出并恢复 `~/.navori/backups/` 中的备份。 |
@@ -230,9 +228,9 @@ navori add engram --skip-install   # solo registra el plugin
 
 **工作树之外的临时状态**：两个 harness hooks（`managed-drift-watch.sh` 和 `routing-watch.sh`）会将状态写入 `<git-common-dir>/navori/`，位于工作树之外，因此 `git status` 看不到。此外，`render` 和 `sync` 会写入带版本控制的 `.claude/.gitignore`，忽略 `progress/`、`worktrees/` 和 `settings.local.json`，避免这些路径显示为未跟踪文件。启用 `codex` 时，还会生成 `.codex/.gitignore`，其中只忽略该目录里的临时文件。已更新的仓库也会忽略旧文件 `.claude/.managed-drift-stamp` 和 `.claude/.routing-watch/`。引擎运行所需的文件不会被忽略。
 
-## Workspace 与跨仓库 tickets
+## 跨仓库 Workspace
 
-如果一个 ticket 涉及多个仓库（例如前端、后端和微服务），workspace 会提供统一入口：
+如果一项改动涉及多个仓库（例如前端、后端和微服务），workspace 会提供统一入口：
 
 ```bash
 # Crear workspace
@@ -241,27 +239,14 @@ navori workspace init bonum --description "Bonum platform"
 # Registrar repos del workspace
 navori workspace add-repo bonum --name webapp --path ~/dev/bonum/webapp --stack vite-react-ts-mantine
 navori workspace add-repo bonum --name backend --path ~/dev/bonum/nexus --stack nestjs
-
-# Crear ticket
-navori ticket new bonum BNM-123 --title "Checkout flow rebuild"
-
-# En cada repo que toca el ticket, agrega una referencia:
-# echo "ticket: BNM-123" >> progress/current.md
-
-# Ver el ticket + en qué repos aparece
-navori ticket show bonum BNM-123
 ```
 Workspace 也会保存可继承的默认值：
 
 ```bash
 navori init --workspace bonum    # hereda engines, plugins, branchBase, etc.
-
-# Ajustar un default sin editar el manifest a mano
-navori workspace set-default bonum branchBase main
-navori workspace set-default bonum prTarget develop      # PRs van a develop, no a main
-navori workspace set-default bonum engines claude,cursor
-navori workspace set-default bonum plugins.engram.enabled true
 ```
+
+如需修改默认值，请编辑 `~/.navori/workspaces/<name>/workspace.json` 中的 `defaults`。
 一次性重新渲染 workspace 中的所有仓库：
 
 ```bash
@@ -283,13 +268,8 @@ navori render --all --prune     # además limpia repos que ya no existen
 输出是一份清晰的报告：标题显示注册表和运行模式（preview/apply）；每个仓库占一行（`created`/`updated`/`conflict`/`removed`/`unchanged`）；通知会**列出**包含手动编辑区块的仓库（此类 conflict 不会被 render 覆盖）；最后提供汇总 `ok · changed · conflict · failed`。
 
 注册表（`~/.navori/registry.json`）会自动填充：每次运行 `navori init` 或
-`navori refresh` 都会注册当前仓库。若要加入已安装的仓库，先扫描一次：
-
-```bash
-navori registry scan ~/dev ~/otra-carpeta   # registra todo lo que tenga navori.config.json
-navori registry ls                          # ver el registro (✓ presente / ✗ missing)
-navori registry prune                       # quitar los que ya no existen
-```
+`navori refresh` 都会注册当前仓库。若要加入已安装的仓库，在该仓库中运行 `navori refresh`。
+`navori render --all` 会预览所有已注册的仓库并报告缺失的仓库；`navori render --all --prune` 会将其移除。
 注册表与 workspace 相互独立：注册表记录“有哪些仓库”；workspace 定义每个仓库继承的策略配置（`branchBase`/`prTarget`）。
 
 ## 带版本信息的 managed blocks
@@ -360,7 +340,7 @@ Navori 不会猜测——它会询问，或使用 `--scout=<model> --scout-effor
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。Node.js 最低版本仍为 >= 22.12。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现为原生二进制程序，支持 macOS（arm64、x64）和 Linux（arm64、x64）。npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它，postinstall 会用它替换 JS bin。postinstall 未运行时（pnpm、`--ignore-scripts`），JS 启动器会启动同一个二进制程序。在其他平台上，或跳过可选依赖时，该包会运行随包发布的冻结 TypeScript CLI。
-- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`master`、`codex`、`workspace`、`ticket`、`registry`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
+- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`master`、`codex`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
 - 安装了平台二进制时，已移植的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。渲染出的钩子在 managed block 之前带有一行 `navori:native-hook` 签名。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过。解决冲突后重新运行该命令。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`。

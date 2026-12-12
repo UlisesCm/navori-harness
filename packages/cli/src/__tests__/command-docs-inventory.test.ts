@@ -47,6 +47,14 @@ const UNDOCUMENTED_ON_PURPOSE = new Map<string, string>([
     "audit",
     "retired: the command only answers with a retirement notice (exit 1), so there is no feature to announce",
   ],
+  [
+    "ticket",
+    "retired: the native binary answers it with a retirement notice (exit 1) before the manifest, so there is no feature to announce",
+  ],
+  [
+    "registry",
+    "retired: the native binary answers it with a retirement notice (exit 1) before the manifest, so there is no feature to announce",
+  ],
 ]);
 
 /** Why an exemption no longer earns its place. */
