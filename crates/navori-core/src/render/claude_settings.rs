@@ -743,7 +743,7 @@ pub fn build_claude_settings(
         )])])
     };
     // build-settings.ts:445
-    if is_hook_enabled(config, "model-advisor", None) {
+    if is_hook_enabled(config, "model-advisor") {
         merge_into(
             &mut s,
             object(vec![(
@@ -870,7 +870,7 @@ pub fn build_claude_settings(
         ),
     );
     // build-settings.ts:729
-    if is_hook_enabled(config, "routing-watch", None) {
+    if is_hook_enabled(config, "routing-watch") {
         merge_into(
             &mut s,
             registration(

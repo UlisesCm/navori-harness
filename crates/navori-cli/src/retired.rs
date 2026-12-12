@@ -1,5 +1,6 @@
 //! Retired commands, answered here with any argv, before the manifest: `audit`, `ticket`,
-//! `registry` and `workspace rename | set-default | show | delete`.
+//! `registry`, `workspace rename | set-default | show | delete` and `codex evaluation | profile |
+//! integration`.
 //!
 //! A command that is no longer in the manifest would be delegated to the frozen TS, which still
 //! runs it; so each one is caught before the manifest, like `hook` and `self-link`. The rule is the
@@ -48,6 +49,15 @@ const WORKSPACE_RENAME: &str = "navori: workspace rename was retired; rename the
 /// `workspace delete`.
 const WORKSPACE_DELETE: &str = "navori: workspace delete was retired; move the folder ~/.navori/workspaces/<name>/ out of ~/.navori/workspaces/ (nothing else refers to it). Do not retry it.";
 
+/// `codex evaluation`: any subcommand.
+const CODEX_EVALUATION: &str = "navori: codex evaluation was retired; nothing replaces it (it captured live-evaluation evidence for a host boundary that no longer exists). Do not retry it.";
+
+/// `codex profile`: any subcommand.
+const CODEX_PROFILE: &str = "navori: codex profile was retired; nothing replaces it. Codex model profiles come from `models.codexProfiles` and are written by `navori render --apply`. Do not retry it.";
+
+/// `codex integration`: any subcommand.
+const CODEX_INTEGRATION: &str = "navori: codex integration was retired; the native PR-publication boundary no longer exists, and `harness.codexIntegration` has no effect. `navori codex approval request|relay` still prepares a pending PR request. Do not retry it.";
+
 /// The line that answers `args`, if they select a retired command.
 #[must_use]
 pub fn message(args: &[OsString]) -> Option<&'static str> {
@@ -66,6 +76,12 @@ pub fn message(args: &[OsString]) -> Option<&'static str> {
             Some("show" | "set-default") => Some(WORKSPACE_DEFAULTS),
             Some("rename") => Some(WORKSPACE_RENAME),
             Some("delete") => Some(WORKSPACE_DELETE),
+            _ => None,
+        },
+        "codex" => match sub().and_then(OsStr::to_str) {
+            Some("evaluation") => Some(CODEX_EVALUATION),
+            Some("profile") => Some(CODEX_PROFILE),
+            Some("integration") => Some(CODEX_INTEGRATION),
             _ => None,
         },
         _ => None,
@@ -154,6 +170,32 @@ mod tests {
     }
 
     #[test]
+    fn the_three_retired_codex_subcommands_are_found_past_flags() {
+        for (parts, line) in [
+            (["codex", "evaluation"].as_slice(), CODEX_EVALUATION),
+            (
+                &["--yes", "codex", "evaluation", "--help"],
+                CODEX_EVALUATION,
+            ),
+            (&["codex", "--cwd=x", "profile", "hook"], CODEX_PROFILE),
+            (&["-y", "codex", "-y", "integration"], CODEX_INTEGRATION),
+        ] {
+            assert_eq!(said(parts), Some(line), "{parts:?}");
+        }
+        // The kept leaves, the bare group and `--` are answered by the codex group, not retired.
+        for parts in [
+            ["codex"].as_slice(),
+            &["codex", "trust", "--yes"],
+            &["codex", "approval", "request"],
+            &["codex", "--help"],
+            &["codex", "--", "profile"],
+            &["codex", "nope"],
+        ] {
+            assert_eq!(said(parts), None, "{parts:?}");
+        }
+    }
+
+    #[test]
     fn audit_is_caught_with_any_argv() {
         assert_eq!(said(&["audit"]), Some(MESSAGE));
         assert_eq!(said(&["--yes", "audit", "--start"]), Some(MESSAGE));
@@ -171,6 +213,9 @@ mod tests {
             WORKSPACE_DEFAULTS,
             WORKSPACE_RENAME,
             WORKSPACE_DELETE,
+            CODEX_EVALUATION,
+            CODEX_PROFILE,
+            CODEX_INTEGRATION,
         ] {
             assert!(!text.contains('\n') && text.contains("retired"), "{text}");
         }

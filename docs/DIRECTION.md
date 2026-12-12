@@ -173,16 +173,7 @@ plane" no longer applies. These rules hold after the cutover:
    no open high or critical finding. A PR into another base or repository, a PR born ready
    without a full green, a subagent and every merge still ask. `merge` requires
    `autonomy.mode: "orchestrated"` with valid consent, and the director merges as below.
-   A project may opt into a narrowly scoped native Codex integration that observes host profiles
-   and evaluations and can authorize one fixed PR publication, following an authenticated human
-   decision and immutable scope. The engine retains its normal execution model. This exception
-   does not allow a general-purpose execution API, runner, model broker, new dependency, always-on
-   surface, global changes to permissions/configuration/trust, or waivers of R6/A9/A10. The
-   approved scope allows implementation of an authorized host browser driver; it does not claim
-   that the controller, publication effect, or profile observation already exists or is accepted.
-   Prefer existing supported host ownership when it meets the guarantees. Any new parent client
-   must enforce the same immutable scope and human-entry limit
-   ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
+   A project may opt into
    `autonomy.mode: "routine"`, designed for the Pi extension in [Spec 0065](../specs/0065-autonomia/spec.md) and not
    shipped yet: today it is validated and grants nothing beyond `off`. As designed, with the
    user's standing consent, the Pi extension will answer the confirmation itself for four operations in

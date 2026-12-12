@@ -42,7 +42,9 @@ const STEPS = [
   { kind: "delegated", args: ["master", "check"], mayFail: true },
   { kind: "delegated", args: ["master", "init"], mayFail: true },
   { kind: "delegated", args: ["master", "status"] },
-  { kind: "delegated", args: ["codex", "trust", "--yes"], mayFail: true },
+  // codex is native end to end (trust, approval) and its retired subcommands exit 1 before the TS:
+  // `approval relay` always answers one pending line with exit 0, whatever the config.
+  { kind: "native", args: ["codex", "approval", "relay", "not-a-uuid"] },
   // workspace is native; its retired subcommands, `ticket` and `registry` answer exit 1 and never reach the TS.
   { kind: "native", args: ["workspace", "init", "w1", "--yes"] },
   { kind: "native", args: ["workspace", "link", "w1"] },

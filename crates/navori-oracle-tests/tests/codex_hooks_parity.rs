@@ -57,16 +57,15 @@ fn config() -> impl Strategy<Value = Value> {
         1 => Just(Some(json!("opt-in"))),
     ];
     (
-        (flag(), flag(), flag(), flag(), flag(), flag()),
+        (flag(), flag(), flag(), flag(), flag()),
         (flag(), flag(), audit_mode),
     )
         .prop_map(
-        |((fast, scribe, stop, master, tiers, codex), (advisor, audit_flag, audit))| {
+        |((fast, scribe, stop, master, tiers), (advisor, audit_flag, audit))| {
             json!({
                 "qualityGate": section(vec![("fast", fast)]),
                 "harness": section(vec![
                     ("scribeOwnsMarkdown", scribe), ("masterPlan", master), ("planTiers", tiers),
-                    ("codexIntegration", codex),
                 ]),
                 "hooks": section(vec![
                     ("verifyOnStop", stop), ("modelAdvisor", advisor), ("auditMode", audit_flag),
