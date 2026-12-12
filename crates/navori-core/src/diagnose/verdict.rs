@@ -1,14 +1,13 @@
 //! Port of `computeHealthVerdict` (`commands/doctor.ts`, spec 0060 T23, R73, R76): every check
 //! that flips `ok` and drives exit code 2, shared by `status` and `doctor`.
 //!
-//! Native subset, each exit to the TS an [`Unmodeled`]:
-//! - Codex configured with a `.codex/` directory (`scanCodexHealth` reads its TOML and hook
-//!   modes, not ported);
-//! - a preset the loader delegates, and text that is not UTF-8.
+//! Native subset, each exit to the TS an [`Unmodeled`]: a preset the loader delegates, text that
+//! is not UTF-8 and the branches [`scan_codex_health`] lists (Codex health is native).
 
 use std::path::Path;
 
 use crate::config::Config;
+use crate::diagnose::codex_health::{CodexHealth, scan_codex_health};
 use crate::diagnose::health::{
     DuplicateMarker, JsonFile, MissingPlugin, Unmodeled, collect_missing_plugins,
     configured_engines, existing_workspaces, read_json_file, read_rendered_text,
@@ -71,6 +70,9 @@ pub struct HealthVerdict {
     pub missing_preset_files: Vec<MissingPresetFile>,
     /// `duplicateMarkers`.
     pub duplicate_markers: Vec<DuplicateMarker>,
+    /// `codexHealth`: `None` unless the config enables `codex` and `.codex/` exists. A malformed
+    /// managed block and an untrusted project flip `ok`.
+    pub codex_health: Option<CodexHealth>,
     /// `nativeHooks`: `None` outside git when nothing is declared. Its errors flip `ok`.
     pub native_hooks: Option<NativeHooksReport>,
 }
@@ -293,11 +295,7 @@ pub fn compute_health_verdict(
     runner: &dyn ProcessRunner,
     env: &Env,
 ) -> Result<HealthVerdict, Unmodeled> {
-    // Delegation trigger, before any scan: Codex health.
     let engines = configured_engines(&config.data).ok_or(Unmodeled)?;
-    if engines.iter().any(|e| e == "codex") && cwd.join(".codex").exists() {
-        return Err(Unmodeled);
-    }
     let missing_plugins = collect_missing_plugins(plugins);
     let corrupted_settings = scan_corrupted_settings(cwd)?;
     let missing_invariants = scan_missing_invariants(cwd, config, &engines, plugins)?;
@@ -308,6 +306,7 @@ pub fn compute_health_verdict(
             .is_none())
     .then(|| preset.clone());
     let missing_preset_files = scan_missing_preset_files(cwd, &preset)?;
+    let codex_health = scan_codex_health(cwd, config, plugins, runner, env)?;
     let duplicate_markers = scan_duplicate_markers(cwd, config)?;
     let native_hooks =
         scan_native_hooks(cwd.to_str().ok_or(Unmodeled)?, config, plugins, runner, env)?;
@@ -319,7 +318,10 @@ pub fn compute_health_verdict(
         && missing_invariants.is_empty()
         && missing_preset.is_none()
         && missing_preset_files.is_empty()
-        && duplicate_markers.is_empty();
+        && duplicate_markers.is_empty()
+        && codex_health
+            .as_ref()
+            .is_none_or(|health| !health.config_malformed && health.trust.project_trusted);
     Ok(HealthVerdict {
         ok,
         missing_plugins,
@@ -328,6 +330,7 @@ pub fn compute_health_verdict(
         missing_preset,
         missing_preset_files,
         duplicate_markers,
+        codex_health,
         native_hooks,
     })
 }
@@ -402,9 +405,23 @@ mod tests {
         Ok(())
     }
 
+    /// Every child process fails to start: no `codex`, no git.
+    struct NoTools;
+
+    impl crate::process::ProcessRunner for NoTools {
+        fn run(
+            &self,
+            _request: &crate::process::Request<'_>,
+        ) -> Result<crate::process::Output, crate::process::Failure> {
+            Err(crate::process::Failure::Spawn(std::io::Error::other(
+                "no tools",
+            )))
+        }
+    }
+
     // Covers: R73
     #[test]
-    fn unported_branches_delegate_and_native_hooks_count() -> Result<(), Unmodeled> {
+    fn native_hooks_count_and_codex_health_flips_the_verdict() -> Result<(), Unmodeled> {
         let dir = temp("delegate");
         let none = PluginsLoadResult::default();
         let gate = config(
@@ -414,13 +431,33 @@ mod tests {
         let verdict = compute_health_verdict(&dir, &gate, &none, &RealRunner, &[])?;
         assert!(!verdict.ok);
         assert_eq!(verdict.native_hooks.map(|report| report.errors), Some(1));
+        // Codex health is native: an untrusted project fails the verdict, a trusted one does not.
+        let home = temp("delegate-home");
+        let env = vec![(
+            std::ffi::OsString::from("HOME"),
+            home.clone().into_os_string(),
+        )];
         let _ = std::fs::create_dir_all(dir.join(".codex"));
         let codex = config(r#"{"engines":["codex"],"preset":"custom"}"#)?;
-        assert_eq!(
-            compute_health_verdict(&dir, &codex, &none, &RealRunner, &[]),
-            Err(Unmodeled)
+        let untrusted = compute_health_verdict(&dir, &codex, &none, &NoTools, &env)?;
+        assert!(!untrusted.ok);
+        assert!(untrusted.codex_health.is_some());
+        let _ = std::fs::create_dir_all(home.join(".codex"));
+        let _ = std::fs::write(
+            home.join(".codex/config.toml"),
+            format!(
+                "[projects.\"{}\"]\ntrust_level = \"trusted\"\n",
+                dir.display()
+            ),
         );
+        assert!(compute_health_verdict(&dir, &codex, &none, &NoTools, &env)?.ok);
+        let _ = std::fs::write(
+            dir.join(".codex/config.toml"),
+            "# navori:managed start id=\"x\"\n",
+        );
+        assert!(!compute_health_verdict(&dir, &codex, &none, &NoTools, &env)?.ok);
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&home);
         Ok(())
     }
 
