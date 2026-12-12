@@ -9,6 +9,7 @@
 //! workspace for `init`/`reindex` (both throw uncaught), a registry or entry Rust does not model.
 //! `dominio inject` has its own row (spec 0059).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -115,41 +116,41 @@ enum Row {
 /// `dominio` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(run(call.args, Row::Group), CauseId::DominioGroup)
 }
 
 /// `dominio init`.
 #[must_use]
 pub fn run_init(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Init))
+    outcome(run(call.args, Row::Init), CauseId::DominioInit)
 }
 
 /// `dominio list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List))
+    outcome(run(call.args, Row::List), CauseId::DominioList)
 }
 
 /// `dominio show`.
 #[must_use]
 pub fn run_show(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Show))
+    outcome(run(call.args, Row::Show), CauseId::DominioShow)
 }
 
 /// `dominio reindex`.
 #[must_use]
 pub fn run_reindex(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Reindex))
+    outcome(run(call.args, Row::Reindex), CauseId::DominioReindex)
 }
 
 /// `dominio doctor`.
 #[must_use]
 pub fn run_doctor(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Doctor))
+    outcome(run(call.args, Row::Doctor), CauseId::DominioDoctor)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {

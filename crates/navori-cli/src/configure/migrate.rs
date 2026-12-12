@@ -19,6 +19,7 @@
 //! validation message) and is not written. Without a terminal a question exits 1 naming the flag that avoids it, `--yes`
 //! included for the confirmation, as 0067 R4; `harness.scout` has no flag and says so.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -62,7 +63,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Configure);
     };
     let colors = crate::clack::stdout_colors();
     match execute(
@@ -280,7 +281,7 @@ pub(super) fn execute(
     ask: &mut dyn Ask,
     host: &Host,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Configure));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
@@ -310,7 +311,7 @@ pub(super) fn execute(
     } else {
         single(&args, &ctx, ask, host)
     };
-    result.map_err(|ToTs| Outcome::Delegate)
+    result.map_err(|ToTs| Outcome::Unmodeled(CauseId::Configure))
 }
 
 struct Ctx {

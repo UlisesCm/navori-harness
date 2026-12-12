@@ -335,9 +335,9 @@ fn the_exit_code_of_refresh_is_the_commands_own() -> TestResult {
 
 // Covers: R5
 #[test]
-fn a_refresh_that_delegates_gets_the_flags_and_its_exit_code_is_the_commands_own() -> TestResult {
+fn a_refresh_that_stops_unmodeled_after_the_install_step_exits_72() -> TestResult {
     let w = World::new("refresh-delegates", CONFIG_EN, None)?;
-    // Conflict markers: `refresh` hands over to the TS in every mode.
+    // Conflict markers: `refresh` stops in every mode; update is past its install step, so 72.
     fs::write(
         w.repo.join("CLAUDE.md"),
         "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",
@@ -348,15 +348,9 @@ fn a_refresh_that_delegates_gets_the_flags_and_its_exit_code_is_the_commands_own
         &registry.url,
         &[("TS_EXIT", "7")],
     )?;
-    assert_eq!(run.code, 7, "{}", run.stdout);
+    assert_eq!(run.code, 72, "{}", run.stdout);
     assert!(!run.stdout.contains("navori refresh"), "{}", run.stdout);
-    assert_eq!(
-        w.calls(),
-        [format!(
-            "decoy.sh refresh --cwd {0} --yes --dry-run --config-only | cwd={0} reexec=",
-            w.cwd_arg()
-        )]
-    );
+    assert!(w.calls().is_empty(), "the TS was reached: {:?}", w.calls());
     Ok(())
 }
 
@@ -721,7 +715,7 @@ fn a_directory_that_does_not_exist_reports_in_the_default_language_and_refresh_f
 
 // Covers: R5
 #[test]
-fn a_positional_or_an_unknown_flag_goes_to_the_ts_before_any_output() -> TestResult {
+fn a_positional_or_an_unknown_flag_stops_unmodeled_before_any_output() -> TestResult {
     let w = World::new("delegates", CONFIG_EN, None)?;
     let registry = Registry::version(CURRENT)?;
     for args in [
@@ -730,11 +724,21 @@ fn a_positional_or_an_unknown_flag_goes_to_the_ts_before_any_output() -> TestRes
         &["update", "--yes=1"],
     ] {
         let run = w.run(args, &registry.url, &[])?;
-        // The decoy TS answers: its own marker and no registry query by this binary.
+        // Stopped unmodeled (exit 69): no output, no registry query, no TS.
         assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
+        // `update extra` reaches the command and stops (69); a flag the manifest entry does not
+        // admit (`--help`, `--yes=1`) is still handed over by the dispatch itself (P9).
+        assert!(
+            run.code == 69 || w.calls().iter().any(|c| c.starts_with("decoy.sh update")),
+            "{args:?}: {}",
+            run.code
+        );
     }
     assert_eq!(registry.hits(), 0);
-    assert_eq!(w.calls().len(), 3, "{:?}", w.calls());
-    assert!(w.calls().iter().all(|c| c.starts_with("decoy.sh update")));
+    assert!(
+        w.calls().iter().all(|c| c.starts_with("decoy.sh update")),
+        "{:?}",
+        w.calls()
+    );
     Ok(())
 }

@@ -580,6 +580,15 @@ pub const fn sync_markerless_backup_hint(lang: Lang) -> &'static str {
     }
 }
 
+/// `remove.engramAlwaysOn`.
+#[must_use]
+pub const fn remove_engram_always_on(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "engram es always-on con navori; no se puede quitar.",
+        Lang::En => "engram is always-on with navori; it can't be removed.",
+    }
+}
+
 /// `remove.notDeclared(id)`.
 #[must_use]
 pub fn remove_not_declared(lang: Lang, id: &str) -> String {

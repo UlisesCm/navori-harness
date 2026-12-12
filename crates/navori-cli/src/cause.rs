@@ -152,6 +152,78 @@ causes! {
     ReceiptSign => "receipt-sign",
     /// `receipt` alone, `receipt review` or a usage shape this version does not read.
     ReceiptUsage => "receipt-usage",
+    /// `add` with an argv, config, plugin or render this version does not read.
+    Add => "add",
+    /// `adopt` with an argv, config or file this version does not read.
+    Adopt => "adopt",
+    /// `init` (non-interactive) with an argv, fact or plan this version does not read.
+    Init => "init",
+    /// `init` (interactive) with an argv, fact or plan this version does not read.
+    InitWizard => "init-wizard",
+    /// `init --full`: the pre-commit hook path is not a plain directory chain. Refused.
+    InitHookTarget => "init-hook-target",
+    /// `refresh` with an argv, config, registry or plan this version does not read.
+    Refresh => "refresh",
+    /// `update` with an argv this version does not read.
+    Update => "update",
+    /// `update`: the refresh that follows the install stopped; the install already ran (exit 72).
+    UpdateRefresh => "update-refresh",
+    /// `remove` with an argv, config or plan this version does not read.
+    Remove => "remove",
+    /// `remove engram`: engram is always on. Refused.
+    RemoveEngramPlugin => "remove-engram-plugin",
+    /// `configure <subcommand>` with an argv, config or plan this version does not read.
+    Configure => "configure",
+    /// `configure` without a subcommand. Refused, usage.
+    ConfigureUsage => "configure-usage",
+    /// `migrations` alone, `--help` or an unknown subcommand shape.
+    MigrationsGroup => "migrations-group",
+    /// `migrations list` with an argv or state this version does not read.
+    MigrationsList => "migrations-list",
+    /// `migrations restore` with an argv or state this version does not read.
+    MigrationsRestore => "migrations-restore",
+    /// `scan` with an argv or repo this version does not read.
+    Scan => "scan",
+    /// `spec` alone, `--help` or an unknown subcommand shape.
+    SpecGroup => "spec-group",
+    /// `spec classify` with an argv or spec this version does not read.
+    SpecClassify => "spec-classify",
+    /// `spec check` with an argv or spec this version does not read.
+    SpecCheck => "spec-check",
+    /// `dominio` alone, `--help` or an unknown subcommand shape.
+    DominioGroup => "dominio-group",
+    /// `dominio init` with an argv or workspace this version does not read.
+    DominioInit => "dominio-init",
+    /// `dominio list` with an argv or workspace this version does not read.
+    DominioList => "dominio-list",
+    /// `dominio show` with an argv or workspace this version does not read.
+    DominioShow => "dominio-show",
+    /// `dominio reindex` with an argv or workspace this version does not read.
+    DominioReindex => "dominio-reindex",
+    /// `dominio doctor` with an argv or workspace this version does not read.
+    DominioDoctor => "dominio-doctor",
+    /// `dominio inject` (hook) with an argv or payload this version does not read.
+    DominioInject => "dominio-inject",
+    /// `backup` alone, `--help` or an unknown subcommand shape.
+    BackupGroup => "backup-group",
+    /// `backup list` with an argv or backup root this version does not read.
+    BackupList => "backup-list",
+    /// `backup restore` with an argv or backup this version does not read.
+    BackupRestore => "backup-restore",
+    /// `backup prune` with an argv or backup root this version does not read.
+    BackupPrune => "backup-prune",
+    /// `autonomy` reached through its group node with a subcommand whose own entry is missing.
+    AutonomyGroup => "autonomy-group",
+    /// `status` with an argv or repo this version does not read.
+    Status => "status",
+    /// `director` reached through its group node with a subcommand whose own entry is missing.
+    DirectorGroup => "director-group",
+    /// `director queue` reached with a subcommand whose own entry is missing.
+    DirectorQueue => "director-queue",
+    /// `preset init` with an argv or config this version does not read.
+    PresetInit => "preset-init",
+    /// `preset` alone, `--help` or an unknown subcommand shape.
+    PresetGroup => "preset-group",
 }
 
 /// A protective refusal: what happened, what to do, and the exit code the domain defines.
@@ -340,6 +412,42 @@ mod tests {
                 "receipt-review",
                 "receipt-sign",
                 "receipt-usage",
+                "add",
+                "adopt",
+                "init",
+                "init-wizard",
+                "init-hook-target",
+                "refresh",
+                "update",
+                "update-refresh",
+                "remove",
+                "remove-engram-plugin",
+                "configure",
+                "configure-usage",
+                "migrations-group",
+                "migrations-list",
+                "migrations-restore",
+                "scan",
+                "spec-group",
+                "spec-classify",
+                "spec-check",
+                "dominio-group",
+                "dominio-init",
+                "dominio-list",
+                "dominio-show",
+                "dominio-reindex",
+                "dominio-doctor",
+                "dominio-inject",
+                "backup-group",
+                "backup-list",
+                "backup-restore",
+                "backup-prune",
+                "autonomy-group",
+                "status",
+                "director-group",
+                "director-queue",
+                "preset-init",
+                "preset-group",
             ]
         );
     }

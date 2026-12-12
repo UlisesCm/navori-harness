@@ -20,6 +20,7 @@
 //! stdin and stdout the install question stops with exit 1 naming `--yes` instead of reading the
 //! closed pipe like clack does.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::os::unix::process::ExitStatusExt as _;
@@ -206,7 +207,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Add);
     };
     let host = Host::from_env();
     match execute(call.args, call.entry, &base, &host, &mut Terminal) {
@@ -635,7 +636,7 @@ fn execute(
     host: &Host,
     ask: &mut dyn Ask,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Add));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };

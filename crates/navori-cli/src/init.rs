@@ -18,6 +18,7 @@
 //! code and the text do not change. Only a terminal that cannot draw clack's Unicode (`TERM=linux`)
 //! delegates, because the note box has no ASCII form here.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -216,6 +217,8 @@ struct Ready {
 enum Prepared {
     /// The TS runs it; nothing was printed or written (but for the idempotent migration).
     Delegate,
+    /// The pre-commit hook path cannot be written: a refusal (exit 1) before anything is written.
+    Refused(&'static str),
     /// Exit 1 after printing these.
     Stop(Vec<Say>),
     /// Run the plan.
@@ -510,6 +513,11 @@ fn prepare(args: &InitArgs) -> Prepared {
     {
         return Prepared::Delegate;
     }
+    if run.steps.contains(&Step::Hook)
+        && let HookTarget::Delegate(reason) = plan_hook(&args.cwd)
+    {
+        return Prepared::Refused(reason);
+    }
     let Some((config, hook)) = admit_render(&run, &args.cwd) else {
         return Prepared::Delegate;
     };
@@ -690,22 +698,34 @@ fn commit(ready: Ready) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The refusal for a pre-commit hook path that is not a plain directory chain.
+pub(crate) fn hook_refusal(reason: &str) -> crate::cause::Refusal {
+    crate::cause::Refusal {
+        id: CauseId::InitHookTarget,
+        message: format!("navori init: cannot install the pre-commit hook: {reason}"),
+        advice: "Fix or remove that path, or run init without --full and --pre-commit-hook."
+            .to_owned(),
+        code: 1,
+    }
+}
+
 /// The native `init`.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Init);
     };
     let Some(args) = parse_args(call.args, call.entry, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Init);
     };
     if !args.is_auto() {
         return crate::init_wizard::run(&args);
     }
     match prepare(&args) {
-        Prepared::Delegate => Outcome::Delegate,
+        Prepared::Delegate => Outcome::Unmodeled(CauseId::Init),
+        Prepared::Refused(reason) => Outcome::Refused(hook_refusal(reason)),
         Prepared::Stop(says) if emit(&says) => Outcome::Exit(ExitCode::FAILURE),
-        Prepared::Stop(_) => Outcome::Delegate,
+        Prepared::Stop(_) => Outcome::Unmodeled(CauseId::Init),
         Prepared::Ready(ready) => Outcome::Exit(commit(*ready)),
     }
 }

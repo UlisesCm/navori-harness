@@ -6,6 +6,7 @@
 //! read differently, a config `readConfig` rejects or this port does not model, or a file that is
 //! not UTF-8.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -105,23 +106,23 @@ enum Row {
 /// `spec` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(run(call.args, Row::Group), CauseId::SpecGroup)
 }
 
 /// `spec classify`.
 #[must_use]
 pub fn run_classify(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Classify))
+    outcome(run(call.args, Row::Classify), CauseId::SpecClassify)
 }
 
 /// `spec check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(run(call.args, Row::Check), CauseId::SpecCheck)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {

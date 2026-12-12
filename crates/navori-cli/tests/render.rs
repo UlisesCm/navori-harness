@@ -820,12 +820,12 @@ fn status_does_not_delegate_for_presentation() -> TestResult {
 /// `TERM=linux` makes the TS draw clack's ASCII glyphs, which `status`'s own `Clack` lacks, so a
 /// human `status` delegates; `--json` and any other `TERM` stay native.
 #[test]
-fn status_with_term_linux_delegates_unless_json() -> TestResult {
+fn status_with_term_linux_stops_unmodeled_unless_json() -> TestResult {
     let fixture = Fixture::rendered("status-term-linux")?;
     let out = fixture.run(&["status"], &[("TERM", "linux")])?;
-    assert!(fixture.marker.exists(), "TERM=linux did not delegate");
-    assert_eq!(out.status.code(), Some(97));
-    fs::remove_file(&fixture.marker)?;
+    assert!(!fixture.marker.exists(), "TERM=linux reached the TS");
+    assert_eq!(out.status.code(), Some(69));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("(status). Nothing was written."));
 
     let out = fixture.run(&["status"], &[("TERM", "xterm")])?;
     assert!(!fixture.marker.exists(), "TERM=xterm delegated");

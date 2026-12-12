@@ -4,6 +4,7 @@
 //! repo's config at it, as `commands/preset.ts` does, with the clack output of [`crate::clack`].
 //! A config Rust does not model (for the language or the rewrite) stays with the TS.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -60,17 +61,17 @@ const PRESET_SCHEMA_URL: &str =
 /// `preset` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, false))
+    outcome(run(call.args, false), CauseId::PresetGroup)
 }
 
 /// `preset init`.
 #[must_use]
 pub fn run_init(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, true))
+    outcome(run(call.args, true), CauseId::PresetInit)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], init_row: bool) -> Option<ExitCode> {

@@ -15,6 +15,7 @@
 //! the port models (`refreshWorkspaceScopes` runs on the raw config, enabled or not; both
 //! renders cover the root and every declared workspace, `WorkspaceMode::Full`).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -220,7 +221,7 @@ fn has_workspaces(raw: &JsObject) -> bool {
     reason = "one function per phase of `refresh`, input by input in the TS order"
 )]
 fn gather(args: RefreshArgs, entry: &Command, host: &Host) -> Result<Prepared, Outcome> {
-    let delegate = || Outcome::Delegate;
+    let delegate = || Outcome::Unmodeled(CauseId::Refresh);
     if !Report::from_env().unicode {
         return Err(delegate());
     }
@@ -512,7 +513,7 @@ fn execute(
     ask: &mut dyn Ask,
     sink: &mut dyn Sink,
 ) -> Result<u8, Outcome> {
-    let args = parse_args(argv, entry, base).ok_or(Outcome::Delegate)?;
+    let args = parse_args(argv, entry, base).ok_or(Outcome::Unmodeled(CauseId::Refresh))?;
     match gather(args, entry, host)? {
         Prepared::Stop(text) => {
             Printer {
@@ -531,7 +532,7 @@ fn execute(
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Refresh);
     };
     match execute(
         call.args,

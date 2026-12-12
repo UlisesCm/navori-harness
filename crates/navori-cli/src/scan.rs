@@ -10,6 +10,7 @@
 //! boundary after an attempted effect, and a failed write (atomic rename, config untouched) also
 //! delegates, since the output is buffered and nothing has been emitted.
 
+use crate::cause::CauseId;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -34,7 +35,7 @@ use crate::{NativeCall, Outcome};
 /// `navori scan`.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    run_args(call.args).map_or(Outcome::Unmodeled(CauseId::Scan), Outcome::Exit)
 }
 
 fn run_args(args: &[OsString]) -> Option<ExitCode> {

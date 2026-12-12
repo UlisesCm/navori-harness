@@ -11,7 +11,7 @@
 //! ([`crate::cause`]).
 //!
 //! In text mode everything is decided before a byte is printed: the output is buffered and the TS
-//! runs instead (`Outcome::Delegate`) when ANY of these holds:
+//! stops (`Outcome::Unmodeled`) when ANY of these holds:
 //! - an argv shape citty could read differently or a positional (presentation does not delegate:
 //!   a terminal gets the clack glyph painted, as in `render` and `status`, and notes wrap at the
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs

@@ -351,14 +351,13 @@ fn a_missing_directory_or_config_is_the_tss_error_on_stderr() -> TestResult {
 fn an_invalid_config_and_the_commands_not_ported_yet_go_to_the_ts() -> TestResult {
     let fixture = Fixture::new("delegate", r#"{"name":1}"#)?;
     let out = fixture.run(&["configure", "branch-base", "dev"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     assert_eq!(fixture.config()?, r#"{"name":1}"#);
-    fs::remove_file(&fixture.marker)?;
     let fixture = Fixture::new("delegate-migrate", "{ nope")?;
     let out = fixture.run(&["configure", "migrate"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     Ok(())
 }
 
@@ -543,8 +542,8 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
     ] {
         let fixture = Fixture::new(&format!("migrate-ts-{name}"), &config)?;
         let out = fixture.run(&["configure", "migrate", "--yes"])?;
-        assert_eq!(out.status.code(), Some(97), "{name}");
-        assert!(fixture.marker.exists(), "{name} did not delegate");
+        assert_eq!(out.status.code(), Some(69), "{name}");
+        assert!(!fixture.marker.exists(), "{name} reached the TS");
         assert!(fixture.backups().is_empty(), "{name} wrote a backup first");
         assert_eq!(fixture.config()?, config, "{name}");
     }
@@ -563,7 +562,7 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
         b"{\"name\":\"\xff\"}",
     )?;
     let out = fixture.run(&["configure", "migrate", "--dry-run"])?;
-    assert_eq!(out.status.code(), Some(97));
+    assert_eq!(out.status.code(), Some(69));
     // A backup root that does not resolve while the run may write: HOME is not absolute.
     let fixture = Fixture::new("migrate-ts-root", RETIRED)?;
     let out = fixture.run_in(
@@ -571,7 +570,7 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
         &["configure", "migrate", "--yes"],
         "relative".as_ref(),
     )?;
-    assert_eq!(out.status.code(), Some(97));
+    assert_eq!(out.status.code(), Some(69));
     assert_eq!(fixture.config()?, RETIRED);
     Ok(())
 }
@@ -738,15 +737,14 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
     )?;
     fixture.registry(&[(&good, None), (&bad, None)])?;
     let out = fixture.run(&["configure", "migrate", "--all", "--apply"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     assert_eq!(
         fs::read_to_string(good.join("navori.config.json"))?,
         RETIRED,
         "no repo was written first"
     );
     assert!(fixture.backups().is_empty());
-    fs::remove_file(&fixture.marker)?;
     // Preview does not validate.
     let out = fixture.run(&["configure", "migrate", "--all"])?;
     assert_eq!(out.status.code(), Some(0));
@@ -758,7 +756,7 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
             .run(&["configure", "migrate", "--all"])?
             .status
             .code(),
-        Some(97)
+        Some(69)
     );
     fixture.registry(&[(&good, None)])?;
     fs::write(good.join("navori.config.json"), "{ nope")?;
@@ -767,7 +765,7 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
             .run(&["configure", "migrate", "--all"])?
             .status
             .code(),
-        Some(97)
+        Some(69)
     );
     Ok(())
 }

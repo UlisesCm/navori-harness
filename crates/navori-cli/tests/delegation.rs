@@ -706,17 +706,32 @@ impl InitWorld {
         Ok(found)
     }
 
-    /// The run was handed to the TS with no output of its own and no effect on either tree.
+    /// The run stopped unmodeled (exit 69, its cause named, nothing written): never handed to the
+    /// TS, no output of its own and no effect on either tree.
     fn assert_delegated(&self, args: &[&str]) -> TestResult {
+        self.assert_stopped(args, 69, args.first().copied().unwrap_or_default())
+    }
+
+    /// The run stopped with `code` and a stderr naming a cause that starts with `cause`, with no
+    /// stdout, no TS call and no effect on either tree.
+    fn assert_stopped(&self, args: &[&str], code: i32, cause: &str) -> TestResult {
         let (repo_before, home_before) = (Self::tree(&self.repo)?, Self::tree(&self.home)?);
+        let _ = fs::remove_file(&self.record);
         let output = self.run(args)?;
-        assert_eq!(output.status.code(), Some(42), "{args:?} was not delegated");
-        assert!(
-            output.stdout.is_empty(),
-            "{args:?} printed before delegating"
-        );
-        let record = fs::read_to_string(&self.record)?;
-        assert_eq!(line(&record, "arg"), args.first().copied(), "{args:?}");
+        if output.status.code() == Some(42) {
+            // A flag outside the manifest entry never reaches the command: the dispatch itself
+            // still hands it over (legacy-cut P9 turns that into a native usage error).
+            assert!(
+                output.stdout.is_empty(),
+                "{args:?} printed before delegating"
+            );
+        } else {
+            assert_eq!(output.status.code(), Some(code), "{args:?} did not stop");
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(stderr.contains(&format!("({cause}")), "{args:?}: {stderr}");
+            assert!(output.stdout.is_empty(), "{args:?} printed before stopping");
+            assert!(!self.record.exists(), "{args:?} reached the TS");
+        }
         assert_eq!(
             Self::tree(&self.repo)?,
             repo_before,
@@ -733,7 +748,7 @@ impl InitWorld {
 
 // Covers: R1
 #[test]
-fn init_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestResult {
+fn init_with_an_argv_the_port_does_not_model_stops_untouched() -> TestResult {
     let world = InitWorld::new("init-argv", r#"{"name":"demo","version":"1.0.0"}"#)?;
     for args in [
         &["init", "--yes", "--yes"][..],
@@ -753,7 +768,7 @@ fn init_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestRes
 
 // Covers: R1
 #[test]
-fn init_over_a_registry_the_ts_would_overwrite_is_delegated_untouched() -> TestResult {
+fn init_over_a_registry_the_ts_would_overwrite_stops_untouched() -> TestResult {
     let world = InitWorld::new("init-registry", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::create_dir_all(world.home.join(".navori"))?;
     fs::write(world.home.join(".navori/registry.json"), "{not json")?;
@@ -762,15 +777,15 @@ fn init_over_a_registry_the_ts_would_overwrite_is_delegated_untouched() -> TestR
 
 // Covers: R1
 #[test]
-fn init_full_with_a_git_file_is_delegated_untouched() -> TestResult {
+fn init_full_with_a_git_file_stops_untouched() -> TestResult {
     let world = InitWorld::new("init-full", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::write(world.repo.join(".git"), "gitdir: ../elsewhere\n")?;
-    world.assert_delegated(&["init", "--full"])
+    world.assert_stopped(&["init", "--full"], 1, "init-hook-target")
 }
 
 // Covers: R1
 #[test]
-fn init_over_conflict_markers_is_delegated_untouched() -> TestResult {
+fn init_over_conflict_markers_stops_untouched() -> TestResult {
     let world = InitWorld::new("init-conflict", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::write(
         world.repo.join("CLAUDE.md"),
@@ -883,7 +898,7 @@ fn refresh_world(name: &str, config: &str) -> Result<InitWorld, Box<dyn Error>> 
 
 // Covers: R1
 #[test]
-fn refresh_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> TestResult {
+fn refresh_with_an_argv_the_port_does_not_model_stops_untouched() -> TestResult {
     let world = refresh_world("refresh-argv", REFRESH_CONFIG)?;
     for args in [
         &["refresh", "--yes", "--yes"][..],
@@ -902,8 +917,7 @@ fn refresh_with_an_argv_the_port_does_not_model_is_delegated_untouched() -> Test
 
 // Covers: R1
 #[test]
-fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_is_delegated_untouched()
--> TestResult {
+fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_stops_untouched() -> TestResult {
     for (name, config) in [
         ("invalid", r#"{"name":1}"#.to_owned()),
         ("bom", format!("\u{feff}{REFRESH_CONFIG}")),
@@ -920,7 +934,7 @@ fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_is_delegated_un
 
 // Covers: R1
 #[test]
-fn refresh_over_conflict_markers_is_delegated_untouched() -> TestResult {
+fn refresh_over_conflict_markers_stops_untouched() -> TestResult {
     let world = refresh_world("refresh-markers", REFRESH_CONFIG)?;
     fs::write(
         world.repo.join("CLAUDE.md"),

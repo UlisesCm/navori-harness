@@ -19,6 +19,7 @@
 //! - config values that are not plain ASCII strings (clack normalizes and measures them), and a
 //!   word longer than a note line (clack's hard break is not ported).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -50,7 +51,7 @@ const NOTE_COLUMNS: usize = 74;
 /// terminal width.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    run_args(call.args).map_or(Outcome::Unmodeled(CauseId::Status), Outcome::Exit)
 }
 
 fn run_args(args: &[OsString]) -> Option<ExitCode> {

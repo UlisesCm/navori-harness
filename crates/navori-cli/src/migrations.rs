@@ -4,6 +4,7 @@
 //! [`crate::backup`]. Like the TS, `migrations` without a subcommand runs `list` (`default:
 //! "list"`). `restore` without `--yes` asks natively (`crate::prompt`).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -93,23 +94,32 @@ enum Row {
 /// `migrations` alone: usage, `--help`, unknown subcommands and the default `list`.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group, &mut Terminal))
+    outcome(
+        run(call.args, Row::Group, &mut Terminal),
+        CauseId::MigrationsGroup,
+    )
 }
 
 /// `migrations list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List, &mut Terminal))
+    outcome(
+        run(call.args, Row::List, &mut Terminal),
+        CauseId::MigrationsList,
+    )
 }
 
 /// `migrations restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore, &mut Terminal))
+    outcome(
+        run(call.args, Row::Restore, &mut Terminal),
+        CauseId::MigrationsRestore,
+    )
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {

@@ -71,6 +71,15 @@ pub fn exit(command: &str, id: CauseId) -> ExitCode {
     ExitCode::from(code(wrote))
 }
 
+/// An unmodeled stop in a run whose earlier steps already had effects outside `fs_write` (the
+/// install of `update`): always [`EXIT_UNMODELED_WROTE`], and no debug panic, since those effects
+/// are known and intended.
+#[must_use]
+pub fn exit_after_effects(command: &str, id: CauseId) -> ExitCode {
+    eprint!("{}", message(command, id, true));
+    ExitCode::from(EXIT_UNMODELED_WROTE)
+}
+
 /// The stderr text of a hook that denies because it could not decide.
 #[must_use]
 pub fn deny_message(command: &str, id: CauseId) -> String {
@@ -114,6 +123,18 @@ mod tests {
         let dirty = message("plan update", CauseId::PlanUpdate, true);
         assert!(dirty.contains("may have written files"), "{dirty}");
         assert!(!dirty.contains("Nothing was written"), "{dirty}");
+    }
+
+    #[test]
+    fn a_stop_after_effects_outside_fs_write_is_exit_72() {
+        // `update` installs through a child process before it re-enters refresh: the flag is down
+        // but the run did write, so that stop is 72 whatever the flag says.
+        assert_eq!(code(true), 72);
+        let text = message("update", CauseId::UpdateRefresh, true);
+        assert!(
+            text.contains("(update-refresh). This run may have written files"),
+            "{text}"
+        );
     }
 
     #[test]

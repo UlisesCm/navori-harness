@@ -538,7 +538,7 @@ pub fn dispatch<'m>(
 
 /// Prints a stop on stderr and exits with its code; an unmodeled one goes through the one exit
 /// function ([`unmodeled::exit`]: 69 before any write, 72 after).
-fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
+pub(crate) fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
     match stop {
         cause::Stop::Unmodeled(id) => unmodeled::exit(command, *id),
         cause::Stop::Refused(_) => {
@@ -584,32 +584,75 @@ pub fn run(args: &[OsString]) -> ExitCode {
     dispatch_or_delegate(args)
 }
 
-/// Runs `args` natively when the manifest selects a native command, else hands them to the TS.
-/// [`run`] without its guards and notices: `update` runs `refresh` through it, in the same
-/// process, as the TS runs it in-process.
-pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
+/// How a dispatch ended, before anything is printed for a stop.
+pub(crate) enum Dispatched {
+    /// A native command ran; the process exits with this code.
+    Done(ExitCode),
+    /// A native command stopped: `command` is the selected entry's path.
+    Stopped {
+        /// The command path, space-joined.
+        command: String,
+        /// Why it stopped.
+        stop: cause::Stop,
+    },
+    /// No native command takes this invocation.
+    Delegate,
+}
+
+/// Selects and runs the native command for `args`, if any.
+pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
     let manifest = match Manifest::embedded() {
         Ok(manifest) => manifest,
         Err(error) => {
             eprintln!("navori-rust: invalid embedded manifest: {error}");
-            return ExitCode::FAILURE;
+            return Dispatched::Done(ExitCode::FAILURE);
         }
     };
     let invocation = parser::parse(args);
     if let Some((native, entry)) = dispatch(&manifest, &invocation) {
+        let command = entry.path.join(" ");
         match (native.run)(&NativeCall { args, entry }) {
-            Outcome::Exit(code) => return code,
+            Outcome::Exit(code) => return Dispatched::Done(code),
             Outcome::Refused(refusal) => {
-                return stop_exit(&entry.path.join(" "), &cause::Stop::Refused(refusal));
+                return Dispatched::Stopped {
+                    command,
+                    stop: cause::Stop::Refused(refusal),
+                };
             }
             Outcome::Unmodeled(id) => {
-                return stop_exit(&entry.path.join(" "), &cause::Stop::Unmodeled(id));
+                return Dispatched::Stopped {
+                    command,
+                    stop: cause::Stop::Unmodeled(id),
+                };
             }
             Outcome::Delegate => {}
         }
     }
-    let subcommand = args
-        .first()
-        .map_or_else(|| "(none)".to_owned(), |a| a.to_string_lossy().into_owned());
-    delegate::run(args, &subcommand)
+    // `configure` alone has no native entry: citty's usage, here a usage refusal (exit 2).
+    if args.len() == 1 && args[0] == "configure" {
+        return Dispatched::Stopped {
+            command: "configure".to_owned(),
+            stop: cause::Stop::Refused(cause::Refusal::usage(
+                cause::CauseId::ConfigureUsage,
+                "navori configure: expected a subcommand (quality-gate | language | branch-base | pr-target | workspace | plugins | engines | blocks | migrate)",
+                "Usage: navori configure <subcommand>; see `navori --help`.",
+            )),
+        };
+    }
+    Dispatched::Delegate
+}
+
+/// Runs `args` natively when the manifest selects a native command, else hands them to the TS.
+/// [`run`] without its guards and notices.
+pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
+    match dispatch_native(args) {
+        Dispatched::Done(code) => code,
+        Dispatched::Stopped { command, stop } => stop_exit(&command, &stop),
+        Dispatched::Delegate => {
+            let subcommand = args
+                .first()
+                .map_or_else(|| "(none)".to_owned(), |a| a.to_string_lossy().into_owned());
+            delegate::run(args, &subcommand)
+        }
+    }
 }

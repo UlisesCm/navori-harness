@@ -7,6 +7,7 @@
 //! effect (B1). Without `--yes` the run asks natively, with default no (R8, an intended
 //! divergence from the TS's yes), and R4 refuses without a terminal.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -131,7 +132,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Remove);
     };
     let host = Host::from_env();
     match execute(call.args, call.entry, &base, &host, &mut Terminal) {
@@ -164,11 +165,22 @@ fn execute(
     host: &Host,
     ask: &mut dyn Ask,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Remove));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
-    if args.plugin == "engram" || args.cwd.to_str().is_none() {
+    if args.plugin == "engram" {
+        // Always on (#68): a refusal, not an unmodeled case. The TS reads the repo's language
+        // only after this check, so the default locale speaks.
+        return Err(Outcome::Refused(crate::cause::Refusal {
+            id: CauseId::RemoveEngramPlugin,
+            message: i18n::remove_engram_always_on(navori_core::render::context::Lang::Es)
+                .to_owned(),
+            advice: String::new(),
+            code: 1,
+        }));
+    }
+    if args.cwd.to_str().is_none() {
         return delegate();
     }
     let config_path = args.cwd.join("navori.config.json");

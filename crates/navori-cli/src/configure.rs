@@ -10,6 +10,7 @@
 //! the subcommand needs one, and none of them renders. `migrate` is not here yet and keeps
 //! delegating.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -308,7 +309,7 @@ pub fn run_blocks(call: &NativeCall<'_>) -> Outcome {
 
 fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Configure);
     };
     let colors = stdout_colors();
     match execute(call.args, call.entry, &base, colors, &mut Terminal) {
@@ -354,7 +355,7 @@ fn execute(
     colors: bool,
     ask: &mut dyn Ask,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Configure));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };

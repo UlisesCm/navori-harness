@@ -6,6 +6,7 @@
 //! differently from plain digits, a backup root the TS cannot resolve, a name that is not UTF-8
 //! and colored output.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -127,29 +128,41 @@ enum Row {
 /// `backup` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group, &mut Terminal))
+    outcome(
+        run(call.args, Row::Group, &mut Terminal),
+        CauseId::BackupGroup,
+    )
 }
 
 /// `backup list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List, &mut Terminal))
+    outcome(
+        run(call.args, Row::List, &mut Terminal),
+        CauseId::BackupList,
+    )
 }
 
 /// `backup restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore, &mut Terminal))
+    outcome(
+        run(call.args, Row::Restore, &mut Terminal),
+        CauseId::BackupRestore,
+    )
 }
 
 /// `backup prune`.
 #[must_use]
 pub fn run_prune(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Prune, &mut Terminal))
+    outcome(
+        run(call.args, Row::Prune, &mut Terminal),
+        CauseId::BackupPrune,
+    )
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
@@ -594,7 +607,7 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
         return Some(clack.out);
     }
     for dir in &pruned {
-        clack.log(Symbol::Bar, &format!("  · {}", dir.to_str()?));
+        clack.log(Symbol::Bar, &format!("  · {}", dir.to_string_lossy()));
     }
     clack.outro(&format!("Limpié {} backup(s)", pruned.len()));
     Some(clack.out)

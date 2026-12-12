@@ -488,7 +488,7 @@ fn the_errors_of_the_typescript_write_nothing() -> TestResult {
 
 // Covers: R1
 #[test]
-fn what_is_outside_the_native_envelope_goes_to_the_ts_before_any_output() -> TestResult {
+fn what_is_outside_the_native_envelope_stops_unmodeled_before_any_output() -> TestResult {
     let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaces":[{"path":"apps/web","name":"web"}]},"plugins":{"engram":{"enabled":true}}}"#;
     for (name, config, args) in [
         ("suggest-workspaces", monorepo, &["add", "--suggest"][..]),
@@ -498,11 +498,16 @@ fn what_is_outside_the_native_envelope_goes_to_the_ts_before_any_output() -> Tes
         let w = World::new(&format!("delegate-{name}"), config)?;
         let before = w.config();
         let out = w.command(args, "ok").stdin(Stdio::null()).output()?;
-        assert!(w.reached_ts(), "{name} did not reach the TS");
-        assert_eq!(out.status.code(), Some(97), "{name}");
+        assert!(!w.reached_ts(), "{name} reached the TS");
+        assert_eq!(out.status.code(), Some(69), "{name}");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            stderr.contains("(add). Nothing was written."),
+            "{name}: {stderr}"
+        );
         assert!(
             out.stdout.is_empty(),
-            "{name}: Rust printed before delegating"
+            "{name}: Rust printed before stopping"
         );
         assert_eq!(w.config(), before, "{name}");
         assert_eq!(w.brew_calls(), "");

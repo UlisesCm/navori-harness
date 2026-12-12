@@ -281,3 +281,153 @@ fn doctor_json_keeps_its_own_stop_codes() -> TestResult {
     );
     Ok(())
 }
+
+/// P5: the commands that used to hand a non-UTF-8 argument to the TS now stop with their cause.
+#[test]
+fn p5_commands_stop_unmodeled_on_an_argument_they_cannot_read() -> TestResult {
+    let cases: &[(&[&str], &str, &str)] = &[
+        (&["add"], "add", "add"),
+        (&["adopt"], "adopt", "adopt"),
+        (&["refresh"], "refresh", "refresh"),
+        (&["update"], "update", "update"),
+        (&["remove"], "remove", "remove"),
+        (&["scan"], "scan", "scan"),
+        (&["status"], "status", "status"),
+        (&["preset", "init"], "preset init", "preset-init"),
+        (&["spec", "check"], "spec check", "spec-check"),
+        (&["spec", "classify"], "spec classify", "spec-classify"),
+        (&["backup", "list"], "backup list", "backup-list"),
+        (&["backup", "restore"], "backup restore", "backup-restore"),
+        (&["backup", "prune"], "backup prune", "backup-prune"),
+        (
+            &["migrations", "list"],
+            "migrations list",
+            "migrations-list",
+        ),
+        (
+            &["migrations", "restore"],
+            "migrations restore",
+            "migrations-restore",
+        ),
+        (&["dominio", "list"], "dominio list", "dominio-list"),
+        (&["dominio", "show"], "dominio show", "dominio-show"),
+        (&["dominio", "init"], "dominio init", "dominio-init"),
+        (
+            &["dominio", "reindex"],
+            "dominio reindex",
+            "dominio-reindex",
+        ),
+        (&["dominio", "doctor"], "dominio doctor", "dominio-doctor"),
+        (
+            &["configure", "language"],
+            "configure language",
+            "configure",
+        ),
+    ];
+    for (verb, command, cause) in cases {
+        assert_unmodeled(cause, &with_bad_utf8(verb), command, cause)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn p5_group_commands_stop_unmodeled() -> TestResult {
+    for (verb, cause) in [
+        ("spec", "spec-group"),
+        ("backup", "backup-group"),
+        ("migrations", "migrations-group"),
+        ("dominio", "dominio-group"),
+        ("preset", "preset-group"),
+    ] {
+        assert_unmodeled(cause, &words(&[verb, "--", "x"]), verb, cause)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn bare_configure_is_a_usage_refusal_with_exit_2() -> TestResult {
+    let dir = repo("configure-usage")?;
+    let before = snapshot(&dir)?;
+    let out = run(&dir, &words(&["configure"]), b"")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("(configure-usage)"), "{stderr}");
+    assert!(!stderr.contains("Report it"), "{stderr}");
+    assert_eq!(snapshot(&dir)?, before);
+    Ok(())
+}
+
+#[test]
+fn removing_engram_is_a_refusal_not_a_bug_report() -> TestResult {
+    let dir = repo("remove-engram")?;
+    let before = snapshot(&dir)?;
+    let out = run(&dir, &words(&["remove", "engram"]), b"")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("(remove-engram-plugin)"), "{stderr}");
+    assert!(!stderr.contains("Report it"), "{stderr}");
+    assert_eq!(snapshot(&dir)?, before);
+    Ok(())
+}
+
+#[test]
+fn init_with_an_unwritable_hook_path_is_refused_before_any_write() -> TestResult {
+    let dir = repo("init-hook")?;
+    // `.git` is a file (a linked worktree's pointer): the hook path is not a directory chain.
+    fs::write(dir.join(".git"), "gitdir: /nonexistent\n")?;
+    fs::write(
+        dir.join("package.json"),
+        "{\"name\":\"x\",\"version\":\"1.0.0\"}\n",
+    )?;
+    fs::remove_file(dir.join("navori.config.json"))?;
+    let before = snapshot(&dir)?;
+    let out = run(
+        &dir,
+        &words(&[
+            "init",
+            "--yes",
+            "--full",
+            "--cwd",
+            dir.to_str().ok_or("path")?,
+        ]),
+        b"",
+    )?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{stderr}{stdout}");
+    assert!(stderr.contains("(init-hook-target)"), "{stderr}{stdout}");
+    assert_eq!(snapshot(&dir)?, before, "the refusal came after a write");
+    Ok(())
+}
+
+/// A group node reached for a subcommand whose own manifest entry is missing stops with its cause.
+#[test]
+fn group_nodes_without_their_subcommand_entry_are_unmodeled() -> TestResult {
+    use navori_cli::cause::CauseId;
+    use navori_cli::{NativeCall, Outcome, autonomy, director};
+    use navori_core::manifest::Manifest;
+
+    let manifest = Manifest::parse(
+        r#"{"schema":2,"commands":[{"path":["autonomy"]},{"path":["director"]},{"path":["director","queue"]}]}"#,
+    )?;
+    let call = |index: usize, argv: &[&str], run: fn(&NativeCall<'_>) -> Outcome| {
+        let args = words(argv);
+        run(&NativeCall {
+            args: &args,
+            entry: &manifest.commands[index],
+        })
+    };
+    assert_eq!(
+        call(0, &["autonomy", "status"], autonomy::run_group),
+        Outcome::Unmodeled(CauseId::AutonomyGroup)
+    );
+    assert_eq!(
+        call(1, &["director", "status"], director::run_group),
+        Outcome::Unmodeled(CauseId::DirectorGroup)
+    );
+    assert_eq!(
+        call(2, &["director", "queue", "add"], director::run_queue),
+        Outcome::Unmodeled(CauseId::DirectorQueue)
+    );
+    Ok(())
+}
