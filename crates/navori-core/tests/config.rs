@@ -269,3 +269,37 @@ fn the_retired_audit_keys_no_longer_plan_or_register_anything() {
         assert!(!rendered.contains("OTEL"), "{text}: {rendered}");
     }
 }
+
+// Covers: R32
+#[test]
+fn the_deprecated_harness_codex_integration_key_loads_but_plans_nothing() {
+    use navori_core::render::codex_hooks::resolve_codex_hooks;
+    use navori_core::render::harness_plan::resolve_harness_plan;
+    for value in ["true", "false"] {
+        let text = format!(
+            r#"{{"name":"my-repo","engines":["codex"],"preset":"node","harness":{{"codexIntegration":{value}}}}}"#
+        );
+        let config = config::read(text.as_bytes()).unwrap_or_else(|e| panic!("{value}: {e:?}"));
+        assert!(config.warnings.is_empty(), "{value}: {:?}", config.warnings);
+        let harness = member(&config.data, "harness");
+        assert_eq!(
+            harness.as_ref().and_then(|h| member(h, "codexIntegration")),
+            Some(parsed(value)),
+            "{value}"
+        );
+        // No `model-advisor` script and no `codex-pretool-profile` row, whatever the value.
+        let plan = resolve_harness_plan(&config.data, None, true, Some("codex"));
+        assert!(
+            plan.hooks.iter().all(|h| h.id != "model-advisor"),
+            "{value}"
+        );
+        let hooks = resolve_codex_hooks(&config.data, &[]).unwrap_or_default();
+        assert!(
+            hooks
+                .iter()
+                .all(|h| h.args.as_deref() != Some("codex-pretool-profile")),
+            "{value}"
+        );
+        assert!(hooks.iter().all(|h| h.script != "model-advisor"), "{value}");
+    }
+}

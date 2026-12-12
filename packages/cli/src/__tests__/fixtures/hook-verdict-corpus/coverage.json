@@ -35,13 +35,13 @@
     "excluded": {}
   },
   "master-accept-confirm.sh": {
-    "observed": 165,
-    "included": 165,
+    "observed": 217,
+    "included": 217,
     "excluded": {}
   },
   "master-plan-context.sh": {
-    "observed": 19,
-    "included": 19,
+    "observed": 21,
+    "included": 21,
     "excluded": {}
   },
   "model-advisor.sh": {

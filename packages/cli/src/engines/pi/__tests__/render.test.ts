@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderNonClaudeEngines, runRender } from "../../../commands/render.ts";
+import { renderWithRust } from "../../../__tests__/helpers/frozen-cli.ts";
 import { commitWrites } from "../../shared/execute-plan.ts";
 import { renderPiEngine } from "../index.ts";
 import { ownsPiManifest, serializePiAgent, serializePiManifest } from "../owned-file.ts";
@@ -78,8 +78,8 @@ describe("Pi render base", () => {
             })
           : "# my own publisher\n",
       );
-      const result = runRender(cwd, { dryRun: false });
-      expect(result.ok).toBe(true);
+      const result = renderWithRust(cwd);
+      expect(result.json.ok).toBe(true);
       expect(existsSync(path)).toBe(!generated);
       if (!generated) expect(readFileSync(path, "utf-8")).toBe("# my own publisher\n");
     },
@@ -162,7 +162,7 @@ describe("Pi render base", () => {
   // Covers: R1, R6
   it("registers Pi as opt-in and dry-runs the same destination without mutation", () => {
     const dir = freshDir();
-    const preview = renderNonClaudeEngines(dir, config, ["pi"], true);
+    const preview = [renderPiEngine(dir, config, { dryRun: true })];
     expect(preview[0]?.written).toEqual(
       expect.arrayContaining([
         { path: ".pi/navori.json", status: "created" },
@@ -178,7 +178,7 @@ describe("Pi render base", () => {
       ),
     ).toBe(true);
     expect(existsSync(join(dir, ".pi/navori.json"))).toBe(false);
-    const applied = renderNonClaudeEngines(dir, config, ["pi"], false);
+    const applied = [renderPiEngine(dir, config)];
     expect(applied[0]?.written).toEqual(preview[0]?.written);
     expect(ownsPiManifest(readFileSync(join(dir, ".pi/navori.json"), "utf-8"))).toBe(true);
     expect(renderPiEngine(dir, config).written).toEqual([]);
@@ -228,11 +228,9 @@ describe("Pi render base", () => {
   it("resolves navori:if markers in every rendered Pi agent", () => {
     const dir = freshDir();
     // `scribeOwnsMarkdown` on, so the agents carry the conditional spans that used to stay raw.
-    renderNonClaudeEngines(
+    renderPiEngine(
       dir,
       NavoriConfigSchema.parse({ ...config, harness: { scribeOwnsMarkdown: true } }),
-      ["pi"],
-      false,
     );
     const names = readdirSync(join(dir, ".pi/agents")).filter((f) => f.endsWith(".md"));
     expect(names.length).toBeGreaterThan(2);

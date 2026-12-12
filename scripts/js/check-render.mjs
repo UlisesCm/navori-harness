@@ -23,20 +23,19 @@ import { dirname, join, resolve } from "node:path";
  *                       or a block written by a newer navori). `render --apply`
  *                       would NOT fix these, so they get their own message.
  *
- * Freshness is the caller's job, on purpose: `packages/cli/dist/assets/core` is
- * a build-time COPY of `packages/core/core-assets` (see copy-assets.mjs), and
- * the CLI prefers that copy over the live sources — so rendering with a stale
- * `dist/` compares against the OLD core and passes in silence. That's why the
- * entry point is `bun check:render`, which rebuilds first, and why CI calls
- * that script rather than this file directly.
+ * Freshness is the caller's job, on purpose: the Rust binary EMBEDS the core
+ * assets at build time, so rendering with a stale binary compares against the
+ * OLD core and passes in silence. That's why the entry point is
+ * `bun check:render`, which runs `cargo build` first (a no-op when nothing
+ * changed), and why CI calls that script rather than this file directly.
  *
  * Usage: node scripts/check-render.mjs [--cwd <repo>]
  */
 
 const here = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(here, "..", "..");
-const CLI_REL = "packages/cli/dist/index.js";
-const CLI = resolve(REPO_ROOT, CLI_REL);
+const BIN_REL = "target/debug/navori-rust";
+const BIN = process.env.NAVORI_RUST_BIN ?? resolve(REPO_ROOT, BIN_REL);
 
 // #1660 — unresolved git conflicts in the files navori manages. The TS render keeps everything
 // outside a managed block as user text, so a conflict there reports `ok` and survives. This list
@@ -182,16 +181,14 @@ const { target, explicit } = parseTarget(process.argv.slice(2));
 
 // A missing binary must be RED, never a silent pass: a check that can't run is
 // exactly the blind spot #421 is about.
-if (!existsSync(CLI)) {
-  fail(`navori CLI not built at ${CLI} — run 'bun run --filter navori build' first`);
+if (!existsSync(BIN)) {
+  fail(`navori binary not built at ${BIN} — run 'cargo build -p navori-cli --locked' first`);
 }
 
-const run = spawnSync(process.execPath, [CLI, "render", "--json", "--cwd", target], {
-  encoding: "utf-8",
-});
+const run = spawnSync(BIN, ["render", "--json", "--cwd", target], { encoding: "utf-8" });
 
 if (run.error) {
-  fail(`could not run '${CLI_REL} render --json'`, String(run.error.message ?? run.error));
+  fail(`could not run '${BIN_REL} render --json'`, String(run.error.message ?? run.error));
 }
 
 let report;
@@ -199,9 +196,18 @@ try {
   report = JSON.parse(run.stdout);
 } catch {
   fail(
-    `'${CLI_REL} render --json' did not emit JSON (exit ${run.status})`,
+    `'${BIN_REL} render --json' did not emit JSON (exit ${run.status})`,
     [run.stdout, run.stderr].filter(Boolean).join("\n").trim(),
   );
+}
+
+// The Rust render refuses to run over unresolved conflict markers and names them in `files`.
+// That is a drift class of its own (reported below with the scan's), not a failed render.
+/** @type {string[]} */
+let refusedConflicts = [];
+if (report.ok === false && report.reason === "conflict-markers") {
+  refusedConflicts = (report.files ?? []).map((file) => `${file.path}:${file.line}`);
+  report = { ok: true, mode: "preview" };
 }
 
 if (report.ok !== true) {
@@ -292,11 +298,14 @@ for (const { label, scope } of scopes) {
 }
 
 const conflicts = [
-  ...scanConflicts(target, null),
-  ...(report.workspaces ?? [])
-    .map((w) => w.path)
-    .filter((path) => typeof path === "string" && path !== "")
-    .flatMap((path) => scanConflicts(resolve(target, path), path)),
+  ...new Set([
+    ...refusedConflicts,
+    ...scanConflicts(target, null),
+    ...(report.workspaces ?? [])
+      .map((w) => w.path)
+      .filter((path) => typeof path === "string" && path !== "")
+      .flatMap((path) => scanConflicts(resolve(target, path), path)),
+  ]),
 ];
 
 if (stale.length === 0 && blocked.length === 0 && conflicts.length === 0) {
@@ -324,13 +333,13 @@ if (stale.length > 0) {
   lines.push(
     ``,
     `  re-render the mirror from the repo root:`,
-    `    bun run --filter navori build && node ${CLI_REL} render --apply${cwdArg}`,
+    `    cargo build -p navori-cli --locked && ${BIN_REL} render --apply${cwdArg}`,
     ``,
     `  in THIS monorepo that whole chain is one script: bun run render:apply${cwdArg}`,
     ``,
-    `  the build half is NOT optional: ${CLI_REL} reads dist/assets/core, a build-time`,
-    `  COPY of packages/core — skip it and render compares against the OLD assets,`,
-    `  reports 'unchanged' and an --apply can even revert the mirror.`,
+    `  the build half is NOT optional: the binary EMBEDS the core assets at build time —`,
+    `  skip it and render compares against the OLD assets, reports 'unchanged' and an`,
+    `  --apply can even revert the mirror.`,
     ``,
     `  use the LOCAL binary: a globally installed 'navori' renders the PUBLISHED`,
     `  core, not this working tree's packages/core.`,

@@ -64,13 +64,15 @@ const argsObj = (list) => {
     const def = { type: a.type };
     if (a.description) def.description = a.description;
     if (a.alias.length) def.alias = [...a.alias];
+    if (a.default !== null && a.default !== undefined) def.default = a.default;
     if (a.type === 'positional') { if (!a.required) def.required = false; }
     else if (a.required) def.required = true;
     out[a.name] = def;
   }
   return out;
 };
-const probe = (args, probes) => probes.map((k) => (args[k] === undefined ? null : args[k]));
+const probe = (args, probes) =>
+  probes.map((k) => (k === '_' ? [...args._] : args[k] === undefined ? null : args[k]));
 const build = (node, rec, probes) => {
   const cmd = { meta: { name: node.name, description: node.description } };
   if (node.version) cmd.meta.version = node.version;
@@ -119,7 +121,13 @@ return results;
 ",
 );
 
-const PROBES: [&str; 12] = [
+const PROBES: [&str; 18] = [
+    "_",
+    "fetch",
+    "notes",
+    "approved-by",
+    "approvedBy",
+    "ids",
     "name",
     "cwd",
     "yes",
@@ -170,6 +178,7 @@ fn arg_json(arg: &Arg) -> Json {
         "required": arg.required,
         "alias": arg.aliases,
         "description": arg.description,
+        "default": arg.default,
     })
 }
 
@@ -192,7 +201,15 @@ fn value_json(value: Option<&Value>) -> Json {
 }
 
 fn probes_json(parsed: &Parsed) -> Json {
-    Json::Array(PROBES.iter().map(|k| value_json(parsed.get(k))).collect())
+    Json::Array(
+        PROBES
+            .iter()
+            .map(|k| match *k {
+                "_" => json!(parsed.positionals()),
+                _ => value_json(parsed.get(k)),
+            })
+            .collect(),
+    )
 }
 
 /// Every sequence of up to `depth` tokens of `vocabulary`, then `random` longer ones from a fixed
@@ -277,8 +294,50 @@ const LEAF_TOKENS: &[&str] = &[
     "---",
 ];
 
+/// The shape of `master accept`: an optional positional, a repeated string flag, a hyphenated
+/// one with a camelCase twin, and a boolean that is on by default.
+const DEFAULTED: &[Arg] = &[
+    Arg::positional("ids", "Ids").optional(),
+    Arg::string("notes", "Notes"),
+    Arg::string("approved-by", "Who"),
+    Arg::boolean("fetch", "Fetch first").default_bool(true),
+    Arg::boolean("json", "Json"),
+    Arg::string("cwd", "Cwd"),
+];
+
+const DEFAULT_TOKENS: &[&str] = &[
+    "S1",
+    "S2",
+    "--fetch",
+    "--no-fetch",
+    "--fetch=false",
+    "--fetch=true",
+    "--notes",
+    "--notes=x",
+    "--approved-by",
+    "--approvedBy=user",
+    "user",
+    "--cwd",
+    "--",
+    "-x",
+    "--json",
+    "--no-json",
+    "--no-approved-by",
+    "--no-notes",
+    "false",
+];
+
+#[test]
+fn leaf_with_a_boolean_default_agrees_with_citty() {
+    compare_parse_with(DEFAULTED, DEFAULT_TOKENS, "defaulted");
+}
+
 fn compare_parse(defs: &'static [Arg], label: &str) {
-    let argvs = matrix(LEAF_TOKENS, 3, 6000);
+    compare_parse_with(defs, LEAF_TOKENS, label);
+}
+
+fn compare_parse_with(defs: &'static [Arg], tokens: &[&str], label: &str) {
+    let argvs = matrix(tokens, 3, 6000);
     let mut mismatches = Vec::new();
     for chunk in argvs.chunks(4000) {
         let reply = NODE
@@ -458,9 +517,29 @@ fn run_main_agrees_with_citty_for_a_group_with_value_flags() {
     compare_main(&FLAG_ROOT, "flag group");
 }
 
+const DEFAULT_ROOT: Command = Command {
+    name: "navori",
+    description: "Multi-agent harness + SDD scaffolder",
+    version: Some("9.9.9"),
+    args: &[],
+    subs: &[Command {
+        name: "master",
+        description: "Master plan",
+        version: None,
+        args: &[],
+        subs: &[Command {
+            name: "accept",
+            description: "Record a verdict",
+            version: None,
+            args: DEFAULTED,
+            subs: &[],
+        }],
+    }],
+};
+
 #[test]
 fn usage_agrees_with_citty() {
-    for root in [&PLAIN_ROOT, &FLAG_ROOT] {
+    for root in [&PLAIN_ROOT, &FLAG_ROOT, &DEFAULT_ROOT] {
         let mut stack: Vec<(Vec<&str>, &Command, Option<&Command>)> =
             vec![(Vec::new(), root, None)];
         while let Some((path, cmd, parent)) = stack.pop() {

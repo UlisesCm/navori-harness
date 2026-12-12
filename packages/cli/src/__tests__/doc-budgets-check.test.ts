@@ -460,23 +460,6 @@ describe("doc-budgets module (#917)", () => {
     expect(byId["CLAUDE.md"]).toBeUndefined();
   });
 
-  /**
-   * The gap phase 1 declared and could not close: the ceilings were in `src/`
-   * but tree-shaken out of `dist/index.js`, because nothing in `src/` imported
-   * them. `doctor` does now, so the artifact npm publishes carries them — and a
-   * refactor that drops that import would silently take the budget report out
-   * of every installed navori.
-   */
-  it("ships the ceilings inside the published bundle", () => {
-    // The build is split into chunks at the root of dist/ (spec 0055): search all of them.
-    const dist = join(REPO_ROOT, "packages/cli/dist");
-    const bundle = readdirSync(dist)
-      .filter((name) => name.endsWith(".js"))
-      .map((name) => readFileSync(join(dist, name), "utf-8"))
-      .join("\n");
-    expect(bundle).toContain("packages/core/core-assets/presets/medusa/managed/stack.md");
-  });
-
   it("gives each computed block a formula, since it can have no constant", () => {
     for (const id of COMPUTED_BLOCKS_WITHOUT_BUDGET) {
       expect(COMPUTED_BLOCK_FORMULAS[id], `${id} has no formula`).toBeDefined();

@@ -2,9 +2,10 @@
 /**
  * Derives `crates/navori-core/assets/pi/extension.ts.in` from the built TS CLI (spec 0059 D29).
  *
- * Renders a temporary repo with `engines: ["pi"]` and no MCP plugin through `packages/cli/dist`
- * (the binary the oracle compares against: `serializeAnonymousFunction` output depends on the
- * bundler), reads `.pi/extensions/navori.ts` and turns it into a template:
+ * Renders a temporary repo with `engines: ["pi"]` and no MCP plugin through a bundle of the Pi
+ * adapter built with the package's own tsdown options (`packages/cli/scripts/pi-asset.tsdown.config.ts`:
+ * `serializeAnonymousFunction` output depends on the bundler; `dist/` has no `render` since the TS
+ * command was retired), reads `.pi/extensions/navori.ts` and turns it into a template:
  *   - drops the first line (`// navori:managed-file …`), which Rust recomputes;
  *   - `const MCP_PLUGIN_IDS: readonly string[] = [];` → `… = {{json:mcpPluginIds}};`
  *   - each `  <role>: new Set(<base tools>),` of `ROLE_TOOLS` → `  <role>: new Set({{json:roleTools.<role>}}),`
@@ -25,7 +26,7 @@ import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const DIST = process.env.NAVORI_TS_CLI || join(REPO_ROOT, "packages", "cli", "dist", "index.js");
+const CLI = join(REPO_ROOT, "packages", "cli");
 const ASSET = join(REPO_ROOT, "crates", "navori-core", "assets", "pi", "extension.ts.in");
 
 /**
@@ -59,8 +60,21 @@ function replaceOnce(text, from, to) {
   return text.slice(0, first) + to + text.slice(first + from.length);
 }
 
+/** Builds the Pi render bundle and returns its entry. */
+function buildRenderer() {
+  const build = spawnSync(join(CLI, "node_modules", ".bin", "tsdown"), ["-c", "scripts/pi-asset.tsdown.config.ts"], {
+    cwd: CLI,
+    encoding: "utf8",
+  });
+  if (build.status !== 0) {
+    throw new Error(`gen-pi-extension-asset: Pi render bundle failed: ${build.stdout}${build.stderr}`);
+  }
+  return join(CLI, ".pi-asset-build", "pi-asset-entry.mjs");
+}
+
 /** The template text derived from a fresh Pi render. */
 export function deriveAsset() {
+  const renderer = buildRenderer();
   const work = mkdtempSync(join(tmpdir(), "navori-pi-asset-"));
   try {
     const repo = join(work, "repo");
@@ -68,9 +82,9 @@ export function deriveAsset() {
     mkdirSync(join(work, "home"), { recursive: true });
     writeFileSync(join(repo, "navori.config.json"), `${JSON.stringify(CONFIG, null, 2)}\n`);
     writeFileSync(join(repo, "package.json"), '{"name":"pi-asset","version":"1.0.0"}\n');
-    const run = spawnSync(process.execPath, [DIST, "render", "--apply"], {
+    const run = spawnSync(process.execPath, [renderer, repo], {
       cwd: repo,
-      env: { PATH: process.env.PATH ?? "", HOME: join(work, "home"), NO_COLOR: "1" },
+      env: { PATH: process.env.PATH ?? "", HOME: join(work, "home"), NO_COLOR: "1", NODE_NO_WARNINGS: "1" },
       encoding: "utf8",
     });
     if (run.status !== 0) {

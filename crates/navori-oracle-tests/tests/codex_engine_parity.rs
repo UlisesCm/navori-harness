@@ -81,7 +81,7 @@ fn config() -> BoxedStrategy<String> {
         prop::collection::vec(0u8..3, 4),
         prop::option::of(pick(&[
             r#"{"publisher":false}"#,
-            r#"{"codexIntegration":true,"planTiers":true}"#,
+            r#"{"planTiers":true,"authoring":true}"#,
             r#"{"masterPlan":true,"scribeOwnsMarkdown":true}"#,
         ])),
         prop::option::of(pick(&[r#"{"full":"bun check","fast":"bun run check:fast"}"#])),

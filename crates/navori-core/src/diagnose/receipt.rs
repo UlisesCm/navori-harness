@@ -380,13 +380,24 @@ pub(super) fn inspect(git: &Git<'_>, cwd: &str, target: &str, fetch: bool) -> St
     };
     let target_sha = git.run(&["rev-parse", &reference], false)?;
     let head_sha = git.run(&["rev-parse", "HEAD"], false)?;
-    if git.run(
+    let behind = || Stop::Message(format!("branch is behind {label}"));
+    // #2025: behind the target, the publish set is the change against the fork point, so the
+    // target's own new files are not phantom deletions; the target tip's advance is accepted only
+    // if it touched none of those paths (checked below).
+    let mut fork_point = None;
+    let base_ref = if git.run(
         &["rev-list", "--count", &format!("HEAD..{reference}")],
         false,
-    )? != "0"
+    )? == "0"
     {
-        return Err(Stop::Message(format!("branch is behind {label}")));
-    }
+        reference.clone()
+    } else {
+        let point = git
+            .run(&["merge-base", "HEAD", &reference], false)
+            .map_err(|_| behind())?;
+        fork_point = Some(point.clone());
+        point
+    };
     let mut raw = paths_from_nul(&git.run(
         &[
             "diff",
@@ -395,19 +406,12 @@ pub(super) fn inspect(git: &Git<'_>, cwd: &str, target: &str, fetch: bool) -> St
             "-z",
             "--no-ext-diff",
             "--no-textconv",
-            &reference,
+            &base_ref,
         ],
         true,
     )?);
     raw.extend(paths_from_nul(&git.run(
-        &[
-            "diff",
-            "--cached",
-            "--raw",
-            "--no-renames",
-            "-z",
-            &reference,
-        ],
+        &["diff", "--cached", "--raw", "--no-renames", "-z", &base_ref],
         true,
     )?));
     let regular = |mode: &str| mode == "100644" || mode == "100755";
@@ -433,7 +437,7 @@ pub(super) fn inspect(git: &Git<'_>, cwd: &str, target: &str, fetch: bool) -> St
             "-z",
             "--no-ext-diff",
             "--no-textconv",
-            &reference,
+            &base_ref,
         ],
         true,
     )?);
@@ -449,6 +453,32 @@ pub(super) fn inspect(git: &Git<'_>, cwd: &str, target: &str, fetch: bool) -> St
     paths.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     for path in &paths {
         validate_path(cwd, path)?;
+    }
+    if let Some(point) = &fork_point {
+        // Declared limit: a semantic clash without a shared file passes; the target's CI after the
+        // merge covers it, with an immediate revert if red.
+        let advanced = paths_from_nul(
+            &git.run(
+                &[
+                    "diff",
+                    "--name-only",
+                    "--no-renames",
+                    "-z",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    point,
+                    &reference,
+                ],
+                true,
+            )
+            .map_err(|_| behind())?,
+        );
+        if advanced
+            .iter()
+            .any(|p| paths.contains(p) || LOCKFILES.contains(&p.as_str()))
+        {
+            return Err(behind());
+        }
     }
     Ok(Inspected {
         target_sha,
@@ -702,6 +732,8 @@ pub(super) fn require_current_review(root: &StateRoot, options: &CheckOptions<'_
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
+
     use super::*;
 
     #[test]
@@ -711,6 +743,75 @@ mod tests {
         assert!(raw_record(":100644 10064 abc def M").is_none());
         assert!(raw_record(":100644 100644 abc DEF M").is_none());
         assert!(raw_record(":100644 100644 abc def m").is_none());
+    }
+
+    use crate::handoff::review_produce::test_repo::{DIR, Repo};
+    use crate::process::RealRunner;
+
+    /// `check_receipt` on the fixture with a receipt that covers its one PR file, `a.txt`.
+    fn receipt_check(repo: &Repo) -> ReceiptResult {
+        let blob = repo.git(&["hash-object", "a.txt"]);
+        let state = format!("{}/{DIR}", repo.cwd);
+        std::fs::write(
+            format!("{state}/receipt.txt"),
+            format!("# navori-receipt v1 feature=f\n{blob}  a.txt\n"),
+        )
+        .expect("receipt");
+        check_receipt(&CheckOptions {
+            cwd: &repo.cwd,
+            process_cwd: &repo.cwd,
+            feature: "f",
+            target: "main",
+            dir: DIR,
+            gate: "true",
+            include_consumed: false,
+            deadline: None,
+            current_content: None,
+            runner: &RealRunner,
+            env: &repo.env,
+        })
+        .expect("modeled")
+    }
+
+    #[test]
+    fn receipt_check_is_ok_on_a_branch_not_behind() {
+        let repo = Repo::new("receipt-level");
+        let result = receipt_check(&repo);
+        assert_eq!((result.status, result.error), ("ok", None));
+    }
+
+    // Divergence: base-advance-neutral
+    #[test]
+    fn receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr() {
+        let repo = Repo::new("receipt-behind");
+        repo.advance_dev("c.txt", "dev\n");
+        let result = receipt_check(&repo);
+        // Dev's new file is neither uncovered nor a phantom deletion.
+        assert_eq!(result.error, None);
+        assert_eq!((result.status, result.uncovered.len()), ("ok", 0));
+        assert!(result.drift.is_empty());
+    }
+
+    #[test]
+    fn receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr() {
+        let repo = Repo::new("receipt-overlap");
+        repo.advance_dev("a.txt", "dev edit\n");
+        let result = receipt_check(&repo);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("branch is behind origin/main")
+        );
+    }
+
+    #[test]
+    fn receipt_check_refuses_a_branch_behind_when_dev_changed_a_lockfile() {
+        let repo = Repo::new("receipt-lock");
+        repo.advance_dev("bun.lock", "lock2\n");
+        let result = receipt_check(&repo);
+        assert_eq!(
+            result.error.as_deref(),
+            Some("branch is behind origin/main")
+        );
     }
 
     #[test]

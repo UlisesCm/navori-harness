@@ -18,6 +18,13 @@ pub mod backup;
 pub mod cause;
 pub mod citty_args;
 pub(crate) mod clack;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: codex migrates after #2037/#2038/master land"
+)]
+pub mod codex;
+pub mod codex_approval;
 pub mod commands;
 pub mod configure;
 pub mod delegate;
@@ -40,6 +47,12 @@ pub mod init;
 pub(crate) mod init_wizard;
 pub mod journal;
 pub(crate) mod js_path;
+// legacy-cut P6: migrated after #2037/#2038/master land
+#[allow(
+    clippy::disallowed_methods,
+    reason = "legacy-cut P6: master migrates after #2037/#2038/master land"
+)]
+pub mod master;
 pub mod merge;
 pub mod migrations;
 pub mod model_advisor;
@@ -544,6 +557,46 @@ pub const NATIVE: &[NativeCommand] = &[
         path: &["workspace"],
         run: workspace::run_listed,
     },
+    NativeCommand {
+        path: &["master", "init"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "migrate"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "check"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "accept"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "reject"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master", "status"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["master"],
+        run: master::run_listed,
+    },
+    NativeCommand {
+        path: &["codex", "trust"],
+        run: codex::run_listed,
+    },
+    NativeCommand {
+        path: &["codex", "approval"],
+        run: codex::run_listed,
+    },
+    NativeCommand {
+        path: &["codex"],
+        run: codex::run_listed,
+    },
 ];
 
 /// The native command that runs `invocation` and the entry that selected it, or `None` to
@@ -595,7 +648,8 @@ pub fn run(args: &[OsString]) -> ExitCode {
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
     }
-    // A retired command (`audit`, `ticket`, `registry`, `workspace rename|set-default|show|delete`),
+    // A retired command (`audit`, `ticket`, `registry`, `workspace rename|set-default|show|delete`,
+    // `codex evaluation|profile|integration`),
     // with any argv, is answered here: before the manifest (no delegation to the TS, which would
     // still run it) and before stdin, notices and the update worker (no side effect at all).
     if retired::selects(args) {
@@ -605,6 +659,16 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // flag, a bad subcommand) can fall through the manifest to the TS.
     if argv::first_command(args).is_some_and(|command| command == "workspace") {
         return workspace::answer(args);
+    }
+    // Likewise `codex`: `trust` and `approval` are native, the rest of the group is retired or a
+    // usage error, and no argv of it reaches the TS.
+    if argv::first_command(args).is_some_and(|command| command == "codex") {
+        return codex::answer(args);
+    }
+    // `master` is native and answered whole too: its v1 subcommands are retired above, and any
+    // other argv (an unknown subcommand, a flag in front of the leaf) gets the group's own answer.
+    if argv::first_command(args).is_some_and(|command| command == "master") {
+        return master::answer(args);
     }
     // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
     if self_link::selects(args) {

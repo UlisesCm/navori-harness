@@ -114,10 +114,10 @@ fn citty(raw: &[String]) -> Option<Dispatched> {
                         canonical.push(format!("--{}", arg.name));
                         canonical.push(text.clone());
                     }
-                    (Kind::Boolean, Some(Value::Bool(true))) if !arg.default_true => {
+                    (Kind::Boolean, Some(Value::Bool(true))) if arg.default != Some(true) => {
                         canonical.push(format!("--{}", arg.name));
                     }
-                    (Kind::Boolean, Some(Value::Bool(false))) if arg.default_true => {
+                    (Kind::Boolean, Some(Value::Bool(false))) if arg.default == Some(true) => {
                         canonical.push(format!("--no-{}", arg.name));
                     }
                     _ => {}

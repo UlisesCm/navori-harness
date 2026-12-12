@@ -589,7 +589,7 @@ fn an_unmodeled_gate_foreign_prints_no_version_notice_but_delegated_commands_do(
         "{stderr}"
     );
     assert!(!stderr.contains("warning: delegating"), "{stderr}");
-    let other = delegated(&world, ts.as_os_str(), &["codex", "ls"])?;
+    let other = delegated(&world, ts.as_os_str(), &["tools", "rust-shadow"])?;
     assert_eq!(other.status.code(), Some(7));
     assert!(text(&other.stderr).contains("warning: delegating to TS navori 9.9.9"));
     Ok(())

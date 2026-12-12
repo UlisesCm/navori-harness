@@ -16,8 +16,7 @@
 - **The frozen TypeScript CLI** (`navori-legacy`, pinned in
   [packaging/legacy.json](../packaging/legacy.json)) ships inside the package as `legacy/`. It answers
   on platforms without a binary and for the **permanent delegation** of
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `master`, `codex`, `workspace`,
-  `ticket` and `registry`, and the interactive forms of `sync`, `remove`,
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): the interactive forms of `sync`, `remove`,
   `backup restore` and `migrations restore`. For now it also answers the **transitional
   delegation** of the same file (`TRANSITIONAL_DELEGATION`: commands and flags not ported yet). An
   invocation that matches no entry of [crates/ported.json](../crates/ported.json) is delegated too.
@@ -111,7 +110,7 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
     click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
     click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
     click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
@@ -139,8 +138,8 @@ flowchart LR
 
     click INIT "../crates/navori-cli/src/init.rs" "init"
     click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
     click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
@@ -148,11 +147,11 @@ flowchart LR
 
 The master plan (v2) is one page, `specs/_plan/PLAN.md`: a table of slices S<n> (actor -> outcome) plus decisions D<n>. `navori master init` creates it and turns on `harness.masterPlan`; the plan is Markdown prose, validated by structure.
 
-A slice is built on a `slice/S<n>-…` branch or marked `[S<n>]` in the PR title. `navori master check --incoming <ref> --base <branch>` is the WIP gate for the slices a PR brings: it reads `origin/<base>` (`--base` is required) and fails closed without fetch or on a shallow clone. `navori master status` (`--qa`, `--line`, `--json`) derives state from the plan and git, read-only.
+A slice is built on a `slice/S<n>-…` branch or marked `[S<n>]` in the PR title. `navori master check --incoming <ref> --base <branch>` is the WIP gate for the slices a PR brings: it reads `origin/<base>` (`--base` is required) and fails closed without fetch or on a shallow clone (in CI, check out with `fetch-depth: 0`). `navori master status` (`--qa`, `--line`, `--json`) derives state from the plan and git, read-only.
 
-Acceptance belongs to the user: `navori master accept|reject S<n>|D<n> --approved-by user` records the verdict on the `navori/acceptance` branch (`reject` needs `--notes`, an open task). The `master-accept-confirm` hook asks a human to confirm and covers direct writes to that branch; an agent cannot approve itself.
+Acceptance belongs to the user: `navori master accept|reject S<n>|D<n> --approved-by user` records the verdict on the `navori/acceptance` branch (`reject` needs `--notes`, an open task). The `master-accept-confirm` hook asks a human to confirm and covers direct writes to that branch; an agent cannot approve itself. A verdict's `by: "user"` is plain text on that branch, not a signature: the guarantee is the confirmation hook plus server-side protection of `navori/acceptance`.
 
-**v1 is read-only.** The stage flow (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`) exits 1 and points to `navori master migrate`, which prints the v2 plan from a v1 stage (dry-run) or writes it with `--write`; closed stages stay readable.
+**v1 is retired.** `navori master` is native and v2-only. The stage subcommands (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) exit 1 and point to `navori master migrate`, which prints the v2 plan from an open v1 stage (dry-run) or writes it with `--write`; the v1 files stay on disk untouched.
 
 ### 4.1 Specs in deliveries — `navori spec classify` and `check`
 
@@ -188,7 +187,7 @@ A complete managed file (agent, skill, hook, plugin script, `AGENTS.md`, etc.) e
 - **`sync --json`** adds `acceptNewFiles` and, per conflict, `resolvable` (`bulk` | `none`), never `basis` or content. It reports the post-resolution state: resolved files leave `conflicts[]` and `targets[].skipped`, and enter `written`/`backups`.
 - **`resolution` and `markerlessResolution`:** a file retaining its complete marker has `resolution` (bulk-resolvable). One with no `navori:managed` text (plugin scripts that #1242 does not adopt, `foreign` assets) has `markerlessResolution`: complete-file replacement available only with `--interactive`, using a fresh render (`existingContent` null, #637), a neutral warning, default “keep,” and backup under `~/.navori/backups` (30 days; `navori backup restore`). Bulk flags (`--accept-new-files`, `--yes`, `--json`, `--dry-run`) never read it: `resolvable` stays `none` and the JSON shape does not change; without an interactive answer, a `sync.markerlessFilesInteractiveOnly` warning appears. A partial marker or a mention of `navori:managed` in a comment has neither field: resolve manually, move it aside, and run `navori render --apply`.
 
-See [sync.ts](../packages/cli/src/commands/sync.ts) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
+See [sync.rs](../crates/navori-core/src/sync.rs) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
 
 ## 6. Claude Code permission modes — reference table
 

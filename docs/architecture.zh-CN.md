@@ -12,8 +12,7 @@
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
 - **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
   以 `legacy/` 随包发布。它负责无二进制的平台，以及
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`master`、`codex`、
-  `workspace`、`ticket` 与 `registry`，以及 `sync`、`remove`、`backup restore`
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`sync`、`remove`、`backup restore`
   和 `migrations restore` 的交互形式。目前它还负责同一文件中的**过渡委托**
   （`TRANSITIONAL_DELEGATION`：尚未移植的命令和标志）。与 [crates/ported.json](../crates/ported.json)
   中任何条目都不匹配的调用也会被委托。
@@ -104,7 +103,7 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
     click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
     click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
     click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
@@ -132,8 +131,8 @@ flowchart LR
 
     click INIT "../crates/navori-cli/src/init.rs" "init"
     click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
     click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
@@ -141,11 +140,11 @@ flowchart LR
 
 v2 计划是一页 `specs/_plan/PLAN.md`：slice S<n>（actor -> 结果）表加决策 D<n>；`navori master init` 创建它并启用 `harness.masterPlan`。计划是 Markdown prose，按结构验证。
 
-slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`；`navori master check --incoming <ref> --base <branch>` 是 PR 所带 slice 的 WIP 门禁，读取 `origin/<base>`（`--base` 必填），无 fetch 或浅克隆时按失败处理；`navori master status`（`--qa`、`--line`、`--json`）从计划和 git 派生状态，只读。
+slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`；`navori master check --incoming <ref> --base <branch>` 是 PR 所带 slice 的 WIP 门禁，读取 `origin/<base>`（`--base` 必填），无 fetch 或浅克隆时按失败处理（在 CI 中请以 `fetch-depth: 0` 检出）；`navori master status`（`--qa`、`--line`、`--json`）从计划和 git 派生状态，只读。
 
-验收属于用户：`navori master accept|reject S<n>|D<n> --approved-by user` 在 `navori/acceptance` 分支记录结论（`reject` 需要 `--notes`，即未完成任务）；`master-accept-confirm` 钩子要求人类确认，并覆盖对该分支的直接写入。agent 无法自我批准。
+验收属于用户：`navori master accept|reject S<n>|D<n> --approved-by user` 在 `navori/acceptance` 分支记录结论（`reject` 需要 `--notes`，即未完成任务）；`master-accept-confirm` 钩子要求人类确认，并覆盖对该分支的直接写入。agent 无法自我批准。结论中的 `by: "user"` 只是该分支中的纯文本，不是签名：真正的保障是确认钩子加上服务器端对 `navori/acceptance` 的保护。
 
-**v1 为只读。** 阶段流程（`mode`、`ux`、`advance`、`part`、`close`、`delivery-*`）以 1 退出并指向 `navori master migrate`，它可从 v1 阶段打印 v2 计划（dry-run）或用 `--write` 写入；已关闭阶段仍可读取。
+**v1 已退役。** `navori master` 为原生实现且仅支持 v2。阶段子命令（`mode`、`ux`、`advance`、`part`、`close`、`delivery-*`、`template`）以 1 退出并指向 `navori master migrate`，它可从未关闭的 v1 阶段打印 v2 计划（dry-run）或用 `--write` 写入；v1 文件原样保留在磁盘上。
 
 ### 4.1 按 delivery 交付 specs — `navori spec classify` 和 `check`
 
@@ -181,7 +180,7 @@ slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`�
 - **`sync --json`** 添加 `acceptNewFiles`，并为每个冲突添加 `resolvable`（`bulk` | `none`），绝不会包含 `basis` 或内容。它报告解决后的状态：已解决文件会从 `conflicts[]` 和 `targets[].skipped` 移出，并进入 `written`/`backups`。
 - **`resolution` 和 `markerlessResolution`：**保留完整 marker 的文件会有 `resolution`（可批量解决）。完全没有 `navori:managed` 文本的文件（#1242 未接管的 plugin scripts、`foreign` 资源）会有 `markerlessResolution`：只能通过 `--interactive` 替换整个文件，使用新鲜 render（`existingContent` 为 null，#637），给出中性警告，默认选择“保留”，并备份到 `~/.navori/backups`（保留 30 天；`navori backup restore`）。批量 flags（`--accept-new-files`、`--yes`、`--json`、`--dry-run`）从不读取它：`resolvable` 仍为 `none`，JSON 结构不变；没有交互回答时会显示 `sync.markerlessFilesInteractiveOnly`。部分 marker 或注释中的 `navori:managed` 字样都不产生这两个字段：需手动解决、将文件移到一旁，再运行 `navori render --apply`。
 
-参见 [sync.ts](../packages/cli/src/commands/sync.ts) 和 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts)。
+参见 [sync.rs](../crates/navori-core/src/sync.rs) 和 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts)。
 
 ## 6. Claude Code 权限模式 — 参考表
 

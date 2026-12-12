@@ -1,6 +1,5 @@
 import { defineConfig } from "tsdown";
 import { bundleCommentsPlugin } from "./scripts/bundle-comments.ts";
-import { bundleRenderDataPlugin } from "./scripts/bundle-render-data.ts";
 
 // Migrated from tsup in #890. Code splitting is on (spec 0055 R14): `src/cli.ts` loads each
 // subcommand through `import()`, so every command becomes a chunk. `chunkFileNames` has no
@@ -17,7 +16,7 @@ export default defineConfig({
   deps: { alwaysBundle: [/./] },
   banner: ({ fileName }: { fileName: string }): string =>
     fileName === "index.js" ? "#!/usr/bin/env node" : "",
-  plugins: [bundleRenderDataPlugin(), bundleCommentsPlugin()],
+  plugins: [bundleCommentsPlugin()],
   outputOptions: {
     entryFileNames: "index.js",
     chunkFileNames: "[name].js",

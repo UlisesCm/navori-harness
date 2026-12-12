@@ -26,7 +26,6 @@ enum When {
     VerifyOnStop,
     MasterPlan,
     PlanTiers,
-    CodexIntegration,
 }
 
 /// One row of `CODEX_HOOK_REGISTRATIONS` that registers.
@@ -225,16 +224,10 @@ static REGISTRATIONS: &[Registration] = &[
         "navori: engram-write-guard",
     )
     .late(),
-    row(
-        "model-advisor",
-        "PreToolUse",
-        Some("^(Agent|spawn_agent|collaborationspawn_agent)$"),
-        15,
-        "navori: future child profile",
-    )
-    .args("codex-pretool-profile")
-    .when(When::CodexIntegration)
-    .late(),
+    // Retired: the `codex-pretool-profile` row (`model-advisor`, PreToolUse, `harness.codexIntegration`)
+    // sat here, last of its event. Codex keys trust by position within an event, so a row is only
+    // ever removed from the END of its event: removing any other would re-key (and untrust) every
+    // row after it. Do not insert new PreToolUse rows before the end without that in mind either.
 ];
 
 /// `ResolvedCodexHook` for a core hook.
@@ -265,14 +258,13 @@ fn applies(when: When, config: &JsValue) -> bool {
     let at = |section: &str, key: &str| get(config, section).and_then(|s| get(s, key));
     match when {
         When::Always => true,
-        When::Hook(id) => is_hook_enabled(config, id, None),
+        When::Hook(id) => is_hook_enabled(config, id),
         When::ModelAdvisor => at("hooks", "modelAdvisor") == Some(&JsValue::Bool(true)),
         When::QualityGateFast => at("qualityGate", "fast").is_some_and(truthy),
         When::ScribeOwnsMarkdown => at("harness", "scribeOwnsMarkdown").is_some_and(truthy),
         When::VerifyOnStop => at("hooks", "verifyOnStop").is_some_and(truthy),
         When::MasterPlan => at("harness", "masterPlan").is_some_and(truthy),
         When::PlanTiers => at("harness", "planTiers").is_some_and(truthy),
-        When::CodexIntegration => at("harness", "codexIntegration") == Some(&JsValue::Bool(true)),
     }
 }
 

@@ -489,22 +489,13 @@ describe("architect never issues a verdict nor decomposes and stays under 700 wo
     expect(parsed.frontmatter.description).toMatch(/what to build and why/i);
   });
 
-  it("uses web sources for expiring facts and writes master-plan artifacts", () => {
+  it("uses web sources for expiring facts and cites official documentation", () => {
     const tools = (parsed.frontmatter.tools ?? "").split(",").map((tool) => tool.trim());
     expect(tools).toContain("WebFetch");
     expect(tools).toContain("WebSearch");
     expect(managed).toContain("[SIN VERIFICAR]");
-    expect(managed).toContain("<etapa>/plans/plan<n>.md");
     expect(managed).toMatch(/documentaci[oó]n oficial/i);
     expect(managed).toMatch(/fecha de consulta/i);
-  });
-});
-
-// Covers: R14
-describe("scout master-plan map contract (spec 0034 T15)", () => {
-  it("writes the named master-plan codebase map", () => {
-    const body = readAgent("scout");
-    expect(body).toContain("context/CODEBASE.md");
   });
 });
 

@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "d7fae5a26df352b9a1e1ea7306c55fdec344a8abec8b58df61a2395e9b319b40"
+    "hash": "8b6a3afe0e2d97a925025f7ba18046e6c7bd70765184cc4e5bbbd82f9260c6fc"
   },
   "schemaVersion": 2,
   "agents": [
@@ -189,18 +189,8 @@
       "Bash(engram import *)",
       "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
-      "Bash(navori master mode:*)",
-      "Bash(navori master ux:*)",
-      "Bash(navori master advance:*)",
-      "Bash(navori master part:*)",
-      "Bash(navori master close:*)",
-      "Bash(navori master delivery-baseline:*)",
-      "Bash(navori master delivery-queue:*)",
-      "Bash(navori master delivery-criterion:*)",
-      "Bash(navori master delivery-review:*)",
-      "Bash(navori master delivery-decision:*)",
-      "Bash(navori master delivery-publication:*)",
-      "Bash(navori master delivery-revoke:*)",
+      "Bash(navori master accept:*)",
+      "Bash(navori master reject:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
       "Bash(navori codex trust:*)",

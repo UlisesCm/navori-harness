@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeConfig } from "../config/config.ts";
 import { checkReceipt, signReceipt } from "../diagnose/receipt.ts";
 import { resolveStateRoot, writeStateFileAtomic } from "../primitives/state-root.ts";
-import { runRender } from "../../commands/render.ts";
+import { renderWithRust } from "../../__tests__/helpers/frozen-cli.ts";
 import { NavoriConfigSchema } from "../config/schema.ts";
 
 const temporary: string[] = [];
@@ -65,8 +65,8 @@ describe("Spec 0036 engine-neutral state integration", () => {
     });
     writeConfig(join(main, "navori.config.json"), config);
     writeConfig(join(linked, "navori.config.json"), config);
-    expect(runRender(main, { dryRun: false }).ok).toBe(true);
-    expect(runRender(linked, { dryRun: false }).ok).toBe(true);
+    expect(renderWithRust(main).json.ok).toBe(true);
+    expect(renderWithRust(linked).json.ok).toBe(true);
 
     for (const cwd of [main, linked]) {
       const claude = readFileSync(join(cwd, ".claude/agents/implementer.md"), "utf8");
@@ -165,13 +165,11 @@ describe("Spec 0036 engine-neutral state integration", () => {
     expect(readFileSync(oldStamp, "utf8")).toBe("#notified\n");
 
     expect(git(main, "ls-files", "--others", "--exclude-standard")).not.toContain(".navori/state/");
-    const preview = runRender(main, { dryRun: true });
-    expect(preview.ok).toBe(true);
-    expect(JSON.stringify(preview.entries)).not.toContain(
-      ".navori/state/handoffs/workplan_demo.json",
-    );
-    expect(runRender(main, { dryRun: false }).ok).toBe(true);
-    expect(runRender(linked, { dryRun: false }).ok).toBe(true);
+    const preview = renderWithRust(main, []);
+    expect(preview.json.ok).toBe(true);
+    expect(preview.stdout).not.toContain(".navori/state/handoffs/workplan_demo.json");
+    expect(renderWithRust(main).json.ok).toBe(true);
+    expect(renderWithRust(linked).json.ok).toBe(true);
     expect(readFileSync(join(main, ".claude/progress/workplan_old.json"), "utf8")).toBe("{}\n");
     expect(readFileSync(join(main, ".codex/progress/impl_old.json"), "utf8")).toBe("{}\n");
     expect(readFileSync(oldStamp, "utf8")).toBe("#notified\n");

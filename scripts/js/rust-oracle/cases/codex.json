@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "cases": [
+    {"id":"codex:group-no-command","fixture":"empty","args":["codex"],"native":true,"mask":["version"]},
+    {"id":"codex:group-help","fixture":"empty","args":["codex","--help"],"native":true,"mask":["version"]},
+    {"id":"codex:group-unknown","fixture":"empty","args":["codex","nope"],"native":true,"mask":["version"]},
+    {"id":"codex:trust-help","fixture":"empty","args":["codex","trust","--help"],"native":true},
+    {"id":"codex:approval-help","fixture":"empty","args":["codex","approval","--help"],"native":true},
+    {"id":"codex:trust-no-config","fixture":"empty","args":["codex","trust"],"native":true},
+    {"id":"codex:trust-no-engine","fixture":"claude-en","args":["codex","trust","--yes"],"native":true},
+    {"id":"codex:trust-invalid-config","fixture":"empty","args":["codex","trust","--yes"],"native":true,"files":{"navori.config.json":"{ not json"}},
+    {"id":"codex:trust-not-rendered","fixture":"codex","args":["codex","trust","--yes"],"native":true},
+    {"id":"codex:trust-non-interactive","fixture":"codex-untrusted","args":["codex","trust"],"native":true},
+    {"id":"codex:approval-no-operation","fixture":"empty","args":["codex","approval"],"native":true},
+    {"id":"codex:approval-unknown-operation","fixture":"empty","args":["codex","approval","bogus"],"native":true},
+    {"id":"codex:approval-request-broken-json","fixture":"empty","args":["codex","approval","request"],"stdin":"{not json","native":true},
+    {"id":"codex:approval-request-empty","fixture":"empty","args":["codex","approval","request"],"native":true},
+    {"id":"codex:approval-relay-bad-id","fixture":"empty","args":["codex","approval","relay","not-a-uuid"],"native":true},
+    {"id":"codex:approval-relay-stale","fixture":"empty","args":["codex","approval","relay","0b6a3c1e-2f4d-4a5b-8c7d-9e0f1a2b3c4d"],"native":true}
+  ]
+}

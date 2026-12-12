@@ -87,10 +87,10 @@ fn config() -> impl Strategy<Value = Value> {
             )),
             pick(vec!["luna", "gpt-6-custom", ""]),
         ),
-        (flag(), flag(), flag(), flag(), flag(), flag()),
+        (flag(), flag(), flag(), flag(), flag()),
     )
         .prop_map(
-            |((tier, effort, profile, map), (fast, scribe, master, tiers, codex, stop))| {
+            |((tier, effort, profile, map), (fast, scribe, master, tiers, stop))| {
                 let mut models = serde_json::Map::new();
                 insert(&mut models, "orchestrator", tier);
                 if let Some(map) = map {
@@ -127,7 +127,6 @@ fn config() -> impl Strategy<Value = Value> {
                 insert(&mut harness, "scribeOwnsMarkdown", scribe);
                 insert(&mut harness, "masterPlan", master);
                 insert(&mut harness, "planTiers", tiers);
-                insert(&mut harness, "codexIntegration", codex);
                 config.insert("harness".to_owned(), Value::Object(harness));
                 let mut hooks = serde_json::Map::new();
                 insert(&mut hooks, "verifyOnStop", stop);

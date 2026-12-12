@@ -23,7 +23,7 @@ const INIT: Command = Command {
             "render",
             "Render CLAUDE.md after writing config. Disable with --no-render.",
         )
-        .default_true(),
+        .default_bool(true),
         Arg::string(
             "workspace",
             "Workspace to inherit defaults from (must exist via 'workspace init')",

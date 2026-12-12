@@ -157,18 +157,14 @@ pub const GATED_HOOK_IDS: [&str; 5] = [
 ];
 
 /// `isHookEnabled` (`harness-plan.ts:124-142`, `GATED_HOOK_PREDICATES`): whether hook `id` is
-/// written for `config`; ungated hooks always are. `model-advisor` also stays for Codex with
-/// `harness.codexIntegration`.
+/// written for `config`; ungated hooks always are.
 #[must_use]
-pub fn is_hook_enabled(config: &JsValue, id: &str, engine: Option<&str>) -> bool {
+pub fn is_hook_enabled(config: &JsValue, id: &str) -> bool {
     match id {
         "implementer-no-markdown" => is_true(config, "harness", "scribeOwnsMarkdown"),
         "master-plan-context" | "master-accept-confirm" => is_true(config, "harness", "masterPlan"),
         "routing-watch" => is_true(config, "harness", "planTiers"),
-        "model-advisor" => {
-            is_true(config, "hooks", "modelAdvisor")
-                || (engine == Some("codex") && is_true(config, "harness", "codexIntegration"))
-        }
+        "model-advisor" => is_true(config, "hooks", "modelAdvisor"),
         _ => true,
     }
 }
@@ -483,7 +479,7 @@ pub fn resolve_harness_plan(
     }
     plan.hooks = hooks
         .into_iter()
-        .filter(|id| is_hook_enabled(config, id, engine))
+        .filter(|id| is_hook_enabled(config, id))
         .map(|id| {
             let managed = if id == "quality-gate-pre-commit" {
                 "qg-pre-commit-base".to_owned()
@@ -519,7 +515,7 @@ mod tests {
         let mut gated: Vec<&str> = assets::under(HOOKS)
             .filter_map(|(path, _)| path.strip_prefix(HOOKS)?.strip_suffix(".sh"))
             .filter(|id| !id.contains('/'))
-            .filter(|id| !is_hook_enabled(&JsValue::Null, id, None))
+            .filter(|id| !is_hook_enabled(&JsValue::Null, id))
             .collect();
         gated.sort_unstable();
         let mut listed = GATED_HOOK_IDS.to_vec();
@@ -529,10 +525,7 @@ mod tests {
             r#"{"harness":{"scribeOwnsMarkdown":true,"masterPlan":true,"planTiers":true},"hooks":{"modelAdvisor":true}}"#,
         );
         for id in GATED_HOOK_IDS {
-            assert!(
-                is_hook_enabled(&on, id, None),
-                "{id} is off with every opt-in"
-            );
+            assert!(is_hook_enabled(&on, id), "{id} is off with every opt-in");
         }
     }
 

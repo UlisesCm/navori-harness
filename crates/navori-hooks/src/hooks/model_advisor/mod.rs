@@ -2,8 +2,8 @@
 //!
 //! The decision is the script's shell guards plus its `node` block, ported over [`Host`]. The
 //! scratchpad writes (the state file and the sentinels) come after every read and print nothing,
-//! so a shadow host skips them and the whole decision is compared. `codex-pretool-profile` and
-//! any unknown mode defer before stdin (D31).
+//! so a shadow host skips them and the whole decision is compared. Any unknown mode (the retired
+//! `codex-pretool-profile` included) defers before stdin (D31).
 
 use std::ffi::OsString;
 use std::sync::LazyLock;
@@ -15,8 +15,8 @@ use crate::runner::{Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
 
 /// The host phase for the mode in `$1`, or `None` when the call must defer to the shell
-/// before stdin: `codex-pretool-profile` runs `navori codex profile hook`, which this phase does
-/// not port (D31), and an unknown mode is never guessed.
+/// before stdin: an unknown mode is never guessed (`codex-pretool-profile`, retired with
+/// `navori codex profile`, is one).
 #[must_use]
 pub fn phase(args: &[OsString]) -> Option<&'static str> {
     let [mode] = args else {
