@@ -45,10 +45,12 @@ const INIT: CommandDef = leaf("init", "Create the Dominio store for a workspace"
 const LIST: CommandDef = leaf("list", "List the Dominio entries of a workspace");
 const REINDEX: CommandDef = leaf("reindex", "Rebuild DOMINIO.md from the entry files");
 const DOCTOR: CommandDef = leaf("doctor", "Validate a workspace's Dominio (warnings only)");
-pub(crate) const INJECT: CommandDef = leaf(
-    "inject",
-    "Emit the workspace Dominio index for the SessionStart hook (dominio inject)",
-);
+pub(crate) const INJECT: CommandDef = CommandDef {
+    name: "inject",
+    description: "Emit the workspace Dominio index for the SessionStart hook",
+    args: &[],
+    sub_commands: &[],
+};
 const SHOW: CommandDef = CommandDef {
     name: "show",
     description: "Print a Dominio entry",
