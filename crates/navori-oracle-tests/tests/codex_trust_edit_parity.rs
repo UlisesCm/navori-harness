@@ -441,13 +441,11 @@ fn the_order_between_events_is_the_declared_difference() {
 /// clear of those inputs.
 #[test]
 fn the_cli_level_differences_are_declared() {
-    for id in [
-        "codex-trust-enter-is-no",
-        "codex-trust-symlinked-global-written-through",
-        "codex-trust-aborts-instead-of-guessing",
-        "codex-retired-subcommands",
-        "codex-approval-deadline-in-process",
-    ] {
-        assert!(support::declared(id), "{id}");
-    }
+    assert!(support::declared("codex-trust-enter-is-no"));
+    let through = support::declared("codex-trust-symlinked-global-written-through");
+    assert!(through);
+    assert!(support::declared("codex-trust-no-cwd-exits-1"));
+    assert!(support::declared("codex-trust-aborts-instead-of-guessing"));
+    assert!(support::declared("codex-retired-subcommands"));
+    assert!(support::declared("codex-approval-deadline-in-process"));
 }
