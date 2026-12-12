@@ -12,7 +12,7 @@ disallowed-methods = [
     { path = "std::fs::copy", reason = "use navori_core::fs_write::copy" },
     { path = "std::fs::set_permissions", reason = "use navori_core::fs_write::set_permissions" },
     { path = "std::fs::hard_link", reason = "use navori_core::fs_write::hard_link" },
-    { path = "std::os::unix::fs::symlink", reason = "use navori_core::fs_write::symlink" },
+    { path = "std::os::unix::fs::symlink", reason = "no production symlinks: add an fs_write helper backed by platform if one is needed" },
     { path = "std::fs::File::create", reason = "use navori_core::fs_write::create" },
     { path = "std::fs::File::create_new", reason = "use navori_core::fs_write::create_new" },
     { path = "std::fs::File::set_permissions", reason = "mutate through navori_core::fs_write" },

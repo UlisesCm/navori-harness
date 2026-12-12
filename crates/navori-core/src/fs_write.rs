@@ -120,15 +120,6 @@ pub fn hard_link<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Re
     std::fs::hard_link(original, link)
 }
 
-/// `std::os::unix::fs::symlink`.
-///
-/// # Errors
-/// As `std::os::unix::fs::symlink`.
-pub fn symlink<P: AsRef<Path>, Q: AsRef<Path>>(original: P, link: Q) -> io::Result<()> {
-    mark();
-    std::os::unix::fs::symlink(original, link)
-}
-
 /// `File::create`.
 ///
 /// # Errors
