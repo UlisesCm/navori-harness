@@ -19,99 +19,139 @@ use navori_core::js_json::JsValue;
 /// Exit code of an unmodeled cause (same number as "no TS to delegate to").
 pub const EXIT_UNMODELED: u8 = 69;
 
-/// A stable reason id. `as_str` is kebab-case and never changes once released.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CauseId {
-    /// `navori.config.json` is not valid (JSON, retired key or schema). Refused.
-    ConfigInvalid,
-    /// `navori.config.json` exists but cannot be read. Refused.
-    ConfigUnreadable,
-    /// `navori.config.json` is not UTF-8: Node would decode it lossily. Unmodeled.
-    ConfigEncoding,
-    /// A relative `CODEX_HOME`: the codex trust state cannot be located. Refused.
-    CodexHomeRelative,
-    /// A config value of a shape the report does not model (engines, name, preset, progress dir).
-    DoctorConfigShape,
-    /// A config the doctor port does not model (`engines` is not an array of strings).
-    DoctorConfigUnmodeled,
-    /// A master plan registry under the specs directory (`masterPlan` entries).
-    DoctorMasterRegistry,
-    /// An enabled plugin the loader does not model (a plugin id or value it cannot load).
-    DoctorPluginLoad,
-    /// The health verdict stopped: a Codex scan that cannot be read, a plugin that declares hooks,
-    /// a machine `config.toml` the two TOML parsers might read differently, unreadable settings.
-    DoctorHealthVerdict,
-    /// The managed-block scans (markers, drift, order, malformed markers).
-    DoctorManagedScans,
-    /// The per-repo scans of `doctor_local` (agents, retired assets, mcp, monorepo, presets).
-    DoctorLocalScans,
-    /// The per-machine and tool scans of `doctor_machine`.
-    DoctorMachineScans,
-    /// The repo asset scans of `doctor_assets` (gates, skills, ignore files, hygiene, budgets).
-    DoctorAssetScans,
-    /// The workspace scans (drift, links, dead repos, a workspace path that is a file).
-    DoctorWorkspaceScans,
-    /// The git-derived scans (distribution, hygiene) and the registry/backup locations.
-    DoctorGitScans,
-    /// The user-scope scans (global layer leftovers, foreign harness).
-    DoctorUserScopeScans,
-    /// `modelProfileProvenance` is not ported yet.
-    DoctorModelProfileProvenance,
-    /// `engineInventory` is not ported yet.
-    DoctorEngineInventory,
-    /// `engineEvidence` is not ported yet.
-    DoctorEngineEvidence,
+/// Declares [`CauseId`], its `ALL` list and `as_str` from one table, so a variant, its id and its
+/// place in the snapshot cannot drift apart.
+macro_rules! causes {
+    ($($(#[$doc:meta])* $variant:ident => $id:literal,)+) => {
+        /// A stable reason id. `as_str` is kebab-case and never changes once released.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum CauseId {
+            $($(#[$doc])* $variant,)+
+        }
+
+        impl CauseId {
+            /// Every id, in declaration order; the contract test snapshots it.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// The stable kebab-case id.
+            #[must_use]
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $id,)+
+                }
+            }
+        }
+    };
 }
 
-impl CauseId {
-    /// Every id, in declaration order; the contract test snapshots it.
-    pub const ALL: &'static [Self] = &[
-        Self::ConfigInvalid,
-        Self::ConfigUnreadable,
-        Self::ConfigEncoding,
-        Self::CodexHomeRelative,
-        Self::DoctorConfigShape,
-        Self::DoctorConfigUnmodeled,
-        Self::DoctorMasterRegistry,
-        Self::DoctorPluginLoad,
-        Self::DoctorHealthVerdict,
-        Self::DoctorManagedScans,
-        Self::DoctorLocalScans,
-        Self::DoctorMachineScans,
-        Self::DoctorAssetScans,
-        Self::DoctorWorkspaceScans,
-        Self::DoctorGitScans,
-        Self::DoctorUserScopeScans,
-        Self::DoctorModelProfileProvenance,
-        Self::DoctorEngineInventory,
-        Self::DoctorEngineEvidence,
-    ];
-
-    /// The stable kebab-case id.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::ConfigInvalid => "config-invalid",
-            Self::ConfigUnreadable => "config-unreadable",
-            Self::ConfigEncoding => "config-encoding",
-            Self::CodexHomeRelative => "codex-home-relative",
-            Self::DoctorConfigShape => "doctor-config-shape",
-            Self::DoctorConfigUnmodeled => "doctor-config-unmodeled",
-            Self::DoctorMasterRegistry => "doctor-master-registry",
-            Self::DoctorPluginLoad => "doctor-plugin-load",
-            Self::DoctorHealthVerdict => "doctor-health-verdict",
-            Self::DoctorManagedScans => "doctor-managed-scans",
-            Self::DoctorLocalScans => "doctor-local-scans",
-            Self::DoctorMachineScans => "doctor-machine-scans",
-            Self::DoctorAssetScans => "doctor-asset-scans",
-            Self::DoctorWorkspaceScans => "doctor-workspace-scans",
-            Self::DoctorGitScans => "doctor-git-scans",
-            Self::DoctorUserScopeScans => "doctor-user-scope-scans",
-            Self::DoctorModelProfileProvenance => "doctor-model-profile-provenance",
-            Self::DoctorEngineInventory => "doctor-engine-inventory",
-            Self::DoctorEngineEvidence => "doctor-engine-evidence",
-        }
-    }
+causes! {
+    /// `navori.config.json` is not valid (JSON, retired key or schema). Refused.
+    ConfigInvalid => "config-invalid",
+    /// `navori.config.json` exists but cannot be read. Refused.
+    ConfigUnreadable => "config-unreadable",
+    /// `navori.config.json` is not UTF-8: Node would decode it lossily. Unmodeled.
+    ConfigEncoding => "config-encoding",
+    /// A relative `CODEX_HOME`: the codex trust state cannot be located. Refused.
+    CodexHomeRelative => "codex-home-relative",
+    /// A config value of a shape the report does not model (engines, name, preset, progress dir).
+    DoctorConfigShape => "doctor-config-shape",
+    /// A config the doctor port does not model (`engines` is not an array of strings).
+    DoctorConfigUnmodeled => "doctor-config-unmodeled",
+    /// A master plan registry under the specs directory (`masterPlan` entries).
+    DoctorMasterRegistry => "doctor-master-registry",
+    /// An enabled plugin the loader does not model (a plugin id or value it cannot load).
+    DoctorPluginLoad => "doctor-plugin-load",
+    /// The health verdict stopped: a Codex scan that cannot be read, a plugin that declares hooks,
+    /// a machine `config.toml` the two TOML parsers might read differently, unreadable settings.
+    DoctorHealthVerdict => "doctor-health-verdict",
+    /// The managed-block scans (markers, drift, order, malformed markers).
+    DoctorManagedScans => "doctor-managed-scans",
+    /// The per-repo scans of `doctor_local` (agents, retired assets, mcp, monorepo, presets).
+    DoctorLocalScans => "doctor-local-scans",
+    /// The per-machine and tool scans of `doctor_machine`.
+    DoctorMachineScans => "doctor-machine-scans",
+    /// The repo asset scans of `doctor_assets` (gates, skills, ignore files, hygiene, budgets).
+    DoctorAssetScans => "doctor-asset-scans",
+    /// The workspace scans (drift, links, dead repos, a workspace path that is a file).
+    DoctorWorkspaceScans => "doctor-workspace-scans",
+    /// The git-derived scans (distribution, hygiene) and the registry/backup locations.
+    DoctorGitScans => "doctor-git-scans",
+    /// The user-scope scans (global layer leftovers, foreign harness).
+    DoctorUserScopeScans => "doctor-user-scope-scans",
+    /// `modelProfileProvenance` is not ported yet.
+    DoctorModelProfileProvenance => "doctor-model-profile-provenance",
+    /// `engineInventory` is not ported yet.
+    DoctorEngineInventory => "doctor-engine-inventory",
+    /// `engineEvidence` is not ported yet.
+    DoctorEngineEvidence => "doctor-engine-evidence",
+    /// `doctor` (text) with an argv shape citty could read differently (a positional, `--`, a
+    /// non-UTF-8 argument, an unknown flag) or no readable working directory.
+    DoctorTextArgs => "doctor-text-args",
+    /// `doctor` (text) stopped in a scan or a note this version cannot print as the report does
+    /// (see `doctor.rs`); `doctor --json` names the scan instead.
+    DoctorText => "doctor-text",
+    /// `gate` with a flag before the kind (or any flag after an unknown one). Refused, usage.
+    GateUsage => "gate-usage",
+    /// `gate fast|full` with an argv shape or option this version does not read.
+    GateArgs => "gate-args",
+    /// `gate <kind>` reached through the `gate` node itself, whose flags the manifest does not admit.
+    GateRouting => "gate-routing",
+    /// `gate fast|full` stopped inside the run (config, lock, cache or command shape).
+    GateRun => "gate-run",
+    /// `gate full --review-*` stopped inside the review-bound run.
+    GateReview => "gate-review",
+    /// `plan gate` with an argv this version does not read. A hook: denied, never 69.
+    PlanGateArgs => "plan-gate-args",
+    /// `plan gate` could not read stdin. A hook: denied, never 69.
+    PlanGateStdin => "plan-gate-stdin",
+    /// `plan gate` read a payload whose verdict this version cannot reproduce. A hook: denied.
+    PlanGateUnevaluable => "plan-gate-unevaluable",
+    /// `plan` alone, `plan --help` or an unknown subcommand shape.
+    PlanGroup => "plan-group",
+    /// `plan classify` with an argv, request or config this version does not read.
+    PlanClassify => "plan-classify",
+    /// `plan check` with an argv or artifact this version does not read.
+    PlanCheck => "plan-check",
+    /// `plan render` with an argv or workplan this version does not read.
+    PlanRender => "plan-render",
+    /// `plan update` with an argv or workplan this version does not read.
+    PlanUpdate => "plan-update",
+    /// `plan escalation-reset` with an argv or state this version does not read.
+    PlanEscalationReset => "plan-escalation-reset",
+    /// `plan acknowledge` with an argv or state this version does not read.
+    PlanAcknowledge => "plan-acknowledge",
+    /// `plan acknowledge` whose front matter this version does not read.
+    PlanAcknowledgeFront => "plan-acknowledge-front",
+    /// `plan resume` with an argv or state this version does not read.
+    PlanResume => "plan-resume",
+    /// `handoff` alone, `handoff --help` or an unknown subcommand shape.
+    HandoffGroup => "handoff-group",
+    /// `handoff check` with an argv or artifact this version does not read.
+    HandoffCheck => "handoff-check",
+    /// `handoff render` with an argv or artifact this version does not read.
+    HandoffRender => "handoff-render",
+    /// `handoff log-review` with an argv or evidence this version does not read.
+    HandoffLogReview => "handoff-log-review",
+    /// `handoff attest` with an argv or evidence this version does not read.
+    HandoffAttest => "handoff-attest",
+    /// `handoff prepare-parallel` with an argv or run this version does not read.
+    HandoffPrepareParallel => "handoff-prepare-parallel",
+    /// `handoff begin-parallel` with an argv or run this version does not read.
+    HandoffBeginParallel => "handoff-begin-parallel",
+    /// `handoff complete-parallel` with an argv or run this version does not read.
+    HandoffCompleteParallel => "handoff-complete-parallel",
+    /// `handoff finalize-parallel` with an argv or run this version does not read.
+    HandoffFinalizeParallel => "handoff-finalize-parallel",
+    /// `receipt ci` with an argv, workflow or git state this version does not read.
+    ReceiptCi => "receipt-ci",
+    /// `receipt gate` with an argv or state this version does not read.
+    ReceiptGate => "receipt-gate",
+    /// `receipt review begin|seal|preflight` with an argv or evidence this version does not read.
+    ReceiptReview => "receipt-review",
+    /// `receipt sign|check` with an argv, key or receipt this version does not read.
+    ReceiptSign => "receipt-sign",
+    /// `receipt` alone, `receipt review` or a usage shape this version does not read.
+    ReceiptUsage => "receipt-usage",
 }
 
 /// A protective refusal: what happened, what to do, and the exit code the domain defines.
@@ -134,6 +174,19 @@ pub enum Stop {
     Refused(Refusal),
     /// This version does not implement the case.
     Unmodeled(CauseId),
+}
+
+impl Refusal {
+    /// A usage refusal (exit 2): `message` says what is wrong, `advice` what to run instead.
+    #[must_use]
+    pub fn usage(id: CauseId, message: impl Into<String>, advice: impl Into<String>) -> Self {
+        Self {
+            id,
+            message: message.into(),
+            advice: advice.into(),
+            code: 2,
+        }
+    }
 }
 
 impl Stop {
@@ -171,10 +224,7 @@ impl Stop {
                     refusal.id.as_str()
                 )
             }
-            Self::Unmodeled(id) => format!(
-                "navori: this version does not implement this case ({}); exit {EXIT_UNMODELED}\n",
-                id.as_str()
-            ),
+            Self::Unmodeled(id) => crate::unmodeled::message("navori", *id, false),
         }
     }
 
@@ -233,7 +283,7 @@ mod tests {
 
     /// The id list is a contract: adding an id is a reviewed change, renaming one a breaking one.
     #[test]
-    fn the_cause_id_list_is_the_released_contract() {
+    fn cause_ids_snapshot() {
         let ids: Vec<&str> = CauseId::ALL.iter().map(|id| id.as_str()).collect();
         assert_eq!(
             ids,
@@ -257,6 +307,39 @@ mod tests {
                 "doctor-model-profile-provenance",
                 "doctor-engine-inventory",
                 "doctor-engine-evidence",
+                "doctor-text-args",
+                "doctor-text",
+                "gate-usage",
+                "gate-args",
+                "gate-routing",
+                "gate-run",
+                "gate-review",
+                "plan-gate-args",
+                "plan-gate-stdin",
+                "plan-gate-unevaluable",
+                "plan-group",
+                "plan-classify",
+                "plan-check",
+                "plan-render",
+                "plan-update",
+                "plan-escalation-reset",
+                "plan-acknowledge",
+                "plan-acknowledge-front",
+                "plan-resume",
+                "handoff-group",
+                "handoff-check",
+                "handoff-render",
+                "handoff-log-review",
+                "handoff-attest",
+                "handoff-prepare-parallel",
+                "handoff-begin-parallel",
+                "handoff-complete-parallel",
+                "handoff-finalize-parallel",
+                "receipt-ci",
+                "receipt-gate",
+                "receipt-review",
+                "receipt-sign",
+                "receipt-usage",
             ]
         );
     }

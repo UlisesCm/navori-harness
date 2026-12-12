@@ -86,6 +86,7 @@ pub mod subagent_stop;
 )]
 pub mod sync;
 pub mod tools;
+pub mod unmodeled;
 pub mod update;
 
 use std::ffi::OsString;
@@ -119,9 +120,15 @@ pub enum Outcome {
     Unmodeled(cause::CauseId),
 }
 
-/// An argv-level result: `None` hands the invocation to the TS before any output (D3).
+/// An argv-level result of a command not yet migrated: `None` hands the invocation to the TS before
+/// any output (D3). Legacy-cut: only the sites of P5/P6 still use it.
 fn outcome(code: Option<ExitCode>) -> Outcome {
     code.map_or(Outcome::Delegate, Outcome::Exit)
+}
+
+/// An argv-level result of a migrated command: `None` is the unmodeled stop `id`.
+pub(crate) fn outcome_or(code: Option<ExitCode>, id: cause::CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 /// A natively implemented command. Listing one here is not enough to run it: the manifest must
@@ -529,10 +536,16 @@ pub fn dispatch<'m>(
     Some((native, entry))
 }
 
-/// Prints a stop on stderr and exits with its code.
-fn stop_exit(stop: &cause::Stop) -> ExitCode {
-    eprint!("{}", stop.stderr());
-    ExitCode::from(stop.code())
+/// Prints a stop on stderr and exits with its code; an unmodeled one goes through the one exit
+/// function ([`unmodeled::exit`]: 69 before any write, 72 after).
+fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
+    match stop {
+        cause::Stop::Unmodeled(id) => unmodeled::exit(command, *id),
+        cause::Stop::Refused(_) => {
+            eprint!("{}", stop.stderr());
+            ExitCode::from(stop.code())
+        }
+    }
 }
 
 /// Entry point shared by the binary and the tests.
@@ -586,8 +599,12 @@ pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
     if let Some((native, entry)) = dispatch(&manifest, &invocation) {
         match (native.run)(&NativeCall { args, entry }) {
             Outcome::Exit(code) => return code,
-            Outcome::Refused(refusal) => return stop_exit(&cause::Stop::Refused(refusal)),
-            Outcome::Unmodeled(id) => return stop_exit(&cause::Stop::Unmodeled(id)),
+            Outcome::Refused(refusal) => {
+                return stop_exit(&entry.path.join(" "), &cause::Stop::Refused(refusal));
+            }
+            Outcome::Unmodeled(id) => {
+                return stop_exit(&entry.path.join(" "), &cause::Stop::Unmodeled(id));
+            }
             Outcome::Delegate => {}
         }
     }
