@@ -364,6 +364,10 @@ const EXPECTED_PROMPTS: ReadonlyArray<readonly [string, string]> = [
     "read-only, but this is a project-local skill's own convenience, not a core-asset need every navori consumer should carry pre-approved; the prompt is accepted here rather than widening `settings-base.json` for one repo's skill",
   ],
   [
+    "navori master migrate",
+    "the master-plan skill sends a repo with an open v1 stage to `migrate`: bare it only previews, but `--write` creates the plan, turns harness.masterPlan on and re-renders, so it keeps prompting like `master init` (spec 0063)",
+  ],
+  [
     "navori master accept",
     "the master-plan skill names the command the user runs to record a verdict; only the user accepts, and the master-accept-confirm hook asks on purpose (spec 0063)",
   ],

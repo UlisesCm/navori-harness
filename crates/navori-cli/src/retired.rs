@@ -1,5 +1,7 @@
 //! Retired commands, answered here with any argv, before the manifest: `audit`, `ticket`,
-//! `registry` and `workspace rename | set-default | show | delete`.
+//! `registry`, `workspace rename | set-default | show | delete` and `codex evaluation | profile |
+//! integration`, plus the v1 subcommands of `master` (`mode`, `ux`, `advance`, `part`, `close`,
+//! `delivery-*`, `template`).
 //!
 //! A command that is no longer in the manifest would be delegated to the frozen TS, which still
 //! runs it; so each one is caught before the manifest, like `hook` and `self-link`. The rule is the
@@ -48,6 +50,40 @@ const WORKSPACE_RENAME: &str = "navori: workspace rename was retired; rename the
 /// `workspace delete`.
 const WORKSPACE_DELETE: &str = "navori: workspace delete was retired; move the folder ~/.navori/workspaces/<name>/ out of ~/.navori/workspaces/ (nothing else refers to it). Do not retry it.";
 
+/// `codex evaluation`: any subcommand.
+const CODEX_EVALUATION: &str = "navori: codex evaluation was retired; nothing replaces it (it captured live-evaluation evidence for a host boundary that no longer exists). Do not retry it.";
+
+/// `codex profile`: any subcommand.
+const CODEX_PROFILE: &str = "navori: codex profile was retired; nothing replaces it. Codex model profiles come from `models.codexProfiles` and are written by `navori render --apply`. Do not retry it.";
+
+/// `codex integration`: any subcommand.
+const CODEX_INTEGRATION: &str = "navori: codex integration was retired; the native PR-publication boundary no longer exists, and `harness.codexIntegration` has no effect. `navori codex approval request|relay` still prepares a pending PR request. Do not retry it.";
+
+/// The v1 `master` subcommands: the stage flow they drove is gone, `migrate` rescues what is open.
+const MASTER_V1: &str = "navori: este subcomando de master se retiró con la v1 del plan maestro; corre `navori master migrate` para pasar la etapa abierta al plan v2 (PLAN.md).";
+
+/// `master template`.
+const MASTER_TEMPLATE: &str = "navori: master template se retiró; las plantillas v1 ya no existen, `navori master init <slug>` crea el plan v2 (PLAN.md).";
+
+/// The v1 subcommands of `master` that answer [`MASTER_V1`] (`template` answers its own line).
+const MASTER_V1_SUBS: &[&str] = &[
+    "mode",
+    "ux",
+    "advance",
+    "part",
+    "close",
+    "delivery-slice",
+    "delivery-baseline",
+    "delivery-queue",
+    "delivery-revoke",
+    "delivery-criterion",
+    "delivery-review",
+    "delivery-present",
+    "delivery-decision",
+    "delivery-publication",
+    "delivery-check",
+];
+
 /// The line that answers `args`, if they select a retired command.
 #[must_use]
 pub fn message(args: &[OsString]) -> Option<&'static str> {
@@ -66,6 +102,17 @@ pub fn message(args: &[OsString]) -> Option<&'static str> {
             Some("show" | "set-default") => Some(WORKSPACE_DEFAULTS),
             Some("rename") => Some(WORKSPACE_RENAME),
             Some("delete") => Some(WORKSPACE_DELETE),
+            _ => None,
+        },
+        "master" => match sub().and_then(OsStr::to_str) {
+            Some("template") => Some(MASTER_TEMPLATE),
+            Some(name) if MASTER_V1_SUBS.contains(&name) => Some(MASTER_V1),
+            _ => None,
+        },
+        "codex" => match sub().and_then(OsStr::to_str) {
+            Some("evaluation") => Some(CODEX_EVALUATION),
+            Some("profile") => Some(CODEX_PROFILE),
+            Some("integration") => Some(CODEX_INTEGRATION),
             _ => None,
         },
         _ => None,
@@ -154,6 +201,69 @@ mod tests {
     }
 
     #[test]
+    fn the_three_retired_codex_subcommands_are_found_past_flags() {
+        for (parts, line) in [
+            (["codex", "evaluation"].as_slice(), CODEX_EVALUATION),
+            (
+                &["--yes", "codex", "evaluation", "--help"],
+                CODEX_EVALUATION,
+            ),
+            (&["codex", "--cwd=x", "profile", "hook"], CODEX_PROFILE),
+            (&["-y", "codex", "-y", "integration"], CODEX_INTEGRATION),
+        ] {
+            assert_eq!(said(parts), Some(line), "{parts:?}");
+        }
+        // The kept leaves, the bare group and `--` are answered by the codex group, not retired.
+        for parts in [
+            ["codex"].as_slice(),
+            &["codex", "trust", "--yes"],
+            &["codex", "approval", "request"],
+            &["codex", "--help"],
+            &["codex", "--", "profile"],
+            &["codex", "nope"],
+        ] {
+            assert_eq!(said(parts), None, "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn the_v1_master_subcommands_are_found_past_flags_at_both_levels() {
+        for name in MASTER_V1_SUBS {
+            for parts in [
+                vec!["master", name],
+                vec!["--yes", "master", name, "--help"],
+                vec!["master", "--x", name, "S1"],
+            ] {
+                assert_eq!(said(&parts), Some(MASTER_V1), "{parts:?}");
+            }
+        }
+        assert_eq!(
+            said(&["--yes", "master", "template"]),
+            Some(MASTER_TEMPLATE)
+        );
+        // The native leaves, the bare group, unknown names and `--` are answered by the group.
+        for parts in [
+            ["master"].as_slice(),
+            &["master", "status"],
+            &["master", "init", "close"],
+            &["master", "--help"],
+            &["master", "nope"],
+            &["master", "--", "close"],
+            &["status", "close"],
+        ] {
+            assert_eq!(said(parts), None, "{parts:?}");
+        }
+    }
+
+    #[test]
+    fn the_master_lines_are_one_line_naming_the_replacement() {
+        for text in [MASTER_V1, MASTER_TEMPLATE] {
+            assert!(!text.contains('\n') && text.contains("retir"), "{text}");
+            assert!(text.contains("navori master "), "{text}");
+        }
+    }
+
+    #[test]
     fn audit_is_caught_with_any_argv() {
         assert_eq!(said(&["audit"]), Some(MESSAGE));
         assert_eq!(said(&["--yes", "audit", "--start"]), Some(MESSAGE));
@@ -171,6 +281,9 @@ mod tests {
             WORKSPACE_DEFAULTS,
             WORKSPACE_RENAME,
             WORKSPACE_DELETE,
+            CODEX_EVALUATION,
+            CODEX_PROFILE,
+            CODEX_INTEGRATION,
         ] {
             assert!(!text.contains('\n') && text.contains("retired"), "{text}");
         }

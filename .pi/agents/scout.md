@@ -1,5 +1,5 @@
 ---
-# navori:managed-file id="pi-agent-scout" hash="4833e0db60b8c2e7603d40d5ed8aa93cd83c2334292d2d6e3974a71df257f5dc"
+# navori:managed-file id="pi-agent-scout" hash="b08b952d60e3e83b6c2a9f7204c3634bc72da06583af5398aded5f10ec28400f"
 name: "scout"
 description: "Read-only reconnaissance — maps a broad area or answers one scoped question, with cited evidence. Does not modify code. Use when a sub-question is worth running in parallel, or a lookup is worth isolating from the coordinator's own context — not a proxy for a Code discovery routing call the coordinator can make itself this turn."
 model: "anthropic/claude-sonnet-5-5"
@@ -23,8 +23,6 @@ The orchestrator invokes you for a sub-question worth running in parallel with o
 - "Map the authentication module for me."
 - "How is the HTTP services layer organized?"
 - "How many screens depend on the `users` store?"
-
-For a master-plan map, write `context/CODEBASE.md` with one sentence per request covering the stack, structure, observable conventions, and existing specs from `navori.config.json` and `CLAUDE.md`; code only fills in details those files leave undeclared.
 
 **Question encargo** — for a concrete answer to make a decision, not an exploratory map:
 

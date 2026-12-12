@@ -370,13 +370,11 @@ describe("master-plan-context: every branch per engine", () => {
         "exit 1",
       ].join("\n"),
     );
-  const index = (firstLine: string): FixtureFile => ({
-    path: `${SPECS}/_master/INDEX.md`,
-    content: `${firstLine}\n\n| Etapa |\n`,
+  const registry = (state: string): FixtureFile => ({
+    path: `${SPECS}/_master/index.json`,
+    content: `{"version":1,"stages":[{"number":1,"state":"${state}"}]}\n`,
   });
   const start = { session_id: "corpus-session", hook_event_name: "SessionStart" };
-  const pointer = (target: string) => `Plan maestro — consulta ${target}.`;
-  const fallback = pointer(`${SPECS}/_master/INDEX.md`);
 
   for (const engine of ["claude", "codex"] as const) {
     const path = install(hook, engine);
@@ -388,29 +386,19 @@ describe("master-plan-context: every branch per engine", () => {
       );
 
     // Covers: R71
-    it(`${engine}: the status line, the STATUS.md pointer and the index pointer`, () => {
+    it(`${engine}: the status line, the migrate offer and silence`, () => {
       const line = "Plan maestro — etapa 01-mvp: parte P1.";
       expect(run([navori(`${line}\n`)])).toMatchObject({ status: 0, stdout: `${line}\n` });
-      const active = index("Etapa activa: specs/_master/01-mvp/STATUS.md");
-      expect(run([navori("", 1), active]).stdout).toContain(
-        pointer("specs/_master/01-mvp/STATUS.md"),
-      );
-      expect(run([]).stdout).toContain(fallback);
+      expect(run([navori("", 1), registry("activa")]).stdout).toContain("navori master migrate");
+      expect(run([])).toMatchObject({ status: 0, stdout: "" });
+      expect(run([navori("", 1), registry("cerrada")])).toMatchObject({ status: 0, stdout: "" });
     });
 
     // Covers: R71
-    it(`${engine}: an unusable status line or pointer falls back to the index`, () => {
-      for (const fixture of [
-        [navori("uno\ndos\n")],
-        [navori("x".repeat(601))],
-        [navori("")],
-        [navori("", 1), index("Etapa activa: /abs/STATUS.md")],
-        [navori("", 1), index("Etapa activa: a b/STATUS.md")],
-        [navori("", 1), index("# Plan maestro")],
-      ]) {
-        const out = run(fixture);
-        expect(out.status).toBe(0);
-        expect(out.stdout).toContain(fallback);
+    it(`${engine}: an unusable status line falls back to the migrate offer, or to silence`, () => {
+      for (const unusable of [navori("uno\ndos\n"), navori("x".repeat(601)), navori("")]) {
+        expect(run([unusable, registry("activa")]).stdout).toContain("navori master migrate");
+        expect(run([unusable])).toMatchObject({ status: 0, stdout: "" });
       }
     });
   }

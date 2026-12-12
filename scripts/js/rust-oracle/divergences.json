@@ -318,6 +318,231 @@
     "rustOnly": true
   },
   {
+    "id": "codex-group-lists-two-commands",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "The codex group usage lists only trust and approval: evaluation, profile and integration were retired after the pin and exit 1 before the manifest. The pinned TS lists all five.",
+    "kind": "cli",
+    "cases": {
+      "codex:group-no-command": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "codex:group-help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "codex:group-unknown": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "surface:codex_--help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::bare_codex_and_an_unknown_subcommand_print_the_group_usage_and_exit_1"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-invalid-config-notice",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex trust over an invalid navori.config.json prints navori's generic invalid-config notice and exits 1; the pinned TS prints the parser's own message (zod issues or the JSON syntax error). Nothing under codex delegates to the TS to get that text.",
+    "kind": "cli",
+    "cases": {
+      "codex:trust-invalid-config": "sha256:285ba06acd7804ed49faf11546dc3100f739e7c7acdce6889eada9b2d3b0c4fe"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_config_and_engine_errors_abort_with_exit_1"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-enter-is-no",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "The codex trust confirmation defaults to no: Enter aborts with exit 1 and writes nothing (as remove, spec 0067 R8). The pinned TS defaults to yes, so Enter approves the hooks.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_no_enter_and_ctrl_c_abort_with_exit_1_and_write_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-no-cwd-exits-1",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex trust --no-cwd turns the flag into a boolean; navori exits 1 with one stderr line naming the missing directory and writes nothing. The pinned TS crashes with a stack trace.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::trust_with_no_cwd_exits_1_with_one_line_and_writes_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-symlinked-global-written-through",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "A symlinked ~/.codex/config.toml (common with dotfiles) is edited through to its target and stays a symlink; the pinned TS renames a temp file over the link and replaces it with a regular file. A dangling, directory or unreadable global aborts before the prompt.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_a_symlinked_global_is_written_through_and_stays_a_symlink"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-aborts-instead-of-guessing",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "Where the pinned TS guesses or throws, codex trust aborts with a notice and writes nothing: a global config that is not UTF-8 (the TS decodes it with U+FFFD and would rewrite the user's bytes), plugin hooks the render cannot plan, and redirected stdout without --yes (the TS only looks at stdin).",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_unparseable_and_non_utf8_globals_are_invalid_results_and_stay_put",
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_plugin_hooks_that_cannot_be_planned_abort",
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_without_a_terminal_and_without_yes_aborts_before_asking"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-retired-subcommands",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex evaluation, profile and integration were retired after the pin: any argv, --help included, exits 1 with one stderr line naming the replacement and touches nothing. The pinned TS still runs them.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::the_retired_subcommands_exit_1_with_one_line_and_no_stdout"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-approval-deadline-in-process",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex approval answers within its 4 s budget from a worker thread of the same process; the pinned TS re-executes itself in a killable process group and sets NAVORI_CODEX_PENDING_WORKER. The answer (one deny or pending JSON line, exit 0) is the same.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex_approval.rs::an_open_stdin_is_answered_at_the_outer_deadline"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-state-reads",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "navori validates a plan branch (git check-ref-format --branch plus a refusal list) and hands it to git as an explicit, fully qualified refspec after --. status and check also fetch navori/acceptance and read the descendant of the local and the remote ref; when they diverge the read fails closed naming both. An absent ref and a ref whose git show fails are different: the second is an error. Marks come from refs/heads/* and refs/remotes/origin/*, every ref is spelled in full, a git timeout fails closed, and --no-fetch adds the line `aviso: sin fetch: refs locales`.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/masterplan/tests.rs::a_branch_name_that_is_a_refspec_is_refused_before_git_runs",
+      "crates/navori-core/src/masterplan/tests.rs::the_log_is_the_descendant_of_the_local_and_the_remote_branch",
+      "crates/navori-core/src/masterplan/tests.rs::an_absent_log_is_empty_but_an_unreadable_one_is_an_error",
+      "crates/navori-core/src/masterplan/tests.rs::marks_outside_the_local_and_origin_branches_do_not_count",
+      "crates/navori-cli/tests/master.rs::a_branch_that_is_a_refspec_is_refused_before_git_touches_a_ref"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-plan-heading",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "Plan headings lose accents and the diacritics the pin also strips (the grave, the acute, the diaeresis, the macron, the middle dot and the cedilla); the rest of the Unicode Diacritic property (spacing modifier letters) is not reproduced.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/masterplan/plan.rs::headings_lose_accents_and_backticks"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-verdicts-fail-closed",
+    "ref": "#2040",
+    "introducedBy": "004dda9d1bd66109e9ce3c9d04cae4255984d2f2",
+    "reason": "accept and reject need harness.masterPlan: true (exit 1 naming navori master init) and no token between master and the verb: any other form exits 1 with nothing read or written. When the acceptance log branch exists and cannot be read, the verdict stops with one line naming the cause instead of publishing a record without the earlier verdicts.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::a_verdict_needs_the_user_flag_the_master_plan_flag_and_a_plain_argv",
+      "crates/navori-cli/tests/master.rs::an_unreadable_log_stops_the_verdict_instead_of_hiding_the_earlier_ones"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-errors-one-line",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "An unreadable log, config or _master/index.json is one line naming the file, exit 1. Without a plan file, status and check exit 1 naming navori master init <slug> (status --line exits 1 silently). The warnings readConfig prints on stderr are not repeated by master.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::without_a_plan_status_and_check_say_how_to_create_one",
+      "crates/navori-cli/tests/master.rs::init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-migrate-tolerant",
+    "ref": "#2040",
+    "introducedBy": "ae1b85a02ba1ab655f1eb80fc456a2715f7c7cc8",
+    "reason": "migrate puts the slice table into the template literally and reads v1 with a tolerant reader that checks only the fields it uses; a folder without entry (or an entry without folder) is a warning. migrate --write enables the flag first, writes the plan last and atomically, then renders natively; running it again finishes the pending step. It refuses symlinked plan files or folders, takes decimal --stage values only, and names the codex trust step when the flag turns on in a repo with the codex engine.",
+    "kind": "module",
+    "tests": [
+      "masterplan_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::migrate_rescues_a_registry_with_an_orphan_folder_and_names_what_it_cannot_do",
+      "crates/navori-cli/tests/master.rs::migrate_write_again_finishes_a_pending_step_and_never_overwrites",
+      "crates/navori-cli/tests/master.rs::migrate_refuses_to_write_through_a_symlink",
+      "crates/navori-cli/tests/master.rs::migrate_warns_about_codex_only_when_the_flag_turns_on"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-help-surface",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "master --help lists the six native subcommands (init, migrate, status, check, accept, reject); check no longer declares --stage, --part, --fit or --json, and the group no longer says v1 read-only. The retired v1 subcommands exit 1 naming their replacement.",
+    "kind": "cli",
+    "cases": {
+      "surface:master_--help": "sha256:6f21a3e8969d39024740353917d642e23276d9ce7e47a2a0ec5a80a4ddc3d47d"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/master.rs::the_group_answers_help_and_unknown_commands_itself",
+      "crates/navori-cli/tests/master.rs::the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "master-v1-registry-doctor-note",
+    "ref": "#2040",
+    "introducedBy": "2adee075b238286d5231e86a14e0501f06b75559",
+    "reason": "doctor warns when a v1 master-plan stage has no plan file (or its registry cannot be read) and points to navori master migrate; the pinned TS has no such note.",
+    "kind": "cli",
+    "cases": {
+      "doctor:master-v1-registry-note": "sha256:4af1bf6b9f9cea97eeab8e0152dc883f97ad92797c7fc3b3ebb578effaebe9ca"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/doctor.rs::the_v1_master_stage_note_points_to_migrate_in_both_languages"
+    ],
+    "rustOnly": true
+  },
+  {
     "id": "base-advance-neutral",
     "ref": "#2025",
     "introducedBy": "215a6fdfe98c7ed1c7e0dbaa6e8eb6fc3a9f1232",

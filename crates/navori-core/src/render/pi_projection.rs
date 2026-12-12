@@ -284,7 +284,7 @@ pub fn active_pi_hook_bindings(config: &JsValue) -> Vec<PiHookBinding> {
         .iter()
         .filter(|(_, when)| match when {
             When::Always => true,
-            When::Hook(id) => is_hook_enabled(config, id, None),
+            When::Hook(id) => is_hook_enabled(config, id),
             When::QualityGateFast => {
                 truthy(get(config, "qualityGate").and_then(|g| get(g, "fast")))
             }

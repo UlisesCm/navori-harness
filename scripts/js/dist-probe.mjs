@@ -177,9 +177,14 @@ export function laneFailure(native, output) {
   return undefined;
 }
 
-/** The subcommand that must delegate: a permanent delegation entry, else an unknown one (F45). */
+/**
+ * The subcommand that must delegate: a whole-subtree permanent delegation, else an unknown one (F45).
+ * Retired entries are answered by `retired.rs` (exit 1) and flag-only entries leave the command
+ * native, so neither reaches the TS and neither can prove delegation.
+ * @param {ReadonlyArray<import("./rust-areas.mjs").Delegation>} [list]
+ */
 export function delegationProbe(list = PERMANENT_DELEGATION) {
-  const entry = list[0];
+  const entry = list.find((e) => e.subtree === true && !/retired\.rs/.test(e.reason));
   return entry === undefined ? ["__navori-dist-probe"] : [...entry.path, "--help"];
 }
 

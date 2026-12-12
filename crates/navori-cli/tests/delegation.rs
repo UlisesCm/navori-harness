@@ -443,49 +443,64 @@ fn every_implementation_without_a_manifest_entry_is_delegated() -> TestResult {
 }
 
 // Covers: R7
-/// `master` left the binary for good (#1503, 0063): neither the group nor any subcommand is
-/// selected, so the TS runs it. Without this the table test above passes vacuously.
+/// `master` is native end to end (spec 0063, `tests/master.rs`): this REVERSES the earlier
+/// assertion that `master` left the binary for good (#1503) and delegated to the TS. The group is
+/// answered before the manifest, so its rows exist only for the cutover check, and the retired v1
+/// subcommands have no row of their own.
 #[test]
-fn master_and_its_subcommands_delegate_to_the_ts() -> TestResult {
+fn master_is_listed_for_its_six_leaves_and_not_for_the_retired_subcommands() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for path in [
-        ["master"].as_slice(),
-        ["master", "close"].as_slice(),
-        ["master", "status"].as_slice(),
-        ["master", "nope"].as_slice(),
-    ] {
+    for leaf in ["init", "migrate", "check", "accept", "reject", "status"] {
+        let path = ["master", leaf];
         assert!(
-            dispatch(&embedded, &invocation(path, &[])).is_none(),
-            "{path:?} must delegate to the TS"
+            NATIVE.iter().any(|native| native.path == path.as_slice()),
+            "{path:?} must be a native row"
         );
     }
-    assert!(
-        NATIVE
-            .iter()
-            .all(|native| native.path.first() != Some(&"master"))
-    );
+    assert!(NATIVE.iter().any(|native| native.path == ["master"]));
+    for retired in ["close", "template", "delivery-slice", "nope"] {
+        let path = ["master", retired];
+        assert!(
+            NATIVE.iter().all(|native| native.path != path.as_slice()),
+            "master {retired} must not be a native row"
+        );
+        let selected = dispatch(&embedded, &invocation(&path, &[]));
+        assert!(
+            selected.is_none_or(|(native, _)| native.path == ["master"]),
+            "{path:?}"
+        );
+    }
     Ok(())
 }
 
 // Covers: R20
-/// `codex` stays in the TS for good (#1503): neither the group nor any subcommand is selected, and
-/// it has no native implementation. `workspace`, `ticket` and `registry` are not here: the
-/// binary answers them itself, before the manifest (`tests/workspace.rs`).
+/// `codex` is answered by the binary before the manifest (`tests/codex.rs`: no argv of the group
+/// reaches the TS). Its rows exist so the cutover check sees `trust` and `approval` as ported;
+/// each row's runner only delegates, so a row selected by mistake would still be caught there.
+/// The three retired subcommands have no row of their own.
 #[test]
-fn frozen_e3_groups_and_their_subcommands_delegate_to_the_ts() -> TestResult {
+fn codex_is_listed_for_trust_and_approval_and_not_for_the_retired_subcommands() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for group in ["codex"] {
-        for path in [vec![group], vec![group, "ls"], vec![group, "nope"]] {
-            assert!(
-                dispatch(&embedded, &invocation(&path, &[])).is_none(),
-                "{path:?} must delegate to the TS"
-            );
-        }
+    for path in [
+        vec!["codex"],
+        vec!["codex", "trust"],
+        vec!["codex", "approval"],
+    ] {
         assert!(
-            NATIVE
-                .iter()
-                .all(|native| native.path.first() != Some(&group)),
-            "{group} must not have a native implementation"
+            NATIVE.iter().any(|native| native.path == path.as_slice()),
+            "{path:?} must be a native row"
+        );
+    }
+    for retired in ["evaluation", "profile", "integration", "nope"] {
+        let path = ["codex", retired];
+        assert!(
+            NATIVE.iter().all(|native| native.path != path.as_slice()),
+            "codex {retired} must not be a native row"
+        );
+        let selected = dispatch(&embedded, &invocation(&path, &[]));
+        assert!(
+            selected.is_none_or(|(native, _)| native.path == ["codex"]),
+            "{path:?}"
         );
     }
     Ok(())

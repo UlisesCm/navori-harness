@@ -174,7 +174,7 @@ fn config() -> BoxedStrategy<String> {
         pick(&[r#""custom""#, r#""nextjs""#]),
         prop::option::of(pick(&[
             r#"{"publisher":false}"#,
-            r#"{"codexIntegration":true}"#,
+            r#"{"authoring":true}"#,
             r#"{"planTiers":true,"scout":false}"#,
         ])),
         pick(&[

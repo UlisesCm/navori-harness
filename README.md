@@ -103,7 +103,7 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 | `codex trust` | Approves project hooks in `~/.codex/config.toml`. |
 | `receipt <sign\|check\|gate\|review>` | Receipt for reviewed content before publishing; `gate` decides whether each milestone needs the scoped or full gate. |
 | `tools notice` | Emits pending external-tool version notices for the startup hook (`--ack` marks them as delivered). |
-| `master <sub>` | Master plan v2: a PLAN.md of slices the user accepts (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`, `template`). v1 stage commands are read-only; run `master migrate`. |
+| `master <sub>` | Master plan v2: a PLAN.md of slices the user accepts (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`). The v1 stage subcommands (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) are retired; `master migrate` moves an open v1 stage to the v2 plan. A verdict's `by: "user"` is plain text on the `navori/acceptance` branch, not a signature: the guarantee is the confirmation hook plus server-side protection of that branch. |
 | `adopt` | Brings a harness file you wrote by hand under Navori management (wraps it, does not rewrite it). |
 | `workspace` / `dominio` | Cross-repository config, plus the durable workspace knowledge base. |
 | `preset` / `scan` / `backup` / `migrations` | Local presets, monorepos, restore, and migrations. |
@@ -117,7 +117,7 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 - The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`). On other platforms the package runs the frozen TypeScript CLI that ships inside it.
 - With npm 12 or later, the package's postinstall is skipped unless `allow-scripts` covers `navori` (npm 11 only warns and still runs it). The three bins then stay Node launchers: navori still works, but every hook pays about 30 ms of extra Node startup, and `navori doctor` reports it. Fix A: `npm config set allow-scripts=navori --location=user` and reinstall, or `npm i -g navori --allow-scripts=navori`. Fix B: run `navori self-link` once. It copies the `navori-<os>-<cpu>` binary over the three bins (all or none); running it is the consent, so there is no prompt. It refuses, with the reason, under pnpm, in a development checkout, when `bin/` is read-only, or when a bin is a symlink or owned by another user. Hooks never run it. A later `npm i -g navori` restores the launchers, so run it again. `npm rebuild navori` does not run a blocked postinstall. With `node_modules` shared across operating systems, `self-link` links the binary of the OS that runs it.
 - Some commands still run on that frozen TypeScript CLI; you do not need to install anything else:
-  - for good: `master` and `codex`, plus `doctor --json`;
+  - for good: `doctor --json`;
   - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, most of `tools`, and `render --workspace` and `sync --workspace` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
 - The hooks that `crates/ported.json` marks `active` decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. The other hooks keep running their shell body.
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it (#1660).
@@ -232,7 +232,7 @@ Releases are manual and must follow **this order**. The flow is `dev` → `main`
    3. The four platform packages (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) from `npm-packages/`.
    4. `npm view <package>@X.Y.Z version` for those five. If one is missing, do not publish `navori`.
    5. `navori`: `dist-assemble.mjs --out <dir> --pack` with one `--binary <platform>=<path>` per platform downloads `navori-legacy` from npm and verifies it against the pin; publish the tarball.
-   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori master status` answers through the embedded TypeScript CLI, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
+   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori doctor --json` answers through the embedded TypeScript CLI, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
    7. `npm dist-tag add <package>@X.Y.Z latest` in the same order (legacy, platform packages, `navori` last), then `npm view navori version`.
 
    Never `npm unpublish`. If something fails before step 7, fix it and publish the next patch. After step 7, `npm dist-tag add navori@<previous> latest` sends users back and `npm deprecate` marks the broken version. npm does not allow republishing a version: `navori` pins the exact version of its platform packages and of the legacy, so a broken one means publishing the next version of the whole set.

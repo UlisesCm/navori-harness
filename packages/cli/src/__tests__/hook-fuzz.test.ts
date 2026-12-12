@@ -315,8 +315,11 @@ describe("deterministic live hook fuzzing", () => {
     for (const needle of [
       "--approved-by",
       "master close",
-      "delivery-review",
-      "delivery-slice S1 --refresh",
+      "delivery-queue",
+      "master -x accept",
+      "master --cwd . accept",
+      "$(echo accept)",
+      "master $verb",
       "escalation-reset",
       "npx -y navori",
       "pnpm dlx navori",

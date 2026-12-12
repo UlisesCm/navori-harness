@@ -10,7 +10,7 @@ Tras migrar, varios slices ya aparecen integrados sin aceptar. En el clon de jey
 2. Ejecuta los guiones de aceptación de #248–#250.
 3. Registra cada veredicto tú, con `navori master accept S<n> --approved-by user` o `navori master reject S<n> --notes "<tarea abierta>"`. `--notes` es obligatorio en `reject` y puede repetirse.
 
-Solo el usuario ejecuta `accept` y `reject`. `migrate` nunca escribe `navori/acceptance`; solo imprime sugerencias para las decisiones `accepted` de la v1.
+Solo el usuario ejecuta `accept` y `reject`. El `by: "user"` de un veredicto es texto plano en la rama `navori/acceptance`, no una firma: la garantía es el hook de confirmación más la protección de esa rama en el servidor. `migrate` nunca escribe `navori/acceptance`; solo imprime sugerencias para las decisiones `accepted` de la v1.
 
 Los slices S2–S8 ya están en qa, pero se construyeron por capas en la etapa 01, antes de existir las ramas `slice/`. Por eso `migrate` los deja `pendiente`. Pon en la columna `Commit` de PLAN.md el SHA de qa contra el que se verificaron los guiones: `75fe3ef` (según las PR #248–#250). Esa columna existe para slices construidos antes de v2: el slice pasa a `integrado` cuando ese SHA es ancestro de la rama de aceptación.
 
@@ -24,6 +24,8 @@ Elige una de dos opciones:
 Edita los campos `Entorno` y `Rama de aceptación` en PLAN.md. `migrate` deja los valores de la plantilla y avisa de ello.
 
 ## 3. Migrar
+
+Los subcomandos v1 (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) se retiraron: salen con 1 y apuntan a `migrate`. Los archivos de la etapa v1 quedan intactos.
 
 1. No migres en un checkout con trabajo sin commitear.
 2. Dry-run primero: `navori master migrate`. Imprime PLAN.md y la tabla E<n> → S<n>.

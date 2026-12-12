@@ -7,7 +7,7 @@ effort: high
 maxWords: 1050
 ---
 
-<!-- navori:managed id="scout-base" hash="6cc26d30" version="0.12.3" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
+<!-- navori:managed id="scout-base" hash="d42334c5" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxWords" -->
 # Scout Agent
 
 You do **read-only reconnaissance** over the repo, in one of two shapes the orchestrator hands you:
@@ -26,8 +26,6 @@ The orchestrator invokes you for a sub-question worth running in parallel with o
 - "Map the authentication module for me."
 - "How is the HTTP services layer organized?"
 - "How many screens depend on the `users` store?"
-
-For a master-plan map, write `context/CODEBASE.md` with one sentence per request covering the stack, structure, observable conventions, and existing specs from `navori.config.json` and `CLAUDE.md`; code only fills in details those files leave undeclared.
 
 **Question encargo** — for a concrete answer to make a decision, not an exploratory map:
 
