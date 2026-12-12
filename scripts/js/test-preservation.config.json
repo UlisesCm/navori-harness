@@ -2,6 +2,30 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/__tests__/hook-output-contract.test.ts",
+      "removedCases": [
+        {
+          "title": "checks the native profile branch on its real opt-in PreToolUse registration",
+          "reason": "codex-port: the codex-pretool-profile row, its codexIntegration opt-in and the script mode it checked were retired; nothing is left to check."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/shared/__tests__/native-overlap.test.ts",
+      "removedCases": [
+        {
+          "title": "appends the future-child profile row only with explicit project opt-in",
+          "reason": "codex-port: the future-child profile row was retired; resolveCodexHooks no longer plans it (covered in Rust by the_deprecated_harness_codex_integration_key_loads_but_plans_nothing)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R13",
+          "reason": "Only the removed profile-row case carried it; R13's precursor row no longer exists."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/ci-workflow.test.ts",
       "removedCases": [
         {
@@ -679,25 +703,6 @@
       ]
     },
     {
-      "path": "packages/cli/src/commands/__tests__/codex-profile.test.ts",
-      "removedCases": [
-        {
-          "title": "production fixed probe CLI reports pending opt-out without starting a native owner",
-          "reason": "The TypeScript `navori codex` left the package (wave 1 of the TS retirement); the case drove its probe CLI or the stdin reader of codex-profile.ts. The cases of the shell supervisor and of the hook registration stay."
-        },
-        {
-          "title": "bounds stdin and preserves UTF8 split across native chunks",
-          "reason": "The TypeScript `navori codex` left the package (wave 1 of the TS retirement); the case drove its probe CLI or the stdin reader of codex-profile.ts. The cases of the shell supervisor and of the hook registration stay."
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R16",
-          "reason": "Only the two removed cases carried it: R16 is the native probe and approval path, deleted with the TypeScript `codex` command."
-        }
-      ]
-    },
-    {
       "path": "packages/cli/src/lib/audit/__tests__/collect.test.ts",
       "removedCases": [
         {
@@ -1024,6 +1029,10 @@
         {
           "title": "audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only",
           "reason": "retire-audit: renamed: audit.mode always plans no hook any more."
+        },
+        {
+          "title": "audit.mode always plans no audit hooks; codexIntegration keeps model-advisor on Codex only",
+          "reason": "codex-port: renamed: codexIntegration is retired and no longer keeps model-advisor on Codex."
         }
       ]
     },
@@ -1625,6 +1634,17 @@
         "R21",
         "R1",
         "R26"
+      ]
+    },
+    {
+      "reason": "codex-port: the codex-pretool-profile hook row, its script mode and harness.codexIntegration were retired; the file only exercised that mode of model-advisor.sh.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/codex-profile.test.ts"
+      ],
+      "uncovered": [
+        "R12",
+        "R13",
+        "R18"
       ]
     }
   ]
