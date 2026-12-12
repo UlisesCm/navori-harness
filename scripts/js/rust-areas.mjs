@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 /**
  * Spec 0060 D40/D41 (R77, R78): the one inventory of CLI subcommands, flags and hooks, and the
@@ -367,4 +368,38 @@ export function areaInventoryCheck(area, manifest, commands, hooks) {
     }),
     hooks: hooks.filter((id) => areaOf({ hook: id }) === area && !(id in manifest.hooks)),
   };
+}
+
+/**
+ * Legacy-cut C4: the delegation entries PR A itself removes (its P5/P9 delete `configure` without
+ * subcommand and `tools rust-shadow`). Anything else left in the lists is another PR's debt.
+ */
+export const REMOVED_BY_LEGACY_CUT_A = ["configure", "tools rust-shadow"];
+
+/**
+ * Command delegation entries (permanent and transitional) outside `allowed`.
+ * @param {ReadonlyArray<string>} allowed space-joined command paths still tolerated.
+ * @returns {{ remaining: string[], unexpected: string[] }} every entry, and those not allowed.
+ */
+export function delegationEntries(allowed) {
+  const remaining = [
+    ...PERMANENT_DELEGATION.map((entry) => entry.path.join(" ")),
+    ...TRANSITIONAL_DELEGATION.commands.map((entry) => entry.path.join(" ")),
+  ];
+  return { remaining, unexpected: remaining.filter((path) => !allowed.includes(path)) };
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--check-delegation-empty")) {
+    // `--final` is the check after PR A's P9: nothing may remain.
+    const { remaining, unexpected } = delegationEntries(
+      argv.includes("--final") ? [] : REMOVED_BY_LEGACY_CUT_A,
+    );
+    process.stdout.write(`delegation entries left: ${remaining.join(", ") || "(none)"}\n`);
+    for (const path of unexpected) {
+      process.stdout.write(`  not removed by this PR: ${path}\n`);
+    }
+    process.exit(unexpected.length === 0 ? 0 : 1);
+  }
 }
