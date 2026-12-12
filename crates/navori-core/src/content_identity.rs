@@ -397,6 +397,168 @@ fn diverges(raw: &str, working: &HashMap<&str, Entry>) -> bool {
     false
 }
 
+/// One path of a publish set with its blob (`deleted` for a path the change removes).
+pub type PublishEntry = (String, String);
+
+/// The publish set of the checkout against `target_ref`: the files the change differs in from
+/// `merge-base(HEAD, target_ref)` (tracked, plus untracked and not ignored, minus the state
+/// directories), each with its blob, sorted by path bytes. Anything it cannot state exactly (a
+/// git failure, a symlink or other non-regular file, an unsafe path) is `None`.
+#[must_use]
+pub fn publish_set(cwd: &Path, env: &Env, target_ref: &str) -> Option<Vec<PublishEntry>> {
+    let deadline = Instant::now() + CONTENT_TIMEOUT;
+    let base = git(
+        cwd,
+        env,
+        &["merge-base", "HEAD", target_ref],
+        deadline,
+        None,
+        true,
+    )
+    .ok()??;
+    let base = js_trim(&base).to_owned();
+    if base.is_empty() {
+        return None;
+    }
+    let tracked = git(
+        cwd,
+        env,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            &base,
+        ],
+        deadline,
+        None,
+        true,
+    )
+    .ok()??;
+    let untracked = git(
+        cwd,
+        env,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        deadline,
+        None,
+        true,
+    )
+    .ok()??;
+    let mut paths: Vec<&str> = Vec::new();
+    for path in tracked.split('\0').chain(untracked.split('\0')) {
+        if path.is_empty() || is_excluded(path) {
+            continue;
+        }
+        if is_unsafe(path) {
+            return None;
+        }
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    let mut present: Vec<&str> = Vec::new();
+    let mut entries: Vec<PublishEntry> = Vec::new();
+    for path in &paths {
+        match fs::symlink_metadata(cwd.join(path)) {
+            Ok(meta) if meta.is_file() => present.push(path),
+            Ok(_) => return None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                entries.push(((*path).to_owned(), "deleted".to_owned()));
+            }
+            Err(_) => return None,
+        }
+    }
+    if !present.is_empty() {
+        let input: String = present.iter().map(|path| format!("./{path}\n")).collect();
+        let shas = git(
+            cwd,
+            env,
+            &["hash-object", "--no-filters", "--stdin-paths"],
+            deadline,
+            Some(input.as_bytes()),
+            true,
+        )
+        .ok()??;
+        let shas: Vec<&str> = shas.split('\n').filter(|s| !s.is_empty()).collect();
+        if shas.len() != present.len() {
+            return None;
+        }
+        for (path, blob) in present.iter().zip(shas) {
+            entries.push(((*path).to_owned(), blob.to_owned()));
+        }
+    }
+    entries.sort_by(|a, b| a.0.as_bytes().cmp(b.0.as_bytes()));
+    Some(entries)
+}
+
+/// Whether `ancestor` is an ancestor of `descendant` (and not the same commit); any git failure is
+/// `false`.
+#[must_use]
+pub fn is_strict_ancestor(cwd: &Path, env: &Env, ancestor: &str, descendant: &str) -> bool {
+    ancestor != descendant
+        && git(
+            cwd,
+            env,
+            &["merge-base", "--is-ancestor", ancestor, descendant],
+            Instant::now() + CONTENT_TIMEOUT,
+            None,
+            true,
+        )
+        .is_ok_and(|answer| answer.is_some())
+}
+
+/// Whether the base moving from `from` to `to` is neutral for a change whose publish set was
+/// `stamped` (#2025): `from` is a strict ancestor of `to`; the publish set against `to` is exactly
+/// `stamped`, blobs included, so no path joined, left or changed; and what the base advance touched
+/// (`git diff from to`) shares no path with that set and holds no lockfile. Any failure is `false`.
+///
+/// Limit, declared: a semantic clash without a shared file passes these checks; dev's CI after the
+/// merge covers it, with an immediate revert if red.
+#[must_use]
+pub fn neutral_advance(
+    cwd: &Path,
+    env: &Env,
+    from: &str,
+    to: &str,
+    stamped: &[PublishEntry],
+) -> bool {
+    if !is_strict_ancestor(cwd, env, from, to) {
+        return false;
+    }
+    let Some(now) = publish_set(cwd, env, to) else {
+        return false;
+    };
+    if now != stamped {
+        return false;
+    }
+    let Ok(Some(advanced)) = git(
+        cwd,
+        env,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "--no-ext-diff",
+            "--no-textconv",
+            from,
+            to,
+        ],
+        Instant::now() + CONTENT_TIMEOUT,
+        None,
+        true,
+    ) else {
+        return false;
+    };
+    !advanced.split('\0').filter(|p| !p.is_empty()).any(|path| {
+        crate::diagnose::receipt::LOCKFILES.contains(&path)
+            || stamped.iter().any(|(own, _)| own == path)
+    })
+}
+
 /// `indexContentIdentity(cwd)`: the same fingerprint over the index (`git ls-files -s`, which
 /// honours an inherited `GIT_INDEX_FILE`), the bytes a commit would record.
 ///
