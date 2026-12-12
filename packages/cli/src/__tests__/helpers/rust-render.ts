@@ -148,23 +148,53 @@ export interface PluginHookScript {
   src: string;
 }
 
-interface PluginManifest {
+/** The fields of a plugin's `plugin.json` the asset suites read. Asset paths are plugin-relative. */
+export interface PluginManifest {
+  managed?: Array<{ id: string; file: string }> | null;
+  skills?: Array<{ id: string; file: string; injectInto?: string }> | null;
+  invariants?: string[] | null;
   hooks?: Array<{ event: string; matcher?: string; command: string }> | null;
   scripts?: Array<{ src: string; dest: string }> | null;
 }
 
-/** Every bundled plugin's parsed `plugin.json`, by plugin id. */
-function pluginManifests(): Array<{ plugin: string; manifest: PluginManifest }> {
+/** A bundled plugin: its id, its directory and its parsed manifest. */
+export interface BundledPlugin {
+  plugin: string;
+  /** Absolute plugin directory; manifest paths resolve against it. */
+  dir: string;
+  manifest: PluginManifest;
+}
+
+/**
+ * Every bundled plugin's parsed `plugin.json`, read directly (no TS plugin loader).
+ *
+ * @returns The plugins, sorted by id.
+ */
+export function pluginManifests(): BundledPlugin[] {
   const root = getPluginAssetsRoot();
   return readdirSync(root)
     .sort()
     .filter((plugin) => existsSync(join(root, plugin, "plugin.json")))
     .map((plugin) => ({
       plugin,
+      dir: join(root, plugin),
       manifest: JSON.parse(
         readFileSync(join(root, plugin, "plugin.json"), "utf-8"),
       ) as PluginManifest,
     }));
+}
+
+/**
+ * The manifest of one bundled plugin.
+ *
+ * @param id The plugin id.
+ * @returns The plugin.
+ * @throws Error when no bundled plugin has that id.
+ */
+export function pluginManifest(id: string): BundledPlugin {
+  const found = pluginManifests().find((p) => p.plugin === id);
+  if (found === undefined) throw new Error(`no bundled plugin "${id}"`);
+  return found;
 }
 
 /** Absolute source of the script `dest` that `manifest` ships, when it exists on disk. */
