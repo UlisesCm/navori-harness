@@ -11,14 +11,13 @@
 //! delegates, since the output is buffered and nothing has been emitted.
 
 use crate::cause::CauseId;
-use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::io::{IsTerminal as _, Read as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::collate::{compare_ascii, default_locale_modeled};
+use navori_core::collate::{compare_approximate, compare_ascii, default_locale_modeled};
 use navori_core::config::{Config, write_config};
 use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -207,19 +206,16 @@ pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
         }
     }
     if results.len() > 1 {
-        if !default_locale_modeled(&env) {
-            return None;
-        }
-        let mut modeled = true;
+        // `localeCompare` of the paths: exact for ASCII under a root-like locale, otherwise
+        // the Unicode approximation of ICU root (locale tailorings are not reproduced; the
+        // oracle declares the cases where that differs).
+        let exact = default_locale_modeled(&env);
         results.sort_by(|a, b| {
-            compare_ascii(&a.path, &b.path).unwrap_or_else(|| {
-                modeled = false;
-                Ordering::Equal
-            })
+            if exact && let Some(order) = compare_ascii(&a.path, &b.path) {
+                return order;
+            }
+            compare_approximate(&a.path, &b.path)
         });
-        if !modeled {
-            return None;
-        }
     }
     Some(results)
 }
