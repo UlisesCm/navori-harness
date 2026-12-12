@@ -88,7 +88,11 @@ fn is_help(arg: &&str) -> bool {
 /// `tools` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(group_args(call.args))
+    // `rust-shadow` has no native implementation and leaves with the P9 deletion.
+    if call.args.get(1).is_some_and(|sub| sub == "rust-shadow") {
+        return Outcome::Delegate;
+    }
+    crate::outcome_or(group_args(call.args), crate::cause::CauseId::ToolsGroup)
 }
 
 /// The argv-level implementation of [`run_group`].
@@ -139,7 +143,7 @@ fn request<'a>(argv: &[&'a str], flag: &'static str) -> Option<Request<'a>> {
 
 /// `tools notice [--ack <pairs>]`, or `None` for the TS.
 pub fn notice(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(notice_args(call.args))
+    crate::outcome_or(notice_args(call.args), crate::cause::CauseId::ToolsNotice)
 }
 
 /// The argv-level implementation of [`notice`].
@@ -159,7 +163,10 @@ fn notice_args(args: &[OsString]) -> Option<ExitCode> {
 
 /// `tools session-context [--notice-reserve <bytes>]`, or `None` for the TS.
 pub fn session_context_command(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(session_context_command_args(call.args))
+    crate::outcome_or(
+        session_context_command_args(call.args),
+        crate::cause::CauseId::ToolsSessionContext,
+    )
 }
 
 /// The argv-level implementation of [`session_context_command`].
