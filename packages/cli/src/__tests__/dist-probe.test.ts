@@ -105,7 +105,7 @@ describe("dist-probe", () => {
       "--help",
     ]);
     // the real list probes the permanently delegated `master` subtree
-    expect(probe.delegationProbe()).toEqual(["master", "--help"]);
+    expect(probe.delegationProbe()).toEqual(["master", "mode", "--help"]);
 
     // the hook runs under Node's directory and the system's, never a package manager's tools
     expect(probe.hookPath("/opt/node/bin/node")).toBe(

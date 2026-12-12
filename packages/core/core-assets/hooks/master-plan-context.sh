@@ -42,6 +42,6 @@ fi
 # No v2 plan: a v1 stage registry with an active stage is only read by `navori master migrate`.
 # Nothing to say otherwise (a missing or closed registry stays silent).
 if [ -r "$index_path" ] && grep -q '"activa"' "$index_path" 2>/dev/null; then
-  printf 'Plan maestro — hay una etapa v1 abierta en %s/_master. Corre `navori master migrate` para ver cómo pasa al plan v2 (PLAN.md). %s\n' "$specs_dir" "$migrate_offer"
+  printf 'Master plan: a v1 stage is open in %s/_master. Run `navori master migrate` to see how it moves to the v2 plan (PLAN.md). %s\n' "$specs_dir" "$migrate_offer"
 fi
 exit 0

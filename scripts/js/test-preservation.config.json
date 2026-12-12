@@ -2,6 +2,19 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/lib/__tests__/agents-assets.test.ts",
+      "removedCases": [
+        {
+          "title": "uses web sources for expiring facts and writes master-plan artifacts",
+          "reason": "master-port: renamed to \"cites official documentation\"; the v1 plans/plan<n>.md artifact path left the trimmed architect."
+        },
+        {
+          "title": "writes the named master-plan codebase map",
+          "reason": "master-port: the v1 context/CODEBASE.md map contract left the trimmed scout; v2 keeps its plan in PLAN.md."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/hook-output-contract.test.ts",
       "removedCases": [
         {
