@@ -14,6 +14,7 @@ use crate::cause::CauseId;
 use std::cmp::Ordering;
 use std::collections::HashSet;
 use std::ffi::OsString;
+use std::io::{IsTerminal as _, Read as _};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -116,6 +117,14 @@ impl Text {
             "Config al día"
         } else {
             "Config is up to date"
+        }
+    }
+
+    fn add_workspaces(&self, count: usize) -> String {
+        if self.es() {
+            format!("¿Agregar {count} workspace(s) a navori.config.json?")
+        } else {
+            format!("Add {count} workspace(s) to navori.config.json?")
         }
     }
 
@@ -315,11 +324,6 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
         .iter()
         .filter(|p| !detected_paths.contains(p.as_str()))
         .collect();
-    if !added.is_empty() && !yes {
-        // The TS prompts for confirmation and presets here.
-        return None;
-    }
-
     let mut rows: Vec<(&str, String)> = vec![
         ("detected", (added.len() + existing).to_string()),
         ("new", added.len().to_string()),
@@ -353,6 +357,26 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
             Symbol::Bar,
             &format!("{}\n{}", text.orphaned_title(), lines.join("\n")),
         );
+    }
+
+    if !added.is_empty() && !yes {
+        // The TS asks `p.confirm` here. Without a terminal and with nothing on stdin, clack draws
+        // the question and the input ends: it cancels, with exit 0 and no further output. Any
+        // other stdin (a terminal, or bytes that answer) is the prompt's, which is not native.
+        if std::io::stdin().is_terminal() {
+            return None;
+        }
+        let mut input = Vec::new();
+        std::io::stdin().read_to_end(&mut input).ok()?;
+        if !input.is_empty() {
+            return None;
+        }
+        push_warnings(&mut clack.out, &config, 2);
+        clack.out.stdout.push_str(&format!(
+            "\x1b[?25l│\n◆  {}\n│  ● Yes / ○ No\n└\n",
+            text.add_workspaces(added.len())
+        ));
+        return Some(clack.out);
     }
 
     if added.is_empty() {
