@@ -408,6 +408,39 @@ fn init_with_an_unwritable_hook_path_is_refused_before_any_write() -> TestResult
     Ok(())
 }
 
+/// P5 follow-up: valid input the TS answers is answered natively, never stopped.
+#[test]
+fn modeled_cases_answer_like_the_ts() -> TestResult {
+    // `dominio inject --help` is the usage, exit 0.
+    let dir = repo("modeled-inject")?;
+    let out = run(&dir, &words(&["dominio", "inject", "--help"]), b"")?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("dominio inject"));
+
+    // A flag that is not a non-negative integer is the TS's `p.cancel` on stdout, exit 1.
+    let out = run(&dir, &words(&["backup", "list", "--limit", "abc"]), b"")?;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&out.stdout)
+            .contains("--limit must be a non-negative integer, got 'abc'")
+    );
+
+    // `preset init` over a config that is not JSON scaffolds first, then throws on the rewrite.
+    let dir = repo("modeled-preset")?;
+    fs::write(dir.join("navori.config.json"), "{")?;
+    let out = run(&dir, &words(&["preset", "init", "x"]), b"")?;
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("Invalid JSON in"), "{stderr}");
+    assert!(dir.join(".navori/presets/x/x.json").is_file());
+    Ok(())
+}
+
 /// A group node reached for a subcommand whose own manifest entry is missing stops with its cause.
 #[test]
 fn group_nodes_without_their_subcommand_entry_are_unmodeled() -> TestResult {
