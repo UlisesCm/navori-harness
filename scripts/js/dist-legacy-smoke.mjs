@@ -37,9 +37,9 @@ const STEPS = [
   { kind: "native", args: ["status"] },
   { kind: "native", args: ["doctor"] },
   { kind: "native", args: ["sync", "--dry-run"] },
-  { kind: "delegated", args: ["doctor", "--json"] },
+  { kind: "native", args: ["doctor", "--json"] },
   // master is native end to end and its v1 subcommands exit 1 before the TS: no step delegates it
-  // any more. `doctor --json` above is still delegated, so the legacy TS keeps a smoke step.
+  // any more.
   // codex is native end to end (trust, approval) and its retired subcommands exit 1 before the TS:
   // `approval relay` always answers one pending line with exit 0, whatever the config.
   { kind: "native", args: ["codex", "approval", "relay", "not-a-uuid"] },
@@ -178,7 +178,9 @@ function runVariant(name, binary, legacyDir, keep) {
       if (JSON.stringify(found) !== JSON.stringify(want)) bad(`enabledPlugins ${JSON.stringify(found)}, expected ${JSON.stringify(want)}`);
     } else if (INVALID_FAILS.has(label)) {
       if (exit !== 1) bad(`exit ${exit}, expected 1`);
-      if (!out.includes(SCHEMA_ERROR)) bad(`output lacks the schema error "${SCHEMA_ERROR}": ${out.slice(0, 200)}`);
+      // `doctor --json` answers a native JSON refusal; the rest print the schema error.
+      const expected = label === "doctor --json" ? '"error":"config-invalid"' : SCHEMA_ERROR;
+      if (!out.includes(expected)) bad(`output lacks "${expected}": ${out.slice(0, 200)}`);
     } else if (step.mayFail ? exit !== 0 && exit !== 1 : false) {
       bad(`exit ${exit}, expected 0 or 1`);
     }
