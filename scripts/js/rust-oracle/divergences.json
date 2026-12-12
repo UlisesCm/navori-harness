@@ -68,14 +68,16 @@
     "id": "autonomy-help-roots",
     "ref": "spec 0073",
     "introducedBy": "de033451db18417aedfa2ddc9aefdaa2a11f2875",
-    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have, and no longer lists navori audit, retired after the pin (#2029).",
+    "reason": "The root --help lists navori autonomy, navori merge and navori director (spec 0073 E3), native-only roots the pinned TS does not have, and no longer lists navori audit, navori ticket and navori registry, retired after the pin (#2029, #2033).",
     "kind": "cli",
     "cases": {
-      "surface:--help": "sha256:ae52619f87d05751d00dd6237cf7f44e6bce72625712d1bb2998e8c8c4b6ce44"
+      "surface:--help": "sha256:102eff2f68105e260b52fbdbc3cc5e3436ca9b84fd3a42409b8cbe0ec911daef"
     },
     "rustTests": [
       "crates/navori-cli/tests/autonomy.rs::root_help_lists_the_autonomy_root_the_pinned_ts_does_not_have",
-      "crates/navori-cli/tests/retired_audit.rs::the_root_help_no_longer_lists_audit"
+      "crates/navori-cli/tests/retired_audit.rs::the_root_help_no_longer_lists_audit",
+      "crates/navori-cli/tests/parser.rs::root_help_matches_cli_surface_golden",
+      "crates/navori-cli/tests/workspace.rs::the_root_help_lists_neither_ticket_nor_registry"
     ],
     "rustOnly": true
   },
@@ -205,6 +207,113 @@
     ],
     "rustTests": [
       "crates/navori-core/src/init/tests.rs::claude_worktrees_are_neither_backed_up_nor_removed"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-group-description",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "The workspace group description no longer says '+ tickets': navori ticket was retired after the pin, so its group usage lists only the five ported subcommands.",
+    "kind": "cli",
+    "cases": {
+      "workspace:group-no-command": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906",
+      "workspace:group-help": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906",
+      "workspace:group-unknown": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906",
+      "surface:workspace_--help": "sha256:c26f9ae07cd8d10e12506f5093fdaecd646f14226cf56f9b6972ac8262e34906"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/workspace.rs::the_group_without_a_leaf_lists_the_five_ported_commands_only"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-init-no-tickets-line",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "workspace init does not print the tickets directory nor recommend workspace show: both belong to retired commands. It still creates the folder.",
+    "kind": "cli",
+    "cases": {
+      "workspace:init-yes": "sha256:30778f39ac330b7b43db8f2a643b06ab079537e940867a280998d6deb3159e7d",
+      "workspace:init-description": "sha256:30778f39ac330b7b43db8f2a643b06ab079537e940867a280998d6deb3159e7d"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::init_yes_writes_the_manifest_and_the_tickets_directory"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-keeps-unknown-keys",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "add-repo keeps the keys of workspace.json that the schema does not know; the pinned TS drops them when it rewrites the file.",
+    "kind": "cli",
+    "cases": {
+      "workspace:add-repo-unknown-key": "sha256:e8c9ae6280d611edc2f19e2596ef899d3ef3a8bc0e28bf8436b49dc73e990bcd"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::add_repo_keeps_unknown_keys_and_the_own_schema"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "workspace-render-missing-names-link",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "workspace render names the repo path that is gone and says it can be relinked with navori workspace link or removed from workspace.json.",
+    "kind": "cli",
+    "cases": {
+      "workspace:render-missing-repo": "sha256:bf3f6a6aa98e5fd7102f416093f3299c8650a0741251805f84e035823d06952a"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/workspace/tests.rs::render_reports_a_missing_path_as_a_row_and_keeps_going"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "render-all-empty-registry-hint",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "render --all with no repos registered no longer suggests navori registry scan, retired after the pin: it says to run navori init, or navori refresh in a repo that already uses navori.",
+    "kind": "cli",
+    "cases": {
+      "all:empty-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:no-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:prune-empties-registry": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1",
+      "all:workspace-flag-ignored": "sha256:9ab9b63e4a04607b0fb274c3bb73e43cdc80cd2b3cdeca8cec8b2d59ef2e0cb1"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/render.rs::render_all_with_an_empty_registry_prints_the_notice_and_exits_0"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "ticket-registry-retired-stub",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "navori ticket and navori registry were retired after the pin: any argv, --help included, exits 1 with one stderr line naming the replacement. The pinned TS still prints their help.",
+    "kind": "cli",
+    "cases": {
+      "surface:ticket_--help": "sha256:97f4f41ad5ef938a9e5b6b9c24f9754b9df6e6f18aef4905f26acea2a751a4ac",
+      "surface:registry_--help": "sha256:6734b03c014f94702bfaf0455605ce02f0bc6c5bfe8480b939cdf8cf39426c64"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/workspace.rs::a_retired_argv_exits_one_with_one_line_and_touches_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "doctor-workspace-drift-hint",
+    "ref": "#2033",
+    "introducedBy": "136cc5dbadb91e0b3b68daeff6f670970e7091ab",
+    "reason": "The doctor hint for a config that drifts from its workspace defaults no longer recommends navori workspace set-default, retired after the pin: it says to change defaults in the workspace.json.",
+    "kind": "cli",
+    "cases": {
+      "doctor:workspace-drift-es": "sha256:9484b31e022aa3594f904be5ae7e5b65aa796ce0276f4e6a8f9304395246ae53",
+      "doctor:workspace-drift-en": "sha256:06d6a0c2c31beb0772801782cf7aff9c7154ef82c7847cdb6fccc533980a51ef"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/workspace.rs::the_doctor_drift_hint_points_at_the_defaults_key_not_a_retired_command"
     ],
     "rustOnly": true
   }

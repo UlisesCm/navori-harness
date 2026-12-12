@@ -109,18 +109,47 @@ export const PERMANENT_DELEGATION = [
     subtree: true,
     reason: "Codex queda en TS por delegación y no bloquea el corte (#1503)",
   },
-  { path: ["workspace"], subtree: true, reason: "workspace congelado en TS (#1503)" },
-  { path: ["ticket"], subtree: true, reason: "ticket congelado en TS (#1503)" },
+  {
+    path: ["workspace", "rename"],
+    subtree: true,
+    reason:
+      "workspace rename retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "set-default"],
+    subtree: true,
+    reason:
+      "workspace set-default retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "show"],
+    subtree: true,
+    reason:
+      "workspace show retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "delete"],
+    subtree: true,
+    reason:
+      "workspace delete retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["ticket"],
+    subtree: true,
+    reason:
+      "ticket retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
   {
     path: ["audit"],
     subtree: true,
     reason:
-      "audit retirado: lo responde retired_audit.rs antes del manifiesto (exit 1), no delega en el TS",
+      "audit retirado: lo responde retired.rs antes del manifiesto (exit 1), no delega en el TS",
   },
   {
     path: ["registry"],
     subtree: true,
-    reason: "registry congelado en TS; su port de #1473 no entra (#1503)",
+    reason:
+      "registry retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
   {
     path: ["doctor"],

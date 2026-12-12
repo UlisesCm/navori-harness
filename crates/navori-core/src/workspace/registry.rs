@@ -58,7 +58,9 @@ pub struct Defaults {
     pub plugins: Vec<(String, bool)>,
 }
 
-fn kebab(text: &str) -> bool {
+/// `/^[a-z0-9][a-z0-9-]*$/`, the shape of every workspace and repo name.
+#[must_use]
+pub fn kebab(text: &str) -> bool {
     let mut bytes = text.bytes();
     bytes
         .next()
