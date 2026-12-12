@@ -1329,7 +1329,7 @@
       "removedCases": [
         {
           "title": "ships the ceilings inside the published bundle",
-          "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/diagnose/doc_budgets.rs)."
+          "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
         }
       ]
     }
