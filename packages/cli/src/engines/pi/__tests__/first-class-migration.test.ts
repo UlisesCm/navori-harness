@@ -101,10 +101,18 @@ function expectInventoryOnlyChange(
     /"command": "f=\\"\$CLAUDE_PROJECT_DIR\/\.claude\/hooks\/guard-destructive\.sh\\"[^\n]*"/;
   const normalizeSettings = (content: string | undefined): string | undefined =>
     content?.replace(guardCommand, '"command": "<guard>"');
+  // `render --prune` is delegated to the frozen TS, which predates the retired-role arm of the
+  // engram policy (divergence `engram-retired-role-deny`, #2041); the native render has it.
+  const engramGuard = ".codex/hooks/engram-write-guard.sh";
+  const normalizeEngram = (content: string | undefined): string | undefined =>
+    content
+      ?.replace(/^ {4}publisher\) : ;;\n/m, "")
+      .replace(/(id="engram-write-guard-base" hash=")[a-f0-9]+"/, '$1<hash>"');
   const withSettings = (files: Record<string, string>): Record<string, string | undefined> => ({
     ...files,
     [guard]: normalize(files[guard]!),
     [settings]: normalizeSettings(files[settings]),
+    ...(engramGuard in files ? { [engramGuard]: normalizeEngram(files[engramGuard]) } : {}),
   });
   expect(withSettings(after)).toEqual(withSettings(before));
 }
