@@ -359,5 +359,19 @@
       "crates/navori-cli/tests/workspace.rs::the_doctor_drift_hint_points_at_the_defaults_key_not_a_retired_command"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "scan-locale-collation",
+    "ref": "#2036",
+    "introducedBy": "b368e512e2a49322ad24ba145a0af1493e003acc",
+    "reason": "navori scan orders the monorepo workspaces by path with an approximation of ICU root (base letters, then accent, then case, lower case first, then UTF-16 code units; Latin-1 and Latin Extended-A letters, no locale tailoring). Under a default locale with its own tailoring (Danish treats aa as after z) the pinned TS orders by that locale and Rust does not; the rest of the tool does not reproduce the tailorings either.",
+    "kind": "cli",
+    "cases": {
+      "scan:unmodeled-locale-delegates": "sha256:9db5f1be682dfcbe659ebd5fb4fbb6288ff648e7f355d0776409859dce5287db"
+    },
+    "rustTests": [
+      "crates/navori-core/tests/collate_approximate.rs::the_locale_tailoring_is_not_reproduced"
+    ],
+    "rustOnly": true
   }
 ]
