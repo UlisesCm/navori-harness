@@ -319,7 +319,7 @@
   },
   {
     "id": "codex-group-lists-two-commands",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "The codex group usage lists only trust and approval: evaluation, profile and integration were retired after the pin and exit 1 before the manifest. The pinned TS lists all five.",
     "kind": "cli",
@@ -336,7 +336,7 @@
   },
   {
     "id": "codex-trust-invalid-config-notice",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "codex trust over an invalid navori.config.json prints navori's generic invalid-config notice and exits 1; the pinned TS prints the parser's own message (zod issues or the JSON syntax error). Nothing under codex delegates to the TS to get that text.",
     "kind": "cli",
@@ -350,7 +350,7 @@
   },
   {
     "id": "codex-trust-enter-is-no",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "The codex trust confirmation defaults to no: Enter aborts with exit 1 and writes nothing (as remove, spec 0067 R8). The pinned TS defaults to yes, so Enter approves the hooks.",
     "kind": "module",
@@ -364,7 +364,7 @@
   },
   {
     "id": "codex-trust-symlinked-global-written-through",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "A symlinked ~/.codex/config.toml (common with dotfiles) is edited through to its target and stays a symlink; the pinned TS renames a temp file over the link and replaces it with a regular file. A dangling, directory or unreadable global aborts before the prompt.",
     "kind": "module",
@@ -378,7 +378,7 @@
   },
   {
     "id": "codex-trust-aborts-instead-of-guessing",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "Where the pinned TS guesses or throws, codex trust aborts with a notice and writes nothing: a global config that is not UTF-8 (the TS decodes it with U+FFFD and would rewrite the user's bytes), plugin hooks the render cannot plan, and redirected stdout without --yes (the TS only looks at stdin).",
     "kind": "module",
@@ -394,7 +394,7 @@
   },
   {
     "id": "codex-retired-subcommands",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "codex evaluation, profile and integration were retired after the pin: any argv, --help included, exits 1 with one stderr line naming the replacement and touches nothing. The pinned TS still runs them.",
     "kind": "module",
@@ -408,7 +408,7 @@
   },
   {
     "id": "codex-approval-deadline-in-process",
-    "ref": "#99999",
+    "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
     "reason": "codex approval answers within its 4 s budget from a worker thread of the same process; the pinned TS re-executes itself in a killable process group and sets NAVORI_CODEX_PENDING_WORKER. The answer (one deny or pending JSON line, exit 0) is the same.",
     "kind": "module",
