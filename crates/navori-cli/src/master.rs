@@ -870,7 +870,7 @@ fn init(args: &Parsed, cwd: &Path) -> Ran {
             .replace("{{slug}}", &slug)
             .replace("{{target}}", &branch_base(&config.data));
         if let Some(parent) = file.parent()
-            && std::fs::create_dir_all(parent).is_err()
+            && navori_core::fs_write::create_dir_all(parent).is_err()
         {
             return fail(&format!("no puedo crear {}", parent.display()));
         }
@@ -1018,7 +1018,7 @@ fn migrate(args: &Parsed, cwd: &Path) -> Ran {
     };
     if !resume {
         if let Some(parent) = file.parent()
-            && std::fs::create_dir_all(parent).is_err()
+            && navori_core::fs_write::create_dir_all(parent).is_err()
         {
             return fail(&format!("no puedo crear {}", parent.display()));
         }

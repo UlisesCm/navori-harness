@@ -18,11 +18,6 @@ pub mod backup;
 pub mod cause;
 pub mod citty_args;
 pub(crate) mod clack;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: codex migrates after #2037/#2038/master land"
-)]
 pub mod codex;
 pub mod codex_approval;
 pub mod commands;
@@ -47,11 +42,6 @@ pub mod init;
 pub(crate) mod init_wizard;
 pub mod journal;
 pub(crate) mod js_path;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: master migrates after #2037/#2038/master land"
-)]
 pub mod master;
 pub mod merge;
 pub mod migrations;
@@ -75,17 +65,7 @@ pub mod receipt_sign;
 pub mod receipt_usage;
 pub mod refresh;
 pub mod remove;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: render migrates after #2037/#2038/master land"
-)]
 pub mod render;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: render_all migrates after #2037/#2038/master land"
-)]
 pub mod render_all;
 pub mod retired;
 pub mod scan;
@@ -95,11 +75,6 @@ pub mod shadow;
 pub mod spec;
 pub mod status;
 pub mod subagent_stop;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: sync migrates after #2037/#2038/master land"
-)]
 pub mod sync;
 pub mod tools;
 pub mod unmodeled;
