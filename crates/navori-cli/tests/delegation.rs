@@ -133,14 +133,14 @@ fn a_js_target_runs_through_node_and_warns_once_on_version_mismatch() -> TestRes
         .env("PATH", &bin)
         .env("NAVORI_TS_CLI", pkg.join("dist/index.js"))
         .env("OUT", &out_file)
-        .args(["workspace", "ls"])
+        .args(["codex", "ls"])
         .output()?;
 
     assert_eq!(output.status.code(), Some(7));
     let node_args = fs::read_to_string(&out_file)?;
     assert_eq!(
         node_args,
-        format!("{}\nworkspace\nls\n", pkg.join("dist/index.js").display())
+        format!("{}\ncodex\nls\n", pkg.join("dist/index.js").display())
     );
     let stderr = String::from_utf8(output.stderr)?;
     assert_eq!(stderr.lines().count(), 1, "{stderr}");
@@ -468,12 +468,13 @@ fn master_and_its_subcommands_delegate_to_the_ts() -> TestResult {
 }
 
 // Covers: R20
-/// `codex`, `workspace`, `ticket` and `registry` stay in the TS for good (#1503): neither the
-/// group nor any subcommand is selected, and none of them has a native implementation.
+/// `codex` stays in the TS for good (#1503): neither the group nor any subcommand is selected, and
+/// it has no native implementation. `workspace`, `ticket` and `registry` are not here: the
+/// binary answers them itself, before the manifest (`tests/workspace.rs`).
 #[test]
 fn frozen_e3_groups_and_their_subcommands_delegate_to_the_ts() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for group in ["codex", "workspace", "ticket", "registry"] {
+    for group in ["codex"] {
         for path in [vec![group], vec![group, "ls"], vec![group, "nope"]] {
             assert!(
                 dispatch(&embedded, &invocation(&path, &[])).is_none(),

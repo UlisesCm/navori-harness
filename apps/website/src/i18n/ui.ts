@@ -205,10 +205,8 @@ export const ui = {
       "Drift, broken plugins, invariants, conflicting foreign harness, and next steps.",
     "commands.status.desc": "At-a-glance snapshot: config, plugins, drift, and what to do next.",
     "commands.scan.desc": "Walks a monorepo and assigns a preset to each workspace.",
-    "commands.registry.desc": "Which presets, plugins and engines this version ships.",
     "commands.workspace.desc": "Cross-repo config, and rendering the standard to every org repo.",
     "commands.dominio.desc": "The workspace knowledge base: the facts that span repos.",
-    "commands.ticket.desc": "Tickets as versionable files inside the workspace.",
     "engines.eyebrow": "Multi-engine",
     "engines.title": "One config, six engines.",
     "engines.subtitle":
@@ -494,11 +492,9 @@ export const ui = {
       "Drift, plugins rotos, invariants, harness ajeno en conflicto y próximos pasos.",
     "commands.status.desc": "Snapshot al vuelo: config, plugins, drift y qué hacer ahora.",
     "commands.scan.desc": "Recorre un monorepo y asigna preset a cada workspace.",
-    "commands.registry.desc": "Qué presets, plugins y engines tiene disponible esta versión.",
     "commands.workspace.desc":
       "Config cross-repo y render del estándar a todos los repos de la org.",
     "commands.dominio.desc": "La base de conocimiento del workspace: los hechos que cruzan repos.",
-    "commands.ticket.desc": "Tickets como archivos versionables dentro del workspace.",
     "engines.eyebrow": "Multi-engine",
     "engines.title": "Una config, seis engines.",
     "engines.subtitle":
@@ -769,10 +765,8 @@ export const ui = {
     "commands.doctor.desc": "检查漂移、损坏插件、不变量、冲突 harness，并给出后续步骤。",
     "commands.status.desc": "快速查看配置、插件、漂移与下一步操作。",
     "commands.scan.desc": "遍历 monorepo，为各工作区分配预设。",
-    "commands.registry.desc": "列出当前版本包含的预设、插件与引擎。",
     "commands.workspace.desc": "跨仓库配置，并将组织标准渲染到所有仓库。",
     "commands.dominio.desc": "工作区知识库，保存跨仓库事实。",
-    "commands.ticket.desc": "将任务保存为工作区内可版本管理的文件。",
     "engines.eyebrow": "多引擎",
     "engines.title": "一个配置，六种引擎。",
     "engines.subtitle":
