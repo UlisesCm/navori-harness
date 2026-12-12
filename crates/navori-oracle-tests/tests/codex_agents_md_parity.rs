@@ -110,7 +110,7 @@ fn config() -> BoxedStrategy<String> {
         prop::option::of(pick(&[
             r#"{"publisher":false,"scout":false}"#,
             r#"{"planTiers":true,"masterPlan":true}"#,
-            r#"{"codexIntegration":true}"#,
+            r#"{"authoring":true}"#,
         ])),
         pick(&[r#""es""#, r#""en""#]),
         prop::option::of(pick(&[

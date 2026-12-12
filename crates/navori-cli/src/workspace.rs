@@ -421,7 +421,7 @@ fn fail_output(message: &str) -> Output {
     }
 }
 
-fn usage_output(target: Target<'_>, color: bool, error: Option<String>) -> Output {
+pub(crate) fn usage_output(target: Target<'_>, color: bool, error: Option<String>) -> Output {
     let mut out = Output {
         stdout: format!("{}\n\n", citty_args::render_usage(target, color)),
         ..Output::default()

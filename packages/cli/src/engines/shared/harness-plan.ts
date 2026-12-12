@@ -130,9 +130,7 @@ export const GATED_HOOK_PREDICATES: Readonly<
   "master-plan-context": (c) => c.harness?.masterPlan === true,
   "master-accept-confirm": (c) => c.harness?.masterPlan === true,
   "routing-watch": (c) => c.harness?.planTiers === true,
-  // Codex also keeps the script for its `harness.codexIntegration` PreToolUse row.
-  "model-advisor": (c, engine) =>
-    c.hooks?.modelAdvisor === true || (engine === "codex" && c.harness?.codexIntegration === true),
+  "model-advisor": (c) => c.hooks?.modelAdvisor === true,
 };
 
 /** Whether hook `id` is written for `config` (ungated hooks always are). */

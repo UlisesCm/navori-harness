@@ -42,13 +42,9 @@ fn flag() -> impl Strategy<Value = Option<bool>> {
 }
 
 fn config() -> impl Strategy<Value = Value> {
-    (flag(), flag(), flag(), flag()).prop_map(|(fast, tiers, master, codex)| {
+    (flag(), flag(), flag()).prop_map(|(fast, tiers, master)| {
         let mut harness = serde_json::Map::new();
-        for (key, value) in [
-            ("planTiers", tiers),
-            ("masterPlan", master),
-            ("codexIntegration", codex),
-        ] {
+        for (key, value) in [("planTiers", tiers), ("masterPlan", master)] {
             if let Some(value) = value {
                 harness.insert(key.to_owned(), json!(value));
             }

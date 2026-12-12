@@ -121,6 +121,9 @@
     { "path": ["workspace", "link"], "flags": ["cwd", "h", "help"] },
     { "path": ["workspace", "render"], "flags": ["apply", "force", "h", "help", "verbose"] },
     { "path": ["workspace"], "flags": ["h", "help"] },
+    { "path": ["codex", "trust"], "flags": ["cwd", "h", "help", "yes"] },
+    { "path": ["codex", "approval"], "flags": ["cwd", "h", "help"] },
+    { "path": ["codex"], "flags": ["h", "help"] },
     { "path": ["backup", "list"], "flags": ["h", "help", "json", "limit"] },
     { "path": ["backup", "restore"], "flags": ["cwd", "h", "help", "yes"] },
     { "path": ["backup", "prune"], "flags": ["days", "h", "help", "max-mb"] },
@@ -221,9 +224,9 @@
       "mode": "active",
       "gating": false,
       "blocks": {
-        "model-advisor-base": "sha256:7b8fbf4604a13538d5ed6d6ef89bdf158f20c1a34a74f4c754faeb8f61b35b0d"
+        "model-advisor-base": "sha256:47c577b1855b6fb75d34fc34405687df8777d0f01d378997069fce6ce3b9c2d0"
       },
-      "impl": "sha256:d6bd9c9b65f5e811cf7a3815cd8c50c482484361c2c0b740a71b8d6509089a39"
+      "impl": "sha256:bc1ad2101a8d70de11ed0e14be4f88bba2a83dcb4f83537822700c1ad6d4229c"
     },
     "general-purpose-confirm": {
       "mode": "active",

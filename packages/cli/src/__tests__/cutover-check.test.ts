@@ -517,7 +517,9 @@ describe("cutover-check (spec 0062 T8)", () => {
     for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
       "master",
-      "codex",
+      "codex evaluation",
+      "codex profile",
+      "codex integration",
       "workspace rename",
       "workspace set-default",
       "workspace show",
@@ -527,12 +529,15 @@ describe("cutover-check (spec 0062 T8)", () => {
       "registry",
       "doctor",
     ]);
-    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 9)) expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION[9]?.flags).toEqual(["json"]);
+    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 11)) expect(entry.subtree).toBe(true);
+    expect(areas.PERMANENT_DELEGATION[11]?.flags).toEqual(["json"]);
     expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
-    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(true);
+    expect(areas.permanentlyDelegated(["codex", "profile"], "yes")).toBe(true);
+    // codex trust, approval and the group itself are ported: only the three retired leaves are listed
+    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(false);
+    expect(areas.permanentlyDelegated(["codex"])).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"])).toBe(false);
     expect(areas.permanentlyDelegated(["master"])).toBe(true);
     expect(areas.permanentlyDelegated(["master", "close"])).toBe(true);

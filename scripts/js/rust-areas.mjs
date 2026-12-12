@@ -105,9 +105,22 @@ export function validateDelegation(list) {
 export const PERMANENT_DELEGATION = [
   { path: ["master"], subtree: true, reason: "master plan v2 vive en TS por diseño (#1503, 0063)" },
   {
-    path: ["codex"],
+    path: ["codex", "evaluation"],
     subtree: true,
-    reason: "Codex queda en TS por delegación y no bloquea el corte (#1503)",
+    reason:
+      "codex evaluation retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "profile"],
+    subtree: true,
+    reason:
+      "codex profile retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "integration"],
+    subtree: true,
+    reason:
+      "codex integration retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
   {
     path: ["workspace", "rename"],

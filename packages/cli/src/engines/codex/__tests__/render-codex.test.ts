@@ -124,14 +124,6 @@ it("registers model-advisor and routing-watch only behind their flags; audit-mod
   expect(scripts(config({ harness: { planTiers: true } }))).toContain("routing-watch");
   expect(scripts(config({ hooks: { auditMode: true } }))).not.toContain("audit-mode-trigger");
   expect(scripts(config({ audit: { mode: "always" } }))).not.toContain("audit-mode-close");
-  // The codexIntegration PreToolUse row keeps its own advisor registration.
-  const integration = resolveCodexHooks(config({ harness: { codexIntegration: true } }));
-  expect(integration.some((h) => h.script === "model-advisor" && h.event === "PreToolUse")).toBe(
-    true,
-  );
-  expect(integration.some((h) => h.script === "model-advisor" && h.event === "SessionStart")).toBe(
-    false,
-  );
 });
 
 function testPlugin(id: string, capabilities: Record<string, unknown>): LoadedPlugin {

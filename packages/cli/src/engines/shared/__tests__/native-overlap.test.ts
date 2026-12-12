@@ -114,32 +114,6 @@ it("adds startup observation on the same script with the verified native produce
   expect(CODEX_HOOK_REGISTRATIONS.at(-2)).toBe(rows[1]);
 });
 
-// Covers: R13
-it("appends the future-child profile row only with explicit project opt-in", () => {
-  const row = CODEX_HOOK_REGISTRATIONS.at(-1)!;
-  expect(row.script).toBe("model-advisor");
-  const { when, ...registration } = row.registration!;
-  expect(registration).toEqual({
-    event: "PreToolUse",
-    matcher: "^(Agent|spawn_agent|collaborationspawn_agent)$",
-    args: "codex-pretool-profile",
-    timeout: 15,
-    statusMessage: "navori: future child profile",
-    minVersion: "0.162.1",
-    late: true,
-  });
-  expect(when?.(FULL_CONFIG)).toBe(false);
-  const optedIn = NavoriConfigSchema.parse({
-    ...FULL_CONFIG,
-    harness: { ...FULL_CONFIG.harness, codexIntegration: true },
-  });
-  expect(when?.(optedIn)).toBe(true);
-  const before = resolveCodexHooks(FULL_CONFIG);
-  const after = resolveCodexHooks(optedIn);
-  expect(after.slice(0, -1)).toEqual(before);
-  expect(after.at(-1)?.args).toBe("codex-pretool-profile");
-});
-
 /** A `limite-codex` parity with a valid source, to mutate in negative cases. */
 function limiteParity(
   source: { url: string; codexVersion: string; verifiedAt: string } = {

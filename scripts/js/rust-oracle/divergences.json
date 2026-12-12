@@ -316,5 +316,122 @@
       "crates/navori-cli/tests/workspace.rs::the_doctor_drift_hint_points_at_the_defaults_key_not_a_retired_command"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "codex-group-lists-two-commands",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "The codex group usage lists only trust and approval: evaluation, profile and integration were retired after the pin and exit 1 before the manifest. The pinned TS lists all five.",
+    "kind": "cli",
+    "cases": {
+      "codex:group-no-command": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "codex:group-help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "codex:group-unknown": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4",
+      "surface:codex_--help": "sha256:d03687843afaee9dff00b5e5bc77239246bb9cb0cffcf8a571616c837b1976a4"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::bare_codex_and_an_unknown_subcommand_print_the_group_usage_and_exit_1"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-invalid-config-notice",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex trust over an invalid navori.config.json prints navori's generic invalid-config notice and exits 1; the pinned TS prints the parser's own message (zod issues or the JSON syntax error). Nothing under codex delegates to the TS to get that text.",
+    "kind": "cli",
+    "cases": {
+      "codex:trust-invalid-config": "sha256:285ba06acd7804ed49faf11546dc3100f739e7c7acdce6889eada9b2d3b0c4fe"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_config_and_engine_errors_abort_with_exit_1"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-enter-is-no",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "The codex trust confirmation defaults to no: Enter aborts with exit 1 and writes nothing (as remove, spec 0067 R8). The pinned TS defaults to yes, so Enter approves the hooks.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_no_enter_and_ctrl_c_abort_with_exit_1_and_write_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-no-cwd-exits-1",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex trust --no-cwd turns the flag into a boolean; navori exits 1 with one stderr line naming the missing directory and writes nothing. The pinned TS crashes with a stack trace.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::trust_with_no_cwd_exits_1_with_one_line_and_writes_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-symlinked-global-written-through",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "A symlinked ~/.codex/config.toml (common with dotfiles) is edited through to its target and stays a symlink; the pinned TS renames a temp file over the link and replaces it with a regular file. A dangling, directory or unreadable global aborts before the prompt.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_a_symlinked_global_is_written_through_and_stays_a_symlink"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-trust-aborts-instead-of-guessing",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "Where the pinned TS guesses or throws, codex trust aborts with a notice and writes nothing: a global config that is not UTF-8 (the TS decodes it with U+FFFD and would rewrite the user's bytes), plugin hooks the render cannot plan, and redirected stdout without --yes (the TS only looks at stdin).",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_unparseable_and_non_utf8_globals_are_invalid_results_and_stay_put",
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_plugin_hooks_that_cannot_be_planned_abort",
+      "crates/navori-cli/src/codex/tests.rs::codex_trust_without_a_terminal_and_without_yes_aborts_before_asking"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-retired-subcommands",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex evaluation, profile and integration were retired after the pin: any argv, --help included, exits 1 with one stderr line naming the replacement and touches nothing. The pinned TS still runs them.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::the_retired_subcommands_exit_1_with_one_line_and_no_stdout"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-approval-deadline-in-process",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex approval answers within its 4 s budget from a worker thread of the same process; the pinned TS re-executes itself in a killable process group and sets NAVORI_CODEX_PENDING_WORKER. The answer (one deny or pending JSON line, exit 0) is the same.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/src/codex_approval.rs::an_open_stdin_is_answered_at_the_outer_deadline"
+    ],
+    "rustOnly": true
   }
 ]
