@@ -59,6 +59,7 @@ pub mod report;
 pub mod retirements;
 pub mod scaffold;
 pub mod settings_file;
+pub mod skill_scopes;
 pub mod sub_blocks;
 pub mod trimmed;
 pub mod workspace_skills;
