@@ -363,6 +363,20 @@
     "rustOnly": true
   },
   {
+    "id": "codex-trust-no-cwd-exits-1",
+    "ref": "#2037",
+    "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",
+    "reason": "codex trust --no-cwd turns the flag into a boolean; navori exits 1 with one stderr line naming the missing directory and writes nothing. The pinned TS crashes with a stack trace.",
+    "kind": "module",
+    "tests": [
+      "codex_trust_edit_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/codex.rs::trust_with_no_cwd_exits_1_with_one_line_and_writes_nothing"
+    ],
+    "rustOnly": true
+  },
+  {
     "id": "codex-trust-symlinked-global-written-through",
     "ref": "#2037",
     "introducedBy": "1a34cd86ec2cf8328c7de4de3ec4ffc34641cbe3",

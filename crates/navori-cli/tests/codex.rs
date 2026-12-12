@@ -178,3 +178,19 @@ fn trust_without_a_config_aborts_and_writes_nothing() -> TestResult {
     assert!(!world.root.join("home/.codex").exists());
     Ok(())
 }
+
+// Divergence: codex-trust-no-cwd-exits-1 — the pin crashes with a stack trace on `--no-cwd`.
+#[test]
+fn trust_with_no_cwd_exits_1_with_one_line_and_writes_nothing() -> TestResult {
+    let world = World::new("no-cwd")?;
+    let output = world.run(&["codex", "trust", "--no-cwd", "--yes"])?;
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        text(&output.stderr).trim(),
+        "navori: --cwd needs a directory"
+    );
+    assert!(output.stdout.is_empty());
+    assert!(!world.delegated());
+    assert!(!world.root.join("home/.codex").exists());
+    Ok(())
+}
