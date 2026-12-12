@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:5e74d266918a5685344a284ef3f0671d0920c0d2421f06bae092efdd873ea84f impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
-# navori:managed start id="guard-destructive-base" hash="bfcabb65" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:0d19d8d28b8e1b35cd30e296c5415b1167ff2836fdd4720bc69054de2a73e972 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
+# navori:managed start id="guard-destructive-base" hash="b206cf50" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -746,6 +746,7 @@ ask navori master delivery-publication
 ask navori master delivery-revoke
 ask navori plan escalation-reset
 ask navori workspace link
+ask navori codex trust
 ask navori workspace add-repo
 ask navori workspace init'
 # Exact, newline-delimited resolved render placements; `-` means no inventory.
