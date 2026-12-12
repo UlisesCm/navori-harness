@@ -1,11 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildClaudeSettings } from "../engines/claude/build-settings.ts";
-import { getCoreRoot } from "../lib/render/bundled-assets.ts";
-import { listKnownPluginIds, loadPlugin } from "../lib/config/plugins.ts";
-import type { LoadedPlugin } from "../lib/config/plugins.ts";
-import type { NavoriConfig } from "../lib/config/config.ts";
+import { getCoreRoot, getPluginAssetsRoot } from "../lib/render/bundled-assets.ts";
+import { renderedClaudeHooks } from "./helpers/rust-render.ts";
 
 /**
  * The CABLING invariant: every tool a hook's own `case` is written to accept
@@ -59,7 +56,7 @@ import type { NavoriConfig } from "../lib/config/config.ts";
  *      triggers, and the edit point moves back to the script.
  *
  * Sources, plural, for the same reason the accepted set is derived rather than
- * restated: core hooks come from `buildClaudeSettings`, plugin hooks from each
+ * restated: core hooks come from the settings `navori-rust render` writes, plugin hooks from each
  * `plugin.json`. Those ARE the registrations — a copy of them here would be one
  * more artifact free to drift.
  */
@@ -79,11 +76,11 @@ const MINIMAL_CONFIG = {
   language: "es",
   branchBase: "main",
   commits: "conventional-es",
-  qualityGate: { fast: "pnpm lint" },
+  qualityGate: { fast: "pnpm lint", full: "pnpm lint" },
   // #1484: routing-watch, model-advisor and audit-mode are opt-in; they stay in this file's scope.
   harness: { scribeOwnsMarkdown: true, planTiers: true },
   hooks: { modelAdvisor: true, auditMode: true },
-} as unknown as NavoriConfig;
+};
 
 /**
  * Known wiring defects: a hook whose script accepts a tool its matcher does not
@@ -142,9 +139,10 @@ const CLAIMLESS_HOOKS = new Map<string, string>([
   ],
 ]);
 
-interface HookBucket {
-  matcher?: string;
-  hooks: Array<{ command?: string }>;
+/** The part of a plugin's `plugin.json` this lint reads: its hooks and the scripts it ships. */
+interface PluginManifest {
+  hooks?: Array<{ event: string; matcher?: string; command: string }> | null;
+  scripts?: Array<{ src: string; dest: string }> | null;
 }
 
 /** The two events whose matcher is a TOOL name; the rest match sources/reasons. */
@@ -267,10 +265,7 @@ function describeScript(source: string, path: string, script: string) {
 /** Every core hook registered on a tool-matched event, paired with its script. */
 function coreWiredHooks(): WiredHook[] {
   const hooksRoot = resolve(getCoreRoot(), "core-assets/hooks");
-  const settings = buildClaudeSettings(MINIMAL_CONFIG, []).hooks as Record<
-    string,
-    HookBucket[] | undefined
-  >;
+  const settings = renderedClaudeHooks(MINIMAL_CONFIG);
   const wired: WiredHook[] = [];
 
   for (const event of TOOL_MATCHED_EVENTS) {
@@ -290,7 +285,7 @@ function coreWiredHooks(): WiredHook[] {
 /**
  * Every plugin hook on a tool-matched event, paired with its script.
  *
- * The manifest is the source, exactly as `buildClaudeSettings` is the source
+ * The manifest is the source, exactly as the rendered settings are the source
  * for core: a plugin's `hooks[]` is what the Claude adapter copies into
  * `settings.json`, so checking it here checks the registration itself. The
  * script is located by matching the `dest` filename the manifest declares
@@ -301,25 +296,24 @@ function coreWiredHooks(): WiredHook[] {
 function pluginWiredHooks(): WiredHook[] {
   const wired: WiredHook[] = [];
 
-  for (const id of listKnownPluginIds()) {
-    let plugin: LoadedPlugin;
-    try {
-      plugin = loadPlugin(id);
-    } catch {
-      continue; // not bundled in this build; `plugins.test.ts` owns that check
-    }
-    for (const hook of plugin.manifest.hooks ?? []) {
+  const root = getPluginAssetsRoot();
+  for (const id of readdirSync(root).sort()) {
+    const manifestPath = resolve(root, id, "plugin.json");
+    if (!existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as PluginManifest;
+    for (const hook of manifest.hooks ?? []) {
       if (!TOOL_MATCHED_EVENTS.includes(hook.event as (typeof TOOL_MATCHED_EVENTS)[number])) {
         continue;
       }
       const name = /([\w-]+\.sh)/.exec(hook.command)?.[1];
       if (!name) continue;
-      const asset = plugin.scriptAssets.find((s) => s.dest === name);
-      if (!asset || !existsSync(asset.src)) continue;
+      const script = (manifest.scripts ?? []).find((s) => s.dest === name);
+      const src = script === undefined ? undefined : resolve(root, id, script.src);
+      if (src === undefined || !existsSync(src)) continue;
       wired.push({
         event: hook.event,
         matcher: hook.matcher,
-        ...describeScript(`plugin:${id}`, asset.src, name),
+        ...describeScript(`plugin:${id}`, src, name),
       });
     }
   }
