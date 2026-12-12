@@ -30,6 +30,7 @@ use navori_core::render::collect::DiskView;
 use navori_core::render::command::plan_render;
 use navori_core::render::context::Lang;
 
+use crate::cause::CauseId;
 use crate::citty_args::{self, Arg, Command, Parsed, Resolved, Target, Value};
 use crate::help::citty_no_color;
 use crate::native_io::Output;
@@ -184,10 +185,10 @@ fn guarded<T>(result: Result<T>, then: impl FnOnce(T) -> Ran) -> Ran {
 
 /// The row of the native table for `master` and its leaves: the cutover check reads the manifest
 /// to see them as ported, and the group is answered before the manifest ([`answer`]), so a row
-/// selected by mistake only hands the argv to the TS.
+/// selected by mistake stops as unmodeled.
 #[must_use]
 pub fn run_listed(_call: &NativeCall<'_>) -> Outcome {
-    Outcome::Delegate
+    Outcome::Unmodeled(CauseId::MasterGroup)
 }
 
 /// `navori master …`: every argv of the group, answered natively, as citty does: an unknown or

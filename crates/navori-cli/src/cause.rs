@@ -228,6 +228,18 @@ causes! {
     ToolsNotice => "tools-notice",
     /// `tools session-context` with an argv or state this version does not read.
     ToolsSessionContext => "tools-session-context",
+    /// `render` with an argv, config or plan this version does not read.
+    Render => "render",
+    /// `render --all` with an argv, registry or plan this version does not read.
+    RenderAll => "render-all",
+    /// `sync` with an argv, config or plan this version does not read.
+    Sync => "sync",
+    /// `codex` reached through a manifest row instead of its group answer.
+    CodexGroup => "codex-group",
+    /// `master` reached through a manifest row instead of its group answer.
+    MasterGroup => "master-group",
+    /// `workspace` reached through a manifest row instead of its group answer.
+    WorkspaceGroup => "workspace-group",
     /// A native command invoked with a flag or shape its manifest entry does not admit and that has no cause of its own.
     NativeArgv => "native-argv",
 }
@@ -456,6 +468,12 @@ mod tests {
                 "tools-group",
                 "tools-notice",
                 "tools-session-context",
+                "render",
+                "render-all",
+                "sync",
+                "codex-group",
+                "master-group",
+                "workspace-group",
                 "native-argv",
             ]
         );

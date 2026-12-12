@@ -940,15 +940,14 @@ impl All {
         ])
     }
 
-    /// Runs `args`, asserts the TS got the whole run before any output or effect.
-    fn assert_delegated(&self, args: &[&str], env: &[(&str, &str)]) -> TestResult {
+    /// Runs `args`, asserts the run stopped as unmodeled (69) before any output or effect.
+    fn assert_unmodeled(&self, args: &[&str], env: &[(&str, &str)]) -> TestResult {
         let before = self.state()?;
         let out = self.run(args, env)?;
-        assert!(self.marker.exists(), "{args:?} was not handed to the TS");
-        assert_eq!(out.status.code(), Some(97), "{args:?}");
-        assert!(out.stdout.is_empty(), "{args:?} printed before delegating");
-        assert_eq!(before, self.state()?, "{args:?} wrote before delegating");
-        fs::remove_file(&self.marker)?;
+        assert!(!self.marker.exists(), "{args:?} was handed to the TS");
+        assert_eq!(out.status.code(), Some(69), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?} printed before stopping");
+        assert_eq!(before, self.state()?, "{args:?} wrote before stopping");
         Ok(())
     }
 }
@@ -966,7 +965,7 @@ fn registry_of(entries: &[String]) -> String {
 
 // Covers: R5b
 #[test]
-fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResult {
+fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
     let world = All::new("delegates")?;
     let good = world.repo("good", Some(CONFIG))?;
     // A monorepo under `root` renders natively now; what still delegates is a plan the port cannot
@@ -992,24 +991,24 @@ fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResul
         // `--prune` would drop `gone` and `bare`: the registry must not be rewritten first.
         &["render", "--all", "--prune", "--apply"],
     ] {
-        world.assert_delegated(args, &[])?;
+        world.assert_unmodeled(args, &[])?;
     }
 
     // A zod-invalid config is the TS's too (its flattened reason is not reproduced).
     world.repo("mono", Some(r#"{"name":"mono"}"#))?;
-    world.assert_delegated(&["render", "--all"], &[])?;
+    world.assert_unmodeled(&["render", "--all"], &[])?;
     world.repo("mono", Some(CONFIG))?;
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 
     // An unreadable or misshaped registry reads as empty in the TS, which then overwrites it.
     for text in ["not json", r#"{"repos":{}}"#] {
         world.set_registry(text)?;
-        world.assert_delegated(&["render", "--all"], &[])?;
+        world.assert_unmodeled(&["render", "--all"], &[])?;
     }
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 
     // An unusable HOME, and a form of the flags the port does not model.
-    world.assert_delegated(&["render", "--all"], &[("HOME", "relative/home")])?;
+    world.assert_unmodeled(&["render", "--all"], &[("HOME", "relative/home")])?;
     for args in [
         &["render", "--all=yes"][..],
         &["render", "--all", "--all"],
@@ -1017,7 +1016,7 @@ fn render_all_delegates_the_whole_run_before_any_output_or_effect() -> TestResul
         &["render", "--all", "extra"],
         &["render", "--verbose"],
     ] {
-        world.assert_delegated(args, &[])?;
+        world.assert_unmodeled(args, &[])?;
     }
     Ok(())
 }

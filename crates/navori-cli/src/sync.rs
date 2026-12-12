@@ -36,6 +36,7 @@ use navori_core::sync::{
     run_sync,
 };
 
+use crate::cause::CauseId;
 use crate::clack::{paint, stdout_colors};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
 use crate::render::{configured_engines, refuse_conflicts, resolve};
@@ -189,7 +190,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Sync);
     };
     match execute(
         call.args,
@@ -297,11 +298,11 @@ fn execute(
     sink: &mut dyn Sink,
 ) -> Result<u8, Outcome> {
     let Some(args) = parse_args(argv, entry, base) else {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     };
     // Only after admission: a root that delegates earlier is the TS's.
     let Some(config) = admit(&args.cwd, entry) else {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     };
     let conflicts = conflict_markers::scan(&args.cwd, &configured_engines(&config.data));
     if !conflicts.is_empty() {
@@ -313,7 +314,7 @@ fn execute(
         ));
     }
     if (args.flags.apply || args.flags.yes) && host.root.is_err() {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     }
     let colors = host.colors && !args.flags.json;
     let lang = config.lang();
@@ -339,7 +340,9 @@ fn execute(
         &mut apply,
     );
     let (stdout, questions, back) = match run {
-        Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => return Err(Outcome::Delegate),
+        Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => {
+            return Err(Outcome::Unmodeled(CauseId::Sync));
+        }
         Ok(SyncRun::Done {
             stdout,
             stderr,
@@ -355,7 +358,9 @@ fn execute(
         }
         // A missing backup root would only show at the first write, after the questions: the
         // run is the TS's while nothing has been asked.
-        Ok(SyncRun::Ask { .. }) if host.root.is_err() => return Err(Outcome::Delegate),
+        Ok(SyncRun::Ask { .. }) if host.root.is_err() => {
+            return Err(Outcome::Unmodeled(CauseId::Sync));
+        }
         Ok(SyncRun::Ask {
             stdout,
             questions,
@@ -831,7 +836,7 @@ mod tests {
         world.host.root = Err("no root".to_owned());
         let mut ask = Scripted::new(vec![]);
         let outcome = world.run(&[], &mut ask);
-        assert!(matches!(outcome, Err(Outcome::Delegate)));
+        assert!(matches!(outcome, Err(Outcome::Unmodeled(CauseId::Sync))));
         assert!(ask.asked.is_empty());
     }
 

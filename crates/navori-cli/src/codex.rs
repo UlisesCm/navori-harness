@@ -176,10 +176,10 @@ const ROOT: CliCommand = CliCommand {
 
 /// The manifest row of a `codex` command. [`crate::run`] answers the group before the manifest, so
 /// this is reached only through [`crate::dispatch_or_delegate`] (`update`'s in-process `refresh`),
-/// which never selects `codex`.
+/// which never selects `codex`; a row selected by mistake stops as unmodeled.
 #[must_use]
 pub fn run_listed(_call: &crate::NativeCall<'_>) -> crate::Outcome {
-    crate::Outcome::Delegate
+    crate::Outcome::Unmodeled(crate::cause::CauseId::CodexGroup)
 }
 
 fn usage(target: UsageTarget<'_>, color: bool, error: Option<String>) -> ExitCode {

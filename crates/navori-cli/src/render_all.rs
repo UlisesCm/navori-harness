@@ -43,6 +43,7 @@ use navori_core::render::monorepo::{WorkspaceMode, workspace_harness};
 use navori_core::render::report::{Clack, status_symbol, written};
 use navori_core::workspace::repo_registry::RepoRegistry;
 
+use crate::cause::CauseId;
 use crate::render::{
     Admitted, RenderArgs, admit_with, apply_render, config_name, configured_engines, home,
     parse_flags,
@@ -600,16 +601,16 @@ fn print_stderr(text: &str) {
 #[must_use]
 pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
     let Some(flags) = parse_flags(args, manifest_entry) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::RenderAll);
     };
     let preview = !flags.apply || flags.dry_run;
     let Some(home) = home() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::RenderAll);
     };
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let registry = RepoRegistry::new(&home, &env);
     let Ok(listed) = registry.read() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::RenderAll);
     };
     // Whatever may write the registry (`--prune`, a name refresh under `--apply`) needs a sort the
     // port models: delegate before output when it does not, even if nothing ends up written.
@@ -619,7 +620,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
                 .iter()
                 .any(|e| compare_ascii(&e.path, &e.path).is_none()))
     {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::RenderAll);
     }
     // The list the run walks: after the prune, as the TS prunes before it lists. Computed here
     // without writing, so a delegation below still happens before any effect.
@@ -638,23 +639,23 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
         .collect();
     let Some(prepared) = plan_all(&targets, manifest_entry, flags.force, Unplannable::Delegate)
     else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::RenderAll);
     };
     // The order the TS lists in: the registry as the prune left it (sorted when it wrote).
     let mut order: Vec<usize> = (0..planned.len()).collect();
     if flags.prune {
         let Ok(_) = registry.prune() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::RenderAll);
         };
         let Ok(now) = registry.read() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::RenderAll);
         };
         let mut reordered = Vec::with_capacity(now.len());
         for entry in &now {
             match planned.iter().position(|p| p == entry) {
                 Some(at) => reordered.push(at),
                 // Another process changed the registry meanwhile: the TS reads the new state.
-                None => return Outcome::Delegate,
+                None => return Outcome::Unmodeled(CauseId::RenderAll),
             }
         }
         order = reordered;
@@ -673,7 +674,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
     if order.is_empty() {
         if flags.json {
             let Some(text) = json_report(mode, &[]) else {
-                return Outcome::Delegate;
+                return Outcome::Unmodeled(CauseId::RenderAll);
             };
             return finish(&text, false);
         }

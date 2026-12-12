@@ -3,7 +3,7 @@
 //! The command asks ONE question whose answer never changes what is written, only whether, so
 //! the whole delegation boundary fits before the first byte of output: [`gather`] reads every
 //! input, plans the config write and both renders (the preview over the current config and the
-//! apply over the new one) and hands the run to the TS (`Err(Outcome::Delegate)`) for anything
+//! apply over the new one) and stops the run as unmodeled (`Err(Outcome::Unmodeled)`) for anything
 //! the port does not reproduce. After the intro only three outcomes exist that the TS does not
 //! have: no terminal at the question (`--yes` answers it), the config write failing, and the
 //! tree changing during the question (the render is planned again before the write, and a

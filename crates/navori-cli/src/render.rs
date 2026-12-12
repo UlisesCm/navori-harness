@@ -46,6 +46,7 @@ use navori_core::render::monorepo::{
 };
 use navori_core::render::report::Clack;
 
+use crate::cause::CauseId;
 use crate::{NativeCall, Outcome};
 
 /// The arguments of a native `render`.
@@ -427,7 +428,7 @@ pub(crate) fn refuse_conflicts(
         root.insert("files", JsValue::Array(files));
         match JsValue::Object(root).stringify(None) {
             Some(text) => format!("{text}\n"),
-            None => return Outcome::Delegate,
+            None => return Outcome::Unmodeled(CauseId::Render),
         }
     } else {
         let list: Vec<String> = conflicts
@@ -447,14 +448,14 @@ pub(crate) fn refuse_conflicts(
 fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Outcome {
     if !admitted.args.preview() {
         let Some(home) = home() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
         if registry_needs_refresh(
             &home,
             &admitted.args.cwd,
             config_name(&admitted.config).as_deref(),
         ) {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         }
     }
     let lang = admitted.config.lang();
@@ -470,7 +471,7 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
         root.insert("detail", JsValue::string(&reason));
         match JsValue::Object(root).stringify(None) {
             Some(text) => format!("{text}\n"),
-            None => return Outcome::Delegate,
+            None => return Outcome::Unmodeled(CauseId::Render),
         }
     } else {
         let clack = Clack::from_env();
@@ -498,10 +499,10 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         return crate::render_all::run(call.entry, call.args);
     }
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let Some(admitted) = gate(call, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let json = admitted.args.json;
     if let Some(name) = admitted.args.workspace.as_deref()
@@ -520,7 +521,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let preview_only = admitted.args.preview();
     let cwd = admitted.args.cwd;
     let Some(cwd_text) = cwd.to_str() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let options = RenderOptions {
         force: admitted.args.force,
@@ -534,7 +535,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let mut stderr = String::new();
     for _ in 0..2 {
@@ -547,10 +548,10 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         preview
     } else {
         let Some(home) = home() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
         if registry_needs_refresh(&home, &cwd, config_name(&admitted.config).as_deref()) {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         }
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
@@ -580,7 +581,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     };
     let stdout = if json {
         let Some(text) = render_json(cwd_text, &plan).stringify(Some(2)) else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
         format!("{text}\n")
     } else {

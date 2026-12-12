@@ -2,7 +2,7 @@
 //!
 //! `init` writes the config it refuses to run over, so the command works in two phases. [`prepare`]
 //! gathers every fact read-only and plans (`navori_core::init::plan_auto_init`); each branch the
-//! port does not reproduce makes it [`Outcome::Delegate`] before the first byte of output or the
+//! port does not reproduce stops it as [`Outcome::Unmodeled`] before the first byte of output or the
 //! first effect, with one exception: the legacy workspace migration runs first (idempotent, and
 //! the TS runs the same one at the same point on every path that gets this far), so a later
 //! delegation finds an already migrated layout. [`commit`] then runs the plan's steps in the TS

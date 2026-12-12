@@ -334,7 +334,7 @@ fn the_loop_exits_70_only_for_its_own_pid() -> TestResult {
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("NAVORI_TS_CLI", &again)
-        .arg("render")
+        .args(["render", "--no-such-flag"])
         .output()?;
     assert_eq!(output.status.code(), Some(70));
     assert!(String::from_utf8(output.stderr)?.contains("delegation loop"));
@@ -353,7 +353,7 @@ fn the_loop_exits_70_only_for_its_own_pid() -> TestResult {
         .env("PATH", "/usr/bin:/bin")
         .env("OUT", &out_file)
         .env("NAVORI_TS_CLI", &child)
-        .arg("render")
+        .args(["render", "--no-such-flag"])
         .output()?;
     assert_eq!(output.status.code(), Some(42));
     let record = fs::read_to_string(&out_file)?;
