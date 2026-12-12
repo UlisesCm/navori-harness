@@ -11,11 +11,7 @@ import {
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { injectManagedSection } from "../render/marker.ts";
-import { renderManagedFile } from "../../engines/shared/render-managed-file.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
-import { renderClaudeEngine } from "../../engines/claude/index.ts";
+import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells } from "./helpers/shells.ts";
 import {
   createExecShims,
@@ -58,6 +54,15 @@ interface Fixture {
   path: string;
 }
 
+/** A Claude repo with the tgrep plugin on or off. */
+function searchLaneConfig(tgrepEnabled: boolean): Record<string, unknown> {
+  return minimalConfig({
+    name: "search-lane",
+    qualityGate: { fast: "true", full: "true" },
+    plugins: { tgrep: { enabled: tgrepEnabled } },
+  });
+}
+
 /** A repo with the hook, the sub-block, the script and (optionally) a stub tgrep. */
 function buildFixture(stub: TgrepStub, scriptOverride?: string): Fixture {
   const repo = mkdtempSync(join(tmpdir(), "navori-search-lane-"));
@@ -65,29 +70,15 @@ function buildFixture(stub: TgrepStub, scriptOverride?: string): Fixture {
   mkdirSync(join(repo, ".claude/scripts"), { recursive: true });
   mkdirSync(join(repo, "bin"), { recursive: true });
 
-  // Render the hook the way the engine does, so the base block carries its
-  // markers and the sub-block lands where a real render puts it.
-  const rendered = renderManagedFile({
-    assetPath: resolve(getCoreRoot(), "core-assets/hooks/guard-destructive.sh"),
-    existingContent: null,
-    managedId: "guard-destructive-base",
-    meta: { source: "@navori/core", version: "0.0.0" },
-    config: NavoriConfigSchema.parse({
-      name: "search-lane",
-      engines: ["claude"],
-      preset: "custom",
-      branchBase: "main",
-      qualityGate: { fast: "true", full: "true" },
-    }),
-  }).content;
-  const body = readFileSync(join(pluginRoot, "managed/guard-destructive-search-lane.sh"), "utf-8");
-  const withLane = injectManagedSection(
-    rendered,
-    SUB_BLOCK_ID,
-    body,
-    { source: "@navori/plugin-tgrep", version: "0.0.0" },
-    "shell",
-  ).output;
+  // The hook exactly as `navori-rust render` installs it with the plugin on: the base
+  // block with its markers and the sub-block where a real render puts it.
+  // The owned-path inventory is reset to `-` (no inventory), as guard-destructive's own suite
+  // does: with one, the base block denies quoting it cannot parse before the lane runs, and
+  // these cases pin what the lane itself decides.
+  const withLane = renderHarness(searchLaneConfig(true))
+    .read(".claude/hooks/guard-destructive.sh")
+    .replace(/^nv_owned_paths='[^']*'$/m, "nv_owned_paths='-'");
+  expect(withLane).toContain("nv_owned_paths='-'");
   const hook = join(repo, ".claude/hooks/guard-destructive.sh");
   writeFileSync(hook, withLane);
   chmodSync(hook, 0o755);
@@ -553,22 +544,11 @@ describe.runIf(runsBash)("guard-search-routing: D6 composition", () => {
 });
 
 describe.runIf(runsBash)("guard-search-routing: render wiring", () => {
-  function config(tgrepEnabled: boolean): NavoriConfig {
-    return NavoriConfigSchema.parse({
-      name: "search-lane",
-      engines: ["claude"],
-      preset: "custom",
-      branchBase: "main",
-      qualityGate: { fast: "true", full: "true" },
-      plugins: { tgrep: { enabled: tgrepEnabled } },
-    });
-  }
-
   // Covers: R29
   it("installs the sub-block before the closing `exit 0` and the script beside it", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-search-lane-render-"));
     try {
-      renderClaudeEngine(cwd, config(true), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(true));
       const hook = readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8");
       expect(hook).toContain(`navori:managed start id="${SUB_BLOCK_ID}"`);
       // The sub-block runs after the base block and before the hook's final `exit 0`.
@@ -580,11 +560,11 @@ describe.runIf(runsBash)("guard-search-routing: render wiring", () => {
       expect(existsSync(join(cwd, ".claude/scripts/guard-search-routing.sh"))).toBe(true);
 
       // A second render over the result is a no-op for the sub-block.
-      renderClaudeEngine(cwd, config(true), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(true));
       expect(readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8")).toBe(hook);
 
       // Disabling the plugin strips the sub-block and the script.
-      renderClaudeEngine(cwd, config(false), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(false));
       const after = readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8");
       expect(after).not.toContain(SUB_BLOCK_ID);
       expect(existsSync(join(cwd, ".claude/scripts/guard-search-routing.sh"))).toBe(false);
