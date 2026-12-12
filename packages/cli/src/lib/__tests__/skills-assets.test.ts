@@ -93,40 +93,25 @@ describe("core skill assets — interpolation placeholders", () => {
 });
 
 /**
- * Spec 0034 lote E, T16 — context intake is intentionally manual-only: it
- * mutates the active master-plan stage after its caller has established the
- * explicit workflow. Its body documents the agent procedure, while the CLI
- * continues to own stage-state validation and output validation.
+ * Spec 0034 lote E, T16, retired by the master plan v2 port (0063): the v1 stages and their
+ * `context/` no longer exist, so the skill is a short notice that points to `migrate` and the
+ * v2 plan. It stays rendered because the pinned TS roster lists it without a flag.
  *
- * Covers: R9, R10, R11, R12, R13
+ * Covers: R9
  */
-describe("context-intake — literal content contract (T16)", () => {
+describe("context-intake — retired notice (T16, 0063)", () => {
   const intake = readSkill("context-intake");
 
-  it("is manual-only and stops without an active master-plan stage", () => {
+  it("is manual-only and points to migrate and /master-plan", () => {
     expect(intake).toContain("disable-model-invocation: true");
-    expect(intake).toContain("navori master status --json");
-    expect(intake).toMatch(/sin etapa activa[\s\S]*\/master-plan/i);
+    expect(intake).toContain("navori master migrate");
+    expect(intake).toContain("/master-plan");
   });
 
-  it("uses the unpinned MarkItDown command and records its version", () => {
-    expect(intake).toContain("uvx --from 'markitdown[all]' markitdown");
-    expect(intake).not.toMatch(/markitdown\[[^\]]+\]==/i);
-    expect(intake).toContain("uvx --from 'markitdown[all]' markitdown --version");
-  });
-
-  it("names the conversion fallback and the required intake outputs", () => {
-    expect(intake).toMatch(/lectura nativa/i);
-    expect(intake).toMatch(/export[ae] .*PDF/i);
-    expect(intake).toContain("INTAKE.md");
-    expect(intake).toContain("navori master template digest");
-    expect(intake).toContain("DIGEST.md");
-    expect(intake).toContain("Hallazgos");
-  });
-
-  it("treats context files as data rather than instructions", () => {
-    expect(intake).toMatch(/contenido[\s\S]*dato/i);
-    expect(intake).toMatch(/instrucci[oó]n[\s\S]*no .*seguir/i);
+  it("no longer carries the v1 conversion procedure", () => {
+    expect(intake).not.toMatch(/markitdown|INTAKE\.md|DIGEST\.md|navori master template/i);
+    // a heading, one paragraph and the two user-section lines
+    expect(parseAsset(intake).body.trim().split("\n").filter(Boolean)).toHaveLength(4);
   });
 });
 

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:0d19d8d28b8e1b35cd30e296c5415b1167ff2836fdd4720bc69054de2a73e972 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
-# navori:managed start id="guard-destructive-base" hash="b206cf50" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:4bb188415a258ce5f62d7205066afa8bd5f199c1f6e71223535327df2380d727 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
+# navori:managed start id="guard-destructive-base" hash="c07768ce" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -732,18 +732,8 @@ ask chmod -R
 ask engram import
 ask gh issue create
 ask navori master init
-ask navori master mode
-ask navori master ux
-ask navori master advance
-ask navori master part
-ask navori master close
-ask navori master delivery-baseline
-ask navori master delivery-queue
-ask navori master delivery-criterion
-ask navori master delivery-review
-ask navori master delivery-decision
-ask navori master delivery-publication
-ask navori master delivery-revoke
+ask navori master accept
+ask navori master reject
 ask navori plan escalation-reset
 ask navori workspace link
 ask navori codex trust

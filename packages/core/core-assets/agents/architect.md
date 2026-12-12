@@ -18,8 +18,6 @@ The orchestrator hands you a task that fired a `solution-design` signal (new sha
 
 ## Method
 
-For a **master-plan** task, write the requested `<etapa>/plans/plan<n>.md` and propose delivery parts; the no-verdict, no-decomposition and no-user-question rules still hold.
-
 - "Derive the decision drivers from the project's own rules (DIRECTION, CLAUDE.md, EXTENDING, `quality-attributes`) before you list any option."
 - "Explore at least three rungs — the existing pattern, an extension, a new abstraction. A discarded rung gets one line with its evidence; a surviving one is developed in full."
 - "Recommend the option that best fits the drivers, not the cheapest by default."

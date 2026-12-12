@@ -529,6 +529,22 @@
         {
           "title": "asks for delivery, resolves unfinished parts, then closes, converts, or abandons",
           "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
+        },
+        {
+          "title": "is manual-only and stops without an active master-plan stage",
+          "reason": "master-port (0063): context-intake is a retired notice; replaced by 'is manual-only and points to migrate and /master-plan'."
+        },
+        {
+          "title": "uses the unpinned MarkItDown command and records its version",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill no longer converts anything."
+        },
+        {
+          "title": "names the conversion fallback and the required intake outputs",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill no longer converts anything."
+        },
+        {
+          "title": "treats context files as data rather than instructions",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill reads no context files."
         }
       ],
       "removedCovers": [
@@ -595,6 +611,10 @@
         {
           "token": "R56",
           "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
+        },
+        {
+          "token": "R11",
+          "reason": "Only the removed v1 intake cases carried it."
         }
       ]
     },
@@ -1265,6 +1285,45 @@
         {
           "title": "registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate",
           "reason": "retire-audit: renamed without 'audits foreign-gate'; only the recorded event assertion left."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/master/__tests__/templates.test.ts",
+      "removedCases": [
+        {
+          "title": "prints the shipped delivery contract and slice templates in %s without language fallback",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (these two read the shipped delivery-master and slice templates)."
+        },
+        {
+          "title": "bundled es and en templates expose the same ux-kind set, all required kinds",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "puts the checklist before the Heron handoff, which ends the document",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "`navori master template ux` prints the sections in es and en without the markers",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "el JSON de template parts valida con PartsSchema en es y en",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped parts template is gone)."
+        },
+        {
+          "title": "template intake imprime la tabla; template master igual que la base",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped intake and master templates are gone)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "A3",
+          "reason": "Only the removed ux template cases carried it."
+        },
+        {
+          "token": "R13",
+          "reason": "Only the removed intake and master template case carried it."
         }
       ]
     }

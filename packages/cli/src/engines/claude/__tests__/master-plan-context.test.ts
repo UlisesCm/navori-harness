@@ -83,28 +83,32 @@ for (const shell of ["bash", "zsh"]) {
     });
 
     // Covers: R38, R54
-    it("falls back to a validated active-stage pointer when status fails or exceeds budget", () => {
+    it("offers migrate for an open v1 stage when status fails or exceeds budget, and is silent otherwise", () => {
       const f = fixture();
-      mkdirSync(join(f.dir, "specs/_master"), { recursive: true });
-      writeFileSync(
-        join(f.dir, "specs/_master/INDEX.md"),
-        "Etapa activa: specs/_master/01-mvp/STATUS.md\n",
-      );
       writeFileSync(join(f.bin, "navori"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-      expect(run(shell, f).stdout).toContain("specs/_master/01-mvp/STATUS.md");
+      expect(run(shell, f).stdout).toBe("");
+      mkdirSync(join(f.dir, "specs/_master"), { recursive: true });
+      const registry = join(f.dir, "specs/_master/index.json");
+      writeFileSync(registry, '{"version":1,"stages":[{"number":1,"state":"cerrada"}]}\n');
+      expect(run(shell, f).stdout).toBe("");
+      writeFileSync(registry, '{"version":1,"stages":[{"number":1,"state":"activa"}]}\n');
+      const offered = run(shell, f);
+      expect(offered.status).toBe(0);
+      expect(offered.stdout).toContain("navori master migrate");
+      expect(offered.stdout).not.toContain("STATUS.md");
       writeFileSync(join(f.bin, "navori"), "#!/bin/sh\nprintf '%0700d' 0\n", { mode: 0o755 });
-      expect(run(shell, f).stdout).toContain("specs/_master/01-mvp/STATUS.md");
+      expect(run(shell, f).stdout).toContain("navori master migrate");
     });
 
     // Covers: R38
-    it("with a v2 PLAN.md prints the local line, else points at PLAN.md before the v1 index", () => {
+    it("with a v2 PLAN.md prints the local line, else points at PLAN.md before the v1 registry", () => {
       const f = fixture();
       mkdirSync(join(f.dir, "specs/_plan"), { recursive: true });
       writeFileSync(join(f.dir, "specs/_plan/PLAN.md"), "# Plan: demo\n");
       mkdirSync(join(f.dir, "specs/_master"), { recursive: true });
       writeFileSync(
-        join(f.dir, "specs/_master/INDEX.md"),
-        "Etapa activa: specs/_master/01-mvp/STATUS.md\n",
+        join(f.dir, "specs/_master/index.json"),
+        '{"version":1,"stages":[{"number":1,"state":"activa"}]}\n',
       );
       writeFileSync(
         join(f.bin, "navori"),
@@ -116,22 +120,22 @@ for (const shell of ["bash", "zsh"]) {
       const pointer = run(shell, f);
       expect(pointer.status).toBe(0);
       expect(pointer.stdout).toContain("specs/_plan/PLAN.md");
-      expect(pointer.stdout).not.toContain("STATUS.md");
+      expect(pointer.stdout).not.toContain("migrate");
     });
 
     // Covers: R38, R54
-    it("rejects unsafe INDEX paths and still offers without the binary", () => {
+    it("never interprets the registry as shell and still offers without the binary", () => {
       const f = fixture();
       mkdirSync(join(f.dir, "specs/_master"), { recursive: true });
       writeFileSync(
-        join(f.dir, "specs/_master/INDEX.md"),
-        "Etapa activa: $(touch /tmp/bad)/STATUS.md\n",
+        join(f.dir, "specs/_master/index.json"),
+        '"activa" $(touch /tmp/bad) `touch /tmp/bad2`\n',
       );
       const result = run(shell, f);
       expect(result.status).toBe(0);
-      expect(result.stdout).toContain("specs/_master/INDEX.md");
+      expect(result.stdout).toContain("navori master migrate");
       expect(result.stdout).not.toContain("touch");
-      expect(result.stdout).toContain("ofrece continuar");
+      expect(result.stdout).toContain("menciónalo");
     });
   });
 }
@@ -146,8 +150,8 @@ describe("master-plan SessionStart installed for Codex", () => {
     writeFileSync(script, readFileSync(f.script, "utf8"));
     mkdirSync(join(f.dir, "specs/_master"), { recursive: true });
     writeFileSync(
-      join(f.dir, "specs/_master/INDEX.md"),
-      "Etapa activa: specs/_master/01-mvp/STATUS.md\n",
+      join(f.dir, "specs/_master/index.json"),
+      '{"version":1,"stages":[{"number":1,"state":"activa"}]}\n',
     );
     mkdirSync(join(f.dir, "sub"));
     repoTplMaster.copyInto(f.dir);
@@ -160,6 +164,6 @@ describe("master-plan SessionStart installed for Codex", () => {
       env,
     });
     expect(result.status).toBe(0);
-    expect(result.stdout).toContain("specs/_master/01-mvp/STATUS.md");
+    expect(result.stdout).toContain("navori master migrate");
   });
 });

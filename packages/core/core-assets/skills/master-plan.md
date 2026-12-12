@@ -37,7 +37,7 @@ An accepted slice's spec stops being maintained and stops being a source of trut
 
 - No remote branch or a shallow clone: the command fails closed and names the fix (`git fetch origin <branch>`, `fetch-depth: 0`). Apply it, do not bypass it.
 - `sdd.enabled` is false: explain that the plan needs SDD and ask the user before enabling it.
-- A v1 stage is active: `init` resumes it and warns that `migrate` is coming; do not mix it with `PLAN.md`.
+- A v1 stage is active: `init` refuses; run `navori master migrate` (`--write` creates `PLAN.md`). Never mix both by hand.
 
 <!-- navori:user-section -->
 <!-- user: add local conventions for master plans in this repository here. -->
