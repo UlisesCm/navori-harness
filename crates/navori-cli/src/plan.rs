@@ -522,8 +522,22 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     }
     // `resolveStateRoot` runs outside any `try`: its throw is an uncaught stack trace.
     let cwd = options.get("cwd").unwrap_or(process_cwd);
-    let root =
-        state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir")).ok()?;
+    let root = match state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir"))
+    {
+        Ok(root) => root,
+        // The throw escapes: its message on stderr (the stack trace is the TS's), exit 1.
+        Err(Refusal::Message(message)) => {
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: format!("Error: {message}\n"),
+                    code: 1,
+                }
+                .emit(),
+            );
+        }
+        Err(Refusal::Unmodeled) => return None,
+    };
     let out = match row {
         Row::Classify => match diff {
             Some(base) => classify_diff(feature, &options, &root, base)?,

@@ -162,6 +162,7 @@
     { "id": "plan-cmd:classify-no-flag-delegates", "fixture": "plan-cmd", "args": ["plan", "classify", "x", "--files", "a.ts", "--no-critical-area"] },
     { "id": "plan-cmd:classify-repeated-files-delegates", "fixture": "plan-cmd", "args": ["plan", "classify", "x", "--files", "a", "--files", "b"] },
     { "id": "plan-cmd:classify-invalid-slug-delegates", "fixture": "plan-cmd", "mask": ["stderr"], "args": ["plan", "classify", "Bad", "--files", "a.ts"] },
+    { "id": "plan-cmd:classify-free-text-request", "fixture": "plan-cmd", "mask": ["stderr"], "args": ["plan", "classify", "replay probe request"] },
     { "id": "plan-cmd:classify-bad-config-delegates", "fixture": "plan-cmd", "files": { "navori.config.json": "{" }, "args": ["plan", "classify", "x", "--files", "a.ts"] },
     { "id": "plan-cmd:check-ok", "fixture": "plan-cmd", "args": ["plan", "check", "ok", "--dir", "plans"], "native": true },
     { "id": "plan-cmd:check-ok-json", "fixture": "plan-cmd", "args": ["plan", "check", "ok", "--dir", "plans", "--json"], "native": true },
