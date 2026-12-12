@@ -453,7 +453,11 @@ mod tests {
     fn every_delegation_comes_before_the_question() {
         let mut ask = answers(vec![Ok(Answer::Picked(true))]);
         let world = world("delegate", "es");
-        assert!(world.run("engram", &[], &mut ask).is_none());
+        // engram is cancelled natively (exit 1) before any question.
+        let engram = world
+            .run("engram", &[], &mut ask)
+            .expect("cancelled natively");
+        assert_eq!(engram.code, 1);
         let mut host_off = world;
         host_off.host.home = None;
         assert!(host_off.run("tgrep", &[], &mut ask).is_none());

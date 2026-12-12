@@ -365,8 +365,15 @@ fn removing_engram_cancels_on_stdout_like_the_ts() -> TestResult {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(1), "{stdout}");
     assert!(stdout.contains("navori remove engram"), "{stdout}");
-    assert!(stdout.contains("engram es always-on con navori"), "{stdout}");
-    assert!(out.stderr.is_empty(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        stdout.contains("engram es always-on con navori"),
+        "{stdout}"
+    );
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_eq!(snapshot(&dir)?, before);
     Ok(())
 }
