@@ -3710,6 +3710,110 @@ impl Doctor {
         )
     }
 
+    /// `doctor.codexConfigMalformed`.
+    #[must_use]
+    pub fn codex_config_malformed(self) -> &'static str {
+        self.pick(
+            ".codex/config.toml: bloque managed desbalanceado (corre 'navori render --apply')",
+            ".codex/config.toml: unbalanced managed block (run 'navori render --apply')",
+        )
+    }
+
+    /// `doctor.codexHookNotExecutable`.
+    #[must_use]
+    pub fn codex_hook_not_executable(self, hook: &str) -> String {
+        if self.es() {
+            format!("{hook} sin bit ejecutable — Codex no lo dispara (chmod +x)")
+        } else {
+            format!("{hook} missing executable bit — Codex won't fire it (chmod +x)")
+        }
+    }
+
+    /// `doctor.codexVersionWarning`.
+    #[must_use]
+    pub fn codex_version_warning(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!("codex {found} < {min} requerido")
+        } else {
+            format!("codex {found} < {min} required")
+        }
+    }
+
+    /// `doctor.codexVersionUnverified`.
+    #[must_use]
+    pub fn codex_version_unverified(self, found: &str, verified: &str) -> String {
+        if self.es() {
+            format!(
+                "codex {found} > {verified} (última versión verificada) — re-verifica los guards antes de confiar en ellos"
+            )
+        } else {
+            format!(
+                "codex {found} > {verified} (last verified version) — re-verify the guards before relying on them"
+            )
+        }
+    }
+
+    /// `doctor.codexWorktreeHookUnapproved`.
+    #[must_use]
+    pub fn codex_worktree_hook_unapproved(self, hook: &str, path: &str) -> String {
+        if self.es() {
+            format!(
+                "hook '{hook}' sin aprobar en el worktree {path} — corre 'cd {path} && navori codex trust'"
+            )
+        } else {
+            format!(
+                "hook '{hook}' unapproved in worktree {path} — run 'cd {path} && navori codex trust'"
+            )
+        }
+    }
+
+    /// `doctor.codexProjectUntrusted`.
+    #[must_use]
+    pub fn codex_project_untrusted(self) -> &'static str {
+        self.pick(
+            "Este proyecto no es de confianza para Codex: no carga nada del repo, ni siquiera AGENTS.md — corre 'navori codex trust'",
+            "This project isn't trusted for Codex: it loads nothing from the repo, not even AGENTS.md — run 'navori codex trust'",
+        )
+    }
+
+    /// `doctor.codexHooksUnapproved`.
+    #[must_use]
+    pub fn codex_hooks_unapproved(self, n: usize) -> String {
+        if self.es() {
+            format!("{n} hook(s) de Codex sin aprobar — corre 'navori codex trust'")
+        } else {
+            format!("{n} Codex hook(s) unapproved — run 'navori codex trust'")
+        }
+    }
+
+    /// `doctor.codexGuardNotVersioned`.
+    #[must_use]
+    pub fn codex_guard_not_versioned(self, guards: &str) -> String {
+        if self.es() {
+            format!(
+                "{guards} sin versionar en git — en una sesión Codex abierta dentro de un git worktree el guard no corre; versiona '.codex/hooks/' (o '.codex/')"
+            )
+        } else {
+            format!(
+                "{guards} not versioned in git — in a Codex session opened inside a git worktree the guard won't run; version '.codex/hooks/' (or '.codex/')"
+            )
+        }
+    }
+
+    /// `doctor.codexModelStale`.
+    #[must_use]
+    pub fn codex_model_stale(self, agent: &str, rendered: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "el agente '{agent}' renderiza el modelo {rendered}, pero su familia ya resuelve a {current} — corre 'navori render --apply'"
+            )
+        } else {
+            format!(
+                "agent '{agent}' renders model {rendered}, but its family now resolves to {current} — run 'navori render --apply'"
+            )
+        }
+    }
+
     /// `doctor.piMapMigration`.
     #[must_use]
     pub fn pi_map_migration(self) -> &'static str {

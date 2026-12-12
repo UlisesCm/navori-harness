@@ -794,7 +794,10 @@ function runOnce(work, runner, testCase, opts) {
       audits: snapshotTree(join(work, "audits")),
       // `doctor` runs the `codex` CLI, which leaves randomly named scratch under `~/.codex/tmp/`
       // (skipped) and, with it, an otherwise empty `~/.codex` that Rust never creates.
-      home: dropEmptyCodexDir(snapshotTree(join(work, "home"), (rel) => rel === ".codex/tmp")),
+      // `gh` writes its device id under `~/.local/state/gh` on its first run in a fresh HOME. It is
+      // the host tool's state, and a `gh` still running from the previous case can write it into
+      // this one (the work path is reused), so it is skipped like `.codex/tmp`.
+      home: dropEmptyHomeDirs(snapshotTree(join(work, "home"), skipHomeNoise)),
     },
   };
 }
@@ -810,6 +813,32 @@ function runOnce(work, runner, testCase, opts) {
 export function dropEmptyCodexDir(home) {
   const hasContent = [...home.keys()].some((rel) => rel.startsWith(".codex/"));
   if (!hasContent) home.delete(".codex");
+  return home;
+}
+
+/**
+ * HOME entries that belong to host tools, not to navori: the `codex` CLI's scratch and the `gh`
+ * CLI's state (its device id).
+ *
+ * @param {string} rel path relative to HOME
+ * @returns {boolean} true to leave the entry (and its subtree) out
+ */
+export function skipHomeNoise(rel) {
+  return rel === ".codex/tmp" || rel === ".local/state/gh";
+}
+
+/**
+ * {@link dropEmptyCodexDir}, then drops `.local/state` and `.local` when skipping `gh`'s state
+ * left them empty; any other file under them is still compared.
+ *
+ * @param {Map<string, TreeEntry>} home snapshot taken with {@link skipHomeNoise} (mutated)
+ * @returns {Map<string, TreeEntry>} the same map
+ */
+export function dropEmptyHomeDirs(home) {
+  dropEmptyCodexDir(home);
+  for (const dir of [".local/state", ".local"]) {
+    if (![...home.keys()].some((rel) => rel.startsWith(`${dir}/`))) home.delete(dir);
+  }
   return home;
 }
 
