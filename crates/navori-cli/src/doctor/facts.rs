@@ -44,7 +44,7 @@ use navori_core::diagnose::doctor_machine::{
     scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
-    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
+    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_config_modeled, scan_foreign_harness,
     scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::health::{
@@ -55,6 +55,7 @@ use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
 use navori_core::diagnose::operational_tools::{
     CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
 };
+use navori_core::diagnose::provenance_probes::run_provenance_probes;
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -145,6 +146,10 @@ pub(super) struct Extras {
     pub(super) heavy_fast: Vec<String>,
     /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
     pub(super) obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0063): a v1 master-plan stage is open and `navori master migrate` has not
+    /// turned it into a plan file, or its registry cannot be read. `doctor --json` is delegated,
+    /// so its `masterPlan` key stays `[]` whatever this says.
+    pub(super) master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     pub(super) critical_coverage: Option<CriticalCoverage>,
     /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
@@ -160,6 +165,16 @@ pub(super) struct Extras {
     pub(super) foreign_harness: Option<ForeignHarnessReport>,
     /// `<claudeUserDir>/settings.json`, resolved when the global layer left something behind.
     pub(super) claude_settings: Option<String>,
+}
+
+/// Whether a v1 master-plan stage is waiting for `navori master migrate`: the registry cannot be
+/// read, or it has an active stage and the repo has no plan file yet (a migrated repo is quiet,
+/// and so is one with every stage closed).
+fn master_needs_migrate(root: &Path, specs: &str) -> bool {
+    match navori_core::masterplan::v1::has_active_stage(root, specs) {
+        Ok(active) => active && !navori_core::masterplan::state::has_plan(root).unwrap_or(true),
+        Err(_) => true,
+    }
 }
 
 impl Facts {
@@ -183,16 +198,11 @@ impl Facts {
         let engines = configured_engines(&config.data)?;
         let claude_md_exists = root.join("CLAUDE.md").exists();
 
-        // Scans the port does not model: the config or the repo makes one of them apply.
-        if !doctor_ts_only_scans(config).ok()?.is_empty() {
+        // A config the port does not model.
+        if doctor_config_modeled(config).is_err() {
             return None;
         }
-        let specs = specs_dir(Some(config))?;
-        let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
-        if Path::new(&master).exists() {
-            return None;
-        }
-
+        specs_dir(Some(config))?;
         let claude_text = read_text(&root.join("CLAUDE.md")).ok()?.unwrap_or_default();
         let mut markers = list_markers(&claude_text);
         markers.extend(list_context_markers(root).ok()?);
@@ -274,6 +284,9 @@ impl Facts {
         let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
         let stale_harness = scan_stale_harness(root, config, env).ok()?;
         let workspace_full_harness = scan_workspace_full_harness(config);
+        // `buildDoctorProvenance` runs on the text report too: its child processes are repeated, its
+        // results (only `--json` prints them) dropped.
+        run_provenance_probes(&host, cwd);
         let flat_skills = scan_flat_skills(root, &home()?, env).ok()?;
         let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
         let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
@@ -387,6 +400,7 @@ impl Extras {
         {
             return None;
         }
+        let master_migrate = master_needs_migrate(root, &specs_dir(Some(config))?);
         let probe_extension = scan_probe_extension(&host).ok()?;
         let stale_global_cli =
             scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
@@ -407,6 +421,7 @@ impl Extras {
             gate_repeated,
             heavy_fast,
             obsolete_publisher_keys,
+            master_migrate,
             critical_coverage,
             probe_extension,
             stale_global_cli,

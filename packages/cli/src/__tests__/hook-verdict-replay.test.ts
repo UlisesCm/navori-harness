@@ -512,12 +512,10 @@ fs.writeFileSync(path.join(spool, 'e-1.json'), JSON.stringify({ v: 1, host: 'cla
     const [recorded] = run(write);
     const event = { v: 1, host: "claude", metadata: { ms: "<int>=0", tsMs: "<int13>" } };
     expect(recorded).toEqual({ status: 0, stdout: "", stderr: "", event: [event] });
-    // A native run that records nothing cannot pass for the shell's event.
+    // Audit is retired: a native run that records nothing is not a difference.
     const [silent] = run("process.exit(0);");
     expect(silent?.event).toEqual([]);
-    expect(replay.firstDifference(recorded as Verdict, silent as Verdict)).toMatchObject({
-      field: "event",
-    });
+    expect(replay.firstDifference(recorded as Verdict, silent as Verdict)).toBeNull();
   });
 
   // Covers: R11
@@ -1108,16 +1106,17 @@ describe("hook verdict corpus", () => {
       "differs in stderr",
     );
 
-    // The audit event of the active mode is part of the verdict (format, not the clock).
+    // Audit is retired: the recorded `event` of the active mode is history, never compared.
     const format = structuredClone(corpus);
     (
       (format[0]!.expected.active as { event: unknown[] }).event[0] as {
         metadata: { tsMs: string };
       }
     ).metadata.tsMs = "<int12>";
-    const eventDiff = await replay.replayCorpus({ corpus: format, modes: ["active"], deps });
-    expect(eventDiff.failure).toContain("audit active");
-    expect(eventDiff.failure).toContain("differs in event");
+    expect(await replay.replayCorpus({ corpus: format, modes: ["active"], deps })).toEqual({
+      ok: true,
+      cases: 4,
+    });
   });
 
   // Covers: R13
@@ -1419,7 +1418,7 @@ describe("hook verdict corpus", () => {
         { ...base, event: { verdict: "allow" } },
         { ...actual, event: { verdict: "deny" } },
       ),
-    ).toMatchObject({ field: "event" });
+    ).toBeNull(); // audit is retired: an `event` difference is not a difference
   });
 });
 

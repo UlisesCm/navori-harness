@@ -108,6 +108,12 @@ plane" no longer applies. These rules hold after the cutover:
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
   it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
   stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
+  The only change to the pin's code is the declared patch (`scripts/js/rust-oracle/frozen-ts.patch`
+  and `frozen-ts-patch.json`), for a retirement decided after the pin that every case would
+  otherwise show (`audit`, decided 2026-12-02). It names a closed list of files under
+  `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
+  apply fails the preparation, and its hash rebuilds the reference. The raw pin stays what
+  `--from-pin` and the release build.
 - **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
   `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
   `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),
@@ -167,16 +173,7 @@ plane" no longer applies. These rules hold after the cutover:
    no open high or critical finding. A PR into another base or repository, a PR born ready
    without a full green, a subagent and every merge still ask. `merge` requires
    `autonomy.mode: "orchestrated"` with valid consent, and the director merges as below.
-   A project may opt into a narrowly scoped native Codex integration that observes host profiles
-   and evaluations and can authorize one fixed PR publication, following an authenticated human
-   decision and immutable scope. The engine retains its normal execution model. This exception
-   does not allow a general-purpose execution API, runner, model broker, new dependency, always-on
-   surface, global changes to permissions/configuration/trust, or waivers of R6/A9/A10. The
-   approved scope allows implementation of an authorized host browser driver; it does not claim
-   that the controller, publication effect, or profile observation already exists or is accepted.
-   Prefer existing supported host ownership when it meets the guarantees. Any new parent client
-   must enforce the same immutable scope and human-entry limit
-   ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
+   A project may opt into
    `autonomy.mode: "routine"`, designed for the Pi extension in [Spec 0065](../specs/0065-autonomia/spec.md) and not
    shipped yet: today it is validated and grants nothing beyond `off`. As designed, with the
    user's standing consent, the Pi extension will answer the confirmation itself for four operations in

@@ -1,0 +1,22 @@
+{
+  "pin": "7ccddb02398fe91ca9321b2f3305aff00fb49274",
+  "introducedBy": "retire-audit",
+  "reason": "audit was retired after the pin (owner decision, 2 Dec 2026). Without this patch the pinned TS still renders the audit recorder (the Codex capture-start row, the Pi extension's audit code), injects the audit and hooks.auditMode defaults into navori.config.json and advises 'navori audit' in doctor, so every case that touches them differs from Rust. The patch takes the same production change dev made in packages/cli/src, plus those defaults and doctor strings. It expires with the pin.",
+  "files": [
+    "packages/cli/src/commands/doctor.ts",
+    "packages/cli/src/engines/claude/build-settings.ts",
+    "packages/cli/src/engines/codex/hook-registrations.ts",
+    "packages/cli/src/engines/pi/extension-source.ts",
+    "packages/cli/src/engines/pi/hook-bindings.ts",
+    "packages/cli/src/engines/pi/index.ts",
+    "packages/cli/src/engines/pi/owned-file.ts",
+    "packages/cli/src/engines/shared/codex-parity.ts",
+    "packages/cli/src/engines/shared/harness-plan.ts",
+    "packages/cli/src/engines/shared/native-overlap.ts",
+    "packages/cli/src/engines/shared/pi-parity.ts",
+    "packages/cli/src/lib/audit/parse.ts",
+    "packages/cli/src/lib/config/schema.ts",
+    "packages/cli/src/lib/i18n.ts",
+    "packages/cli/src/lib/primitives/redact-secrets.ts"
+]
+}

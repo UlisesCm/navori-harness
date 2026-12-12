@@ -542,8 +542,7 @@ fn prepare<'a>(
             plan_tiers: flag(&config, "harness", "planTiers"),
             master_plan: flag(&config, "harness", "masterPlan"),
             scribe_owns_markdown: scribe,
-            audit_always: text(get(&config, "audit").and_then(|a| get(a, "mode"))).as_deref()
-                == Some("always"),
+            audit_always: false,
             session_state_off: !session_state_on(&config),
         }),
         hooks,
@@ -1281,6 +1280,15 @@ mod orphan_tests {
         let queue = scan_ghost(&block());
         assert_eq!(queue.removals.len(), 1);
         assert!(queue.strips.is_empty());
+    }
+
+    /// The retired `audit-mode-close` Pi hook is an orphan the generic scan retires: an
+    /// untouched one goes, one edited inside its block (hash mismatch) stays.
+    #[test]
+    fn pi_engine_orphan_audit_close_hook_is_hash_verified() {
+        assert_eq!(scan_ghost(&block()).removals.len(), 1);
+        let edited = scan_ghost(&block().replace("Body.", "Body, edited."));
+        assert!(edited.removals.is_empty() && edited.strips.is_empty());
     }
 
     #[test]

@@ -662,19 +662,13 @@ fn config_doc() -> BoxedStrategy<Doc> {
                 vec![
                     ("verifyOnStop", either(boolean())),
                     ("modelAdvisor", either(boolean())),
-                    ("auditMode", either(boolean())),
                     ("onStop", scalar()),
                 ],
                 0.5,
             )),
         ),
-        (
-            "audit",
-            either(object_of(
-                vec![("mode", either(one_of(&["opt-in", "always", "never"])))],
-                0.7,
-            )),
-        ),
+        // `audit` and `hooks.auditMode` are retired: Rust tolerates any value and never injects
+        // them, so there is nothing to compare for generated values (see `without_retired_defaults`).
         ("packageManager", either(one_of(&["pnpm", "bun", "deno"]))),
         ("sdd", either(sdd)),
         ("harness", either(roles(either(boolean()), harness_extra))),
@@ -731,6 +725,35 @@ fn config_text() -> impl Strategy<Value = String> {
     })
 }
 
+/// `text` without the defaults the pinned TS injects for the retired keys: a top-level
+/// `audit: { mode: "opt-in" }` and `hooks.auditMode: false`, which Rust never writes. Everything
+/// else is compared byte for byte; the entry expires at the next re-pin, when the TS stops
+/// injecting them.
+fn without_retired_defaults(text: &str) -> String {
+    let Some(JsValue::Object(mut root)) = js_json::parse(text) else {
+        return text.to_owned();
+    };
+    let mut mode = js_json::JsObject::new();
+    mode.insert("mode", JsValue::string("opt-in"));
+    if root.get("audit") == Some(&JsValue::Object(mode)) {
+        root.remove("audit");
+    }
+    if let Some(JsValue::Object(hooks)) = root.get("hooks").cloned() {
+        let mut hooks = hooks;
+        if hooks.get("auditMode") == Some(&JsValue::Bool(false)) {
+            hooks.remove("auditMode");
+        }
+        root.insert("hooks", JsValue::Object(hooks));
+    }
+    let trailing_newline = text.ends_with('\n');
+    let out = JsValue::Object(root).stringify(Some(2)).unwrap_or_default();
+    if trailing_newline {
+        format!("{out}\n")
+    } else {
+        out
+    }
+}
+
 fn check(text: &str) -> Result<(), TestCaseError> {
     let reply = NODE
         .ask(&json!({ "text": text }))
@@ -746,8 +769,10 @@ fn check(text: &str) -> Result<(), TestCaseError> {
     );
     if let Ok(config) = rust {
         let data = config.data.stringify(Some(2));
+        let expected = reply["data"].as_str().map(without_retired_defaults);
+        let data = data.as_deref().map(without_retired_defaults);
         prop_assert_eq!(
-            reply["data"].as_str(),
+            expected.as_deref(),
             data.as_deref(),
             "data differs for {}",
             text
@@ -782,7 +807,9 @@ proptest! {
         };
         raw.remove("$schema");
         let rust = config::write_config(&raw).ok();
-        prop_assert_eq!(reply["text"].as_str(), rust.as_deref(), "{}", text);
+        let expected = reply["text"].as_str().map(without_retired_defaults);
+        let rust = rust.as_deref().map(without_retired_defaults);
+        prop_assert_eq!(expected.as_deref(), rust.as_deref(), "{}", text);
     }
 }
 

@@ -50,37 +50,25 @@ cmd=$(extract_cmd)
 # identical to what this guard read before) and the git toplevel resolved
 # from the payload's `cwd` under Codex — see the absolute-prefix arm below.
 # navori:include hook-input
-
-navori_audit_name="guard-destructive"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# They exist because this hook is FAIL-OPEN: if the file ever runs WITHOUT its
-# includes expanded — a raw copy of the asset, a render that half-finished — an
-# undefined function would be exit 127, and under `set -e` that KILLS the hook.
-# A recorder that can kill the thing it observes is the one bug this partial may
-# never have.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
-navori_audit_begin
-
-# The verdict is resolved in a trap, NOT by a call at the end of the file.
-#
-# This hook's managed block ends before its `navori:user-section`, and the render
-# only syncs what is INSIDE the block — so a call placed after it lives in the
-# user's own territory and never reaches the mirror. That is exactly how the most
-# critical hook in the harness ended up being the only one not recording.
-#
-# The trap also covers the extra guards a user writes in that section: whatever
-# they add, the exit code still tells the truth about what happened.
-navori_audit_verdict="allow"
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
 navori_audit_reason=""
+navori_audit_code=""
+
+# The exit trap answers a remembered Pi `ask` rule and reaps the watchdog. It is a trap, NOT a
+# call at the end of the file: this hook's managed block ends before its `navori:user-section`,
+# and the render only syncs what is INSIDE the block. The trap also covers the extra guards a
+# user writes in that section.
 # Spec 0048 T11: the shared `ask` rule a Pi copy remembered (rule 6c iv); empty everywhere else.
 navori_pi_ask=""
-navori_audit_on_exit() {
-  navori_audit_code=$?
+navori_on_exit() {
+  navori_exit_code=$?
   # KILL, then reap right here: bash 5.2 can report a background child that ends while a later
   # command substitution waits (`wait_for: No record of process N`), on the stderr of a call it
   # approved (#1708). Reaping it now leaves no such child; KILL cannot be lost like the TERM of a
@@ -92,16 +80,13 @@ navori_audit_on_exit() {
   # A command every block rule let through but an `ask` rule matched is answered here, after the
   # whole script (user section included) had its say. The prefix comes from rendered config; quotes,
   # backslashes and control characters are dropped so the JSON below needs no escaping step.
-  if [ "$navori_audit_code" -eq 0 ] && [ -n "$navori_pi_ask" ]; then
+  if [ "$navori_exit_code" -eq 0 ] && [ -n "$navori_pi_ask" ]; then
     navori_pi_ask_text=$(printf '%s' "$navori_pi_ask" | tr -d '"\\[:cntrl:]')
-    navori_audit_verdict="ask"
-    navori_audit_reason="shared permission ask rule '${navori_pi_ask_text}'"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] shared permission ask rule %s: this command needs your confirmation before it runs (the same rule asks in Claude and Codex)."}}\n' "$navori_pi_ask_text"
   fi
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
   return 0
 }
-trap navori_audit_on_exit EXIT
+trap navori_on_exit EXIT
 
 # UTF-8 BOUNDARY (#1874) — never evaluate a command whose bytes are not valid UTF-8. Every
 # byte-sensitive tool below misbehaves on them: BSD `grep` returns 1 on an invalid line (the rule
@@ -115,14 +100,10 @@ trap navori_audit_on_exit EXIT
 if ! nv_utf8_valid "$cmd"; then
   nv_utf8_reason="navori: guard-destructive could not evaluate this call (command is not valid UTF-8); confirm it manually"
   if [ "$nv_engine" = claude ]; then
-    navori_audit_verdict="ask"
-    navori_audit_reason=""
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_utf8_reason"
     exit 0
   fi
   echo "$nv_utf8_reason" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason=""
   exit 2
 fi
 
@@ -133,20 +114,15 @@ fi
 # `payload::unreadable_evaluation` answers byte for byte like this.
 if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_safe_failure_plan guard-destructive "tool_input.command could not be read without jq or node" 1
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 fi
 
 if [ -z "$cmd" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin comando que inspeccionar"
   exit 0
 fi
 
@@ -161,7 +137,7 @@ fi
 # The watchdog is a separate `$BASH -c` process (not a subshell: bash 3.2 has no $BASHPID),
 # detached from stdin/stdout/stderr so the host never waits for it. A `sleep` that cannot run
 # (a stripped PATH) disarms the watchdog instead of firing at once: the rules still evaluate.
-# It starts after the recorder's EXIT trap (bash keeps ONE EXIT trap, R5), which kills it with
+# It starts after the exit trap (bash keeps ONE EXIT trap, R5), which kills it with
 # KILL and reaps it; what runs before this point is the linear payload extraction. A TERM could
 # be lost when this shell exits within milliseconds of the launch (measured on bash 3.2), which
 # is why the trap sends KILL; the watchdog still sleeps in 1s steps and leaves as soon as this
@@ -172,12 +148,9 @@ nv_deadline=8
 case "${NAVORI_GUARD_DEADLINE:-}" in
   [1-8]) nv_deadline="$NAVORI_GUARD_DEADLINE" ;;
 esac
-# Works before block() exists; the EXIT trap records the verdict. No reason code: the audit
-# allowlist (_partials/audit-log.sh, HOOK_REASON_CODES) has none for a deadline yet.
+# Works before block() exists.
 nv_on_deadline() {
   echo "[navori] BLOCKED by guard-destructive: inspection did not finish within ${nv_deadline}s — nothing was approved" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason=""
   exit 2
 }
 trap nv_on_deadline USR1
@@ -218,12 +191,8 @@ block() {
   # $3: the route that gets the same intent through, when one exists. Rules
   # with no safe route (root delete, fork bomb, ...) pass none and say nothing.
   [ -z "${3:-}" ] || echo "[navori] route: $3" >&2
-  # Only ASSIGNMENTS here: this is the one place the guard says no, and nothing
-  # may come between the decision and `exit 2`. The recording happens in the
-  # trap, after the exit is already committed.
-  navori_audit_verdict="block"
-  # $2: allowlisted audit reason code; user-section callers pass none.
-  navori_audit_reason="${2:-unspecified}"
+  # This is the one place the guard says no, and nothing may come between the decision and
+  # `exit 2`. $2 is the rule's reason code, kept for the callers' readability.
   exit 2
 }
 
@@ -373,7 +342,6 @@ nv_pi_candidate() {
   done <<< "$nv_pi_rules"
   return 1
 }
-nv_copy_only=0
 if [ "${#cmd}" -le "$FAST_MAX" ]; then
   _fast=${cmd//\'/}
   _fast=${_fast//\"/}
@@ -385,13 +353,9 @@ if [ "${#cmd}" -le "$FAST_MAX" ]; then
     # lane (tgrep's search routing, spec 0039 D6) inspects them, and this early exit
     # would never let it run. `rg` needs a word edge: `*rg*` would match `merge`.
     *grep*|*rg\ *|*rg) ;;
-    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*)
-      if ! nv_pi_candidate; then nv_copy_only=1; fi
-      ;;
+    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*) ;;
     *)
       if ! nv_pi_candidate; then
-        navori_audit_verdict="skip"
-        navori_audit_reason="no rule token in the command"
         exit 0
       fi
       ;;
@@ -466,8 +430,6 @@ if [ "$navori_pg_lane" = 1 ] \
   if [ "$navori_landing" != foreign ] && ! ( cd "${navori_pg_root:-${nv_project_dir:-.}}" && navori_progress_ratchet_lane ); then
     # The lane already printed the verdict text; only the recording is left, and it
     # happens in the EXIT trap.
-    navori_audit_verdict="block"
-    navori_audit_reason="unspecified"
     exit 2
   fi
 fi
@@ -1166,13 +1128,6 @@ if [ -n "$_dsc_cands" ]; then
       block "$_dsc_msg" unspecified "$_dsc_route"
     fi
   done <<< "$segments_dq"
-fi
-
-# A copy-only probe must reach the exact inventory and all later rules first.
-# Preserve its former skip audit classification only after every guard passed.
-if [ "$nv_copy_only" = 1 ] && [ -z "$navori_pi_ask" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="no rule token in the command"
 fi
 
 # navori:user-section

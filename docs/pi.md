@@ -80,7 +80,7 @@ would, in Pi's vocabulary:
   It also carries the `project.*` rules, critical areas included, that risk routing reads. The orchestrator
   layer (planning tiers, role, session startup, agent roster) goes to `.pi/navori/orchestrator.md`; see
   the "Orchestrator doctrine" bullet above.
-- `.agents/skills` includes `master-plan` and `context-intake`. The `master-plan-context` hook still does not run on Pi.
+- `.agents/skills` includes `master-plan` and `context-intake` (now only a notice that points to `navori master migrate`). The `master-plan-context` hook still does not run on Pi.
 - Delegation is `navori_subagent`, a manual skill is `/skill:<name>`, and skills live under `.agents/skills/`.
 - Codex-only lines (dispatch markers, execution checkpoints, `spawn_agent`) and Claude-only ones
   (`SendMessage`, `AskUserQuestion`, `TaskCreate`) are left out.
@@ -107,11 +107,8 @@ These run only in the parent session; children do nothing. All failures are sile
 
 - **Quit or `/new`** (`session_shutdown` with reason `quit` or `new`):
   1. `worktree-reclaim` runs with a 12 s deadline, only if `.claude/worktrees` exists. The Pi arm keeps any worktree that has unpublished work or ignored files under `.navori/state/`.
-  2. `audit-mode-close` runs with a 3 s deadline and seals only an existing audit log.
 - **Reload, resume and fork**: nothing runs.
 - **Verification reminder** (`agent_before_settle`, only when `hooks.verifyOnStop` is set): if the tree has uncommitted changes, a fixed Spanish reminder to run the quality gate and commit is appended as a visible `custom_message`. It never triggers another model request.
-
-**Audit-mode start.** On `session_start` (`startup` or `new`) and on a user `before_agent_start`, the parent consumes a pending `navori audit --arm` (untagged or `--host pi`) and starts its audit log. With `audit.mode: always` (emitted as the optional `controls.auditMode` in `.pi/navori.json` after `navori render`), the log starts on the first user prompt instead. The model gets a one-time notice. Children never start a log. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first.
 
 **Session state off.** With `harness.sessionState: false`, `navori render` emits the optional `controls.sessionState: false` in `.pi/navori.json` (the field is omitted when the key is on), and Pi skips injecting `progress/` at startup. An older CLI treats a manifest carrying that field as foreign and won't write Pi resources; turning the key back on removes the field.
 
@@ -128,7 +125,7 @@ The trusted extension runs the shared Navori hook scripts through a bridge. The 
   - `subagent-no-background`: `tool_call`, bash, `enforced`, children only.
   - `implementer-no-markdown`: `tool_call`, bash, edit and write, `enforced`, children only; installed with `harness.scribeOwnsMarkdown`. Missing, partial or downgraded bindings block guarded tools until re-rendered.
   - `managed-drift-watch`: `tool_result`, bash, edit and write, `advisory`, parent and children.
-  - `worktree-reclaim` and `audit-mode-close`: `session_shutdown`, parent only, `lifecycle`.
+  - `worktree-reclaim`: `session_shutdown`, parent only, `lifecycle`.
   - `stop-verify-reminder`: `agent_before_settle`, parent only, `advisory`, installed only with `hooks.verifyOnStop`.
 
   The [Guards](#guards) section describes what each one blocks.
@@ -597,8 +594,6 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 
 | Unit | State | Class | Boundary |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent |
-| `hook:audit-mode-trigger` | advisory | — | the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent |
 | `hook:bash-outcome-watch` | advisory | control `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | seatbelt (bypass classes above) | a body that is inline or unreadable is shown only as the command; stdin (`-F -`) bodies and a path built by the shell (`$VAR`, `$(…)`) are not shown. A window remains between the check and the exec. Indirect shell forms bypass it |
 | `hook:critical-paths-guard` | n/a | — | Claude-only (HOOK_ENGINES, spec 0076 R7): it asks before an edit or write to a `project.criticalPaths` entry; Pi gets that rule as doctrine only, no hook |
@@ -607,7 +602,7 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 | `hook:guard-destructive` | enforced | seatbelt (bypass classes above) | textual policy over the command string: the destructive rules of the shared script, its PII-egress lane (a `curl`/`wget` request to an external host that carries the git email or a `NAVORI_PERSONAL_IDS` entry; never echoes either), the shared `deny` permission rules, writes to the Pi control plane (`.pi/navori/**`, `.pi/extensions/**`, `.pi/settings.json`, `.pi/navori.json`) and `pi --no-extensions`. The shared `ask` rules answer `ask` (their own row) |
 | `hook:implementer-no-markdown` | enforced | control `markdown-ownership` | Shared script via tool_call for child bash/edit/write when scribeOwnsMarkdown is enabled. Edit/write retain AI-doctrine exceptions; Bash is a textual seatbelt, not a sandbox: dynamic destinations, external scripts, ambient writes and unrecognized runners remain outside it. |
 | `hook:managed-drift-watch` | advisory | — | never blocks, and only sees blocks with a hash marker (AGENTS.md, skills, hook copies); the extension, manifest and role files have no per-block hash and are protected by the guard and the edit/write lane instead. A drift it cannot evaluate is silent |
-| `hook:master-accept-confirm` | enforced | seatbelt (bypass classes above) | covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 write forms no longer write; indirect shell forms (`sh -c`, a script on disk) bypass it. The confirmation is a seatbelt, not a sandbox |
+| `hook:master-accept-confirm` | enforced | seatbelt (bypass classes above) | covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 subcommands are retired; a script on disk is outside it. The confirmation is a seatbelt, not a sandbox |
 | `hook:master-plan-context` | advisory | control `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | A Pi port needs a Pi mode in the script and a binding; not planned (the model is chosen with `/model` and passed to children, spec 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Claude-only: it guards WebFetch and WebSearch, which Pi does not have. Pi's `bash` is covered by the PII-egress lane inside guard-destructive (its row) |

@@ -19,7 +19,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-/** Render the guard like `navori render`; the audit recorder becomes a stderr line. */
+/** Render the guard like `navori render`. */
 function installGuard(): string {
   const raw = expandHookIncludes(readFileSync(GUARD_SRC, "utf-8"))
     .replace(/\{\{shq:branchBase\}\}/g, "'main'")
@@ -27,11 +27,7 @@ function installGuard(): string {
     // An owned-path inventory makes the copy-destination awk (quadratic) run.
     .replace(/\{\{shq:navoriOwnedPaths\}\}/g, "'/nowhere/owned'")
     .replace("{{navori.progressHardCapBytes}}", "40000")
-    .replace("{{navori.progressGuardLane}}", "0")
-    .replace(
-      'navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true',
-      'printf \'AUDIT %s %s\\n\' "$navori_audit_verdict" "$navori_audit_reason" >&2',
-    );
+    .replace("{{navori.progressGuardLane}}", "0");
   const path = join(dir, "hooks", ".claude/hooks", "guard-destructive.sh");
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, raw);
@@ -81,8 +77,6 @@ describe("guard-destructive own deadline (#1671)", () => {
     const r = run(command, { NAVORI_GUARD_DEADLINE: String(DEADLINE_S) });
     expect(r.status).toBe(2);
     expect(r.stderr).toContain(`inspection did not finish within ${DEADLINE_S}s`);
-    // What the recorder is handed: verdict block, no reason code (none is allowlisted for it).
-    expect(r.stderr).toMatch(/^AUDIT block $/m);
     expect(r.stderr).not.toContain("$(x)");
     expect(r.ms).toBeLessThan(4000);
   });
@@ -101,8 +95,7 @@ describe("guard-destructive own deadline (#1671)", () => {
     for (let i = 0; i < 20; i += 1) {
       const r = run("git status --short");
       expect(r.status).toBe(0);
-      // Only the recorder line this test substitutes for the audit log; nothing from bash.
-      expect(r.stderr).toBe("AUDIT skip no rule token in the command\n");
+      expect(r.stderr).toBe("");
     }
   }, 30_000);
 

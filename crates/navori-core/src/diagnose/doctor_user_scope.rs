@@ -878,100 +878,46 @@ pub fn scan_pi_health(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Doctor scans that stay in the TS
+// Config the doctor port models
 // ---------------------------------------------------------------------------------------------
 
-/// A `doctor` scan that stays in the TS: the native `doctor` delegates when the config makes it
-/// apply, and runs natively otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TsOnlyScan {
-    /// `scanOtelReceiver`, which applies when `config.audit?.mode === "always"`. It probes the
-    /// local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported (audit is
-    /// retired by its own session).
-    OtelReceiver,
-}
-
-impl TsOnlyScan {
-    /// The TS function that keeps running.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::OtelReceiver => "scanOtelReceiver",
-        }
-    }
-
-    /// Why it is not ported.
-    #[must_use]
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::OtelReceiver => {
-                "probes the local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported"
-            }
-        }
-    }
-}
-
-/// The doctor scans that stay in the TS for this config, in the order `doctor` runs them. Empty
-/// means every scan of this slice runs natively.
+/// Whether the config is one the native `doctor` models. `engines` has to be an array of strings,
+/// as every native scan reads it; anything else is [`Unmodeled`] and the CLI delegates.
 ///
 /// # Errors
 /// [`Unmodeled`] when `engines` is not an array of strings.
-pub fn doctor_ts_only_scans(config: &Config) -> Result<Vec<TsOnlyScan>, Unmodeled> {
-    let mut scans = Vec::new();
-    let always = get(&config.data, "audit")
-        .and_then(|audit| get(audit, "mode"))
-        .is_some_and(|mode| matches!(mode, JsValue::String(text) if text.is("always")));
-    if always {
-        scans.push(TsOnlyScan::OtelReceiver);
-    }
-    // `engines` still has to be an array of strings, as every native scan reads it.
+pub fn doctor_config_modeled(config: &Config) -> Result<(), Unmodeled> {
     configured_engines(&config.data).ok_or(Unmodeled)?;
-    Ok(scans)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TsOnlyScan, doctor_ts_only_scans, parse_json};
+    use super::{doctor_config_modeled, parse_json};
     use crate::config::Config;
     use crate::js_json;
     use crate::workspace::patterns::Unmodeled;
 
-    /// The scans that stay in the TS for `json`, as `doctor_ts_only_scans` answers.
-    fn scans(json: &str) -> Result<Vec<TsOnlyScan>, Unmodeled> {
+    /// Whether the native doctor models `json`, as `doctor_config_modeled` answers.
+    fn scans(json: &str) -> Result<(), Unmodeled> {
         let config = Config {
             data: js_json::parse(json).ok_or(Unmodeled)?,
             warnings: Vec::new(),
         };
-        doctor_ts_only_scans(&config)
+        doctor_config_modeled(&config)
     }
 
     #[test]
     fn a_plain_config_keeps_every_scan_native() {
-        assert_eq!(scans(r#"{"engines":["claude"]}"#), Ok(vec![]));
-        assert_eq!(scans("{}"), Ok(vec![]));
-    }
-
-    #[test]
-    fn audit_always_keeps_the_otel_receiver_in_the_ts() {
-        assert_eq!(
-            scans(r#"{"audit":{"mode":"always"}}"#),
-            Ok(vec![TsOnlyScan::OtelReceiver])
-        );
-        for other in [
-            r#"{"audit":{"mode":"opt-in"}}"#,
-            r#"{"audit":{"mode":true}}"#,
-            r#"{"audit":{}}"#,
-            r#"{"audit":"always"}"#,
-        ] {
-            assert_eq!(scans(other), Ok(vec![]), "{other}");
-        }
+        assert_eq!(scans(r#"{"engines":["claude"]}"#), Ok(()));
+        assert_eq!(scans("{}"), Ok(()));
     }
 
     #[test]
     fn the_pi_engine_no_longer_delegates() {
-        assert_eq!(scans(r#"{"engines":["claude","pi"]}"#), Ok(vec![]));
-        assert_eq!(scans(r#"{"engines":["pi"]}"#), Ok(vec![]));
-        assert_eq!(scans(r#"{"engines":["claude","codex"]}"#), Ok(vec![]));
+        assert_eq!(scans(r#"{"engines":["claude","pi"]}"#), Ok(()));
+        assert_eq!(scans(r#"{"engines":["pi"]}"#), Ok(()));
+        assert_eq!(scans(r#"{"engines":["claude","codex"]}"#), Ok(()));
         assert_eq!(scans(r#"{"engines":"pi"}"#), Err(Unmodeled));
     }
 
@@ -979,22 +925,8 @@ mod tests {
     fn search_and_memory_tools_no_longer_delegate() {
         for id in ["tgrep", "engram", "codegraph"] {
             let json = format!(r#"{{"plugins":{{"{id}":{{"enabled":true}}}}}}"#);
-            assert_eq!(scans(&json), Ok(vec![]), "{id}");
+            assert_eq!(scans(&json), Ok(()), "{id}");
         }
-    }
-
-    #[test]
-    fn scans_come_out_in_doctor_order_with_a_reason_each() -> Result<(), Unmodeled> {
-        let all = scans(
-            r#"{"engines":["claude","pi"],"audit":{"mode":"always"},
-                "plugins":{"codegraph":{"enabled":true}}}"#,
-        )?;
-        assert_eq!(all, [TsOnlyScan::OtelReceiver]);
-        for scan in all {
-            assert!(scan.name().starts_with("scan"));
-            assert!(scan.reason().ends_with("not ported"));
-        }
-        Ok(())
     }
 
     #[test]

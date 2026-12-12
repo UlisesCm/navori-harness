@@ -481,20 +481,11 @@ describe("buildClaudeSettings — recursive-rm permissions are a derived cross p
     expect(ask.filter((entry) => entry.includes(":"))).toEqual([
       "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
-      "Bash(navori master mode:*)",
-      "Bash(navori master ux:*)",
-      "Bash(navori master advance:*)",
-      "Bash(navori master part:*)",
-      "Bash(navori master close:*)",
-      "Bash(navori master delivery-baseline:*)",
-      "Bash(navori master delivery-queue:*)",
-      "Bash(navori master delivery-criterion:*)",
-      "Bash(navori master delivery-review:*)",
-      "Bash(navori master delivery-decision:*)",
-      "Bash(navori master delivery-publication:*)",
-      "Bash(navori master delivery-revoke:*)",
+      "Bash(navori master accept:*)",
+      "Bash(navori master reject:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
+      "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
       "Bash(navori workspace init:*)",
     ]);
@@ -1112,14 +1103,13 @@ describe("buildClaudeSettings — commands the harness itself orders (#506)", ()
     (buildClaudeSettings(config, []).permissions as { allow: string[] }).allow;
 
   it("pre-approves the read-only navori subcommands the assets order", () => {
-    // `navori doctor` is the session-startup block's first instruction and
-    // `navori audit --start/--stop` is what audit-mode-trigger.sh orders. Without
-    // these, the circuit-breaker rule ("permission not pre-approved → stop")
+    // `navori doctor` is the session-startup block's first instruction. Without
+    // it, the circuit-breaker rule ("permission not pre-approved → stop")
     // tells the agent to abandon the very flow the harness just ordered.
     const allow = allowOf(MINIMAL_CONFIG);
     expect(allow).toContain("Bash(navori doctor:*)");
     expect(allow).toContain("Bash(navori status:*)");
-    expect(allow).toContain("Bash(navori audit:*)");
+    expect(allow).not.toContain("Bash(navori audit:*)");
     expect(allow).toContain("Bash(navori dominio list:*)");
     expect(allow).toContain("Bash(navori dominio show:*)");
     expect(allow).toContain("Bash(navori dominio doctor:*)");

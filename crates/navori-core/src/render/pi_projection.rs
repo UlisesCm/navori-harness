@@ -72,7 +72,7 @@ const BASH: Option<&[&str]> = Some(&["bash"]);
 const WRITES: Option<&[&str]> = Some(&["bash", "edit", "write"]);
 
 /// `PI_HOOK_BINDINGS`, in table order.
-const BINDINGS: [(PiHookBinding, When); 13] = [
+const BINDINGS: [(PiHookBinding, When); 12] = [
     (
         row(
             "guard-destructive",
@@ -218,19 +218,6 @@ const BINDINGS: [(PiHookBinding, When); 13] = [
     ),
     (
         row(
-            "audit-mode-close",
-            "session_shutdown",
-            None,
-            "parent",
-            "lifecycle",
-            false,
-            3_000,
-            false,
-        ),
-        When::Hook("audit-mode-close"),
-    ),
-    (
-        row(
             "stop-verify-reminder",
             "agent_before_settle",
             None,
@@ -297,7 +284,7 @@ pub fn active_pi_hook_bindings(config: &JsValue) -> Vec<PiHookBinding> {
         .iter()
         .filter(|(_, when)| match when {
             When::Always => true,
-            When::Hook(id) => is_hook_enabled(config, id, None),
+            When::Hook(id) => is_hook_enabled(config, id),
             When::QualityGateFast => {
                 truthy(get(config, "qualityGate").and_then(|g| get(g, "fast")))
             }

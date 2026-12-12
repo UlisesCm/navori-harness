@@ -255,11 +255,7 @@ fn veredictos_del_corpus_por_modo() {
             }
         };
         let log = run.log.borrow().clone();
-        let skip = evaluation
-            .audit
-            .as_ref()
-            .is_some_and(|a| a.verdict == "skip" && a.reason.is_empty());
-        if !advice_ok || log != case.log || stderr != case.stderr || !skip {
+        if !advice_ok || log != case.log || stderr != case.stderr {
             failures.push(format!(
                 "{}:\n  stdout {stdout:?}\n  stderr {stderr:?}\n  log {log:?}",
                 case.name

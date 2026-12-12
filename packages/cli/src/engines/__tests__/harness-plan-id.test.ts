@@ -143,8 +143,6 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       "implementer-no-markdown",
       "routing-watch",
       "model-advisor",
-      "audit-mode-trigger",
-      "audit-mode-close",
       "master-plan-context",
       "master-accept-confirm",
     ]) {
@@ -168,12 +166,11 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       expect.arrayContaining(["master-plan-context", "master-accept-confirm"]),
     );
     expect(ids({}, { modelAdvisor: true }).hooks).toContain("model-advisor");
-    expect(ids({}, { auditMode: true }).hooks).toEqual(
-      expect.arrayContaining(["audit-mode-trigger", "audit-mode-close"]),
-    );
+    // `hooks.auditMode` is retired: tolerated by the schema, plans nothing.
+    expect(ids({}, { auditMode: true }).hooks).not.toContain("audit-mode-trigger");
   });
 
-  it("audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only", () => {
+  it("audit.mode always plans no audit hooks; codexIntegration is retired and plans nothing", () => {
     const always = resolveHarnessPlan(
       NavoriConfigSchema.parse({
         name: "gates",
@@ -185,9 +182,8 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
       null,
       { engine: "claude" },
     );
-    expect(always.hooks.map((h) => h.id)).toEqual(
-      expect.arrayContaining(["audit-mode-trigger", "audit-mode-close"]),
-    );
+    expect(always.hooks.map((h) => h.id)).not.toContain("audit-mode-trigger");
+    expect(always.hooks.map((h) => h.id)).not.toContain("audit-mode-close");
     const integration = NavoriConfigSchema.parse({
       name: "gates",
       engines: ["codex"],
@@ -196,7 +192,7 @@ describe("resolveHarnessPlan — opt-in gates (#1484)", () => {
     });
     const idsOn = (engine: string) =>
       resolveHarnessPlan(integration, "/core", null, { engine }).hooks.map((h) => h.id);
-    expect(idsOn("codex")).toContain("model-advisor");
+    expect(idsOn("codex")).not.toContain("model-advisor");
     expect(idsOn("claude")).not.toContain("model-advisor");
   });
 });

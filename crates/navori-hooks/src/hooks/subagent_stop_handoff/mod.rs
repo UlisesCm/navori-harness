@@ -15,13 +15,13 @@ use std::sync::LazyLock;
 use navori_core::js_json::{self, JsValue};
 use regex::bytes::Regex as BytesRegex;
 
-use crate::runner::{AuditLabel, Evaluation, Failure, Verdict};
+use crate::runner::{Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::gate_ask::jq_string;
 use crate::shell::payload::{self, Profile};
 
-/// `navori_audit_phase` (`PostToolUse` in every registration) for the arguments the hosts pass:
+/// The host phase (`PostToolUse` in every registration) for the arguments the hosts pass:
 /// none under Claude, `codex` for Codex `SubagentStop`. `None` defers to the shell before
 /// stdin: `codex capture-start` registers the start of a Codex child capture (spec 0042), which
 /// this phase does not port (D31), and any other shape is never guessed.
@@ -51,10 +51,7 @@ const FIELDS: [&str; 13] = [
     "transcript_path",
 ];
 const AGENT_ID: usize = 0;
-const AGENT_TRANSCRIPT: usize = 1;
 const AGENT_TYPE: usize = 2;
-const CWD: usize = 3;
-const EVENT: usize = 4;
 const SESSION_ID: usize = 5;
 const INPUT_AGENT_TYPE: usize = 6;
 const SUBAGENT_TYPE: usize = 10;
@@ -93,10 +90,6 @@ pub trait Host {
     fn recent(&self, dir: &str, prefix: &str, suffix: &str) -> Result<Vec<String>, Failure>;
     /// `tail -c <n> path`, `None` when it cannot be read.
     fn tail(&self, path: &str, bytes: u64) -> Option<Vec<u8>>;
-    /// `git -C dir rev-parse --show-toplevel`.
-    fn toplevel(&self, dir: &str) -> Option<String>;
-    /// `navori audit --capture-child …` with its output discarded; a shadow host skips it.
-    fn capture_child(&self, child: &str, root: &str, rollout: &str, cwd: &str);
     /// `>path` with `content`: the `strerror` Bash prints when the redirection fails. A shadow
     /// host writes nothing and predicts it.
     fn write(&self, path: &str, content: &[u8]) -> Option<String>;
@@ -118,8 +111,6 @@ pub struct Context<'a> {
     pub tmpdir: String,
     /// `CLAUDE_PROJECT_DIR`.
     pub claude_project_dir: String,
-    /// `${NAVORI_AUDITS_ROOT:-}`, then `$HOME/.navori/audits`; `None` without either.
-    pub audits_root: Option<String>,
 }
 
 impl Context<'_> {
@@ -494,8 +485,6 @@ fn emit(host: &dyn Host, codex_mode: bool, message: &[u8]) -> Option<Vec<u8>> {
 struct Lanes<'a> {
     partial: &'a str,
     compact: &'a str,
-    total: &'a str,
-    subagent: &'a str,
     mark: &'a str,
     codex_mode: bool,
 }
@@ -518,8 +507,8 @@ impl Output<'_> {
         }
     }
 
-    /// `navori_emit_advice`: the verdict it sets, `None` when nothing was emitted.
-    fn advise(&mut self, lanes: &Lanes<'_>, mark_line: usize) -> Option<AuditLabel> {
+    /// `navori_emit_advice`: emits the advice lanes, nothing when there are none.
+    fn advise(&mut self, lanes: &Lanes<'_>, mark_line: usize) {
         let mut advice = lanes.partial.to_owned();
         if !lanes.compact.is_empty() {
             if !advice.is_empty() {
@@ -528,21 +517,15 @@ impl Output<'_> {
             advice.push_str(lanes.compact);
         }
         if advice.is_empty() {
-            return None;
+            return;
         }
-        let json = emit(self.host, lanes.codex_mode, advice.as_bytes())?;
+        let Some(json) = emit(self.host, lanes.codex_mode, advice.as_bytes()) else {
+            return;
+        };
         self.stdout.extend_from_slice(&json);
         if !lanes.compact.is_empty() {
             self.write(lanes.mark, b"1\n", mark_line);
-            return Some(AuditLabel {
-                verdict: "compact-advice",
-                reason: lanes.total.to_owned(),
-            });
         }
-        Some(AuditLabel {
-            verdict: "partial",
-            reason: lanes.subagent.to_owned(),
-        })
     }
 }
 
@@ -565,43 +548,6 @@ pub fn evaluate(
     let field = |i: usize| fields.values.get(i).cloned().unwrap_or_default();
     let mut stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
     let engine = context.engine();
-
-    // hook-input's project dir, then `navori_capture_child`.
-    let cwd = field(CWD);
-    let project_dir = if engine == "claude" {
-        context.claude_project_dir.clone()
-    } else {
-        let dir = if cwd.is_empty() { "." } else { cwd.as_str() };
-        host.toplevel(dir).unwrap_or_else(|| dir.to_owned())
-    };
-    if engine == "codex" {
-        let source = match field(EVENT).as_str() {
-            "SubagentStart" => Some(field(TRANSCRIPT)),
-            "SubagentStop" => Some(field(AGENT_TRANSCRIPT)),
-            _ => None,
-        };
-        let (root, child) = (field(SESSION_ID), field(AGENT_ID));
-        if let Some(source) = source.filter(|s| !s.is_empty())
-            && id_ok(&root, b"")
-            && id_ok(&child, b"")
-            && let Some(audits) = &context.audits_root
-            && let Some(repo) = navori_core::audit::repo_from_cwd(&project_dir)
-        {
-            let log = format!("{audits}/{repo}/session-{root}.log");
-            if host.is_file(&log) && !host.is_symlink(&log) && host.on_path("navori") {
-                let at = if cwd.is_empty() {
-                    if project_dir.is_empty() {
-                        ".".to_owned()
-                    } else {
-                        project_dir.clone()
-                    }
-                } else {
-                    cwd.clone()
-                };
-                host.capture_child(&child, &root, &source, &at);
-            }
-        }
-    }
 
     let session = field(SESSION_ID);
     let key = if id_ok(&session, b"") {
@@ -705,24 +651,16 @@ pub fn evaluate(
     let lanes = Lanes {
         partial: &partial,
         compact: &compact,
-        total: &total,
-        subagent: &subagent,
         mark: &mark,
         codex_mode,
     };
-    let label = |verdict: &'static str, reason: &str| AuditLabel {
-        verdict,
-        reason: reason.to_owned(),
-    };
-    let audit = if problems.is_empty() {
+    if problems.is_empty() {
         out.write(&stamp, b"", lines.truncate);
-        out.advise(&lanes, lines.mark_advice)
-            .unwrap_or_else(|| label("clean", ""))
+        out.advise(&lanes, lines.mark_advice);
     } else {
         let signature = format!("{problems}|{}", scan.fingerprint);
         if read_first_line(host, &stamp) == signature.as_bytes() {
-            out.advise(&lanes, lines.mark_advice)
-                .unwrap_or_else(|| label("repeat", &problems))
+            out.advise(&lanes, lines.mark_advice);
         } else {
             let mut message = format!(
                 "navori: handoff(s) de subagente incompletos — {problems}. Revisa que el reporte quedó bien escrito antes de consolidarlo."
@@ -740,15 +678,13 @@ pub fn evaluate(
                     out.write(&mark, b"1\n", lines.mark_dirty);
                 }
             }
-            label("dirty", &problems)
         }
-    };
+    }
     let Output { stdout, stderr, .. } = out;
     Ok(Evaluation {
         verdict: Verdict::Permit,
         stdout,
         stderr,
-        audit: Some(audit),
     })
 }
 

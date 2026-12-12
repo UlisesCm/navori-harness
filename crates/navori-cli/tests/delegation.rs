@@ -443,48 +443,64 @@ fn every_implementation_without_a_manifest_entry_is_delegated() -> TestResult {
 }
 
 // Covers: R7
-/// `master` left the binary for good (#1503, 0063): neither the group nor any subcommand is
-/// selected, so the TS runs it. Without this the table test above passes vacuously.
+/// `master` is native end to end (spec 0063, `tests/master.rs`): this REVERSES the earlier
+/// assertion that `master` left the binary for good (#1503) and delegated to the TS. The group is
+/// answered before the manifest, so its rows exist only for the cutover check, and the retired v1
+/// subcommands have no row of their own.
 #[test]
-fn master_and_its_subcommands_delegate_to_the_ts() -> TestResult {
+fn master_is_listed_for_its_six_leaves_and_not_for_the_retired_subcommands() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for path in [
-        ["master"].as_slice(),
-        ["master", "close"].as_slice(),
-        ["master", "status"].as_slice(),
-        ["master", "nope"].as_slice(),
-    ] {
+    for leaf in ["init", "migrate", "check", "accept", "reject", "status"] {
+        let path = ["master", leaf];
         assert!(
-            dispatch(&embedded, &invocation(path, &[])).is_none(),
-            "{path:?} must delegate to the TS"
+            NATIVE.iter().any(|native| native.path == path.as_slice()),
+            "{path:?} must be a native row"
         );
     }
-    assert!(
-        NATIVE
-            .iter()
-            .all(|native| native.path.first() != Some(&"master"))
-    );
+    assert!(NATIVE.iter().any(|native| native.path == ["master"]));
+    for retired in ["close", "template", "delivery-slice", "nope"] {
+        let path = ["master", retired];
+        assert!(
+            NATIVE.iter().all(|native| native.path != path.as_slice()),
+            "master {retired} must not be a native row"
+        );
+        let selected = dispatch(&embedded, &invocation(&path, &[]));
+        assert!(
+            selected.is_none_or(|(native, _)| native.path == ["master"]),
+            "{path:?}"
+        );
+    }
     Ok(())
 }
 
 // Covers: R20
-/// `codex`, `workspace`, `ticket` and `registry` stay in the TS for good (#1503): neither the
-/// group nor any subcommand is selected, and none of them has a native implementation.
+/// `codex` is answered by the binary before the manifest (`tests/codex.rs`: no argv of the group
+/// reaches the TS). Its rows exist so the cutover check sees `trust` and `approval` as ported;
+/// each row's runner only delegates, so a row selected by mistake would still be caught there.
+/// The three retired subcommands have no row of their own.
 #[test]
-fn frozen_e3_groups_and_their_subcommands_delegate_to_the_ts() -> TestResult {
+fn codex_is_listed_for_trust_and_approval_and_not_for_the_retired_subcommands() -> TestResult {
     let embedded = Manifest::embedded()?;
-    for group in ["codex", "workspace", "ticket", "registry"] {
-        for path in [vec![group], vec![group, "ls"], vec![group, "nope"]] {
-            assert!(
-                dispatch(&embedded, &invocation(&path, &[])).is_none(),
-                "{path:?} must delegate to the TS"
-            );
-        }
+    for path in [
+        vec!["codex"],
+        vec!["codex", "trust"],
+        vec!["codex", "approval"],
+    ] {
         assert!(
-            NATIVE
-                .iter()
-                .all(|native| native.path.first() != Some(&group)),
-            "{group} must not have a native implementation"
+            NATIVE.iter().any(|native| native.path == path.as_slice()),
+            "{path:?} must be a native row"
+        );
+    }
+    for retired in ["evaluation", "profile", "integration", "nope"] {
+        let path = ["codex", retired];
+        assert!(
+            NATIVE.iter().all(|native| native.path != path.as_slice()),
+            "codex {retired} must not be a native row"
+        );
+        let selected = dispatch(&embedded, &invocation(&path, &[]));
+        assert!(
+            selected.is_none_or(|(native, _)| native.path == ["codex"]),
+            "{path:?}"
         );
     }
     Ok(())
@@ -554,38 +570,26 @@ const HOOK_AUDIT_ARGVS: &[&[&str]] = &[
     ],
 ];
 
-/// Flags the hooks pass that must never be natively selected for `audit`.
-const FORBIDDEN_AUDIT_FLAGS: &[&str] = &[
-    "record-metadata",
-    "consume-arm",
-    "start",
-    "capture-child",
-    "root-session",
-    "rollout",
-    "repo",
-    "root",
-];
-
 fn flags_of<'a>(argv: &[&'a str]) -> Vec<&'a str> {
     argv.iter().filter_map(|a| a.strip_prefix("--")).collect()
 }
 
 // Covers: R7
 #[test]
-fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestResult {
+fn hook_audit_argvs_are_not_selected_by_the_manifest() -> TestResult {
     let embedded = Manifest::embedded()?;
     for argv in HOOK_AUDIT_ARGVS {
         let flags = flags_of(argv);
         assert!(
             dispatch(&embedded, &invocation(&["audit"], &flags)).is_none(),
-            "{argv:?} must delegate"
+            "{argv:?} must not select a native command"
         );
         for extra in ["arm", "disarm"] {
             let mut combined = flags.clone();
             combined.push(extra);
             assert!(
                 dispatch(&embedded, &invocation(&["audit"], &combined)).is_none(),
-                "{argv:?} + --{extra} must delegate"
+                "{argv:?} + --{extra} must not select a native command"
             );
         }
     }
@@ -594,53 +598,57 @@ fn hook_audit_modes_are_not_selected_natively_even_combined_with_arm() -> TestRe
 
 // Covers: R7
 #[test]
-fn no_audit_manifest_entry_declares_a_hook_audit_flag() -> TestResult {
+fn the_manifest_declares_no_audit_entry() -> TestResult {
     let embedded = Manifest::embedded()?;
-    let mut seen = 0;
-    for entry in embedded.commands.iter().filter(|c| c.path == ["audit"]) {
-        seen += 1;
-        for flag in FORBIDDEN_AUDIT_FLAGS {
-            assert!(
-                !entry.flags.iter().any(|f| f == flag),
-                "audit entry {:?} declares forbidden flag --{flag}",
-                entry.flags
-            );
-        }
-    }
-    assert!(seen > 0, "no audit entry found; the guard would be vacuous");
+    assert!(
+        !embedded.commands.iter().any(|c| c.path == ["audit"]),
+        "audit is retired: it is answered before the manifest, not declared in it"
+    );
+    assert!(
+        !embedded.commands.is_empty(),
+        "an empty manifest would make the check above vacuous"
+    );
     Ok(())
 }
 
 // Covers: R5
 #[test]
-fn hook_audit_modes_reach_the_ts_with_the_same_argv_stdin_and_env() -> TestResult {
+fn hook_audit_argvs_are_answered_as_retired_and_never_reach_the_ts() -> TestResult {
     let dir = scratch("audit-hook-modes")?;
     let ts = dir.join("ts.sh");
     script(&ts, RECORDER)?;
     for (n, argv) in HOOK_AUDIT_ARGVS.iter().enumerate() {
         let out_file = dir.join(format!("record-{n}.txt"));
-        let output = run_with_stdin(
-            Command::new(BIN)
-                .current_dir(&dir)
-                .env_clear()
-                .env("PATH", "/usr/bin:/bin")
-                .env("NAVORI_TS_CLI", &ts)
-                .env("NAVORI_AUDITS_ROOT", "/tmp/audits")
-                .env("OUT", &out_file)
-                .env("MARKER", "kept")
-                .args(*argv),
-            "{\"metadata\":1}\n",
-        )?;
-        assert_eq!(output.status.code(), Some(42), "{argv:?}");
-        let record = fs::read_to_string(&out_file)?;
-        let got: Vec<&str> = record
-            .lines()
-            .filter_map(|l| l.strip_prefix("arg:"))
-            .collect();
-        assert_eq!(&got, argv, "argv must be passed verbatim");
-        assert_eq!(line(&record, "stdin"), Some("{\"metadata\":1}"), "{argv:?}");
-        assert_eq!(line(&record, "marker"), Some("kept"), "{argv:?}");
-        assert_eq!(line(&record, "delegated"), line(&record, "pid"), "{argv:?}");
+        let mut child = Command::new(BIN)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("NAVORI_TS_CLI", &ts)
+            .env("NAVORI_AUDITS_ROOT", dir.join("audits"))
+            .env("HOME", dir.join("home"))
+            .env("OUT", &out_file)
+            .args(*argv)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        // The command never reads stdin, so the child may be gone before this write.
+        let _ = child
+            .stdin
+            .take()
+            .ok_or("no stdin pipe")?
+            .write_all(b"{\"metadata\":1}\n");
+        let output = child.wait_with_output()?;
+        assert_eq!(output.status.code(), Some(1), "{argv:?}");
+        assert!(output.stdout.is_empty(), "{argv:?}");
+        assert!(
+            !out_file.exists(),
+            "{argv:?} reached the TS CLI stub (record written)"
+        );
+        assert!(
+            !dir.join("audits").exists() && !dir.join("home").exists(),
+            "{argv:?} created audit files"
+        );
     }
     Ok(())
 }

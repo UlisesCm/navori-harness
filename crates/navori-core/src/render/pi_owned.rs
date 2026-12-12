@@ -44,7 +44,8 @@ pub struct PiControls {
     pub master_plan: bool,
     /// `scribeOwnsMarkdown`.
     pub scribe_owns_markdown: bool,
-    /// `auditMode: "always"`.
+    /// Retired `auditMode: "always"`: read back from a manifest an older navori wrote, so its
+    /// exact serialization (and digest) still verifies; never set by this render.
     pub audit_always: bool,
     /// `sessionState: false` (#1579): emitted only when `harness.sessionState` is false.
     pub session_state_off: bool,
@@ -565,7 +566,38 @@ fn parse_owned_manifest(content: &str) -> Option<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{owns_pi_source, serialize_pi_source};
+    use super::{
+        PiControls, PiManifest, owns_pi_manifest, owns_pi_source, serialize_pi_manifest,
+        serialize_pi_source,
+    };
+
+    /// A `.pi/navori.json` an older navori wrote with `controls.auditMode` is still ours (its
+    /// digest verifies); one whose value the old writer never produced is not.
+    #[test]
+    fn the_retired_audit_mode_control_is_still_accepted_by_the_reader() {
+        let manifest = |audit_always: bool| {
+            serialize_pi_manifest(&PiManifest {
+                schema_version: 1,
+                agents: vec!["scout".to_owned()],
+                controls: Some(PiControls {
+                    plan_tiers: true,
+                    master_plan: false,
+                    scribe_owns_markdown: true,
+                    audit_always,
+                    session_state_off: false,
+                }),
+                hooks: Vec::new(),
+                owned_paths: Vec::new(),
+                ask: Vec::new(),
+                deny: Vec::new(),
+            })
+        };
+        let old = manifest(true);
+        assert!(old.contains("\"auditMode\": \"always\""), "{old}");
+        assert!(owns_pi_manifest(&old));
+        assert!(owns_pi_manifest(&manifest(false)));
+        assert!(!owns_pi_manifest(&old.replace("\"always\"", "\"never\"")));
+    }
 
     // Divergence: pi-source-hash-ownership
     #[test]

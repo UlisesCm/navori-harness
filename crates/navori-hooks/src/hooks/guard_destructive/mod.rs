@@ -57,7 +57,7 @@ pub enum Outcome {
     },
     /// Exit 0 with nothing printed, audited as `skip`.
     Skip {
-        /// The shell's `navori_audit_reason` text.
+        /// The reason text the retired audit log carried for this skip.
         reason: &'static str,
     },
     /// Every rule of the base block let the command through (exit 0). The blocks after it
@@ -217,9 +217,9 @@ pub struct Decision {
     pub stdout: String,
     /// Exact stderr.
     pub stderr: Vec<u8>,
-    /// `navori_audit_verdict`.
+    /// The retired audit verdict label; kept because the decision tests assert it.
     pub verdict: &'static str,
-    /// `navori_audit_reason`.
+    /// The retired audit reason; kept because the decision tests assert it.
     pub reason: String,
 }
 

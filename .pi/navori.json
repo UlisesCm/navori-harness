@@ -1,7 +1,7 @@
 {
   "_navori": {
     "id": "pi-runtime",
-    "hash": "b6a9600ff8e9f02e6ea19e4fc4ae8606b6f1e1f0f04b2a931b24624c9c67419c"
+    "hash": "8b6a3afe0e2d97a925025f7ba18046e6c7bd70765184cc4e5bbbd82f9260c6fc"
   },
   "schemaVersion": 2,
   "agents": [
@@ -131,15 +131,6 @@
       "class": "lifecycle",
       "interactive": false,
       "timeoutMs": 12000
-    },
-    {
-      "script": "audit-mode-close",
-      "path": ".pi/navori/hooks/audit-mode-close.sh",
-      "on": "session_shutdown",
-      "scope": "parent",
-      "class": "lifecycle",
-      "interactive": false,
-      "timeoutMs": 3000
     }
   ],
   "ownedPaths": [
@@ -151,7 +142,6 @@
     ".pi/agents/scribe.md",
     ".pi/extensions/navori.ts",
     ".pi/navori.json",
-    ".pi/navori/hooks/audit-mode-close.sh",
     ".pi/navori/hooks/comment-draft-confirm.sh",
     ".pi/navori/hooks/guard-destructive.sh",
     ".pi/navori/hooks/implementer-no-markdown.sh",
@@ -199,20 +189,11 @@
       "Bash(engram import *)",
       "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
-      "Bash(navori master mode:*)",
-      "Bash(navori master ux:*)",
-      "Bash(navori master advance:*)",
-      "Bash(navori master part:*)",
-      "Bash(navori master close:*)",
-      "Bash(navori master delivery-baseline:*)",
-      "Bash(navori master delivery-queue:*)",
-      "Bash(navori master delivery-criterion:*)",
-      "Bash(navori master delivery-review:*)",
-      "Bash(navori master delivery-decision:*)",
-      "Bash(navori master delivery-publication:*)",
-      "Bash(navori master delivery-revoke:*)",
+      "Bash(navori master accept:*)",
+      "Bash(navori master reject:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
+      "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
       "Bash(navori workspace init:*)"
     ],

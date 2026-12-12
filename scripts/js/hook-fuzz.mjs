@@ -247,13 +247,12 @@ function gpConfirmPayload(next, seed, index) {
 
 /** Every form master-accept-confirm gates, its near misses and other commands. */
 const MA_CORES = [
-  "master part P1 --approved-by ana", "master part P1 --approved-by=ana --status done", "master part P1 --status done",
-  "master close", "master close --abandon --reason r", "master closer", "master close;",
-  "master delivery-baseline --approved-by ana", "master delivery-queue --approved-by=ana", "master delivery-queue",
-  "master delivery-review D1", "master delivery-decision D1", "master delivery-publication D1 --ref v1",
-  "master delivery-revoke D1", "master delivery-reviewer D1", "master delivery-criterion C1 --approved-by ana",
-  "master delivery-slice S1 --refresh", "master delivery-slice S1", "plan escalation-reset f --approved-by ana",
-  "plan escalation-reset f", "master status", "master advance",
+  "master accept S1 --approved-by user", "master accept S1 D2 --approved-by=user", "master reject S2 --notes a --approved-by user",
+  "master accept", "master reject", "master acceptable", "master rejected S1", "master accept;", "master reject)",
+  "master -x accept S1 --approved-by user", "master --cwd=. reject S1 --notes a", "master --cwd . accept S1", "master -xy reject S1",
+  "--cwd . master accept S1", "master $(echo accept) S1", "master $verb S1 --approved-by user", "master `echo accept` S1",
+  "master status \"$PWD\"", "master --cwd=$PWD status", "master status", "master check --incoming x", "master close", "master delivery-queue",
+  "master closer", "plan escalation-reset f --approved-by ana", "plan escalation-reset f", "plan check f $F",
 ];
 /** How the command reaches `navori`: bare, a path, a version pin or a package runner. */
 const MA_RUNNERS = ["navori ", "navori ", "./node_modules/.bin/navori ", "navori@1.2.3 ", "npx navori ", "npx -y navori ", "bunx navori ", "pnpm exec navori ", "pnpm dlx navori ", "xnavori ", "echo navori "];

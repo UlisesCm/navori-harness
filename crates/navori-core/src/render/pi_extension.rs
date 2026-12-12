@@ -158,11 +158,11 @@ mod tests {
     }
 
     #[test]
-    fn close_session_seals_the_audit_before_reclaiming() {
-        assert!(
-            rendered()
-                .contains("for (const script of [\"audit-mode-close\", \"worktree-reclaim\"]) {")
-        );
+    fn close_session_only_reclaims_worktrees() {
+        let source = rendered();
+        assert!(source.contains("hook.script === \"worktree-reclaim\""));
+        assert!(!source.contains("audit-mode"));
+        assert!(!source.contains("navori audit"));
     }
 
     #[test]

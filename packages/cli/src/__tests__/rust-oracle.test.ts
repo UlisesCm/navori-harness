@@ -97,6 +97,8 @@ interface Oracle {
     skip?: (rel: string, type: "file" | "dir" | "symlink") => boolean,
   ) => Map<string, unknown>;
   dropEmptyCodexDir: (home: Map<string, unknown>) => Map<string, unknown>;
+  skipHomeNoise: (rel: string) => boolean;
+  dropEmptyHomeDirs: (home: Map<string, unknown>) => Map<string, unknown>;
   antiRollbackCases: (cliVersion: string) => OracleCase[];
   ANTI_ROLLBACK_LEVELS: string[];
   ANTI_ROLLBACK_OPS: string[];
@@ -120,6 +122,10 @@ interface Oracle {
       base: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[] };
+  runCases: (
+    cases: OracleCase[],
+    opts: { ts: Runner; rust: Runner; tsCli: string; tmpRoot?: string },
+  ) => Array<{ id: string; exit: number | null; differences: Difference[] }>;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -166,6 +172,27 @@ describe("rust oracle", () => {
     expect(homeSnapshot(home)).toEqual([".codex", ".codex/config.toml"]);
   });
 
+  it("un HOME con solo el estado de gh no deja .local en el snapshot", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ];
+    expect(keys).toEqual([]);
+  });
+
+  it("un HOME con otro archivo bajo .local/state lo sigue comparando", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    writeFileSync(join(home, ".local", "state", "navori.log"), "x");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ].sort();
+    expect(keys).toEqual([".local", ".local/state", ".local/state/navori.log"]);
+  });
+
   it("una falla de setup es una diferencia de ese caso y el siguiente caso corre", () => {
     const dir = tmp();
     const base = tmp();
@@ -191,6 +218,32 @@ describe("rust oracle", () => {
       opts,
     );
     expect(next.differences).toEqual([]);
+  });
+
+  // Covers: #2032
+  it("cada caso corre en un HOME propio: lo que un proceso rezagado escribe no llega al siguiente", () => {
+    const dir = tmp();
+    const tmpRoot = tmp();
+    // The Rust side of the first case leaves a detached process that writes into its HOME after
+    // the case ends; the TS side of the second case is still running when it does. Each case has
+    // its own dir, so the second never sees it (with a shared dir its TS HOME gained the file).
+    const ts = stub(dir, "ts.sh", `[ "$1" = slow ] && sleep 1\nprintf 'out\\n'`);
+    const rust = stub(
+      dir,
+      "rust.sh",
+      `if [ "$1" = leave ]; then (sleep 0.3; printf x > "$HOME/straggler") </dev/null >/dev/null 2>&1 & fi\nprintf 'out\\n'`,
+    );
+    const results = oracle.runCases(
+      [
+        { id: "deja-un-proceso", fixture: "empty", args: ["leave"] },
+        { id: "siguiente", fixture: "empty", args: ["slow"] },
+      ],
+      { ts, rust, tsCli: "/unused/index.js", tmpRoot },
+    );
+    expect(results.map((r) => [r.id, r.differences])).toEqual([
+      ["deja-un-proceso", []],
+      ["siguiente", []],
+    ]);
   });
 
   it("los dos lados ven primero en el PATH el directorio del binario medido, antes del heredado", () => {
@@ -1326,13 +1379,14 @@ describe("rust oracle", () => {
       expect(diff.some((c) => c.args.includes("--json") === json && c.native)).toBe(true);
     }
     expect(diff.find((c) => c.id === "plan-diff:base-inexistente")?.native).toBeUndefined();
-    // Git evidence, audit events, escalation records and acknowledge's zod and citty errors stay
-    // with the TS.
+    // An audit session in the environment no longer sends update or escalation-reset to the TS.
+    for (const id of ["update-audit-env-native", "reset-audit-env-native"]) {
+      expect(cases.find((c) => c.id === `plan-cmd:${id}`)?.native, id).toBe(true);
+    }
+    // Git evidence, escalation records and acknowledge's zod and citty errors stay with the TS.
     for (const id of [
       "update-evidence-session-delegates",
-      "update-audit-delegates",
       "reset-escalation-record-delegates",
-      "reset-audit-delegates",
       "acknowledge-invalid-reference-delegates",
       "acknowledge-extra-positional-delegates",
       "acknowledge-missing-opening-delegates",

@@ -109,15 +109,32 @@ pub fn read_codex_trust_state(
     home_config: &Path,
     ws_subpath: &str,
 ) -> Option<CodexTrustState> {
-    let parsed = read_home_config(home_config);
-    let project_trusted = parsed.as_ref().is_some_and(|root| {
+    trust_state_from(
+        read_home_config(home_config).as_ref(),
+        project_root,
+        config_toml_path,
+        hooks,
+        ws_subpath,
+    )
+}
+
+/// The trust of `hooks` against an already parsed machine-global config (`None`: absent or
+/// unparseable, everything `Untrusted`). `None` where the TS throws.
+#[must_use]
+pub fn trust_state_from(
+    parsed: Option<&toml::Table>,
+    project_root: &str,
+    config_toml_path: &str,
+    hooks: &[ResolvedCodexHook],
+    ws_subpath: &str,
+) -> Option<CodexTrustState> {
+    let project_trusted = parsed.is_some_and(|root| {
         table(table(root.get("projects")).and_then(|projects| projects.get(project_root)))
             .and_then(|project| project.get("trust_level"))
             .and_then(toml::Value::as_str)
             == Some("trusted")
     });
     let state = parsed
-        .as_ref()
         .and_then(|root| table(root.get("hooks")))
         .and_then(|hooks| table(hooks.get("state")));
     let mut groups: Vec<(String, usize)> = Vec::new();

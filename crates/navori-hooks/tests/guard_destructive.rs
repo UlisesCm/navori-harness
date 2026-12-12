@@ -433,30 +433,24 @@ fn el_payload_crudo_llega_al_veredicto_del_shell_por_la_cascada_de_extraccion() 
         }
         let evaluation = entry::evaluate(input.as_bytes(), &context, &NoState)?;
         let off = &case["expected"]["off"];
-        let event = &case["expected"]["active"]["event"][0]["metadata"];
         let status = match evaluation.verdict {
             Verdict::Permit => 0,
             Verdict::Error => 1,
             Verdict::Block => 2,
         };
-        let label = evaluation.audit.ok_or("audit label")?;
-        let reason = event["reason"].as_str().unwrap_or("unspecified");
         let actual = (
             status,
             String::from_utf8(evaluation.stdout)?,
             corpus_text(&String::from_utf8(evaluation.stderr)?),
-            label.verdict,
         );
         let expected = (
             off["status"].as_i64().ok_or("status")?,
             off["stdout"].as_str().ok_or("stdout")?.to_owned(),
             off["stderr"].as_str().ok_or("stderr")?.to_owned(),
-            event["verdict"].as_str().ok_or("verdict")?,
         );
-        if actual != expected || (reason != "unspecified" && reason != label.reason) {
+        if actual != expected {
             mismatches.push(format!(
-                "case {index}: {input}\n  expected: {expected:?} {reason}\n  actual:   {actual:?} {}",
-                label.reason
+                "case {index}: {input}\n  expected: {expected:?}\n  actual:   {actual:?}"
             ));
         }
     }
@@ -575,8 +569,6 @@ fn deadline_expired_blocks_even_a_harmless_command() -> TestResult {
         String::from_utf8(evaluation.stderr)?,
         "[navori] BLOCKED by guard-destructive: inspection did not finish within 3s — nothing was approved\n"
     );
-    let label = evaluation.audit.ok_or("audit label")?;
-    assert_eq!((label.verdict, label.reason.as_str()), ("block", ""));
     Ok(())
 }
 
@@ -930,8 +922,6 @@ fn assert_stalled_block(
         String::from_utf8(evaluation.stderr)?,
         "[navori] BLOCKED by guard-destructive: inspection did not finish within 1s — nothing was approved\n"
     );
-    let label = evaluation.audit.ok_or("audit label")?;
-    assert_eq!((label.verdict, label.reason.as_str()), ("block", ""));
     Ok(())
 }
 
@@ -1513,13 +1503,12 @@ fn long_context(engine: Engine) -> Result<Context<'static>, Box<dyn Error>> {
     Ok(context)
 }
 
-/// What the host sees: verdict, the message line of stderr (the rest echoes the command) and the
-/// audit reason.
+/// What the host sees: verdict and the message line of stderr (the rest echoes the command).
 fn answer(
     context: &Context<'_>,
     repo: &dyn Repo,
     command: &str,
-) -> Result<(Verdict, String, String), Box<dyn Error>> {
+) -> Result<(Verdict, String), Box<dyn Error>> {
     let payload = serde_json::json!({
         "tool_name": "Bash",
         "cwd": "/dirty",
@@ -1528,11 +1517,9 @@ fn answer(
     .to_string();
     let evaluation = entry::evaluate(payload.as_bytes(), context, repo)?;
     let stderr = String::from_utf8(evaluation.stderr)?;
-    let reason = evaluation.audit.ok_or("audit label")?.reason;
     Ok((
         evaluation.verdict,
         stderr.lines().next().unwrap_or_default().to_owned(),
-        reason,
     ))
 }
 
@@ -1558,8 +1545,8 @@ const FILLERS: [&str; 3] = [
 ];
 
 /// Every literal prefilter of the rules (spec 0072): past the fast path (> 4096 chars) a
-/// destructive segment at the start, middle or end still blocks with the message and audit
-/// reason it has alone, and its near miss still passes.
+/// destructive segment at the start, middle or end still blocks with the message it
+/// has alone, and its near miss still passes.
 #[test]
 fn long_commands_keep_every_verdict_at_any_position() -> TestResult {
     // (engine, destructive, near miss, must block alone)

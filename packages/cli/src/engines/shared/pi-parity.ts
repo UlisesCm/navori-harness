@@ -223,7 +223,7 @@ const hookEntries = (): Array<[string, PiParity]> => {
       "master-accept-confirm",
       seatbelt(
         "the extension's tool_call handler runs the Pi copy of the script (`.pi/navori/hooks/master-accept-confirm.sh`) under bash for the parent and every child; its `ask` needs the operator's confirmation in the interactive parent (the native dialog), and is refused without UI or on denial. A child is refused and the exact command is relayed to the parent (PI_HOOK_BINDINGS). The extension additionally asks for any command that carries `--approved-by`",
-        "covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 write forms no longer write; indirect shell forms (`sh -c`, a script on disk) bypass it. The confirmation is a seatbelt, not a sandbox",
+        "covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 subcommands are retired; a script on disk is outside it. The confirmation is a seatbelt, not a sandbox",
         "pi-extension:tool_call",
       ),
     ),
@@ -271,22 +271,6 @@ const hookEntries = (): Array<[string, PiParity]> => {
       advisory(
         "the extension's session_shutdown handler (parent only, reason quit or new) runs the shared script under the bridge, 12 s, only when `.claude/worktrees` exists",
         "same bar as Claude (clean, pushed, merged PR) plus: a worktree with ignored files under `.navori/state/` is kept. Pi creates no worktrees; a SIGKILL fires no event and the next close sweeps. Failures are silent",
-        "pi-extension:session_shutdown",
-      ),
-    ),
-    h(
-      "audit-mode-trigger",
-      advisory(
-        "the extension's session_start and before_agent_start handlers (parent only) consume a pending `navori audit --arm` (untagged or `--host pi`) or, with `audit.mode: always`, start the log on the first user prompt, then tell the model audit mode is active",
-        "the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent",
-        "pi-extension:before_agent_start",
-      ),
-    ),
-    h(
-      "audit-mode-close",
-      advisory(
-        "the extension's session_shutdown handler (parent only, reason quit or new) runs the shared script after the reclaim, 3 s, with a SessionEnd payload",
-        "seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent",
         "pi-extension:session_shutdown",
       ),
     ),

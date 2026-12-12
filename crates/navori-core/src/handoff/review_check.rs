@@ -98,7 +98,7 @@ pub fn check_review_handoff(
             ),
         ));
     }
-    let sealed = check_sealed_evidence(root, &sidecar)?;
+    let sealed = check_sealed_evidence(root, &sidecar, env)?;
     let stamp_target = match (&sealed, target_from_stamp) {
         (SealedCheck::Verified(_, _, Some(target)), true) => Some(target.as_str()),
         _ => None,

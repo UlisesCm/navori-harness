@@ -12,8 +12,7 @@
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
 - **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
   以 `legacy/` 随包发布。它负责无二进制的平台，以及
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`master`、`codex`、
-  `workspace`、`ticket` 与 `registry`，`doctor --json`，以及 `sync`、`remove`、`backup restore`
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`doctor --json`，以及 `sync`、`remove`、`backup restore`
   和 `migrations restore` 的交互形式。目前它还负责同一文件中的**过渡委托**
   （`TRANSITIONAL_DELEGATION`：尚未移植的命令和标志）。与 [crates/ported.json](../crates/ported.json)
   中任何条目都不匹配的调用也会被委托。
@@ -140,11 +139,11 @@ flowchart LR
 
 v2 计划是一页 `specs/_plan/PLAN.md`：slice S<n>（actor -> 结果）表加决策 D<n>；`navori master init` 创建它并启用 `harness.masterPlan`。计划是 Markdown prose，按结构验证。
 
-slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`；`navori master check --incoming <ref> --base <branch>` 是 PR 所带 slice 的 WIP 门禁，读取 `origin/<base>`（`--base` 必填），无 fetch 或浅克隆时按失败处理；`navori master status`（`--qa`、`--line`、`--json`）从计划和 git 派生状态，只读。
+slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`；`navori master check --incoming <ref> --base <branch>` 是 PR 所带 slice 的 WIP 门禁，读取 `origin/<base>`（`--base` 必填），无 fetch 或浅克隆时按失败处理（在 CI 中请以 `fetch-depth: 0` 检出）；`navori master status`（`--qa`、`--line`、`--json`）从计划和 git 派生状态，只读。
 
-验收属于用户：`navori master accept|reject S<n>|D<n> --approved-by user` 在 `navori/acceptance` 分支记录结论（`reject` 需要 `--notes`，即未完成任务）；`master-accept-confirm` 钩子要求人类确认，并覆盖对该分支的直接写入。agent 无法自我批准。
+验收属于用户：`navori master accept|reject S<n>|D<n> --approved-by user` 在 `navori/acceptance` 分支记录结论（`reject` 需要 `--notes`，即未完成任务）；`master-accept-confirm` 钩子要求人类确认，并覆盖对该分支的直接写入。agent 无法自我批准。结论中的 `by: "user"` 只是该分支中的纯文本，不是签名：真正的保障是确认钩子加上服务器端对 `navori/acceptance` 的保护。
 
-**v1 为只读。** 阶段流程（`mode`、`ux`、`advance`、`part`、`close`、`delivery-*`）以 1 退出并指向 `navori master migrate`，它可从 v1 阶段打印 v2 计划（dry-run）或用 `--write` 写入；已关闭阶段仍可读取。
+**v1 已退役。** `navori master` 为原生实现且仅支持 v2。阶段子命令（`mode`、`ux`、`advance`、`part`、`close`、`delivery-*`、`template`）以 1 退出并指向 `navori master migrate`，它可从未关闭的 v1 阶段打印 v2 计划（dry-run）或用 `--write` 写入；v1 文件原样保留在磁盘上。
 
 ### 4.1 按 delivery 交付 specs — `navori spec classify` 和 `check`
 
@@ -221,9 +220,7 @@ Claude Code 文档中的 host `ask` 契约：
 
 `guard-destructive` 不会询问。对变量执行 `rm` 时，它会阻止并在消息中给出字面形式 `rm -rf <absolute path>`，`settings-base.json` 的 `ask` 规则会将其转为原生确认。残余限制：该规则只匹配字面拼写；其他形式仍会被阻止。
 
-PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这一规则有两个落点，原因是 spec 0039 R28 禁止在 Bash 路径上增加第二个 hook：Bash 的通道位于 `guard-destructive` 内（所有引擎），WebFetch/WebSearch 则由 `pii-egress-guard` 负责（仅 Claude；Codex 的托管网页搜索没有 hook，Pi 也没有该工具）。识别符为 git `user.email` 和以逗号分隔的 `NAVORI_PERSONAL_IDS`（少于 4 个字符的条目会被忽略）；无法解析出任何识别符时不做任何处理。`NAVORI_PERSONAL_IDS`：以逗号分隔的额外个人识别符列表（完整姓名、用户名），PII 外泄规则须将其排除在发往外部主机的请求之外，此外还会读取 git `user.email`（始终读取）。少于 4 个字符的条目会被忽略。请在启动代理的 shell 中设置它。 Claude Code 不会将会话邮箱传递给 hook，因此用户须设置 `NAVORI_PERSONAL_IDS` 以覆盖该邮箱；git `user.email` 会被自动读取。“网络请求至外部主机”指正在执行的 shell 片段运行 curl、wget、http/https/xh/xhs，或内联的 node/bun/deno/python fetch，且目标主机不是 localhost、回环地址或私有网段（10/8、172.16/12、192.168/16）。匹配方式为不区分大小写的字面量，并包含 URL 编码形式。拒绝消息从不回显命令或识别符：它指明规则与来源，建议使用 `navori-agent/1.0`，审计原因为固定代码 `pii-egress`。失败契约：在廉价门控匹配之前，任何错误都放行；匹配之后，任何错误都拒绝（“无法验证”），且该通道在子 shell 中运行，因此绝不会禁用守卫的其他规则。已记录的假阴性：git（push、commit --author）、gh、ssh、scp、rsync、MCP 工具、sh -c、eval、hook 无法看到展开结果的值（`$EMAIL`、`--data @file`、`-K cfg`）、脚本文件。确实需要真实联系邮箱的请求，由用户自行执行。
-
-审计：`navori_audit_log` 根据判定推导 `kind`（`block` → `hard`，`ask` → `ask`；显式 `deny`），`reason` 是 `HOOK_REASON_CODES` allowlist（[model.ts](../packages/cli/src/lib/audit/model.ts)）中的单一代码，与 partial 的 `jq` 列表保持镜像（测试会检查漂移）。其他文本都会被记录为 `unspecified`。
+PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这一规则有两个落点，原因是 spec 0039 R28 禁止在 Bash 路径上增加第二个 hook：Bash 的通道位于 `guard-destructive` 内（所有引擎），WebFetch/WebSearch 则由 `pii-egress-guard` 负责（仅 Claude；Codex 的托管网页搜索没有 hook，Pi 也没有该工具）。识别符为 git `user.email` 和以逗号分隔的 `NAVORI_PERSONAL_IDS`（少于 4 个字符的条目会被忽略）；无法解析出任何识别符时不做任何处理。`NAVORI_PERSONAL_IDS`：以逗号分隔的额外个人识别符列表（完整姓名、用户名），PII 外泄规则须将其排除在发往外部主机的请求之外，此外还会读取 git `user.email`（始终读取）。少于 4 个字符的条目会被忽略。请在启动代理的 shell 中设置它。 Claude Code 不会将会话邮箱传递给 hook，因此用户须设置 `NAVORI_PERSONAL_IDS` 以覆盖该邮箱；git `user.email` 会被自动读取。“网络请求至外部主机”指正在执行的 shell 片段运行 curl、wget、http/https/xh/xhs，或内联的 node/bun/deno/python fetch，且目标主机不是 localhost、回环地址或私有网段（10/8、172.16/12、192.168/16）。匹配方式为不区分大小写的字面量，并包含 URL 编码形式。拒绝消息从不回显命令或识别符：它指明规则与来源，建议使用 `navori-agent/1.0`。失败契约：在廉价门控匹配之前，任何错误都放行；匹配之后，任何错误都拒绝（“无法验证”），且该通道在子 shell 中运行，因此绝不会禁用守卫的其他规则。已记录的假阴性：git（push、commit --author）、gh、ssh、scp、rsync、MCP 工具、sh -c、eval、hook 无法看到展开结果的值（`$EMAIL`、`--data @file`、`-K cfg`）、脚本文件。确实需要真实联系邮箱的请求，由用户自行执行。
 
 ### 6.2 Codex 说明
 

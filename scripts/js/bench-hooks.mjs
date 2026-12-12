@@ -28,8 +28,8 @@ import { isMain } from "./is-main.mjs";
  * no `hooks.json`; its registrations are `[[hooks.<Event>]]` tables) and the Pi bridge table
  * (`hook-bindings.ts` rows installed under `.pi/navori/hooks/`), per audit scenario:
  *   absent  NAVORI_AUDITS_ROOT does not exist (no audit root at all);
- *   root    the audit root exists but holds no log for the session;
- *   active  the session log exists, with its spool dir (the hook writes one event).
+ *   root    the audit root exists but holds no log for the session.
+ * No hook writes to the audit root any more; the `audit` field of the report is kept as is.
  * Two separate passes, so counting never inflates timing:
  *   time   median of `--runs` (default 3) wall and CPU (bash `time`, whole process tree);
  *   count  one run with shims on PATH (`jq`, `node`, `perl`, `git`, `navori`, `date`, `sed`,
@@ -55,7 +55,7 @@ import { isMain } from "./is-main.mjs";
  * Without it the binary runs the signed source assets, as the verdict replay does.
  * Shell rows carry `wallMsP95` too, over the same payloads, so both p95 can be compared (R55).
  * Unavailable/deferred native execution always fails, including with --report-only.
- * Rust currently supports only --audit absent (default); root/active require CLI-writer fixtures.
+ * Rust currently supports only --audit absent (default); root requires CLI-writer fixtures.
  *
  * Reports carry `provenance` ({@link readProvenance} of the measured checkout: head, dirty, dist and
  * assets hashes) plus `provenance.observer`, the head of the checkout running this script.
@@ -137,7 +137,7 @@ export const SUPPLEMENTAL_SCENARIOS = {
 
 /**
  * @typedef {"claude" | "codex" | "pi"} Engine
- * @typedef {"absent" | "root" | "active"} AuditScenario
+ * @typedef {"absent" | "root"} AuditScenario
  * @typedef {{ engine: Engine, event: string, matcher: string | null, command: string }} Registration
  * @typedef {Registration & { scenario: string, hook: string, audit: AuditScenario, wallMsMedian: number, cpuMsMedian: number, runsMs: number[], execs: Record<string, number> }} Measurement
  */
@@ -571,14 +571,6 @@ export function createSandbox(sourceRoot = REPO_ROOT, { requireDist = false } = 
     env(audit, counting = false) {
       rmSync(auditsRoot, { recursive: true, force: true });
       if (audit !== "absent") mkdirSync(auditsRoot, { recursive: true });
-      if (audit === "active") {
-        // `bench-session` is the session_id of every payload; the repo is the project dir name.
-        mkdirSync(join(auditsRoot, "project", "spool-bench-session"), {
-          recursive: true,
-          mode: 0o700,
-        });
-        writeFileSync(join(auditsRoot, "project", "session-bench-session.log"), "");
-      }
       const path = [counting ? shimDir : null, binDir, originalPath].filter(Boolean).join(":");
       return { ...baseEnv, NAVORI_AUDITS_ROOT: auditsRoot, PATH: path };
     },
@@ -661,7 +653,6 @@ function countOnce(command, payloadPath, cwd, env, capture = false) {
 
 /**
  * Restore only supplemental state before each timed/count invocation, outside the timer.
- * Fixture session headers describe private benchmark logs, never native producer identities.
  *
  * @param {ReturnType<typeof createSandbox>} sandbox
  * @param {string} scenario
@@ -677,23 +668,6 @@ export function scenarioEnvironment(sandbox, scenario, reg, audit, counting = fa
     rmSync(join(sandbox.project, ".navori/state/hooks/bash-outcome-watch/bench-session"), {
       force: true,
     });
-  }
-  if (scenario === "SessionEnd" && audit === "active") {
-    const repo = join(env.NAVORI_AUDITS_ROOT, "project");
-    chmodSync(env.NAVORI_AUDITS_ROOT, 0o700);
-    chmodSync(repo, 0o700);
-    const log = join(repo, "session-bench-session.log");
-    writeFileSync(
-      log,
-      JSON.stringify({
-        event: "start",
-        sessionId: "bench-session",
-        host: reg.engine,
-        repo: "project",
-        cwd: sandbox.project,
-      }) + "\n",
-    );
-    chmodSync(log, 0o600);
   }
   return env;
 }
@@ -922,8 +896,8 @@ export function parseBenchArgs(argv) {
       writeShape = true;
     } else if (arg === "--audit") {
       const value = argv[++index];
-      if (audit !== undefined || !["absent", "root", "active"].includes(value)) {
-        throw new Error("--audit needs absent, root or active exactly once");
+      if (audit !== undefined || !["absent", "root"].includes(value)) {
+        throw new Error("--audit needs absent or root exactly once");
       }
       audit = value;
     } else if (arg === "--runs") {
@@ -1213,7 +1187,7 @@ export async function main(argv) {
         for (const reg of selectHooks(registrations, scenario, engine)) {
           const payloadPath = writePayload(sandbox, scenario, reg);
           const hook = hookName(reg);
-          for (const audit of /** @type {AuditScenario[]} */ (["absent", "root", "active"])) {
+          for (const audit of /** @type {AuditScenario[]} */ (["absent", "root"])) {
             const timed = Array.from({ length: runs }, () =>
               timeOnce(
                 reg.command,
@@ -1271,7 +1245,7 @@ export async function main(argv) {
         medianMs: m.cpuMsMedian,
       })),
   );
-  // R27 keeps its scenario: a Bash call with the audit root present but no active log.
+  // R27 keeps its scenario: a Bash call with the audit root present.
   const shape = shapeOf(measurements);
   const baseline = readShapeBaseline();
   const host = hostProfile();

@@ -1,6 +1,6 @@
 //! `navori_core::diagnose::doctor_user_scope` against the TS `doctor` user-scope scans (spec 0060
 //! T23 slice 5e4): `scanGlobalLayerLeftovers`, `scanForeignHarness`, and the conditions under
-//! which the scans that stay in the TS (`scanOtelReceiver`, `scanOperationalTools`,
+//! which the scans that stay in the TS (`scanOperationalTools`,
 //! `scanCodegraphWiring`) apply, and `scanPiHealth` (ported; its `pi --version` probe is injected on
 //! both sides).
 //!
@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use navori_core::config::{self, Config};
 use navori_core::diagnose::doctor_machine::Host;
 use navori_core::diagnose::doctor_user_scope::{
-    ForeignConflict, ForeignHarnessReport, GlobalLeftover, MIN_PI_VERSION, PiHealth, TsOnlyScan,
-    doctor_ts_only_scans, scan_foreign_harness, scan_global_layer_leftovers, scan_pi_health,
+    ForeignConflict, ForeignHarnessReport, GlobalLeftover, MIN_PI_VERSION, PiHealth,
+    doctor_config_modeled, scan_foreign_harness, scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::operational_tools::{scan_codegraph_wiring, scan_operational_tools};
 use navori_core::process::{Failure, Output, ProcessRunner, RealRunner, Request};
@@ -71,7 +71,6 @@ await run('foreign', () => fh.scanForeignHarness(request.dir, cfg, request.claud
 await run('tsOnly', async () => {
   const ops = d.scanOperationalTools(request.dir, cfg);
   return {
-    otel: (await d.scanOtelReceiver(cfg, { port: 1 })) !== null,
     operational: Boolean(ops.tgrep || ops.codegraph || ops.engram),
     wiring: cw.scanCodegraphWiring(request.dir, cfg) !== null,
   };
@@ -405,13 +404,12 @@ fn rust_scans(case: &Case, machine: &Machine) -> Result<Vec<Scan>, String> {
     };
     let root = machine.root.display().to_string();
     let claude_dir = case.claude_dir.map(|d| machine.fill(d));
-    // Only the OTel receiver is still a TS-only scan; the other two answer natively, and what the
-    // TS reports as "applies" is whether their report exists.
-    let ts_only = doctor_ts_only_scans(&cfg).and_then(|scans| {
+    // The two scans that stay in the TS answer natively here; what the TS reports as "applies" is
+    // whether their report exists.
+    let ts_only = doctor_config_modeled(&cfg).and_then(|()| {
         let ops = scan_operational_tools(&host, &root, &cfg)?;
         let wiring = scan_codegraph_wiring(&host, &root, &cfg)?;
         Ok(json!({
-            "otel": scans.contains(&TsOnlyScan::OtelReceiver),
             "operational": ops.tgrep.is_some() || ops.codegraph.is_some() || ops.engram.is_some(),
             "wiring": wiring.is_some(),
         }))
@@ -988,7 +986,8 @@ fn ts_only_scans_follow_the_ts_conditions() -> Result<(), String> {
     let plugin = |id: &str, enabled: Value| json!({ "plugins": { id: { "enabled": enabled } } });
     run_all(&[
         case("none", json!({})),
-        case("audit-always", json!({ "audit": { "mode": "always" } })).hits(&["tsOnly"]),
+        // `audit.mode` no longer makes any scan stay in the TS (audit is retired).
+        case("audit-always", json!({ "audit": { "mode": "always" } })),
         case("audit-other-mode", json!({ "audit": { "mode": "opt-in" } })),
         // Pi health is ported: the Pi engine no longer makes any scan stay in the TS.
         case("pi-engine", json!({ "engines": ["claude", "pi"] })),

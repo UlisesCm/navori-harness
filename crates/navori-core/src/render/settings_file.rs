@@ -571,6 +571,32 @@ mod tests {
         );
     }
 
+    /// Coexistence (`merge_coexist_settings`): the retired audit registration navori tracked goes
+    /// when the render no longer plans it; the user's own entry for the same script stays.
+    #[test]
+    fn coexistence_drops_the_tracked_audit_registration_and_keeps_the_hand_written_one() {
+        let tracked =
+            "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/audit-mode-trigger.sh\"; exec bash \"$f\"";
+        let mine = "my-own-audit-mode-trigger";
+        let existing = js_json::parse(&format!(
+            r#"{{"$navori":{{"managedHooks":[{tracked:?}],"managedDeny":[],"managedAsk":[]}},"hooks":{{"UserPromptSubmit":[{{"hooks":[{{"type":"command","command":{tracked:?}}}]}},{{"hooks":[{{"type":"command","command":{mine:?}}}]}}]}}}}"#
+        ));
+        let navori = js_json::parse(
+            r#"{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"x"}]}]}}"#,
+        );
+        let (Some(JsValue::Object(existing)), Some(JsValue::Object(navori))) = (existing, navori)
+        else {
+            panic!("fixtures parse");
+        };
+        let merged = pretty(&JsValue::Object(merge_coexist_settings(&existing, &navori)));
+        assert!(!merged.contains("audit-mode-trigger.sh"), "{merged}");
+        assert!(merged.contains(mine), "{merged}");
+        assert!(
+            merged.contains("\"managedHooks\": [\n      \"x\"\n    ]"),
+            "{merged}"
+        );
+    }
+
     #[test]
     fn owned_file_follows_the_stamp() {
         let same = Settings::Text(pretty(&settings("0.0.1")));

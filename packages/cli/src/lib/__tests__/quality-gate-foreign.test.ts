@@ -50,7 +50,6 @@ interface Fixture {
   home: string;
   binDir: string;
   markers: string;
-  auditsRoot: string;
   anchor: string;
   script: string;
 }
@@ -74,10 +73,7 @@ function mkFixture(): Fixture {
     ].join("\n"),
     { mode: 0o755 },
   );
-  const auditsRoot = join(home, "audits");
-  mkdirSync(auditsRoot, { mode: 0o700 });
   const anchor = mkRepo("navori-1097-anchor-");
-  mkdirSync(join(auditsRoot, basename(anchor)), { mode: 0o700 });
   const script = join(home, "hook-src.sh");
   writeFileSync(
     script,
@@ -86,7 +82,7 @@ function mkFixture(): Fixture {
       shellSingleQuote("bun run lint"),
     ),
   );
-  return { home, binDir, markers, auditsRoot, anchor, script };
+  return { home, binDir, markers, anchor, script };
 }
 
 /** Registers `paths` under one workspace of the fixture's HOME. */
@@ -106,7 +102,6 @@ interface Run {
   status: number | null;
   stdout: string;
   stderr: string;
-  events: { verdict?: string; reason?: string; kind?: string }[];
 }
 
 interface RunOptions {
@@ -131,14 +126,6 @@ function runHook(fx: Fixture, opts: RunOptions): Run {
       { mode: 0o755 },
     );
   }
-  const log = join(fx.auditsRoot, basename(fx.anchor), "session-s1.log");
-  writeFileSync(
-    log,
-    `${JSON.stringify({ event: "start", host: "claude", sessionId: "s1", cwd: fx.anchor })}\n`,
-    {
-      mode: 0o600,
-    },
-  );
   const payload = JSON.stringify({
     session_id: "s1",
     cwd: fx.anchor,
@@ -156,23 +143,15 @@ function runHook(fx: Fixture, opts: RunOptions): Run {
       HOME: fx.home,
       TMPDIR: join(fx.home, "tmp"),
       CLAUDE_PROJECT_DIR: fx.anchor,
-      NAVORI_AUDITS_ROOT: fx.auditsRoot,
       ...opts.env,
     },
     timeout: 60_000,
   });
-  const events = readFileSync(log, "utf-8")
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => JSON.parse(l) as { verdict?: string; reason?: string; kind?: string });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", events };
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 const ran = (fx: Fixture, dir: string): boolean => existsSync(join(fx.markers, basename(dir)));
 const status = (dir: string): string => git(dir, "status", "--porcelain");
-const last = (r: Run): { verdict?: string; reason?: string } | undefined =>
-  [...r.events].reverse().find((e) => e.verdict !== "gate-started" && e.verdict !== undefined);
-
 /** Shim body that answers `navori gate foreign …` itself and leaves other calls to the CLI. */
 const foreignShim = (body: string): string => `if [ "$1 $2" = "gate foreign" ]; then ${body}; fi`;
 
@@ -180,7 +159,7 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
   const commitIn = (dir: string): string => `git -C ${dir} commit -m x`;
 
   // Covers: #1097
-  it("registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate", () => {
+  it("registered destination, green gate: runs there (not the anchor's), passes", () => {
     const fx = mkFixture();
     const dest = mkRepo("navori-1097-dest-");
     register(fx, dest);
@@ -191,7 +170,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     expect(r.stderr).toContain("passed");
     expect(r.stderr).toContain("BEFORE this command");
     expect(r.stdout).toBe("");
-    expect(last(r)).toMatchObject({ verdict: "allow", reason: "foreign-gate" });
     expect(status(dest)).toBe("");
   });
 
@@ -205,7 +183,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     expect(r.stderr).toContain(dest);
     expect(r.stderr).toMatch(/navori gate foreign: exit 3 — log \//);
     expect(r.stdout).toBe("");
-    expect(last(r)).toMatchObject({ verdict: "block", reason: "foreign-gate" });
     expect(status(dest)).toBe("");
   });
 
@@ -242,7 +219,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     expect(ran(fx, fx.anchor)).toBe(false);
     expect(r.stderr).toContain("NOT run");
     expect(r.stderr).toContain("navori workspace link");
-    expect(last(r)).toMatchObject({ verdict: "skip", reason: "foreign-repo" });
     expect(status(dest)).toBe("");
   });
 
@@ -255,7 +231,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     expect(r.status).toBe(0);
     expect(ran(fx, dest)).toBe(false);
     expect(r.stderr).toContain("not a plain command chain");
-    expect(last(r)).toMatchObject({ verdict: "skip", reason: "foreign-repo" });
     expect(status(dest)).toBe("");
   });
 
@@ -304,7 +279,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     });
     expect(old.status).toBe(0);
     expect(old.stderr).toContain("older than this hook");
-    expect(last(old)).toMatchObject({ verdict: "skip", reason: "foreign-repo" });
     const none = runHook(fx, {
       command: commitIn(dest),
       shim: foreignShim(
@@ -347,7 +321,6 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
     };
     expect(decision.hookSpecificOutput.permissionDecision).toBe("ask");
     expect(decision.hookSpecificOutput.permissionDecisionReason).toContain(dest);
-    expect(last(asked)).toMatchObject({ verdict: "ask" });
     const codex = runHook(fx, {
       command: commitIn(dest),
       shim,

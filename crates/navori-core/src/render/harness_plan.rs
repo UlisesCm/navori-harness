@@ -148,34 +148,23 @@ fn is_workflow_skill_enabled(config: &JsValue, id: &str) -> bool {
 
 /// The keys of `GATED_HOOK_PREDICATES` (`harness-plan.ts:124-136`), in declaration order: the
 /// hooks [`is_hook_enabled`] gates. The retirement of step 8.7f walks them.
-pub const GATED_HOOK_IDS: [&str; 7] = [
+pub const GATED_HOOK_IDS: [&str; 5] = [
     "implementer-no-markdown",
     "master-plan-context",
     "master-accept-confirm",
     "routing-watch",
     "model-advisor",
-    "audit-mode-trigger",
-    "audit-mode-close",
 ];
 
 /// `isHookEnabled` (`harness-plan.ts:124-142`, `GATED_HOOK_PREDICATES`): whether hook `id` is
-/// written for `config`; ungated hooks always are. `model-advisor` also stays for Codex with
-/// `harness.codexIntegration`.
+/// written for `config`; ungated hooks always are.
 #[must_use]
-pub fn is_hook_enabled(config: &JsValue, id: &str, engine: Option<&str>) -> bool {
-    let audit = || {
-        is_true(config, "hooks", "auditMode")
-            || text(get(config, "audit").and_then(|a| get(a, "mode"))).as_deref() == Some("always")
-    };
+pub fn is_hook_enabled(config: &JsValue, id: &str) -> bool {
     match id {
         "implementer-no-markdown" => is_true(config, "harness", "scribeOwnsMarkdown"),
         "master-plan-context" | "master-accept-confirm" => is_true(config, "harness", "masterPlan"),
         "routing-watch" => is_true(config, "harness", "planTiers"),
-        "model-advisor" => {
-            is_true(config, "hooks", "modelAdvisor")
-                || (engine == Some("codex") && is_true(config, "harness", "codexIntegration"))
-        }
-        "audit-mode-trigger" | "audit-mode-close" => audit(),
+        "model-advisor" => is_true(config, "hooks", "modelAdvisor"),
         _ => true,
     }
 }
@@ -450,8 +439,6 @@ pub fn resolve_harness_plan(
         "routing-watch",
         "bash-outcome-watch",
         "worktree-reclaim",
-        "audit-mode-trigger",
-        "audit-mode-close",
     ];
     hooks.extend(
         [
@@ -492,7 +479,7 @@ pub fn resolve_harness_plan(
     }
     plan.hooks = hooks
         .into_iter()
-        .filter(|id| is_hook_enabled(config, id, engine))
+        .filter(|id| is_hook_enabled(config, id))
         .map(|id| {
             let managed = if id == "quality-gate-pre-commit" {
                 "qg-pre-commit-base".to_owned()
@@ -528,20 +515,17 @@ mod tests {
         let mut gated: Vec<&str> = assets::under(HOOKS)
             .filter_map(|(path, _)| path.strip_prefix(HOOKS)?.strip_suffix(".sh"))
             .filter(|id| !id.contains('/'))
-            .filter(|id| !is_hook_enabled(&JsValue::Null, id, None))
+            .filter(|id| !is_hook_enabled(&JsValue::Null, id))
             .collect();
         gated.sort_unstable();
         let mut listed = GATED_HOOK_IDS.to_vec();
         listed.sort_unstable();
         assert_eq!(gated, listed);
         let on = config(
-            r#"{"harness":{"scribeOwnsMarkdown":true,"masterPlan":true,"planTiers":true},"hooks":{"modelAdvisor":true,"auditMode":true}}"#,
+            r#"{"harness":{"scribeOwnsMarkdown":true,"masterPlan":true,"planTiers":true},"hooks":{"modelAdvisor":true}}"#,
         );
         for id in GATED_HOOK_IDS {
-            assert!(
-                is_hook_enabled(&on, id, None),
-                "{id} is off with every opt-in"
-            );
+            assert!(is_hook_enabled(&on, id), "{id} is off with every opt-in");
         }
     }
 

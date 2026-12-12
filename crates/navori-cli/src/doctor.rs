@@ -15,10 +15,10 @@
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
-//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex repo
-//!   with `.codex/`, until its health is ported);
-//! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver) or to this repo (a master plan registry under the specs dir);
+//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex scan
+//!   that cannot be read, a plugin that declares hooks, a machine `config.toml` whose TOML the
+//!   two parsers might read differently);
+//! - a config the port does not model ([`doctor_config_modeled`]);
 //! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
 //!
 //! Native-only notes (the TS has no such section, so a delegated run does not print them): the
@@ -33,6 +33,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
+use navori_core::diagnose::codex_health::CodexHealth;
 use navori_core::diagnose::critical_coverage::CriticalCoverage;
 use navori_core::diagnose::distribution::DistributionReport;
 use navori_core::diagnose::doctor_assets::{
@@ -72,6 +73,7 @@ use navori_core::diagnose::verdict::HealthVerdict;
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
 use navori_core::process::{Env, ProcessRunner, RealRunner, Request};
+use navori_core::render::codex_trust::TrustStatus;
 use navori_core::render::context::Lang;
 
 use crate::backup::parse_leaf;
@@ -219,6 +221,79 @@ fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
     Some(rows)
 }
 
+/// The rows of the `Codex` note, in the TS's order (`doctor.ts`: `codexHealth`); `None` delegates
+/// (a value that is not plain ASCII).
+fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    if codex.config_malformed {
+        rows.push(format!("  {fail} {}", td.codex_config_malformed()));
+    }
+    for hook in &codex.hooks_not_executable {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_hook_not_executable(ascii(hook)?)
+        ));
+    }
+    if let Some(warning) = &codex.version_warning {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_warning(ascii(&warning.found)?, &warning.against)
+        ));
+    }
+    if let Some(unverified) = &codex.version_unverified {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_unverified(ascii(&unverified.found)?, &unverified.against)
+        ));
+    }
+    for worktree in &codex.worktree_hooks_unapproved {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_worktree_hook_unapproved(ascii(&worktree.hook)?, ascii(&worktree.path)?)
+        ));
+    }
+    // A relative CODEX_HOME: the TS doctor then throws while building the engine evidence (it
+    // reads the trust state unguarded there), so the run is the TS's.
+    if codex.trust_read_error.is_some() {
+        return None;
+    }
+    // An untrusted project preempts the hook count: Codex loads nothing at all from it.
+    if !codex.trust.project_trusted {
+        rows.push(format!("  {fail} {}", td.codex_project_untrusted()));
+    } else {
+        let unapproved = codex
+            .trust
+            .hooks
+            .iter()
+            .filter(|hook| hook.status != TrustStatus::Trusted)
+            .count();
+        if unapproved > 0 {
+            rows.push(format!(
+                "  {update} {}",
+                td.codex_hooks_unapproved(unapproved)
+            ));
+        }
+    }
+    if !codex.guard_not_versioned.is_empty() {
+        let guards = codex.guard_not_versioned.join(", ");
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_guard_not_versioned(ascii(&guards)?)
+        ));
+    }
+    for model in &codex.stale_models {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_model_stale(
+                ascii(&model.agent)?,
+                ascii(&model.rendered)?,
+                ascii(&model.current)?
+            )
+        ));
+    }
+    Some(rows)
+}
+
 /// Why navori's hooks would not run natively on this machine. Native-only: the frozen TS has no
 /// such section, so a delegated run does not print it (the js-launcher note is the exception, as
 /// it explains a cost the delegation itself hides).
@@ -344,6 +419,8 @@ struct Machine {
     heavy_fast: Vec<String>,
     /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
     obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0063): a v1 master-plan stage waits for `navori master migrate`.
+    master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     critical_coverage: Option<CriticalCoverage>,
     empty_sections: Vec<EmptyUserSection>,
@@ -444,6 +521,7 @@ impl Report {
             gate_repeated: extras.gate_repeated,
             heavy_fast: extras.heavy_fast,
             obsolete_publisher_keys: extras.obsolete_publisher_keys,
+            master_migrate: extras.master_migrate,
             critical_coverage: extras.critical_coverage,
             empty_sections: facts.empty_sections,
             triggerless: facts.triggerless,
@@ -1128,6 +1206,14 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     .collect();
     note(&mut clack, &steps.join("\n"), td.next_steps_title())?;
 
+    // Spec 0007 M5: Codex health. A malformed block and an untrusted project flip `ok`.
+    if let Some(codex) = &verdict.codex_health {
+        let rows = codex_rows(codex, td, fail, update)?;
+        if !rows.is_empty() {
+            note(&mut clack, &lines(rows), "Codex")?;
+        }
+    }
+
     // Spec 0048 D4/D10: advisory Pi runtime findings; never flips `ok` or `--strict`.
     if let Some(pi) = &report.pi_health {
         let rows = pi_rows(pi, td, update)?;
@@ -1726,6 +1812,19 @@ const MAX_ARTIFACT_ROWS: usize = 10;
 
 /// The quality gate, empty user sections, triggerless skills and interpolation leftovers
 /// (`doctor.ts` 990-1049).
+/// The note for a v1 master-plan stage that has no plan file (or whose registry cannot be read).
+/// The v1 commands that used to manage it are retired; `migrate` is the way out.
+const fn master_migrate_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Hay una etapa v1 del plan maestro sin PLAN.md (o su registro _master/index.json no se puede leer): corre `navori master migrate` para ver cómo pasa al plan v2."
+        }
+        Lang::En => {
+            "A v1 master-plan stage has no PLAN.md (or its _master/index.json registry cannot be read): run `navori master migrate` to see how it moves to the v2 plan."
+        }
+    }
+}
+
 fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
     let mut out: Logs = Vec::new();
     if !m.gate.is_empty() {
@@ -1764,6 +1863,9 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
             Symbol::Warn,
             td.obsolete_publisher_keys(&m.obsolete_publisher_keys.join(", ")),
         ));
+    }
+    if m.master_migrate {
+        out.push((Symbol::Warn, master_migrate_note(td.0).to_owned()));
     }
     if let Some(coverage) = &m.critical_coverage {
         let top = coverage
@@ -2265,6 +2367,13 @@ fn drift_row(d: &DriftReport, td: Doctor, update: &str) -> String {
 mod tests {
     use super::*;
 
+    // Divergence: master-v1-registry-doctor-note
+    #[test]
+    fn the_v1_master_stage_note_points_to_migrate_in_both_languages() {
+        assert!(master_migrate_note(Lang::Es).contains("navori master migrate"));
+        assert!(master_migrate_note(Lang::En).contains("navori master migrate"));
+    }
+
     // Covers: R76
     #[test]
     fn the_js_launcher_note_survives_a_delegated_doctor() {
@@ -2392,6 +2501,75 @@ mod tests {
 
     // Covers: R73
     #[test]
+    fn the_codex_note_rows_follow_the_ts_order_and_the_untrusted_project_preempts_the_count() {
+        use navori_core::diagnose::codex_health::{StaleCodexModel, VersionFinding, WorktreeHook};
+        use navori_core::render::codex_trust::{CodexTrustState, HookTrust};
+        let hook = |status| HookTrust {
+            script: "guard".to_owned(),
+            event: "PreToolUse".to_owned(),
+            matcher: None,
+            key: "k".to_owned(),
+            expected_hash: "h".to_owned(),
+            status,
+        };
+        let mut health = CodexHealth {
+            config_malformed: true,
+            hooks_not_executable: vec![".codex/hooks/a.sh".to_owned()],
+            version_warning: Some(VersionFinding {
+                found: "0.100.0".to_owned(),
+                against: "0.162.1".to_owned(),
+            }),
+            version_unverified: Some(VersionFinding {
+                found: "1.0.0".to_owned(),
+                against: "0.160.0".to_owned(),
+            }),
+            trust: CodexTrustState {
+                project_trusted: false,
+                hooks: vec![hook(TrustStatus::Untrusted), hook(TrustStatus::Trusted)],
+            },
+            trust_read_error: None,
+            worktree_hooks_unapproved: vec![WorktreeHook {
+                hook: "guard".to_owned(),
+                path: "/w/other".to_owned(),
+            }],
+            guard_not_versioned: vec![
+                ".codex/hooks/a.sh".to_owned(),
+                ".codex/hooks/b.sh".to_owned(),
+            ],
+            stale_models: vec![StaleCodexModel {
+                agent: "implementer".to_owned(),
+                rendered: "gpt-6-luna".to_owned(),
+                current: "gpt-6.1-luna".to_owned(),
+            }],
+        };
+        let (fail, update) = ("\u{2717}", "\u{21e1}");
+        let en = codex_rows(&health, Doctor(Lang::En), fail, update).unwrap_or_default();
+        assert_eq!(en.len(), 8);
+        assert!(en[0].starts_with("  \u{2717} .codex/config.toml: unbalanced managed block"));
+        assert!(en[1].starts_with("  \u{21e1} .codex/hooks/a.sh missing executable bit"));
+        assert_eq!(en[2], "  \u{21e1} codex 0.100.0 < 0.162.1 required");
+        assert!(en[3].contains("codex 1.0.0 > 0.160.0 (last verified version)"));
+        assert!(en[4].contains("hook 'guard' unapproved in worktree /w/other"));
+        // An untrusted project is the error; the unapproved count is not shown beside it.
+        assert!(en[5].starts_with("  \u{2717} This project isn't trusted for Codex"));
+        assert!(en[6].contains(".codex/hooks/a.sh, .codex/hooks/b.sh not versioned in git"));
+        assert!(en[7].contains("agent 'implementer' renders model gpt-6-luna"));
+        // Trusted project: the unapproved hooks are counted; an unreadable trust state wins.
+        health.trust.project_trusted = true;
+        let counted = codex_rows(&health, Doctor(Lang::Es), fail, update).unwrap_or_default();
+        assert_eq!(
+            counted[5],
+            "  \u{21e1} 1 hook(s) de Codex sin aprobar \u{2014} corre 'navori codex trust'"
+        );
+        health.trust_read_error = Some("CODEX_HOME must be an absolute path (got 'x').".to_owned());
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        // Text a note cannot carry unchanged delegates.
+        health.worktree_hooks_unapproved[0].path = "/w/\u{f1}".to_owned();
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+    }
+
+    // Covers: R73
+    #[test]
     fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = std::env::temp_dir().join(format!("navori-doctor-hooks-{}", std::process::id()));
@@ -2477,6 +2655,7 @@ mod tests {
             gate_repeated: Vec::new(),
             heavy_fast: Vec::new(),
             obsolete_publisher_keys: Vec::new(),
+            master_migrate: false,
             critical_coverage: None,
             empty_sections: Vec::new(),
             triggerless: Vec::new(),
@@ -2491,6 +2670,23 @@ mod tests {
             workspace_link: None,
             dead_repos: Vec::new(),
             probe_extension: None,
+        }
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_pending_v1_stage_adds_one_migrate_note_in_both_languages() {
+        let mut m = machine();
+        assert!(readiness_logs(&m, Doctor(Lang::En)).is_empty());
+        m.master_migrate = true;
+        for (lang, said) in [(Lang::En, "has no PLAN.md"), (Lang::Es, "sin PLAN.md")] {
+            let notes = readiness_logs(&m, Doctor(lang));
+            assert_eq!(notes.len(), 1);
+            assert!(
+                notes[0].1.contains("navori master migrate") && notes[0].1.contains(said),
+                "{}",
+                notes[0].1
+            );
         }
     }
 
