@@ -441,6 +441,41 @@ fn modeled_cases_answer_like_the_ts() -> TestResult {
     Ok(())
 }
 
+/// `dominio list` with colour (`FORCE_COLOR`) is the TS's exact bytes: bold cyan brand, grey
+/// borders, `\x1b[0m` around the title, cyan bullet and dim tags. Captured from the frozen TS.
+#[test]
+fn dominio_list_paints_like_the_ts_with_force_color() -> TestResult {
+    let base = repo("dominio-color")?;
+    let home = base.join("home");
+    let workspace = home.join(".navori/workspaces/acme");
+    fs::create_dir_all(workspace.join("dominio"))?;
+    fs::create_dir_all(base.join("work"))?;
+    fs::write(
+        workspace.join("workspace.json"),
+        format!(
+            r#"{{"name":"acme","defaults":{{"language":"en"}},"repos":[{{"name":"repo","path":"{}"}}]}}"#,
+            base.join("work").display()
+        ),
+    )?;
+    fs::write(
+        workspace.join("dominio/users.md"),
+        "---\ntitle: Users\ntype: architecture\napplies-to: [api, web]\nstatus: canonical\n---\n# The user model\nbody\n",
+    )?;
+    let out = Command::new(BIN)
+        .args(["dominio", "list", "--workspace", "acme"])
+        .current_dir(base.join("work"))
+        .env("HOME", &home)
+        .env("FORCE_COLOR", "1")
+        .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
+        .env_remove("NO_COLOR")
+        .stdin(Stdio::null())
+        .output()?;
+    let expected = "\u{1b}[90m┌\u{1b}[39m  \u{1b}[1m\u{1b}[36mnavori\u{1b}[39m\u{1b}[22m \u{1b}[2mdominio list\u{1b}[22m\n\u{1b}[90m│\u{1b}[39m\n\u{1b}[32m◇\u{1b}[39m  \u{1b}[0mDominio for 'acme' — 1 entry\u{1b}[0m \u{1b}[90m──────────────────╮\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m                                                 \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m    \u{1b}[36m·\u{1b}[39m Users \u{1b}[2m[users · api, web]\u{1b}[22m \u{1b}[2m— The user model\u{1b}[22m  \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m                                                 \u{1b}[90m│\u{1b}[39m\n\u{1b}[90m├─────────────────────────────────────────────────╯\u{1b}[39m\n\u{1b}[90m│\u{1b}[39m\n\u{1b}[90m└\u{1b}[39m  \u{1b}[2mRead a full entry with 'navori dominio show <id>'.\u{1b}[22m\n\n";
+    assert_eq!(String::from_utf8_lossy(&out.stdout), expected);
+    assert_eq!(out.status.code(), Some(0));
+    Ok(())
+}
+
 /// A group node reached for a subcommand whose own manifest entry is missing stops with its cause.
 #[test]
 fn group_nodes_without_their_subcommand_entry_are_unmodeled() -> TestResult {

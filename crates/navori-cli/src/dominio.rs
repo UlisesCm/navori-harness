@@ -21,7 +21,7 @@ use navori_core::workspace::dominio::{self, Entry, Status};
 use navori_core::workspace::dominio_store::{self, INDEX_NAME};
 use navori_core::workspace::registry::{self, Stop};
 
-use crate::clack::{Clack, plain_output};
+use crate::clack::{Clack, plain_output, sgr, terminal_columns, width};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
 use crate::{NativeCall, Outcome};
@@ -224,14 +224,19 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         let error = "Missing required positional argument: ID".to_owned();
         return Some(Output::usage(def, DOMINIO_PARENT, Some(error)).emit());
     }
-    // Colour (a terminal, `FORCE_COLOR`, `CI`) styles the title, rows and borders beyond the
-    // glyph at column zero, and `TERM=linux` draws ASCII glyphs: neither layout is native.
-    if !plain_output() {
+    // `TERM=linux` draws ASCII glyphs the native layout does not have. Colour is native for
+    // `init` and `list`, the two commands whose styling is ported; any other command with
+    // colour (or an uncertain `FORCE_COLOR`) is the TS's.
+    let colors = Colors::from_env()?;
+    if std::env::var_os("TERM").is_some_and(|t| t == "linux")
+        || (colors.any() && !matches!(row, Row::Init | Row::List))
+        || (!colors.any() && !plain_output())
+    {
         return None;
     }
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let mut clack = Clack::default();
-    let result = command(row, &env, workspace, positional, &mut clack);
+    let result = command(row, &env, workspace, positional, &mut clack, colors);
     let mut out = clack.out;
     match result {
         Ok(()) => {}
@@ -247,6 +252,64 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         Err(Stop::Delegate(_)) => return None,
     }
     Some(out.emit())
+}
+
+/// The two colour decisions of the TS, which differ. `clack` draws its guides, glyphs and the title
+/// reset through Node's `styleText` (`glyphs`): `FORCE_COLOR` decides when set, else a terminal
+/// without `NO_COLOR` and `TERM=dumb`. The command's own styles use picocolors (`styles`): off with
+/// `NO_COLOR`, on with `FORCE_COLOR`, `CI` or a terminal that is not `dumb` (an empty value is
+/// off, as `!!env.X`). `None` for a `FORCE_COLOR` value Node reads in a way not modeled.
+#[derive(Clone, Copy)]
+struct Colors {
+    glyphs: bool,
+    styles: bool,
+}
+
+impl Colors {
+    fn from_env() -> Option<Self> {
+        let var = |name: &str| std::env::var_os(name).and_then(|v| v.into_string().ok());
+        let truthy = |name: &str| var(name).is_some_and(|v| !v.is_empty());
+        let tty = crate::clack::stdout_colors();
+        let glyphs = match var("FORCE_COLOR").as_deref() {
+            Some("" | "1" | "2" | "3" | "true") => true,
+            Some("0" | "false") => false,
+            Some(_) => return None,
+            None => tty && !truthy("NO_COLOR"),
+        };
+        let styles = !truthy("NO_COLOR") && (truthy("FORCE_COLOR") || truthy("CI") || tty);
+        Some(Self { glyphs, styles })
+    }
+
+    const fn any(self) -> bool {
+        self.glyphs || self.styles
+    }
+}
+
+fn gray(colors: Colors, text: &str) -> String {
+    sgr(colors.glyphs, "90", "39", text)
+}
+
+fn dim(colors: Colors, text: &str) -> String {
+    sgr(colors.styles, "2", "22", text)
+}
+
+/// `p.outro(message)` with a styled message: the bar and the corner in grey.
+fn outro_styled(clack: &mut Clack, colors: Colors, styled: &str) {
+    clack.out.stdout.push_str(&format!(
+        "{}\n{}  {styled}\n\n",
+        gray(colors, "│"),
+        gray(colors, "└")
+    ));
+}
+
+/// A finished `outro`, styled as the command styles it (`open`/`close` wrap the message when the
+/// command's colours are on).
+fn finish(clack: &mut Clack, colors: Colors, (open, close): (&str, &str), message: &str) {
+    if colors.any() {
+        outro_styled(clack, colors, &sgr(colors.styles, open, close, message));
+    } else {
+        clack.outro(message);
+    }
 }
 
 /// `/^[a-z0-9]+(-[a-z0-9]+)*$/`, the shape of a workspace name.
@@ -378,6 +441,81 @@ fn write_index(dir: &Path, index: &Path, content: &str) -> Result<(), Stop> {
     write_file_atomic(&mut fs, index, content).map_err(|_| Stop::Delegate("index write failed"))
 }
 
+/// [`entry_row`] as `entryRow` styles it: a cyan bullet, a yellow status tag, dim scope and
+/// summary.
+fn entry_row_styled(e: &Entry, colors: Colors) -> String {
+    let on = colors.styles;
+    let scope = match &e.applies_to {
+        None => "all".to_owned(),
+        Some(list) if list.is_empty() => "—".to_owned(),
+        Some(list) => list.join(", "),
+    };
+    let tag = match e.status {
+        Status::Canonical => String::new(),
+        Status::Deprecated => format!(" {}", sgr(on, "33", "39", "(deprecated)")),
+        Status::Superseded => format!(" {}", sgr(on, "33", "39", "(superseded)")),
+    };
+    let summary = if e.summary.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", dim(colors, &format!("— {}", e.summary)))
+    };
+    format!(
+        "  {} {}{tag} {}{summary}",
+        sgr(on, "36", "39", "·"),
+        e.title,
+        dim(colors, &format!("[{} · {scope}]", e.id))
+    )
+}
+
+/// `note(message, title)` with coloured rows on a terminal of `columns`: `rows` are
+/// `(plain, styled)` pairs, the plain text sets the widths. `None` when a row would wrap or
+/// cannot be measured.
+fn note_styled(
+    clack: &mut Clack,
+    colors: Colors,
+    rows: &[(String, String)],
+    title: &str,
+    columns: usize,
+) -> Option<()> {
+    let blank = (String::new(), String::new());
+    let lines: Vec<&(String, String)> = std::iter::once(&blank)
+        .chain(rows)
+        .chain(std::iter::once(&blank))
+        .collect();
+    let widths: Vec<usize> = lines
+        .iter()
+        .map(|(plain, _)| width(plain))
+        .collect::<Option<_>>()?;
+    if widths.iter().any(|w| *w > columns.saturating_sub(6)) {
+        return None;
+    }
+    let n = width(title)?;
+    let t = widths.iter().copied().max().unwrap_or(0).max(n) + 2;
+    let mut text = format!(
+        "{}\n{}  {} {}\n",
+        gray(colors, "│"),
+        sgr(colors.glyphs, "32", "39", "◇"),
+        sgr(colors.glyphs, "0", "0", title),
+        gray(
+            colors,
+            &format!("{}╮", "─".repeat(t.saturating_sub(n + 1).max(1)))
+        )
+    );
+    for ((_, styled), w) in lines.iter().zip(widths) {
+        text.push_str(&format!(
+            "{}  {styled}{}{}\n",
+            gray(colors, "│"),
+            " ".repeat(t - w),
+            gray(colors, "│")
+        ));
+    }
+    text.push_str(&gray(colors, &format!("├{}╯", "─".repeat(t + 2))));
+    text.push('\n');
+    clack.out.stdout.push_str(&text);
+    Some(())
+}
+
 fn entry_row(e: &Entry) -> String {
     let scope = match &e.applies_to {
         None => "all".to_owned(),
@@ -403,6 +541,7 @@ fn command(
     explicit: Option<&str>,
     id: Option<&str>,
     clack: &mut Clack,
+    colors: Colors,
 ) -> Result<(), Stop> {
     let name = match row {
         Row::Init => "init",
@@ -412,10 +551,23 @@ fn command(
         Row::Show | Row::Group => "",
     };
     if !name.is_empty() {
-        clack.intro(&format!("navori dominio {name}"));
+        if colors.any() {
+            clack.out.stdout.push_str(&format!(
+                "{}  {}\n",
+                gray(colors, "┌"),
+                crate::clack::brand(colors.styles, &format!("dominio {name}"))
+            ));
+        } else {
+            clack.intro(&format!("navori dominio {name}"));
+        }
     }
     let Some(ws) = resolve_target(env, explicit, clack)? else {
-        return Ok(());
+        // The cancel was drawn plain: with colours it is the TS's.
+        return if colors.any() {
+            Err(Stop::Delegate("coloured cancel"))
+        } else {
+            Ok(())
+        };
     };
     let lang = dominio::workspace_lang(env, &ws)?;
     let es = lang == Lang::Es;
@@ -440,21 +592,31 @@ fn command(
                         .map_err(|_| Stop::Delegate("mkdir failed"))?;
                 }
             }
-            clack.outro(&match (created, es) {
-                (true, true) => format!("Dominio creado en {shown}."),
-                (true, false) => format!("Dominio created at {shown}."),
-                (false, true) => format!("El Dominio ya existe en {shown}."),
-                (false, false) => format!("Dominio already exists at {shown}."),
-            });
+            finish(
+                clack,
+                colors,
+                ("32", "39"),
+                &match (created, es) {
+                    (true, true) => format!("Dominio creado en {shown}."),
+                    (true, false) => format!("Dominio created at {shown}."),
+                    (false, true) => format!("El Dominio ya existe en {shown}."),
+                    (false, false) => format!("Dominio already exists at {shown}."),
+                },
+            );
         }
         Row::List => {
             let entries = dominio::list_entries(env, &ws)?;
             if entries.is_empty() {
-                clack.outro(&if es {
-                    format!("El Dominio de '{ws}' no tiene entradas todavía.")
-                } else {
-                    format!("The Dominio for '{ws}' has no entries yet.")
-                });
+                finish(
+                    clack,
+                    colors,
+                    ("2", "22"),
+                    &if es {
+                        format!("El Dominio de '{ws}' no tiene entradas todavía.")
+                    } else {
+                        format!("The Dominio for '{ws}' has no entries yet.")
+                    },
+                );
                 return Ok(());
             }
             let count = entries.len();
@@ -463,13 +625,23 @@ fn command(
             } else {
                 format!("Dominio for '{ws}' — {count} {}", entries_en(count))
             };
-            let rows: Vec<String> = entries.iter().map(entry_row).collect();
-            note(clack, &rows.join("\n"), &title);
-            clack.outro(if es {
+            let hint = if es {
                 "Lee una entrada completa con 'navori dominio show <id>'."
             } else {
                 "Read a full entry with 'navori dominio show <id>'."
-            });
+            };
+            if colors.any() {
+                let rows: Vec<(String, String)> = entries
+                    .iter()
+                    .map(|e| (entry_row(e), entry_row_styled(e, colors)))
+                    .collect();
+                note_styled(clack, colors, &rows, &title, terminal_columns())
+                    .ok_or(Stop::Delegate("coloured note outside the measured width"))?;
+            } else {
+                let rows: Vec<String> = entries.iter().map(entry_row).collect();
+                note(clack, &rows.join("\n"), &title);
+            }
+            finish(clack, colors, ("2", "22"), hint);
         }
         Row::Show => {
             let id = id.unwrap_or_default();
