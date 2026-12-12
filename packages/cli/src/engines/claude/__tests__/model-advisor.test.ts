@@ -3,16 +3,16 @@ import { chmodSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NavoriConfigSchema, type NavoriConfig } from "../../../lib/config/schema.ts";
-import { buildClaudeSettings } from "../build-settings.ts";
-import { renderClaudeEngine } from "../index.ts";
+import {
+  minimalConfig,
+  renderedClaudeHooks,
+  renderHarness,
+  renderInto,
+} from "../../../__tests__/helpers/rust-render.ts";
 
-function config(): NavoriConfig {
-  return NavoriConfigSchema.parse({
+function config(): Record<string, unknown> {
+  return minimalConfig({
     name: "model-advisor",
-    engines: ["claude"],
-    preset: "custom",
-    branchBase: "main",
     hooks: { modelAdvisor: true },
     qualityGate: { fast: "bun lint", full: "bun test" },
     models: { implementer: "sonnet" },
@@ -35,7 +35,9 @@ interface HookRun {
 function runHook(cwd: string, mode: string, payload: object, run: HookRun = {}): string {
   const level = (payload as { effort?: { level?: string } }).effort?.level;
   const effort = run.effort === undefined ? (level ?? null) : run.effort;
-  const env: NodeJS.ProcessEnv = { ...process.env };
+  // The installed hook first tries a `navori-rust` on PATH; this suite pins its shell body, the
+  // form that runs without the binary (the native side is covered in `navori-hooks`).
+  const env: NodeJS.ProcessEnv = { ...process.env, NAVORI_HOOK_IMPL: "shell" };
   if (run.pathEntry) env.PATH = `${run.pathEntry}:${process.env.PATH ?? ""}`;
   if (effort === null) delete env.CLAUDE_EFFORT;
   else env.CLAUDE_EFFORT = effort;
@@ -50,7 +52,7 @@ function runHook(cwd: string, mode: string, payload: object, run: HookRun = {}):
 /** Renders the harness and returns the repo plus a fresh scratchpad dir. */
 function session(): { cwd: string; scratchpadDir: string } {
   const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
-  renderClaudeEngine(cwd, config());
+  renderInto(cwd, config());
   return { cwd, scratchpadDir: mkdtempSync(join(tmpdir(), "navori-model-advisor-state-")) };
 }
 
@@ -77,7 +79,7 @@ describe("Claude model advisor", () => {
   // Covers: R1, R2, R4, R5, R6
   it("advises once after verified main-session state and effort", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
-    renderClaudeEngine(cwd, config());
+    renderInto(cwd, config());
     const session = {
       session_id: "session_123",
       cwd,
@@ -103,7 +105,7 @@ describe("Claude model advisor", () => {
   // Covers: R2, R5
   it("advises for Fable regardless of effort and never advises a subagent", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
-    renderClaudeEngine(cwd, config());
+    renderInto(cwd, config());
     const session = {
       session_id: "session_456",
       cwd,
@@ -129,7 +131,7 @@ describe("Claude model advisor", () => {
   // Covers: R5, R8
   it("never spawns a subprocess for a subagent firing", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
-    renderClaudeEngine(cwd, config());
+    renderInto(cwd, config());
     const { pathEntry, marker } = decoyNode();
     const session = {
       session_id: "session_spawn",
@@ -163,7 +165,7 @@ describe("Claude model advisor", () => {
     (model, effort, expected) => {
       const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
       const scratchpad_dir = mkdtempSync(join(tmpdir(), "navori-model-advisor-state-"));
-      renderClaudeEngine(cwd, config());
+      renderInto(cwd, config());
       runHook(cwd, "claude-session-start", {
         session_id: "tuple_session",
         cwd,
@@ -314,7 +316,7 @@ describe("Claude model advisor", () => {
   // Covers: R1, R5
   it("fails closed when Claude does not provide scratchpad_dir", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-model-advisor-"));
-    renderClaudeEngine(cwd, config());
+    renderInto(cwd, config());
     expect(
       runHook(cwd, "claude-session-start", {
         session_id: "missing_scratchpad",
@@ -333,8 +335,11 @@ describe("Claude model advisor", () => {
 
   // Covers: R1, R2, R5, R6
   it("registers only advisory lifecycle hooks without changing agent profiles", () => {
-    const settings = buildClaudeSettings(config(), []);
-    const hooks = settings.hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    const settings = renderHarness(config()).json<Record<string, unknown>>(".claude/settings.json");
+    const hooks = renderedClaudeHooks(config()) as Record<
+      string,
+      Array<{ hooks: Array<{ command: string }> }>
+    >;
     expect(
       (hooks.SessionStart ?? [])
         .flatMap((entry) => entry.hooks)

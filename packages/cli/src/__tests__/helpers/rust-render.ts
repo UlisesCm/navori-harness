@@ -65,8 +65,46 @@ export function renderHarness(
   const key = JSON.stringify([config, files]);
   const hit = cache.get(key);
   if (hit) return hit;
+  const harness = renderFresh(config, files);
+  cache.set(key, harness);
+  return harness;
+}
 
-  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-render-")));
+/**
+ * Like {@link renderHarness}, but always into a new repo and never cached: for suites whose
+ * hooks write state into the repo, so each case starts from a clean render.
+ *
+ * @param config The `navori.config.json` to render.
+ * @param files Seed files written before the render, by path relative to the repo root.
+ * @returns The rendered harness.
+ * @throws Error when the render exits non-zero, carrying its stderr.
+ */
+export function renderFresh(
+  config: Record<string, unknown>,
+  files: Record<string, string> = {},
+): RenderedHarness {
+  return renderInto(
+    realpathSync(mkdtempSync(join(tmpdir(), "navori-rust-render-"))),
+    config,
+    files,
+  );
+}
+
+/**
+ * Writes `config` (and seed files) into an existing directory and renders it there with
+ * `navori-rust render --apply`.
+ *
+ * @param cwd The repo root to render into.
+ * @param config The `navori.config.json` to write.
+ * @param files Seed files written before the render, by path relative to `cwd`.
+ * @returns The rendered harness.
+ * @throws Error when the render exits non-zero, carrying its stderr.
+ */
+export function renderInto(
+  cwd: string,
+  config: Record<string, unknown>,
+  files: Record<string, string> = {},
+): RenderedHarness {
   writeFileSync(join(cwd, "navori.config.json"), JSON.stringify(config, null, 2));
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(dirname(join(cwd, rel)), { recursive: true });
@@ -76,15 +114,12 @@ export function renderHarness(
   if (run.status !== 0) {
     throw new Error(`navori-rust render failed (exit ${run.status}): ${run.stderr || run.stdout}`);
   }
-
-  const harness: RenderedHarness = {
+  return {
     cwd,
     path: (rel) => join(cwd, rel),
     read: (rel) => readFileSync(join(cwd, rel), "utf-8"),
     json: <T>(rel: string): T => JSON.parse(readFileSync(join(cwd, rel), "utf-8")) as T,
   };
-  cache.set(key, harness);
-  return harness;
 }
 
 /**
