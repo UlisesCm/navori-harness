@@ -97,6 +97,39 @@ export function renderedClaudeHooks(config: Record<string, unknown>): ClaudeHook
   return renderHarness(config).json<{ hooks?: ClaudeHooks }>(".claude/settings.json").hooks ?? {};
 }
 
+/** Where a script is registered in the rendered Claude settings, and whether it is installed. */
+export interface HookRegistration {
+  /** The matcher of the bucket that runs it (`undefined` for an event without matchers). */
+  matcher?: string;
+  entry: ClaudeHookEntry;
+  /** Whether `.claude/hooks/<script>` exists in the rendered tree. */
+  installed: boolean;
+}
+
+/**
+ * The first registration of `script` under `event` in the settings `navori-rust render` writes
+ * for `config`.
+ *
+ * @param config The `navori.config.json` to render.
+ * @param event The hook event, e.g. `PreToolUse`.
+ * @param script The hook file name, e.g. `comment-draft-confirm.sh`.
+ * @returns The registration, or `undefined` when `event` does not run `script`.
+ */
+export function hookRegistration(
+  config: Record<string, unknown>,
+  event: string,
+  script: string,
+): HookRegistration | undefined {
+  for (const bucket of renderedClaudeHooks(config)[event] ?? []) {
+    const entry = bucket.hooks.find((h) => h.command?.includes(script));
+    if (entry !== undefined) {
+      const installed = existsSync(renderHarness(config).path(`.claude/hooks/${script}`));
+      return { matcher: bucket.matcher, entry, installed };
+    }
+  }
+  return undefined;
+}
+
 /**
  * The body of a core hook as the Rust render installs it for `config`: includes expanded and
  * every `{{...}}` placeholder resolved, the text a session actually runs.
