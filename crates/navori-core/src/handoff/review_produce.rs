@@ -15,11 +15,11 @@ use super::review_edit_binding::{
     Created, Host, Preflight, create_review_edit_binding, edit_index_name,
 };
 use super::review_evidence::{
-    Current, EvidenceOptions, Stamp, codex_thread, current_identity_full, read_stamp,
-    review_gate_digest, same_identity, seal_digest, uuid,
+    Current, EvidenceOptions, Stamp, codex_thread, current_identity_full, neutral_advance_of,
+    publish_name, read_stamp, review_gate_digest, same_identity, seal_digest, uuid,
 };
 use crate::atomic::random_uuid;
-use crate::content_identity::CONTENT_ALG;
+use crate::content_identity::{CONTENT_ALG, PublishEntry, publish_set};
 use crate::fs::RealFs;
 use crate::js_json::{JsObject, JsValue};
 use crate::state_files::{
@@ -263,6 +263,12 @@ pub fn begin_review(req: &Request<'_>) -> Result<Begin, Unmodeled> {
         },
         None => None,
     };
+    // #2025: the publish set lets a later seal tell a neutral advance of the base from a change.
+    let publish = current
+        .identity
+        .base
+        .as_deref()
+        .and_then(|base| publish_set(Path::new(&root.cwd), req.host.env, base));
     let stamp = stamp_value(
         req,
         &nonce,
@@ -275,6 +281,12 @@ pub fn begin_review(req: &Request<'_>) -> Result<Begin, Unmodeled> {
         format!("review_{}.{nonce}.begin.json", req.feature),
         line(stamp)?,
     )];
+    if let Some(publish) = &publish {
+        files.push((
+            publish_name(req.feature, &nonce),
+            line(publish_value(&nonce, publish))?,
+        ));
+    }
     if let (Some(actor), Some(_)) = (&reviewer, &binding) {
         let mut index = JsObject::new();
         index.insert("v", number(1.0));
@@ -302,6 +314,24 @@ pub fn begin_review(req: &Request<'_>) -> Result<Begin, Unmodeled> {
             }
         }),
     })
+}
+
+/// The publish set file of a review: `{ v, nonce, publish: [{ path, blob }] }`.
+fn publish_value(nonce: &str, publish: &[PublishEntry]) -> JsObject {
+    let entries = publish
+        .iter()
+        .map(|(path, blob)| {
+            let mut e = JsObject::new();
+            e.insert("path", text(path));
+            e.insert("blob", text(blob));
+            JsValue::Object(e)
+        })
+        .collect();
+    let mut o = JsObject::new();
+    o.insert("v", number(1.0));
+    o.insert("nonce", text(nonce));
+    o.insert("publish", JsValue::Array(entries));
+    o
 }
 
 /// The `ReviewStamp` object, keys in the order `beginReview` writes them.
@@ -473,16 +503,19 @@ pub fn seal_review(req: &Request<'_>, nonce: &str) -> Result<Seal, Unmodeled> {
             Err(message) => return Ok(Seal::Error(caught(&message))),
             // A reservation a failed gate left, or a run that does not verify: its message is
             // the TS's (zod, ENOENT, ...), so the TS answers.
-            Ok(path) if Path::new(&path).exists() => {
-                Some(review_gate_digest(&root, &stamp, Some(req.target))?.ok_or(Unmodeled)?)
-            }
+            Ok(path) if Path::new(&path).exists() => Some(
+                review_gate_digest(&root, &stamp, Some(req.target), req.host.env)?
+                    .ok_or(Unmodeled)?,
+            ),
             Ok(_) => None,
         }
     } else {
         None
     };
-    let same = same_identity(&stamp.shape.identity, &current.identity);
-    let body = evidence_body(&stamp, &current, same, gate_run);
+    let exact = same_identity(&stamp.shape.identity, &current.identity);
+    let advanced = !exact && neutral_advance_of(&root.cwd, req.host.env, &stamp, &current.identity);
+    let same = exact || advanced;
+    let body = evidence_body(&stamp, &current, same, advanced, gate_run);
     let mut evidence = body.clone();
     evidence.insert(
         "seal",
@@ -544,6 +577,7 @@ fn evidence_body(
     stamp: &Stamp,
     current: &Current,
     same: bool,
+    advanced: bool,
     gate_run: Option<String>,
 ) -> JsObject {
     let id = &stamp.shape.identity;
@@ -566,7 +600,13 @@ fn evidence_body(
     if current.identity.fingerprint != id.fingerprint {
         o.insert("sealedFingerprint", text(&current.identity.fingerprint));
     }
-    o.insert("base", optional_text(id.base.as_deref()));
+    if advanced {
+        // #2025: sealed against the base the content was found on; the stamp's is `baseAdvancedFrom`.
+        o.insert("base", optional_text(current.identity.base.as_deref()));
+        o.insert("baseAdvancedFrom", optional_text(id.base.as_deref()));
+    } else {
+        o.insert("base", optional_text(id.base.as_deref()));
+    }
     o.insert("head", text(&stamp.shape.head));
     if let Some(gate) = &id.gate {
         o.insert("gate", text(gate));
@@ -681,6 +721,8 @@ pub fn render_preflight(result: &Preflight, json: bool) -> Rendered {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
+
     use super::*;
 
     #[test]
@@ -715,5 +757,296 @@ mod tests {
         assert!(under_progress_dir("progress/"));
         assert!(!under_progress_dir("./"));
         assert!(!under_progress_dir("docs/"));
+    }
+
+    use super::test_repo::{DIR, Repo};
+    use crate::handoff::review_evidence::{gate_run_follows_stamp, review_evidence_warning};
+    use crate::process::RealRunner;
+
+    fn request<'a>(repo: &'a Repo) -> Request<'a> {
+        Request {
+            host: Host {
+                process_cwd: &repo.cwd,
+                env: &repo.env,
+                runner: &RealRunner,
+            },
+            cwd: &repo.cwd,
+            feature: "f",
+            dir: DIR,
+            target: "main",
+            gate: "true",
+        }
+    }
+
+    fn begin(repo: &Repo) -> String {
+        match begin_review(&request(repo)).expect("modeled") {
+            Begin::Begun { nonce, .. } => nonce,
+            Begin::Error(message) => panic!("begin failed: {message}"),
+        }
+    }
+
+    fn sidecar_path(repo: &Repo) -> String {
+        format!("{}/{DIR}/review_f.json", repo.cwd)
+    }
+
+    fn seal(repo: &Repo, nonce: &str) -> Seal {
+        std::fs::write(
+            sidecar_path(repo),
+            r#"{"feature":"f","verdict":"APPROVED","findings":[]}"#,
+        )
+        .expect("sidecar");
+        seal_review(&request(repo), nonce).expect("modeled")
+    }
+
+    /// `review_evidence_warning` for the feature: `None` when the review is current.
+    fn warning(repo: &Repo) -> Option<String> {
+        let root = resolve_state_root(&repo.cwd, &repo.cwd, "f", Some(DIR)).expect("root");
+        let options = EvidenceOptions {
+            target: "main",
+            gate: "true",
+            current_content: None,
+            timeout: None,
+        };
+        review_evidence_warning(&root, "f", Some(&options), &repo.env).expect("modeled")
+    }
+
+    // Divergence: base-advance-neutral
+    #[test]
+    fn review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr() {
+        let repo = Repo::new("neutral");
+        let before = repo.git(&["rev-parse", "origin/main"]);
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        let after = repo.git(&["rev-parse", "origin/main"]);
+        assert_eq!(seal(&repo, &nonce), Seal::Validated(nonce.clone()));
+        let sealed = std::fs::read_to_string(sidecar_path(&repo)).expect("sidecar");
+        assert!(
+            sealed.contains(&format!("\"baseAdvancedFrom\": \"{before}\"")),
+            "{sealed}"
+        );
+        assert!(
+            sealed.contains(&format!("\"base\": \"{after}\"")),
+            "{sealed}"
+        );
+        assert_eq!(
+            warning(&repo),
+            None,
+            "the receipt check reads it as current"
+        );
+    }
+
+    #[test]
+    fn review_seal_without_an_advance_is_exact_as_before() {
+        let repo = Repo::new("exact");
+        let nonce = begin(&repo);
+        assert_eq!(seal(&repo, &nonce), Seal::Validated(nonce));
+        let sealed = std::fs::read_to_string(sidecar_path(&repo)).expect("sidecar");
+        assert!(!sealed.contains("baseAdvancedFrom"), "{sealed}");
+        assert_eq!(warning(&repo), None);
+    }
+
+    #[test]
+    fn review_seal_refuses_an_advance_that_touches_a_file_of_the_pr() {
+        let repo = Repo::new("overlap");
+        let nonce = begin(&repo);
+        repo.advance_dev("a.txt", "dev edit\n");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+        assert!(warning(&repo).is_some_and(|w| w.contains("changed-during-review")));
+    }
+
+    #[test]
+    fn review_seal_refuses_an_advance_that_changes_a_lockfile() {
+        let repo = Repo::new("lockfile");
+        let nonce = begin(&repo);
+        repo.advance_dev("bun.lock", "lock2\n");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_seal_refuses_a_base_that_was_rewritten() {
+        let repo = Repo::new("rewritten");
+        let nonce = begin(&repo);
+        repo.rewrite_dev();
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_seal_refuses_a_pr_file_changed_after_begin() {
+        let repo = Repo::new("edited");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        std::fs::write(format!("{}/a.txt", repo.cwd), "edited after begin\n").expect("edit");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_seal_refuses_a_file_that_joined_the_pr_after_begin() {
+        let repo = Repo::new("joined");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        std::fs::write(format!("{}/new.txt", repo.cwd), "new\n").expect("new file");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_seal_refuses_a_rewritten_publish_set_after_the_pr_changed() {
+        let repo = Repo::new("rewritten-publish");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        std::fs::write(format!("{}/a.txt", repo.cwd), "edited after begin\n").expect("edit");
+        // The publish file is rewritten to describe the edited PR: it no longer proves anything.
+        let now = crate::content_identity::publish_set(
+            std::path::Path::new(&repo.cwd),
+            &repo.env,
+            "origin/main",
+        )
+        .expect("publish set");
+        let file = format!("{}/{DIR}/review_f.{nonce}.publish.json", repo.cwd);
+        std::fs::write(
+            &file,
+            super::line(super::publish_value(&nonce, &now)).expect("line"),
+        )
+        .expect("rewrite");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+
+    #[test]
+    fn review_gate_run_of_another_fingerprint_does_not_follow_the_stamp() {
+        let repo = Repo::new("gate-fingerprint");
+        let nonce = begin(&repo);
+        repo.advance_dev("c.txt", "dev\n");
+        let root = resolve_state_root(&repo.cwd, &repo.cwd, "f", Some(DIR)).expect("root");
+        let stamp = read_stamp(&root, "f", &nonce)
+            .expect("modeled")
+            .expect("stamp");
+        let mut run = stamp.shape.identity.clone();
+        run.base = Some(repo.git(&["rev-parse", "origin/main"]));
+        assert!(gate_run_follows_stamp(&repo.cwd, &repo.env, &stamp, &run));
+        run.fingerprint = "0".repeat(64);
+        assert!(!gate_run_follows_stamp(&repo.cwd, &repo.env, &stamp, &run));
+    }
+
+    #[test]
+    fn review_seal_compares_an_old_stamp_without_a_publish_set_exactly() {
+        let repo = Repo::new("old-stamp");
+        let nonce = begin(&repo);
+        let publish = format!("{}/{DIR}/review_f.{nonce}.publish.json", repo.cwd);
+        assert!(
+            std::fs::metadata(&publish).is_ok(),
+            "begin records the publish set"
+        );
+        std::fs::remove_file(&publish).expect("remove");
+        repo.advance_dev("c.txt", "dev\n");
+        assert_eq!(seal(&repo, &nonce), Seal::Changed(nonce));
+    }
+}
+
+/// A throwaway checkout on `feat` that changed `a.txt`, with `origin/main` as a local ref dev can
+/// advance (#2025); never the real `HOME`.
+#[cfg(test)]
+pub(crate) mod test_repo {
+    #![allow(clippy::unwrap_used, clippy::expect_used, reason = "test fixture")]
+
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    /// The state directory of the fixture.
+    pub(crate) const DIR: &str = ".navori/state/handoffs";
+
+    pub(crate) struct Repo {
+        root: PathBuf,
+        /// The canonical checkout path.
+        pub(crate) cwd: String,
+        pub(crate) env: Vec<(OsString, OsString)>,
+    }
+
+    impl Repo {
+        pub(crate) fn new(label: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "navori-neutral-{label}-{}-{}",
+                std::process::id(),
+                crate::atomic::random_uuid().expect("uuid")
+            ));
+            std::fs::create_dir_all(root.join("home")).expect("temp dir");
+            std::fs::create_dir_all(root.join("work")).expect("work dir");
+            let work = root.join("work").canonicalize().expect("canonical");
+            let path = std::env::var("PATH").unwrap_or_default();
+            let env = vec![
+                ("PATH".into(), path.into()),
+                ("HOME".into(), root.join("home").into()),
+                ("GIT_CONFIG_GLOBAL".into(), "/dev/null".into()),
+                ("GIT_CONFIG_NOSYSTEM".into(), "1".into()),
+            ];
+            let repo = Self {
+                root,
+                cwd: work.to_string_lossy().into_owned(),
+                env,
+            };
+            repo.git(&["init", "-q", "-b", "main"]);
+            repo.write("a.txt", "a\n");
+            repo.write("b.txt", "b\n");
+            repo.write("bun.lock", "lock1\n");
+            repo.commit("first");
+            repo.write("d.txt", "d\n");
+            repo.commit("second");
+            repo.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            // Never contacted: the read-only check does not fetch.
+            repo.git(&["remote", "add", "origin", "/nonexistent/origin.git"]);
+            repo.git(&["checkout", "-q", "-b", "feat"]);
+            repo.write("a.txt", "a changed by the pr\n");
+            repo.commit("feat");
+            std::fs::create_dir_all(work.join(DIR)).expect("state dir");
+            repo
+        }
+
+        pub(crate) fn write(&self, path: &str, content: &str) {
+            std::fs::write(format!("{}/{path}", self.cwd), content).expect("write");
+        }
+
+        fn commit(&self, message: &str) {
+            self.git(&["add", "-A", "--", ".", ":(exclude).navori"]);
+            self.git(&["commit", "-q", "-m", message]);
+        }
+
+        pub(crate) fn git(&self, args: &[&str]) -> String {
+            let out = Command::new("git")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&self.cwd)
+                .env_clear()
+                .envs(self.env.iter().cloned())
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "git {args:?}");
+            String::from_utf8(out.stdout)
+                .expect("utf8")
+                .trim()
+                .to_owned()
+        }
+
+        /// Dev commits `path` on `main` and `origin/main` follows; the checkout stays on `feat`.
+        pub(crate) fn advance_dev(&self, path: &str, content: &str) {
+            self.git(&["checkout", "-q", "main"]);
+            self.write(path, content);
+            self.commit("dev");
+            self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            self.git(&["checkout", "-q", "feat"]);
+        }
+
+        /// Dev rewrites its last commit: the previous tip is no longer an ancestor.
+        pub(crate) fn rewrite_dev(&self) {
+            self.git(&["checkout", "-q", "main"]);
+            self.git(&["commit", "-q", "--amend", "-m", "rewritten"]);
+            self.git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+            self.git(&["checkout", "-q", "feat"]);
+        }
+    }
+
+    impl Drop for Repo {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
     }
 }

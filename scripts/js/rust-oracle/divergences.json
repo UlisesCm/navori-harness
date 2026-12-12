@@ -541,5 +541,23 @@
       "crates/navori-cli/src/doctor.rs::the_v1_master_stage_note_points_to_migrate_in_both_languages"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "base-advance-neutral",
+    "ref": "#2025",
+    "introducedBy": "215a6fdfe98c7ed1c7e0dbaa6e8eb6fc3a9f1232",
+    "reason": "A neutral advance of the base (the old base is an ancestor, the publish set and its blobs are unchanged, dev touched none of its files nor a lockfile) keeps the review seal, the review gate run and the receipt check valid, and the seal records baseAdvancedFrom; begin also writes review_<feature>.<nonce>.publish.json with the publish set. The pinned TS compares the identity exactly, refuses a branch behind its target, and writes no publish file.",
+    "kind": "module",
+    "tests": [
+      "review_produce_parity",
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/handoff/review_produce.rs::review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr",
+      "crates/navori-core/src/handoff/review_gate.rs::review_gate_runs_after_a_neutral_base_advance",
+      "crates/navori-core/src/diagnose/receipt.rs::receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr",
+      "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt"
+    ],
+    "rustOnly": true
   }
 ]
