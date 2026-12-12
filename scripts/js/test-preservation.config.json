@@ -2,6 +2,21 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/__tests__/ensure-dist.test.ts",
+      "removedCases": [
+        {
+          "title": "check:render reutiliza dist con sello vigente",
+          "reason": "Wave 4 of the TypeScript retirement: check:render renders with the Rust binary (`cargo build` then check-render.mjs), so it no longer takes the dist lock or reads dist/; check-render-locked.ts is deleted."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R6",
+          "reason": "Spec 0054 R6 was check:render reusing a sealed dist/; check:render no longer reads dist/. The lock and the seal keep their own cases in this file."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/ci-workflow.test.ts",
       "removedCases": [
         {
@@ -1042,6 +1057,10 @@
         {
           "title": "registers model-advisor, routing-watch and audit-mode only behind their flags (#1484)",
           "reason": "retire-audit: renamed: audit-mode is never registered."
+        },
+        {
+          "title": "keeps the trusted_hash of the four pre-existing registrations",
+          "reason": "Wave 4 of the TypeScript retirement: the case pinned codexHookHash of lib/codex/trust.ts, deleted with `render`; crates/navori-core/src/render/codex_hooks.rs and the codex_hooks_parity oracle suite pin the same hashes."
         }
       ]
     },
@@ -1256,6 +1275,61 @@
         {
           "title": "registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate",
           "reason": "retire-audit: renamed without 'audits foreign-gate'; only the recorded event assertion left."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/owned-path-inventory.test.ts",
+      "removedCases": [
+        {
+          "title": "retains the anti-rollback floor during late Pi context writes and clears it afterward",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "finalizes all three guards with one exact union before the first engine writes",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "does not commit Claude if a later Pi destination changed after selection",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "keeps edited Pi whole files protected while vetoing their generation",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "refuses stale accepted preview bytes before any forced or ordinary write",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "seals accepted acquisitions before the first guard write (interactive=%s)",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/i18n.test.ts",
+      "removedCases": [
+        {
+          "title": "returns null when there is nothing to warn about",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        },
+        {
+          "title": "localizes to the repo language (was hardcoded to DEFAULT_LANG in update)",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        },
+        {
+          "title": "defaults to Spanish (DEFAULT_LANG) when no lang is passed",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/doc-budgets-check.test.ts",
+      "removedCases": [
+        {
+          "title": "ships the ceilings inside the published bundle",
+          "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
         }
       ]
     }
@@ -1625,6 +1699,156 @@
         "R21",
         "R1",
         "R26"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the suite spawned the TS dist `render` to assert stale-dist detection (staleCore, coreRoot, bundled) of a build-time copy of the core; the Rust binary embeds the core, so that logic stops existing with the TS render. The Rust side keeps its own stale-core code in crates/navori-core/src/render/command.rs.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `audit` command is deleted from cli.ts with lib/audit/collect.ts, lib/audit/snapshot.ts and lib/primitives/args.ts, which only it reached; `navori audit` runs from the frozen navori-legacy and the Rust binary. The rest of lib/audit stays with its tests (Pi first-class-audit reaches it).",
+      "paths": [
+        "packages/cli/src/commands/__tests__/audit.test.ts",
+        "packages/cli/src/commands/__tests__/audit-collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/snapshot.test.ts",
+        "packages/cli/src/lib/audit/__tests__/cross-host-regression.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/args.test.ts"
+      ],
+      "uncovered": [
+        "#763",
+        "0053:R2",
+        "R1",
+        "R10",
+        "R11",
+        "R13",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R2",
+        "R20",
+        "R21",
+        "R22",
+        "R3",
+        "R4",
+        "R43",
+        "R5",
+        "R6",
+        "R61",
+        "R62",
+        "R68",
+        "R69",
+        "R7",
+        "R71",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `remove`, `adopt` and `sync` commands are deleted from cli.ts with the modules only they reached (lib/config/cli-config.ts, lib/primitives/diff.ts); the Rust binary ships them and the oracle suites (crates/navori-oracle-tests) cover the same behavior against the frozen TS.",
+      "paths": [
+        "packages/cli/src/__tests__/interactive-flows.test.ts",
+        "packages/cli/src/commands/__tests__/adopt.test.ts",
+        "packages/cli/src/commands/__tests__/sync-bulk-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-conflicts.test.ts",
+        "packages/cli/src/commands/__tests__/sync-file-conflicts.test.ts",
+        "packages/cli/src/commands/__tests__/sync-file-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-workspace-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-writes-backed-up.test.ts",
+        "packages/cli/src/lib/config/__tests__/cli-config.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/diff.test.ts"
+      ],
+      "uncovered": [
+        "#1245",
+        "A2",
+        "A3",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `render` command and its exclusive modules (engines/{claude,codex}/workspace-decision.ts, engines/shared/{workspace-engine-decision,gitignore-harness,nested-gitignore-harness,prettierignore-harness}.ts, lib/codex/trust.ts, lib/workspace/registry.ts) are deleted from the TypeScript; the Rust binary ships `render` and crates/navori-core/tests (render_monorepo.rs, render_*.rs) plus the oracle suites cover the same behavior. The live suites that used render only as setup now render with the binary.",
+      "paths": [
+        "packages/cli/src/__tests__/cli.e2e.test.ts",
+        "packages/cli/src/commands/__tests__/codex-render-next-step.test.ts",
+        "packages/cli/src/commands/__tests__/gitignore-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/idempotency.test.ts",
+        "packages/cli/src/commands/__tests__/plugin-lifecycle.test.ts",
+        "packages/cli/src/commands/__tests__/render-all-rollup.test.ts",
+        "packages/cli/src/commands/__tests__/render-all-warnings.test.ts",
+        "packages/cli/src/commands/__tests__/render-batch-corrupt-config.test.ts",
+        "packages/cli/src/commands/__tests__/render-gitignore-backup.test.ts",
+        "packages/cli/src/commands/__tests__/render-gitignore.test.ts",
+        "packages/cli/src/commands/__tests__/render-local-skills.test.ts",
+        "packages/cli/src/commands/__tests__/render-monorepo.test.ts",
+        "packages/cli/src/commands/__tests__/render-prettierignore.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-pi.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-preview.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-retired.test.ts",
+        "packages/cli/src/commands/__tests__/render-skipped-outro.test.ts",
+        "packages/cli/src/commands/__tests__/render-summary-totals.test.ts",
+        "packages/cli/src/commands/__tests__/render-unclosed-fence.test.ts",
+        "packages/cli/src/commands/__tests__/render-workspace-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/gitignore-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/nested-gitignore.test.ts",
+        "packages/cli/src/engines/shared/__tests__/prettierignore-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-writes-backed-up.test.ts",
+        "packages/cli/src/lib/__tests__/codex-trust.test.ts",
+        "packages/cli/src/lib/__tests__/removal-parity.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/registry.test.ts"
+      ],
+      "uncovered": [
+        "A1",
+        "A2",
+        "A3",
+        "R10",
+        "R11",
+        "R12",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R2",
+        "R20",
+        "R23",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: orphans left by earlier waves, imported by nothing but their own tests: lib/masterplan/{plan,report,state}.ts, lib/spec/onepage.ts and lib/primitives/log.ts are deleted; the Rust crates carry the live logic (crates/navori-core/src/spec/onepage.rs, the oracle parity suites).",
+      "paths": [
+        "packages/cli/src/lib/masterplan/__tests__/plan.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/report.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/state.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/log.test.ts",
+        "packages/cli/src/lib/spec/__tests__/onepage.test.ts"
+      ],
+      "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: with the TS render gone, nothing in dist imports the Pi bridge or extension render data, so the tsdown plugin that encoded it (scripts/bundle-render-data.ts) and its test are deleted. The Rust binary embeds the Pi extension itself (crates/navori-core/build.rs).",
+      "paths": [
+        "packages/cli/src/lib/__tests__/bundle-render-data.test.ts"
+      ],
+      "uncovered": [
+        "R16"
       ]
     }
   ]

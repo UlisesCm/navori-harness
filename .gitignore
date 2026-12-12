@@ -1,5 +1,6 @@
 node_modules/
 dist/
+.pi-asset-build/
 coverage/
 # NAVORI_COVERAGE_DIR-isolated coverage output (packages/cli, #909) —
 # machine-local, same as coverage/ above.

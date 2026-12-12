@@ -169,8 +169,8 @@ jobs:
           cargo build -p navori-cli --locked
 
       # The ONE build: the e2e suite runs against dist/index.js + bundled assets.
-      # `ensure-dist` seals `dist/` with the fingerprint of its inputs, so
-      # `check:render` and the test suite below find the seal and build nothing.
+      # `ensure-dist` seals `dist/` with the fingerprint of its inputs, so the test
+      # suite below finds the seal and builds nothing.
       - name: Build
         run: bun run ensure-dist
 
@@ -189,12 +189,9 @@ jobs:
       # of `navori render` over @navori/core. A PR that touches a managed asset
       # WITHOUT re-rendering the mirror leaves the harness (hooks included) running
       # the previous version, which is how #420 shipped a day of stale hook scripts.
-      # `check:render` still verifies `dist/` is fresh before rendering
-      # (dist/assets/core is a build-time copy of packages/core; rendering with a
-      # stale dist compares against the OLD core and passes in silence), but it
-      # does so through the seal: the fingerprint covers `packages/core`,
-      # `packages/plugins` and the build config, so the Build step above is
-      # reused and a stale dist would rebuild instead of passing.
+      # `check:render` renders with the Rust binary, which embeds packages/core
+      # and packages/plugins at build time; it runs `cargo build` first, so the
+      # binary always carries this checkout's assets (the step above built it).
       - name: Harness mirror up to date
         run: bun run check:render
 
@@ -363,6 +360,30 @@ jobs:
           key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - name: Frozen TS
         run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
+
+      # render-drift-check renders its fixtures with the Rust binary (the shipped render).
+      # Restore and save apart, the save always, as in `checks`: a red run still warms the cache.
+      - run: rustup show active-toolchain
+      - id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ runner.os }}-cargo-assets-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-assets-
+      - name: Rust binary
+        run: cargo build -p navori-cli --locked
+      - if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/debug
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
 
       - name: Asset and docs suites
         run: bun run test:assets

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
-import { initWithFrozenCli } from "./helpers/frozen-cli.ts";
+import { FROZEN_CLI, initWithFrozenCli, RUST_BIN } from "./helpers/frozen-cli.ts";
 
 /**
  * #421 — the harness-mirror drift guard (`bun check:render` → this repo's
@@ -23,7 +23,6 @@ import { initWithFrozenCli } from "./helpers/frozen-cli.ts";
  */
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLI = resolve(__dirname, "..", "..", "dist", "index.js");
 const CHECK_SCRIPT = resolve(
   __dirname,
   "..",
@@ -61,9 +60,22 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv = {}): RunR
   };
 }
 
-const runCli = (args: string[]): RunResult => run(CLI, args);
+const runBin = (args: string[]): RunResult => {
+  const r = spawnSync(RUST_BIN, args, {
+    encoding: "utf-8",
+    env: { ...process.env, HOME: E2E_HOME, NO_COLOR: "1" },
+  });
+  return {
+    status: r.status ?? -1,
+    stdout: r.stdout ?? "",
+    stderr: r.stderr ?? "",
+    combined: (r.stdout ?? "") + (r.stderr ?? ""),
+  };
+};
+// The binary delegates a render that fails (no config, ...) to the TS CLI, and `dist` has no `render`
+// any more: point it at the frozen CLI, the one the packaged binary falls back to.
 const runCheck = (repo: string, env: NodeJS.ProcessEnv = {}): RunResult =>
-  run(CHECK_SCRIPT, ["--cwd", repo], env);
+  run(CHECK_SCRIPT, ["--cwd", repo], { NAVORI_TS_CLI: FROZEN_CLI, ...env });
 
 /** Run fixture Git operations without inheriting a host checkout or index. */
 function fixtureGit(repo: string, args: string[]): void {
@@ -96,7 +108,7 @@ function seedRenderedRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "navori-drift-"));
   dirs.push(repo);
   // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
-  const init = initWithFrozenCli(CLI, ["--recommended", "--cwd", repo], {
+  const init = initWithFrozenCli(["--recommended", "--cwd", repo], {
     ...process.env,
     HOME: E2E_HOME,
     NO_COLOR: "1",
@@ -119,8 +131,10 @@ function seedMissingLocalProgress(): string {
 
 describe("check-render — harness mirror drift guard (#421)", () => {
   beforeAll(() => {
-    if (!existsSync(CLI)) {
-      throw new Error(`CLI not built at ${CLI}. Run 'bun run build' before tests.`);
+    if (!existsSync(RUST_BIN)) {
+      throw new Error(
+        `binary not built at ${RUST_BIN}. Run cargo build -p navori-cli before tests.`,
+      );
     }
     if (!existsSync(CHECK_SCRIPT)) {
       throw new Error(`check script missing at ${CHECK_SCRIPT}`);
@@ -234,10 +248,12 @@ describe("check-render — harness mirror drift guard (#421)", () => {
     expect(check.combined).toContain(".claude/hooks/guard-destructive.sh");
     expect(check.combined).toContain("render --apply");
     // …and the command it names must carry the BUILD half. Naming the bare
-    // binary is what taught the build-less chain in the first place: the CLI
-    // reads dist/assets/core, a build-time copy, so without a rebuild the fix
+    // binary is what taught the build-less chain in the first place: the binary
+    // EMBEDS the core assets at build time, so without a rebuild the fix
     // compares against the old assets and silently does nothing (or reverts).
-    expect(check.combined).toContain("bun run --filter navori build && node");
+    expect(check.combined).toContain(
+      "cargo build -p navori-cli --locked && target/debug/navori-rust",
+    );
     expect(check.combined).toContain("bun run render:apply");
     // The guard previews: it must never write while auditing.
     expect(readFileSync(hook, "utf-8")).toBe(beforeCheck);
@@ -338,7 +354,7 @@ describe("check-render — harness mirror drift guard (#421)", () => {
     const repo = seedRenderedRepo();
     driftBlockMetadata(join(repo, ".claude/hooks/guard-destructive.sh"));
 
-    const r = runCli(["render", "--json", "--cwd", repo]);
+    const r = runBin(["render", "--json", "--cwd", repo]);
     expect(r.status).toBe(0);
     const parsed = JSON.parse(r.stdout);
     expect(parsed.pending).toBe(true);
@@ -353,8 +369,8 @@ describe("check-render — harness mirror drift guard (#421)", () => {
 /**
  * The re-render command this repo DOCUMENTS must be the one that works.
  *
- * `render` reads `packages/cli/dist/assets/core`, a build-time copy, so the bare
- * `node packages/cli/dist/index.js render --apply` compares against whatever the
+ * The binary embeds the core assets at build time, so a stale one
+ * `target/debug/navori-rust render --apply` compares against whatever the
  * last build captured: it answers `unchanged` over a mirror that is genuinely
  * stale and, in the reverse direction, rewrites the mirror BACKWARDS. Measured
  * on `main` @ 416d39e: 4 files would have been reverted, dropping the
@@ -373,14 +389,14 @@ describe("the documented re-render command always carries its build (#421 follow
     const renderApply = pkg.scripts?.["render:apply"];
 
     expect(renderApply, "root package.json must define a `render:apply` script").toBeDefined();
-    expect(renderApply).toContain("bun run --filter navori build");
+    expect(renderApply).toContain("cargo build -p navori-cli --locked");
     expect(renderApply).toContain("render --apply");
     // The build must come FIRST; the whole defect is rendering before building.
     expect((renderApply as string).indexOf("build")).toBeLessThan(
       (renderApply as string).indexOf("render --apply"),
     );
-    // check:render ensures a fresh dist/ itself (sealed build, spec 0054 R6).
-    expect(pkg.scripts?.["check:render"]).toContain("check-render-locked.ts");
+    // check:render builds the binary itself, then runs the guard on it.
+    expect(pkg.scripts?.["check:render"]).toContain("cargo build -p navori-cli --locked");
   });
 
   it("never documents the build-less binary invocation", () => {

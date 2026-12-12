@@ -24,7 +24,6 @@ import { adaptHarnessTextForCodex } from "../compat.ts";
 import { resolveCodexHooks } from "../hook-registrations.ts";
 import { listBundledPluginIds } from "../../../lib/render/bundled-assets.ts";
 import { buildCodexConfigToml } from "../build-config-toml.ts";
-import { codexHookHash } from "../../../lib/codex/trust.ts";
 import { PluginManifestSchema, type LoadedPlugin } from "../../../lib/config/plugins.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
 
@@ -443,51 +442,6 @@ describe("renderCodexEngine", () => {
     const rerender = renderCodexEngine(cwd, config());
     expect(rerender.written).toEqual([]);
     expect(readFileSync(referencePath, "utf-8")).toBe(before);
-  });
-
-  // Covers: R3, R18 — spec 0035 T1/D9. Golden values: the 4 real
-  // `trusted_hash` Codex 0.157 wrote for this repo's `.codex/config.toml`
-  // (see the workplan/encargo). A change to the four pre-existing
-  // registrations (command, matcher, timeout, statusMessage or their index)
-  // moves this hash and silently un-approves the hook in every repo that
-  // already ran `navori codex trust` — see hook-registrations.ts's ordering
-  // contract.
-  it("keeps the trusted_hash of the four pre-existing registrations", () => {
-    const cwd = tempRepo();
-    const advised = config({
-      qualityGate: { fast: "pnpm test", full: "pnpm test" },
-      hooks: { modelAdvisor: true },
-    });
-    renderCodexEngine(cwd, advised);
-    const hookBase = `$(git rev-parse --show-toplevel)/.codex/hooks`;
-    const commandFor = (hook: { script: string; args?: string }): string =>
-      `bash "${hookBase}/${hook.script}.sh"${hook.args ? ` ${hook.args}` : ""}`;
-
-    const resolved = resolveCodexHooks(advised);
-    const byScript = (script: string) => {
-      const hook = resolved.find((h) => h.script === script);
-      if (!hook) throw new Error(`missing resolved hook: ${script}`);
-      return hook;
-    };
-
-    expect(
-      codexHookHash(byScript("guard-destructive"), commandFor(byScript("guard-destructive"))),
-    ).toBe("sha256:9cbd61c21c0df4c1090ebbbd3d7e6d940843bd9043ed1ae8b8904cf12cef6ff5");
-    expect(
-      codexHookHash(
-        byScript("comment-draft-confirm"),
-        commandFor(byScript("comment-draft-confirm")),
-      ),
-    ).toBe("sha256:119086685199cae55d52a279dc2ff9bf426280651aefc7814d6cef21836469ee");
-    expect(
-      codexHookHash(
-        byScript("quality-gate-pre-commit"),
-        commandFor(byScript("quality-gate-pre-commit")),
-      ),
-    ).toBe("sha256:5c73b49f07866bd54d8676edae83f0c7e2ac69f020b7cb1ef92a61754fa9b377");
-    expect(codexHookHash(byScript("model-advisor"), commandFor(byScript("model-advisor")))).toBe(
-      "sha256:25446669b6ffb75c7f25a49d66273c95a9fb4445ed38ce0abb98b91a4fb548a9",
-    );
   });
 
   it("renders the Codex output discriminator only for Stop and SubagentStop advisories", () => {

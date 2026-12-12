@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { writeConfig } from "../../../lib/config/config.ts";
-import { countPendingRenderChanges, runRender } from "../../../commands/render.ts";
+import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
 
 /**
  * Spec 0043 T11 / R8 — `workspaceHarness: "root"` under the Codex engine: a
@@ -61,7 +61,14 @@ const files = (dir: string): string[] =>
     .map((entry) => relative(dir, join(entry.parentPath, entry.name)))
     .sort();
 
-const apply = (): ReturnType<typeof runRender> => runRender(cwd, { dryRun: false });
+/** Renders with the Rust binary, the render the product ships (the TS `render` is retired). */
+const apply = (): { ok: boolean; run: RenderRun } => {
+  const run = renderWithRust(cwd);
+  return { ok: run.json.ok, run };
+};
+
+/** True when a preview finds nothing to write, update or remove. */
+const nothingPending = (): boolean => renderWithRust(cwd, []).json.pending === false;
 
 describe("renderCodexEngine — workspace bajo `root` (spec 0043 T11)", () => {
   it("bajo `root` el workspace queda solo con `AGENTS.md`", () => {
@@ -96,9 +103,9 @@ describe("renderCodexEngine — workspace bajo `root` (spec 0043 T11)", () => {
     expect(readFileSync(config, "utf-8")).toContain('key = "value"');
     // Everything navori wrote and nobody touched is gone; only the user's file keeps `.codex/`.
     expect(files(join(ws, ".codex"))).toEqual(["config.toml"]);
-    const backend = result.workspaces.find((w) => w.workspaceName === "backend")!;
-    const codex = backend.extraEngines.find((e) => e.engine === "codex")!;
-    expect(codex.warnings.join("\n")).toContain(".codex/config.toml");
+    const backend = result.run.json.workspaces!.find((w) => w.name === "backend")!;
+    const codex = backend.extraEngines!.find((e) => e.engine === "codex")!;
+    expect((codex.warnings ?? []).join("\n")).toContain(".codex/config.toml");
     expect(existsSync(join(ws, ".agents"))).toBe(false);
   });
 
@@ -163,8 +170,7 @@ describe("renderCodexEngine — workspace bajo `root` (spec 0043 T11)", () => {
     // Covers: R9
     writeMonorepo("root", ["claude", "codex", "agents-md"]);
     expect(apply().ok).toBe(true);
-    expect(countPendingRenderChanges(apply())).toBe(0);
-    expect(countPendingRenderChanges(runRender(cwd, { dryRun: true }))).toBe(0);
+    expect(nothingPending()).toBe(true);
   });
 
   it("desde cero, bajo `root`, el workspace nunca tuvo árbol Codex ni de Claude", () => {

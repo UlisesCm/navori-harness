@@ -30,6 +30,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PACKAGE_ROOT = join(REPO_ROOT, "packages", "cli");
 const TEST_AFFECTED = join(PACKAGE_ROOT, "scripts", "test-affected.mjs");
 const DIST = join(PACKAGE_ROOT, "dist", "index.js");
+/** The Rust binary renders the sandbox; `cargo build -p navori-cli` leaves it. */
+const BIN = process.env.NAVORI_RUST_BIN ?? join(REPO_ROOT, "target", "debug", "navori-rust");
 /** Fixed, cheap test file the `test:affected` measurements run (package-relative). */
 export const AFFECTED_FILES = ["src/__tests__/vitest-workers.test.ts"];
 const RED_FIXTURE = "src/__tests__/zz-bench-context-red.test.ts";
@@ -149,7 +151,7 @@ function measureTestAffected() {
  * @param {ReturnType<typeof createSandbox>} sandbox
  */
 export function renderNeutralHooks(sandbox) {
-  const run = spawnSync("node", [DIST, "render", "--apply", "--cwd", sandbox.project], {
+  const run = spawnSync(BIN, ["render", "--apply", "--cwd", sandbox.project], {
     cwd: sandbox.project,
     env: sandbox.baseEnv,
     encoding: "utf8",

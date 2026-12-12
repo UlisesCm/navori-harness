@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,23 +11,23 @@ import { fileURLToPath } from "node:url";
  * Plain Node on purpose: the vitest suite cannot run there, because its global
  * setup rebuilds `dist/` with tsdown, whose own floor is above the CLI's. This
  * script only spawns `dist/index.js`, so it exercises exactly what npm ships.
+ * `render` and the rest of the retired commands run from the Rust binary, so the smoke loads
+ * the commands that stay (`gate`, `tools`, `dominio`) and runs `tools session-context` in a repo.
  *
  * Usage: node scripts/smoke-node-floor.mjs   (after `bun run ensure-dist`)
  */
 
 const PKG_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(PKG_ROOT, "dist", "index.js");
-// No `pi`: that engine has its own, higher floor (`MIN_NODE_VERSION` in engines/pi/runtime-version.ts).
-const ENGINES = ["claude", "agents-md"];
-const EXPECTED_FILES = ["CLAUDE.md", "AGENTS.md"];
+const COMMANDS = ["gate", "tools", "dominio"];
 
 const home = mkdtempSync(join(tmpdir(), "navori-floor-home-"));
 const repo = mkdtempSync(join(tmpdir(), "navori-floor-repo-"));
 const env = { ...process.env, HOME: home, NO_COLOR: "1", NAVORI_BACKUP_ROOT: join(home, "backups") };
 
-/** Runs the CLI and fails the smoke on a non-zero exit, printing its output. */
+/** Runs the CLI in the fixture repo and fails the smoke on a non-zero exit, printing its output. */
 function run(args) {
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf-8", env });
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf-8", env, cwd: repo });
   if (r.status !== 0) {
     process.stderr.write(r.stdout + r.stderr);
     throw new Error(`navori ${args.join(" ")} exited ${r.status}`);
@@ -35,24 +35,18 @@ function run(args) {
   return r.stdout;
 }
 
-/** `render --apply --json`, returning whether any engine changed a file. */
-function applyChanged() {
-  const json = JSON.parse(run(["render", "--apply", "--json", "--cwd", repo]));
-  return json.root.changed || (json.extraEngines ?? []).some((e) => e.written.length > 0);
-}
-
 try {
   console.log(`node ${process.version} · navori ${run(["--version"]).trim()}`);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "floor-fixture" }), "utf-8");
-  // `init` left the TS CLI, so the config it wrote is written by hand.
-  const config = { name: "floor-fixture", engines: ENGINES, preset: "custom", branchBase: "main" };
+  const config = { name: "floor-fixture", engines: ["claude", "agents-md"], preset: "custom", branchBase: "main" };
   writeFileSync(join(repo, "navori.config.json"), JSON.stringify(config, null, 2), "utf-8");
 
-  if (!applyChanged()) throw new Error("first render --apply wrote nothing");
-  const missing = EXPECTED_FILES.filter((rel) => !existsSync(join(repo, rel)));
-  if (missing.length > 0) throw new Error(`render --apply did not write: ${missing.join(", ")}`);
-  if (applyChanged()) throw new Error("second render --apply was not a no-op");
-  console.log(`smoke ok: ${ENGINES.join("+")} rendered and re-rendered idempotently`);
+  for (const command of COMMANDS) run([command, "--help"]);
+  const context = run(["tools", "session-context"]);
+  if (!context.startsWith("#navori-session-context v1")) {
+    throw new Error(`tools session-context did not emit its header: ${context.slice(0, 80)}`);
+  }
+  console.log(`smoke ok: ${COMMANDS.join("+")} load and session-context runs`);
 } finally {
   rmSync(home, { recursive: true, force: true });
   rmSync(repo, { recursive: true, force: true });

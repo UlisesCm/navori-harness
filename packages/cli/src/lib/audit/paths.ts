@@ -764,7 +764,7 @@ const SNAPSHOT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
  * `repo` is the audited repo, or `null` for an `--all-repos` snapshot, which
  * lands under `_all-repos/` so that no repo name is written next to it. Both go
  * through `rangeReportDir`, so the "every write lands under the audit root"
- * contract of `commands/audit.ts` holds; the name is validated HERE because
+ * contract of the retired `navori audit` held; the name is validated HERE because
  * this is the function that turns user input into a file name (#503).
  */
 export function snapshotPath(repo: string | null, name: string, from: string, to: string): string {

@@ -165,7 +165,7 @@ export interface ExecuteResult {
 }
 
 /** A path an orphan scan found but did NOT remove, and why (spec 0026 T10,
- *  R39/R41) — repo-relative, same shape `commands/render.ts`'s own
+ *  R39/R41) — repo-relative, same shape the render command's own
  *  `KeptEngineOutput` uses for the disabled-engine prune (route B), so a
  *  Codex render reports "conserved, and why" on the SAME terms as that path
  *  and as the Claude engine's own retired-asset reconciliation (§8.7b–d). */
