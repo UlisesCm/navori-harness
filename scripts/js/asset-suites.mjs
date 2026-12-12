@@ -28,7 +28,6 @@ export const ASSET_SUITES = [
   "src/__tests__/landing-inventory.test.ts",
   "src/__tests__/payload-cache.test.ts",
   "src/__tests__/session-hooks-corpus.test.ts",
-  "src/commands/__tests__/render-provenance.test.ts",
   "src/commands/__tests__/render-prune-orphans.test.ts",
   "src/engines/shared/__tests__/scoped-gate.test.ts",
   "src/engines/shared/__tests__/skill-security-quality.test.ts",

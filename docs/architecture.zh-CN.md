@@ -103,7 +103,7 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
     click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
     click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
     click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
@@ -131,8 +131,8 @@ flowchart LR
 
     click INIT "../crates/navori-cli/src/init.rs" "init"
     click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
     click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
@@ -180,7 +180,7 @@ slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`�
 - **`sync --json`** 添加 `acceptNewFiles`，并为每个冲突添加 `resolvable`（`bulk` | `none`），绝不会包含 `basis` 或内容。它报告解决后的状态：已解决文件会从 `conflicts[]` 和 `targets[].skipped` 移出，并进入 `written`/`backups`。
 - **`resolution` 和 `markerlessResolution`：**保留完整 marker 的文件会有 `resolution`（可批量解决）。完全没有 `navori:managed` 文本的文件（#1242 未接管的 plugin scripts、`foreign` 资源）会有 `markerlessResolution`：只能通过 `--interactive` 替换整个文件，使用新鲜 render（`existingContent` 为 null，#637），给出中性警告，默认选择“保留”，并备份到 `~/.navori/backups`（保留 30 天；`navori backup restore`）。批量 flags（`--accept-new-files`、`--yes`、`--json`、`--dry-run`）从不读取它：`resolvable` 仍为 `none`，JSON 结构不变；没有交互回答时会显示 `sync.markerlessFilesInteractiveOnly`。部分 marker 或注释中的 `navori:managed` 字样都不产生这两个字段：需手动解决、将文件移到一旁，再运行 `navori render --apply`。
 
-参见 [sync.ts](../packages/cli/src/commands/sync.ts) 和 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts)。
+参见 [sync.rs](../crates/navori-core/src/sync.rs) 和 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts)。
 
 ## 6. Claude Code 权限模式 — 参考表
 

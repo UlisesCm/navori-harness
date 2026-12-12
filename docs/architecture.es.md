@@ -136,7 +136,7 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
     click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
     click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
     click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
@@ -164,8 +164,8 @@ flowchart LR
 
     click INIT "../crates/navori-cli/src/init.rs" "init"
     click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
     click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
@@ -257,7 +257,7 @@ contenido.
   `sync.markerlessFilesInteractiveOnly`. Un marcador parcial o una mención de `navori:managed` en un
   comentario no lleva ninguna de las dos: salida manual, mover aparte y `navori render --apply`.
 
-Ver [sync.ts](../packages/cli/src/commands/sync.ts) y
+Ver [sync.rs](../crates/navori-core/src/sync.rs) y
 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
 
 ## 6. Modos de permiso de Claude Code — tabla de referencia

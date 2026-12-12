@@ -33,9 +33,7 @@ interface EngineAdapter {
 
 The adapter does not declare what to back up: `commitWrites` derives the backup from the files it will write or delete (#405). This prevents an engine from backing up too little (for example, forgetting `.mcp.json`) or too much (for example, all of `.claude/` for a one-byte change).
 
-This rule applies beyond engines: **every render write goes through the choke point**, including writes that do not belong to an engine. `.gitignore` (repo-level, `shared/gitignore-harness.ts`) used to write directly and was the last write that bypassed backups—the very file Navori does not create, but edits by injecting a block into a file the user already owns (#458). Route every new write through `commitWrites`; the guard in `shared/__tests__/render-writes-backed-up.test.ts` fails if you do not.
-
-That guard has two declared limits, so the rule above is not mistaken for a broader guarantee than the code provides. It scans `src/engines/**` and `commands/render.ts`, so a new write in `src/lib/**` called by render would escape it (today, all four render write sites are within the scan). It also decides **by module**: a file that calls `commitWrites`/`createBackup` anywhere passes, even if you add a raw write nearby. The behavioral half of the same test covers only what its fixture exercises. Checking at statement level would require ast-grep.
+This rule applies beyond engines: **every render write goes through the choke point**, including writes that do not belong to an engine. `.gitignore` (repo-level, `shared/gitignore-harness.ts`) used to write directly and was the last write that bypassed backups—the very file Navori does not create, but edits by injecting a block into a file the user already owns (#458). The command that writes is now the Rust binary (`crates/navori-core/src/render/`); the TS guard that enforced this rule here (`render-writes-backed-up.test.ts`) retired with the TS render.
 
 A `PlacementRequest` is either an asset (`assetPath`, rendered by `renderManagedFile`) or a `body` already serialized by the adapter (`config.toml`, an agent `.toml`). `firstRenderSeed` seeds the header/trailer on the first render only.
 
