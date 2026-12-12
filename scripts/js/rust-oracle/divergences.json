@@ -567,6 +567,7 @@
     "reason": "The engram policy gives a retired role (publisher) an explicit empty arm, so a stale thread that still announces it is denied every engram tool instead of falling into the unknown-role read fallback; the pinned TS has no such arm.",
     "kind": "module",
     "tests": [
+      "codex_engine_parity",
       "codex_policies_parity"
     ],
     "rustTests": [

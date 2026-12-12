@@ -114,6 +114,52 @@ fn config() -> BoxedStrategy<String> {
         .boxed()
 }
 
+/// The pinned TS predates the retired-role arm of the engram policy: blank that arm and the
+/// block hash it changes in `engram-write-guard.sh`, and its status (a tree the TS seeded differs
+/// from the Rust plan only there). The arm itself is pinned by `codex_policies.rs`'s unit test.
+fn without_retired_arm(mut plan: Value) -> Value {
+    static HASH: LazyLock<regex::Regex> = LazyLock::new(|| {
+        #[allow(clippy::expect_used, reason = "constant pattern")]
+        regex::Regex::new(r#"(id="engram-write-guard-base" hash=")[0-9a-f]+""#).expect("pattern")
+    });
+    if let Some(Value::Array(pending)) = plan.get_mut("pending") {
+        for entry in pending.iter_mut() {
+            let Some(row) = entry.as_array_mut() else {
+                continue;
+            };
+            if row.first().and_then(Value::as_str) != Some(ENGRAM_GUARD) {
+                continue;
+            }
+            if let Some(content) = row.get(1).and_then(Value::as_str) {
+                let content = content.replace("\n    publisher) : ;;", "");
+                row[1] = Value::String(HASH.replace(&content, "${1}<hash>\"").into_owned());
+            }
+            if row.len() > 2 {
+                row[2] = Value::String("<status>".to_owned());
+            }
+        }
+    }
+    plan
+}
+
+const ENGRAM_GUARD: &str = ".codex/hooks/engram-write-guard.sh";
+
+fn is_engram_guard(entry: &Value) -> bool {
+    entry.get(0).and_then(Value::as_str) == Some(ENGRAM_GUARD)
+}
+
+fn has_engram_guard(plan: &Value) -> bool {
+    plan.get("pending")
+        .and_then(Value::as_array)
+        .is_some_and(|pending| pending.iter().any(is_engram_guard))
+}
+
+fn drop_engram_guard(plan: &mut Value) {
+    if let Some(Value::Array(pending)) = plan.get_mut("pending") {
+        pending.retain(|entry| !is_engram_guard(entry));
+    }
+}
+
 fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
     let read = config::read(text.as_bytes()).ok()?;
     let manifest = embedded_native_hooks();
@@ -192,7 +238,16 @@ proptest! {
             .ask(&json!({ "root": root, "home": home }))
             .map_err(TestCaseError::fail)?;
         prop_assume!(reply.get("threw").is_none());
-        let rust = rust_engine(&root, &home, &text).ok_or_else(|| fail("unexpected delegate"))?;
+        let mut rust = rust_engine(&root, &home, &text).ok_or_else(|| fail("unexpected delegate"))?;
+        let mut reply = reply;
+        if support::declared("engram-retired-role-deny") {
+            reply = without_retired_arm(reply);
+            rust = without_retired_arm(rust);
+            // On a tree the TS seeded, only the Rust plan rewrites the guard (to add the arm).
+            if rendered && !has_engram_guard(&reply) {
+                drop_engram_guard(&mut rust);
+            }
+        }
         prop_assert!(reply == rust, "{text}\n{}", support::first_difference(&reply, &rust));
     }
 }
