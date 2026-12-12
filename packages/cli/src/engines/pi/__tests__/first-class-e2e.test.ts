@@ -414,6 +414,10 @@ describe("Pi credential-free first-class cycle", () => {
       PI_CODING_AGENT_SESSION_DIR: join(agentDir, "sessions"),
       NAVORI_FAUX_SCRIPT: join(root, "script.json"),
       NAVORI_AUDITS_ROOT: join(root, "audits"),
+      // A render the binary does not admit natively (the disable prune) is delegated to the TS,
+      // and this checkout's dist no longer has `render`: point it at the frozen CLI, as an
+      // installed package does (#2036).
+      NAVORI_TS_CLI: FROZEN_CLI,
     };
     const sh = (program: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
       spawnSync(program, args, {
