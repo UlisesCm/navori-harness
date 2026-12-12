@@ -5,15 +5,14 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
-import { interpolate } from "../lib/render/interpolate.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../lib/config/schema.ts";
 import { PROGRESS_HARD_CAP_BYTES } from "../lib/assets/doc-budgets.ts";
 import { acrossShells } from "../lib/__tests__/helpers/shells.ts";
+import { minimalConfig, renderedHook } from "./helpers/rust-render.ts";
 
 /**
  * `qualityGate.nativeHooks` (spec 0045 D1): the hook keeps its ratchet and its
- * user-section and drops only the gate step. The script is rendered through the
- * real `interpolate`, so the `{{navori.nativeHooks}}` wiring is under test too.
+ * user-section and drops only the gate step. The script is the one
+ * `navori-rust render` installs, so the `{{navori.nativeHooks}}` wiring is under test too.
  */
 const HOOK_SRC = resolve(getCoreRoot(), "core-assets/hooks/quality-gate-pre-commit.sh");
 const BASE_PATH = "/usr/bin:/bin";
@@ -27,12 +26,8 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function config(nativeHooks: boolean | undefined): NavoriConfig {
-  return NavoriConfigSchema.parse({
-    name: "demo",
-    engines: ["claude"],
-    preset: "custom",
-    branchBase: "main",
+function config(nativeHooks: boolean | undefined): Record<string, unknown> {
+  return minimalConfig({
     qualityGate: {
       // `printf` lives in /usr/bin, so the gate really runs under BASE_PATH.
       fast: `printf ${MARKER}`,
@@ -42,13 +37,14 @@ function config(nativeHooks: boolean | undefined): NavoriConfig {
   });
 }
 
-/** Render the hook as `navori render` does; `userSection` is appended after the marker. */
-function render(cfg: NavoriConfig, userSection = ""): string {
-  const raw = expandHookIncludes(readFileSync(HOOK_SRC, "utf-8"));
-  const rendered = interpolate(raw, cfg);
-  return userSection === ""
-    ? rendered
-    : rendered.replace("# navori:user-section", `# navori:user-section\n${userSection}`);
+/**
+ * The hook as `navori-rust render` installs it. The installed file ends with the user section
+ * (everything after the managed block's end marker), so `userSection` is appended at the end.
+ */
+function render(cfg: Record<string, unknown>, userSection = ""): string {
+  const rendered = renderedHook(cfg, "quality-gate-pre-commit.sh");
+  expect(rendered).toContain('# navori:managed end id="qg-pre-commit-base"');
+  return userSection === "" ? rendered : `${rendered}\n${userSection}\n`;
 }
 
 /** Install under `.claude/hooks` or `.codex/hooks`: the path decides `nv_engine`. */

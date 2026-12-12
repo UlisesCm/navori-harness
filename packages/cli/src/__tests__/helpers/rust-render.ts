@@ -98,6 +98,23 @@ export function renderedClaudeHooks(config: Record<string, unknown>): ClaudeHook
 }
 
 /**
+ * The body of a core hook as the Rust render installs it for `config`: includes expanded and
+ * every `{{...}}` placeholder resolved, the text a session actually runs.
+ *
+ * @param config The `navori.config.json` to render; `engines` must include `engine`.
+ * @param name The hook file name, e.g. `quality-gate-pre-commit.sh`.
+ * @param engine The engine whose hooks directory to read (`.claude/hooks` or `.codex/hooks`).
+ * @returns The rendered script text.
+ */
+export function renderedHook(
+  config: Record<string, unknown>,
+  name: string,
+  engine: "claude" | "codex" = "claude",
+): string {
+  return renderHarness(config).read(`.${engine}/hooks/${name}`);
+}
+
+/**
  * A `navori.config.json` the Rust schema accepts, with `overrides` on top (shallow). Suites build
  * their fixtures from it, so a fixture is never a partial config that only a TS cast let through.
  *
