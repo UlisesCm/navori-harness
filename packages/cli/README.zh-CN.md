@@ -107,7 +107,6 @@ navori init
 | `scan` | 检测 monorepo 中的新 workspace（`pnpm-workspace.yaml` / `package.json#workspaces`）。 |
 | `doctor` | 检查配置、每个 managed block 的漂移（`CLAUDE.md` **和 `AGENTS.md`**）、规范顺序、格式错误的标记、monorepo 不同步和缺少的外部工具（CI 使用 `--strict`）。已安装版本的已知问题（`externalTool.versionAdvisory`）和新工具版本提示（`navori tools notice`）仅作信息展示，不影响 `--strict`。 |
 | `status` | 快速查看配置、启用的插件、漂移数量和后续步骤。 |
-| `audit` | 报告 harness 的实际运行情况：token 归属、遵循情况缺口、review 和 receipt 结果、工具在不同时间窗口内的可用性，以及每个已接受任务的效率和生命周期。`--snapshot` 保存指定范围的命名快照；`--compare` 按 cohort 与另一快照比较，并提供原因和证据。 |
 | `gate <fast\|full>` | 运行 `qualityGate.fast` 或 `qualityGate.full`，将完整输出写入日志（`.navori/state/gate/`），仅向 stdout 输出简洁判定。参数：`--cwd <path>`。 |
 | `receipt <sub>` | 发布前为已审阅的字节生成 receipt：`sign`（`--feature <id>`、`--gate-ran scoped\|full`、`--spec <dir> --milestone <Mn>` 或 `--phase <name\|index>`）、`check`、`gate --spec <dir> --milestone <Mn>` 或 `--phase <name\|index>`（决定里程碑使用范围受限还是完整质量门），以及 `review begin` / `review seal --nonce <n>`（带内容标识的 review sidecar）。通用参数：`--target <ref>`、`--dir <path>`、`--json`。 |
 | `spec <classify\|check> <feature>` | `classify` 根据 `sdd.deliveries` 阈值判断 spec 应在一个 PR 中交付，还是每个 delivery 一个 PR；`check` 验证其 `tasks.md`：里程碑、标准、覆盖情况和纵向交付。参数：`--cwd`、`--json`。 |
@@ -340,14 +339,14 @@ Navori 不会猜测——它会询问，或使用 `--scout=<model> --scout-effor
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。Node.js 最低版本仍为 >= 22.12。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
 - CLI 现为原生二进制程序，支持 macOS（arm64、x64）和 Linux（arm64、x64）。npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它，postinstall 会用它替换 JS bin。postinstall 未运行时（pnpm、`--ignore-scripts`），JS 启动器会启动同一个二进制程序。在其他平台上，或跳过可选依赖时，该包会运行随包发布的冻结 TypeScript CLI。
-- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`doctor --json`、`audit` 的大部分功能，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
+- 部分命令仍由该冻结的 TypeScript CLI 处理，无需另行安装：`doctor --json`，以及在 0.13.x 中移植完成之前的 `init`、`add`、`configure`、`update`、`refresh` 和 `tools` 的大部分功能。
 - 安装了平台二进制时，已移植的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。渲染出的钩子在 managed block 之前带有一行 `navori:native-hook` 签名。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过。解决冲突后重新运行该命令。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`。
 
 ## 迁移到 0.12
 
-- `global` 命令和 launchd collector 已移除（`audit --collect` 保留）。`doctor --json` 不再输出 `globalScope`。
+- 已移除 `global` 命令、launchd collector 和 `audit`。配置中遗留的 `audit` 或 `hooks.auditMode` 会被忽略。`doctor --json` 不再输出 `globalScope`。
 - `jscpd` 和 `semgrep` 插件已停用：`navori add jscpd|semgrep` 回应称它们已停用。
 - Pi 的最低版本升至 1.1.0：Pi 0.87.x 不再提供 `navori_subagent`。Node.js 最低版本：>= 22.12。
 - `navori update` 现在更新 CLI（查询 npm、提交、安装然后运行 ​​`navori refresh`）。以前的行为现在是 `navori refresh`，没有别名：使用 `navori update` 重新同步线束的脚本应更改为 `navori refresh`。
