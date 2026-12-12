@@ -577,3 +577,23 @@ pub fn run(args: &[OsString]) -> ExitCode {
         &mut stderr,
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::NATIVE_HOOKS;
+    use navori_hooks::runner::{ROUTES, Route};
+
+    /// Every hook compiled into the binary has an explicit route for the cases it cannot decide.
+    #[test]
+    fn every_native_hook_has_an_unmodeled_route() {
+        for hook in NATIVE_HOOKS.iter() {
+            assert!(
+                ROUTES.iter().any(|(id, _)| *id == hook.id),
+                "{} has no entry in navori_hooks::runner::ROUTES",
+                hook.id
+            );
+        }
+        // The shadow lane never answers on its own: the shell does.
+        assert!(ROUTES.contains(&("autonomy-guard", Route::DeferToShell)));
+    }
+}
