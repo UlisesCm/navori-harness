@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { getCoreRoot, getPluginAssetsRoot } from "../lib/render/bundled-assets.ts";
-import { renderedClaudeHooks } from "./helpers/rust-render.ts";
+import { getCoreRoot } from "../lib/render/bundled-assets.ts";
+import { minimalConfig, pluginHookScripts, renderedClaudeHooks } from "./helpers/rust-render.ts";
 
 /**
  * The CABLING invariant: every tool a hook's own `case` is written to accept
@@ -68,19 +68,11 @@ import { renderedClaudeHooks } from "./helpers/rust-render.ts";
  * quietly drop a hook from this file's scope — the kind of silent narrowing
  * the whole suite exists to catch.
  */
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-  qualityGate: { fast: "pnpm lint", full: "pnpm lint" },
+const MINIMAL_CONFIG = minimalConfig({
   // #1484: routing-watch, model-advisor and audit-mode are opt-in; they stay in this file's scope.
   harness: { scribeOwnsMarkdown: true, planTiers: true },
   hooks: { modelAdvisor: true, auditMode: true },
-};
+});
 
 /**
  * Known wiring defects: a hook whose script accepts a tool its matcher does not
@@ -138,12 +130,6 @@ const CLAIMLESS_HOOKS = new Map<string, string>([
     "su matcher `Agent|Task` es el claim: valida el handoff DESPUÉS de que un subagente termina (#774), y las herramientas de escritura no terminan subagentes — entregárselas lo haría correr miles de veces sin nada que validar",
   ],
 ]);
-
-/** The part of a plugin's `plugin.json` this lint reads: its hooks and the scripts it ships. */
-interface PluginManifest {
-  hooks?: Array<{ event: string; matcher?: string; command: string }> | null;
-  scripts?: Array<{ src: string; dest: string }> | null;
-}
 
 /** The two events whose matcher is a TOOL name; the rest match sources/reasons. */
 const TOOL_MATCHED_EVENTS = ["PreToolUse", "PostToolUse"] as const;
@@ -294,30 +280,13 @@ function coreWiredHooks(): WiredHook[] {
  * anti-vacuity guard below is what refuses to let that pass as "nothing found".
  */
 function pluginWiredHooks(): WiredHook[] {
-  const wired: WiredHook[] = [];
-
-  const root = getPluginAssetsRoot();
-  for (const id of readdirSync(root).sort()) {
-    const manifestPath = resolve(root, id, "plugin.json");
-    if (!existsSync(manifestPath)) continue;
-    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as PluginManifest;
-    for (const hook of manifest.hooks ?? []) {
-      if (!TOOL_MATCHED_EVENTS.includes(hook.event as (typeof TOOL_MATCHED_EVENTS)[number])) {
-        continue;
-      }
-      const name = /([\w-]+\.sh)/.exec(hook.command)?.[1];
-      if (!name) continue;
-      const script = (manifest.scripts ?? []).find((s) => s.dest === name);
-      const src = script === undefined ? undefined : resolve(root, id, script.src);
-      if (src === undefined || !existsSync(src)) continue;
-      wired.push({
-        event: hook.event,
-        matcher: hook.matcher,
-        ...describeScript(`plugin:${id}`, src, name),
-      });
-    }
-  }
-  return wired;
+  return pluginHookScripts()
+    .filter((h) => TOOL_MATCHED_EVENTS.includes(h.event as (typeof TOOL_MATCHED_EVENTS)[number]))
+    .map((h) => ({
+      event: h.event,
+      matcher: h.matcher,
+      ...describeScript(`plugin:${h.plugin}`, h.src, h.script),
+    }));
 }
 
 function wiredHooks(): WiredHook[] {

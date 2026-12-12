@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getPluginAssetsRoot } from "../../lib/render/bundled-assets.ts";
 import { renderWithRust } from "./frozen-cli.ts";
 
 /**
@@ -86,6 +95,78 @@ export function renderHarness(
  */
 export function renderedClaudeHooks(config: Record<string, unknown>): ClaudeHooks {
   return renderHarness(config).json<{ hooks?: ClaudeHooks }>(".claude/settings.json").hooks ?? {};
+}
+
+/**
+ * A `navori.config.json` the Rust schema accepts, with `overrides` on top (shallow). Suites build
+ * their fixtures from it, so a fixture is never a partial config that only a TS cast let through.
+ *
+ * @param overrides Top-level fields to set or replace.
+ * @returns A valid config object.
+ */
+export function minimalConfig(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    name: "test",
+    engines: ["claude"],
+    preset: "custom",
+    version: "1.0.0",
+    language: "es",
+    branchBase: "main",
+    commits: "conventional-es",
+    qualityGate: { fast: "pnpm lint", full: "pnpm lint" },
+    ...overrides,
+  };
+}
+
+/** One hook a plugin manifest registers, with the script it ships for it. */
+export interface PluginHookScript {
+  /** The plugin id (its directory under the plugin assets root). */
+  plugin: string;
+  event: string;
+  matcher?: string;
+  command: string;
+  /** The `<name>.sh` the command runs. */
+  script: string;
+  /** Absolute path of the script's source in the plugin. */
+  src: string;
+}
+
+interface PluginManifest {
+  hooks?: Array<{ event: string; matcher?: string; command: string }> | null;
+  scripts?: Array<{ src: string; dest: string }> | null;
+}
+
+/**
+ * Every hook a bundled plugin's `plugin.json` registers whose script the plugin ships, read from
+ * the manifests directly. A hook whose command names no `.sh`, or a script the manifest does not
+ * ship, is left out: the lints that use this own those cases.
+ *
+ * @returns The plugin hooks, sorted by plugin id.
+ */
+export function pluginHookScripts(): PluginHookScript[] {
+  const root = getPluginAssetsRoot();
+  const found: PluginHookScript[] = [];
+  for (const plugin of readdirSync(root).sort()) {
+    const manifestPath = join(root, plugin, "plugin.json");
+    if (!existsSync(manifestPath)) continue;
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf-8")) as PluginManifest;
+    for (const hook of manifest.hooks ?? []) {
+      const script = /([\w-]+\.sh)/.exec(hook.command)?.[1];
+      if (script === undefined) continue;
+      const shipped = (manifest.scripts ?? []).find((s) => s.dest === script);
+      const src = shipped === undefined ? undefined : join(root, plugin, shipped.src);
+      if (src === undefined || !existsSync(src)) continue;
+      found.push({
+        plugin,
+        event: hook.event,
+        matcher: hook.matcher,
+        command: hook.command,
+        script,
+        src,
+      });
+    }
+  }
+  return found;
 }
 
 /**
