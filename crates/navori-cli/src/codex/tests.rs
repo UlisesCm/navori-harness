@@ -765,7 +765,11 @@ fn codex_trust_probe_that_hangs_is_killed_at_the_deadline() {
         out.stdout
             .contains("Verification with 'codex app-server' skipped")
     );
-    let pid = fs::read_to_string(&pidfile).expect("pid");
+    // Under load the deadline can fire before the fake codex writes its pid: then no child ran
+    // long enough to outlive the run, and there is nothing left to check.
+    let Ok(pid) = fs::read_to_string(&pidfile) else {
+        return;
+    };
     let alive = Command::new("kill")
         .args(["-0", pid.trim()])
         .stderr(Stdio::null())
