@@ -55,7 +55,7 @@ use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
 use navori_core::diagnose::operational_tools::{
     CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
 };
-use navori_core::diagnose::provenance_probes::run_provenance_probes;
+use navori_core::diagnose::provenance_probes::{ProvenanceProbes, run_provenance_probes};
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -65,6 +65,7 @@ use navori_core::render::plugins::load_enabled_plugins;
 use navori_core::tools::notice::Plugins;
 
 use super::{HooksInShell, current_uid, git_succeeds, hooks_in_shell, project_strings, text};
+use crate::cause::{Cause, CauseId, Stop};
 use crate::native_io::{member, specs_dir};
 use crate::render::{home, pending_changes};
 
@@ -132,6 +133,8 @@ pub(super) struct Facts {
     pub(super) monorepo: Option<MonorepoDrift>,
     pub(super) workspace_link: Option<WorkspaceLinkIssue>,
     pub(super) dead_repos: Vec<WorkspaceDeadReposIssue>,
+    /// `buildDoctorProvenance`'s probes; only `--json` prints them.
+    pub(super) probes: ProvenanceProbes,
 }
 
 /// What only the text presentation needs: native-only warnings, notes the TS prints but its
@@ -174,35 +177,40 @@ impl Facts {
         config: &Config,
         process_cwd: &Path,
         env: &[(OsString, OsString)],
-    ) -> Option<Self> {
+    ) -> Result<Self, Stop> {
         let root = Path::new(cwd);
         let host = Host {
             env,
             process_cwd,
             runner: &RealRunner,
         };
-        let engines = configured_engines(&config.data)?;
+        let engines = configured_engines(&config.data).cause(CauseId::DoctorConfigShape)?;
         let claude_md_exists = root.join("CLAUDE.md").exists();
 
         // A config the port does not model.
         if doctor_config_modeled(config).is_err() {
-            return None;
+            return Err(Stop::Unmodeled(CauseId::DoctorConfigUnmodeled));
         }
-        let specs = specs_dir(Some(config))?;
+        let specs = specs_dir(Some(config)).cause(CauseId::DoctorConfigShape)?;
         let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
         if Path::new(&master).exists() {
-            return None;
+            return Err(Stop::Unmodeled(CauseId::DoctorMasterRegistry));
         }
 
-        let claude_text = read_text(&root.join("CLAUDE.md")).ok()?.unwrap_or_default();
+        let claude_text = read_text(&root.join("CLAUDE.md"))
+            .cause(CauseId::DoctorManagedScans)?
+            .unwrap_or_default();
         let mut markers = list_markers(&claude_text);
-        markers.extend(list_context_markers(root).ok()?);
-        let plugins = load_enabled_plugins(member(Some(&config.data), "plugins")).ok()?;
-        let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, env).ok()?;
+        markers.extend(list_context_markers(root).cause(CauseId::DoctorManagedScans)?);
+        let plugins = load_enabled_plugins(member(Some(&config.data), "plugins"))
+            .cause(CauseId::DoctorPluginLoad)?;
+        let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, env)
+            .cause(CauseId::DoctorHealthVerdict)?;
         let known = known_drift_sources(&plugins.loaded);
-        let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION).ok()?;
-        let order = scan_managed_order(root, config).ok()?;
-        let malformed = scan_malformed_markers(root, config).ok()?;
+        let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION)
+            .cause(CauseId::DoctorManagedScans)?;
+        let order = scan_managed_order(root, config).cause(CauseId::DoctorManagedScans)?;
+        let malformed = scan_malformed_markers(root, config).cause(CauseId::DoctorManagedScans)?;
         let mut github = || -> Result<bool, Unmodeled> {
             let (found, stdout) = git_succeeds(
                 env,
@@ -213,74 +221,98 @@ impl Facts {
             .ok_or(Unmodeled)?;
             Ok(found && stdout.to_lowercase().contains("github.com"))
         };
-        let available_providers = list_available_external_providers(config, &mut github).ok()?;
-        let model_profile = scan_missing_model_profile(config).ok()?;
-        let control_gaps = scan_control_gaps(config).ok()?;
-        let claude_hooks = scan_claude_hook_scripts(root, config).ok()?;
-        let legacy_agents = scan_legacy_agents(root, config).ok()?;
-        let excluded = scan_excluded_blocks(config).ok()?;
-        let preset_override = preset_override(root, config).ok()?;
-        let name = text(&config.data, "name")?;
-        let name_mismatch = scan_name_mismatch(root, config).ok()?;
-        let orphans = scan_orphaned_engine_outputs(root, config).ok()?;
-        let retired_assets = scan_retired_assets(root).ok()?;
-        let retired = scan_retired_plugin_leftovers(root, config).ok()?;
+        let available_providers = list_available_external_providers(config, &mut github)
+            .cause(CauseId::DoctorLocalScans)?;
+        let model_profile = scan_missing_model_profile(config).cause(CauseId::DoctorAssetScans)?;
+        let control_gaps = scan_control_gaps(config).cause(CauseId::DoctorAssetScans)?;
+        let claude_hooks =
+            scan_claude_hook_scripts(root, config).cause(CauseId::DoctorLocalScans)?;
+        let legacy_agents = scan_legacy_agents(root, config).cause(CauseId::DoctorLocalScans)?;
+        let excluded = scan_excluded_blocks(config).cause(CauseId::DoctorLocalScans)?;
+        let preset_override = preset_override(root, config).cause(CauseId::DoctorLocalScans)?;
+        let name = text(&config.data, "name").cause(CauseId::DoctorConfigShape)?;
+        let name_mismatch = scan_name_mismatch(root, config).cause(CauseId::DoctorLocalScans)?;
+        let orphans =
+            scan_orphaned_engine_outputs(root, config).cause(CauseId::DoctorManagedScans)?;
+        let retired_assets = scan_retired_assets(root).cause(CauseId::DoctorLocalScans)?;
+        let retired =
+            scan_retired_plugin_leftovers(root, config).cause(CauseId::DoctorLocalScans)?;
 
         // Sections of 5e5b: every finding is kept and rendered.
         let mut tool_plugins = Plugins::default();
-        let missing_tools = scan_missing_external_tools(&host, config, &mut tool_plugins).ok()?;
-        let pinned_drift = scan_pinned_version_drift(&host, config, &mut tool_plugins).ok()?;
-        let advisories = scan_version_advisories(&host, config, &mut tool_plugins).ok()?;
-        let updates = scan_tool_updates(&host, config, &mut tool_plugins).ok()?;
-        let capability_gaps =
-            scan_external_tool_capabilities(&host, config, &mut tool_plugins).ok()?;
-        let mcp = scan_mcp_coherence(root, config).ok()?;
+        let missing_tools = scan_missing_external_tools(&host, config, &mut tool_plugins)
+            .cause(CauseId::DoctorMachineScans)?;
+        let pinned_drift = scan_pinned_version_drift(&host, config, &mut tool_plugins)
+            .cause(CauseId::DoctorMachineScans)?;
+        let advisories = scan_version_advisories(&host, config, &mut tool_plugins)
+            .cause(CauseId::DoctorMachineScans)?;
+        let updates = scan_tool_updates(&host, config, &mut tool_plugins)
+            .cause(CauseId::DoctorMachineScans)?;
+        let capability_gaps = scan_external_tool_capabilities(&host, config, &mut tool_plugins)
+            .cause(CauseId::DoctorMachineScans)?;
+        let mcp = scan_mcp_coherence(root, config).cause(CauseId::DoctorLocalScans)?;
         let optional_tools = scan_missing_optional_tools(&host);
         // Probes run in the TS's order, one at a time: `tgrep status`, `codegraph status`.
-        let operational = scan_operational_tools(&host, cwd, config).ok()?;
-        let monorepo = scan_monorepo_drift(root, config, env).ok()?;
-        let workspace_link = scan_workspace_link(&host, root, config).ok()?;
-        let dead_repos = scan_workspace_dead_repos(&host, root, config).ok()?;
+        let operational =
+            scan_operational_tools(&host, cwd, config).cause(CauseId::DoctorMachineScans)?;
+        let monorepo = scan_monorepo_drift(root, config, env).cause(CauseId::DoctorLocalScans)?;
+        let workspace_link =
+            scan_workspace_link(&host, root, config).cause(CauseId::DoctorWorkspaceScans)?;
+        let dead_repos =
+            scan_workspace_dead_repos(&host, root, config).cause(CauseId::DoctorWorkspaceScans)?;
         let gate = scan_quality_gate_readiness(root, config, &|binary| {
             has_binary(env, process_cwd, binary)
         })
-        .ok()?;
-        let skill_dirs = doctor_skill_dirs(config).ok()?;
-        let empty_sections = scan_empty_user_sections(root, &skill_dirs, env).ok()?;
-        let triggerless = scan_triggerless_local_skills(root, config, env).ok()?;
-        let interpolation = scan_interpolation_artifacts(root, config).ok()?;
-        let backups = navori_core::backup::backup_root().ok()?;
-        let disk = scan_disk_usage(&host, root, &backups).ok()?;
+        .cause(CauseId::DoctorAssetScans)?;
+        let skill_dirs = doctor_skill_dirs(config).cause(CauseId::DoctorAssetScans)?;
+        let empty_sections =
+            scan_empty_user_sections(root, &skill_dirs, env).cause(CauseId::DoctorAssetScans)?;
+        let triggerless =
+            scan_triggerless_local_skills(root, config, env).cause(CauseId::DoctorAssetScans)?;
+        let interpolation =
+            scan_interpolation_artifacts(root, config).cause(CauseId::DoctorAssetScans)?;
+        let backups = navori_core::backup::backup_root().cause(CauseId::DoctorMachineScans)?;
+        let disk = scan_disk_usage(&host, root, &backups).cause(CauseId::DoctorMachineScans)?;
         let progress_size = scan_progress_size(root, DEFAULT_PROGRESS_THRESHOLD_BYTES);
         let global_claude_md = if engines.iter().any(|e| e == "claude") {
-            scan_global_claude_md(&host, GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS).ok()?
+            scan_global_claude_md(&host, GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS)
+                .cause(CauseId::DoctorMachineScans)?
         } else {
             None
         };
         let render_pending = if claude_md_exists {
-            Some(pending_changes(root, config)?)
+            Some(pending_changes(root, config).cause(CauseId::DoctorAssetScans)?)
         } else {
             None
         };
         // The second `codegraph status`, after every scan that renders pending changes.
-        let codegraph_wiring = scan_codegraph_wiring(&host, cwd, config).ok()?;
-        let nested_worktrees = scan_nested_worktrees(root).ok()?;
+        let codegraph_wiring =
+            scan_codegraph_wiring(&host, cwd, config).cause(CauseId::DoctorMachineScans)?;
+        let nested_worktrees = scan_nested_worktrees(root).cause(CauseId::DoctorAssetScans)?;
 
         // Closing notes (5e5c, part 1).
-        let gitignore = scan_gitignore_harness(root, config).ok()?;
-        let prettier_ignore = scan_prettier_ignore(root, config).ok()?;
-        let git_hygiene = scan_git_hygiene(root, config, &RealRunner, env).ok()?;
-        let doc_budget = scan_doc_budget(root, config, navori_core::STAMP_VERSION).ok()?;
-        let distribution = scan_distribution(root, &config.data, &RealRunner, env).ok()?;
-        let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
-        let stale_harness = scan_stale_harness(root, config, env).ok()?;
+        let gitignore = scan_gitignore_harness(root, config).cause(CauseId::DoctorAssetScans)?;
+        let prettier_ignore =
+            scan_prettier_ignore(root, config).cause(CauseId::DoctorAssetScans)?;
+        let git_hygiene =
+            scan_git_hygiene(root, config, &RealRunner, env).cause(CauseId::DoctorGitScans)?;
+        let doc_budget = scan_doc_budget(root, config, navori_core::STAMP_VERSION)
+            .cause(CauseId::DoctorAssetScans)?;
+        let distribution = scan_distribution(root, &config.data, &RealRunner, env)
+            .cause(CauseId::DoctorGitScans)?;
+        let workspace_drift =
+            scan_workspace_drift(&host, root, config).cause(CauseId::DoctorWorkspaceScans)?;
+        let stale_harness =
+            scan_stale_harness(root, config, env).cause(CauseId::DoctorAssetScans)?;
         let workspace_full_harness = scan_workspace_full_harness(config);
         // `buildDoctorProvenance` runs on the text report too: its child processes are repeated, its
         // results (only `--json` prints them) dropped.
-        run_provenance_probes(&host, cwd);
-        let flat_skills = scan_flat_skills(root, &home()?, env).ok()?;
-        let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
-        let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
+        let probes = run_provenance_probes(&host, cwd);
+        let flat_skills = scan_flat_skills(root, &home().cause(CauseId::DoctorMachineScans)?, env)
+            .cause(CauseId::DoctorAssetScans)?;
+        let foreign_indexes = scan_foreign_skill_indexes(root).cause(CauseId::DoctorAssetScans)?;
+        let global_leftovers =
+            scan_global_layer_leftovers(&host).cause(CauseId::DoctorUserScopeScans)?;
 
         let progress = if member(member(Some(&config.data), "harness"), "sessionState")
             == Some(&JsValue::Bool(false))
@@ -289,13 +321,13 @@ impl Facts {
         } else {
             let dir = match member(member(Some(&config.data), "progress"), "dir") {
                 None | Some(JsValue::Undefined) => "progress".to_owned(),
-                Some(JsValue::String(dir)) => dir.to_rust()?,
-                Some(_) => return None,
+                Some(JsValue::String(dir)) => dir.to_rust().cause(CauseId::DoctorConfigShape)?,
+                Some(_) => return Err(Stop::Unmodeled(CauseId::DoctorConfigShape)),
             };
             let exists = Path::new(&format!("{cwd}/{dir}")).exists();
             Some((dir, exists))
         };
-        Some(Self {
+        Ok(Self {
             lang: config.lang(),
             agents_md: root.join("AGENTS.md").exists(),
             claude_dir: root.join(".claude").exists(),
@@ -308,7 +340,7 @@ impl Facts {
             retired,
             excluded,
             verdict,
-            preset: text(&config.data, "preset")?,
+            preset: text(&config.data, "preset").cause(CauseId::DoctorConfigShape)?,
             preset_override,
             placeholder_name: is_placeholder_name(&name).then_some(name),
             name_mismatch,
@@ -352,6 +384,7 @@ impl Facts {
             monorepo,
             workspace_link,
             dead_repos,
+            probes,
         })
     }
 }

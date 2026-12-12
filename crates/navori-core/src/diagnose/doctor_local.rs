@@ -1166,7 +1166,10 @@ fn hook_script_refs(command: &str, out: &mut Vec<String>) {
 }
 
 /// `collectHookScriptRefs`: walk the hooks tree, reading every `command` string.
-fn collect_hook_script_refs(node: &JsValue, out: &mut Vec<String>) -> Result<(), Unmodeled> {
+pub(crate) fn collect_hook_script_refs(
+    node: &JsValue,
+    out: &mut Vec<String>,
+) -> Result<(), Unmodeled> {
     match node {
         JsValue::Array(items) => {
             for item in items {

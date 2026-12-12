@@ -151,12 +151,6 @@ export const PERMANENT_DELEGATION = [
     reason:
       "registry retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
-  {
-    path: ["doctor"],
-    flags: ["json"],
-    reason:
-      "el JSON de doctor incluye datos de origen del entrypoint de Node (invokedCli, entrypointSha256, host.node/host.bun) que el binario no puede reproducir sin falsearlos; --json se queda en TS por decisión de Ulises (17 nov)",
-  },
 ];
 validateDelegation(PERMANENT_DELEGATION);
 

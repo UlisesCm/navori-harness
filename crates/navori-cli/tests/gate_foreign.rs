@@ -579,7 +579,7 @@ fn a_delegated_gate_foreign_prints_no_version_notice_but_other_commands_do() -> 
     let foreign = delegated(&world, ts.as_os_str(), &["gate", "foreign", "--force"])?;
     assert_eq!(foreign.status.code(), Some(7));
     assert_eq!(text(&foreign.stderr), "");
-    let other = delegated(&world, ts.as_os_str(), &["doctor", "--json"])?;
+    let other = delegated(&world, ts.as_os_str(), &["codex", "ls"])?;
     assert_eq!(other.status.code(), Some(7));
     assert!(text(&other.stderr).contains("warning: delegating to TS navori 9.9.9"));
     Ok(())

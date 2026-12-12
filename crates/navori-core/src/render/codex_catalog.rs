@@ -119,6 +119,80 @@ pub fn read_codex_catalog_slugs(catalog: Option<&Path>) -> Result<Vec<String>, M
         .collect())
 }
 
+/// `CodexCatalogEvidence`: what a local catalog lists, never proof of its freshness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogEvidence {
+    /// `unknown` or `degraded`: `doctor` supplies no provenance, so `current` and `obsolete`
+    /// cannot be reached.
+    pub status: &'static str,
+    /// The compatible slugs.
+    pub slugs: Vec<String>,
+    /// Why the catalog is not trusted.
+    pub diagnostics: Vec<String>,
+}
+
+/// `inspectCodexCatalog(catalogPath)` without provenance.
+///
+/// # Errors
+/// [`ModelDelegate`] when the file is JSON this parser cannot model.
+pub fn inspect_codex_catalog(catalog: Option<&Path>) -> Result<CatalogEvidence, ModelDelegate> {
+    let degraded = |message: &str| CatalogEvidence {
+        status: "degraded",
+        slugs: Vec::new(),
+        diagnostics: vec![message.to_owned()],
+    };
+    let Some(path) = catalog else {
+        return Ok(degraded("catalog unavailable"));
+    };
+    let Ok(bytes) = std::fs::read(path) else {
+        return Ok(degraded("catalog unavailable or invalid JSON"));
+    };
+    let parsed = match js_json::parse_checked(&String::from_utf8_lossy(&bytes)) {
+        Ok(parsed) => parsed,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            return Ok(degraded("catalog unavailable or invalid JSON"));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => return Err(ModelDelegate),
+    };
+    let Some(JsValue::Array(models)) = (match &parsed {
+        JsValue::Object(root) => root.get("models"),
+        _ => None,
+    }) else {
+        return Ok(degraded("malformed catalog"));
+    };
+    let mut slugs = Vec::new();
+    let mut diagnostics = Vec::new();
+    for entry in models {
+        let slug = match entry {
+            JsValue::Object(entry) => match entry.get("slug") {
+                Some(JsValue::String(slug)) => {
+                    slug.to_rust().filter(|slug| parse_slug(slug).is_some())
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        match slug {
+            Some(slug) => slugs.push(slug),
+            None => diagnostics.push("unknown catalog entry format".to_owned()),
+        }
+    }
+    if slugs.is_empty() {
+        diagnostics.push("no compatible catalog entries".to_owned());
+        return Ok(CatalogEvidence {
+            status: "degraded",
+            slugs,
+            diagnostics,
+        });
+    }
+    diagnostics.push("catalog freshness lacks bound source/timestamp/context".to_owned());
+    Ok(CatalogEvidence {
+        status: "unknown",
+        slugs,
+        diagnostics,
+    })
+}
+
 /// A parsed `gpt-<version>-<family>` slug.
 struct Slug<'a> {
     version: Vec<u64>,
@@ -245,6 +319,54 @@ pub fn resolve_codex_model_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Covers: R73
+    #[test]
+    fn the_catalog_evidence_never_claims_freshness() {
+        let dir = std::env::temp_dir().join(format!("navori-catalog-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok();
+        let write = |name: &str, body: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, body).ok();
+            path
+        };
+        let none = inspect_codex_catalog(None).ok();
+        assert_eq!(
+            none.map(|e| (e.status, e.diagnostics)),
+            Some(("degraded", vec!["catalog unavailable".to_owned()]))
+        );
+        let missing = inspect_codex_catalog(Some(&dir.join("absent.json"))).ok();
+        assert_eq!(
+            missing.map(|e| e.diagnostics),
+            Some(vec!["catalog unavailable or invalid JSON".to_owned()])
+        );
+        let malformed = inspect_codex_catalog(Some(&write("m.json", "[]"))).ok();
+        assert_eq!(
+            malformed.map(|e| e.diagnostics),
+            Some(vec!["malformed catalog".to_owned()])
+        );
+        let mixed = inspect_codex_catalog(Some(&write(
+            "x.json",
+            r#"{"models":[{"slug":"gpt-6-sol"},{"slug":"bogus"},{"nope":1}]}"#,
+        )))
+        .ok();
+        assert_eq!(
+            mixed,
+            Some(CatalogEvidence {
+                status: "unknown",
+                slugs: vec!["gpt-6-sol".to_owned()],
+                diagnostics: vec![
+                    "unknown catalog entry format".to_owned(),
+                    "unknown catalog entry format".to_owned(),
+                    "catalog freshness lacks bound source/timestamp/context".to_owned(),
+                ],
+            })
+        );
+        let empty =
+            inspect_codex_catalog(Some(&write("e.json", r#"{"models":[{"slug":"x"}]}"#))).ok();
+        assert_eq!(empty.map(|e| e.status), Some("degraded"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn versions_compare_numerically_and_leading_zeros_drop() {

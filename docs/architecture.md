@@ -17,10 +17,11 @@
   [packaging/legacy.json](../packaging/legacy.json)) ships inside the package as `legacy/`. It answers
   on platforms without a binary and for the **permanent delegation** of
   [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `master`, `codex`, `workspace`,
-  `ticket` and `registry`, `doctor --json`, and the interactive forms of `sync`, `remove`,
+  `ticket` and `registry`, and the interactive forms of `sync`, `remove`,
   `backup restore` and `migrations restore`. For now it also answers the **transitional
   delegation** of the same file (`TRANSITIONAL_DELEGATION`: commands and flags not ported yet). An
   invocation that matches no entry of [crates/ported.json](../crates/ported.json) is delegated too.
+- **`doctor --json` is native.** It never delegates to the TypeScript CLI. Its report keeps the 70 top-level keys of the TS `doctor` report, in the TS order, and the run is decided before its first byte, so it never prints a partial document. A refusal prints a JSON body and exits 1: an invalid config (`config-invalid`, without the TS `issues` array) and a relative `CODEX_HOME` on a Codex repo whose registration is rendered (`codex-home-relative`). A case the port does not model exits 69 with `{"ok":false,"error":"unmodeled","cause":"<id>"}`, where `<id>` is one of the kebab-case `CauseId`s of [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (for example a master plan registry, or a plugin that declares hooks). Otherwise the exit code is 0, 1 (`--strict` with drift) or 2 (unhealthy). `provenance` describes the running binary: `invokedCli`, `resolvedCli` and `entrypointSha256` describe the file that answered, and `host` carries no `node` or `bun`.
 - **Native hooks.** A hook rendered for a native implementation starts with a signed header,
   `# navori:native-hook v=1 file=sha256:<rendered script> impl=sha256:<implementation>`, where `impl`
   hashes the hook's sources under [crates/navori-hooks/src](../crates/navori-hooks/src). The

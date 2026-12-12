@@ -117,8 +117,9 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 - CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上，该包会运行随包发布的冻结 TypeScript CLI。
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
-  - 永久委托：`master` 和 `codex`，以及 `doctor --json`；
+  - 永久委托：`master` 和 `codex`；
   - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
+- `navori doctor --json` 为原生实现，从不委托给 TS。它未建模的情形以 JSON 正文和退出码结束：无效配置被拒绝（`config-invalid`，退出码 1）；在注册项已渲染的 Codex 仓库中使用相对路径的 `CODEX_HOME` 被拒绝（`codex-home-relative`，退出码 1）；存在 master plan 注册表、插件声明了钩子或移植版缺少某项扫描时，以退出码 69 和 `{"ok":false,"error":"unmodeled","cause":"<id>"}` 停止。`provenance` 描述正在运行的二进制文件，不含 `host.node` 或 `host.bun`。
 - 安装了平台二进制时，`crates/ported.json` 标记为 `active` 的钩子在 Claude Code 和 Pi 中以原生方式裁决；否则运行渲染出的 shell 主体，裁决相同。其余钩子继续运行其 shell 主体。
 - 当受管理的文件含有 git 冲突标记时，`render`、`sync` 和 `remove` 会拒绝写入并列出这些文件；`--force` 也无法绕过（#1660）。
 - `navori.config.json` 中的 `claudePlugins` 用于声明 Claude Code 插件，`render` 会将 `enabledPlugins` 写入 `.claude/settings.json`（#1747）。

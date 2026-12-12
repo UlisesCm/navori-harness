@@ -1,15 +1,17 @@
-//! `navori doctor` in text mode, native (spec 0060 T23, R73, R76; slice 5e5a).
+//! `navori doctor`, native (spec 0060 T23, R73, R76; slice 5e5a), text and `--json`.
 //!
 //! The text report of `commands/doctor.ts`: the config and filesystem notes, the per-repo findings
 //! (retired assets and plugins, managed blocks, excluded blocks, plugins, presets, names, local
 //! skills, libraries, drift, invariants, markers, hook scripts, legacy agents, model profiles,
 //! control gaps, block order), the machine and tools sections, the closing notes and the next
 //! steps. The scans live in [`facts`]: `Facts` is the report's own scan set, `Extras` what only
-//! this text needs. `--json` is delegated for good: its report carries the entrypoint's own
-//! provenance (`PERMANENT_DELEGATION`), so the manifest does not declare it.
+//! this text needs. `--json` ([`json`]) serializes the same facts, plus the provenance of the
+//! running binary, the engine inventory and evidence, and never delegates: where this version
+//! cannot answer it prints a JSON refusal or unmodeled body with its own exit code
+//! ([`crate::cause`]).
 //!
-//! Everything is decided before a byte is printed: the output is buffered and the TS runs instead
-//! (`Outcome::Delegate`) when ANY of these holds:
+//! In text mode everything is decided before a byte is printed: the output is buffered and the TS
+//! runs instead (`Outcome::Delegate`) when ANY of these holds:
 //! - an argv shape citty could read differently or a positional (presentation does not delegate:
 //!   a terminal gets the clack glyph painted, as in `render` and `status`, and notes wrap at the
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
@@ -86,6 +88,7 @@ use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
 
 mod facts;
+mod json;
 use facts::{Extras, Facts};
 
 /// `CODEX_PROJECT_DOC_WARN_RATIO`.
@@ -106,18 +109,38 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
 }
 
+/// `doctor --json`: the report, or the stop (a refusal or an unmodeled case) as a JSON body with
+/// its exit code. Nothing is printed before the whole outcome is known.
+fn emit_json(cwd: &str, strict: bool, process_cwd: &Path) -> ExitCode {
+    match json::doctor(cwd, strict, process_cwd) {
+        Ok(out) => out.emit(),
+        Err(stop) => Output {
+            stdout: stop.json().stringify(None).unwrap_or_default() + "\n",
+            stderr: String::new(),
+            code: stop.code(),
+        }
+        .emit(),
+    }
+}
+
 fn run_args(args: &[OsString]) -> Option<ExitCode> {
     let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
     let (first, rest) = argv.split_first()?;
     if *first != "doctor" || rest.contains(&"--") {
         return None;
     }
-    let options = parse_leaf(rest, &["cwd"], &["strict"])?;
+    let options = parse_leaf(rest, &["cwd"], &["strict", "json"])?;
     if !options.positionals.is_empty() {
         return None;
     }
+    // `--json` never delegates: every case this version does not model is a refusal or an
+    // unmodeled stop with its own JSON body and exit code (see `cause`).
+    let json = options.flag("json");
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
+    if json {
+        return Some(emit_json(&cwd, options.flag("strict"), &process_cwd));
+    }
     // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
     // `TERM=linux` delegates: the TS draws clack's ASCII glyphs there and this module's `Clack`
     // only has the Unicode ones (`doctor` is read-only, so delegating is safe).
@@ -256,6 +279,11 @@ fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Opti
     // A relative CODEX_HOME: the TS doctor then throws while building the engine evidence (it
     // reads the trust state unguarded there), so the run is the TS's.
     if codex.trust_read_error.is_some() {
+        return None;
+    }
+    // A failed worktree scan prints a row the text port does not carry (the `--json` report models
+    // it as `worktreeScanError`).
+    if codex.worktree_scan_error.is_some() {
         return None;
     }
     // An untrusted project preempts the hook count: Codex loads nothing at all from it.
@@ -497,7 +525,7 @@ struct Report {
 /// [`Extras`], merged into the renderer's view; `None` delegates.
 fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let facts = Facts::gather(cwd, config, process_cwd, &env)?;
+    let facts = Facts::gather(cwd, config, process_cwd, &env).ok()?;
     let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)?;
     Some(Report::new(facts, extras))
 }
@@ -2503,6 +2531,7 @@ mod tests {
                 hooks: vec![hook(TrustStatus::Untrusted), hook(TrustStatus::Trusted)],
             },
             trust_read_error: None,
+            worktree_scan_error: None,
             worktree_hooks_unapproved: vec![WorktreeHook {
                 hook: "guard".to_owned(),
                 path: "/w/other".to_owned(),
@@ -2538,6 +2567,11 @@ mod tests {
         );
         health.trust_read_error = Some("CODEX_HOME must be an absolute path (got 'x').".to_owned());
         assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        // A failed worktree scan prints a row the text port lacks: the TS answers.
+        health.trust_read_error = None;
+        health.worktree_scan_error = Some("Command failed: git worktree list".to_owned());
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        health.worktree_scan_error = None;
         // Text a note cannot carry unchanged delegates.
         health.worktree_hooks_unapproved[0].path = "/w/\u{f1}".to_owned();
         assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
@@ -2608,7 +2642,7 @@ mod tests {
     #[test]
     fn argv_shapes_citty_could_read_differently_delegate() {
         let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(OsString::from).collect() };
-        assert!(run_args(&args(&["doctor", "--json"])).is_none());
+        assert!(run_args(&args(&["doctor", "--json", "extra"])).is_none());
         assert!(run_args(&args(&["doctor", "extra"])).is_none());
         assert!(run_args(&args(&["doctor", "--", "x"])).is_none());
         assert!(run_args(&args(&["doctor", "--cwd"])).is_none());

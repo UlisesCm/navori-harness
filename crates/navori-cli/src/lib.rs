@@ -6,6 +6,7 @@ mod argv;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;
+pub mod cause;
 pub mod citty_args;
 pub(crate) mod clack;
 pub mod commands;
@@ -81,13 +82,19 @@ pub struct NativeCall<'a> {
 }
 
 /// How a native command ended.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
     /// It ran; the process exits with this code.
     Exit(ExitCode),
     /// The invocation is outside the native subset: the TS runs it. Returned only before any
     /// output or effect (R39).
     Delegate,
+    /// A protective, user-facing refusal: stderr names the cause and the fix, the exit is the
+    /// domain's. Returned only before any output or effect.
+    Refused(cause::Refusal),
+    /// This version does not implement the case (exit 69). Returned only before any output or
+    /// effect.
+    Unmodeled(cause::CauseId),
 }
 
 /// An argv-level result: `None` hands the invocation to the TS before any output (D3).
@@ -524,6 +531,12 @@ pub fn dispatch<'m>(
     Some((native, entry))
 }
 
+/// Prints a stop on stderr and exits with its code.
+fn stop_exit(stop: &cause::Stop) -> ExitCode {
+    eprint!("{}", stop.stderr());
+    ExitCode::from(stop.code())
+}
+
 /// Entry point shared by the binary and the tests.
 #[must_use]
 pub fn run(args: &[OsString]) -> ExitCode {
@@ -578,10 +591,13 @@ pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
         }
     };
     let invocation = parser::parse(args);
-    if let Some((native, entry)) = dispatch(&manifest, &invocation)
-        && let Outcome::Exit(code) = (native.run)(&NativeCall { args, entry })
-    {
-        return code;
+    if let Some((native, entry)) = dispatch(&manifest, &invocation) {
+        match (native.run)(&NativeCall { args, entry }) {
+            Outcome::Exit(code) => return code,
+            Outcome::Refused(refusal) => return stop_exit(&cause::Stop::Refused(refusal)),
+            Outcome::Unmodeled(id) => return stop_exit(&cause::Stop::Unmodeled(id)),
+            Outcome::Delegate => {}
+        }
     }
     let subcommand = args
         .first()
