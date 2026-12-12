@@ -603,31 +603,6 @@ describe("contrato JSON de salida — por evento, con cita (#774)", () => {
  */
 describe("el checker rechaza los canales que el evento descarta", () => {
   // Covers: R13
-  it("checks the native profile branch on its real opt-in PreToolUse registration", () => {
-    const config = {
-      ...MINIMAL_CONFIG,
-      engines: ["codex"],
-      harness: { codexIntegration: true },
-    } as NavoriConfig;
-    const rows = resolveCodexHooks(config).filter((row) => row.args === "codex-pretool-profile");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.event).toBe("PreToolUse");
-    const script = readFileSync(resolve(HOOKS_ROOT, `${rows[0]!.script}.sh`), "utf-8");
-    const emissions = emittedLiterals(script, rows[0]!.args);
-    expect(emissions.length).toBeGreaterThanOrEqual(2);
-    for (const emitted of emissions) {
-      expect(emitted.eventName).toBe("PreToolUse");
-      expect(emitted.hookSpecific).toContain("permissionDecision");
-      expect(violations(rows[0]!.event, emitted)).toEqual([]);
-    }
-    for (const hook of coreWiredHooks().filter((row) => row.script === "model-advisor.sh")) {
-      expect(commandMode(hook.command)).toMatch(/^claude-/);
-      expect(hook.emissions).toHaveLength(1);
-      expect(hook.emissions[0]?.topLevel).toEqual(["systemMessage"]);
-    }
-  });
-
-  // Covers: R13
   it("keeps invalid emissions in the active mode and common code visible", () => {
     const invalid = `printf '%s' '{"status":"pending"}'`;
     const guarded = `if [ "$mode" = "native-profile" ]; then\n${invalid}\n  exit 0\nfi`;

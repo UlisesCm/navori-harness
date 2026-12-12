@@ -146,6 +146,10 @@ pub(super) struct Extras {
     pub(super) heavy_fast: Vec<String>,
     /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
     pub(super) obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0063): a v1 master-plan stage is open and `navori master migrate` has not
+    /// turned it into a plan file, or its registry cannot be read. `doctor --json` is delegated,
+    /// so its `masterPlan` key stays `[]` whatever this says.
+    pub(super) master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     pub(super) critical_coverage: Option<CriticalCoverage>,
     /// Native-only: the value of the test-only probe-deadline variable when set (#1901).
@@ -161,6 +165,16 @@ pub(super) struct Extras {
     pub(super) foreign_harness: Option<ForeignHarnessReport>,
     /// `<claudeUserDir>/settings.json`, resolved when the global layer left something behind.
     pub(super) claude_settings: Option<String>,
+}
+
+/// Whether a v1 master-plan stage is waiting for `navori master migrate`: the registry cannot be
+/// read, or it has an active stage and the repo has no plan file yet (a migrated repo is quiet,
+/// and so is one with every stage closed).
+fn master_needs_migrate(root: &Path, specs: &str) -> bool {
+    match navori_core::masterplan::v1::has_active_stage(root, specs) {
+        Ok(active) => active && !navori_core::masterplan::state::has_plan(root).unwrap_or(true),
+        Err(_) => true,
+    }
 }
 
 impl Facts {
@@ -188,12 +202,7 @@ impl Facts {
         if doctor_config_modeled(config).is_err() {
             return None;
         }
-        let specs = specs_dir(Some(config))?;
-        let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
-        if Path::new(&master).exists() {
-            return None;
-        }
-
+        specs_dir(Some(config))?;
         let claude_text = read_text(&root.join("CLAUDE.md")).ok()?.unwrap_or_default();
         let mut markers = list_markers(&claude_text);
         markers.extend(list_context_markers(root).ok()?);
@@ -391,6 +400,7 @@ impl Extras {
         {
             return None;
         }
+        let master_migrate = master_needs_migrate(root, &specs_dir(Some(config))?);
         let probe_extension = scan_probe_extension(&host).ok()?;
         let stale_global_cli =
             scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
@@ -411,6 +421,7 @@ impl Extras {
             gate_repeated,
             heavy_fast,
             obsolete_publisher_keys,
+            master_migrate,
             critical_coverage,
             probe_extension,
             stale_global_cli,

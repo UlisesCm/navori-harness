@@ -791,9 +791,8 @@ const es: Record<string, CommandDoc> = {
     id: "master",
     title: "master",
     summary:
-      "Plan maestro v2: un PLAN.md de slices que el usuario acepta uno a uno. El flujo v1 por etapas es de solo lectura (spec 0063).",
-    usage:
-      "navori master <init|status|check|accept|reject|migrate|template> [opciones] [--cwd <path>]",
+      "Plan maestro v2: un PLAN.md de slices que el usuario acepta uno a uno. Los subcomandos v1 por etapas se retiraron (spec 0063).",
+    usage: "navori master <init|status|check|accept|reject|migrate> [opciones] [--cwd <path>]",
     flags: [
       {
         flag: "init [<slug>]",
@@ -808,10 +807,6 @@ const es: Record<string, CommandDoc> = {
         desc: "Gate de WIP para los slices que trae <ref>; lee origin/<base> y --base es obligatorio con --incoming. Un slice/S<n>-… en --branch o un [S<n>] en --title cuenta como marca. Sin fetch o con clon superficial falla cerrado.",
       },
       {
-        flag: "check [--stage <NN-slug>|--part <P<n>>|--fit [--json]]",
-        desc: "Formas v1: valida una etapa cerrada, una spec de parte o los criterios verificables para convertir a una sola spec.",
-      },
-      {
         flag: "accept <S<n>|D<n>…> --approved-by user [--evidence <url>]",
         desc: "Registra tu veredicto de aceptación en la rama navori/acceptance. --approved-by debe ser user; --evidence admite una URL http/https.",
       },
@@ -822,10 +817,6 @@ const es: Record<string, CommandDoc> = {
       {
         flag: "migrate [--stage <NN>] [--write]",
         desc: "Convierte una etapa v1 en el PLAN.md v2. Sin --write solo imprime el plan y la tabla E<n> → S<n>; con --write escribe PLAN.md sin sobrescribir, enciende harness.masterPlan y re-renderiza.",
-      },
-      {
-        flag: "template <nombre> [--part <P<n>>]",
-        desc: "Imprime una plantilla (plan, slice, decisions, issue, …); --part rellena issue desde parts.json.",
       },
       { flag: "--cwd <path>", desc: "Repo a operar; por defecto el directorio actual." },
     ],
@@ -849,9 +840,9 @@ const es: Record<string, CommandDoc> = {
     ],
     notes: [
       "init crea specs/_plan/PLAN.md, enciende harness.masterPlan y aplica el render. Si no puede editar la config sin reformatearla, imprime la línea exacta a añadir. Falla si sdd.enabled es false.",
-      "Solo el usuario ejecuta accept y reject. El hook master-accept-confirm pide confirmación humana antes de ambos y de cualquier escritura directa en navori/acceptance; un agente no puede aprobarse a sí mismo.",
+      'Solo el usuario ejecuta accept y reject. El hook master-accept-confirm pide confirmación humana antes de ambos y de cualquier escritura directa en navori/acceptance; un agente no puede aprobarse a sí mismo. El by: "user" de un veredicto es texto plano en esa rama, no una firma: la garantía es el hook de confirmación más la protección de navori/acceptance en el servidor.',
       "migrate nunca escribe navori/acceptance: solo imprime sugerencias para las decisiones accepted de la v1.",
-      "Los comandos v1 (mode, ux, advance, part, close, delivery-slice, delivery-baseline, delivery-queue, delivery-revoke, delivery-criterion, delivery-review, delivery-present, delivery-decision, delivery-publication) son de solo lectura: salen con 1 y apuntan a navori master migrate. delivery-check, check --stage y check --part siguen leyendo.",
+      "Los comandos v1 (mode, ux, advance, part, close, delivery-slice, delivery-baseline, delivery-queue, delivery-revoke, delivery-criterion, delivery-review, delivery-present, delivery-decision, delivery-publication, delivery-check) y template se retiraron: salen con 1 y apuntan a navori master migrate (template, a navori master init). Los archivos v1 quedan intactos.",
     ],
   },
   gate: {
@@ -1670,9 +1661,8 @@ const en: Record<string, CommandDoc> = {
     id: "master",
     title: "master",
     summary:
-      "Master plan v2: a PLAN.md of slices the user accepts one by one. The v1 stage flow is read-only (spec 0063).",
-    usage:
-      "navori master <init|status|check|accept|reject|migrate|template> [options] [--cwd <path>]",
+      "Master plan v2: a PLAN.md of slices the user accepts one by one. The v1 stage subcommands are retired (spec 0063).",
+    usage: "navori master <init|status|check|accept|reject|migrate> [options] [--cwd <path>]",
     flags: [
       {
         flag: "init [<slug>]",
@@ -1687,10 +1677,6 @@ const en: Record<string, CommandDoc> = {
         desc: "WIP gate for the slices <ref> brings; reads origin/<base> and --base is required with --incoming. A slice/S<n>-… in --branch or an [S<n>] in --title counts as a mark. Without fetch or on a shallow clone it fails closed.",
       },
       {
-        flag: "check [--stage <NN-slug>|--part <P<n>>|--fit [--json]]",
-        desc: "v1 forms: validate a closed stage, a part spec or the verifiable criteria for converting to a single spec.",
-      },
-      {
         flag: "accept <S<n>|D<n>…> --approved-by user [--evidence <url>]",
         desc: "Records your accept verdict on the navori/acceptance branch. --approved-by must be user; --evidence takes an http/https URL.",
       },
@@ -1701,10 +1687,6 @@ const en: Record<string, CommandDoc> = {
       {
         flag: "migrate [--stage <NN>] [--write]",
         desc: "Turns a v1 stage into the v2 PLAN.md. Without --write it only prints the plan and the E<n> → S<n> table; with --write it writes PLAN.md without overwriting, turns on harness.masterPlan and re-renders.",
-      },
-      {
-        flag: "template <name> [--part <P<n>>]",
-        desc: "Prints a template (plan, slice, decisions, issue, …); --part fills issue from parts.json.",
       },
       { flag: "--cwd <path>", desc: "Repo to operate on; defaults to the current directory." },
     ],
@@ -1728,9 +1710,9 @@ const en: Record<string, CommandDoc> = {
     ],
     notes: [
       "init creates specs/_plan/PLAN.md, turns on harness.masterPlan and applies the render. If it cannot edit the config without reformatting it, it prints the exact line to add. It fails if sdd.enabled is false.",
-      "Only the user runs accept and reject. The master-accept-confirm hook asks a human to confirm before both and before any direct write to navori/acceptance; an agent cannot approve itself.",
+      'Only the user runs accept and reject. The master-accept-confirm hook asks a human to confirm before both and before any direct write to navori/acceptance; an agent cannot approve itself. A verdict\'s by: "user" is plain text on that branch, not a signature: the guarantee is the confirmation hook plus server-side protection of navori/acceptance.',
       "migrate never writes navori/acceptance: it only prints suggestions for the v1 accepted decisions.",
-      "The v1 commands (mode, ux, advance, part, close, delivery-slice, delivery-baseline, delivery-queue, delivery-revoke, delivery-criterion, delivery-review, delivery-present, delivery-decision, delivery-publication) are read-only: they exit 1 and point to navori master migrate. delivery-check, check --stage and check --part still read.",
+      "The v1 commands (mode, ux, advance, part, close, delivery-slice, delivery-baseline, delivery-queue, delivery-revoke, delivery-criterion, delivery-review, delivery-present, delivery-decision, delivery-publication, delivery-check) and template are retired: they exit 1 and point to navori master migrate (template, to navori master init). The v1 files stay untouched.",
     ],
   },
   gate: {
@@ -2687,9 +2669,8 @@ const zhCN: Record<string, CommandDoc> = {
   master: {
     id: "master",
     title: "master",
-    summary: "主计划 v2：由用户逐个验收 slice 的 PLAN.md。v1 阶段流程为只读（spec 0063）。",
-    usage:
-      "navori master <init|status|check|accept|reject|migrate|template> [options] [--cwd <path>]",
+    summary: "主计划 v2：由用户逐个验收 slice 的 PLAN.md。v1 阶段子命令已退役（spec 0063）。",
+    usage: "navori master <init|status|check|accept|reject|migrate> [options] [--cwd <path>]",
     flags: [
       {
         flag: "init [<slug>]",
@@ -2704,10 +2685,6 @@ const zhCN: Record<string, CommandDoc> = {
         desc: "对 <ref> 带来的 slice 做 WIP 门禁；读取 origin/<base>，使用 --incoming 时必须带 --base。--branch 中的 slice/S<n>-… 或 --title 中的 [S<n>] 算作标记。无 fetch 或浅克隆时按失败处理。",
       },
       {
-        flag: "check [--stage <NN-slug>|--part <P<n>>|--fit [--json]]",
-        desc: "v1 形式：校验已关闭阶段、部分 spec，或可转换为单个 spec 的可验证标准。",
-      },
-      {
         flag: "accept <S<n>|D<n>…> --approved-by user [--evidence <url>]",
         desc: "在 navori/acceptance 分支记录你的验收结论。--approved-by 必须为 user；--evidence 接受 http/https URL。",
       },
@@ -2718,10 +2695,6 @@ const zhCN: Record<string, CommandDoc> = {
       {
         flag: "migrate [--stage <NN>] [--write]",
         desc: "把 v1 阶段转为 v2 的 PLAN.md。无 --write 时仅打印计划和 E<n> → S<n> 对照表；带 --write 时写入 PLAN.md（不覆盖）、启用 harness.masterPlan 并重新渲染。",
-      },
-      {
-        flag: "template <name> [--part <P<n>>]",
-        desc: "打印模板（plan、slice、decisions、issue 等）；--part 从 parts.json 填充 issue。",
       },
       { flag: "--cwd <path>", desc: "要操作的仓库；默认当前目录。" },
     ],
@@ -2745,9 +2718,9 @@ const zhCN: Record<string, CommandDoc> = {
     ],
     notes: [
       "init 创建 specs/_plan/PLAN.md、启用 harness.masterPlan 并应用渲染。若无法在不重排格式的情况下修改配置，会打印需添加的确切一行。sdd.enabled 为 false 时失败。",
-      "只有用户可以执行 accept 和 reject。master-accept-confirm 钩子在二者之前以及任何直接写入 navori/acceptance 之前要求人类确认；智能体不能自行批准。",
+      '只有用户可以执行 accept 和 reject。master-accept-confirm 钩子在二者之前以及任何直接写入 navori/acceptance 之前要求人类确认；智能体不能自行批准。结论中的 by: "user" 只是该分支中的纯文本，不是签名：真正的保障是确认钩子加上服务器端对 navori/acceptance 的保护。',
       "migrate 从不写入 navori/acceptance：只为 v1 的 accepted 决策打印建议。",
-      "v1 命令（mode、ux、advance、part、close、delivery-slice、delivery-baseline、delivery-queue、delivery-revoke、delivery-criterion、delivery-review、delivery-present、delivery-decision、delivery-publication）为只读：以 1 退出并指向 navori master migrate。delivery-check、check --stage 和 check --part 仍可读取。",
+      "v1 命令（mode、ux、advance、part、close、delivery-slice、delivery-baseline、delivery-queue、delivery-revoke、delivery-criterion、delivery-review、delivery-present、delivery-decision、delivery-publication、delivery-check）和 template 已退役：以 1 退出并指向 navori master migrate（template 指向 navori master init）。v1 文件原样保留。",
     ],
   },
   gate: {
