@@ -1,21 +1,10 @@
-import { mkdtempSync, rmSync, existsSync, readFileSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
-import { conditionOrchestration } from "../lib/render/render-plan.ts";
-import { NavoriConfigSchema } from "../lib/config/schema.ts";
-import type { NavoriConfig } from "../lib/config/config.ts";
-import { renderClaudeEngine } from "../engines/claude/index.ts";
-import { renderAgentsMdEngine } from "../engines/agents-md/index.ts";
-import { renderCursorEngine } from "../engines/cursor/index.ts";
-import { renderCopilotEngine } from "../engines/copilot/index.ts";
-import { renderCodexEngine } from "../engines/codex/index.ts";
-import {
-  simulateContextDelivery,
-  SESSION_CONTEXT_DELIVERY_BUDGET_CHARS,
-  type ContextDeliveryFile,
-} from "../lib/assets/doc-budgets.ts";
+import { conditioned as conditionedAsset } from "../lib/__tests__/helpers/conditioned-asset.ts";
+import { renderFresh, renderHarness } from "./helpers/rust-render.ts";
 
 /**
  * Doctrine contracts over prose assets (spec 0054 R8, T14). Merges what used to
@@ -85,7 +74,7 @@ const PLAN_BASE = {
   language: "es",
   branchBase: "main",
   commits: "conventional-es",
-} as unknown as NavoriConfig;
+};
 
 const DIET = {
   name: "diet",
@@ -96,35 +85,24 @@ const DIET = {
   branchBase: "main",
   commits: "conventional-es",
   qualityGate: { fast: "pnpm test", full: "pnpm test" },
-} as unknown as NavoriConfig;
+};
 
 /** Named configs the full-engine renders use. */
-const RENDER_CONFIGS = {
+const RENDER_CONFIGS: Record<string, Record<string, unknown> & { engines: string[] }> = {
   base: PLAN_BASE,
-  tiers: { ...PLAN_BASE, harness: { planTiers: true } } as unknown as NavoriConfig,
-  scribeOn: {
-    ...PLAN_BASE,
-    harness: { planTiers: true, scribeOwnsMarkdown: true },
-  } as unknown as NavoriConfig,
+  tiers: { ...PLAN_BASE, harness: { planTiers: true } },
+  scribeOn: { ...PLAN_BASE, harness: { planTiers: true, scribeOwnsMarkdown: true } },
   diet: DIET,
-  dietGh: { ...DIET, plugins: { gh: { enabled: true } } } as NavoriConfig,
-} as const;
-type RenderConfig = keyof typeof RENDER_CONFIGS;
-type Engine = "claude" | "codex" | "agents-md" | "cursor" | "copilot";
-
-const RENDERERS: Record<Engine, (cwd: string, config: NavoriConfig) => unknown> = {
-  claude: renderClaudeEngine,
-  codex: renderCodexEngine,
-  "agents-md": renderAgentsMdEngine,
-  cursor: renderCursorEngine,
-  copilot: renderCopilotEngine,
+  dietGh: { ...DIET, plugins: { gh: { enabled: true } } },
 };
+type RenderConfig = "base" | "tiers" | "scribeOn" | "diet" | "dietGh";
+type Engine = "claude" | "codex" | "agents-md" | "cursor" | "copilot";
 
 /** Where a row reads its text from. */
 type Source =
   /** A raw core asset. */
   | { kind: "asset"; rel: string }
-  /** A core asset after `conditionOrchestration` under the given harness flags. */
+  /** A core asset with its `navori:if` markers resolved under the given harness flags. */
   | { kind: "conditioned"; rel: string; harness: Record<string, boolean> }
   /** A file of a full engine render (each engine+config renders once). */
   | { kind: "render"; engine: Engine; config: RenderConfig; file: string };
@@ -143,35 +121,22 @@ const rendered = (engine: Engine, config: RenderConfig, file: string): Source =>
 });
 const claude = (config: RenderConfig, file: string): Source => rendered("claude", config, file);
 
-const renderDirs = new Map<string, string>();
+/**
+ * The repo `navori-rust render` writes for a named config, with `engine` among its engines
+ * (the config's own list when it has it, else that engine alone).
+ */
 function renderDir(engine: Engine, config: RenderConfig): string {
-  const id = `${engine}|${config}`;
-  let cwd = renderDirs.get(id);
-  if (cwd === undefined) {
-    cwd = mkdtempSync(join(tmpdir(), "navori-doctrine-"));
-    RENDERERS[engine](cwd, RENDER_CONFIGS[config]);
-    renderDirs.set(id, cwd);
-  }
-  return cwd;
+  const named = RENDER_CONFIGS[config]!;
+  const engines = named.engines.includes(engine) ? named.engines : [engine];
+  return renderHarness({ ...named, engines }).cwd;
 }
-afterAll(() => {
-  for (const d of renderDirs.values()) rmSync(d, { recursive: true, force: true });
-});
 
 function read(src: Source): string {
   switch (src.kind) {
     case "asset":
       return readAsset(src.rel);
     case "conditioned":
-      return conditionOrchestration(
-        readAsset(src.rel),
-        NavoriConfigSchema.parse({
-          name: "doctrine-contracts-demo",
-          engines: ["claude"],
-          preset: "custom",
-          harness: src.harness,
-        }),
-      );
+      return conditionedAsset(readAsset(src.rel), src.harness);
     case "render":
       return readFileSync(join(renderDir(src.engine, src.config), src.file), "utf-8");
   }
@@ -823,17 +788,21 @@ describe("doctrine contracts — text tables", () => {
 /* ------------------------------------------------------------ bespoke cases */
 
 /** Every `.claude/context/*.md` file, sorted the way the SessionStart hook globs them. */
-function contextFiles(cwd: string): ContextDeliveryFile[] {
-  const dir = join(cwd, CONTEXT_DIR);
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir)
-    .filter((f) => f.endsWith(".md"))
-    .sort()
-    .map((f) => ({
-      path: `${CONTEXT_DIR}/${f}`,
-      chars: readFileSync(join(dir, f), "utf-8").length,
-    }));
+/** What the rendered SessionStart hook (its shell body) injects as `additionalContext` in `cwd`. */
+function sessionContext(cwd: string): string {
+  const r = spawnSync("bash", [join(cwd, ".claude/hooks/session-start-context.sh")], {
+    cwd,
+    input: JSON.stringify({ session_id: "s", source: "startup", hook_event_name: "SessionStart" }),
+    encoding: "utf-8",
+    env: { ...process.env, CLAUDE_PROJECT_DIR: cwd, NAVORI_HOOK_IMPL: "shell" },
+  });
+  expect(r.status, r.stderr).toBe(0);
+  const out = JSON.parse(r.stdout) as { hookSpecificOutput?: { additionalContext?: string } };
+  return out.hookSpecificOutput?.additionalContext ?? "";
 }
+
+/** The pointer the hook writes in place of a context file that does not fit the budget. */
+const pointerTo = (file: string): string => `'${CONTEXT_DIR}/${file}' no cabe`;
 
 describe("doctrine contracts — render layout and delivery (spec 0032)", () => {
   // Covers: R30
@@ -850,34 +819,28 @@ describe("doctrine contracts — render layout and delivery (spec 0032)", () => 
   });
 
   it("R6/R8/R22: the planificacion body is DELIVERED INLINE to the SessionStart context, not just written to disk", () => {
-    const files = contextFiles(renderDir("claude", "tiers"));
-    expect(files.length).toBeGreaterThan(0);
-
-    const delivered = simulateContextDelivery(files);
-    const planificacion = delivered.find((f) => f.path.endsWith("05-planificacion.md"));
+    const cwd = renderDir("claude", "tiers");
+    const body = readFileSync(join(cwd, CONTEXT_DIR, "05-planificacion.md"), "utf-8").trim();
+    const context = sessionContext(cwd);
     expect(
-      planificacion,
-      "05-planificacion.md must be part of the delivered context set",
-    ).toBeDefined();
-    expect(
-      planificacion!.delivered,
+      context,
       "the block degraded to a pointer — it never reaches `hook_additional_context` whole",
-    ).toBe("inline");
-    // Sanity: the block is nowhere near the delivery budget on its own (T6's
-    // 250-word ceiling is a small fraction of the 8000-char session budget).
-    expect(planificacion!.chars).toBeLessThan(SESSION_CONTEXT_DELIVERY_BUDGET_CHARS);
+    ).toContain(body);
+    expect(context).not.toContain(pointerTo("05-planificacion.md"));
   });
 
   // Covers: R40
   it("con planTiers 05- queda inline aunque orquestacion degrade a puntero", () => {
     // A field-sized `progress/current.md` pushes `10-orquestacion.md` past the
     // budget: it degrades to a pointer, while `05-` (first in order) stays inline.
-    const files = contextFiles(renderDir("claude", "tiers")).map((f) =>
-      f.path.endsWith("10-orquestacion.md") ? { ...f, chars: 9000 } : f,
-    );
-    const delivered = simulateContextDelivery(files);
-    expect(delivered.find((f) => f.path.endsWith("10-orquestacion.md"))?.delivered).toBe("pointer");
-    expect(delivered.find((f) => f.path.endsWith("05-planificacion.md"))?.delivered).toBe("inline");
+    const repo = renderFresh({ ...RENDER_CONFIGS.tiers! });
+    const orquestacion = repo.path(`${CONTEXT_DIR}/10-orquestacion.md`);
+    const grown = readFileSync(orquestacion, "utf-8");
+    writeFileSync(orquestacion, `${grown}\n${"x".repeat(Math.max(0, 9000 - grown.length))}\n`);
+    const body = repo.read(`${CONTEXT_DIR}/05-planificacion.md`).trim();
+    const context = sessionContext(repo.cwd);
+    expect(context).toContain(pointerTo("10-orquestacion.md"));
+    expect(context).toContain(body);
   });
 });
 
@@ -902,20 +865,25 @@ describe("doctrine contracts — intake doctrine has two owners by engine, one w
   });
 });
 
+/** The slice of this repo's `navori.config.json` these cases read. */
+interface RepoConfig {
+  harness?: { planTiers?: boolean; architect?: unknown };
+  models?: Record<string, string>;
+  effort?: Record<string, string>;
+}
+
 describe("doctrine contracts — this repo's navori.config.json (spec 0032 R29, R31)", () => {
   const REPO_CONFIG_PATH = join(import.meta.dirname, "..", "..", "..", "..", "navori.config.json");
 
   // Covers: R31
   it("R31: harness.planTiers is on", () => {
-    const config = JSON.parse(readFileSync(REPO_CONFIG_PATH, "utf-8")) as NavoriConfig;
+    const config = JSON.parse(readFileSync(REPO_CONFIG_PATH, "utf-8")) as RepoConfig;
     expect(config.harness?.planTiers).toBe(true);
   });
 
   // Covers: R29
   it("R29: no harness.architect, models.architect or effort.architect override — core's always-on default applies", () => {
-    const config = JSON.parse(readFileSync(REPO_CONFIG_PATH, "utf-8")) as NavoriConfig & {
-      harness?: { architect?: unknown };
-    };
+    const config = JSON.parse(readFileSync(REPO_CONFIG_PATH, "utf-8")) as RepoConfig;
     expect(config.harness?.architect).toBeUndefined();
     expect(config.models?.architect).toBeUndefined();
     expect(config.effort?.architect).toBeUndefined();
