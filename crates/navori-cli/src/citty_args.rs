@@ -45,6 +45,8 @@ pub struct Arg {
     pub aliases: &'static [&'static str],
     /// `description`.
     pub description: &'static str,
+    /// `default: true` on a boolean: absent it is true, the usage says so and lists `--no-<name>`.
+    pub default_true: bool,
 }
 
 impl Arg {
@@ -57,6 +59,7 @@ impl Arg {
             required: true,
             aliases: &[],
             description,
+            default_true: false,
         }
     }
 
@@ -69,6 +72,7 @@ impl Arg {
             required: false,
             aliases: &[],
             description,
+            default_true: false,
         }
     }
 
@@ -81,6 +85,7 @@ impl Arg {
             required: false,
             aliases: &[],
             description,
+            default_true: false,
         }
     }
 
@@ -95,6 +100,13 @@ impl Arg {
     #[must_use]
     pub const fn required(mut self) -> Self {
         self.required = true;
+        self
+    }
+
+    /// `default: true` on a boolean flag.
+    #[must_use]
+    pub const fn default_true(mut self) -> Self {
+        self.default_true = true;
         self
     }
 
@@ -559,6 +571,9 @@ pub fn parse_args(raw: &[String], defs: &[Arg]) -> Result<Parsed, ArgError> {
                 None => out.set(arg.name, None),
             },
             Kind::String | Kind::Boolean => {
+                if arg.default_true && out.get(arg.name).is_none() {
+                    out.set(arg.name, Some(Value::Bool(true)));
+                }
                 if arg.required && out.get(arg.name).is_none() {
                     return Err(ArgError(format!(
                         "Missing required argument: --{}",
@@ -804,11 +819,20 @@ pub fn render_usage(target: Target<'_>, color: bool) -> String {
         } else {
             String::new()
         };
-        let description = [arg.description, required_hint.as_str()]
-            .into_iter()
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ");
+        let default_hint = if arg.default_true {
+            gray("(Default: true)")
+        } else {
+            String::new()
+        };
+        let description = [
+            arg.description,
+            required_hint.as_str(),
+            default_hint.as_str(),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
         if arg.kind == Kind::Positional {
             let name = arg.name.to_uppercase();
             positionals.push(vec![cyan(&format!("{name}{hint}")), description]);
@@ -828,6 +852,9 @@ pub fn render_usage(target: Target<'_>, color: bool) -> String {
                 cyan(&format!("{}{hint}", names.join(", "))),
                 description,
             ]);
+            if arg.default_true {
+                options.push(vec![cyan(&format!("--no-{}", arg.name)), String::new()]);
+            }
             if arg.required {
                 usage_line.push(format!("--{}{hint}", arg.name));
             }
