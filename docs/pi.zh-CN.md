@@ -82,11 +82,8 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 - **退出或 `/new`**（原因是 `quit` 或 `new` 的 `session_shutdown`）：
   1. `worktree-reclaim` 会在 12 s 截止时间内运行，且仅当 `.claude/worktrees` 存在时运行。Pi 分支会保留有未发布工作或 `.navori/state/` 下存在忽略文件的 worktree。
-  2. `audit-mode-close` 会在 3 s 截止时间内运行，并且只封存现有审计日志。
 - **重新加载、恢复和分叉**：不运行任何操作。
 - **验证提醒**（仅在设置了 `hooks.verifyOnStop` 时触发的 `agent_before_settle`）：如果工作树存在未提交更改，会附加一条固定的西班牙语提醒，提示运行质量门禁并提交更改；该提醒以可见的 `custom_message` 显示。它不会触发另一条模型请求。
-
-**audit-mode 启动。** 在 `session_start`（`startup` 或 `new`）以及用户的 `before_agent_start` 时，父会话会消费待处理的 `navori audit --arm`（无标签或 `--host pi`）并启动其审计日志。若设置 `audit.mode: always`（`navori render` 之后会在 `.pi/navori.json` 中生成可选的 `controls.auditMode`），则改为在用户第一次提示时启动日志。模型会收到一次性通知。子会话从不启动日志。无标签的 arm 作用于整个仓库，因此并发的 Claude 或 Codex 会话可能先将其消费。
 
 **关闭会话状态。** 设置 `harness.sessionState: false` 时，`navori render` 会在 `.pi/navori.json` 中生成可选的 `controls.sessionState: false`（该键开启时省略此字段），Pi 在启动时不再注入 `progress/`。旧版 CLI 会将带有该字段的 manifest 视为外来格式，并拒绝写入 Pi 资源；重新开启该键即可移除此字段。
 
@@ -102,7 +99,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
   - `guard-destructive`：`tool_call`、bash、`enforced`，父会话和子会话。
   - `subagent-no-background`：`tool_call`、bash、`enforced`，仅子会话。
   - `managed-drift-watch`：`tool_result`、bash、edit 和 write、`advisory`，父会话和子会话。
-  - `worktree-reclaim` 和 `audit-mode-close`：`session_shutdown`，仅父会话，`lifecycle`。
+  - `worktree-reclaim`：`session_shutdown`，仅父会话，`lifecycle`。
   - `stop-verify-reminder`：`agent_before_settle`，仅父会话，`advisory`；仅在设置了 `hooks.verifyOnStop` 时安装。
 
   [防护规则](#防护规则)一节说明每项规则会阻止什么。
@@ -425,8 +422,6 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 
 | 单元 | 状态 | 类别 | 边界 |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | 只封存已经存在的日志（由 audit-mode-trigger 打开），因此在日志启动前它不起作用。失败会静默处理。 |
-| `hook:audit-mode-trigger` | advisory | — | 扩展的 `session_start` 和 `before_agent_start` 处理器（仅父会话）消费待处理的 `navori audit --arm`（无标签或 `--host pi`），或在 `audit.mode=always` 时于用户首次提示时启动日志；随后通知模型。不运行共享脚本：扩展自行调用 `navori audit --start`。无标签的 arm 作用于整个仓库，因此并发的 Claude 或 Codex 会话可能先将其消费。子会话从不启动日志；失败会静默处理。 |
 | `hook:bash-outcome-watch` | advisory | 控制项 `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示；stdin 正文（`-F -`）和由 shell 构建的路径（`$VAR`、`$(…)`）不会显示。检查与执行之间仍有一个时间窗口。间接 shell 形式可以绕过它。 |
 | `hook:engram-write-guard` | n/a | — | 仅适用于 Codex：Pi 子进程以 `--no-mcp` 运行，且从不获得 engram 写入工具（只有只读的 `navori_mem_*`；见 engram 的 `plugin-skill` 行）；`bash` 仍可访问 engram CLI，Pi 没有任何控制对此设防 |

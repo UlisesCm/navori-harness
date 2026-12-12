@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,17 +12,6 @@ import { writeConfig } from "../../lib/config/config.ts";
 import { runRender } from "../../commands/render.ts";
 import { extractManagedContent } from "../../lib/render/marker.ts";
 import { splitFrontmatter, getFrontmatterField } from "../../lib/render/frontmatter.ts";
-
-// C07 (doctor half): `hasBinary` is mocked file-wide so `scanMissingExternalTools`/
-// `computeHealthVerdict` don't depend on what's actually installed on the test
-// machine's PATH — same pattern as `commands/__tests__/external-tools.test.ts`.
-// Harmless for every other describe block here: nothing in the render pipeline
-// calls `hasBinary`.
-const hasBinary = vi.fn();
-vi.mock(import("../../lib/primitives/which.ts"), () => ({
-  hasBinary: (n: string) => hasBinary(n),
-}));
-const { scanMissingExternalTools, computeHealthVerdict } = await import("../../commands/doctor.ts");
 
 /**
  * search-v2.md §7 P3 (C01-C07) — compatibility/lifecycle contracts the plan
@@ -341,7 +330,7 @@ describe("C06 — v2 render doesn't disturb other plugins' settings/MCP/hooks fr
   });
 });
 
-describe("C07 — repos without the codegraph/tgrep binaries still render; doctor only informs", () => {
+describe("C07 — repos without the codegraph/tgrep binaries still render", () => {
   let cwd: string;
   const savedPath = process.env.PATH;
   beforeEach(() => (cwd = mkTmp("navori-compat-c07-")));
@@ -363,34 +352,5 @@ describe("C07 — repos without the codegraph/tgrep binaries still render; docto
     expect(result.written.length).toBeGreaterThan(0);
     expect(readMcp(cwd)?.mcpServers.codegraph).toBeDefined();
     expect(readSettings(cwd).permissions.allow).toContain("Bash(tgrep search *)");
-  });
-});
-
-describe("C07 — doctor.scanMissingExternalTools: informs, never blocks (ok stays independent)", () => {
-  beforeEach(() => hasBinary.mockReset());
-
-  it("flags codegraph and tgrep as missing external tools when their binaries are absent", () => {
-    hasBinary.mockReturnValue(false);
-    const missing = scanMissingExternalTools(
-      baseConfig(["claude"], { codegraph: { enabled: true }, tgrep: { enabled: true } }),
-    );
-    const ids = missing.map((m) => m.pluginId).sort();
-    expect(ids).toEqual(["codegraph", "tgrep"]);
-  });
-
-  it("HealthVerdict.ok never depends on missing external tools", () => {
-    const cwd = mkTmp("navori-compat-c07-doctor-");
-    try {
-      hasBinary.mockReturnValue(false);
-      const cfg = baseConfig(["claude"], {
-        codegraph: { enabled: true },
-        tgrep: { enabled: true },
-      });
-      renderClaudeEngine(cwd, cfg);
-      const verdict = computeHealthVerdict(cwd, cfg);
-      expect(verdict.ok).toBe(true);
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
-    }
   });
 });

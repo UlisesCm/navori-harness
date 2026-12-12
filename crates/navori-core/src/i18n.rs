@@ -2773,11 +2773,11 @@ impl Doctor {
     pub fn audit_root_open(self, a: &str, b: &str) -> String {
         if self.es() {
             format!(
-                "El audit root tiene directorios abiertos a otros usuarios; 'navori audit' los rechaza ('unsafe-audit-target'):\n{a}\nVerifica la ruta y repáralo con: {b}"
+                "El audit root tiene directorios abiertos a otros usuarios:\n{a}\nVerifica la ruta y repáralo con: {b}"
             )
         } else {
             format!(
-                "The audit root has directories open to other users; 'navori audit' refuses them ('unsafe-audit-target'):\n{a}\nVerify the path, then repair with: {b}"
+                "The audit root has directories open to other users:\n{a}\nVerify the path, then repair with: {b}"
             )
         }
     }
@@ -3710,6 +3710,110 @@ impl Doctor {
         )
     }
 
+    /// `doctor.codexConfigMalformed`.
+    #[must_use]
+    pub fn codex_config_malformed(self) -> &'static str {
+        self.pick(
+            ".codex/config.toml: bloque managed desbalanceado (corre 'navori render --apply')",
+            ".codex/config.toml: unbalanced managed block (run 'navori render --apply')",
+        )
+    }
+
+    /// `doctor.codexHookNotExecutable`.
+    #[must_use]
+    pub fn codex_hook_not_executable(self, hook: &str) -> String {
+        if self.es() {
+            format!("{hook} sin bit ejecutable — Codex no lo dispara (chmod +x)")
+        } else {
+            format!("{hook} missing executable bit — Codex won't fire it (chmod +x)")
+        }
+    }
+
+    /// `doctor.codexVersionWarning`.
+    #[must_use]
+    pub fn codex_version_warning(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!("codex {found} < {min} requerido")
+        } else {
+            format!("codex {found} < {min} required")
+        }
+    }
+
+    /// `doctor.codexVersionUnverified`.
+    #[must_use]
+    pub fn codex_version_unverified(self, found: &str, verified: &str) -> String {
+        if self.es() {
+            format!(
+                "codex {found} > {verified} (última versión verificada) — re-verifica los guards antes de confiar en ellos"
+            )
+        } else {
+            format!(
+                "codex {found} > {verified} (last verified version) — re-verify the guards before relying on them"
+            )
+        }
+    }
+
+    /// `doctor.codexWorktreeHookUnapproved`.
+    #[must_use]
+    pub fn codex_worktree_hook_unapproved(self, hook: &str, path: &str) -> String {
+        if self.es() {
+            format!(
+                "hook '{hook}' sin aprobar en el worktree {path} — corre 'cd {path} && navori codex trust'"
+            )
+        } else {
+            format!(
+                "hook '{hook}' unapproved in worktree {path} — run 'cd {path} && navori codex trust'"
+            )
+        }
+    }
+
+    /// `doctor.codexProjectUntrusted`.
+    #[must_use]
+    pub fn codex_project_untrusted(self) -> &'static str {
+        self.pick(
+            "Este proyecto no es de confianza para Codex: no carga nada del repo, ni siquiera AGENTS.md — corre 'navori codex trust'",
+            "This project isn't trusted for Codex: it loads nothing from the repo, not even AGENTS.md — run 'navori codex trust'",
+        )
+    }
+
+    /// `doctor.codexHooksUnapproved`.
+    #[must_use]
+    pub fn codex_hooks_unapproved(self, n: usize) -> String {
+        if self.es() {
+            format!("{n} hook(s) de Codex sin aprobar — corre 'navori codex trust'")
+        } else {
+            format!("{n} Codex hook(s) unapproved — run 'navori codex trust'")
+        }
+    }
+
+    /// `doctor.codexGuardNotVersioned`.
+    #[must_use]
+    pub fn codex_guard_not_versioned(self, guards: &str) -> String {
+        if self.es() {
+            format!(
+                "{guards} sin versionar en git — en una sesión Codex abierta dentro de un git worktree el guard no corre; versiona '.codex/hooks/' (o '.codex/')"
+            )
+        } else {
+            format!(
+                "{guards} not versioned in git — in a Codex session opened inside a git worktree the guard won't run; version '.codex/hooks/' (or '.codex/')"
+            )
+        }
+    }
+
+    /// `doctor.codexModelStale`.
+    #[must_use]
+    pub fn codex_model_stale(self, agent: &str, rendered: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "el agente '{agent}' renderiza el modelo {rendered}, pero su familia ya resuelve a {current} — corre 'navori render --apply'"
+            )
+        } else {
+            format!(
+                "agent '{agent}' renders model {rendered}, but its family now resolves to {current} — run 'navori render --apply'"
+            )
+        }
+    }
+
     /// `doctor.piMapMigration`.
     #[must_use]
     pub fn pi_map_migration(self) -> &'static str {
@@ -3940,8 +4044,8 @@ impl Doctor {
     #[must_use]
     pub fn workspace_drift_hint(self) -> &'static str {
         self.pick(
-            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o promuévelo al workspace con 'navori workspace set-default'.",
-            "Informational: navori never applies it for you. Adopt it with 'navori configure', or promote it to the workspace with 'navori workspace set-default'.",
+            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o cámbialo en `defaults` del workspace.json de su workspace.",
+            "Informational: navori never applies it for you. Adopt it with 'navori configure', or change it in `defaults` of its workspace.json.",
         )
     }
 
@@ -4263,8 +4367,8 @@ impl Doctor {
     #[must_use]
     pub fn global_layer_step_audit_always(self) -> &'static str {
         self.pick(
-            "     (si usas audit.mode: always, el bootout detiene su receptor: corre 'navori audit --collect' con tu propio supervisor)",
-            "     (if you use audit.mode: always, the bootout stops its receiver: run 'navori audit --collect' under your own supervisor)",
+            "     (si usas audit.mode: always, el bootout detiene su receptor)",
+            "     (if you use audit.mode: always, the bootout stops its receiver)",
         )
     }
 
@@ -6440,10 +6544,10 @@ impl Configure {
     pub fn remove_workspace_prompt(self, name: &str) -> String {
         match self.0 {
             Lang::Es => format!(
-                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace (tickets cross-repo, 'navori workspace render'); no afecta los archivos renderizados."
+                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace ('navori workspace render'); no afecta los archivos renderizados."
             ),
             Lang::En => format!(
-                "Remove workspace association '{name}'? This only detaches the repo from workspace commands (cross-repo tickets, 'navori workspace render'); rendered files are not affected."
+                "Remove workspace association '{name}'? This only detaches the repo from workspace commands ('navori workspace render'); rendered files are not affected."
             ),
         }
     }

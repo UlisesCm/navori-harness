@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { join, resolve, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { initWithFrozenCli } from "./helpers/frozen-cli.ts";
 
 /**
  * #421 — the harness-mirror drift guard (`bun check:render` → this repo's
@@ -94,7 +95,12 @@ let dirs: string[] = [];
 function seedRenderedRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), "navori-drift-"));
   dirs.push(repo);
-  const init = runCli(["init", "--recommended", "--cwd", repo]);
+  // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
+  const init = initWithFrozenCli(CLI, ["--recommended", "--cwd", repo], {
+    ...process.env,
+    HOME: E2E_HOME,
+    NO_COLOR: "1",
+  });
   expect(init.status).toBe(0);
   return repo;
 }

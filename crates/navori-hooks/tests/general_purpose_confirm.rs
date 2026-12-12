@@ -167,7 +167,7 @@ fn compare_shell(bytes: &[u8], engine: Engine, profile: Profile) -> TestResult {
 
 // Covers: R70
 #[test]
-fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
+fn reproduces_every_recorded_verdict() -> TestResult {
     let corpus = fs::read_to_string(repo().join(
         "packages/cli/src/__tests__/fixtures/hook-verdict-corpus/general-purpose-confirm.sh.jsonl",
     ))?;
@@ -200,13 +200,6 @@ fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
         assert_eq!(
             actual.stderr,
             off["stderr"].as_str().ok_or("stderr")?.as_bytes(),
-            "case {}",
-            index + 1
-        );
-        let recorded = case["expected"]["active"]["event"][0]["metadata"]["verdict"].as_str();
-        assert_eq!(
-            actual.audit.as_ref().map(|label| label.verdict),
-            recorded,
             "case {}",
             index + 1
         );

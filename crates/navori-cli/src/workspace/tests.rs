@@ -205,6 +205,7 @@ fn a_missing_required_argument_prints_the_leaf_usage_and_exits_1() {
 // ---------------------------------------------------------------------------------------------
 // init
 
+// Divergence: workspace-init-no-tickets-line
 #[test]
 fn init_yes_writes_the_manifest_and_the_tickets_directory() {
     let w = World::new("init-yes");
@@ -552,6 +553,7 @@ fn add_repo_refuses_unknown_workspace_duplicate_and_missing_path() {
     failed(&out, "kebab-case: Bad_WS");
 }
 
+// Divergence: workspace-keeps-unknown-keys
 #[test]
 fn add_repo_keeps_unknown_keys_and_the_own_schema() {
     let w = World::new("add-repo-keep");
@@ -1179,6 +1181,7 @@ fn render_reads_only_apply_force_and_verbose() {
     assert!(loud.stdout.contains("      "), "{}", loud.stdout);
 }
 
+// Divergence: workspace-render-missing-names-link
 #[test]
 fn render_reports_a_missing_path_as_a_row_and_keeps_going() {
     let w = World::new("render-missing");

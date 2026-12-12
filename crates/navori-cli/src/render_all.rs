@@ -678,7 +678,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
             return finish(&text, false);
         }
         out.push_str(&clack.info(
-            "No repos registered. Bootstrap with 'navori registry scan <dir>' or run 'navori init' in a repo.",
+            "No repos registered. Run 'navori init', or 'navori refresh' in a repo that already uses navori.",
         ));
         out.push_str(&clack.outro("Done"));
         return finish(&clack::paint(&out, clack::stdout_colors()), false);

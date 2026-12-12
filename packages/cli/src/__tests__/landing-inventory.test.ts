@@ -222,7 +222,11 @@ describe("landing inventory", () => {
     // `commandOrder` is the website's). `command-docs-inventory.test.ts` proves
     // every registered command has a page; this proves the reverse direction,
     // so the count can't be right against one and wrong against the other.
-    expect(documentedCommands().sort()).toEqual(registeredCommands());
+    // `audit`, `ticket` and `registry` are registered but retired: each answers with a notice and has no docs page.
+    const retired = ["audit", "ticket", "registry"];
+    expect(documentedCommands().sort()).toEqual(
+      registeredCommands().filter((c) => !retired.includes(c)),
+    );
   });
   describe("release notes", () => {
     const FIX = "Edit apps/website/src/content/releases.ts";

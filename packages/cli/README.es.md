@@ -121,7 +121,6 @@ de caché de ambos directorios.
 | `refresh` | Re-detecta el repo, refresca config y corre sync en un paso |
 | `update` | Actualiza el propio navori desde npm y luego corre `refresh` con el binario nuevo (ver [Actualizar navori](#actualizar-navori)) |
 | `render` | Genera los archivos nativos de cada engine configurado (preview por default; `--apply` escribe). `--all` renderea todos los repos del registro global; `--prune` limpia los que ya no existen |
-| `registry <sub>` | Registro global de tus repos con navori, para `render --all` (`ls`, `scan <dir>`, `add`, `remove`, `prune`) |
 | `sync` | Refresca todos los engines configurados con conflict resolution + backups. Los bloques en conflicto se resuelven con `--interactive` (diff, keep-mine / accept-new) o en bloque con `--accept-new` / `--keep-mine`. Los archivos completos sin marcador se resuelven archivo por archivo en modo interactivo (diff, keep / accept); `--accept-new-files` acepta en bloque los resolvibles |
 | `preset init <id>` | Scaffoldea un preset local en `.navori/presets/<id>/` |
 | `scan` | Detecta workspaces nuevos en monorepos (`pnpm-workspace.yaml` / `package.json#workspaces`) |
@@ -134,8 +133,7 @@ de caché de ambos directorios.
 | `tools notice [--ack <pluginId@x.y.z,…>]` | Emite los avisos de versiones de herramientas externas pendientes para el hook de arranque; `--ack` los marca como entregados |
 | `handoff <check\|log-review>` | `check` valida el handoff del implementer (`impl_<feature>.json`) antes de despachar al siguiente agente; `log-review <feature>` valida `review_<feature>.json` y agrega a `findings.jsonl` los hallazgos con score >= 50 (`navori handoff check <feature> [--for scribe] [--produced-by reviewer [--since <iso>]] [--dir <path>] [--cwd <checkout>] [--json]`) |
 | `plan <sub>` | Planificación por niveles (`harness.planTiers`): `classify [--files\|--diff]` mide complejidad y nivel de una tarea, `render`/`update` mantienen el workplan Markdown en sync con su JSON, `check` valida su esquema y reglas, `gate` es el hook `PreToolUse(Agent)` que niega el despacho sin workplan válido |
-| `master <sub>` | Flujo guiado del plan maestro por etapas (`init`, `ux`, `mode`, `template`, `check`, `advance`, `status`, `part`, `close`) y entregas de sus partes: `delivery-slice`, `delivery-check`, `delivery-baseline`, `delivery-queue`, `delivery-criterion`, `delivery-review`, `delivery-present`, `delivery-decision`, `delivery-publication`, `delivery-revoke`. Las que autorizan o aprueban llevan `--approved-by` || `workspace <sub>` | Gestiona workspaces cross-repo (`init`, `ls`, `show`, `link`, `add-repo`, `set-default`, `render`, `rename`, `delete`) |
-| `ticket <sub>` | Gestiona tickets-as-files en un workspace (`new`, `list`, `show`, `archive`, `delete`) |
+| `master <sub>` | Flujo guiado del plan maestro por etapas (`init`, `ux`, `mode`, `template`, `check`, `advance`, `status`, `part`, `close`) y entregas de sus partes: `delivery-slice`, `delivery-check`, `delivery-baseline`, `delivery-queue`, `delivery-criterion`, `delivery-review`, `delivery-present`, `delivery-decision`, `delivery-publication`, `delivery-revoke`. Las que autorizan o aprueban llevan `--approved-by` || `workspace <sub>` | Gestiona workspaces cross-repo (`init`, `ls`, `link`, `add-repo`, `render`) |
 | `dominio <sub>` | Base de conocimiento durable del workspace (`init`, `list`, `show`, `reindex`, `doctor`, `inject`) |
 | `codex <sub>` | Comandos específicos de Codex; hoy `trust` aprueba los hooks del proyecto en `~/.codex/config.toml` |
 | `backup <sub>` | Lista y restaura backups de `~/.navori/backups/` |
@@ -260,9 +258,9 @@ El harness que genera `navori` trae permisos seguros desde el arranque, para que
 
 **Estado efímero fuera del árbol**: los dos hooks del harness (`managed-drift-watch.sh` y `routing-watch.sh`) escriben su estado en `<git-common-dir>/navori/` — fuera del árbol de trabajo, invisible a `git status`. Además, `render` y `sync` escriben un `.claude/.gitignore` versionado que ignora `progress/`, `worktrees/` y `settings.local.json`, impidiendo que esos paths aparezcan como untracked en `git status`. Si `codex` está habilitado, también genera `.codex/.gitignore` con solo entradas efímeras de ese directorio. Para repos actualizados, también ignora los archivos legacy `.claude/.managed-drift-stamp` y `.claude/.routing-watch/`. Nada que los engines necesiten se ignora.
 
-## Workspace + tickets cross-repo
+## Workspaces cross-repo
 
-Si un ticket toca varios repos (frontend + backend + microservicio), el workspace te da un punto único:
+Si un cambio toca varios repos (frontend + backend + microservicio), el workspace te da un punto único:
 
 ```bash
 # Crear workspace
@@ -271,27 +269,14 @@ navori workspace init bonum --description "Bonum platform"
 # Registrar repos del workspace
 navori workspace add-repo bonum --name webapp --path ~/dev/bonum/webapp --stack vite-react-ts-mantine
 navori workspace add-repo bonum --name backend --path ~/dev/bonum/nexus --stack nestjs
-
-# Crear ticket
-navori ticket new bonum BNM-123 --title "Checkout flow rebuild"
-
-# En cada repo que toca el ticket, agrega una referencia:
-# echo "ticket: BNM-123" >> progress/current.md
-
-# Ver el ticket + en qué repos aparece
-navori ticket show bonum BNM-123
 ```
 
 El workspace también guarda defaults heredables:
 ```bash
 navori init --workspace bonum    # hereda engines, plugins, branchBase, etc.
-
-# Ajustar un default sin editar el manifest a mano
-navori workspace set-default bonum branchBase main
-navori workspace set-default bonum prTarget develop      # PRs van a develop, no a main
-navori workspace set-default bonum engines claude,cursor
-navori workspace set-default bonum plugins.engram.enabled true
 ```
+
+Para cambiar un default, edita `defaults` en `~/.navori/workspaces/<name>/workspace.json`.
 
 Y re-renderizar todos los repos del workspace de una vez:
 ```bash
@@ -319,14 +304,9 @@ un aviso que **nombra** los repos con bloques editados a mano (conflict, que el
 render no pisa) y un roll-up `ok · changed · conflict · failed`.
 
 El registro (`~/.navori/registry.json`) se puebla solo: cada `navori init` /
-`navori refresh` te da de alta. Para arrancar con lo que ya tenías instalado,
-escanéalo una vez:
-
-```bash
-navori registry scan ~/dev ~/otra-carpeta   # registra todo lo que tenga navori.config.json
-navori registry ls                          # ver el registro (✓ presente / ✗ missing)
-navori registry prune                       # quitar los que ya no existen
-```
+`navori refresh` te da de alta. Para sumar un repo que ya tenías instalado, corre
+`navori refresh` en él. `navori render --all` previsualiza todos los repos registrados y
+reporta los que faltan; `navori render --all --prune` los quita.
 
 Es ortogonal a los workspaces: el registro es "qué repos existen"; el workspace
 es el perfil de policy (branchBase/prTarget) que cada repo hereda.
@@ -400,7 +380,7 @@ Ambas son opt-in; sin ellas el render no cambia.
 - No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.1`. Node mínimo: sigue siendo >= 22.12.
 - Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
 - El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`) y el postinstall lo pone en lugar de los bins de JS. Si el postinstall no corre (pnpm, `--ignore-scripts`), el lanzador de JS arranca el mismo binario. En otras plataformas, o si se omiten las dependencias opcionales, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
-- Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte: `master`, `codex`, `workspace`, `ticket`, `registry`, la mayor parte de `audit` y, hasta que se porten en 0.13.x, `init`, `add`, `configure`, `update`, `refresh` y la mayor parte de `tools`.
+- Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte: `master`, `codex`, la mayor parte de `audit` y, hasta que se porten en 0.13.x, `init`, `add`, `configure`, `update`, `refresh` y la mayor parte de `tools`.
 - Los hooks portados deciden de forma nativa en Claude Code y Pi cuando está instalado el binario de la plataforma; si no, corre su cuerpo shell renderizado, con los mismos veredictos. Los hooks renderizados llevan una línea de firma `navori:native-hook` antes del bloque gestionado.
 - `render`, `sync` y `remove` se niegan a escribir si un archivo gestionado tiene marcadores de conflicto de git y nombran los archivos; `--force` no lo evita. Resuelve el conflicto y vuelve a correr el comando.
 - `claudePlugins` en `navori.config.json` declara los plugins de Claude Code y `render` escribe `enabledPlugins` en `.claude/settings.json`.

@@ -164,7 +164,7 @@ fn web(tool: &str, key: &str, value: &str) -> Vec<u8> {
 
 // Covers: R70
 #[test]
-fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
+fn reproduces_every_recorded_verdict() -> TestResult {
     let corpus = fs::read_to_string(repo().join(
         "packages/cli/src/__tests__/fixtures/hook-verdict-corpus/pii-egress-guard.sh.jsonl",
     ))?;
@@ -194,16 +194,6 @@ fn reproduces_every_recorded_verdict_and_audit_label() -> TestResult {
             "{label}"
         );
         assert!(actual.stdout.is_empty(), "{label}");
-        let event = &case["expected"]["active"]["event"][0]["metadata"];
-        let audit = actual.audit.as_ref().ok_or("audit")?;
-        assert_eq!(Some(audit.verdict), event["verdict"].as_str(), "{label}");
-        // The core audit keeps a reason only when it is in its allowlist; the rest is
-        // `unspecified`.
-        let recorded = event["reason"].as_str().ok_or("reason")?;
-        assert!(
-            recorded == audit.reason || recorded == "unspecified",
-            "{label}"
-        );
         seen += 1;
     }
     assert_eq!(seen, 6, "the corpus changed");
@@ -313,28 +303,15 @@ fn matches_the_real_script_on_the_edge_cases() -> TestResult {
 
 // Covers: R70
 #[test]
-fn skips_and_allows_are_told_apart_by_the_audit_label() -> TestResult {
+fn skips_and_allows_pass_and_a_hit_blocks() -> TestResult {
     let temp = Temp::new()?;
     let env = environment(&[("NAVORI_PERSONAL_IDS", ID)]);
-    let label = |payload: &[u8]| -> Option<(&'static str, String)> {
-        native(payload, &env, &temp.0)
-            .audit
-            .map(|audit| (audit.verdict, audit.reason))
-    };
+    let verdict = |payload: &[u8]| code(native(payload, &env, &temp.0).verdict);
     let read = json!({"tool_name": "Read", "tool_input": {"file_path": "x"}}).to_string();
-    assert_eq!(
-        label(read.as_bytes()),
-        Some(("skip", "no network gate".to_owned()))
-    );
+    assert_eq!(verdict(read.as_bytes()), 0);
     let inside = json!({"tool_name": "Read", "tool_input": {"note": "WebFetch"}}).to_string();
-    assert_eq!(
-        label(inside.as_bytes()),
-        Some(("allow", "no identifier in an external request".to_owned()))
-    );
-    assert_eq!(
-        label(&web("WebSearch", "query", ID)),
-        Some(("block", "pii-egress".to_owned()))
-    );
+    assert_eq!(verdict(inside.as_bytes()), 0);
+    assert_eq!(verdict(&web("WebSearch", "query", ID)), 2);
     Ok(())
 }
 
@@ -415,10 +392,6 @@ fn what_cannot_be_verified_is_denied_without_echo() -> TestResult {
     assert_eq!(code(denied.verdict), 2);
     assert_eq!(denied.stderr, unverified);
     assert!(!contains(&denied.stderr, b"secret-path"));
-    assert_eq!(
-        denied.audit.as_ref().map(|audit| audit.reason.as_str()),
-        Some("pii-egress")
-    );
     Ok(())
 }
 
@@ -542,10 +515,6 @@ fn a_panic_never_reaches_stderr() -> TestResult {
             let done = evaluate(&payload, &context(), &probe);
             assert_eq!(code(done.verdict), 2);
             assert_eq!(done.stderr, pii_stderr(Code::Unverified).as_bytes());
-            assert_eq!(
-                done.audit.as_ref().map(|audit| audit.reason.as_str()),
-                Some("pii-egress")
-            );
             // The default hook is back afterwards: a later panic is reported as usual.
             let _ = panic::catch_unwind(AssertUnwindSafe(|| panic!("restored-hook-marker")));
         }
@@ -598,10 +567,6 @@ fn a_truncated_four_byte_url_is_denied_in_the_c_locale() -> Result<(), Box<dyn E
     };
     let denied = evaluate(&raw, &sed, &probe);
     assert_eq!(code(denied.verdict), 2);
-    assert_eq!(
-        denied.audit.as_ref().map(|audit| audit.reason.as_str()),
-        Some("pii-egress")
-    );
     Ok(())
 }
 

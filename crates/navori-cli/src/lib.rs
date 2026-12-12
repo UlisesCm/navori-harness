@@ -2,8 +2,7 @@
 
 pub mod add;
 pub mod adopt;
-pub mod audit_arm;
-pub(crate) mod audit_target;
+mod argv;
 pub mod autonomy;
 pub mod autonomy_guard_hook;
 pub mod backup;
@@ -54,6 +53,7 @@ pub mod refresh;
 pub mod remove;
 pub mod render;
 pub mod render_all;
+pub mod retired;
 pub mod scan;
 pub mod self_link;
 pub mod session_start;
@@ -124,10 +124,6 @@ pub const NATIVE: &[NativeCommand] = &[
     NativeCommand {
         path: &["--help"],
         run: print_root_help,
-    },
-    NativeCommand {
-        path: &["audit"],
-        run: audit_arm::run,
     },
     NativeCommand {
         path: &["autonomy", "init"],
@@ -485,6 +481,30 @@ pub const NATIVE: &[NativeCommand] = &[
         path: &["doctor"],
         run: doctor::run,
     },
+    NativeCommand {
+        path: &["workspace", "init"],
+        run: workspace::run_listed,
+    },
+    NativeCommand {
+        path: &["workspace", "ls"],
+        run: workspace::run_listed,
+    },
+    NativeCommand {
+        path: &["workspace", "add-repo"],
+        run: workspace::run_listed,
+    },
+    NativeCommand {
+        path: &["workspace", "link"],
+        run: workspace::run_listed,
+    },
+    NativeCommand {
+        path: &["workspace", "render"],
+        run: workspace::run_listed,
+    },
+    NativeCommand {
+        path: &["workspace"],
+        run: workspace::run_listed,
+    },
 ];
 
 /// The native command that runs `invocation` and the entry that selected it, or `None` to
@@ -523,6 +543,17 @@ pub fn run(args: &[OsString]) -> ExitCode {
     // Internal hooks never delegate, but still obey the global same-process loop guard.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
+    }
+    // A retired command (`audit`, `ticket`, `registry`, `workspace rename|set-default|show|delete`),
+    // with any argv, is answered here: before the manifest (no delegation to the TS, which would
+    // still run it) and before stdin, notices and the update worker (no side effect at all).
+    if retired::selects(args) {
+        return retired::run(args);
+    }
+    // The rest of `workspace` is native and answered whole, so no argv of the group (an undeclared
+    // flag, a bad subcommand) can fall through the manifest to the TS.
+    if argv::first_command(args).is_some_and(|command| command == "workspace") {
+        return workspace::answer(args);
     }
     // `self-link` on a bin that is already the binary: answered before the manifest, like `hook`.
     if self_link::selects(args) {

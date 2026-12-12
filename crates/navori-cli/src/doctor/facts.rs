@@ -44,7 +44,7 @@ use navori_core::diagnose::doctor_machine::{
     scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
 };
 use navori_core::diagnose::doctor_user_scope::{
-    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
+    ForeignHarnessReport, GlobalLeftover, PiHealth, doctor_config_modeled, scan_foreign_harness,
     scan_global_layer_leftovers, scan_pi_health,
 };
 use navori_core::diagnose::health::{
@@ -55,6 +55,7 @@ use navori_core::diagnose::native_hooks::{GateRepeated, scan_gate_repeated};
 use navori_core::diagnose::operational_tools::{
     CodegraphWiringReport, OperationalTools, scan_codegraph_wiring, scan_operational_tools,
 };
+use navori_core::diagnose::provenance_probes::run_provenance_probes;
 use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::js_json::JsValue;
 use navori_core::process::{RealRunner, has_binary};
@@ -183,8 +184,8 @@ impl Facts {
         let engines = configured_engines(&config.data)?;
         let claude_md_exists = root.join("CLAUDE.md").exists();
 
-        // Scans the port does not model: the config or the repo makes one of them apply.
-        if !doctor_ts_only_scans(config).ok()?.is_empty() {
+        // A config the port does not model.
+        if doctor_config_modeled(config).is_err() {
             return None;
         }
         let specs = specs_dir(Some(config))?;
@@ -274,6 +275,9 @@ impl Facts {
         let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
         let stale_harness = scan_stale_harness(root, config, env).ok()?;
         let workspace_full_harness = scan_workspace_full_harness(config);
+        // `buildDoctorProvenance` runs on the text report too: its child processes are repeated, its
+        // results (only `--json` prints them) dropped.
+        run_provenance_probes(&host, cwd);
         let flat_skills = scan_flat_skills(root, &home()?, env).ok()?;
         let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
         let global_leftovers = scan_global_layer_leftovers(&host).ok()?;

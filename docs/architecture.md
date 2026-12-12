@@ -74,7 +74,7 @@ flowchart TD
 
 `root` is for teams that always start the session at the repository root. The decision (`engines/shared/workspace-engine-decision.ts`) is made once before writing and shared by `render`, `sync`, and `doctor`, so preview, apply, and diagnosis use the same plan. In Claude, `sync` does not delete (`prune: false`); only `render` prunes. The Codex root destination in `sync` keeps the orphan pruning by marker that Codex already had. Anything removed by the reduction is backed up (`navori backup`).
 
-`navori doctor` and stale-harness diagnosis (`lib/diagnose/stale-harness.ts`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
+`navori doctor` and stale-harness diagnosis (`crates/navori-core/src/diagnose/doctor_assets.rs`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
 
 Operational warnings when using `root`:
 
@@ -136,11 +136,11 @@ flowchart LR
     WORK -.-> INSPECT
     INSPECT -.-> EDIT
 
-    click INIT "../packages/cli/src/commands/init.ts" "init"
-    click EDIT "../packages/cli/src/commands/add.ts" "add / configure"
+    click INIT "../crates/navori-cli/src/init.rs" "init"
+    click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
     click RENDER "../packages/cli/src/commands/render.ts" "render"
     click SYNC "../packages/cli/src/commands/sync.ts" "sync"
-    click INSPECT "../packages/cli/src/commands/status.ts" "status / doctor"
+    click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
 ## 4. Master plan — a PLAN.md of slices (v2)
@@ -247,9 +247,7 @@ Host contract for a hook `ask` (Claude Code docs):
 
 `guard-destructive` does not ask. For `rm` on a variable, it blocks and its message gives the literal form `rm -rf <absolute path>`, which the `ask` rule in `settings-base.json` turns into native confirmation. Residual: that rule matches literal spellings only; other forms remain blocked.
 
-PII egress (#1445). The rule "never send the user's personal data to an external service" has two homes, because spec 0039 R28 forbids a second hook on the Bash path: a lane inside `guard-destructive` for Bash (every engine) and `pii-egress-guard` for WebFetch/WebSearch (Claude only; Codex has no hook on its hosted web search and Pi has no such tool). Identifiers are the git `user.email` and the comma-separated `NAVORI_PERSONAL_IDS` (entries under 4 characters are ignored); no identifier resolvable means no-op. `NAVORI_PERSONAL_IDS`: comma-separated list of extra personal identifiers (a full name, a handle) the PII-egress rule must keep out of requests to external hosts, on top of the git `user.email`, which is always read. Entries shorter than 4 characters are ignored. Set it in the shell that starts the agent. Claude Code does not pass the session email to hooks, so the user has to set `NAVORI_PERSONAL_IDS` to cover it; the git `user.email` is read automatically. A "network request to an external host" is a live shell segment running curl, wget, http/https/xh/xhs or an inline node/bun/deno/python fetch to a host that is not localhost, loopback, or a private range (10/8, 172.16/12, 192.168/16). Matching is a case-insensitive literal plus the URL-encoded forms. The deny never echoes the command or the identifier: it names the rule and the source, suggests `navori-agent/1.0`, and the audit reason is the fixed code `pii-egress`. Failure contract: before the cheap gate matches, any error allows; after it matches, any error denies ("could not verify"), and the lane runs in a subshell so it can never disable the guard's other rules. Documented false negatives: git (push, commit --author), gh, ssh, scp, rsync, MCP tools, sh -c, eval, a value the hook cannot see expanded (`$EMAIL`, `--data @file`, `-K cfg`), script files. A request that legitimately needs a real contact email is run by the user.
-
-Audit: `navori_audit_log` derives `kind` from the verdict (`block` → `hard`, `ask` → `ask`; explicit `deny`) and `reason` is one code from the `HOOK_REASON_CODES` allowlist ([model.ts](../packages/cli/src/lib/audit/model.ts)), mirrored by the partial's `jq` list (a test detects drift). Any other text is recorded as `unspecified`.
+PII egress (#1445). The rule "never send the user's personal data to an external service" has two homes, because spec 0039 R28 forbids a second hook on the Bash path: a lane inside `guard-destructive` for Bash (every engine) and `pii-egress-guard` for WebFetch/WebSearch (Claude only; Codex has no hook on its hosted web search and Pi has no such tool). Identifiers are the git `user.email` and the comma-separated `NAVORI_PERSONAL_IDS` (entries under 4 characters are ignored); no identifier resolvable means no-op. `NAVORI_PERSONAL_IDS`: comma-separated list of extra personal identifiers (a full name, a handle) the PII-egress rule must keep out of requests to external hosts, on top of the git `user.email`, which is always read. Entries shorter than 4 characters are ignored. Set it in the shell that starts the agent. Claude Code does not pass the session email to hooks, so the user has to set `NAVORI_PERSONAL_IDS` to cover it; the git `user.email` is read automatically. A "network request to an external host" is a live shell segment running curl, wget, http/https/xh/xhs or an inline node/bun/deno/python fetch to a host that is not localhost, loopback, or a private range (10/8, 172.16/12, 192.168/16). Matching is a case-insensitive literal plus the URL-encoded forms. The deny never echoes the command or the identifier: it names the rule and the source and suggests `navori-agent/1.0`. Failure contract: before the cheap gate matches, any error allows; after it matches, any error denies ("could not verify"), and the lane runs in a subshell so it can never disable the guard's other rules. Documented false negatives: git (push, commit --author), gh, ssh, scp, rsync, MCP tools, sh -c, eval, a value the hook cannot see expanded (`$EMAIL`, `--data @file`, `-K cfg`), script files. A request that legitimately needs a real contact email is run by the user.
 
 ### 6.2 Codex notes
 
