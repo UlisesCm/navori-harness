@@ -1224,22 +1224,6 @@ pub fn apply(fs: &mut dyn crate::fs::Fs, writes: &[Write]) -> Result<(), String>
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn datetimes_follow_zod_with_offsets() {
-        assert!(datetime_offset("2026-11-01T00:00:00.000Z"));
-        assert!(datetime_offset("2026-11-01T00:00:00+02:00"));
-        assert!(!datetime_offset("2026-02-30T00:00:00Z"));
-        assert!(!datetime_offset("2026-11-01T00:00Z"));
-        assert!(!datetime_offset("2026-11-01T00:00:00+0200"));
-        assert!(!datetime_offset("2026-11-01T00:00:00+24:00"));
-        assert!(!datetime_offset("2026-11-01T00:00:00+02:60"));
-    }
-}
-
 /// `recordRejections(root, feature)` as the gate runs it outside an acknowledgement: appends the
 /// current review's rejection to `workplan_<feature>.gate.jsonl` when it is new (through `fs`),
 /// and returns the active rejection timestamps.
@@ -1262,4 +1246,20 @@ pub fn record_for_gate(
     let history = record_rejections(&mut view, &paths, feature, now)?;
     apply(fs, &view.writes).map_err(|_| Stop::Unmodeled)?;
     Ok(history.active)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn datetimes_follow_zod_with_offsets() {
+        assert!(datetime_offset("2026-11-01T00:00:00.000Z"));
+        assert!(datetime_offset("2026-11-01T00:00:00+02:00"));
+        assert!(!datetime_offset("2026-02-30T00:00:00Z"));
+        assert!(!datetime_offset("2026-11-01T00:00Z"));
+        assert!(!datetime_offset("2026-11-01T00:00:00+0200"));
+        assert!(!datetime_offset("2026-11-01T00:00:00+24:00"));
+        assert!(!datetime_offset("2026-11-01T00:00:00+02:60"));
+    }
 }
