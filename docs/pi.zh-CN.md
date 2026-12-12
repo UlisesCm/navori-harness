@@ -423,7 +423,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 | 单元 | 状态 | 类别 | 边界 |
 |---|---|---|---|
 | `hook:bash-outcome-watch` | advisory | 控制项 `repeat-failure-advice` | — |
-| `hook:comment-draft-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示；stdin 正文（`-F -`）和由 shell 构建的路径（`$VAR`、`$(…)`）不会显示。检查与执行之间仍有一个时间窗口。间接 shell 形式可以绕过它。 |
+| `hook:comment-draft-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示；stdin 正文（`-F -`）和由 shell 构建的路径（`$VAR`、`$(…)`）不会显示。检查与执行之间仍有一个时间窗口。磁盘上的脚本不在其覆盖范围内它。 |
 | `hook:engram-write-guard` | n/a | — | 仅适用于 Codex：Pi 子进程以 `--no-mcp` 运行，且从不获得 engram 写入工具（只有只读的 `navori_mem_*`；见 engram 的 `plugin-skill` 行）；`bash` 仍可访问 engram CLI，Pi 没有任何控制对此设防 |
 | `hook:general-purpose-confirm` | unsupported | 控制项 `general-purpose-confirm` | — |
 | `hook:guard-destructive` | enforced | 安全带（上述绕过方式类别） | 对命令字符串实施文本策略：共享脚本中的破坏性规则、其 PII 外泄通道（发往外部主机且携带 git 邮箱或 `NAVORI_PERSONAL_IDS` 条目的 `curl`/`wget` 请求；从不回显两者中的任何一个）、共享 `deny` 权限规则、对 Pi 控制平面（`.pi/navori/**`、`.pi/extensions/**`、`.pi/settings.json`、`.pi/navori.json`）的写入，以及 `pi --no-extensions`。共享 `ask` 规则会给出 `ask`（见对应行）。 |
