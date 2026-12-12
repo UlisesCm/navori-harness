@@ -232,6 +232,11 @@ causes! {
     Render => "render",
     /// `render --all` with an argv, registry or plan this version does not read.
     RenderAll => "render-all",
+    /// `render`/`sync` with Codex and a plugin that declares `hooks`. Not modeled on purpose.
+    RenderCodexPluginHooks => "render-codex-plugin-hooks",
+    /// `render`/`sync` with Codex and a plugin script on disk that navori does not own. Not modeled
+    /// on purpose.
+    RenderCodexPluginScript => "render-codex-plugin-script",
     /// `sync` with an argv, config or plan this version does not read.
     Sync => "sync",
     /// `codex` reached through a manifest row instead of its group answer.
@@ -242,6 +247,21 @@ causes! {
     WorkspaceGroup => "workspace-group",
     /// A native command invoked with a flag or shape its manifest entry does not admit and that has no cause of its own.
     NativeArgv => "native-argv",
+}
+
+impl CauseId {
+    /// What is not supported, for the causes whose stop is a product decision rather than a gap
+    /// in the port; the stderr message leads with it.
+    #[must_use]
+    pub const fn detail(self) -> Option<&'static str> {
+        match self {
+            Self::RenderCodexPluginHooks => Some("codex: plugin hooks are not supported yet"),
+            Self::RenderCodexPluginScript => {
+                Some("codex: a plugin script that navori does not own is not supported yet")
+            }
+            _ => None,
+        }
+    }
 }
 
 /// A protective refusal: what happened, what to do, and the exit code the domain defines.
@@ -470,6 +490,8 @@ mod tests {
                 "tools-session-context",
                 "render",
                 "render-all",
+                "render-codex-plugin-hooks",
+                "render-codex-plugin-script",
                 "sync",
                 "codex-group",
                 "master-group",

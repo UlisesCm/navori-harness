@@ -616,5 +616,34 @@
       "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "codex-plugin-hooks-unmodeled",
+    "ref": "spec 0059",
+    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
+    "reason": "A plugin that declares hooks under the codex engine is not modeled: Rust stops with exit 69 and says 'codex: plugin hooks are not supported yet' (cause render-codex-plugin-hooks); the pinned TS renders it. No bundled plugin declares hooks and the 15 Bonum repos plus this one use none, so it stays a stop.",
+    "kind": "module",
+    "tests": [
+      "codex_engine_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/render/codex_engine.rs::a_plugin_that_declares_hooks_is_unsupported_under_codex",
+      "crates/navori-cli/src/unmodeled.rs::a_product_decision_stop_says_what_is_not_supported"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-plugin-script-not-owned-unmodeled",
+    "ref": "spec 0059",
+    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
+    "reason": "A plugin script destination under codex that exists and is not navori's (nor a newer navori's) is not modeled: Rust stops with exit 69 and says 'codex: a plugin script that navori does not own is not supported yet' (cause render-codex-plugin-script) before writing anything; the pinned TS renders the rest of the harness. No repo checked uses codex with such a file.",
+    "kind": "cli",
+    "cases": {
+      "codex-plugin:script-not-owned": "sha256:759d9aebd4857786bcd39b648634d5cd47631f67b79b69acb841d51f120cf5ee"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/render.rs::a_plugin_script_navori_does_not_own_stops_with_its_own_cause"
+    ],
+    "rustOnly": true
   }
 ]

@@ -327,6 +327,20 @@ pub fn registry_needs_refresh(home: &Path, cwd: &Path, name: Option<&str>) -> bo
         .is_some_and(|(_, current)| current.as_deref() != name)
 }
 
+/// The cause of a render that stopped unmodeled: the product decision of the Codex engine when
+/// that is what stopped it (`CodexUnsupported`), `fallback` otherwise.
+pub(crate) fn delegate_cause(cwd: &Path, config: &Config, fallback: CauseId) -> CauseId {
+    match navori_core::render::codex_engine::codex_unsupported(&DiskView(cwd), &config.data) {
+        Some(navori_core::render::codex_engine::CodexUnsupported::PluginHooks) => {
+            CauseId::RenderCodexPluginHooks
+        }
+        Some(navori_core::render::codex_engine::CodexUnsupported::PluginScript) => {
+            CauseId::RenderCodexPluginScript
+        }
+        None => fallback,
+    }
+}
+
 /// `refreshRepoName(cwd, config.name)` of an apply: rewrites the cached name of a repo already
 /// registered, never adds. Like the TS it never fails the render: a registry the port cannot
 /// refresh (unreadable shape, lock) or a failed write leaves the registry as it was.
@@ -541,7 +555,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         ..RenderOptions::default()
     };
     let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
-        return Outcome::Unmodeled(CauseId::Render);
+        return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
     };
     let mut stderr = String::new();
     for _ in 0..2 {

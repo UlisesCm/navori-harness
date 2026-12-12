@@ -47,8 +47,11 @@ pub fn message(command: &str, id: CauseId, wrote: bool) -> String {
     } else {
         "Nothing was written."
     };
+    let what = id
+        .detail()
+        .map_or_else(String::new, |detail| format!("{detail}; "));
     format!(
-        "navori: {command}: this case is not supported by navori {} ({}). {state} {WAY_OUT}. Report it: {ISSUES_URL} with the command and `navori --version`.\n",
+        "navori: {command}: {what}this case is not supported by navori {} ({}). {state} {WAY_OUT}. Report it: {ISSUES_URL} with the command and `navori --version`.\n",
         navori_core::VERSION,
         id.as_str()
     )
@@ -123,6 +126,27 @@ mod tests {
         let dirty = message("plan update", CauseId::PlanUpdate, true);
         assert!(dirty.contains("may have written files"), "{dirty}");
         assert!(!dirty.contains("Nothing was written"), "{dirty}");
+    }
+
+    // Divergence: codex-plugin-hooks-unmodeled
+    #[test]
+    fn a_product_decision_stop_says_what_is_not_supported() {
+        let hooks = message("render", CauseId::RenderCodexPluginHooks, false);
+        assert!(
+            hooks.starts_with(
+                "navori: render: codex: plugin hooks are not supported yet; this case is not supported"
+            ),
+            "{hooks}"
+        );
+        assert!(
+            hooks.contains("(render-codex-plugin-hooks). Nothing was written."),
+            "{hooks}"
+        );
+        let script = message("sync", CauseId::RenderCodexPluginScript, false);
+        assert!(
+            script.contains("codex: a plugin script that navori does not own is not supported yet"),
+            "{script}"
+        );
     }
 
     #[test]

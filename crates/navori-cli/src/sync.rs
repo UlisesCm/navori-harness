@@ -341,7 +341,11 @@ fn execute(
     );
     let (stdout, questions, back) = match run {
         Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => {
-            return Err(Outcome::Unmodeled(CauseId::Sync));
+            return Err(Outcome::Unmodeled(crate::render::delegate_cause(
+                &args.cwd,
+                &config,
+                CauseId::Sync,
+            )));
         }
         Ok(SyncRun::Done {
             stdout,

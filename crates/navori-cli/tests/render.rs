@@ -496,10 +496,110 @@ fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
     Ok(())
 }
 
-    let source = repo.join(".claude/skills/ghost");
-    fs::create_dir_all(&source)?;
-    fs::write(source.join("SKILL.md"), "---\nname: ghost\n---\n")?;
-    assert_eq!(run()?.status.code(), Some(69));
+/// Without Claude the missing-skill warning lands on the first extra engine (codex here), once.
+#[test]
+fn a_missing_local_skill_without_claude_is_named_once_on_the_first_engine() -> TestResult {
+    let world = LocalSkills::new("local-skill-missing-codex", r#"["codex"]"#, r#"["ghost"]"#)?;
+    let out = world.run(&["render"])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert_eq!(
+        stdout.matches("Project-local skill 'ghost'").count(),
+        1,
+        "{stdout}"
+    );
+    Ok(())
+}
+
+/// `emit`: a source that exists gets the `.agents/skills/<id>/SKILL.md` pointer (and the
+/// `agents/openai.yaml` sidecar when the source is manual-only); removing the id prunes both.
+#[test]
+fn an_existing_local_skill_with_codex_gets_a_pointer_and_a_sidecar() -> TestResult {
+    let world = LocalSkills::new("local-skill-emit", r#"["codex"]"#, r#"["alpha"]"#)?;
+    world.source(
+        "alpha",
+        "---\nname: alpha\ndescription: Use for alpha\ndisable-model-invocation: true\n---\nbody\n",
+    )?;
+    let out = world.run(&["render", "--apply"])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8(out.stdout)?
+    );
+    let pointer = fs::read_to_string(world.repo.join(".agents/skills/alpha/SKILL.md"))?;
+    assert!(pointer.contains("id=\"alpha-local-pointer\""), "{pointer}");
+    assert!(pointer.contains("maintained in `.claude/skills/alpha/SKILL.md`"));
+    let sidecar = fs::read_to_string(world.repo.join(".agents/skills/alpha/agents/openai.yaml"))?;
+    assert!(
+        sidecar.contains("allow_implicit_invocation: false"),
+        "{sidecar}"
+    );
+
+    fs::write(
+        world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en"}"#,
+    )?;
+    let out = world.run(&["render", "--apply"])?;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8(out.stdout)?
+    );
+    assert!(!world.repo.join(".agents/skills/alpha/SKILL.md").exists());
+    assert!(
+        !world
+            .repo
+            .join(".agents/skills/alpha/agents/openai.yaml")
+            .exists()
+    );
+    Ok(())
+}
+
+/// `foreign`: a destination that is not navori's pointer is never written, never pruned, and the
+/// render says so.
+#[test]
+fn a_foreign_local_skill_pointer_is_left_alone_with_a_warning() -> TestResult {
+    let world = LocalSkills::new("local-skill-foreign", r#"["codex"]"#, r#"["alpha"]"#)?;
+    world.source("alpha", "---\nname: alpha\n---\n")?;
+    let dest = world.repo.join(".agents/skills/alpha");
+    fs::create_dir_all(&dest)?;
+    fs::write(dest.join("SKILL.md"), "# mine\n")?;
+    let out = world.run(&["render", "--apply"])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains(".agents/skills/alpha/SKILL.md"), "{stdout}");
+    assert_eq!(fs::read_to_string(dest.join("SKILL.md"))?, "# mine\n");
+    Ok(())
+}
+
+/// A plugin script destination that navori does not own is the one Codex render this port stops
+/// on by design: exit 69, nothing written, and the stderr says what is unsupported.
+// Divergence: codex-plugin-script-not-owned-unmodeled
+#[test]
+fn a_plugin_script_navori_does_not_own_stops_with_its_own_cause() -> TestResult {
+    let world = LocalSkills::new("plugin-script-foreign", r#"["codex"]"#, "[]")?;
+    fs::write(
+        world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
+    )?;
+    let script = world.repo.join(".codex/scripts");
+    fs::create_dir_all(&script)?;
+    fs::write(
+        script.join("guard-search-routing.sh"),
+        "#!/bin/sh\necho mine\n",
+    )?;
+    let before = snapshot(&world.repo)?;
+    let out = world.run(&["render", "--apply"])?;
+    let stderr = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(69), "{stderr}");
+    assert!(
+        stderr.contains("codex: a plugin script that navori does not own is not supported yet"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("(render-codex-plugin-script)"), "{stderr}");
+    assert_eq!(before, snapshot(&world.repo)?);
     Ok(())
 }
 
@@ -1056,6 +1156,11 @@ fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
             r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
         ),
     )?;
+    fs::create_dir_all(mono.join(".codex/scripts"))?;
+    fs::write(
+        mono.join(".codex/scripts/guard-search-routing.sh"),
+        "#!/bin/sh\necho mine\n",
+    )?;
     let gone = world.repos.join("gone");
     let bare = world.repo("bare", None)?;
     world.set_registry(&registry_of(&[
@@ -1156,11 +1261,6 @@ fn render_all_applies_the_valid_repos_and_json_is_one_object() -> TestResult {
     let good = world.repo("good", Some(CONFIG))?;
     let gone = world.repos.join("gone");
     world.set_registry(&registry_of(&[
-    fs::create_dir_all(mono.join(".codex/scripts"))?;
-    fs::write(
-        mono.join(".codex/scripts/guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
-    )?;
         entry_json(&good, Some("good")),
         entry_json(&gone, None),
     ]))?;
