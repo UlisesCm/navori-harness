@@ -696,5 +696,20 @@
       "crates/navori-cli/tests/tools.rs::the_tools_usage_no_longer_lists_the_retired_rust_shadow"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "configure-migrate-proto-key",
+    "ref": "#2036",
+    "introducedBy": "220dbb8d055df9aa8ed3d0a2d900a33a24fa3897",
+    "reason": "configure migrate over a navori.config.json with a __proto__ key is not modeled: the shared JSON reader keeps __proto__ as an ordinary key while the TS JSON.parse/spread drops it, so Rust stops with exit 69 (cause configure-proto-key, 'a `__proto__` key in navori.config.json is not supported') before any write, also under --all when any registered repo has one; the pinned TS migrates. No repo checked uses such a key.",
+    "kind": "cli",
+    "rustOnly": true,
+    "rustTests": [
+      "crates/navori-cli/tests/configure.rs::a_proto_key_in_the_config_stops_unmodeled_naming_the_cause",
+      "crates/navori-cli/tests/configure.rs::migrate_all_stops_before_writing_when_a_later_repo_has_a_proto_key"
+    ],
+    "cases": {
+      "empty:configure-migrate-proto-key": "sha256:7db07ba514d51a2809f6a5afef8ff497be1d08f835ebde88c9a0ab2934d470b3"
+    }
   }
 ]
