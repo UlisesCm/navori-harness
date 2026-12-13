@@ -846,7 +846,7 @@
       "native": true
     },
     {
-      "id": "refresh-delegates:conflict-markers-dry-run",
+      "id": "refresh:conflict-markers-dry-run",
       "fixture": "fresh-init",
       "files": {
         "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n"
@@ -857,7 +857,7 @@
       ]
     },
     {
-      "id": "refresh-delegates:conflict-markers-yes",
+      "id": "refresh:conflict-markers-yes",
       "fixture": "fresh-init",
       "files": {
         "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n"
@@ -868,7 +868,7 @@
       ]
     },
     {
-      "id": "refresh-delegates:corrupt-registry",
+      "id": "refresh:corrupt-registry",
       "fixture": "empty",
       "files": {
         "package.json": "{\"name\":\"demo\",\"version\":\"1.0.0\"}\n"

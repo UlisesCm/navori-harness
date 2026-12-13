@@ -725,6 +725,32 @@ impl InitWorld {
         Ok(found)
     }
 
+    /// The run was refused over unresolved conflict markers (#1660): exit 1, the file named on
+    /// stdout, no TS call and no effect on either tree.
+    fn assert_refused_by_conflicts(&self, args: &[&str], command: &str) -> TestResult {
+        let (repo_before, home_before) = (Self::tree(&self.repo)?, Self::tree(&self.home)?);
+        let _ = fs::remove_file(&self.record);
+        let output = self.run(args)?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {output:?}");
+        assert!(
+            stdout.contains(command) && stdout.contains("CLAUDE.md:1"),
+            "{args:?}: {stdout}"
+        );
+        assert!(!self.record.exists(), "{args:?} reached the TS");
+        assert_eq!(
+            Self::tree(&self.repo)?,
+            repo_before,
+            "{args:?} touched the repo"
+        );
+        assert_eq!(
+            Self::tree(&self.home)?,
+            home_before,
+            "{args:?} touched HOME"
+        );
+        Ok(())
+    }
+
     /// The run stopped unmodeled (exit 69, its cause named, nothing written): never handed to the
     /// TS, no output of its own and no effect on either tree.
     fn assert_delegated(&self, args: &[&str]) -> TestResult {
@@ -784,11 +810,17 @@ fn init_with_an_argv_the_port_does_not_model_stops_untouched() -> TestResult {
 
 // Covers: R1
 #[test]
-fn init_over_a_registry_the_ts_would_overwrite_stops_untouched() -> TestResult {
+fn init_over_a_corrupt_registry_overwrites_it_like_the_ts() -> TestResult {
     let world = InitWorld::new("init-registry", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::create_dir_all(world.home.join(".navori"))?;
     fs::write(world.home.join(".navori/registry.json"), "{not json")?;
-    world.assert_delegated(&["init", "--yes"])
+    let output = world.run(&["init", "--yes"])?;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    let registry = fs::read_to_string(world.home.join(".navori/registry.json"))?;
+    assert!(registry.contains("\"repos\""), "{registry}");
+    assert!(registry.contains("demo"), "{registry}");
+    Ok(())
 }
 
 // Covers: R1
@@ -799,15 +831,18 @@ fn init_full_with_a_git_file_stops_untouched() -> TestResult {
     world.assert_stopped(&["init", "--full"], 1, "init-hook-target")
 }
 
+/// #1660, a declared divergence: the pinned TS renders over conflict markers; `init` refuses (exit
+/// 1, the files on stdout) before it writes the config or registers the repo.
+// Divergence: conflict-markers-init-refresh
 // Covers: R1
 #[test]
-fn init_over_conflict_markers_stops_untouched() -> TestResult {
+fn init_over_conflict_markers_is_refused_untouched() -> TestResult {
     let world = InitWorld::new("init-conflict", r#"{"name":"demo","version":"1.0.0"}"#)?;
     fs::write(
         world.repo.join("CLAUDE.md"),
         "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n",
     )?;
-    world.assert_delegated(&["init", "--yes"])
+    world.assert_refused_by_conflicts(&["init", "--yes"], "init")
 }
 
 // Covers: R1
@@ -933,15 +968,29 @@ fn refresh_over_a_config_or_registry_the_port_does_not_reproduce_stops_untouched
         world.assert_delegated(&["refresh", "--yes"])?;
         world.assert_delegated(&["refresh", "--dry-run"])?;
     }
-    let world = refresh_world("refresh-registry", REFRESH_CONFIG)?;
-    fs::create_dir_all(world.home.join(".navori"))?;
-    fs::write(world.home.join(".navori/registry.json"), "{not json")?;
-    world.assert_delegated(&["refresh", "--yes"])
+    Ok(())
 }
 
 // Covers: R1
 #[test]
-fn refresh_over_conflict_markers_stops_untouched() -> TestResult {
+fn refresh_over_a_corrupt_registry_overwrites_it_like_the_ts() -> TestResult {
+    let world = refresh_world("refresh-registry", REFRESH_CONFIG)?;
+    fs::create_dir_all(world.home.join(".navori"))?;
+    fs::write(world.home.join(".navori/registry.json"), "{not json")?;
+    let output = world.run(&["refresh", "--yes"])?;
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!world.record.exists(), "the TS must not run");
+    let registry = fs::read_to_string(world.home.join(".navori/registry.json"))?;
+    assert!(registry.contains("\"repos\""), "{registry}");
+    Ok(())
+}
+
+/// #1660, a declared divergence: the pinned TS refreshes over conflict markers; `refresh` refuses
+/// in every mode (exit 1, the files on stdout) before it writes anything.
+// Divergence: conflict-markers-init-refresh
+// Covers: R1
+#[test]
+fn refresh_over_conflict_markers_is_refused_untouched() -> TestResult {
     let world = refresh_world("refresh-markers", REFRESH_CONFIG)?;
     fs::write(
         world.repo.join("CLAUDE.md"),
@@ -950,7 +999,7 @@ fn refresh_over_conflict_markers_stops_untouched() -> TestResult {
     for flags in [&["--dry-run"][..], &["--yes"], &["--yes", "--config-only"]] {
         let mut args = vec!["refresh"];
         args.extend_from_slice(flags);
-        world.assert_delegated(&args)?;
+        world.assert_refused_by_conflicts(&args, "refresh")?;
     }
     Ok(())
 }

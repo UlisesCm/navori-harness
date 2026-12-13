@@ -645,5 +645,22 @@
       "crates/navori-cli/tests/render.rs::a_plugin_script_navori_does_not_own_stops_with_its_own_cause"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "conflict-markers-init-refresh",
+    "ref": "spec 0071",
+    "introducedBy": "0ca48a360b4a72b71091985d28a5fdfa8fd65f0a",
+    "reason": "#1660: init and refresh refuse (exit 1, the files on stdout, nothing written, no registration) when a file navori manages holds unresolved git conflict markers, in every mode including --dry-run; the pinned TS goes on and renders over the markers as user text. Same refusal as render, sync, remove and add.",
+    "kind": "cli",
+    "cases": {
+      "init:conflict-markers": "sha256:485cf850b3d9914baff8907cf61f188d44fd05c2386245a0340635d627cd7e2a",
+      "refresh:conflict-markers-dry-run": "sha256:a6816564aff87cf9e5d8788568ff72cb63bc9c674089c8ead48233625023f547",
+      "refresh:conflict-markers-yes": "sha256:57edc0ad3fad67b556130aaa8779df311ee24d300a635adc11da23f55ca83a7a"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/delegation.rs::init_over_conflict_markers_is_refused_untouched",
+      "crates/navori-cli/tests/delegation.rs::refresh_over_conflict_markers_is_refused_untouched"
+    ],
+    "rustOnly": true
   }
 ]

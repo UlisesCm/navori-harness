@@ -2,10 +2,9 @@
 //! `lib/workspace/registry.ts` (spec 0071 R2): the ONLY native writer of that file.
 //!
 //! The TS tolerates a missing, corrupt or misshaped registry by treating it as empty, and the
-//! next write then overwrites it. The port never does that: a registry it cannot model (not
-//! readable, not JSON, not `RegistrySchema`'s shape, a lone surrogate) or a write it cannot sort
-//! like `localeCompare` is a [`Delegate`], decided before anything is written, so the TS keeps
-//! owning every case the port does not reproduce.
+//! next write then overwrites it; so does the port. A registry it cannot read at all, one with a
+//! lone surrogate, or a write it cannot sort like `localeCompare` is a [`Delegate`], decided before
+//! anything is written, and the caller stops unmodeled.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -121,8 +120,8 @@ impl<'a> RepoRegistry<'a> {
     /// `readRegistry()` for a registry the port can model: a missing file is empty.
     ///
     /// # Errors
-    /// [`Delegate`] when the file cannot be read, is not JSON, or does not parse as
-    /// `RegistrySchema` (the TS would call it empty).
+    /// [`Delegate`] when the file cannot be read or holds text the port cannot judge; a corrupt or
+    /// misshaped file is an empty registry, as in the TS.
     pub fn read(&self) -> Result<Vec<Entry>, Delegate> {
         let text = match fs::read(self.file()) {
             Ok(bytes) => String::from_utf8(bytes).map_err(|_| Delegate("registry not UTF-8"))?,
@@ -206,8 +205,8 @@ impl<'a> RepoRegistry<'a> {
     ///
     /// # Errors
     /// [`Delegate`] as [`Self::read`], and, when the registry would change, as the write's
-    /// preconditions (the locale and the paths must be orderable). A registry the TS would
-    /// overwrite as empty (corrupt, misshaped) delegates here, so the port never overwrites it.
+    /// preconditions (the locale and the paths must be orderable). A corrupt or misshaped registry
+    /// is empty, so the register would overwrite it, as the TS does.
     pub fn plan_register(&self, repo_path: &str, name: &str) -> Result<Register, Delegate> {
         let path = canonical(repo_path, repo_path).map_err(|_| Delegate("real path not UTF-8"))?;
         let mut entries = self.read()?;
@@ -298,34 +297,43 @@ impl<'a> RepoRegistry<'a> {
     }
 }
 
-/// `RegistrySchema.safeParse(JSON.parse(text))`: `{ repos?: { path: non-empty string, name?:
-/// string }[] }`, extra keys dropped; anything else is a [`Delegate`] (the TS reads it as empty).
+/// `readRegistry()` over the text of the file: `RegistrySchema.safeParse(JSON.parse(text))`, which
+/// is `{ repos?: { path: non-empty string, name?: string }[] }` with extra keys dropped. A text
+/// `JSON.parse` rejects or a shape zod rejects is an empty registry, as in the TS (the next write
+/// overwrites it); only what the port cannot judge (a lone surrogate, a number past the grammar)
+/// is a [`Delegate`].
 fn parse(text: &str) -> Result<Vec<Entry>, Delegate> {
-    const SHAPE: Delegate = Delegate("registry shape not modeled");
-    let Some(JsValue::Object(root)) = js_json::parse(text) else {
-        return Err(SHAPE);
+    const UNMODELED: Delegate = Delegate("registry text not modeled");
+    let raw = match js_json::parse_checked(text) {
+        Ok(raw) => raw,
+        Err(js_json::ParseFailure::Invalid(_)) => return Ok(Vec::new()),
+        Err(js_json::ParseFailure::Unmodeled) => return Err(UNMODELED),
+    };
+    let JsValue::Object(root) = raw else {
+        return Ok(Vec::new());
     };
     let repos = match root.get("repos") {
         None | Some(JsValue::Undefined) => return Ok(Vec::new()),
         Some(JsValue::Array(repos)) => repos,
-        Some(_) => return Err(SHAPE),
+        Some(_) => return Ok(Vec::new()),
     };
     let mut out = Vec::new();
     for repo in repos {
         let JsValue::Object(entry) = repo else {
-            return Err(SHAPE);
+            return Ok(Vec::new());
         };
         let Some(JsValue::String(path)) = entry.get("path") else {
-            return Err(SHAPE);
+            return Ok(Vec::new());
         };
         let name = match entry.get("name") {
             None | Some(JsValue::Undefined) => None,
-            Some(JsValue::String(name)) => Some(name.to_rust().ok_or(SHAPE)?),
-            Some(_) => return Err(SHAPE),
+            Some(JsValue::String(name)) => Some(name.to_rust().ok_or(UNMODELED)?),
+            Some(_) => return Ok(Vec::new()),
         };
         match path.to_rust() {
             Some(path) if !path.is_empty() => out.push(Entry { path, name }),
-            _ => return Err(SHAPE),
+            Some(_) => return Ok(Vec::new()),
+            None => return Err(UNMODELED),
         }
     }
     Ok(out)

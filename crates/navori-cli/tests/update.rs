@@ -336,12 +336,9 @@ fn the_exit_code_of_refresh_is_the_commands_own() -> TestResult {
 // Covers: R5
 #[test]
 fn a_refresh_that_stops_unmodeled_after_the_install_step_exits_72() -> TestResult {
-    let w = World::new("refresh-delegates", CONFIG_EN, None)?;
-    // Conflict markers: `refresh` stops in every mode; update is past its install step, so 72.
-    fs::write(
-        w.repo.join("CLAUDE.md"),
-        "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",
-    )?;
+    // A BOM before the config: `refresh` stops in every mode (its raw `JSON.parse` does not strip
+    // it); update is past its install step, so 72.
+    let w = World::new("refresh-delegates", &format!("\u{feff}{CONFIG_EN}"), None)?;
     let registry = Registry::version(CURRENT)?;
     let run = w.run(
         &["update", "--yes", "--dry-run", "--config-only"],

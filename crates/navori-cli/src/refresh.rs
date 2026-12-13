@@ -261,9 +261,12 @@ fn gather(args: RefreshArgs, entry: &Command, host: &Host) -> Result<Prepared, O
             return Err(delegate());
         }
     }
-    // As `init`: markers are the TS's in every mode.
-    if !conflict_markers::scan(&args.cwd, &configured_engines(&config.data)).is_empty() {
-        return Err(delegate());
+    // As `init`: markers are refused (#1660) in every mode, before anything is written.
+    let conflicts = conflict_markers::scan(&args.cwd, &configured_engines(&config.data));
+    if !conflicts.is_empty() {
+        return Err(crate::render::refuse_conflicts(
+            "refresh", &config, false, &conflicts,
+        ));
     }
     let detected = detect_project(&args.cwd, &RealRunner, &host.env).map_err(|_| delegate())?;
     let workspaces = if has_workspaces(&raw) {

@@ -1255,10 +1255,13 @@ fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
     world.repo("mono", Some(CONFIG))?;
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 
-    // An unreadable or misshaped registry reads as empty in the TS, which then overwrites it.
+    // A corrupt or misshaped registry reads as empty, as in the TS: nothing to render.
     for text in ["not json", r#"{"repos":{}}"#] {
         world.set_registry(text)?;
-        world.assert_unmodeled(&["render", "--all"], &[])?;
+        let out = world.run(&["render", "--all"], &[])?;
+        assert_eq!(out.status.code(), Some(0), "{text}: {out:?}");
+        assert!(String::from_utf8(out.stdout)?.contains("No repos registered"));
+        assert_eq!(world.registry()?, text, "a preview writes nothing");
     }
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 

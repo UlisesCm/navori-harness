@@ -221,6 +221,9 @@ enum Prepared {
     Refused(&'static str),
     /// Exit 1 after printing these.
     Stop(Vec<Say>),
+    /// Managed files hold unresolved git conflict markers (#1660): refused (exit 1) before any
+    /// write, with the config the render would have used.
+    Conflicts(Box<Config>, Vec<conflict_markers::ConflictFile>),
     /// Run the plan.
     Ready(Box<Ready>),
 }
@@ -518,8 +521,10 @@ fn prepare(args: &InitArgs) -> Prepared {
     {
         return Prepared::Refused(reason);
     }
-    let Some((config, hook)) = admit_render(&run, &args.cwd) else {
-        return Prepared::Delegate;
+    let (config, hook) = match admit_render(&run, &args.cwd) {
+        Ok(admitted) => admitted,
+        Err(Some((config, conflicts))) => return Prepared::Conflicts(Box::new(config), conflicts),
+        Err(None) => return Prepared::Delegate,
     };
     Prepared::Ready(Box::new(Ready {
         run,
@@ -546,24 +551,33 @@ pub(crate) fn render_options() -> RenderOptions {
 /// What follows the config write in a fresh-mode run, decided before anything is written: the
 /// render must be one the native subset plans (root and workspaces, engines within the entry's,
 /// no conflict markers), and, under `--full`, the hook path must be a plain directory chain.
-/// `None` delegates. A coexist run renders nothing and needs neither.
-fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
-    let hook = admit_hook(run, cwd)?;
+/// `Err(None)` stops unmodeled; `Err(Some)` is a refusal over conflict markers. A coexist run
+/// renders nothing and needs neither.
+#[allow(
+    clippy::type_complexity,
+    reason = "the refusal carries the config and the files, the stop carries nothing"
+)]
+fn admit_render(
+    run: &Run,
+    cwd: &Path,
+) -> Result<Admitted, Option<(Config, Vec<conflict_markers::ConflictFile>)>> {
+    let hook = admit_hook(run, cwd).ok_or(None)?;
     if !run.steps.contains(&Step::Render) {
-        return Some((None, hook));
+        return Ok((None, hook));
     }
-    let config = config::read(run.config_text.as_bytes()).ok()?;
+    let config = config::read(run.config_text.as_bytes()).map_err(|_| None)?;
     let engines = configured_engines(&config.data);
     if engines.is_empty() || !engines.iter().all(|e| RENDER_ENGINES.contains(&e.as_str())) {
-        return None;
+        return Err(None);
     }
-    if !conflict_markers::scan(cwd, &engines).is_empty() {
-        return None;
+    let conflicts = conflict_markers::scan(cwd, &engines);
+    if !conflicts.is_empty() {
+        return Err(Some((config, conflicts)));
     }
     // The preview over the repo before the config exists: the render reads `navori.config.json`
     // only when it records `harnessVersion`, so the plan is the one the apply will make.
-    plan_render(&DiskView(cwd), &config, cwd, &render_options()).ok()?;
-    Some((Some(config), hook))
+    plan_render(&DiskView(cwd), &config, cwd, &render_options()).map_err(|_| None)?;
+    Ok((Some(config), hook))
 }
 
 /// The hook target when the plan has a `Hook` step: `Some(None)` without `.git`, `None`
@@ -724,6 +738,9 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     match prepare(&args) {
         Prepared::Delegate => Outcome::Unmodeled(CauseId::Init),
         Prepared::Refused(reason) => Outcome::Refused(hook_refusal(reason)),
+        Prepared::Conflicts(config, conflicts) => {
+            crate::render::refuse_conflicts("init", &config, false, &conflicts)
+        }
         Prepared::Stop(says) if emit(&says) => Outcome::Exit(ExitCode::FAILURE),
         Prepared::Stop(_) => Outcome::Unmodeled(CauseId::Init),
         Prepared::Ready(ready) => Outcome::Exit(commit(*ready)),

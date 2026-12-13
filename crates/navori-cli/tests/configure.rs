@@ -749,15 +749,11 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
     let out = fixture.run(&["configure", "migrate", "--all"])?;
     assert_eq!(out.status.code(), Some(0));
     assert!(!fixture.marker.exists());
-    // A corrupt registry, and an unreadable repo config, are the TS's too.
+    // A corrupt registry reads as empty, like the TS; an unreadable repo config still stops.
     fs::write(fixture.repo.join("home/.navori/registry.json"), "{ nope")?;
-    assert_eq!(
-        fixture
-            .run(&["configure", "migrate", "--all"])?
-            .status
-            .code(),
-        Some(69)
-    );
+    let empty = fixture.run(&["configure", "migrate", "--all"])?;
+    assert_eq!(empty.status.code(), Some(0), "{empty:?}");
+    assert!(text(empty.stdout)?.contains("0 repo(s)"));
     fixture.registry(&[(&good, None)])?;
     fs::write(good.join("navori.config.json"), "{ nope")?;
     assert_eq!(
