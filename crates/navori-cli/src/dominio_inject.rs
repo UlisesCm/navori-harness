@@ -28,7 +28,14 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
             .emit(),
         );
     }
-    if args.len() != 2 {
+    // `dominio inject` declares no flag: citty ignores long flags (and the value one takes) and
+    // positionals; a help request, a `--no-*`, a short flag or `--` is read by the TS.
+    if args[2..].iter().any(|a| {
+        let a = a.to_str().unwrap_or("-");
+        a == "--" || a == "--help" || a == "-h" || a.starts_with("--no-") || {
+            a.starts_with('-') && !a.starts_with("--")
+        }
+    }) {
         return None;
     }
     let cwd = std::env::current_dir()
@@ -37,6 +44,14 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         .into_string()
         .ok()?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    // `listWorkspaces()` moves a legacy `<name>.json` into its directory before it lists.
+    match navori_core::workspace::registry::migrate_legacy_all(
+        &mut navori_core::fs::RealFs::default(),
+        &env,
+    ) {
+        Ok(()) | Err(Stop::Throw) => {}
+        Err(Stop::Delegate(_)) => return None,
+    }
     match inject_text(&env, &cwd) {
         Ok(text) => {
             // A closed stdout is the TS's unhandled EPIPE too; nothing else is printed.

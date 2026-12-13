@@ -377,7 +377,14 @@ pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     let bytes = fs::read(&path).map_err(|_| Stop::Throw)?;
     let text = String::from_utf8(bytes).map_err(|_| Stop::Delegate("workspace is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let parsed = js_json::parse(text).ok_or(Stop::Delegate("workspace JSON outside the model"))?;
+    // `JSON.parse` throws on invalid text: the TS's `loadWorkspace` throws, a caller skips it.
+    let parsed = match js_json::parse_checked(text) {
+        Ok(parsed) => parsed,
+        Err(js_json::ParseFailure::Invalid(_)) => return Err(Stop::Throw),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return Err(Stop::Delegate("workspace JSON outside the model"));
+        }
+    };
     validate(&parsed)?.map(Some).ok_or(Stop::Throw)
 }
 
