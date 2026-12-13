@@ -214,6 +214,8 @@ function npmInstall(
     join(repo, "packaging", "npm", "lib", "launcher.js"),
     join(pkg, "lib", "launcher.js"),
   );
+  // The assembled package carries its own copy of the platform list next to the launcher.
+  copyFileSync(join(repo, "packaging", "platforms.json"), join(pkg, "lib", "platforms.json"));
   const binary = join(modules, PLATFORM_PACKAGE, "bin", "navori");
   if (withBinary) write(binary, `#!/bin/sh\n: '${MANIFEST}'\n`, 0o755);
   mkdirSync(join(modules, ".bin"), { recursive: true });
