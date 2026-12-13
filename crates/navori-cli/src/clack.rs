@@ -260,8 +260,57 @@ fn wrap_line(line: &str, columns: usize) -> Vec<String> {
 /// `wrapAnsi(text, columns, { hard: true, trim: false })`, split into rows. An embedded `\n`
 /// starts a new paragraph.
 pub(crate) fn wrap_ansi(text: &str, columns: usize) -> Vec<String> {
-    text.split('\n')
-        .flat_map(|line| wrap_line(line, columns))
+    carry_styles(
+        text.split('\n')
+            .flat_map(|line| wrap_line(line, columns))
+            .collect(),
+    )
+}
+
+/// The SGR code that closes the style `open` starts, for the styles picocolors writes.
+const fn sgr_close(open: u32) -> Option<u32> {
+    match open {
+        1 | 2 => Some(22),
+        3 => Some(23),
+        4 => Some(24),
+        7 => Some(27),
+        9 => Some(29),
+        30..=37 | 90..=97 => Some(39),
+        40..=47 | 100..=107 => Some(49),
+        _ => None,
+    }
+}
+
+/// wrap-ansi's escape carrying: a style still open at the end of a row is closed there and
+/// opened again at the start of the next one, so every row stands on its own.
+fn carry_styles(rows: Vec<String>) -> Vec<String> {
+    let last = rows.len().saturating_sub(1);
+    let mut active: Option<u32> = None;
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, row)| {
+            let mut out = active.map_or_else(String::new, |open| format!("\x1b[{open}m"));
+            out.push_str(&row);
+            let mut rest = row.as_str();
+            while let Some(at) = rest.find("\x1b[") {
+                let tail = &rest[at + 2..];
+                let Some(end) = tail.find('m') else { break };
+                if let Ok(code) = tail[..end].parse::<u32>() {
+                    if active.and_then(sgr_close) == Some(code) {
+                        active = None;
+                    } else if sgr_close(code).is_some() {
+                        active = Some(code);
+                    }
+                }
+                rest = &tail[end + 1..];
+            }
+            if index != last
+                && let Some(close) = active.and_then(sgr_close)
+            {
+                out.push_str(&format!("\x1b[{close}m"));
+            }
+            out
+        })
         .collect()
 }
 
@@ -454,6 +503,12 @@ mod tests {
         let rows = wrap_ansi("\x1b[2mabcd efgh\x1b[22m", 4);
         assert_eq!(rows.len(), 3, "{rows:?}");
         assert!(rows.iter().all(|row| visible_width(row) <= 4), "{rows:?}");
+    }
+
+    #[test]
+    fn wrap_ansi_closes_and_reopens_a_style_across_rows() {
+        let rows = wrap_ansi("\x1b[2maaaa bbbb cccc\x1b[22m", 9);
+        assert_eq!(rows, ["\x1b[2maaaa bbbb\x1b[22m", "\x1b[2m cccc\x1b[22m"]);
     }
 
     #[test]

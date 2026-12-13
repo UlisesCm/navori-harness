@@ -2,6 +2,11 @@
 //! origin, a `gh` stub on `PATH` and, where a terminal is needed, a pseudo-terminal from
 //! `script(1)`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::{Read as _, Write as _};

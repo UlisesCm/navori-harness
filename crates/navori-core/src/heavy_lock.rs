@@ -17,7 +17,7 @@
 //! `packages/cli/src/lib/primitives/heavy-lock.ts`; both speak this format.
 
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write as _};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
@@ -79,7 +79,7 @@ impl Drop for Guard {
             .and_then(|body| parse(&body))
             .is_some_and(|holder| holder.pid == self.pid);
         if ours {
-            let _ = fs::remove_file(&self.path);
+            let _ = crate::fs_write::remove_file(&self.path);
         }
     }
 }
@@ -134,7 +134,7 @@ pub fn acquire(cwd: &Path, job: &str, env: &Env, wait: &mut dyn FnMut(&Holder)) 
         return Acquired::Unlocked;
     }
     let outcome = acquire_staged(&lock, &tmp, me, var(env, HOLDER_VAR), wait);
-    let _ = fs::remove_file(&tmp);
+    let _ = crate::fs_write::remove_file(&tmp);
     outcome
 }
 
@@ -148,7 +148,7 @@ fn acquire_staged(
     let mut announced: Option<Holder> = None;
     let mut steals = 0_u32;
     loop {
-        match fs::hard_link(tmp, lock) {
+        match crate::fs_write::hard_link(tmp, lock) {
             Ok(()) => {
                 return Acquired::Held(Guard {
                     path: lock.to_path_buf(),
@@ -188,20 +188,20 @@ fn acquire_staged(
 /// to be a fresh holder that won the race.
 fn steal(lock: &Path, seen: &str, me: u32, n: u32) {
     let aside = lock.with_file_name(format!("{LOCK_FILE}.{me}.{n}.stale"));
-    if fs::rename(lock, &aside).is_err() {
+    if crate::fs_write::rename(lock, &aside).is_err() {
         return;
     }
     let renamed = fs::read_to_string(&aside).unwrap_or_default();
     if renamed != seen {
         // A fresh holder; if somebody took the lock meanwhile the link fails and we retry.
-        let _ = fs::hard_link(&aside, lock);
+        let _ = crate::fs_write::hard_link(&aside, lock);
     }
-    let _ = fs::remove_file(&aside);
+    let _ = crate::fs_write::remove_file(&aside);
 }
 
 /// Writes the staged body beside the lock.
 fn stage(tmp: &Path, body: &str) -> io::Result<()> {
-    let mut file = File::create(tmp)?;
+    let mut file = crate::fs_write::create(tmp)?;
     file.write_all(body.as_bytes())
 }
 

@@ -1,5 +1,14 @@
 //! Shared core of the navori Rust migration.
 
+// Test code builds its fixtures with `std::fs` directly; only shipped code goes through `fs_write`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )
+)]
+
 /// Internal prerelease of `navori-rust`, declared once in the workspace `Cargo.toml` (R25).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -26,6 +35,7 @@ pub mod content_identity;
 pub mod diagnose;
 pub mod diff;
 pub mod fs;
+pub mod fs_write;
 pub mod gate;
 pub mod handoff;
 pub mod heavy_lock;
@@ -52,8 +62,10 @@ pub mod state_files;
 pub mod state_root;
 pub mod sync;
 pub mod tools;
+pub mod v8_json;
 pub mod workspace;
 mod zod;
+pub mod zod_lite;
 
 /// Embedded managed assets as `(repo-relative path, bytes)`, sorted by path.
 pub mod assets {

@@ -76,6 +76,9 @@ export const SURFACE_GOLDEN = join(
   "cli-surface.golden.json",
 );
 export const MANIFEST_PATH = join(REPO_ROOT, "crates", "ported.json");
+
+/** The preservation config: its `retiredOracleCases` are never run. */
+const RETIRED_CONFIG = join(REPO_ROOT, "scripts", "js", "test-preservation.config.json");
 const DEV_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
 const DEV_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
 const CARGO_TOML = join(REPO_ROOT, "Cargo.toml");
@@ -193,6 +196,14 @@ export const RULES = [
  *   `@PARSE-ERROR@`. The label, the path or plugin id, every neighbouring line and the exit
  *   code stay compared. A message that spans lines leaves its tail visible, so a case whose
  *   corrupt file makes one fails instead of hiding it.
+ * - `config-invalid-detail`: the text of a `config-invalid` refusal of `render` is the zod issue list
+ *   (or V8's JSON message) on the TS side and the port's own sentence on the Rust side. BOTH
+ *   sides, stdout only: the `--json` value of `detail` after `"reason":"config-invalid"`, and in
+ *   text mode everything from the closing `└  ` line on, become `@CONFIG-INVALID@`. The intro,
+ *   the `reason`, the key order, the exit code and the tree stay compared.
+ * - `node-stack`: the TS ends in an uncaught `Error` whose V8 stack names its own `dist/` files.
+ *   TS side, stderr only: the `    at ...` frame lines and a trailing `Node.js vX` footer are
+ *   removed, so the `Error: <message>` line (the user-facing text) is still compared with Rust.
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
@@ -204,6 +215,9 @@ export const RULES = [
 export function maskSide(text, side, ctx, where) {
   if (side !== "rust" || ctx.selfCheck) {
     let out = text;
+    if (where.mask.includes("node-stack") && where.stream === "stderr") out = stripNodeStack(out);
+    if (where.mask.includes("config-invalid-detail") && where.stream === "stdout")
+      out = replaceConfigInvalidDetail(out);
     if (where.mask.includes("provenance") && where.stream === "stdout")
       out = replaceProvenance(out, ctx.tsCli);
     if (where.mask.includes("parse-error") && where.stream === "stdout")
@@ -213,6 +227,8 @@ export function maskSide(text, side, ctx, where) {
       : out;
   }
   let out = text;
+  if (where.mask.includes("config-invalid-detail") && where.stream === "stdout")
+    out = replaceConfigInvalidDetail(out);
   if (where.stream === "stderr") {
     const notice = `navori-rust: warning: delegating to TS navori ${ctx.tsVersion} at ${ctx.tsCli} (navori-rust is ${ctx.rustVersion})\n`;
     if (ctx.rustVersion !== ctx.tsVersion) out = out.replace(notice, "");
@@ -222,6 +238,33 @@ export function maskSide(text, side, ctx, where) {
   if (where.mask.includes("version") && where.stream === "stdout")
     out = replaceVersion(out, ctx.rustVersion);
   return out;
+}
+
+/**
+ * Drops V8 stack frames (`    at ...`) and the `Node.js vX` footer (with the blank line before
+ * it) from an uncaught-exception stderr, and the blank line the frames leave at the end; every
+ * other line is kept.
+ *
+ * @param {string} text
+ */
+export function stripNodeStack(text) {
+  return text
+    .replace(/^ +at .*\n/gm, "")
+    .replace(/\n*^Node\.js v[^\n]*\n?/gm, "\n")
+    .replace(/\n{2,}$/, "\n");
+}
+
+/** Placeholder for the text of a `config-invalid` refusal (see the `config-invalid-detail` mask). */
+export const CONFIG_INVALID_TOKEN = "@CONFIG-INVALID@";
+
+/** @param {string} text */
+export function replaceConfigInvalidDetail(text) {
+  return text
+    .replace(
+      /("reason":"config-invalid","detail":)"(?:[^"\\]|\\.)*"/g,
+      `$1"${CONFIG_INVALID_TOKEN}"`,
+    )
+    .replace(/^└ {2}[\s\S]*$/m, `└  ${CONFIG_INVALID_TOKEN}\n`);
 }
 
 /** Placeholder for the runtime's JSON parse-error message (see the `parse-error` mask). */
@@ -588,7 +631,6 @@ export function hermeticEnv(work, tsCli, binDir) {
     NODE_NO_WARNINGS: "1",
     NAVORI_NO_UPDATE_NOTIFIER: "1",
     NO_COLOR: "1",
-    NAVORI_TS_CLI: tsCli,
     TZ: "UTC",
     LC_ALL: "C",
   };
@@ -1139,7 +1181,7 @@ export function readAreaCases(dir) {
  * Cases to run: the hand-written ones plus one per entry of the CLI surface golden. A surface case
  * the manifest selects natively masks the Rust version (see {@link maskSide}).
  *
- * @param {{ casesDir?: string, goldenPath?: string, manifestPath?: string }} [paths]
+ * @param {{ casesDir?: string, goldenPath?: string, manifestPath?: string, retiredPath?: string }} [paths]
  * @returns {OracleCase[]}
  */
 export function loadCases(paths = {}) {
@@ -1153,12 +1195,17 @@ export function loadCases(paths = {}) {
     ...(selectsNative(manifest, c.args) ? { mask: ["version"] } : {}),
   }));
   const cliVersion = JSON.parse(readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8")).version;
+  const retired = new Set(
+    (JSON.parse(readFileSync(paths.retiredPath ?? RETIRED_CONFIG, "utf8")).retiredOracleCases ?? []).map(
+      (entry) => entry.id,
+    ),
+  );
   return [
     ...handWritten,
     ...surface,
     ...repoSpecCases(),
     ...antiRollbackCases(cliVersion),
-  ];
+  ].filter((c) => !retired.has(c.id));
 }
 
 /** `version` of the workspace package in the root `Cargo.toml`. */

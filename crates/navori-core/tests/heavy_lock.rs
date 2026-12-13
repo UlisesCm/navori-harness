@@ -1,5 +1,10 @@
 //! The machine-wide heavy-job lock (#1944) against real git repos in a tempdir. Nothing sleeps:
 //! the wait hook frees the lock, so a waiter's timing never decides a result.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use std::ffi::OsString;

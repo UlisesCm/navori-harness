@@ -14,6 +14,6 @@
     {"id": "preset:init-reserved", "fixture": "fresh-init", "args": ["preset", "init", "custom"], "native": true},
     {"id": "preset:init-invalid", "fixture": "claude-en", "args": ["preset", "init", "Bad_Id"], "native": true},
     {"id": "preset:init-exists", "fixture": "fresh-init", "files": {".navori/presets/web/keep": ""}, "args": ["preset", "init", "web"], "native": true},
-    {"id": "preset:init-bad-config-delegates", "fixture": "empty", "files": {"navori.config.json": "{"}, "mask": ["stderr"], "args": ["preset", "init", "x"]}
+    {"id": "preset:init-bad-config", "fixture": "empty", "files": {"navori.config.json": "{"}, "mask": ["stderr"], "args": ["preset", "init", "x"]}
   ]
 }

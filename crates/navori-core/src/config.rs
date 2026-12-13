@@ -77,6 +77,79 @@ pub fn read(bytes: &[u8]) -> Result<Config, Delegate> {
     Ok(Config { data, warnings })
 }
 
+/// Why [`read`] refuses `bytes`, in one Spanish phrase for a `config-invalid` refusal: invalid
+/// JSON, a retired key, or the first top-level field whose value fails the schema
+/// (`el campo \`engines\``). `None` when the config reads, or is not valid UTF-8.
+#[must_use]
+pub fn invalid_cause(bytes: &[u8]) -> Option<String> {
+    match read(bytes) {
+        Ok(_) | Err(Delegate::NotUtf8) => None,
+        Err(Delegate::Json) => Some("JSON inválido".to_owned()),
+        Err(Delegate::RetiredKeys) => {
+            let text = std::str::from_utf8(bytes).ok()?;
+            let raw = js_json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
+            Some(format!(
+                "clave retirada `{}`",
+                first_retired_key(&raw).unwrap_or_default()
+            ))
+        }
+        Err(Delegate::Schema) => {
+            let text = std::str::from_utf8(bytes).ok()?;
+            let raw = js_json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
+            Some(match schema::navori_config(&raw) {
+                Err(schema::Failed("(root)")) => "la raíz debe ser un objeto".to_owned(),
+                Err(schema::Failed(key)) => format!("el campo `{key}`"),
+                Ok(_) => "esquema inválido".to_owned(),
+            })
+        }
+    }
+}
+
+/// The zod issues (`path: message`) of a config whose only schema failure is `claudePlugins`: a
+/// key that is not `plugin@marketplace` ("Invalid key in record") or a value that is not a boolean.
+/// `None` when the config reads fine, fails for any other reason, or the failure is not entirely
+/// `claudePlugins`' (the rest of the config must validate without it).
+#[must_use]
+pub fn claude_plugins_issues(bytes: &[u8]) -> Option<Vec<String>> {
+    if !matches!(read(bytes), Err(Delegate::Schema)) {
+        return None;
+    }
+    let text = std::str::from_utf8(bytes).ok()?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let JsValue::Object(mut raw) = js_json::parse(text)? else {
+        return None;
+    };
+    let JsValue::Object(plugins) = raw.get("claudePlugins")?.clone() else {
+        return None;
+    };
+    let mut issues = Vec::new();
+    for (key, value) in plugins.entries() {
+        let name = key.to_rust()?;
+        let key_ok = schema::claude_plugin_id(key);
+        let value_issue = match value {
+            JsValue::Bool(_) => None,
+            JsValue::Undefined => Some("undefined"),
+            JsValue::Null => Some("null"),
+            JsValue::Number(_) => Some("number"),
+            JsValue::String(_) => Some("string"),
+            JsValue::Array(_) => Some("array"),
+            JsValue::Object(_) => Some("object"),
+        };
+        match (key_ok, value_issue) {
+            (true, None) => {}
+            (false, None) => issues.push(format!("claudePlugins.{name}: Invalid key in record")),
+            (true, Some(received)) => issues.push(format!(
+                "claudePlugins.{name}: Invalid input: expected boolean, received {received}"
+            )),
+            // zod's order and wording for a key and a value that both fail is not reproduced.
+            (false, Some(_)) => return None,
+        }
+    }
+    raw.remove("claudePlugins");
+    schema::navori_config(&JsValue::Object(raw)).ok()?;
+    (!issues.is_empty()).then_some(issues)
+}
+
 /// `schemaUrl("navori.config.v1.json")`, the `$schema` `writeConfig` stamps.
 pub const SCHEMA_URL: &str =
     "https://ulisescm.github.io/navori-harness/schema/navori.config.v1.json";
@@ -357,6 +430,22 @@ pub const RETIRED: &[Retired] = &[
 
 /// The three sections that share the agent-role keys (`CONFIG_ROLE_SECTIONS`).
 pub const ROLE_SECTIONS: [&str; 3] = ["harness", "models", "effort"];
+
+/// The first `section.key` [`has_retired_keys`] trips on, in the TS's scan order.
+fn first_retired_key(raw: &JsValue) -> Option<String> {
+    let JsValue::Object(root) = raw else {
+        return None;
+    };
+    ROLE_SECTIONS.iter().find_map(|section| {
+        let Some(JsValue::Object(values)) = root.get(section) else {
+            return None;
+        };
+        RETIRED
+            .iter()
+            .find(|r| r.only.is_none_or(|only| only == *section) && values.has(r.key))
+            .map(|r| format!("{section}.{}", r.key))
+    })
+}
 
 /// `checkRetiredConfigKeys` throws for any of these; the message is the TS's to print.
 fn has_retired_keys(raw: &JsValue) -> bool {
@@ -847,6 +936,7 @@ mod unknown_keys {
 /// `NavoriConfigSchema`, field by field, with zod 4 semantics.
 mod schema {
     use super::{JsObject, JsString, JsValue, is_js_whitespace, js_trim};
+    pub(super) use crate::zod::Failed;
     use crate::zod::{
         Invalid, Parsed, Shape, array_of, boolean, empty_array, kebab, non_empty,
         non_empty_strings, object, one_of, safe_integer_at_least, safe_rel_path, string, strings,
@@ -1165,7 +1255,7 @@ mod schema {
 
     /// `ClaudePluginIdSchema`: `/^[^@\s]+@[^@\s]+$/` over UTF-16 units (one `@`, both sides
     /// non-empty, no JS whitespace).
-    fn claude_plugin_id(key: &JsString) -> bool {
+    pub(super) fn claude_plugin_id(key: &JsString) -> bool {
         let units = key.units();
         let at = u16::from(b'@');
         let blank = |unit: &u16| char::from_u32(u32::from(*unit)).is_some_and(is_js_whitespace);
@@ -1258,7 +1348,7 @@ mod schema {
     }
 
     /// `NavoriConfigSchema.safeParse(raw).data`.
-    pub(super) fn navori_config(raw: &JsValue) -> Parsed {
+    pub(super) fn navori_config(raw: &JsValue) -> Result<JsValue, Failed> {
         Ok(Shape::new(raw)?
             .optional("$schema", string)?
             .required("name", kebab)?

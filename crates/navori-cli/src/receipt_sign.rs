@@ -35,13 +35,19 @@ const CHECK_STRINGS: &[&str] = &["feature", "target", "dir", "cwd"];
 /// `receipt sign`.
 #[must_use]
 pub fn run_sign(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args, Action::Sign))
+    crate::outcome_or(
+        run(call.args, Action::Sign),
+        crate::cause::CauseId::ReceiptSign,
+    )
 }
 
 /// `receipt check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args, Action::Check))
+    crate::outcome_or(
+        run(call.args, Action::Check),
+        crate::cause::CauseId::ReceiptSign,
+    )
 }
 
 fn run(args: &[OsString], action: Action) -> Option<ExitCode> {

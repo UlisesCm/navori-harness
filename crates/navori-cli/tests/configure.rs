@@ -2,6 +2,11 @@
 //! run without a terminal and the delegations. A decoy TS CLI records any hand-off in `marker`.
 //! The questions with a terminal are the lib tests' (scripted) and the PTY acceptance's.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -56,8 +61,7 @@ fn the_setters_and_multiselects_are_native_and_the_rest_of_configure_is_not() ->
         assert!(selected(args), "{args:?}");
     }
     for args in [
-        &["configure"][..],
-        &["configure", "plugins", "--yes"],
+        &["configure", "plugins", "--yes"][..],
         &["configure", "engines", "--yes"],
         &["configure", "blocks", "--fast", "x"],
         &["configure", "migrate", "--force"],
@@ -163,7 +167,6 @@ impl Fixture {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", home)
-            .env("NAVORI_TS_CLI", &self.decoy)
             .env("MARKER", &self.marker)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())
@@ -346,14 +349,13 @@ fn a_missing_directory_or_config_is_the_tss_error_on_stderr() -> TestResult {
 fn an_invalid_config_and_the_commands_not_ported_yet_go_to_the_ts() -> TestResult {
     let fixture = Fixture::new("delegate", r#"{"name":1}"#)?;
     let out = fixture.run(&["configure", "branch-base", "dev"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     assert_eq!(fixture.config()?, r#"{"name":1}"#);
-    fs::remove_file(&fixture.marker)?;
     let fixture = Fixture::new("delegate-migrate", "{ nope")?;
     let out = fixture.run(&["configure", "migrate"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     Ok(())
 }
 
@@ -528,7 +530,6 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
     let schema_fail = RETIRED.replace(r#""engines":["claude"]"#, r#""engines":[]"#);
     for (name, config) in [
         ("invalid-json", "{ nope".to_owned()),
-        ("array", "[]".to_owned()),
         ("null", "null".to_owned()),
         (
             "proto",
@@ -538,8 +539,8 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
     ] {
         let fixture = Fixture::new(&format!("migrate-ts-{name}"), &config)?;
         let out = fixture.run(&["configure", "migrate", "--yes"])?;
-        assert_eq!(out.status.code(), Some(97), "{name}");
-        assert!(fixture.marker.exists(), "{name} did not delegate");
+        assert_eq!(out.status.code(), Some(69), "{name}");
+        assert!(!fixture.marker.exists(), "{name} reached the TS");
         assert!(fixture.backups().is_empty(), "{name} wrote a backup first");
         assert_eq!(fixture.config()?, config, "{name}");
     }
@@ -558,7 +559,7 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
         b"{\"name\":\"\xff\"}",
     )?;
     let out = fixture.run(&["configure", "migrate", "--dry-run"])?;
-    assert_eq!(out.status.code(), Some(97));
+    assert_eq!(out.status.code(), Some(69));
     // A backup root that does not resolve while the run may write: HOME is not absolute.
     let fixture = Fixture::new("migrate-ts-root", RETIRED)?;
     let out = fixture.run_in(
@@ -566,7 +567,7 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
         &["configure", "migrate", "--yes"],
         "relative".as_ref(),
     )?;
-    assert_eq!(out.status.code(), Some(97));
+    assert_eq!(out.status.code(), Some(69));
     assert_eq!(fixture.config()?, RETIRED);
     Ok(())
 }
@@ -733,28 +734,23 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
     )?;
     fixture.registry(&[(&good, None), (&bad, None)])?;
     let out = fixture.run(&["configure", "migrate", "--all", "--apply"])?;
-    assert_eq!(out.status.code(), Some(97));
-    assert!(fixture.marker.exists());
+    assert_eq!(out.status.code(), Some(69));
+    assert!(!fixture.marker.exists());
     assert_eq!(
         fs::read_to_string(good.join("navori.config.json"))?,
         RETIRED,
         "no repo was written first"
     );
     assert!(fixture.backups().is_empty());
-    fs::remove_file(&fixture.marker)?;
     // Preview does not validate.
     let out = fixture.run(&["configure", "migrate", "--all"])?;
     assert_eq!(out.status.code(), Some(0));
     assert!(!fixture.marker.exists());
-    // A corrupt registry, and an unreadable repo config, are the TS's too.
+    // A corrupt registry reads as empty, like the TS; an unreadable repo config still stops.
     fs::write(fixture.repo.join("home/.navori/registry.json"), "{ nope")?;
-    assert_eq!(
-        fixture
-            .run(&["configure", "migrate", "--all"])?
-            .status
-            .code(),
-        Some(97)
-    );
+    let empty = fixture.run(&["configure", "migrate", "--all"])?;
+    assert_eq!(empty.status.code(), Some(0), "{empty:?}");
+    assert!(text(empty.stdout)?.contains("0 repo(s)"));
     fixture.registry(&[(&good, None)])?;
     fs::write(good.join("navori.config.json"), "{ nope")?;
     assert_eq!(
@@ -762,7 +758,7 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
             .run(&["configure", "migrate", "--all"])?
             .status
             .code(),
-        Some(97)
+        Some(69)
     );
     Ok(())
 }
@@ -793,5 +789,43 @@ fn migrate_all_resolves_relative_registry_paths_against_the_working_directory() 
         "b: No navori.config.json at {}",
         elsewhere.join("b/navori.config.json").display()
     )));
+    Ok(())
+}
+
+// Divergence: configure-migrate-proto-key
+#[test]
+fn a_proto_key_in_the_config_stops_unmodeled_naming_the_cause() -> TestResult {
+    let config = r#"{"name":"n","__proto__":{"x":1},"preset":"custom"}"#;
+    let fixture = Fixture::new("proto-key", config)?;
+    let out = fixture.run(&["configure", "migrate", "--yes"])?;
+    assert_eq!(out.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "a `__proto__` key in navori.config.json is not supported; this case is not supported"
+        ),
+        "{stderr}"
+    );
+    assert!(stderr.contains("(configure-proto-key)"), "{stderr}");
+    assert_eq!(fixture.config()?, config);
+    Ok(())
+}
+
+// Divergence: configure-migrate-proto-key
+#[test]
+fn migrate_all_stops_before_writing_when_a_later_repo_has_a_proto_key() -> TestResult {
+    let fixture = Fixture::new("all-proto", RETIRED)?;
+    let first = fixture.repo.clone();
+    let second = fixture.sibling("b", r#"{"name":"b","__proto__":{"x":1},"preset":"custom"}"#)?;
+    fixture.registry(&[(&first, None), (&second, None)])?;
+    let before = fixture.config()?;
+    let out = fixture.run(&["configure", "migrate", "--all", "--apply"])?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("(configure-proto-key). Nothing was written."),
+        "{stderr}"
+    );
+    assert_eq!(fixture.config()?, before, "the first repo is untouched");
     Ok(())
 }

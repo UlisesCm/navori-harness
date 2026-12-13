@@ -47,15 +47,41 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
-  # Windows port, step 0 (solution_windows, PR W0): a compile-only report, NOT a required check
-  # (`continue-on-error`; never add it to a branch-protection list). It prints how many errors
-  # `cargo check` finds so the count can only go down while the call sites move into `platform/`.
+  # Windows port, report-only (solution_windows, W-pre P1): NOT a required check
+  # (`continue-on-error`; never add it to a branch-protection list until W-main makes it blocking).
+  # It prints how many errors `cargo check` finds so the count can only go down while the call
+  # sites move into `platform/`, and the eol state of the index and the working tree.
   windows:
     runs-on: windows-latest
     continue-on-error: true
+    timeout-minutes: 60
     steps:
+      # autocrlf off first: the eol report must see the bytes git stores, not a converted checkout.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-windows-
       - run: rustup show active-toolchain
+      - name: eol report
+        shell: bash
+        run: |
+          node scripts/js/check-eol.mjs | tee eol.log
+          {
+            echo "### windows eol report"
+            echo '```'
+            head -n 40 eol.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: cargo check (error count)
         shell: bash
         run: |
@@ -64,10 +90,10 @@ jobs:
           status=$?
           errors=$(grep -c '^error' check.log)
           echo "windows cargo check: exit ${status}, ${errors} error lines"
-          echo "windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
+          echo "### windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
           tail -n 40 check.log
-          # Report-only until PR W migrates the remaining sites: a red check here would read as a
-          # regression on every PR. PR W ends with `exit "$status"` and drops continue-on-error.
+          # Report-only until W-main migrates the remaining sites: a red check here would read as a
+          # regression on every PR. W-main ends with `exit "$status"` and drops continue-on-error.
           exit 0
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,

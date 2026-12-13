@@ -35,6 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use navori_core::backup::{backup_root, local_now, timestamp};
 use navori_core::codex_trust_edit::{TrustTarget, plan_trust_edit, project_codex_hooks_match};
 use navori_core::config;
+use navori_core::fs_write::{self, OpenWrite};
 use navori_core::i18n::CodexTrust;
 use navori_core::js_json::JsValue;
 use navori_core::render::codex_hooks::{ResolvedCodexHook, resolve_codex_hooks};
@@ -176,10 +177,10 @@ const ROOT: CliCommand = CliCommand {
 
 /// The manifest row of a `codex` command. [`crate::run`] answers the group before the manifest, so
 /// this is reached only through [`crate::dispatch_or_delegate`] (`update`'s in-process `refresh`),
-/// which never selects `codex`.
+/// which never selects `codex`; a row selected by mistake stops as unmodeled.
 #[must_use]
 pub fn run_listed(_call: &crate::NativeCall<'_>) -> crate::Outcome {
-    crate::Outcome::Delegate
+    crate::Outcome::Unmodeled(crate::cause::CauseId::CodexGroup)
 }
 
 fn usage(target: UsageTarget<'_>, color: bool, error: Option<String>) -> ExitCode {
@@ -611,7 +612,7 @@ fn trust(yes: bool, cwd: &Path, env: &Env, ask: &mut dyn Ask, clack: &mut Clack)
 /// Copies the file about to be replaced to `backup_path` (kept mode, never over another file).
 /// Nothing is copied when the file did not exist; the path is reported all the same.
 fn back_up(root: &Path, backup_path: &Path, shown: &Snapshot) -> std::io::Result<()> {
-    fs::create_dir_all(root)?;
+    fs_write::create_dir_all(root)?;
     if !shown.exists {
         return Ok(());
     }
@@ -619,13 +620,15 @@ fn back_up(root: &Path, backup_path: &Path, shown: &Snapshot) -> std::io::Result
         .write(true)
         .create_new(true)
         .mode(shown.mode)
-        .open(backup_path)?;
+        .open_write(backup_path)?;
     let result = file
         .write_all(&shown.bytes)
-        .and_then(|()| file.set_permissions(fs::Permissions::from_mode(shown.mode)))
+        .and_then(|()| {
+            fs_write::set_permissions(backup_path, fs::Permissions::from_mode(shown.mode))
+        })
         .and_then(|()| file.sync_all());
     if result.is_err() {
-        let _ = fs::remove_file(backup_path);
+        let _ = fs_write::remove_file(backup_path);
     }
     result
 }
@@ -647,7 +650,7 @@ fn write_through(shown: &Snapshot, text: &str, before_rename: &dyn Fn()) -> Resu
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .ok_or_else(|| WriteError::Failed("no parent directory".to_owned()))?;
-    fs::create_dir_all(parent).map_err(failed)?;
+    fs_write::create_dir_all(parent).map_err(failed)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
@@ -659,11 +662,10 @@ fn write_through(shown: &Snapshot, text: &str, before_rename: &dyn Fn()) -> Resu
             .write(true)
             .create_new(true)
             .mode(shown.mode)
-            .open(&tmp)
+            .open_write(&tmp)
             .map_err(failed)?;
         file.write_all(text.as_bytes()).map_err(failed)?;
-        file.set_permissions(fs::Permissions::from_mode(shown.mode))
-            .map_err(failed)?;
+        fs_write::set_permissions(&tmp, fs::Permissions::from_mode(shown.mode)).map_err(failed)?;
         file.sync_all().map_err(failed)?;
         drop(file);
         before_rename();
@@ -672,10 +674,10 @@ fn write_through(shown: &Snapshot, text: &str, before_rename: &dyn Fn()) -> Resu
             Ok(_) => return Err(WriteError::Changed),
             Err(reason) => return Err(WriteError::Failed(reason)),
         }
-        fs::rename(&tmp, &shown.path).map_err(failed)
+        fs_write::rename(&tmp, &shown.path).map_err(failed)
     })();
     if staged.is_err() {
-        let _ = fs::remove_file(&tmp);
+        let _ = fs_write::remove_file(&tmp);
         return staged;
     }
     // Best effort: make the rename durable.

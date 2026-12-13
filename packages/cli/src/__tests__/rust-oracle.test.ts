@@ -714,6 +714,77 @@ describe("rust oracle", () => {
     expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
+  describe("máscara config-invalid-detail (texto de un config-invalid de render)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stdout" as const, mask: ["config-invalid-detail"] };
+    const json = (detail: string): string =>
+      `${JSON.stringify({ command: "render", ok: false, reason: "config-invalid", detail })}\n`;
+    const human = (detail: string): string => `┌  navori render\n└  ${detail}\n\n`;
+
+    it("iguala solo el detalle, en JSON y en texto, en los dos lados", () => {
+      const ts = 'Validation failed for /w/navori.config.json\n  - engines: Too small "x"';
+      const rust = "/w/navori.config.json no es una configuración válida de navori.";
+      for (const make of [json, human]) {
+        expect(oracle.maskSide(make(ts), "ts", ctx, where)).toBe(
+          oracle.maskSide(make(rust), "rust", ctx, where),
+        );
+      }
+      expect(oracle.maskSide(human(ts), "ts", ctx, where)).toContain("┌  navori render\n");
+    });
+
+    it("deja a la vista otro reason, otro orden de claves y el stderr", () => {
+      const other = `${JSON.stringify({ command: "render", ok: false, reason: "config-missing", detail: "x" })}\n`;
+      expect(oracle.maskSide(other, "ts", ctx, where)).toBe(other);
+      const swapped = `${JSON.stringify({ command: "render", reason: "config-invalid", ok: false, detail: "x" })}\n`;
+      expect(oracle.maskSide(swapped, "ts", ctx, where)).toBe(swapped);
+      expect(oracle.maskSide(json("x"), "ts", ctx, { ...where, stream: "stderr" })).toBe(json("x"));
+    });
+  });
+
+  describe("máscara node-stack (pila V8 de una excepción no capturada)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stderr" as const, mask: ["node-stack"] };
+    const stack =
+      "Error: Pi resource parent is a symlink: .pi\n    at preparePiEngine (file:///w/dist/index.js:1:2)\n    at async main (file:///w/dist/index.js:3:4)\n\nNode.js v22.1.0\n";
+
+    it("quita solo las líneas `at` y el pie de Node en el lado TS", () => {
+      expect(oracle.maskSide(stack, "ts", ctx, where)).toBe(
+        "Error: Pi resource parent is a symlink: .pi\n",
+      );
+      expect(oracle.maskSide("Error: a\nsecond line\n", "ts", ctx, where)).toBe(
+        "Error: a\nsecond line\n",
+      );
+    });
+
+    it("no toca el lado Rust, ni stdout, y un mensaje distinto sigue siendo diferencia", () => {
+      expect(oracle.maskSide(stack, "rust", ctx, where)).toBe(stack);
+      expect(oracle.maskSide(stack, "ts", ctx, { ...where, stream: "stdout" })).toBe(stack);
+      const out = (
+        text: string,
+      ): { status: number; signal: null; stdout: Buffer; stderr: Buffer; trees: object } => ({
+        status: 1,
+        signal: null,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.from(text),
+        trees: {},
+      });
+      const same = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: Pi resource parent is a symlink: .pi\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(same).toEqual([]);
+      const other = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: another\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(other.map((d: { kind: string }) => d.kind)).toEqual(["stderr"]);
+    });
+  });
+
   // Covers: R8
   describe("máscara parse-error (mensaje de error de parseo JSON)", () => {
     const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
@@ -822,7 +893,8 @@ describe("rust oracle", () => {
         if (!existsSync(configPath)) continue;
         // The fixtures of the `spec`, `master`, `handoff` and `gate` (`gate-symlink`) commands exist to exercise those
         // commands: they carry a config because every command reads one, not to cover `render`.
-        if (/^(spec|master|chk|handoff|gate)-/.test(fixture)) continue;
+        // `pi-symlink-*` exist only for the `render` refusal of a symlinked Pi parent.
+        if (/^(spec|master|chk|handoff|gate|pi-symlink)-/.test(fixture)) continue;
         const config = JSON.parse(readFileSync(configPath, "utf8")) as {
           engines?: string[];
           language?: string;
@@ -1231,7 +1303,10 @@ describe("rust oracle", () => {
       readFileSync(resolve(here, "fixtures", "cli-surface.golden.json"), "utf8"),
     ) as { cases: Array<{ args: string[] }> };
     const surface = cases.filter((c) => c.id.startsWith("surface:"));
-    expect(surface.map((c) => c.args)).toEqual(golden.cases.map((c) => c.args));
+    // minus the entries retired in `retiredOracleCases` (the TS rejects them, Rust stops unmodeled)
+    expect(surface.map((c) => c.args)).toEqual(
+      golden.cases.filter((c) => c.args.join("_") !== "no-such-command").map((c) => c.args),
+    );
     // natively ported commands mask the Rust version; delegated ones mask nothing
     expect(surface.find((c) => c.id === "surface:--version")?.mask).toEqual(["version"]);
     expect(surface.find((c) => c.id === "surface:init_--help")?.mask).toBeUndefined();

@@ -15,6 +15,7 @@
 //! a render the native subset cannot plan prints a notice and ends like a render that logged an
 //! error, instead of delegating after the intro (`init-wizard-render-unmodeled`).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, IsTerminal as _, Write};
 use std::path::PathBuf;
@@ -97,6 +98,8 @@ pub(crate) struct Gathered {
 pub(crate) enum Prepared {
     /// The TS runs it; nothing was printed or written (but for the idempotent legacy migration).
     Delegate,
+    /// The pre-commit hook path cannot be written: a refusal (exit 1) before anything is written.
+    Refused(&'static str),
     /// Exit 1 after printing these.
     Stop(Vec<Say>),
     /// Walk the wizard.
@@ -254,7 +257,7 @@ pub(crate) fn gather(args: &InitArgs) -> Prepared {
     }
     let hook = match plan_hook(&args.cwd) {
         HookTarget::NoGit => None,
-        HookTarget::Delegate(_) => return Prepared::Delegate,
+        HookTarget::Delegate(reason) => return Prepared::Refused(reason),
         HookTarget::Path { path, rel } => Some((path, rel)),
     };
     // `registerRepoSafe`: a registry the TS would overwrite, or one the port cannot sort, is the
@@ -1136,9 +1139,10 @@ pub(crate) fn drive(g: &Gathered, ask: &mut dyn Ask, out: &mut Sink<'_>) -> Exit
 /// The interactive `init`.
 pub(crate) fn run(args: &InitArgs) -> Outcome {
     match gather(args) {
-        Prepared::Delegate => Outcome::Delegate,
+        Prepared::Delegate => Outcome::Unmodeled(CauseId::InitWizard),
+        Prepared::Refused(reason) => Outcome::Refused(crate::init::hook_refusal(reason)),
         Prepared::Stop(says) if emit(&says) => Outcome::Exit(ExitCode::FAILURE),
-        Prepared::Stop(_) => Outcome::Delegate,
+        Prepared::Stop(_) => Outcome::Unmodeled(CauseId::InitWizard),
         Prepared::Ready(g) => {
             // R4, before the intro: a pipe is never read (divergence `init-wizard-no-tty`).
             if ensure_interactive(io::stdin().is_terminal(), io::stdout().is_terminal()).is_err() {

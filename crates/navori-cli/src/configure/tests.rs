@@ -835,3 +835,17 @@ fn migrate_a_changed_file_after_the_plan_is_an_error_and_nothing_is_written() {
     );
     assert_eq!(world.config(), "changed");
 }
+
+// Covers: R5
+#[test]
+fn migrate_reads_a_top_level_non_object_as_a_clean_config_and_writes_nothing() {
+    for text in ["[]\n", "\"x\"\n", "7\n", "true\n"] {
+        let world = migrate_world("non-object", text);
+        let out = world
+            .run(&["--yes"], &mut Scripted::new(vec![]))
+            .expect("native");
+        assert_eq!(out.code, 0, "{text}: {}", out.stdout);
+        assert_eq!(world.config(), text, "the config is untouched");
+        assert_eq!(world.backups(), 0, "{text}");
+    }
+}

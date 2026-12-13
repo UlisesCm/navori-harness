@@ -1,0 +1,8 @@
+{
+  "name": "navori-os-field-probe",
+  "version": "0.0.0",
+  "description": "Fixture for windows-npm-os.yml: a package whose os field excludes win32. Never published.",
+  "private": true,
+  "os": ["darwin", "linux"],
+  "bin": { "navori-os-field-probe": "bin.js" }
+}

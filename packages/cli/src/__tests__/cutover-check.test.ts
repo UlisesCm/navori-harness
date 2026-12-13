@@ -81,6 +81,7 @@ interface PostCutover {
 }
 interface Areas {
   PERMANENT_DELEGATION: Delegation[];
+  RETIRED_COMMANDS: Delegation[];
   permanentlyDelegated: (path: string[], flag?: string, list?: Delegation[]) => boolean;
   validateDelegation: (list: Delegation[]) => void;
   PERMANENT_SHELL_HOOKS: ShellHook[];
@@ -241,7 +242,7 @@ describe("cutover-check (spec 0062 T8)", () => {
     for (const path of ["sync", "remove"]) {
       const entry = manifest.commands.find((c) => c.path.join(" ") === path);
       expect(entry?.requires).toBeUndefined();
-      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      expect(areas.RETIRED_COMMANDS.some((e) => e.path.join(" ") === path)).toBe(false);
     }
     const sync = manifest.commands.find((c) => c.path.join(" ") === "sync");
     expect(sync?.flags).toEqual(expect.arrayContaining(["interactive", "workspace"]));
@@ -533,8 +534,8 @@ describe("cutover-check (spec 0062 T8)", () => {
 
   // Covers: R20
   it("la lista de delegación permanente declara los subcomandos v1 de master y los grupos congelados de E3 como subárboles, master check por bandera, y cada entrada lleva motivo", () => {
-    for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
-    expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
+    for (const entry of areas.RETIRED_COMMANDS) expect(entry.reason.trim()).not.toBe("");
+    expect(areas.RETIRED_COMMANDS.map((e) => e.path.join(" "))).toEqual([
       ...MASTER_RETIRED.map((name) => `master ${name}`),
       "master check",
       "codex evaluation",
@@ -547,16 +548,18 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "audit",
       "registry",
+      "tools rust-shadow",
     ]);
     const byFlag = ["master check"];
-    for (const entry of areas.PERMANENT_DELEGATION.filter(
-      (e) => !byFlag.includes(e.path.join(" ")),
-    ))
+    for (const entry of areas.RETIRED_COMMANDS.filter((e) => !byFlag.includes(e.path.join(" "))))
       expect(entry.subtree).toBe(true);
-    expect(
-      areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === "master check")?.flags,
-    ).toEqual(["stage", "part", "fit", "json"]);
-    expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
+    expect(areas.RETIRED_COMMANDS.find((e) => e.path.join(" ") === "master check")?.flags).toEqual([
+      "stage",
+      "part",
+      "fit",
+      "json",
+    ]);
+    expect(() => areas.validateDelegation(areas.RETIRED_COMMANDS)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
     expect(areas.permanentlyDelegated(["codex", "profile"], "yes")).toBe(true);
@@ -586,12 +589,18 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.permanentlyDelegated(["doctor", "fix"], "json")).toBe(false);
   });
 
+  // Covers: R20
+  it("ningún comando delega en el TS: las listas permanente y transitoria de comandos están vacías", () => {
+    expect(areas.PERMANENT_DELEGATION).toEqual([]);
+    expect(areas.TRANSITIONAL_DELEGATION.commands).toEqual([]);
+  });
+
   // Covers: R20 (T24)
   it("ningún prompt queda delegado en tiempo de ejecución: restore, remove y sync ya preguntan nativo (0067)", () => {
-    expect(areas.PERMANENT_DELEGATION.some((e) => e.unless !== undefined)).toBe(false);
+    expect(areas.RETIRED_COMMANDS.some((e) => e.unless !== undefined)).toBe(false);
     // backup restore, migrations restore, remove and sync left the list: neither delegated nor `unless`
     for (const path of ["backup restore", "migrations restore", "remove", "sync"]) {
-      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      expect(areas.RETIRED_COMMANDS.some((e) => e.path.join(" ") === path)).toBe(false);
       for (const flag of [undefined, "yes", "cwd"]) {
         expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);
       }

@@ -76,7 +76,7 @@ pub fn snapshot_supported(repo: &Path, label: &str) -> bool {
 fn copy_recursive(src: &Path, dest: &Path, skip: &[&str]) -> io::Result<()> {
     let meta = fs::metadata(src)?;
     if meta.is_dir() {
-        fs::create_dir_all(dest)?;
+        crate::fs_write::create_dir_all(dest)?;
         for entry in fs::read_dir(src)? {
             let name = entry?.file_name();
             if skip.iter().any(|s| name == *s) {
@@ -86,9 +86,9 @@ fn copy_recursive(src: &Path, dest: &Path, skip: &[&str]) -> io::Result<()> {
         }
     } else if meta.is_file() {
         if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
+            crate::fs_write::create_dir_all(parent)?;
         }
-        fs::copy(src, dest)?;
+        crate::fs_write::copy(src, dest)?;
     }
     Ok(())
 }
@@ -105,7 +105,7 @@ pub fn create_snapshot(home: &Path, repo: &Path, label: &str, stamp: &str) -> io
         .join("migrations")
         .join(stamp)
         .join(label);
-    fs::create_dir_all(&dir)?;
+    crate::fs_write::create_dir_all(&dir)?;
     let mut moved = Vec::new();
     for rel in REPLACE_PATHS {
         let src = repo.join(rel);
@@ -137,8 +137,8 @@ pub fn remove_originals(repo: &Path, moved: &[String]) -> io::Result<()> {
         }
         let result = match fs::symlink_metadata(&target) {
             Ok(meta) if meta.is_dir() && rel == ".claude" => remove_claude(&target),
-            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&target),
-            Ok(_) => fs::remove_file(&target),
+            Ok(meta) if meta.is_dir() => crate::fs_write::remove_dir_all(&target),
+            Ok(_) => crate::fs_write::remove_file(&target),
             Err(error) => Err(error),
         };
         match result {
@@ -161,10 +161,14 @@ fn remove_claude(dir: &Path) -> io::Result<()> {
         }
         let path = entry.path();
         if fs::symlink_metadata(&path)?.is_dir() {
-            fs::remove_dir_all(&path)?;
+            crate::fs_write::remove_dir_all(&path)?;
         } else {
-            fs::remove_file(&path)?;
+            crate::fs_write::remove_file(&path)?;
         }
     }
-    if kept { Ok(()) } else { fs::remove_dir(dir) }
+    if kept {
+        Ok(())
+    } else {
+        crate::fs_write::remove_dir(dir)
+    }
 }

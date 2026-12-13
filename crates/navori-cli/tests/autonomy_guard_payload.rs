@@ -3,6 +3,11 @@
 //! (the sed lane cannot decode `\u001b`), for every `permission_mode`, and both skip an empty or
 //! absent command. The native side runs under a really probed profile (no jq, no node on `PATH`).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use navori_cli::hook_facts::{PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR, collect};
 use navori_hooks::hooks::autonomy_guard::{self as hook, Host};
 use navori_hooks::runner::{Engine, Verdict};

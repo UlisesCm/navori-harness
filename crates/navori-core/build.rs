@@ -2,6 +2,7 @@
 //! `include_bytes!` table (the same roots as `bundled-assets.ts`), and exports the TS CLI version
 //! as `NAVORI_TS_CLI_VERSION` (spec 0058 D20).
 
+#![allow(clippy::disallowed_methods, reason = "build script, not shipped code")]
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;

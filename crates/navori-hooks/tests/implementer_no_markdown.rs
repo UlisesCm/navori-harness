@@ -301,7 +301,7 @@ fn answer(result: Result<navori_hooks::runner::Evaluation, Failure>, engine: Eng
                     hook: "implementer-no-markdown",
                     gating: true,
                 },
-                &mut std::io::empty(),
+                &mut &br#"{"permission_mode":"default"}"#[..],
                 || Ok(true),
                 |_| Err(failure),
             );

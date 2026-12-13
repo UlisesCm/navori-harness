@@ -1,14 +1,13 @@
 //! Port of the read side of `lib/workspace/dominio.ts` and `dominio-inject.ts` (spec 0059 D34):
 //! the entries of a workspace's Dominio and the index `dominio inject` prints.
 
-use std::cmp::Ordering;
 use std::fs;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
 use super::registry::{self, Stop};
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::compare_approximate;
 use crate::js_re::ws;
 use crate::posix::js_trim;
 use crate::process::Env;
@@ -153,7 +152,8 @@ pub fn parse_entry(id: &str, raw: &str) -> Result<Entry, Stop> {
 }
 
 /// `listEntries(ws)`: canonical, then deprecated, then superseded, by title within. Titles are
-/// ordered by `localeCompare`; only the shape [`compare_ascii`] models is native.
+/// ordered by `localeCompare`, approximated by [`compare_approximate`] (ICU root, no locale
+/// tailoring: same root cause as the `scan-locale-collation` divergence).
 ///
 /// # Errors
 /// [`Stop::Throw`] when the Dominio directory cannot be read; [`Stop::Delegate`] for a title
@@ -189,22 +189,11 @@ pub fn list_entries(env: &Env, workspace: &str) -> Result<Vec<Entry>, Stop> {
         out.push(read_entry(id, &full)?);
     }
     // `rank[a] - rank[b] || a.title.localeCompare(b.title)`: titles are compared only on a tie.
-    let modeled = default_locale_modeled(env);
-    let mut unmodeled = false;
     out.sort_by(|a, b| {
-        a.status.cmp(&b.status).then_with(|| {
-            modeled
-                .then(|| compare_ascii(&a.title, &b.title))
-                .flatten()
-                .unwrap_or_else(|| {
-                    unmodeled = true;
-                    Ordering::Equal
-                })
-        })
+        a.status
+            .cmp(&b.status)
+            .then_with(|| compare_approximate(&a.title, &b.title))
     });
-    if unmodeled {
-        return Err(Stop::Delegate("title order outside the modeled collation"));
-    }
     Ok(out)
 }
 

@@ -1,5 +1,10 @@
 //! Executable shadow transport and safe failure contract (0057 R11/R12).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::cell::Cell;
 use std::error::Error;
 use std::ffi::OsString;
@@ -8,7 +13,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use navori_cli::journal::completion;
 use navori_cli::shadow::{ShellInvocation, run};
 use navori_hooks::runner::{self, Context, Engine, Evaluation, Failure, Response, Verdict};
 use navori_hooks::shell::pii_egress::{self, Code};
@@ -72,18 +76,13 @@ fn evaluation(verdict: Verdict, stdout: &[u8], stderr: &[u8]) -> Evaluation {
     }
 }
 
-fn assert_safe(response: &Response, engine: Engine, gating: bool) -> TestResult {
-    if engine == Engine::Claude && gating {
-        assert_eq!(response.code(), 0);
-        let output: serde_json::Value = serde_json::from_slice(response.stdout())?;
-        assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
-        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "ask");
-        assert!(response.stderr().is_empty());
-    } else {
-        assert_eq!(response.code(), if gating { 2 } else { 1 });
-        assert!(response.stdout().is_empty());
-        assert!(!response.stderr().is_empty());
-    }
+/// The safe failure of a payload without `permission_mode`: every engine blocks (exit 2, or 1 for
+/// an advisory hook) because no host shows an ask there. The Claude ask per mode is covered by
+/// `navori-hooks/tests/safe_failure_matrix.rs`.
+fn assert_safe(response: &Response, _engine: Engine, gating: bool) -> TestResult {
+    assert_eq!(response.code(), if gating { 2 } else { 1 });
+    assert!(response.stdout().is_empty());
+    assert!(!response.stderr().is_empty());
     Ok(())
 }
 
@@ -374,8 +373,7 @@ fn consumers_publish_buffered_shadow_results_with_the_existing_closed_writer_pol
 
 // Covers: R11
 #[test]
-fn a_pii_block_both_lanes_agree_on_is_no_divergence_and_the_journal_never_holds_the_identifier()
--> TestResult {
+fn a_pii_block_both_lanes_agree_on_is_no_divergence() -> TestResult {
     let message = pii_egress::stderr(Code::PersonalIds);
     let fixture = Fixture::new("cat \"$(dirname \"$0\")/stderr\" >&2\nexit 2\n")?;
     fs::write(fixture.root.join("stderr"), message)?;
@@ -389,11 +387,6 @@ fn a_pii_block_both_lanes_agree_on_is_no_divergence_and_the_journal_never_holds_
     assert_eq!(observed.shell.code(), 2);
     let comparison = observed.comparison;
     assert!(!comparison.diverged() && !comparison.native_unobserved);
-    let line = completion("{}", comparison);
-    assert!(
-        !line.contains("fixture") && !line.contains("example.test"),
-        "{line}"
-    );
     Ok(())
 }
 

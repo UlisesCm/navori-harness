@@ -6,6 +6,7 @@
 //! (or `tools session-context` in process when that `navori` is this build's TS version) and, in
 //! shadow, answer "unobserved" instead.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
@@ -20,10 +21,10 @@ use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::prepare::{self, Limits, Request};
 use navori_hooks::shell::subcommand::{self, Call, Capture, Input};
 
+use crate::engine_root;
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, navori_cli, shell_pwd};
-use crate::journal;
 use crate::quality_gate::{on_path, resolve};
 
 /// Hosts that register session-start-context (Pi's extension has its own handler).
@@ -100,10 +101,10 @@ impl SystemHost<'_> {
         let created = OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&probe)
+            .open_write(&probe)
             .is_ok();
         if created {
-            let _ = fs::remove_file(&probe);
+            let _ = navori_core::fs_write::remove_file(&probe);
         }
         created
     }
@@ -247,7 +248,7 @@ impl Host for SystemHost<'_> {
 
     fn write_memo(&self, path: &str, version: &[u8]) -> Result<(), Failure> {
         self.effect()?;
-        let _ = fs::write(self.path(path), [version, b"\n"].concat());
+        let _ = navori_core::fs_write::write(self.path(path), [version, b"\n"].concat());
         Ok(())
     }
 
@@ -262,7 +263,7 @@ impl Host for SystemHost<'_> {
         let _ = OpenOptions::new()
             .write(true)
             .truncate(true)
-            .open(self.path(path));
+            .open_write(self.path(path));
         Ok(body)
     }
 
@@ -313,7 +314,7 @@ pub fn prepare<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;

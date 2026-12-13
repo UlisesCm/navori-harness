@@ -19,6 +19,7 @@
 //!   `navori-rust refresh` (native; the TS only for what `refresh` delegates): its output and
 //!   exit code are the command's own, as the TS's in-process run is.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -378,7 +379,15 @@ fn global_bin() -> Option<String> {
 fn refresh(forwarded: &[String]) -> ExitCode {
     let mut args = vec![OsString::from("refresh")];
     args.extend(forwarded.iter().map(OsString::from));
-    crate::dispatch_or_delegate(&args)
+    match crate::dispatch_native(&args) {
+        crate::Dispatched::Done(code) => code,
+        // The install already ran: a refresh that stops is an exit 72, never a clean 69.
+        crate::Dispatched::Stopped {
+            command,
+            stop: crate::cause::Stop::Unmodeled(_),
+        } => crate::unmodeled::exit_after_effects(&command, CauseId::UpdateRefresh),
+        crate::Dispatched::Stopped { command, stop } => crate::stop_exit(&command, &stop),
+    }
 }
 
 fn code(value: i32) -> ExitCode {
@@ -389,10 +398,10 @@ fn code(value: i32) -> ExitCode {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Update);
     };
     let Some(args) = parse_args(call.args, call.entry, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Update);
     };
     Outcome::Exit(execute(&args, &Host::from_env(), &mut Terminal))
 }

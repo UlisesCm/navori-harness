@@ -2,7 +2,7 @@
 //!
 //! `init` writes the config it refuses to run over, so the command works in two phases. [`prepare`]
 //! gathers every fact read-only and plans (`navori_core::init::plan_auto_init`); each branch the
-//! port does not reproduce makes it [`Outcome::Delegate`] before the first byte of output or the
+//! port does not reproduce stops it as [`Outcome::Unmodeled`] before the first byte of output or the
 //! first effect, with one exception: the legacy workspace migration runs first (idempotent, and
 //! the TS runs the same one at the same point on every path that gets this far), so a later
 //! delegation finds an already migrated layout. [`commit`] then runs the plan's steps in the TS
@@ -18,6 +18,7 @@
 //! code and the text do not change. Only a terminal that cannot draw clack's Unicode (`TERM=linux`)
 //! delegates, because the note box has no ASCII form here.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -216,8 +217,13 @@ struct Ready {
 enum Prepared {
     /// The TS runs it; nothing was printed or written (but for the idempotent migration).
     Delegate,
+    /// The pre-commit hook path cannot be written: a refusal (exit 1) before anything is written.
+    Refused(&'static str),
     /// Exit 1 after printing these.
     Stop(Vec<Say>),
+    /// Managed files hold unresolved git conflict markers (#1660): refused (exit 1) before any
+    /// write, with the config the render would have used.
+    Conflicts(Box<Config>, Vec<conflict_markers::ConflictFile>),
     /// Run the plan.
     Ready(Box<Ready>),
 }
@@ -510,8 +516,15 @@ fn prepare(args: &InitArgs) -> Prepared {
     {
         return Prepared::Delegate;
     }
-    let Some((config, hook)) = admit_render(&run, &args.cwd) else {
-        return Prepared::Delegate;
+    if run.steps.contains(&Step::Hook)
+        && let HookTarget::Delegate(reason) = plan_hook(&args.cwd)
+    {
+        return Prepared::Refused(reason);
+    }
+    let (config, hook) = match admit_render(&run, &args.cwd) {
+        Ok(admitted) => admitted,
+        Err(Some((config, conflicts))) => return Prepared::Conflicts(Box::new(config), conflicts),
+        Err(None) => return Prepared::Delegate,
     };
     Prepared::Ready(Box::new(Ready {
         run,
@@ -538,24 +551,33 @@ pub(crate) fn render_options() -> RenderOptions {
 /// What follows the config write in a fresh-mode run, decided before anything is written: the
 /// render must be one the native subset plans (root and workspaces, engines within the entry's,
 /// no conflict markers), and, under `--full`, the hook path must be a plain directory chain.
-/// `None` delegates. A coexist run renders nothing and needs neither.
-fn admit_render(run: &Run, cwd: &Path) -> Option<Admitted> {
-    let hook = admit_hook(run, cwd)?;
+/// `Err(None)` stops unmodeled; `Err(Some)` is a refusal over conflict markers. A coexist run
+/// renders nothing and needs neither.
+#[allow(
+    clippy::type_complexity,
+    reason = "the refusal carries the config and the files, the stop carries nothing"
+)]
+fn admit_render(
+    run: &Run,
+    cwd: &Path,
+) -> Result<Admitted, Option<(Config, Vec<conflict_markers::ConflictFile>)>> {
+    let hook = admit_hook(run, cwd).ok_or(None)?;
     if !run.steps.contains(&Step::Render) {
-        return Some((None, hook));
+        return Ok((None, hook));
     }
-    let config = config::read(run.config_text.as_bytes()).ok()?;
+    let config = config::read(run.config_text.as_bytes()).map_err(|_| None)?;
     let engines = configured_engines(&config.data);
     if engines.is_empty() || !engines.iter().all(|e| RENDER_ENGINES.contains(&e.as_str())) {
-        return None;
+        return Err(None);
     }
-    if !conflict_markers::scan(cwd, &engines).is_empty() {
-        return None;
+    let conflicts = conflict_markers::scan(cwd, &engines);
+    if !conflicts.is_empty() {
+        return Err(Some((config, conflicts)));
     }
     // The preview over the repo before the config exists: the render reads `navori.config.json`
     // only when it records `harnessVersion`, so the plan is the one the apply will make.
-    plan_render(&DiskView(cwd), &config, cwd, &render_options()).ok()?;
-    Some((Some(config), hook))
+    plan_render(&DiskView(cwd), &config, cwd, &render_options()).map_err(|_| None)?;
+    Ok((Some(config), hook))
 }
 
 /// The hook target when the plan has a `Hook` step: `Some(None)` without `.git`, `None`
@@ -690,22 +712,37 @@ fn commit(ready: Ready) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The refusal for a pre-commit hook path that is not a plain directory chain.
+pub(crate) fn hook_refusal(reason: &str) -> crate::cause::Refusal {
+    crate::cause::Refusal {
+        id: CauseId::InitHookTarget,
+        message: format!("navori init: cannot install the pre-commit hook: {reason}"),
+        advice: "Fix or remove that path, or run init without --full and --pre-commit-hook."
+            .to_owned(),
+        code: 1,
+    }
+}
+
 /// The native `init`.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Init);
     };
     let Some(args) = parse_args(call.args, call.entry, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Init);
     };
     if !args.is_auto() {
         return crate::init_wizard::run(&args);
     }
     match prepare(&args) {
-        Prepared::Delegate => Outcome::Delegate,
+        Prepared::Delegate => Outcome::Unmodeled(CauseId::Init),
+        Prepared::Refused(reason) => Outcome::Refused(hook_refusal(reason)),
+        Prepared::Conflicts(config, conflicts) => {
+            crate::render::refuse_conflicts("init", &config, false, &conflicts)
+        }
         Prepared::Stop(says) if emit(&says) => Outcome::Exit(ExitCode::FAILURE),
-        Prepared::Stop(_) => Outcome::Delegate,
+        Prepared::Stop(_) => Outcome::Unmodeled(CauseId::Init),
         Prepared::Ready(ready) => Outcome::Exit(commit(*ready)),
     }
 }

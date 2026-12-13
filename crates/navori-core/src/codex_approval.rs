@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::atomic::random_uuid;
 use crate::content_identity::{self, CONTENT_MAX_BYTES, hex};
 use crate::fs::RealFs;
+use crate::fs_write::OpenWrite as _;
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{self, JsObject, JsValue};
 use crate::posix::{js_trim, relative, resolve};
@@ -813,7 +814,7 @@ fn claim(path: &str, request_bytes: &[u8]) -> Step<Mediation> {
         .write(true)
         .create_new(true)
         .mode(0o600)
-        .open(path)
+        .open_write(path)
     {
         Ok(mut file) => {
             file.write_all(sha256_hex(request_bytes).as_bytes())

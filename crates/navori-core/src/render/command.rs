@@ -41,10 +41,13 @@ use crate::render::codex_trust::{default_codex_home_config_path, read_codex_trus
 use crate::render::collect::{DiskView, PendingWrite, RepoView, SkippedFile};
 use crate::render::context::Lang;
 use crate::render::doc_budget::{DocBudget, measure_doc_budget};
-use crate::render::harness_plan::{CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS};
+use crate::render::harness_plan::{
+    CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS, resolve_harness_plan,
+};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
 };
+use crate::render::local_skill_pointer::{config_local_skill_ids, local_skill_source_rel};
 use crate::render::monorepo::{
     MonorepoContext, Workspace, WorkspaceMode, build_monorepo_context,
     effective_config_for_workspace, enabled_workspaces, workspace_harness,
@@ -53,9 +56,11 @@ use crate::render::native_hooks::embedded_native_hooks;
 use crate::render::nested_gitignore::{
     EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
 };
-use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
+use crate::render::pi_engine::{
+    PiEngineInput, PiEnginePlan, pi_observed, pi_seal, pi_symlinked_parent, plan_pi_engine,
+};
 use crate::render::plugins::{LoadedPlugin, load_enabled_plugins};
-use crate::render::presets::AssetRoot;
+use crate::render::presets::{AssetRoot, load_preset};
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, plan_agents_md_engine, plan_prose_file, prose_spec,
 };
@@ -247,6 +252,17 @@ impl ExtraEngine {
                 .collect();
         }
         self.plan.skipped.iter().collect()
+    }
+
+    /// `warnings`, to push onto.
+    fn warnings_mut(&mut self) -> &mut Vec<String> {
+        if let Some(codex) = &mut self.codex {
+            return &mut codex.warnings;
+        }
+        match &mut self.pi {
+            Some(pi) => &mut pi.warnings,
+            None => &mut self.plan.warnings,
+        }
     }
 
     /// `warnings`.
@@ -739,27 +755,6 @@ fn codex_trust_missing(
     Ok(state.something_missing())
 }
 
-/// `config.project[key] ?? []`, its strings.
-fn project_list(config: &JsValue, key: &str) -> Vec<String> {
-    let project = match config {
-        JsValue::Object(root) => root.get("project"),
-        _ => None,
-    };
-    match project {
-        Some(JsValue::Object(project)) => match project.get(key) {
-            Some(JsValue::Array(items)) => items
-                .iter()
-                .filter_map(|item| match item {
-                    JsValue::String(s) => s.to_rust(),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    }
-}
-
 /// The write of `renderProseFile`: a snapshot of the file it overwrites (none on a first
 /// render), then `mkdir -p` and the atomic write. Returns the backup and the real writes.
 ///
@@ -897,10 +892,6 @@ pub fn plan_target(
         // An engine without an adapter stays the TS's.
         prose_spec(engine).ok_or(RenderError::Delegate)?;
     }
-    // `reportMissingLocalSkills` lands on the first extra engine without Claude: not modelled.
-    if !has_claude && !project_list(&config.data, "localSkills").is_empty() {
-        return Err(RenderError::Delegate);
-    }
     let native_manifest = options
         .native_hooks
         .clone()
@@ -940,6 +931,11 @@ pub fn plan_target(
     // Pi classifies its resources with its own validators, and a vetoed generation excludes its
     // new files from the shared seal.
     let (pi_classified, pi_excluded) = if has_pi {
+        if let Some(rel) = pi_symlinked_parent(view) {
+            return Err(RenderError::Thrown(format!(
+                "Pi resource parent is a symlink: {rel}"
+            )));
+        }
         pi_observed(view, &pi_input).map_err(|_| RenderError::Delegate)?
     } else {
         (Vec::new(), Vec::new())
@@ -1414,6 +1410,47 @@ pub fn append_codex_trust_hints_at(
     Ok(())
 }
 
+/// `reportMissingLocalSkills` for a render without Claude: one warning per `project.localSkills` id
+/// with no source and no plan skill of that name, on the first extra engine's warnings.
+fn report_missing_local_skills(
+    view: &dyn RepoView,
+    config: &Config,
+    repo_root: &Path,
+    extra_engines: &mut [ExtraEngine],
+) {
+    let ids = config_local_skill_ids(&config.data);
+    let Some(first) = extra_engines.first_mut() else {
+        return;
+    };
+    if ids.is_empty() {
+        return;
+    }
+    // A broken preset degrades to an empty preset here (the engine that loads it says why).
+    let preset_id = match &config.data {
+        JsValue::Object(root) => match root.get("preset") {
+            Some(JsValue::String(id)) => id.to_rust(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let preset = match preset_id.as_deref() {
+        None | Some("" | "custom") => None,
+        Some(id) => load_preset(id, repo_root).ok().flatten(),
+    };
+    let plan = resolve_harness_plan(&config.data, preset.as_ref(), false, None);
+    let lang = config.lang();
+    for id in ids {
+        if plan.skills.iter().any(|skill| skill.id == id) {
+            continue;
+        }
+        if local_skill_source_rel(view, &id).is_none() {
+            first
+                .warnings_mut()
+                .push(i18n::local_skill_missing(lang, &id));
+        }
+    }
+}
+
 /// The paths `scanOrphanedEngineOutputs` reports, flattened.
 fn orphan_paths(orphans: &[(String, Vec<String>)]) -> Vec<String> {
     orphans
@@ -1755,6 +1792,11 @@ pub fn run_render(
     let (claude, extra_engines) = match target {
         Some(mut target) => {
             append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
+            // `reportMissingLocalSkills`: with Claude it is said by the Claude engine; without
+            // it, it lands on the first extra engine, after its trust hint.
+            if target.claude.is_none() {
+                report_missing_local_skills(view, config, repo_root, &mut target.extra_engines);
+            }
             (target.claude, target.extra_engines)
         }
         None => (None, only_extra_engines),

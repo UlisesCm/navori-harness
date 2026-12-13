@@ -24,7 +24,7 @@ const CI_STRINGS: &[&str] = &["feature", "target", "dir", "cwd", "pr", "wait"];
 /// `receipt ci`.
 #[must_use]
 pub fn run_ci(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args))
+    crate::outcome_or(run(call.args), crate::cause::CauseId::ReceiptCi)
 }
 
 fn run(args: &[OsString]) -> Option<ExitCode> {

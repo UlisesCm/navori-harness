@@ -10,13 +10,14 @@
 //! boundary after an attempted effect, and a failed write (atomic rename, config untouched) also
 //! delegates, since the output is buffered and nothing has been emitted.
 
-use std::cmp::Ordering;
+use crate::cause::CauseId;
 use std::collections::HashSet;
 use std::ffi::OsString;
+use std::io::{IsTerminal as _, Read as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::collate::{compare_ascii, default_locale_modeled};
+use navori_core::collate::{compare_approximate, compare_ascii, default_locale_modeled};
 use navori_core::config::{Config, write_config};
 use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -34,7 +35,7 @@ use crate::{NativeCall, Outcome};
 /// `navori scan`.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    run_args(call.args).map_or(Outcome::Unmodeled(CauseId::Scan), Outcome::Exit)
 }
 
 fn run_args(args: &[OsString]) -> Option<ExitCode> {
@@ -118,6 +119,14 @@ impl Text {
         }
     }
 
+    fn add_workspaces(&self, count: usize) -> String {
+        if self.es() {
+            format!("¿Agregar {count} workspace(s) a navori.config.json?")
+        } else {
+            format!("Add {count} workspace(s) to navori.config.json?")
+        }
+    }
+
     fn added(&self, count: usize, path: &str) -> String {
         if self.es() {
             format!("Agregué {count} workspace(s) a {path}")
@@ -197,19 +206,16 @@ pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
         }
     }
     if results.len() > 1 {
-        if !default_locale_modeled(&env) {
-            return None;
-        }
-        let mut modeled = true;
+        // `localeCompare` of the paths: exact for ASCII under a root-like locale, otherwise
+        // the Unicode approximation of ICU root (locale tailorings are not reproduced; the
+        // oracle declares the cases where that differs).
+        let exact = default_locale_modeled(&env);
         results.sort_by(|a, b| {
-            compare_ascii(&a.path, &b.path).unwrap_or_else(|| {
-                modeled = false;
-                Ordering::Equal
-            })
+            if exact && let Some(order) = compare_ascii(&a.path, &b.path) {
+                return order;
+            }
+            compare_approximate(&a.path, &b.path)
         });
-        if !modeled {
-            return None;
-        }
     }
     Some(results)
 }
@@ -314,11 +320,6 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
         .iter()
         .filter(|p| !detected_paths.contains(p.as_str()))
         .collect();
-    if !added.is_empty() && !yes {
-        // The TS prompts for confirmation and presets here.
-        return None;
-    }
-
     let mut rows: Vec<(&str, String)> = vec![
         ("detected", (added.len() + existing).to_string()),
         ("new", added.len().to_string()),
@@ -354,6 +355,26 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
         );
     }
 
+    if !added.is_empty() && !yes {
+        // The TS asks `p.confirm` here. Without a terminal and with nothing on stdin, clack draws
+        // the question and the input ends: it cancels, with exit 0 and no further output. Any
+        // other stdin (a terminal, or bytes that answer) is the prompt's, which is not native.
+        if std::io::stdin().is_terminal() {
+            return None;
+        }
+        let mut input = Vec::new();
+        std::io::stdin().read_to_end(&mut input).ok()?;
+        if !input.is_empty() {
+            return None;
+        }
+        push_warnings(&mut clack.out, &config, 2);
+        clack.out.stdout.push_str(&format!(
+            "\x1b[?25l│\n◆  {}\n│  ● Yes / ○ No\n└\n",
+            text.add_workspaces(added.len())
+        ));
+        return Some(clack.out);
+    }
+
     if added.is_empty() {
         push_warnings(&mut clack.out, &config, 2);
         if !orphan.is_empty() {
@@ -381,8 +402,16 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
     push_warnings(&mut clack.out, &config, 3);
     let mut fs = RealFs::default();
     // The only boundary after an attempted effect: the write is an atomic rename, so a failure
-    // leaves the config intact and the TS re-runs the scan; nothing was emitted yet.
-    write_file_atomic(&mut fs, Path::new(&config_path), &written).ok()?;
+    // leaves the config intact. The TS has already printed the summary and then dies with the
+    // error (a stack trace on stderr, exit 1): the summary stays and stderr carries the message.
+    if let Err(error) = write_file_atomic(&mut fs, Path::new(&config_path), &written) {
+        clack
+            .out
+            .stderr
+            .push_str(&format!("Error: {}\n", error.message));
+        clack.out.code = 1;
+        return Some(clack.out);
+    }
     clack.log(Symbol::Success, &text.added(added.len(), &config_path));
     clack.outro(text.render_hint());
     Some(clack.out)

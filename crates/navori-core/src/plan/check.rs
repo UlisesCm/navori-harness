@@ -363,17 +363,94 @@ pub(crate) fn parse_workplan(raw: &JsValue) -> Parsed {
         return Parsed::Unmodeled;
     }
     if let JsValue::Object(object) = raw
-        && object
+        && let Some(source) = object
             .get("source")
-            .is_some_and(|s| !matches!(s, JsValue::Undefined))
+            .filter(|s| !matches!(s, JsValue::Undefined))
     {
         let mut stripped = object.clone();
         stripped.remove("source");
-        if schema(&JsValue::Object(stripped)).is_some() {
+        // A well-formed projection depends on the master delivery; a malformed one is zod's
+        // verdict, whatever the rest of the plan says.
+        if schema(&JsValue::Object(stripped)).is_some() && source_is_well_formed(source) {
             return Parsed::Unmodeled;
         }
     }
     Parsed::Rejected
+}
+
+/// `DeliveryPlanSourceSchema.safeParse(value).success`: a strict object of fixed keys.
+fn source_is_well_formed(value: &JsValue) -> bool {
+    const KEYS: [&str; 12] = [
+        "kind",
+        "stageSlug",
+        "deliveryId",
+        "partId",
+        "baselineIdentity",
+        "queueIdentity",
+        "authorityGeneration",
+        "contractDigest",
+        "sourceDigest",
+        "designDigest",
+        "masterDigest",
+        "criterionMap",
+    ];
+    const DIGESTS: [&str; 6] = [
+        "baselineIdentity",
+        "queueIdentity",
+        "contractDigest",
+        "sourceDigest",
+        "designDigest",
+        "masterDigest",
+    ];
+    let digits = |s: &str, prefix: char| {
+        s.strip_prefix(prefix)
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let Some(o) = object(value) else {
+        return false;
+    };
+    if o.entries()
+        .iter()
+        .any(|(k, _)| k.to_rust().is_none_or(|k| !KEYS.contains(&k.as_str())))
+    {
+        return false;
+    }
+    let field = |key: &str| text(o.get(key).unwrap_or(&JsValue::Undefined));
+    let slug = |s: &str| {
+        let mut chars = s.chars();
+        chars
+            .next()
+            .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    };
+    let digest = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    let generation = match o.get("authorityGeneration") {
+        None | Some(JsValue::Undefined) => true,
+        Some(JsValue::Number(n)) => n.fract() == 0.0 && *n >= 1.0,
+        Some(_) => false,
+    };
+    let map_ok = o.get("criterionMap").and_then(object).is_some_and(|map| {
+        map.entries().iter().all(|(key, value)| {
+            let part = text(value).and_then(|v| {
+                let (p, a) = v.split_once('.')?;
+                (digits(p, 'P') && digits(a, 'A')).then_some(())
+            });
+            key.to_rust().is_some_and(|k| acceptance_id(&k)) && part.is_some()
+        })
+    });
+    generation
+        && map_ok
+        && field("kind").as_deref() == Some("master-delivery")
+        && field("stageSlug").is_some_and(|s| slug(&s))
+        && field("deliveryId").is_some_and(|s| digits(&s, 'E'))
+        && field("partId").is_some_and(|s| digits(&s, 'P'))
+        && DIGESTS
+            .iter()
+            .all(|key| field(key).is_some_and(|s| digest(&s)))
 }
 
 /// `checkStructural` has no finding.
@@ -394,7 +471,12 @@ fn structural(plan: &Plan, feature: &str) -> V<()> {
             return None;
         }
         match parse_expected(&c.expected)? {
-            Expected::Invalid(_) | Expected::NeedsJs => return None,
+            Expected::Invalid(_) => return None,
+            Expected::NeedsJs => {
+                if crate::plan::expected::matches_compiles(&c.expected) != Some(true) {
+                    return None;
+                }
+            }
             Expected::Free | Expected::Exit(_) | Expected::Contains(_) => {}
         }
     }
@@ -454,4 +536,198 @@ pub fn check_workplan(raw: &JsValue, feature: &str, project: &ProjectContext) ->
         })
     });
     verdict.unwrap_or(Checked::NeedsTs)
+}
+
+/// What `checkWorkplan(raw, { cwd, feature })` reports, with the findings the gate prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckReport {
+    /// `ok`, with the workplan's `level` and `feature`.
+    Ok {
+        /// The declared level.
+        level: u8,
+        /// The declared feature.
+        feature: String,
+    },
+    /// Not ok: `(rule, message)` per finding, in the TS's order.
+    Failed(Vec<(String, String)>),
+    /// A schema failure (zod's text), a `source` projection, a lone surrogate or evidence notes:
+    /// Rust does not reproduce the TS's output for it.
+    NeedsTs,
+}
+
+/// [`check_workplan`] that also names each finding (`checkStructural` and `checkLevel`).
+#[must_use]
+pub fn check_workplan_report(
+    raw: &JsValue,
+    feature: &str,
+    project: &ProjectContext,
+) -> CheckReport {
+    let Parsed::Valid(plan) = parse_workplan(raw) else {
+        return CheckReport::NeedsTs;
+    };
+    let mut findings: Vec<(String, String)> = Vec::new();
+    let mut add = |rule: &str, message: String| findings.push((rule.to_owned(), message));
+    if plan.feature != feature {
+        add(
+            "feature-mismatch",
+            format!("workplan feature \"{}\" is not \"{feature}\"", plan.feature),
+        );
+    }
+    if let Some((path, verdict)) = &plan.solution
+        && verdict == "BLOCKED"
+    {
+        add(
+            "solution-blocked",
+            format!("solution {path} has verdict BLOCKED"),
+        );
+    }
+    let mut seen = BTreeSet::new();
+    for c in &plan.acceptance {
+        if !seen.insert(c.id.as_str()) {
+            add(
+                "acceptance-duplicate-id",
+                format!("acceptance id {} is declared more than once", c.id),
+            );
+        }
+    }
+    for c in &plan.acceptance {
+        if js_trim(&c.command).is_empty() {
+            add(
+                "acceptance-command",
+                format!("{} is missing a command", c.id),
+            );
+        }
+        if js_trim(&c.expected).is_empty() {
+            add(
+                "acceptance-expected",
+                format!("{} is missing expected output", c.id),
+            );
+        }
+        match parse_expected(&c.expected) {
+            None => return CheckReport::NeedsTs,
+            Some(Expected::Invalid(reason)) => {
+                add("acceptance-expected-invalid", format!("{}: {reason}", c.id));
+            }
+            Some(Expected::NeedsJs) => {
+                if crate::plan::expected::matches_compiles(&c.expected) != Some(true) {
+                    return CheckReport::NeedsTs;
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    for (id, _) in &plan.progress {
+        if !seen.contains(id.as_str()) {
+            add(
+                "progress-unknown-id",
+                format!("progress references unknown id {id}"),
+            );
+        }
+    }
+    for (name, ids) in plan.phases.as_deref().unwrap_or_default() {
+        for id in ids {
+            if !seen.contains(id.as_str()) {
+                add(
+                    "phase-unknown-id",
+                    format!("phase \"{name}\" references unknown id {id}"),
+                );
+            }
+        }
+    }
+    if plan.level >= 2 {
+        if plan.solution.is_none() {
+            add(
+                "level2-solution",
+                "level 2 requires a solution section".to_owned(),
+            );
+        }
+        if plan.phases.as_ref().is_none_or(Vec::is_empty) {
+            add(
+                "level2-phases",
+                "level 2 requires at least one phase".to_owned(),
+            );
+        }
+        if plan.risks.as_ref().is_none_or(Vec::is_empty) {
+            add(
+                "level2-risks",
+                "level 2 requires at least one risk with rollback".to_owned(),
+            );
+        }
+    }
+    let input = ClassifyInput {
+        files: plan.file_paths(),
+        critical_paths: project.critical_paths.clone().unwrap_or_default(),
+        local_skill_ids: project
+            .local_skill_ids
+            .as_ref()
+            .map(|ids| ids.iter().cloned().collect()),
+        ..declared_flags_from_signals(&plan.signals)
+    };
+    let Some(recomputed) = classify(&input).map(|r| r.level) else {
+        return CheckReport::NeedsTs;
+    };
+    let expected = plan.classification_level.max(recomputed);
+    if expected > plan.level {
+        let winner = if recomputed > plan.classification_level {
+            format!("recomputed level {recomputed}")
+        } else {
+            format!("embedded level {}", plan.classification_level)
+        };
+        add(
+            "level-below-classification",
+            format!(
+                "declared level {} is below classify's level {expected} ({winner})",
+                plan.level
+            ),
+        );
+    }
+    if findings.is_empty() {
+        return CheckReport::Ok {
+            level: plan.level,
+            feature: plan.feature.clone(),
+        };
+    }
+    // `formatCheckResult` appends evidence warnings after the findings: not reproduced.
+    if plan.progress.iter().any(|(_, status)| status == "cumplido") {
+        return CheckReport::NeedsTs;
+    }
+    CheckReport::Failed(findings)
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::{Parsed, parse_workplan};
+    use crate::js_json::parse;
+
+    fn verdict(source: &str) -> &'static str {
+        let text = format!(
+            r#"{{"feature":"f","level":1,"classification":{{"score":0,"level":0,"signals":[]}},"objective":"o","acceptance":[{{"id":"A1","description":"d","command":"c","expected":"exit 0"}}],"source":{source}}}"#
+        );
+        match parse(&text).as_ref().map(parse_workplan) {
+            Some(Parsed::Valid(_)) => "valid",
+            Some(Parsed::Rejected) => "rejected",
+            Some(Parsed::Unmodeled) => "unmodeled",
+            None => "unparsed",
+        }
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_malformed_source_is_zods_verdict_and_a_well_formed_one_is_the_masters() {
+        let digest = "a".repeat(64);
+        let full = format!(
+            r#"{{"kind":"master-delivery","stageSlug":"s-1","deliveryId":"E1","partId":"P2","baselineIdentity":"{digest}","queueIdentity":"{digest}","contractDigest":"{digest}","sourceDigest":"{digest}","designDigest":"{digest}","masterDigest":"{digest}","criterionMap":{{"A1":"P2.A1"}}}}"#
+        );
+        assert_eq!(verdict(&full), "unmodeled");
+        assert_eq!(verdict(r#"{"kind":"master-delivery"}"#), "rejected");
+        assert_eq!(verdict("7"), "rejected");
+        assert_eq!(
+            verdict(&full.replace(r#""A1":"P2.A1""#, r#""A1":"P2""#)),
+            "rejected"
+        );
+        assert_eq!(
+            verdict(&full.replace(r#""E1""#, r#""E1","extra":1"#)),
+            "rejected"
+        );
+    }
 }

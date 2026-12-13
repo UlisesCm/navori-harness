@@ -34,7 +34,7 @@ fn panic_in_gating_hook_emits_the_hosts_safe_verdict() {
     for engine in [Engine::Claude, Engine::Codex, Engine::Pi] {
         let result = run(
             context(engine, true),
-            &mut &b"{}"[..],
+            &mut &br#"{"permission_mode":"default"}"#[..],
             || Ok(true),
             |_| {
                 let mut partial = output(Verdict::Permit);
@@ -82,13 +82,8 @@ fn input_and_handler_errors_are_controlled_failures() {
                 |_| panic!("handler must not run after integrity failure"),
             );
             for response in [input_error, handler_error, integrity_error] {
-                let expected = if !gating {
-                    1
-                } else if engine == Engine::Claude {
-                    0
-                } else {
-                    2
-                };
+                // No payload mode is known here, so no engine is shown an `ask`.
+                let expected = if gating { 2 } else { 1 };
                 assert_eq!(response.code(), expected);
                 assert!(!response.stdout().is_empty() || !response.stderr().is_empty());
             }

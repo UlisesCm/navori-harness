@@ -584,7 +584,7 @@ fn check_receipt_with(options: &CheckOptions<'_>, write: bool) -> Option<Receipt
 /// [`Stop::Unmodeled`]: the TS repeats the idempotent creation and words the error itself.
 pub(super) fn ensure_state_directory(root: &StateRoot) -> Step<()> {
     for dir in plan_state_dirs(root).map_err(refusal)? {
-        std::fs::create_dir(&dir).map_err(|_| Stop::Unmodeled)?;
+        crate::fs_write::create_dir(&dir).map_err(|_| Stop::Unmodeled)?;
     }
     Ok(())
 }

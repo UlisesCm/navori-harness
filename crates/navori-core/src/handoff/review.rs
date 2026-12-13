@@ -106,6 +106,42 @@ pub fn findings_lines(sidecar: &Sidecar, hash: &str, at: &str) -> Option<Vec<Str
         .collect()
 }
 
+/// The `path: message` issues zod 4 reports for `ReviewSidecarSchema.safeParse(raw)`, in its
+/// order; empty when it accepts. `None` for a failure this port does not describe.
+#[must_use]
+pub fn sidecar_issues(raw: &JsValue) -> Option<Vec<String>> {
+    use crate::zod_lite::{Schema, issues, optional, required};
+    let text = || Schema::Str { non_empty: true };
+    let finding = Schema::Object(vec![
+        required("category", text()),
+        required("severity", Schema::Enum(&SEVERITIES)),
+        required(
+            "score",
+            Schema::Int {
+                min: Some(0.0),
+                max: Some(100.0),
+                positive: false,
+            },
+        ),
+        required("file", text()),
+        optional(
+            "line",
+            Schema::Int {
+                min: None,
+                max: None,
+                positive: true,
+            },
+        ),
+        optional("summary", text()),
+    ]);
+    let schema = Schema::Object(vec![
+        required("feature", text()),
+        required("verdict", text()),
+        required("findings", Schema::Array(Box::new(finding))),
+    ]);
+    issues(&schema, raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -313,7 +313,7 @@ pub fn reconcile(checkout: &Path, home: &Path, exe: &Path) -> Reconciled {
     let effective = effective(checkout, home, exe);
     let mut deletion_error = None;
     if let (State::Stale(_), Some(path)) = (effective.state, &effective.consent_path)
-        && let Err(error) = std::fs::remove_file(path)
+        && let Err(error) = crate::fs_write::remove_file(path)
         && error.kind() != std::io::ErrorKind::NotFound
     {
         deletion_error = Some(format!("cannot delete {}: {error}", path.display()));
@@ -482,7 +482,7 @@ impl Prepared {
         let dir = consent_dir(home, &self.identity.repo_id());
         for dir in [store_root(home), dir.clone()] {
             if let Some(parent) = dir.parent() {
-                std::fs::create_dir_all(parent)?;
+                crate::fs_write::create_dir_all(parent)?;
             }
             match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
                 Ok(()) => {}

@@ -186,7 +186,7 @@ fn compare_shell(bytes: &[u8], profile: Profile) -> TestResult {
                         hook: "subagent-no-background",
                         gating: true,
                     },
-                    &mut std::io::empty(),
+                    &mut &br#"{"permission_mode":"default"}"#[..],
                     || Ok(true),
                     |_| Err(failure),
                 );
@@ -257,16 +257,9 @@ fn consumed_depth_limit_is_an_explicit_failure_not_an_empty_permitted_command() 
             || Ok(true),
             |payload| evaluate(payload, engine, profile),
         );
-        if engine == Engine::Claude {
-            assert_eq!(response.code(), 0);
-            assert_eq!(
-                serde_json::from_slice::<Value>(response.stdout())?["hookSpecificOutput"]["permissionDecision"],
-                "ask"
-            );
-        } else {
-            assert_eq!(response.code(), 2);
-            assert!(response.stdout().is_empty());
-        }
+        // The payload carries no `permission_mode`, so no host is known to show an `ask`: exit 2.
+        assert_eq!(response.code(), 2, "{engine:?}");
+        assert!(response.stdout().is_empty());
     }
     Ok(())
 }

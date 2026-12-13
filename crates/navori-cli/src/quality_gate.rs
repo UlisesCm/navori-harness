@@ -26,7 +26,7 @@ use navori_hooks::shell::subcommand::{self, Call, Capture, Input};
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, navori_cli, shell_pwd};
-use crate::{gate_probe, journal};
+use crate::{engine_root, gate_probe};
 
 /// Variables the shell's probe unsets before running `navori gate probe --clean`.
 const PROBE_UNSET: [&str; 15] = [
@@ -265,7 +265,7 @@ pub fn prepare<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;

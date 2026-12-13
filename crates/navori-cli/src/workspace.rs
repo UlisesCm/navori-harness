@@ -38,6 +38,7 @@ use navori_core::workspace::manifest::{self, Manifest, Repo};
 use navori_core::workspace::registry::{self, Stop, kebab};
 use navori_core::workspace::repo_registry::RepoRegistry;
 
+use crate::cause::CauseId;
 use crate::citty_args::{self, Arg, Command, Parsed, Resolved, Target, Value};
 use crate::clack::{self, Clack, Symbol, brand, paint, sgr};
 use crate::help::citty_no_color;
@@ -367,11 +368,10 @@ pub(crate) struct Ctx<'a> {
 /// The manifest rows of the group (`workspace` and its five leaves) exist for the inventory
 /// (`cutover:check`, the oracle), not for dispatch: the whole group is answered before the
 /// manifest by [`answer`], so nothing under `workspace` can reach the TS. A row that were ever
-/// selected hands the argv to the TS before any output, which is also what the delegation table
-/// test asks of an ancestor row.
+/// selected stops as unmodeled before any output.
 #[must_use]
 pub fn run_listed(_call: &NativeCall<'_>) -> Outcome {
-    Outcome::Delegate
+    Outcome::Unmodeled(CauseId::WorkspaceGroup)
 }
 
 /// `navori workspace …`: every argv of the group, answered natively. The retired subcommands are

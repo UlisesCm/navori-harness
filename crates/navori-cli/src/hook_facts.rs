@@ -26,9 +26,9 @@ use navori_hooks::runner::{self, Failure};
 use navori_hooks::shell::hook_input::Host;
 use navori_hooks::shell::repo::{Repo, System};
 
+use crate::engine_root;
 use crate::facts_cache::{self, FactsCache};
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
-use crate::journal;
 
 /// Registry adapter: collect host facts before stdin and keep the evaluation pure.
 /// The script path is the one the shadow shell lane runs, so diagnostics compare equal bytes.
@@ -48,7 +48,7 @@ pub fn prepare_subagent_no_background<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;
@@ -75,7 +75,7 @@ pub fn prepare_general_purpose_confirm<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;
@@ -103,7 +103,7 @@ pub fn prepare_guard_destructive<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;

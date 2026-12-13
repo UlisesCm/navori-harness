@@ -3,8 +3,7 @@
 //!
 //! The world has repo A (clean config), repo B (retired keys, no clash) and repo C (the
 //! `researcher`/`explorer` clash that needs a `models.scout` decision), all listed in the global
-//! registry of the fake `HOME`. `NAVORI_TS_CLI` points at a decoy that records any hand-over, so a
-//! step that reaches the TS fails. Every step starts from a fresh copy of the world.
+//! registry of the fake `HOME`. Every step starts from a fresh copy of the world.
 //!
 //! The steps map to tests as: 1 `step_1_*` … 8 `step_8_*`. The interactive questions (multiselect,
 //! text, select and confirm) run under a pty; the rest runs with stdin closed.
@@ -182,7 +181,6 @@ impl World {
                 format!("{}:{SYSTEM_PATH}", self.root.join("bin").display()),
             )
             .env("HOME", self.root.join("home"))
-            .env("NAVORI_TS_CLI", self.root.join("decoy.sh"))
             .env("TERM", "xterm")
             .env("NO_COLOR", "1")
             .env("COLUMNS", "100");

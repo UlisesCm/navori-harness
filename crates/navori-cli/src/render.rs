@@ -45,7 +45,9 @@ use navori_core::render::monorepo::{
     FilterError, WorkspaceMode, find_workspace, workspace_harness,
 };
 use navori_core::render::report::Clack;
+use navori_core::workspace::repo_registry::RepoRegistry;
 
+use crate::cause::CauseId;
 use crate::{NativeCall, Outcome};
 
 /// The arguments of a native `render`.
@@ -325,6 +327,31 @@ pub fn registry_needs_refresh(home: &Path, cwd: &Path, name: Option<&str>) -> bo
         .is_some_and(|(_, current)| current.as_deref() != name)
 }
 
+/// The cause of a render that stopped unmodeled: the product decision of the Codex engine when
+/// that is what stopped it (`CodexUnsupported`), `fallback` otherwise.
+pub(crate) fn delegate_cause(cwd: &Path, config: &Config, fallback: CauseId) -> CauseId {
+    match navori_core::render::codex_engine::codex_unsupported(&DiskView(cwd), &config.data) {
+        Some(navori_core::render::codex_engine::CodexUnsupported::PluginHooks) => {
+            CauseId::RenderCodexPluginHooks
+        }
+        Some(navori_core::render::codex_engine::CodexUnsupported::PluginScript) => {
+            CauseId::RenderCodexPluginScript
+        }
+        None => fallback,
+    }
+}
+
+/// `refreshRepoName(cwd, config.name)` of an apply: rewrites the cached name of a repo already
+/// registered, never adds. Like the TS it never fails the render: a registry the port cannot
+/// refresh (unreadable shape, lock) or a failed write leaves the registry as it was.
+pub(crate) fn refresh_registry_name(home: &Path, cwd: &Path, config: &Config) {
+    let (Some(name), Some(cwd_text)) = (config_name(config), cwd.to_str()) else {
+        return;
+    };
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let _ = RepoRegistry::new(home, &env).refresh_name(cwd_text, &name);
+}
+
 /// `config.name`.
 pub(crate) fn config_name(config: &Config) -> Option<String> {
     match &config.data {
@@ -346,8 +373,11 @@ pub(crate) fn home() -> Option<PathBuf> {
 /// `countRenderStatuses` except `unchanged` and the `*-skipped` refusals. `None` when the native
 /// render delegates (its subset excludes every `ok: false` result), so the caller delegates too.
 pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
-    // A workspace path that is a regular file: the TS render refuses (`null`), so delegate.
     navori_core::diagnose::health::existing_workspaces(cwd, &config.data).ok()?;
+    // A workspace path that is a regular file: the TS render refuses (`null`).
+    if navori_core::diagnose::health::render_refuses_workspaces(cwd, &config.data) {
+        return None;
+    }
     // `runRender(cwd, { dryRun: true })` visits every declared workspace.
     let options = RenderOptions {
         workspaces: WorkspaceMode::Full,
@@ -362,6 +392,28 @@ pub(crate) fn pending_changes(cwd: &Path, config: &Config) -> Option<usize> {
             .map(|(_, count)| count)
             .sum(),
     )
+}
+
+/// [`pending_changes`] as `computeRenderPending` answers it: `Some(None)` where the TS dry run
+/// throws and the caller degrades (`null`), `None` where the native render declines.
+///
+/// With Codex among the engines the dry run ends in `appendCodexTrustHint`, which throws when
+/// `CODEX_HOME` is relative (or the home directory unusable): the pending count is then unknown.
+pub(crate) fn pending_changes_or_unknown(cwd: &Path, config: &Config) -> Option<Option<usize>> {
+    if navori_core::diagnose::health::existing_workspaces(cwd, &config.data).is_err() {
+        return None;
+    }
+    if navori_core::diagnose::health::render_refuses_workspaces(cwd, &config.data) {
+        return Some(None);
+    }
+    if configured_engines(&config.data)
+        .iter()
+        .any(|e| e == "codex")
+        && navori_core::render::codex_trust::default_codex_home_config_path().is_none()
+    {
+        return Some(None);
+    }
+    pending_changes(cwd, config).map(Some)
 }
 
 /// What an apply printed besides the report: the error that stopped it, or the stderr of
@@ -427,7 +479,7 @@ pub(crate) fn refuse_conflicts(
         root.insert("files", JsValue::Array(files));
         match JsValue::Object(root).stringify(None) {
             Some(text) => format!("{text}\n"),
-            None => return Outcome::Delegate,
+            None => return Outcome::Unmodeled(CauseId::Render),
         }
     } else {
         let list: Vec<String> = conflicts
@@ -447,15 +499,9 @@ pub(crate) fn refuse_conflicts(
 fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Outcome {
     if !admitted.args.preview() {
         let Some(home) = home() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
-        if registry_needs_refresh(
-            &home,
-            &admitted.args.cwd,
-            config_name(&admitted.config).as_deref(),
-        ) {
-            return Outcome::Delegate;
-        }
+        refresh_registry_name(&home, &admitted.args.cwd, &admitted.config);
     }
     let lang = admitted.config.lang();
     let reason = match error {
@@ -470,7 +516,7 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
         root.insert("detail", JsValue::string(&reason));
         match JsValue::Object(root).stringify(None) {
             Some(text) => format!("{text}\n"),
-            None => return Outcome::Delegate,
+            None => return Outcome::Unmodeled(CauseId::Render),
         }
     } else {
         let clack = Clack::from_env();
@@ -489,6 +535,58 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
     Outcome::Exit(ExitCode::FAILURE)
 }
 
+/// The refusals `render` answers before it has a usable config: a `--cwd` that does not exist
+/// (`directory-missing`), a directory without `navori.config.json` (`config-missing`) and a
+/// config `readConfig` throws on (`config-invalid`: unreadable, not JSON, a retired key or a
+/// schema failure), the `reasonCode`s of `runRenderCore`. All exit 1 with the intro first in text
+/// mode, nothing written, and the language is the default one (`es`) because no config was read.
+/// The `config-invalid` detail is the port's own sentence, not the zod issue list (mask
+/// `config-invalid-detail`). `None` when none applies.
+fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
+    let lang = navori_core::render::context::Lang::Es;
+    let cwd = args.cwd.to_string_lossy();
+    let config_path = format!("{cwd}/navori.config.json");
+    let (code, detail) = if !args.cwd.exists() {
+        ("directory-missing", i18n::common_dir_not_found(lang, &cwd))
+    } else if !Path::new(&config_path).exists() {
+        (
+            "config-missing",
+            format!("No navori.config.json at {config_path}"),
+        )
+    } else {
+        // `readConfig` throws a `ConfigError` for an unreadable, non-JSON, retired-key or
+        // schema-failing config; one that is not UTF-8 is the TS decoding with replacement
+        // characters, which the port does not model.
+        let cause = match std::fs::read(&config_path) {
+            Err(_) => "no se puede leer".to_owned(),
+            Ok(bytes) => config::invalid_cause(&bytes)?,
+        };
+        let base = i18n::common_config_invalid(lang, &config_path);
+        ("config-invalid", format!("{base} ({cause})"))
+    };
+    let stdout = if args.json {
+        let mut root = js_json::JsObject::new();
+        root.insert("command", JsValue::string("render"));
+        root.insert("ok", JsValue::Bool(false));
+        root.insert("reason", JsValue::string(code));
+        if code == "directory-missing" {
+            root.insert("cwd", JsValue::string(&cwd));
+        } else {
+            root.insert("detail", JsValue::string(&detail));
+        }
+        match JsValue::Object(root).stringify(None) {
+            Some(text) => format!("{text}\n"),
+            None => return Some(Outcome::Unmodeled(CauseId::Render)),
+        }
+    } else {
+        let clack = Clack::from_env();
+        let report = format!("{}{}", clack.intro("navori render"), clack.cancel(&detail));
+        crate::clack::paint(&report, crate::clack::stdout_colors())
+    };
+    let _ = std::io::stdout().write_all(stdout.as_bytes());
+    Some(Outcome::Exit(ExitCode::FAILURE))
+}
+
 /// The native `render`: the plan of `runRenderCore` (committed with `--apply`), the config
 /// warnings `readConfig` writes on each of its two reads, then the report. Any step that
 /// delegates does so before the first byte of output or the first write.
@@ -498,10 +596,16 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         return crate::render_all::run(call.entry, call.args);
     }
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
-    let Some(admitted) = gate(call, &base) else {
-        return Outcome::Delegate;
+    let Some(args) = parse_args(call.args, call.entry, &base) else {
+        return Outcome::Unmodeled(CauseId::Render);
+    };
+    if let Some(refusal) = refuse_missing_target(&args) {
+        return refusal;
+    }
+    let Some(admitted) = admit_with(args, call.entry, true) else {
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let json = admitted.args.json;
     if let Some(name) = admitted.args.workspace.as_deref()
@@ -520,7 +624,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let preview_only = admitted.args.preview();
     let cwd = admitted.args.cwd;
     let Some(cwd_text) = cwd.to_str() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Render);
     };
     let options = RenderOptions {
         force: admitted.args.force,
@@ -533,8 +637,23 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             .map_or(WorkspaceMode::Full, WorkspaceMode::Only),
         ..RenderOptions::default()
     };
-    let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
-        return Outcome::Delegate;
+    let preview = match run_render(&DiskView(&cwd), &admitted.config, &cwd, &options, None) {
+        Ok(preview) => preview,
+        // A refusal the TS throws while planning (nothing written yet): it prints the intro,
+        // then escapes citty as an `Error`.
+        Err(RenderError::Thrown(message)) => {
+            if !json {
+                let intro = Clack::from_env().intro("navori render");
+                let _ = std::io::stdout().write_all(
+                    crate::clack::paint(&intro, crate::clack::stdout_colors()).as_bytes(),
+                );
+            }
+            let _ = writeln!(std::io::stderr(), "Error: {message}");
+            return Outcome::Exit(ExitCode::FAILURE);
+        }
+        Err(_) => {
+            return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
+        }
     };
     let mut stderr = String::new();
     for _ in 0..2 {
@@ -547,11 +666,9 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         preview
     } else {
         let Some(home) = home() else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
-        if registry_needs_refresh(&home, &cwd, config_name(&admitted.config).as_deref()) {
-            return Outcome::Delegate;
-        }
+        refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
         // A single repo keeps its own rule: a drifted registry name delegates (above) and
@@ -580,7 +697,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     };
     let stdout = if json {
         let Some(text) = render_json(cwd_text, &plan).stringify(Some(2)) else {
-            return Outcome::Delegate;
+            return Outcome::Unmodeled(CauseId::Render);
         };
         format!("{text}\n")
     } else {
