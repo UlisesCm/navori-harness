@@ -274,6 +274,34 @@ describe("prepare", () => {
   const stamp = (commit: string, extra: object = {}): string =>
     `${JSON.stringify({ commit, bunVersion: bunVersion(), nodeMajor: Number(process.versions.node.split(".")[0]), ...extra })}\n`;
 
+  it("fails naming the oracle-ref tag when the commit is in no remote", () => {
+    const { repo } = repoWithoutTs();
+    expect(() => frozen.prepare({ commit: sha("a"), dir: tmp(), repo })).toThrow(
+      /oracle-ref\/0\.13\.1/,
+    );
+  });
+
+  it("fetches the commit itself when origin has no tag", () => {
+    const { repo, commit } = repoWithoutTs();
+    const clone = tmp();
+    expect(spawnSync("git", ["clone", "-q", "--no-local", repo, clone]).status).toBe(0);
+    // an object the clone lacks: a second commit pushed to the origin after the clone
+    write(join(repo, "later.txt"), "x");
+    const git = (...args: string[]): string =>
+      spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], {
+        cwd: repo,
+        encoding: "utf8",
+      }).stdout.trim();
+    git("add", ".");
+    git("commit", "-q", "-m", "later");
+    const later = git("rev-parse", "HEAD");
+    expect(later).not.toBe(commit);
+    // no TS entry there, so a successful fetch ends in the "not a TS tree" error, not "not available"
+    expect(() => frozen.prepare({ commit: later, dir: tmp(), repo: clone })).toThrow(
+      /not a TS tree/,
+    );
+  });
+
   it("reuses a tree whose stamp matches, without fetching or building", () => {
     const repo = fakeRepo();
     const commit = commitAll(repo);
@@ -295,7 +323,7 @@ describe("prepare", () => {
     expect(existsSync(join(root, "packages", "core", "core-assets", "a.txt"))).toBe(true);
   });
 
-  it("gives the tree the version of the pin, as the shipped legacy package has", () => {
+  it("gives the tree the version of the pin when the pin declares one", () => {
     const repo = fakeRepo();
     const commit = commitAll(repo);
     write(join(repo, "packaging", "legacy.json"), JSON.stringify({ version: "9.9.10", commit }));
