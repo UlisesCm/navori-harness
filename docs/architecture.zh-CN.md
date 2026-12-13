@@ -11,11 +11,17 @@
   `navori`、`navori-native-hook` 和 `navori-rust` 这几个 bin
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
 - **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
-  以 `legacy/` 随包发布。它负责无二进制的平台，以及
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的**永久委托**：`sync`、`remove`、`backup restore`
-  和 `migrations restore` 的交互形式。目前它还负责同一文件中的**过渡委托**
-  （`TRANSITIONAL_DELEGATION`：尚未移植的命令和标志）。与 [crates/ported.json](../crates/ported.json)
-  中任何条目都不匹配的调用也会被委托。
+  以 `legacy/` 随包发布。它只负责无二进制的平台。安装了二进制的平台上，没有任何命令委托给它：
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的 `PERMANENT_DELEGATION` 和
+  `TRANSITIONAL_DELEGATION.commands` 为空。`TRANSITIONAL_DELEGATION.hooks` 中唯一的条目 `autonomy-guard`
+  以原生方式在 shadow 模式下运行。被移植淘汰的命令由 [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs)
+  响应，其 oracle 用例位于 [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json)
+  的 `retiredOracleCases` 中。`NAVORI_TS_CLI` 被忽略：它只打印一行警告。
+- **未建模的情形会停止。** 二进制未建模的情形以退出码 69 结束，消息指明命令和原因，并写明 `Nothing was written`；
+  可能已写入内容时退出码为 72。`WROTE` 只由 `navori_core::fs_write` 设置，且仅当写入了持久内容时才设置：
+  已存在的目录，或短暂的 registry 锁不计入。以退出码 69 和特定消息结束的已声明差异有：codex 插件的 hooks；
+  navori 不拥有的 codex 插件脚本；`doctor`/`status` 中无效的 `~/.codex/config.toml`；以及 `navori.config.json`
+  中的 `__proto__` 键。标题和 workspace 的排序使用 ICU-root 近似（差异 `scan-locale-collation`）。
 - **`doctor --json` 为原生实现。** 从不委托给 TypeScript CLI。其报告保留 TS `doctor` 报告的 70 个顶层键，顺序一致；运行在输出第一个字节前即已决定，因此从不输出不完整的文档。拒绝时输出 JSON 正文并以退出码 1 结束：无效配置（`config-invalid`，没有 TS 的 `issues` 数组），以及注册项已渲染的 Codex 仓库中使用相对路径的 `CODEX_HOME`（`codex-home-relative`）。移植版未建模的情形以退出码 69 结束，输出 `{"ok":false,"error":"unmodeled","cause":"<id>"}`，其中 `<id>` 为 [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) 中 kebab-case 形式的 `CauseId`（例如 master plan 注册表，或声明了钩子的插件）。其余情况的退出码为 0、1（`--strict` 且存在漂移）或 2（不健康）。`provenance` 描述正在运行的二进制：`invokedCli`、`resolvedCli` 和 `entrypointSha256` 描述响应的那个文件，`host` 中不含 `node` 或 `bun`。
 - **原生钩子。** 为原生实现渲染的钩子以带签名的头部开头：
   `# navori:native-hook v=1 file=sha256:<渲染后的脚本> impl=sha256:<实现>`，其中 `impl` 是该钩子在
@@ -26,8 +32,11 @@
     `NAVORI_HOOK_IMPL=rust` 时会直接失败；
   - 其他退出码给出该钩子的安全裁决，因此带门控的钩子在崩溃时绝不会放行。
 
-  在 `shadow` 模式下，调用会带上 `--shadow`：由 shell 主体裁决，比对结果记录在
-  `.navori/state/rust-shadow/`。`crates/ported.json` 保存每个钩子的模式；`rust-manifest-check.mjs`
+  - **失败关闭。** 未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问。
+    其他情况（`plan`、`bypassPermissions`、`dontAsk`、无模式或其他 engine）以退出码 2 阻止；建议性钩子以退出码 1 结束。
+
+  只有 `autonomy-guard` 仍在 `shadow` 中运行，此模式下调用会带上 `--shadow`：由 shell 主体裁决，且不记录任何内容。
+  `.navori/state/rust-shadow/` 下的 shadow 日志和 `tools rust-shadow` 已不再存在。`crates/ported.json` 保存每个钩子的模式；`rust-manifest-check.mjs`
   会对照只追加的 `crates/ported-history.jsonl` 中的 `activate` 行，校验每一次 `shadow` → `active`
   的变更。头部和哈希用 `bun run rust:hooks-sync` 重新生成。
 

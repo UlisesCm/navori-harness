@@ -104,8 +104,8 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
   and `.pi/navori/hooks`, their signed `navori:native-hook` header and the hashes in
   `crates/ported.json` are regenerated with `bun run rust:hooks-sync`, never by hand. After a merge
   or a conflict in those files, follow the `rebase-rerender` skill.
-- **`packages/cli/src` is frozen:** it is the TypeScript CLI that ships as `navori-legacy` for the
-  permanent and the transitional delegation and for platforms without a binary. The 0.13 cutover
+- **`packages/cli/src` is frozen:** it is the TypeScript CLI that ships as `navori-legacy` for
+  platforms without a binary. The 0.13 cutover
   keeps it (spec 0062 T10, option C); deleting its sources, except the artifact suites, is deferred
   to a later PR.
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
@@ -133,40 +133,37 @@ Two traps (#1950):
 
 These notes come from the coexistence on `migration/rust` ([spec 0057](specs/0057-migracion-rust/requirements.md)).
 Since the cutover (spec 0062 T10) `dev` carries the Rust workspace and there is no separate
-migration branch; the notes on delegation, native commands and hooks still describe the binary.
+migration branch; the notes on native commands and hooks describe the binary, and no command delegates to the TS CLI any more.
 
 - **Install from the checkout:** `cargo install --path crates/navori-cli --locked` installs
   `navori-rust`, the binary the hook prologue looks up; `navori-rust --version` reports the
   workspace version of `Cargo.toml`.
-- **Delegation:** a subcommand missing from `crates/ported.json` goes to the TS CLI (`NAVORI_TS_CLI`,
-  then this checkout's `packages/cli/dist`, then `navori` in `PATH`). Run `bun run build` first.
+- **Delegation:** none where the binary is installed. A case the binary does not model stops with exit 69
+  and a message that names the command and its cause (`Nothing was written`), or with exit 72 when it may
+  have written. `NAVORI_TS_CLI` is ignored: it prints a one-line warning.
 - **Native commands:** `render` runs natively on a root without workspaces whose `engines` are a
   non-empty subset of `claude`, `codex`, `agents-md`, `cursor`, `copilot` and `pi`, with
   `--cwd`, `--dry-run`, `--json`, `--apply` and `--force`, and only without color (a non-TTY stdout, no
-  `FORCE_COLOR`, and `CI` only with `NO_COLOR`); anything else delegates before printing. With Codex
+  `FORCE_COLOR`, and `CI` only with `NO_COLOR`); anything else stops with exit 69 before printing. With Codex
   or Pi, `project.localSkills`, a plugin that declares `hooks` and a plugin script on disk that
-  navori does not own intact also delegate. An
-  apply also delegates when `~/.navori/registry.json` lists the repo under another name. Its
+  navori does not own intact also stop with exit 69. An
+  apply also stops with exit 69 when `~/.navori/registry.json` lists the repo under another name. Its
   provenance line reads `core: (embedded)`, and native commands skip the update notice until
   spec 0060.
 - **`adopt`** is native with `--apply` and `--cwd` (a positional path, a valid config or none,
   a usable backup root, no color).
 - **`sync`** is native only when it cannot prompt: with one of `--apply`, `--yes`, `--dry-run`,
   `--json`, `--accept-new`, `--keep-mine` or `--accept-new-files` (the entry's `requires`).
-  `--interactive` and `--workspace` delegate, and so does `--accept-new-files --apply` when it
+  `--interactive` and `--workspace` stop with exit 69, and so does `--accept-new-files --apply` when it
   accepts a prose engine's file (the TS throws there). **`remove <plugin>`** is native only with
   `--yes`. Both cover the same engines as `render`.
 - **Native hooks:** a hook in `ported.json` runs natively only where `navori-rust` is in `PATH`;
   otherwise the rendered shell runs. `NAVORI_HOOK_IMPL=shell` forces the shell and
-  `NAVORI_HOOK_IMPL=rust` forces native evaluation, failing instead of deferring. Shadow
-  observations land in `.navori/state/rust-shadow/` (`navori tools rust-shadow report`).
-  Each call records a `begin` and a `complete` with comparison flags; only a divergence adds
-  `shellCode`/`nativeCode`. The hook's payload, stdout and stderr are never stored, so the journal
-  cannot diagnose a real divergence on its own: replay and fuzz are synthetic, and reproducing it
-  means capturing the payload by hand, outside the journal. If the report shows
-  `legacyPayloadRows` > 0, delete the old journals that still carry a payload with
-  `rm <checkout>/.navori/state/rust-shadow/*.jsonl`. This also deletes the accumulated shadow
-  evidence (readiness) and restarts the D9 observation window.
+  `NAVORI_HOOK_IMPL=rust` forces native evaluation, failing instead of deferring. The shadow
+  journal is gone: `tools rust-shadow` and `.navori/state/rust-shadow/` no longer exist. Only
+  `autonomy-guard` still ships in shadow, where the shell body decides and nothing is recorded.
+  Hooks fail closed: an unmodeled case or a hook failure asks only in Claude Code's `default`,
+  `acceptEdits` and `auto` permission modes, and blocks with exit 2 elsewhere (exit 1 for advisory hooks).
 - **Regenerate the Pi extension asset:** `navori-rust` writes `.pi/extensions/navori.ts` from
   `crates/navori-core/assets/pi/extension.ts.in`, derived from the built TS CLI. When the TS Pi
   extension changes (`packages/cli/src/engines/pi/`, also when merging `dev`), run

@@ -94,8 +94,7 @@ Desde el corte de 0.13, `dev` construye el CLI como el binario de Rust (`crates/
 control en Rust" ya no aplica. Después del corte rigen estas reglas:
 
 - **El TS de `packages/cli/src` está congelado.** Es la fuente de `navori-legacy`, el CLI de
-  TypeScript que el paquete corre para la delegación permanente y la transitoria
-  (`scripts/js/rust-areas.mjs`) y en las plataformas sin binario, y sostiene las suites de
+  TypeScript que el paquete corre en las plataformas sin binario, y sostiene las suites de
   artefacto. Solo cambia para arreglar el legacy, con revisión a mano. Su borrado, y el del oráculo
   diferencial, quedan para un PR posterior (spec 0062 T10, opción C).
 - **npm publica solo lo que arma `scripts/js/dist-assemble.mjs`:** `navori`, los cuatro paquetes de

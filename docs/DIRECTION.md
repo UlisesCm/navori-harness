@@ -95,13 +95,12 @@ is the first release that ships it
 plane" no longer applies. These rules hold after the cutover:
 
 - **The TS in `packages/cli/src` is frozen.** It is the source of `navori-legacy`, the TypeScript
-  CLI the package runs for the permanent and the transitional delegation
-  (`scripts/js/rust-areas.mjs`) and on platforms without a binary, and it supports the artifact
+  CLI the package runs on platforms without a binary, and it supports the artifact
   suites. It changes only to fix the legacy, reviewed by hand. navori ends without TypeScript except
   the Pi extension (decided 2026-12-02): it is deleted area by area, and each deletion PR declares
   the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **A pull request packs the legacy with `dist-assemble.mjs legacy --from-frozen`:** the pinned TS
-  with the branch's assets and `crates/ported.json`. That proves the packaging and the delegation,
+  with the branch's assets and `crates/ported.json`. That proves the packaging,
   not the raw pin, which `check-pin` and the release (`--from-pin`) keep proving.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
   `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin

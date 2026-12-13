@@ -54,8 +54,7 @@ navori **首先服务自己的团队**：每项功能都应回答“它能否帮
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)）。此前的非目标"Rust 控制平面"不再适用。
 切换之后适用以下规则：
 
-- **`packages/cli/src` 中的 TS 已冻结。** 它是 `navori-legacy` 的来源：该包在永久委托和过渡委托
-  （`scripts/js/rust-areas.mjs`）以及无二进制的平台上运行这个 TypeScript CLI；它也支撑产物测试套件。
+- **`packages/cli/src` 中的 TS 已冻结。** 它是 `navori-legacy` 的来源：该包在无二进制的平台上运行这个 TypeScript CLI；它也支撑产物测试套件。
   它只为修复 legacy 而修改，并经人工审查。删除它以及差异 oracle 推迟到后续 PR（spec 0062 T10，方案 C）。
 - **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori`、四个平台包 `navori-<os>-<cpu>`
   以及固定于 `packaging/legacy.json` 的 `navori-legacy`。`packages/cli` 是私有的：它是版本号的来源

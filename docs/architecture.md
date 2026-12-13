@@ -15,11 +15,20 @@
   stay and launch it through Node.
 - **The frozen TypeScript CLI** (`navori-legacy`, pinned in
   [packaging/legacy.json](../packaging/legacy.json)) ships inside the package as `legacy/`. It answers
-  on platforms without a binary and for the **permanent delegation** of
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): the interactive forms of `sync`, `remove`,
-  `backup restore` and `migrations restore`. For now it also answers the **transitional
-  delegation** of the same file (`TRANSITIONAL_DELEGATION`: commands and flags not ported yet). An
-  invocation that matches no entry of [crates/ported.json](../crates/ported.json) is delegated too.
+  on platforms without a binary. Where the binary is installed, no command delegates to it:
+  `PERMANENT_DELEGATION` and `TRANSITIONAL_DELEGATION.commands` in
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) are empty. The one `TRANSITIONAL_DELEGATION.hooks`
+  entry, `autonomy-guard`, runs natively in shadow. The commands retired by the port are answered by
+  [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), and their oracle cases sit in
+  `retiredOracleCases` of [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
+  `NAVORI_TS_CLI` is ignored: it prints a one-line warning.
+- **Unmodeled cases stop.** A case the binary does not model exits 69 with a message that names the command
+  and its cause, and says `Nothing was written`. It exits 72 when it may have written something. `WROTE` is
+  raised only by `navori_core::fs_write`, and only when something lasting is written: a directory that
+  already exists, or the transient registry lock, does not count. The declared divergences that exit 69 with
+  a specific message are: codex plugin hooks; a codex plugin script navori does not own; an invalid
+  `~/.codex/config.toml` in `doctor`/`status`; and a `__proto__` key in `navori.config.json`. The title and
+  workspace ordering uses an ICU-root approximation (divergence `scan-locale-collation`).
 - **`doctor --json` is native.** It never delegates to the TypeScript CLI. Its report keeps the 70 top-level keys of the TS `doctor` report, in the TS order, and the run is decided before its first byte, so it never prints a partial document. A refusal prints a JSON body and exits 1: an invalid config (`config-invalid`, without the TS `issues` array) and a relative `CODEX_HOME` on a Codex repo whose registration is rendered (`codex-home-relative`). A case the port does not model exits 69 with `{"ok":false,"error":"unmodeled","cause":"<id>"}`, where `<id>` is one of the kebab-case `CauseId`s of [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (for example a master plan registry, or a plugin that declares hooks). Otherwise the exit code is 0, 1 (`--strict` with drift) or 2 (unhealthy). `provenance` describes the running binary: `invokedCli`, `resolvedCli` and `entrypointSha256` describe the file that answered, and `host` carries no `node` or `bun`.
 - **Native hooks.** A hook rendered for a native implementation starts with a signed header,
   `# navori:native-hook v=1 file=sha256:<rendered script> impl=sha256:<implementation>`, where `impl`
@@ -31,8 +40,13 @@
     `NAVORI_HOOK_IMPL=rust`, which fails instead;
   - any other exit gives the hook's safe verdict, so a gating hook never allows on a crash.
 
-  In `shadow` mode the call carries `--shadow`: the shell body decides, and the comparison is
-  journaled in `.navori/state/rust-shadow/`. `crates/ported.json` holds each hook's mode;
+  - **Fail closed.** An unmodeled case or a hook failure asks only in Claude Code's `default`,
+    `acceptEdits` and `auto` permission modes. Elsewhere (`plan`, `bypassPermissions`, `dontAsk`, no mode,
+    or another engine) it blocks with exit 2; advisory hooks exit 1.
+
+  Only `autonomy-guard` still ships in `shadow`, the mode in which the call carries `--shadow`: the shell
+  body decides and nothing is recorded. The shadow journal under `.navori/state/rust-shadow/` and
+  `tools rust-shadow` are gone. `crates/ported.json` holds each hook's mode;
   `rust-manifest-check.mjs` validates every `shadow` → `active` change against an `activate` line in
   the append-only `crates/ported-history.jsonl`. Headers and hashes are regenerated with
   `bun run rust:hooks-sync`.

@@ -116,10 +116,9 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 - From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
 - The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`). On other platforms the package runs the frozen TypeScript CLI that ships inside it.
 - With npm 12 or later, the package's postinstall is skipped unless `allow-scripts` covers `navori` (npm 11 only warns and still runs it). The three bins then stay Node launchers: navori still works, but every hook pays about 30 ms of extra Node startup, and `navori doctor` reports it. Fix A: `npm config set allow-scripts=navori --location=user` and reinstall, or `npm i -g navori --allow-scripts=navori`. Fix B: run `navori self-link` once. It copies the `navori-<os>-<cpu>` binary over the three bins (all or none); running it is the consent, so there is no prompt. It refuses, with the reason, under pnpm, in a development checkout, when `bin/` is read-only, or when a bin is a symlink or owned by another user. Hooks never run it. A later `npm i -g navori` restores the launchers, so run it again. `npm rebuild navori` does not run a blocked postinstall. With `node_modules` shared across operating systems, `self-link` links the binary of the OS that runs it.
-- Some commands still run on that frozen TypeScript CLI; you do not need to install anything else:
-  - for now, until they are ported: `init`, `add`, `configure`, `update`, `refresh`, most of `tools`, and `render --workspace` and `sync --workspace` (`TRANSITIONAL_DELEGATION` in `scripts/js/rust-areas.mjs`).
+- No command runs on the frozen TypeScript CLI where the binary is installed; you do not need to install anything else. `NAVORI_TS_CLI` is ignored: setting it prints a one-line warning. A case the binary does not model stops with exit 69 and a message that names the command and its cause and says `Nothing was written`; exit 72 means it may have written something.
 - `navori doctor --json` is native and never delegates to the TS. Cases it does not model end in a JSON body and an exit code: an invalid config is refused (`config-invalid`, exit 1), a relative `CODEX_HOME` on a Codex repo whose registration is rendered is refused (`codex-home-relative`, exit 1), and a repo with a master plan registry, a plugin that declares hooks or a scan the port lacks stops with exit 69 and `{"ok":false,"error":"unmodeled","cause":"<id>"}`. `provenance` describes the running binary and carries no `host.node` or `host.bun`.
-- The hooks that `crates/ported.json` marks `active` decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. The other hooks keep running their shell body.
+- The hooks that `crates/ported.json` marks `active` decide natively in Claude Code and Pi when the platform binary is installed; otherwise their rendered shell body runs, with the same verdicts. The other hooks keep running their shell body. A hook fails closed: an unmodeled case or a hook failure asks only in Claude Code's `default`, `acceptEdits` and `auto` permission modes; in `plan`, `bypassPermissions`, `dontAsk`, with no mode, or on another engine it blocks with exit 2 (exit 1 for advisory hooks).
 - `render`, `sync` and `remove` refuse to write when a managed file has git conflict markers and name the files; `--force` does not bypass it (#1660).
 - `claudePlugins` in `navori.config.json` declares Claude Code plugins, and `render` writes `enabledPlugins` into `.claude/settings.json` (#1747).
 
@@ -160,7 +159,7 @@ navori-harness/
 │  ├─ npm/            # JS bins, launcher and postinstall of the `navori` package
 │  └─ legacy.json     # pin of the frozen TS (`navori-legacy`)
 ├─ packages/
-│  ├─ cli/            # the frozen TypeScript CLI (delegation and platforms without a binary)
+│  ├─ cli/            # the frozen TypeScript CLI (platforms without a binary)
 │  ├─ core/           # @navori/core — managed assets (agents, skills, presets, hooks)
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -232,12 +231,12 @@ Releases are manual and must follow **this order**. The flow is `dev` → `main`
    3. The four platform packages (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) from `npm-packages/`.
    4. `npm view <package>@X.Y.Z version` for those five. If one is missing, do not publish `navori`.
    5. `navori`: `dist-assemble.mjs --out <dir> --pack` with one `--binary <platform>=<path>` per platform downloads `navori-legacy` from npm and verifies it against the pin; publish the tarball.
-   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori doctor --json` answers through the embedded TypeScript CLI, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
+   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori doctor --json` answers from the native binary, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
    7. `npm dist-tag add <package>@X.Y.Z latest` in the same order (legacy, platform packages, `navori` last), then `npm view navori version`.
 
    Never `npm unpublish`. If something fails before step 7, fix it and publish the next patch. After step 7, `npm dist-tag add navori@<previous> latest` sends users back and `npm deprecate` marks the broken version. npm does not allow republishing a version: `navori` pins the exact version of its platform packages and of the legacy, so a broken one means publishing the next version of the whole set.
 
-   `packaging/legacy.json` pins the frozen TypeScript CLI (`navori-legacy`) that the package runs for the permanent delegation and on platforms without a binary. It is built with `dist-assemble.mjs legacy ... --write-pin` before the cutover and published first in step 8; the assembly verifies its `integrity`. Change it only with an explicit decision.
+   `packaging/legacy.json` pins the frozen TypeScript CLI (`navori-legacy`) that the package runs on platforms without a binary. It is built with `dist-assemble.mjs legacy ... --write-pin` before the cutover and published first in step 8; the assembly verifies its `integrity`. Change it only with an explicit decision.
 
 The website footer prints the version by importing the CLI's `package.json` (`apps/website/src/components/Footer.astro`), and `deploy-website.yml` watches that file in its `paths` filter, so the version bump in step 2 redeploys the site. **If the site displays an old version, check that filter first**: until 0.8.4 it did not include the CLI manifest, and the site fell two releases behind, showing `v0.8.2` while 0.8.4 was already on npm.
 
