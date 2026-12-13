@@ -1577,6 +1577,16 @@ pub fn common_no_config(lang: Lang, path: &str) -> String {
     }
 }
 
+/// The config at `path` is not one the native reader accepts. New in the port: the pin prints the
+/// zod message.
+#[must_use]
+pub fn common_config_invalid(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("{path} no es una configuraci\u{f3}n v\u{e1}lida de navori."),
+        Lang::En => format!("{path} is not a valid navori configuration."),
+    }
+}
+
 /// `tc(lang).status`: the strings `status` (and `doctor`'s footer) print.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Status(pub Lang);
@@ -7300,11 +7310,7 @@ impl CodexTrust {
     /// message, the port never hands this command to the TS.
     #[must_use]
     pub fn config_invalid(self, path: &str) -> String {
-        if self.0 == Lang::Es {
-            format!("{path} no es una configuraci\u{f3}n v\u{e1}lida de navori.")
-        } else {
-            format!("{path} is not a valid navori configuration.")
-        }
+        common_config_invalid(self.0, path)
     }
 
     /// An enabled plugin could not be loaded. New in the port.

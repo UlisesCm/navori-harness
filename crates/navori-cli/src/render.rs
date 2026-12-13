@@ -561,7 +561,7 @@ fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
             Err(_) => "no se puede leer".to_owned(),
             Ok(bytes) => config::invalid_cause(&bytes)?,
         };
-        let base = i18n::CodexTrust(lang).config_invalid(&config_path);
+        let base = i18n::common_config_invalid(lang, &config_path);
         ("config-invalid", format!("{base} ({cause})"))
     };
     let stdout = if args.json {
