@@ -23,8 +23,8 @@ pub fn create_private(path: &Path) -> io::Result<File> {
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptionsExt::mode(&mut options, 0o600);
     }
     options.open_write(path)
 }
@@ -43,8 +43,8 @@ pub fn dir_private(path: &Path) -> io::Result<()> {
     builder.recursive(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(0o700);
+        use std::os::unix::fs::DirBuilderExt;
+        DirBuilderExt::mode(&mut builder, 0o700);
     }
     builder.create(path)
 }
@@ -89,8 +89,8 @@ pub fn mtime_ms(meta: &Metadata) -> Option<i64> {
 pub fn set_create_mode(options: &mut OpenOptions, mode: u32) {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(mode);
+        use std::os::unix::fs::OpenOptionsExt;
+        OpenOptionsExt::mode(options, mode);
     }
     #[cfg(windows)]
     {
@@ -104,12 +104,39 @@ pub fn set_create_mode(options: &mut OpenOptions, mode: u32) {
 pub fn set_dir_mode(builder: &mut std::fs::DirBuilder, mode: u32) {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt as _;
-        builder.mode(mode);
+        use std::os::unix::fs::DirBuilderExt;
+        DirBuilderExt::mode(builder, mode);
     }
     #[cfg(windows)]
     {
         let _ = (builder, mode);
+    }
+}
+
+/// `OpenOptions::mode` for every host: the creation mode on Unix, nothing on Windows. It keeps
+/// builder chains as they read today: `OpenOptions::new().write(true).mode(0o600)`.
+pub trait OpenOptionsModeExt {
+    /// See [`set_create_mode`].
+    fn mode(&mut self, mode: u32) -> &mut Self;
+}
+
+impl OpenOptionsModeExt for OpenOptions {
+    fn mode(&mut self, mode: u32) -> &mut Self {
+        set_create_mode(self, mode);
+        self
+    }
+}
+
+/// `DirBuilder::mode` for every host: the creation mode on Unix, nothing on Windows.
+pub trait DirBuilderModeExt {
+    /// See [`set_dir_mode`].
+    fn mode(&mut self, mode: u32) -> &mut Self;
+}
+
+impl DirBuilderModeExt for std::fs::DirBuilder {
+    fn mode(&mut self, mode: u32) -> &mut Self {
+        set_dir_mode(self, mode);
+        self
     }
 }
 

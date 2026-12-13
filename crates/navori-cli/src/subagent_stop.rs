@@ -5,10 +5,10 @@
 //! failed redirection prints; the whole decision is compared with the shell.
 
 use navori_core::fs_write::OpenWrite as _;
+use navori_core::platform::fsmeta::OpenOptionsModeExt as _;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 

@@ -10,9 +10,9 @@
 //! Declared differences from the pinned TS: a lone UTF-16 surrogate in the payload or in a stored
 //! request is refused (the TS accepts it); the output of git is capped at [`LIMIT`] like `maxBuffer`.
 
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::time::Instant;
 

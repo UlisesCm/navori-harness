@@ -10,9 +10,9 @@
 //! by [`reconcile`], which the non-hook paths (`autonomy status`, `merge`, `director`, `render`,
 //! `doctor`) run. If the deletion fails the consent stays stale and the error is reported.
 
+use crate::platform::fsmeta::DirBuilderModeExt as _;
 use std::collections::BTreeMap;
 use std::fmt;
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

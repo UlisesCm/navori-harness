@@ -11,8 +11,8 @@
 //! again. After the chain has run, every refusal is native.
 
 use crate::fs_write::OpenWrite as _;
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
 use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
 use super::native_actor::env_var;

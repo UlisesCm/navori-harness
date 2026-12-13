@@ -8,11 +8,12 @@
 //! `friendlyFsError` reports it.
 
 use crate::fs_write::OpenWrite as _;
+use crate::platform::fsmeta::{self, OpenOptionsModeExt as _};
+use crate::platform::rand;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 /// An open file of an [`Fs`].
@@ -240,7 +241,7 @@ impl Fs for RealFs {
     }
 
     fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
-        crate::fs_write::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        fsmeta::set_mode(path, mode)
     }
 
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -565,8 +566,7 @@ fn friendly_fs_error(
 /// `randomBytes(6).toString("hex")`: twelve hex digits from the OS.
 fn random_hex() -> String {
     let mut bytes = [0_u8; 6];
-    let filled = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut bytes));
-    if filled.is_err() {
+    if rand::fill(&mut bytes).is_err() {
         // Uniqueness, not secrecy, is what the name needs: fall back to the std hasher's seed.
         use std::hash::{BuildHasher, RandomState};
         let seed = RandomState::new().hash_one(std::process::id());

@@ -1,26 +1,27 @@
 //! `lib/primitives/atomic.ts` (`writeFileAtomic`) and the random values the ported primitives
-//! draw from Node's `crypto`, read from `/dev/urandom`.
+//! draw from Node's `crypto`, read from the OS (`platform::rand`).
 
 use crate::fs_write::OpenWrite as _;
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
-use std::os::unix::fs::OpenOptionsExt as _;
+use crate::platform::fsmeta::OpenOptionsModeExt as _;
+use crate::platform::rand;
+use std::fs::OpenOptions;
+use std::io::{self, Write as _};
 use std::path::Path;
 
 /// `n` random bytes.
 ///
 /// # Errors
-/// `/dev/urandom` cannot be read.
+/// The OS randomness source cannot be read.
 pub fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
     let mut bytes = [0u8; N];
-    File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    rand::fill(&mut bytes)?;
     Ok(bytes)
 }
 
 /// `randomUUID()`: a lowercase version 4 UUID.
 ///
 /// # Errors
-/// `/dev/urandom` cannot be read.
+/// The OS randomness source cannot be read.
 pub fn random_uuid() -> io::Result<String> {
     let mut bytes = random_bytes::<16>()?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
