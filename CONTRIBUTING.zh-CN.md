@@ -126,7 +126,7 @@ node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target
 
 - **从检出安装：** `cargo install --path crates/navori-cli --locked` 会安装 `navori-rust`，即钩子开头脚本查找的
   二进制程序；`navori-rust --version` 报告 `Cargo.toml` 中 workspace 的版本。
-- **委托：** 安装了二进制的地方没有委托。二进制未建模的情形以退出码 69 结束，消息指明命令和原因（`Nothing was written`）；可能已写入时退出码为 72。`NAVORI_TS_CLI` 被忽略：只打印一行警告。
+- **委托：** 安装了二进制的地方没有委托。二进制未建模的情形以退出码 69 结束，消息指明命令和原因（`Nothing was written`）；可能已写入时退出码为 72。`NAVORI_TS_CLI` 被静默忽略。
 - **原生命令：** `render` 在无 workspace、且 `engines` 为 `claude`、`codex`、`agents-md`、`cursor`、
   `copilot` 与 `pi` 的非空子集的根目录中以原生方式运行，支持 `--cwd`、
   `--dry-run`、`--json`、`--apply` 与 `--force`，且仅在无颜色时（stdout 不是 TTY、未设置 `FORCE_COLOR`，且

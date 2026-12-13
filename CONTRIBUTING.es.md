@@ -279,7 +279,7 @@ aparte; lo que dicen sobre comandos nativos y hooks describe el binario, y ning�
   versión del workspace de `Cargo.toml`.
 - **Delegación:** ninguna donde hay binario instalado. Un caso que el binario no modela se detiene con
   salida 69 y un mensaje que nombra el comando y su causa (`Nothing was written`), o con salida 72 si pudo
-  haber escrito algo. `NAVORI_TS_CLI` se ignora: imprime un aviso de una línea.
+  haber escrito algo. `NAVORI_TS_CLI` se ignora sin aviso.
 - **Comandos nativos:** `render` corre nativo en una raíz sin workspaces cuyos `engines` son un
   subconjunto no vacío de `claude`, `codex`, `agents-md`, `cursor`, `copilot` y `pi`, con
   `--cwd`, `--dry-run`, `--json`, `--apply` y `--force`, y solo sin color (stdout que no es TTY, sin

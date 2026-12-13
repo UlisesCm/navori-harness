@@ -601,10 +601,8 @@ pub(crate) fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
 /// Entry point shared by the binary and the tests.
 #[must_use]
 pub fn run(args: &[OsString]) -> ExitCode {
-    // The TS is gone: a configured `NAVORI_TS_CLI` has nothing left to select.
-    if std::env::var_os("NAVORI_TS_CLI").is_some_and(|value| !value.is_empty()) {
-        eprintln!("navori-rust: NAVORI_TS_CLI is ignored: there is no TS CLI to delegate to");
-    }
+    // The TS is gone: `NAVORI_TS_CLI` selects nothing and is ignored silently, because the test
+    // tooling exports it (the frozen TS of the oracle) around every binary it runs.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
     }

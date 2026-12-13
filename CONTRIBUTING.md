@@ -140,7 +140,7 @@ migration branch; the notes on native commands and hooks describe the binary, an
   workspace version of `Cargo.toml`.
 - **Delegation:** none where the binary is installed. A case the binary does not model stops with exit 69
   and a message that names the command and its cause (`Nothing was written`), or with exit 72 when it may
-  have written. `NAVORI_TS_CLI` is ignored: it prints a one-line warning.
+  have written. `NAVORI_TS_CLI` is ignored silently.
 - **Native commands:** `render` runs natively on a root without workspaces whose `engines` are a
   non-empty subset of `claude`, `codex`, `agents-md`, `cursor`, `copilot` and `pi`, with
   `--cwd`, `--dry-run`, `--json`, `--apply` and `--force`, and only without color (a non-TTY stdout, no

@@ -21,7 +21,7 @@
   entry, `autonomy-guard`, runs natively in shadow. The commands retired by the port are answered by
   [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), and their oracle cases sit in
   `retiredOracleCases` of [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
-  `NAVORI_TS_CLI` is ignored: it prints a one-line warning.
+  `NAVORI_TS_CLI` is ignored silently.
 - **Unmodeled cases stop.** A case the binary does not model exits 69 with a message that names the command
   and its cause, and says `Nothing was written`. It exits 72 when it may have written something. `WROTE` is
   raised only by `navori_core::fs_write`, and only when something lasting is written: a directory that

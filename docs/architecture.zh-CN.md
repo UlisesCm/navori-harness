@@ -16,7 +16,7 @@
   `TRANSITIONAL_DELEGATION.commands` 为空。`TRANSITIONAL_DELEGATION.hooks` 中唯一的条目 `autonomy-guard`
   以原生方式在 shadow 模式下运行。被移植淘汰的命令由 [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs)
   响应，其 oracle 用例位于 [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json)
-  的 `retiredOracleCases` 中。`NAVORI_TS_CLI` 被忽略：它只打印一行警告。
+  的 `retiredOracleCases` 中。`NAVORI_TS_CLI` 被静默忽略。
 - **未建模的情形会停止。** 二进制未建模的情形以退出码 69 结束，消息指明命令和原因，并写明 `Nothing was written`；
   可能已写入内容时退出码为 72。`WROTE` 只由 `navori_core::fs_write` 设置，且仅当写入了持久内容时才设置：
   已存在的目录，或短暂的 registry 锁不计入。以退出码 69 和特定消息结束的已声明差异有：codex 插件的 hooks；

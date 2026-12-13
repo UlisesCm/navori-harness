@@ -22,7 +22,7 @@
   sombra. Los comandos retirados por el port los responde
   [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), y sus casos de oráculo están en
   `retiredOracleCases` de [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
-  `NAVORI_TS_CLI` se ignora: imprime un aviso de una línea.
+  `NAVORI_TS_CLI` se ignora sin aviso.
 - **Los casos no modelados se detienen.** Un caso que el binario no modela sale con 69 y un mensaje que nombra
   el comando y su causa, y dice `Nothing was written`. Sale con 72 cuando pudo haber escrito algo. `WROTE` lo
   activa solo `navori_core::fs_write`, y únicamente cuando se escribe algo duradero: un directorio que ya existe

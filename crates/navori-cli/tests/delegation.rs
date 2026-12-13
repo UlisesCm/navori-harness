@@ -197,10 +197,10 @@ fn codex_is_listed_for_trust_and_approval_and_not_for_the_retired_subcommands() 
     Ok(())
 }
 
-/// A configured `NAVORI_TS_CLI` has nothing to select any more: one stderr line says it is ignored
-/// and the TS script it points at never runs.
+/// A configured `NAVORI_TS_CLI` has nothing to select any more: it is ignored without a word and
+/// the TS script it points at never runs.
 #[test]
-fn a_configured_ts_cli_is_ignored_with_a_warning_and_never_runs() -> TestResult {
+fn a_configured_ts_cli_is_ignored_silently_and_never_runs() -> TestResult {
     let dir = scratch("ts-cli-ignored")?;
     let ts = dir.join("ts.sh");
     let record = dir.join("record");
@@ -210,20 +210,11 @@ fn a_configured_ts_cli_is_ignored_with_a_warning_and_never_runs() -> TestResult 
         .env("PATH", "/usr/bin:/bin")
         .env("NAVORI_TS_CLI", &ts)
         .env("OUT", &record)
-        .args(["--version", "extra"])
-        .output()?;
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("NAVORI_TS_CLI is ignored"), "{stderr}");
-    assert_ne!(output.status.code(), Some(5), "{output:?}");
-    assert!(!record.exists(), "the TS script ran");
-    // An empty value selects nothing, so it warns about nothing.
-    let silent = Command::new(BIN)
-        .env_clear()
-        .env("PATH", "/usr/bin:/bin")
-        .env("NAVORI_TS_CLI", "")
         .arg("--version")
         .output()?;
-    assert!(!String::from_utf8_lossy(&silent.stderr).contains("NAVORI_TS_CLI"));
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    assert!(!record.exists(), "the TS script ran");
     Ok(())
 }
 
