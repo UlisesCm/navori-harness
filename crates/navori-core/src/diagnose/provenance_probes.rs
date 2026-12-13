@@ -8,7 +8,6 @@
 //! ([`describe_entrypoint`]) is the native replacement of `process.argv[1]`.
 
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -18,6 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::content_identity::hex;
 use crate::diagnose::doctor_machine::Host;
+use crate::platform::fsmeta;
 use crate::posix;
 use crate::process::{Failure, Request};
 
@@ -148,7 +148,7 @@ fn inspect_path_cli(host: &Host<'_>, name: &str) -> CliObservation {
         match std::fs::metadata(&resolved) {
             Ok(meta) if meta.is_file() => {
                 // `accessSync(X_OK)` failing with `EACCES` ends the walk without a spawn.
-                if meta.permissions().mode() & 0o111 == 0 {
+                if fsmeta::is_executable(&meta) == Some(false) {
                     return denied();
                 }
             }

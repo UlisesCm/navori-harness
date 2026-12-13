@@ -29,6 +29,7 @@ use crate::diagnose::health::configured_engines;
 use crate::integrity::is_js_whitespace;
 use crate::js_json::JsValue;
 use crate::js_re;
+use crate::platform::fsmeta;
 use crate::process::{Env, ProcessRunner, Request, has_binary};
 use crate::semver;
 use crate::tools::cache::machine_eligible;
@@ -744,7 +745,6 @@ pub fn scan_audit_root_permissions(
     host: &Host<'_>,
     uid: u32,
 ) -> Result<Option<AuditRootOpen>, Unmodeled> {
-    use std::os::unix::fs::MetadataExt as _;
     let Some(base) = audits_root(host)? else {
         return Ok(None);
     };
@@ -753,7 +753,10 @@ pub fn scan_audit_root_permissions(
         let Ok(meta) = std::fs::symlink_metadata(path) else {
             return false;
         };
-        if meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 != 0 {
+        if meta.is_dir()
+            && fsmeta::owner_uid(&meta) == Some(uid)
+            && fsmeta::mode_bits(&meta).is_some_and(|bits| bits & 0o077 != 0)
+        {
             open.push(path.to_path_buf());
         }
         meta.is_dir()

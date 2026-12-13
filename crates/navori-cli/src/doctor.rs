@@ -29,7 +29,6 @@
 //! repeated-gate, heavy-fast-gate, obsolete-publisher-key and critical-coverage warnings.
 
 use std::ffi::OsString;
-use std::os::unix::fs::MetadataExt as _;
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -406,7 +405,7 @@ fn project_strings(config: &JsValue, key: &str) -> Option<Vec<String>> {
 /// `process.getuid()`: `/proc/self`'s owner, or `id -u` where there is no procfs.
 fn current_uid() -> Option<u32> {
     if let Ok(meta) = std::fs::metadata("/proc/self") {
-        return Some(meta.uid());
+        return navori_core::platform::fsmeta::owner_uid(&meta);
     }
     let out = std::process::Command::new("id").arg("-u").output().ok()?;
     String::from_utf8(out.stdout).ok()?.trim().parse().ok()

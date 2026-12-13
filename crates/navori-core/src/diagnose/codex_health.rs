@@ -23,6 +23,7 @@ use regex::Regex;
 use crate::config::Config;
 use crate::diagnose::health::{Unmodeled, configured_engines};
 use crate::js_json::JsValue;
+use crate::platform::fsmeta;
 use crate::posix::{self, js_trim};
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::codex_engine::MIN_CODEX_VERSION;
@@ -217,11 +218,10 @@ pub fn scan_codex_health(
     let mut hooks_not_executable = Vec::new();
     for name in &hook_scripts {
         // `statSync` failing skips the file rather than guess.
-        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name)) {
-            use std::os::unix::fs::PermissionsExt as _;
-            if meta.permissions().mode() & 0o111 == 0 {
-                hooks_not_executable.push(format!(".codex/hooks/{name}"));
-            }
+        if let Ok(meta) = std::fs::metadata(hooks_dir.join(name))
+            && fsmeta::is_executable(&meta) == Some(false)
+        {
+            hooks_not_executable.push(format!(".codex/hooks/{name}"));
         }
     }
 
