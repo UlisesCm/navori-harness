@@ -601,6 +601,76 @@ fn a_plugin_script_navori_does_not_own_stops_with_its_own_cause() -> TestResult 
     Ok(())
 }
 
+/// `render --apply --prune` over a dropped Pi: every stop is decided while planning, before the
+/// first delete. Here a foreign plugin script stops the render (exit 69) while a Pi file that IS
+/// navori's waits to be pruned: nothing is deleted, backed up or rewritten.
+#[test]
+fn a_stop_while_planning_a_prune_leaves_the_tree_byte_identical() -> TestResult {
+    let world = LocalSkills::new("prune-stop", r#"["codex"]"#, "[]")?;
+    fs::write(
+        world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
+    )?;
+    let scripts = world.repo.join(".codex/scripts");
+    fs::create_dir_all(&scripts)?;
+    fs::write(
+        scripts.join("guard-search-routing.sh"),
+        "#!/bin/sh\necho mine\n",
+    )?;
+    let pi = world.repo.join(".pi/extensions");
+    fs::create_dir_all(&pi)?;
+    fs::write(
+        pi.join("navori.ts"),
+        navori_core::render::pi_owned::serialize_pi_source("export {};\n"),
+    )?;
+    let before = snapshot(&world.repo)?;
+    let backups = snapshot(&world.backups)?;
+    let out = world.run(&["render", "--apply", "--prune"])?;
+    let stderr = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(69), "{stderr}");
+    assert!(stderr.contains("Nothing was written."), "{stderr}");
+    assert_eq!(before, snapshot(&world.repo)?, "a stop must not delete");
+    assert_eq!(backups, snapshot(&world.backups)?, "nor back anything up");
+    Ok(())
+}
+
+/// Disabling Pi prunes the Pi files that are navori's and spares the rest, with a backup first.
+#[test]
+fn disabling_pi_prunes_only_what_pi_ownership_says_is_navoris() -> TestResult {
+    let world = LocalSkills::new("prune-pi", r#"["claude"]"#, "[]")?;
+    fs::write(
+        world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en"}"#,
+    )?;
+    let ext = world.repo.join(".pi/extensions");
+    fs::create_dir_all(&ext)?;
+    fs::write(
+        ext.join("navori.ts"),
+        navori_core::render::pi_owned::serialize_pi_source("export {};\n"),
+    )?;
+    fs::write(world.repo.join(".pi/settings.json"), "{\"theme\":\"dark\"}")?;
+    let preview = world.run(&["render", "--prune", "--json"])?;
+    assert_eq!(preview.status.code(), Some(0), "{preview:?}");
+    assert!(ext.join("navori.ts").exists(), "a preview deletes nothing");
+    let json: serde_json::Value = serde_json::from_slice(&preview.stdout)?;
+    assert_eq!(
+        json["prunedEngineOutputs"],
+        serde_json::json!([".pi/extensions/navori.ts"])
+    );
+    let applied = world.run(&["render", "--apply", "--prune", "--json"])?;
+    assert_eq!(applied.status.code(), Some(0), "{applied:?}");
+    assert!(!ext.join("navori.ts").exists());
+    assert!(
+        world.repo.join(".pi/settings.json").exists(),
+        "foreign stays"
+    );
+    assert!(
+        fs::read_dir(&world.backups)?.next().is_some(),
+        "the delete was backed up first"
+    );
+    Ok(())
+}
+
 /// `refreshRepoName`'s pre-check: only an entry for this very repo under another name rewrites
 /// the registry; an absent, foreign or malformed registry never does.
 // Covers: R47
