@@ -288,21 +288,21 @@ where
                 context.gating && context.engine == Engine::Claude && shows_ask(mode.as_deref());
             failure_response(context, &error.to_string(), ask)
         }
-        Ok(Err(error)) => safe_failure(context, &error.to_string()),
+        Ok(Err(error)) => safe_failure(context, &error.to_string(), mode.as_deref()),
         Err(_) => {
             let message = PANIC_MESSAGE
                 .with_borrow_mut(Option::take)
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            safe_failure(context, &format!("panic: {message}"))
+            safe_failure(context, &format!("panic: {message}"), mode.as_deref())
         }
     }
 }
 
-fn safe_failure(context: Context<'_>, cause: &str) -> Response {
+fn safe_failure(context: Context<'_>, cause: &str, mode: Option<&str>) -> Response {
     failure_response(
         context,
         cause,
-        context.gating && context.engine == Engine::Claude,
+        context.gating && context.engine == Engine::Claude && shows_ask(mode),
     )
 }
 
