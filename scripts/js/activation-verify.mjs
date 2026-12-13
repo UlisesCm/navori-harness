@@ -297,7 +297,13 @@ function timeOnce(command, payload, cwd, env, timeoutMs) {
  * @returns {{ file: string | null, viaLauncher: boolean }}
  */
 export function answeringBinary(entry) {
-  const real = realpathSync(entry);
+  let real = realpathSync(entry);
+  // pnpm's `.bin` entries are shell shims, not symlinks: `exec node "$basedir/<rel>/bin/navori-rust"`.
+  const shim = /"\$basedir\/([^"]*\/bin\/navori-rust)"/.exec(readFileSync(real).subarray(0, 4096).toString("utf8"));
+  if (shim !== null) {
+    const target = resolve(dirname(entry), shim[1]);
+    if (existsSync(target)) real = realpathSync(target);
+  }
   const head = readFileSync(real).subarray(0, 512).toString("utf8");
   if (!head.startsWith("#!") || !head.includes("lib/launcher.js")) return { file: real, viaLauncher: false };
   const root = resolve(dirname(real), "..");

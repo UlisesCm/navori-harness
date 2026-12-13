@@ -174,13 +174,32 @@ const { answeringBinary } = (await import(script)) as {
 
 /** The platform package the npm launcher looks for on this host (`launcher.js` platformPackage). */
 const PLATFORM_PACKAGE = `navori-${process.platform}-${process.arch}`;
+/** Hosts with a platform package (`launcher.js` PLATFORMS); elsewhere the launcher finds none. */
+const SUPPORTED_HOST = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"].includes(
+  `${process.platform}-${process.arch}`,
+);
+
+/** The `node_modules/.bin/navori-rust` shim pnpm writes (a shell script, not a symlink). */
+const PNPM_SHIM = [
+  "#!/bin/sh",
+  'basedir=$(dirname "$(echo "$0" | sed -e \'s,\\\\,/,g\')")',
+  'if [ -x "$basedir/node" ]; then',
+  '  exec "$basedir/node"  "$basedir/../navori/bin/navori-rust" "$@"',
+  "else",
+  '  exec node  "$basedir/../navori/bin/navori-rust" "$@"',
+  "fi",
+  "",
+].join("\n");
 
 /**
- * An npm-installed `navori` whose postinstall did not run (pnpm, --ignore-scripts): the real
- * launcher and bin script from `packaging/npm`, linked from `node_modules/.bin`, plus the platform
- * package's binary when `withBinary`.
+ * An installed `navori` whose postinstall did not run (pnpm, npm --ignore-scripts): the real
+ * launcher and bin script from `packaging/npm`, reached from `node_modules/.bin` the way `manager`
+ * links it (npm: symlink, pnpm: shell shim), plus the platform package's binary when `withBinary`.
  */
-function npmInstall(withBinary: boolean): { entry: string; binary: string } {
+function npmInstall(
+  withBinary: boolean,
+  manager: "npm" | "pnpm" = "npm",
+): { entry: string; binary: string } {
   const base = mkdtempSync(join(tmpdir(), "activation-verify-npm-"));
   roots.push(base);
   const modules = join(base, "node_modules");
@@ -199,7 +218,8 @@ function npmInstall(withBinary: boolean): { entry: string; binary: string } {
   if (withBinary) write(binary, `#!/bin/sh\n: '${MANIFEST}'\n`, 0o755);
   mkdirSync(join(modules, ".bin"), { recursive: true });
   const entry = join(modules, ".bin", "navori-rust");
-  symlinkSync(join("..", "navori", "bin", "navori-rust"), entry);
+  if (manager === "npm") symlinkSync(join("..", "navori", "bin", "navori-rust"), entry);
+  else write(entry, PNPM_SHIM, 0o755);
   return { entry, binary };
 }
 
@@ -210,10 +230,21 @@ describe("activation-verify: el binario que responde como navori-rust", () => {
     expect(answeringBinary(entry)).toEqual({ file: realpathSync(entry), viaLauncher: false });
   });
 
-  it("con el launcher de npm en el PATH (pnpm, --ignore-scripts), revisa el binario del paquete de plataforma", () => {
-    const { entry, binary } = npmInstall(true);
-    expect(answeringBinary(entry)).toEqual({ file: realpathSync(binary), viaLauncher: true });
-  });
+  it.skipIf(!SUPPORTED_HOST)(
+    "con el launcher de npm enlazado en el PATH (npm --ignore-scripts), revisa el binario del paquete de plataforma",
+    () => {
+      const { entry, binary } = npmInstall(true, "npm");
+      expect(answeringBinary(entry)).toEqual({ file: realpathSync(binary), viaLauncher: true });
+    },
+  );
+
+  it.skipIf(!SUPPORTED_HOST)(
+    "con el shim de pnpm en el PATH, sigue el shim hasta el launcher y revisa el binario del paquete de plataforma",
+    () => {
+      const { entry, binary } = npmInstall(true, "pnpm");
+      expect(answeringBinary(entry)).toEqual({ file: realpathSync(binary), viaLauncher: true });
+    },
+  );
 
   it("con el launcher de npm y sin paquete de plataforma, no hay binario que revisar", () => {
     const { entry } = npmInstall(false);
