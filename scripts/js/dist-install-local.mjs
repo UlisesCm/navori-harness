@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { PLATFORMS } from "./dist-assemble.mjs";
+import { PLATFORMS, binaryName } from "./dist-assemble.mjs";
 import { isScript } from "./dist-probe.mjs";
 import { isMain } from "./is-main.mjs";
 
@@ -89,7 +89,7 @@ export function verifyInstall({ project, platformPackage, binary }) {
     lines.push(`${got === want ? "ok  " : "FAIL"} ${got.slice(0, 16)} ${file}`);
     if (got !== want) failures.push(`${file} sha256 ${got} != ${want} (the binary under test)`);
   };
-  check(join(project, "node_modules", platformPackage, "bin", "navori"));
+  check(join(project, "node_modules", platformPackage, "bin", binaryName(platformPackage.slice("navori-".length))));
   let scripts = 0;
   for (const name of BIN_NAMES) {
     const file = join(project, "node_modules", "navori", "bin", name);

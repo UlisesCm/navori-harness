@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PLATFORMS, assemble, pack, workspaceVersion } from "./dist-assemble.mjs";
+import { PLATFORMS, assemble, binaryName, pack, workspaceVersion } from "./dist-assemble.mjs";
 import { readCorpus } from "./hook-verdict-replay.mjs";
 import { runRustHook } from "./rust-hook-adapter.mjs";
 import { writeSignedAssets } from "./rust-replay-assets.mjs";
@@ -232,7 +232,7 @@ function onPath(name) {
 }
 
 /**
- * The platform binary the launcher runs: `<pkg>/bin/navori` resolved from the real `navori`
+ * The platform binary the launcher runs: `<pkg>/bin/navori` (`navori.exe` on win32) resolved from the real `navori`
  * directory, as `packaging/npm/lib/launcher.js` does. Undefined when it does not resolve.
  * @param {string} project
  * @param {string} platformPackage
@@ -241,7 +241,7 @@ function onPath(name) {
 export function resolvedBinary(project, platformPackage) {
   try {
     const root = realpathSync(join(project, "node_modules", "navori"));
-    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/navori`);
+    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/${binaryName(platformPackage.slice("navori-".length))}`);
   } catch {
     return undefined;
   }
@@ -356,9 +356,9 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
 
     let restore = () => {};
     if (readOnly) {
-      if (process.getuid?.() === 0) {
-        // Root ignores the mode, so there is nothing to refuse: say so instead of passing silently.
-        console.warn("npm-allow-scripts-blocked (read-only): skipped, running as root ignores the read-only bin/");
+      if (process.getuid?.() === 0 || process.platform === "win32") {
+        // Root ignores the mode and win32 has no chmod on directories, so there is nothing to refuse: say so instead of passing silently.
+        console.warn("npm-allow-scripts-blocked (read-only): skipped, this host cannot make bin/ read-only (root, or win32)");
         return failures;
       }
       chmodSync(pkgBin, 0o555);
