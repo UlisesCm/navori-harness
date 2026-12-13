@@ -82,6 +82,120 @@ pub fn mtime_ms(meta: &Metadata) -> Option<i64> {
     }
 }
 
+/// Asks for creation mode `mode` on `options`, before the umask.
+///
+/// Unix: `OpenOptionsExt::mode`. Windows: nothing (divergence D1); privacy rests on the ACL
+/// inherited from the parent directory.
+pub fn set_create_mode(options: &mut OpenOptions, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(mode);
+    }
+    #[cfg(windows)]
+    {
+        let _ = (options, mode);
+    }
+}
+
+/// Asks for creation mode `mode` on every directory `builder` creates, before the umask.
+///
+/// Unix: `DirBuilderExt::mode`. Windows: nothing (divergence D1).
+pub fn set_dir_mode(builder: &mut std::fs::DirBuilder, mode: u32) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        builder.mode(mode);
+    }
+    #[cfg(windows)]
+    {
+        let _ = (builder, mode);
+    }
+}
+
+/// The permission bits of `meta` (`mode & 0o7777`), `None` where the OS has no POSIX modes.
+///
+/// Unix: `Some(Permissions::mode() & 0o7777)`. Windows: `None` (divergence D1); callers show
+/// "not applicable" or skip the check there.
+#[must_use]
+pub fn mode_bits(meta: &Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        Some(meta.permissions().mode() & 0o7777)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// Sets the permission bits of `path` to `mode`.
+///
+/// Unix: `chmod` through [`crate::fs_write::set_permissions`], so the write is recorded. Windows:
+/// `Ok(())` without touching anything (divergence D1).
+///
+/// # Errors
+///
+/// Any error of `set_permissions`.
+pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        crate::fs_write::set_permissions(path, std::fs::Permissions::from_mode(mode))
+    }
+    #[cfg(windows)]
+    {
+        let _ = (path, mode);
+        Ok(())
+    }
+}
+
+/// The user id that owns `meta`, `None` where files have no numeric owner.
+///
+/// Unix: `Some(uid)`. Windows: `None`; the owner is a SID and reading it needs FFI, so callers
+/// do not filter by owner there (divergence D7).
+#[must_use]
+pub fn owner_uid(meta: &Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        Some(meta.uid())
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// `stat.mtimeMs`: the modification time in milliseconds since the epoch with its
+/// sub-millisecond fraction, `None` if the platform cannot report it.
+///
+/// Unix: seconds and nanoseconds from `MetadataExt`, exactly as before. Windows: `Metadata::modified`
+/// (100 ns ticks), converted the same way.
+#[must_use]
+pub fn mtime_ms_precise(meta: &Metadata) -> Option<f64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        #[allow(
+            clippy::cast_precision_loss,
+            reason = "`mtimeMs` is a JS number built from the same seconds and nanoseconds"
+        )]
+        Some(meta.mtime() as f64 * 1000.0 + meta.mtime_nsec() as f64 / 1e6)
+    }
+    #[cfg(windows)]
+    {
+        let modified = meta.modified().ok()?;
+        Some(match modified.duration_since(UNIX_EPOCH) {
+            Ok(after) => after.as_secs_f64() * 1000.0,
+            Err(before) => -before.duration().as_secs_f64() * 1000.0,
+        })
+    }
+}
+
 /// A file's identity on its volume: two paths with the same identity are the same file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FileIdentity {
@@ -165,6 +279,32 @@ mod tests {
         assert!(mtime_ms(&meta).unwrap() > 1_600_000_000_000);
         assert!(!is_link(&file).unwrap());
         assert!(!is_link(&dir.join("absent")).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mode_helpers_follow_the_host() {
+        let dir = scratch("modes");
+        let file = dir.join("a");
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        set_create_mode(&mut options, 0o640);
+        options.open_write(&file).unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        assert!(mtime_ms_precise(&meta).unwrap() > 1_600_000_000_000.0);
+        set_mode(&file, 0o600).unwrap();
+        let meta = std::fs::metadata(&file).unwrap();
+        if cfg!(unix) {
+            assert_eq!(mode_bits(&meta), Some(0o600));
+            assert!(owner_uid(&meta).is_some());
+        } else {
+            assert_eq!(mode_bits(&meta), None);
+            assert_eq!(owner_uid(&meta), None);
+        }
+        let mut builder = std::fs::DirBuilder::new();
+        set_dir_mode(&mut builder, 0o700);
+        builder.create(dir.join("d")).unwrap();
+        assert!(dir.join("d").is_dir());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
