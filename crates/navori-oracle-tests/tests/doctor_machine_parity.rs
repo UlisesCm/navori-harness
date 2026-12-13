@@ -1495,8 +1495,7 @@ fn workspace_link() -> Result<(), String> {
             .home_file(&ws_path("team"), r#"{"name":"Not Kebab"}"#)
             .hits(&["link"]),
         case("declared-invalid-json", json!({ "workspace": "team" }))
-            .home_file(&ws_path("team"), "{nope")
-            .delegates(&["link", "dead", "drift"]),
+            .home_file(&ws_path("team"), "{nope"),
         case("declared-with-bom", json!({ "workspace": "team" })).home_file(
             &ws_path("team"),
             &format!("\u{feff}{}", workspace("team", &json!({}), &[("proj", me)])),
@@ -1550,8 +1549,7 @@ fn workspace_link() -> Result<(), String> {
             .home_file(
                 &ws_path("beta"),
                 &workspace("beta", &json!({}), &[("proj", "/b")]),
-            )
-            .delegates(&["link", "dead"]),
+            ),
         case("undeclared-listed-by-path-then-name", json!({}))
             .home_file(
                 &ws_path("alpha"),
@@ -1696,8 +1694,7 @@ fn workspace_dead_repos() -> Result<(), String> {
             .home_file(
                 &ws_path("team"),
                 &workspace("team", &json!({}), &[("web", "{base}/gone")]),
-            )
-            .delegates(&["dead"]),
+            ),
     ])
 }
 
