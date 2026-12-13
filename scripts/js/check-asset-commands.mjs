@@ -47,7 +47,7 @@ import { AREAS } from "./rust-areas.mjs";
  * (rust-areas.mjs) plus the roots of `crates/ported.json`, so the check survives the TS under
  * `packages/cli/src` being deleted. The published side is the same union at the tag: its
  * `crates/ported.json` plus the registry of the frozen TS `packaging/legacy.json` pins there
- * (the commit the published legacy is built from), or, when the tag has no pin, the registry of the
+ * (a release before 0.13.2: the commit its navori-legacy was built from; later ones: the oracle's reference commit), or, when the tag has no pin, the registry of the
  * tag itself.
  *
  * Usage: node scripts/check-asset-commands.mjs [--strict]

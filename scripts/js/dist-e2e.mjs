@@ -7,12 +7,11 @@
  * Host mode (this checkout, docker on PATH):
  *
  *   node scripts/js/dist-e2e.mjs --binary <static linux-x64 navori-rust>
- *        --legacy-tarball <tgz> --legacy-pin <json> [--managers npm,pnpm,npm-ignore-scripts]
- *        [--alias] [--keep] [--json <file>]
+ *        [--managers npm,pnpm,npm-ignore-scripts] [--alias] [--keep] [--json <file>]
  *
  * It assembles and packs `navori` and its linux-x64 platform package (dist-assemble; the checkout's
  * `crates/ported.json` must be the binary's), builds a `node:<.nvmrc>` image with git and jq and
- * pnpm, and per manager installs the main, platform and legacy tarballs in a fresh project. Files
+ * pnpm, and per manager installs the main and platform tarballs in a fresh project. Files
  * reach the container through `docker exec -i ... tar` (a snap docker cannot read hidden paths).
  *
  * Inner mode (`--inner <scenario>`, in the container) runs, per scenario:
@@ -49,7 +48,7 @@ import { isMain } from "./is-main.mjs";
 
 /** @typedef {{ name: string, ok: boolean, gate: boolean, detail: string }} Check */
 /** @typedef {{ scenario: string, alias: boolean, facts: Record<string, unknown>, checks: Check[] }} ScenarioResult */
-/** @typedef {{ managers: string[], alias: boolean, keep: boolean, binary: string, legacyTarball: string, legacyPin: string, json: string, inner: string, version: string }} Options */
+/** @typedef {{ managers: string[], alias: boolean, keep: boolean, binary: string, json: string, inner: string, version: string }} Options */
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PNPM_VERSION = "12.16.1";
@@ -83,7 +82,7 @@ export const EXPECTED_DOCTOR_WARNINGS = [
  * the launcher runs that one, as dist-probe's `installPlan` explains (#1933).
  *
  * @param {string} scenario
- * @param {string[]} tarballs the main package, the linux-x64 platform package, the legacy package
+ * @param {string[]} tarballs the main package and the linux-x64 platform package (in that order)
  * @param {string} [prefix] where `npm-allow-scripts-blocked` installs globally
  * @param {string} [npm] the npm that runs it (NAVORI_DIST_NPM, else `npm`)
  * @returns {{ argv: string[], env: Record<string, string>, files?: Record<string, string> }}
@@ -238,7 +237,7 @@ function inner(scenario, { version, alias }) {
 
   run(["git", "init", "-q"]);
   writeFileSync(join(project, "package.json"), `${JSON.stringify({ name, version: "1.0.0", private: true }, null, 2)}\n`);
-  const tarballs = ["main", "platform", "legacy"].map((t) => `/e2e/pkg/${t}.tgz`);
+  const tarballs = ["main", "platform"].map((t) => `/e2e/pkg/${t}.tgz`);
   const plan = installPlan(scenario, tarballs, BLOCKED_PREFIX);
   for (const [file, text] of Object.entries(plan.files ?? {})) writeFileSync(join(project, file), text);
   const install = run(plan.argv, plan.env);
@@ -303,7 +302,8 @@ function inner(scenario, { version, alias }) {
     nativeBlock(),
     nativeBlock() ? "" : "no: without plugins.tgrep the guard is shell only",
   );
-  const manifestPath = join(pkg, "legacy", "crates", "ported.json");
+  // The checkout's manifest, staged beside the scripts: it is the one the binary was built from.
+  const manifestPath = "/e2e/crates/ported.json";
   const mode = JSON.parse(readFileSync(manifestPath, "utf8")).hooks?.["guard-destructive"]?.mode ?? "missing";
   facts.guardMode = mode;
   // Before tgrep is enabled: the signed guard (no lane block, no routing script) must verify.
@@ -382,7 +382,7 @@ function inner(scenario, { version, alias }) {
 /**
  * The `npm-allow-scripts-blocked` steps once a project exists: doctor names the cause and the fix
  * while the bins are still the JS launcher, `navori self-link` turns all three into the binary
- * (and a rerun changes nothing), and a delegated subcommand still finds the frozen TS beside it.
+ * (and a rerun changes nothing), and the linked binary runs a command in a fresh project.
  *
  * @param {{ run: (argv: string[]) => import("node:child_process").SpawnSyncReturns<string>, pkg: string, bin: string, facts: Record<string, unknown>, check: (name: string, ok: boolean, detail?: string, gate?: boolean) => void }} ctx
  */
@@ -408,9 +408,9 @@ function selfLinkPhase({ run, pkg, bin, facts, check }) {
   check("self-link: navori-rust on PATH is the binary", which !== "" && kindOf(which) === "binary", which || "absent");
   const stray = readdirSync(join(pkg, "bin")).filter((entry) => entry.endsWith(".tmp"));
   check("self-link leaves no *.tmp", stray.length === 0, stray.join(", "));
-  // `init` is not ported: the binary delegates it to `legacy/`, which it finds by its own path (a copy, not a symlink).
-  const delegated = run(["sh", "-c", 'd=$(mktemp -d) && cd "$d" && git init -q && navori init --yes']);
-  check("self-link: a delegated subcommand reaches legacy/", delegated.status === 0, `exit ${delegated.status}: ${delegated.stderr.trim().slice(-200)}`);
+  // The binary is self-contained: it needs nothing shipped beside it to run a command in a fresh project.
+  const fresh = run(["sh", "-c", 'd=$(mktemp -d) && cd "$d" && git init -q && navori init --yes']);
+  check("self-link: the linked binary runs `init` in a fresh project", fresh.status === 0, `exit ${fresh.status}: ${fresh.stderr.trim().slice(-200)}`);
   const stamp = () => bins.map((b) => statSync(b).mtimeMs).join(",");
   const stamped = stamp();
   const again = run(["navori", "self-link"]);
@@ -446,7 +446,7 @@ export function launcherNote(output) {
  */
 export function parseArgs(argv) {
   /** @type {Options} */
-  const out = { managers: [...SCENARIOS], alias: false, keep: false, binary: "", legacyTarball: "", legacyPin: "", json: "", inner: "", version: "" };
+  const out = { managers: [...SCENARIOS], alias: false, keep: false, binary: "", json: "", inner: "", version: "" };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     const value = () => {
@@ -456,8 +456,6 @@ export function parseArgs(argv) {
       return next;
     };
     if (flag === "--binary") out.binary = resolve(value());
-    else if (flag === "--legacy-tarball") out.legacyTarball = resolve(value());
-    else if (flag === "--legacy-pin") out.legacyPin = resolve(value());
     else if (flag === "--managers") {
       out.managers = value().split(",");
       const unknown = out.managers.filter((m) => !SCENARIOS.includes(m));
@@ -469,8 +467,8 @@ export function parseArgs(argv) {
     else if (flag === "--version") out.version = value();
     else throw new Error(`unknown option ${flag}`);
   }
-  if (out.inner === "" && (out.binary === "" || out.legacyTarball === "" || out.legacyPin === "")) {
-    throw new Error("--binary, --legacy-tarball and --legacy-pin are required");
+  if (out.inner === "" && out.binary === "") {
+    throw new Error("--binary is required");
   }
   return out;
 }
@@ -521,7 +519,7 @@ function docker(args, input) {
  * @returns {Promise<number>} exit code
  */
 async function host(options) {
-  const { assemble, legacyPin, pack, workspaceVersion } = await import("./dist-assemble.mjs");
+  const { assemble, pack, workspaceVersion } = await import("./dist-assemble.mjs");
   if (spawnSync("docker", ["version"], { encoding: "utf8" }).status !== 0) throw new Error("docker is not available");
   const version = workspaceVersion();
   const root = mkdtempSync(join(tmpdir(), "navori-dist-e2e-"));
@@ -555,15 +553,14 @@ async function host(options) {
     const dirs = assemble({
       out: dist,
       binaries: { "linux-x64": options.binary },
-      legacyTarball: options.legacyTarball,
-      pin: legacyPin(options.legacyPin),
       version,
     });
     const stage = join(root, "stage");
     mkdirSync(join(stage, "pkg"), { recursive: true });
     cpSync(pack(dirs.main, dist), join(stage, "pkg", "main.tgz"));
     cpSync(pack(dirs.platforms["linux-x64"], dist), join(stage, "pkg", "platform.tgz"));
-    cpSync(options.legacyTarball, join(stage, "pkg", "legacy.tgz"));
+    mkdirSync(join(stage, "crates"), { recursive: true });
+    cpSync(join(REPO_ROOT, "crates", "ported.json"), join(stage, "crates", "ported.json"));
     cpSync(join(REPO_ROOT, "scripts", "js"), join(stage, "scripts", "js"), { recursive: true });
 
     if (docker(["image", "inspect", image]).status !== 0) {

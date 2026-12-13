@@ -55,43 +55,6 @@ interface SelfLink {
 }
 interface Assemble {
   PLATFORMS: string[];
-  LEGACY_PACKAGE: string;
-  LEGACY_SHIM: string;
-  integrityOf: (file: string) => string;
-  unpackLegacy: (
-    tarball: string,
-    pin: { version: string; integrity: string | null },
-    target: string,
-    ported?: string,
-    stamp?: string,
-  ) => void;
-  legacySource: (
-    pin: { version: string; commit?: string | null },
-    tree: { hasTsSources: boolean },
-  ) => { from: string; version: string | undefined };
-  assertCleanCheckout: (porcelain: string, dir: string) => void;
-  parseLegacyArgs: (argv: string[]) => { fromFrozen: boolean; writePin: boolean; out: string };
-  assertCommitSha: (commit: unknown) => void;
-  assertRebuiltIntegrity: (pin: { integrity?: string | null }, integrity: string) => void;
-  assertPublishablePin: (
-    pin: { version?: string; integrity?: string | null; commit?: string | null },
-    stamp: string,
-  ) => void;
-  assertReleaseVersions: (workspace: string, stamp: string) => void;
-  assertPinReachable: (commit: string, git?: (args: string[]) => { status: number | null }) => void;
-  assertPrivateCli: (manifest: { private?: unknown }) => void;
-  legacyManifest: (
-    version: string,
-    ts: Record<string, unknown>,
-  ) => {
-    name: string;
-    version: string;
-    bin: Record<string, string>;
-    files: string[];
-    engines: unknown;
-    scripts?: unknown;
-  };
-  nestedManifest: (version: string, ts: Record<string, unknown>) => Record<string, unknown>;
   mainManifest: (
     version: string,
     ts: Record<string, unknown>,
@@ -117,9 +80,6 @@ const selfLinkLib = require(join(npmDir, "lib", "self-link.js")) as SelfLink;
 const assemble = (await import(
   pathToFileURL(join(repo, "scripts", "js", "dist-assemble.mjs")).href
 )) as Assemble;
-const cutover = (await import(
-  pathToFileURL(join(repo, "scripts", "js", "dist-legacy-cutover.mjs")).href
-)) as { jobArgs: (workflow: string) => string[] };
 
 const host = `${process.platform}-${process.arch}`;
 const dirs: string[] = [];
@@ -273,7 +233,7 @@ describe("postinstall", () => {
 
 describe("ensamblado", () => {
   // Covers: R21, R22
-  it("declara los cuatro paquetes navori-<os>-<cpu> y rechaza un legacy que no coincide con su integrity", () => {
+  it("declara los cuatro paquetes navori-<os>-<cpu> y no empaca TS alguno", () => {
     const ts = { license: "MIT", engines: { node: ">=22.12" } };
     const main = assemble.mainManifest("1.2.3", ts);
     expect(main.optionalDependencies).toEqual({
@@ -288,270 +248,12 @@ describe("ensamblado", () => {
       "navori-rust": "bin/navori-rust",
     });
     expect(main.scripts).toEqual({ postinstall: "node postinstall.js" });
-    expect(main.files).toContain("legacy");
+    expect(main.files).toEqual(["bin", "lib", "postinstall.js", "README.md"]);
     expect(assemble.platformManifest("linux-arm64", "1.2.3", ts)).toMatchObject({
       name: "navori-linux-arm64",
       os: ["linux"],
       cpu: ["arm64"],
     });
-  });
-
-  // Covers: R22
-  it("el manifest del legacy usa el nombre de la constante, no trae scripts y expone navori-legacy", () => {
-    const ts = {
-      license: "MIT",
-      engines: { node: ">=22.12" },
-      scripts: { build: "x" },
-      devDependencies: { a: "1" },
-    };
-    const legacy = assemble.legacyManifest("1.2.3", ts);
-    expect(legacy.name).toBe(assemble.LEGACY_PACKAGE);
-    expect(legacy.version).toBe("1.2.3");
-    expect(legacy.bin).toEqual({ "navori-legacy": "navori/dist/index.js" });
-    expect(legacy.files).toEqual(["navori"]);
-    expect(legacy.engines).toEqual({ node: ">=22.12" });
-    expect(legacy).not.toHaveProperty("scripts");
-    // the bin target runs on its own (npx, an installed navori-legacy), not only through node
-    expect(assemble.LEGACY_SHIM.startsWith("#!/usr/bin/env node\n")).toBe(true);
-
-    const nested = assemble.nestedManifest("1.2.3", ts);
-    expect(nested).toMatchObject({ name: "navori", version: "1.2.3", license: "MIT" });
-    expect(nested).not.toHaveProperty("scripts");
-    expect(nested).not.toHaveProperty("devDependencies");
-  });
-
-  // Covers: R22
-  describe("unpackLegacy", () => {
-    interface Fixture {
-      outer?: Record<string, unknown>;
-      inner?: Record<string, unknown>;
-      omit?: "ported";
-    }
-    /** A legacy tarball: the outer manifest and the nested frozen TS. */
-    function legacyTarball(fixture: Fixture = {}): {
-      dir: string;
-      tarball: string;
-      pin: { version: string; integrity: string };
-    } {
-      const dir = scratch();
-      const nested = join(dir, "package", "navori");
-      mkdirSync(join(nested, "dist"), { recursive: true });
-      mkdirSync(join(nested, "packages", "cli"), { recursive: true });
-      mkdirSync(join(nested, "crates"), { recursive: true });
-      if (fixture.omit !== "ported") writeFileSync(join(nested, "crates", "ported.json"), "{}\n");
-      const outer = fixture.outer ?? { name: assemble.LEGACY_PACKAGE, version: "0.12.3" };
-      const inner = fixture.inner ?? { name: "navori", version: "0.12.3" };
-      writeFileSync(join(dir, "package", "package.json"), `${JSON.stringify(outer)}\n`);
-      writeFileSync(join(nested, "packages", "cli", "package.json"), `${JSON.stringify(inner)}\n`);
-      writeFileSync(join(nested, "dist", "index.js"), "// frozen\n");
-      const tarball = join(dir, "legacy-0.12.3.tgz");
-      expect(spawnSync("tar", ["-czf", tarball, "-C", dir, "package"]).status).toBe(0);
-      return { dir, tarball, pin: { version: "0.12.3", integrity: assemble.integrityOf(tarball) } };
-    }
-
-    it("deja el TS congelado en legacy con el layout del checkout y ported.json", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      assemble.unpackLegacy(tarball, pin, join(dir, "legacy"));
-      expect(readFileSync(join(dir, "legacy", "dist", "index.js"), "utf8")).toBe("// frozen\n");
-      const manifest = JSON.parse(
-        readFileSync(join(dir, "legacy", "packages", "cli", "package.json"), "utf8"),
-      ) as { name: string; version: string };
-      expect(manifest).toEqual({ name: "navori", version: "0.12.3" });
-      expect(existsSync(join(dir, "legacy", "crates", "ported.json"))).toBe(true);
-    });
-
-    it("rechaza integrity distinta, nula, nombre externo, versión, ported.json ajeno y nombre anidado incorrectos", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      const target = join(dir, "out");
-      expect(() =>
-        assemble.unpackLegacy(tarball, { ...pin, integrity: "sha512-AAAA" }, target),
-      ).toThrow("does not match the pinned");
-      expect(() => assemble.unpackLegacy(tarball, { ...pin, integrity: null }, target)).toThrow(
-        "has no integrity yet",
-      );
-      expect(() => assemble.unpackLegacy(tarball, { ...pin, version: "0.12.2" }, target)).toThrow(
-        `expected ${assemble.LEGACY_PACKAGE}@0.12.2`,
-      );
-
-      const wrongOuter = legacyTarball({ outer: { name: "navori", version: "0.12.3" } });
-      expect(() => assemble.unpackLegacy(wrongOuter.tarball, wrongOuter.pin, target)).toThrow(
-        `expected ${assemble.LEGACY_PACKAGE}@`,
-      );
-
-      const noPorted = legacyTarball({ omit: "ported" });
-      expect(() => assemble.unpackLegacy(noPorted.tarball, noPorted.pin, target)).toThrow(
-        "navori/crates/ported.json",
-      );
-
-      const ported = join(dir, "ported.json");
-      writeFileSync(ported, '{"schema":2}\n');
-      expect(() => assemble.unpackLegacy(tarball, pin, target, ported)).toThrow("differs from");
-      writeFileSync(ported, "{}\n");
-      expect(() => assemble.unpackLegacy(tarball, pin, join(dir, "same"), ported)).not.toThrow();
-
-      const wrongInner = legacyTarball({ inner: { name: "other", version: "0.12.3" } });
-      expect(() => assemble.unpackLegacy(wrongInner.tarball, wrongInner.pin, target)).toThrow(
-        "expected navori",
-      );
-
-      // the frozen TS reports the nested version, not the outer one
-      const innerVersion = legacyTarball({ inner: { name: "navori", version: "0.12.2" } });
-      expect(() => assemble.unpackLegacy(innerVersion.tarball, innerVersion.pin, target)).toThrow(
-        "inside the legacy tarball is 0.12.2, expected 0.12.3",
-      );
-    });
-
-    it("exige que el pin lleve la versión que estampan los binarios", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      expect(() =>
-        assemble.unpackLegacy(tarball, pin, join(dir, "stamp"), undefined, "0.13.0"),
-      ).toThrow("the binaries stamp 0.13.0");
-      expect(() =>
-        assemble.unpackLegacy(tarball, pin, join(dir, "same"), undefined, "0.12.3"),
-      ).not.toThrow();
-    });
-  });
-
-  // Covers: R22
-  it("--from-pin construye el commit fijado y, sin pin, HEAD solo antes del corte", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const pinned = { version: "0.13.0", commit: sha };
-    expect(assemble.legacySource(pinned, { hasTsSources: false })).toEqual({
-      from: sha,
-      version: "0.13.0",
-    });
-    expect(assemble.legacySource(pinned, { hasTsSources: true })).toEqual({
-      from: sha,
-      version: "0.13.0",
-    });
-    for (const commit of ["abc123", "HEAD", "--output=/tmp/x", sha.toUpperCase()]) {
-      expect(() =>
-        assemble.legacySource({ version: "0.13.0", commit }, { hasTsSources: true }),
-      ).toThrow("expected a 40-hex commit SHA");
-    }
-    const empty = { version: "0.13.0", commit: null };
-    expect(assemble.legacySource(empty, { hasTsSources: true })).toEqual({
-      from: "HEAD",
-      version: undefined,
-    });
-    expect(() => assemble.legacySource(empty, { hasTsSources: false })).toThrow("pins no commit");
-  });
-
-  // Covers: R22
-  it("--from-pin exige que el legacy reconstruido tenga la integrity fijada", () => {
-    expect(() => assemble.assertRebuiltIntegrity({ integrity: null }, "sha512-A")).not.toThrow();
-    expect(() =>
-      assemble.assertRebuiltIntegrity({ integrity: "sha512-A" }, "sha512-A"),
-    ).not.toThrow();
-    expect(() => assemble.assertRebuiltIntegrity({ integrity: "sha512-A" }, "sha512-B")).toThrow(
-      "the rebuilt legacy is sha512-B, but packaging/legacy.json pins sha512-A",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza un pin incompleto antes de publicar", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const full = { version: "0.13.0", integrity: "sha512-AAAA", commit: sha };
-    expect(() => assemble.assertPublishablePin(full, "0.13.0")).not.toThrow();
-    expect(() => assemble.assertPublishablePin({ ...full, commit: null }, "0.13.0")).toThrow(
-      "40-hex",
-    );
-    expect(() => assemble.assertPublishablePin({ ...full, integrity: null }, "0.13.0")).toThrow(
-      "expected the sha512",
-    );
-    expect(() => assemble.assertPublishablePin(full, "0.13.1")).toThrow(
-      "packages/cli/package.json is 0.13.1",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza publicar si la versión de Cargo no es la de packages/cli", () => {
-    expect(() => assemble.assertReleaseVersions("0.13.0", "0.13.0")).not.toThrow();
-    expect(() => assemble.assertReleaseVersions("0.13.0-rust.1", "0.12.5")).toThrow(
-      "Cargo.toml is 0.13.0-rust.1 but packages/cli/package.json is 0.12.5",
-    );
-    expect(() => assemble.assertReleaseVersions("0.13.0-rust.1", "0.12.5")).toThrow(
-      "in-process lane would never run",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza un pin que no es ancestro de HEAD y distingue el historial incompleto", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const calls: string[][] = [];
-    const git = (status: number | null) => (args: string[]) => {
-      calls.push(args);
-      return { status };
-    };
-    expect(() => assemble.assertPinReachable(sha, git(0))).not.toThrow();
-    expect(calls[0]).toEqual(["merge-base", "--is-ancestor", sha, "HEAD"]);
-    expect(() => assemble.assertPinReachable(sha, git(1))).toThrow("never squash");
-    expect(() => assemble.assertPinReachable(sha, git(128))).toThrow("fetch the full history");
-    expect(() => assemble.assertPinReachable(sha, git(null))).toThrow("fetch the full history");
-  });
-
-  // Covers: R22
-  it("check-pin exige packages/cli privado para que npm publish no saque el TS como navori", () => {
-    expect(() => assemble.assertPrivateCli({ private: true })).not.toThrow();
-    expect(() => assemble.assertPrivateCli({})).toThrow("must be private: true");
-    expect(() => assemble.assertPrivateCli({ private: "true" })).toThrow("must be private: true");
-    const cli = JSON.parse(readFileSync(join(repo, "packages", "cli", "package.json"), "utf8")) as {
-      private?: unknown;
-    };
-    expect(() => assemble.assertPrivateCli(cli)).not.toThrow();
-  });
-
-  // Covers: R22
-  it("el ensayo del corte corre el comando del job legacy tal como lo trae el workflow", () => {
-    const workflow = readFileSync(join(repo, ".github", "workflows", "rust-release.yml"), "utf8");
-    const args = cutover.jobArgs(workflow);
-    expect(args.slice(0, 3)).toEqual(["scripts/js/dist-assemble.mjs", "legacy", "--from-pin"]);
-    expect(() =>
-      cutover.jobArgs(
-        `${workflow}\n      - run: node scripts/js/dist-assemble.mjs legacy --from HEAD\n`,
-      ),
-    ).toThrow("exactly once, found 2");
-  });
-
-  // Covers: R22
-  it("--from-frozen empaca el TS fijado, no publica y excluye los otros --from", () => {
-    const parsed = assemble.parseLegacyArgs(["--from-frozen", "--out", "o", "--pin-out", "p"]);
-    expect(parsed.fromFrozen).toBe(true);
-    expect(parsed.writePin).toBe(false);
-    expect(() => assemble.parseLegacyArgs(["--from-frozen", "--write-pin", "--out", "o"])).toThrow(
-      "never publishes",
-    );
-    expect(() =>
-      assemble.parseLegacyArgs(["--from-frozen", "--version", "1.0.0", "--out", "o"]),
-    ).toThrow("drop --version");
-    for (const other of [["--from", "HEAD"], ["--from-dir", "d"], ["--from-pin"]]) {
-      expect(() => assemble.parseLegacyArgs(["--from-frozen", ...other, "--out", "o"])).toThrow(
-        "exactly one of",
-      );
-    }
-  });
-
-  // Covers: R22
-  it("el workflow usa --from-frozen solo en pull_request y conserva la corrida --from-pin literal", () => {
-    const workflow = readFileSync(join(repo, ".github", "workflows", "rust-release.yml"), "utf8");
-    const pinStep = workflow.match(
-      /^\s*- run: node scripts\/js\/dist-assemble\.mjs legacy --from-pin .*\n\s*if: (.*)$/m,
-    );
-    expect(pinStep?.[1]).toBe("github.event_name != 'pull_request'");
-    const frozenStep = workflow.match(
-      /^\s*- if: (.*)\n\s*run: node scripts\/js\/dist-assemble\.mjs legacy --from-frozen /m,
-    );
-    expect(frozenStep?.[1]).toBe("github.event_name == 'pull_request'");
-    expect(workflow).not.toContain("legacy --from HEAD");
-    expect(workflow).not.toContain("hashFiles('packages/cli/src/cli.ts')");
-  });
-
-  // Covers: R22
-  it("--from-dir rechaza un checkout con cambios sin guardar", () => {
-    expect(() => assemble.assertCleanCheckout("", "/repo")).not.toThrow();
-    expect(() => assemble.assertCleanCheckout(" M packages/cli/src/a.ts\n", "/repo")).toThrow(
-      "/repo has uncommitted changes",
-    );
   });
 });
 
