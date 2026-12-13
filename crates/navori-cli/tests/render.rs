@@ -671,6 +671,39 @@ fn disabling_pi_prunes_only_what_pi_ownership_says_is_navoris() -> TestResult {
     Ok(())
 }
 
+/// `runRenderCore` answers a directory without a config (`config-missing`) and a `--cwd` that is
+/// not there (`directory-missing`) itself: exit 1, the intro first in text, and a JSON line with
+/// the stable `reason`. Never the unmodeled stop.
+#[test]
+fn a_missing_config_or_directory_is_answered_not_stopped() -> TestResult {
+    let world = LocalSkills::new("missing-target", r#"["claude"]"#, "[]")?;
+    fs::remove_file(world.repo.join("navori.config.json"))?;
+    let path = world.repo.display().to_string();
+    let json = world.run(&["render", "--json"])?;
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&json.stdout),
+        format!(
+            "{{\"command\":\"render\",\"ok\":false,\"reason\":\"config-missing\",\"detail\":\"No navori.config.json at {path}/navori.config.json\"}}\n"
+        )
+    );
+    let text = world.run(&["render"])?;
+    assert_eq!(text.status.code(), Some(1), "{text:?}");
+    let out = String::from_utf8_lossy(&text.stdout);
+    assert!(out.contains("navori render"), "{out}");
+    assert!(
+        out.contains(&format!(
+            "No navori.config.json at {path}/navori.config.json"
+        )),
+        "{out}"
+    );
+    let gone = world.run(&["render", "--json", "--cwd", "nope"])?;
+    assert_eq!(gone.status.code(), Some(1), "{gone:?}");
+    let body = String::from_utf8_lossy(&gone.stdout);
+    assert!(body.contains(r#""reason":"directory-missing""#), "{body}");
+    Ok(())
+}
+
 /// `preparePiEngine` refuses a Pi parent that is a symlink (dangling or not) before any engine
 /// writes: exit 1, empty stdout, the TS message on stderr, and the tree byte-identical, even
 /// with another engine in the same render.
@@ -1368,7 +1401,6 @@ fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
         &["render", "--all", "--all"],
         &["render", "--all", "--apply=1"],
         &["render", "--all", "extra"],
-        &["render", "--verbose"],
     ] {
         world.assert_unmodeled(args, &[])?;
     }

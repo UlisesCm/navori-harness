@@ -535,6 +535,47 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
     Outcome::Exit(ExitCode::FAILURE)
 }
 
+/// The two refusals `render` answers before reading any config: a `--cwd` that does not exist
+/// (`directory-missing`) and a directory without `navori.config.json` (`config-missing`, the
+/// `reasonCode` of `runRenderCore`). Both exit 1 with the intro first in text mode, and the
+/// language is the default one (`es`) because no config was read. `None` when neither applies.
+fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
+    let lang = navori_core::render::context::Lang::Es;
+    let cwd = args.cwd.to_string_lossy();
+    let config_path = format!("{cwd}/navori.config.json");
+    let (code, detail) = if !args.cwd.exists() {
+        ("directory-missing", i18n::common_dir_not_found(lang, &cwd))
+    } else if !Path::new(&config_path).exists() {
+        (
+            "config-missing",
+            format!("No navori.config.json at {config_path}"),
+        )
+    } else {
+        return None;
+    };
+    let stdout = if args.json {
+        let mut root = js_json::JsObject::new();
+        root.insert("command", JsValue::string("render"));
+        root.insert("ok", JsValue::Bool(false));
+        root.insert("reason", JsValue::string(code));
+        if code == "directory-missing" {
+            root.insert("cwd", JsValue::string(&cwd));
+        } else {
+            root.insert("detail", JsValue::string(&detail));
+        }
+        match JsValue::Object(root).stringify(None) {
+            Some(text) => format!("{text}\n"),
+            None => return Some(Outcome::Unmodeled(CauseId::Render)),
+        }
+    } else {
+        let clack = Clack::from_env();
+        let report = format!("{}{}", clack.intro("navori render"), clack.cancel(&detail));
+        crate::clack::paint(&report, crate::clack::stdout_colors())
+    };
+    let _ = std::io::stdout().write_all(stdout.as_bytes());
+    Some(Outcome::Exit(ExitCode::FAILURE))
+}
+
 /// The native `render`: the plan of `runRenderCore` (committed with `--apply`), the config
 /// warnings `readConfig` writes on each of its two reads, then the report. Any step that
 /// delegates does so before the first byte of output or the first write.
@@ -546,7 +587,13 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
         return Outcome::Unmodeled(CauseId::Render);
     };
-    let Some(admitted) = gate(call, &base) else {
+    let Some(args) = parse_args(call.args, call.entry, &base) else {
+        return Outcome::Unmodeled(CauseId::Render);
+    };
+    if let Some(refusal) = refuse_missing_target(&args) {
+        return refusal;
+    }
+    let Some(admitted) = admit_with(args, call.entry, true) else {
         return Outcome::Unmodeled(CauseId::Render);
     };
     let json = admitted.args.json;
