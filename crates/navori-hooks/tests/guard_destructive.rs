@@ -2007,6 +2007,46 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
         format!("\"$(which bash)\" <<'EOF'\ncp x {owned}\nEOF"),
         format!("a=b $(echo sh) <<'EOF'\ncp x {owned}\nEOF"),
     ];
+    // Every command-position prefix (review rounds 1-2) in front of a body that is what runs,
+    // plus the literal runners behind the keyword prefixes the tell now normalizes.
+    for prefix in [
+        "{ $(echo bash); }",
+        "( $(echo bash) )",
+        "if $(echo bash)",
+        "while $(echo bash)",
+        "then $(echo bash)",
+        "do $(echo bash)",
+        "! $(echo bash)",
+        "time $(echo bash)",
+        "nohup $(echo bash)",
+        "env $(echo bash)",
+        "command $(echo bash)",
+        "exec $(echo bash)",
+        "true && $(echo bash)",
+        "x=1 y=2 `echo bash`",
+        "$'bash'",
+        "\"bash\"",
+        "\\bash",
+        "(bash)",
+        "${SH}",
+        "if bash",
+        "! bash",
+        "while bash",
+        "until bash",
+        "else bash",
+        "elif bash",
+    ] {
+        blocked.push(format!("true\n{prefix} <<'EOF'\ncp x {owned}\nEOF"));
+    }
+    // Known over-reads, pinned so a later change of the tell does not silently flip them: a
+    // substitution after a separator inside a string, and a leading `v=$(node -v)`, count as an
+    // execution and fall back to the whole command (blocked, as before #2009).
+    blocked.push(format!("echo \"a; $(date)\"\n{body}"));
+    blocked.push(format!("v=$(node -v)\n{body}"));
+    // A parseable heredoc whose body holds a copy line keeps the verdict it always had.
+    blocked.push(format!(
+        "cat {note} <<'EOF'\ncp x {owned}\nEOF\necho \"$(date)\""
+    ));
     let nested = format!("echo $(cp x {owned})");
     blocked.push(nested.clone());
     blocked.push(format!("{body}\n{nested}"));

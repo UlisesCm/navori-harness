@@ -785,24 +785,23 @@ pub(super) fn evaluate(
             }
         }
     }
-    // 6d. Copy/move/install/link onto exact render-owned paths.
-    // When `live` fell back to the whole command only because of a substitution, the walk reads
-    // the skeleton instead (inert heredoc bodies elided): a body's apostrophe is data, not a
-    // quote to pair (#2009). Substitutions and flag values stay in it; a command that also
-    // runs an interpreter or a path keeps the whole text, as a body may be what it runs.
-    let copy_text = if live == cmd && !inert::executes(&skeleton, rules)? {
-        &skeleton
-    } else {
-        &live
-    };
-    if rendered.owned_paths != "-" && copy_dest_possible(copy_text) {
+    // 6d. Copy/move/install/link onto exact render-owned paths. The walk reads `live`. Only when
+    // it cannot parse the quoting (an apostrophe in an inert heredoc body that `live` holds
+    // because of a `$(`) and nothing runs (the tell: no body is what an interpreter executes) does
+    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009).
+    if rendered.owned_paths != "-" && copy_dest_possible(&live) {
         let inputs = Inputs {
             root: project.get(),
             cwd: &host.cwd,
             pwd: &host.pwd,
             owned: &rendered.owned_paths,
         };
-        match copy_dest::verdict(copy_text, &inputs) {
+        let mut verdict = copy_dest::verdict(&live, &inputs);
+        if verdict == CopyDest::Unparsed && live != skeleton && !inert::executes(&skeleton, rules)?
+        {
+            verdict = copy_dest::verdict(&skeleton, &inputs);
+        }
+        match verdict {
             CopyDest::Safe => {}
             // Same verdict and reason, honest message and route: the quoting was unreadable.
             CopyDest::Unparsed => {
