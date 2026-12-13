@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::content_identity::hex;
 use crate::diagnose::doctor_machine::Host;
-use crate::platform::fsmeta;
+use crate::platform::{env, fsmeta, proc};
 use crate::posix;
 use crate::process::{Failure, Request};
 
@@ -132,17 +132,15 @@ fn version_failure(failure: &Failure, stderr: &str) -> String {
 /// `inspectPathCli(name)`: the first `PATH` entry holding an executable regular file `name` is run
 /// with `--version` and the walk stops there, whatever the answer.
 fn inspect_path_cli(host: &Host<'_>, name: &str) -> CliObservation {
-    let Some(path) = host
-        .env
-        .iter()
-        .rev()
-        .find(|(key, _)| key == "PATH")
-        .map(|(_, value)| value.to_string_lossy().into_owned())
-    else {
+    let Some(path) = env::get(host.env, "PATH") else {
         return CliObservation::missing();
     };
-    for dir in path.split(':').filter(|dir| !dir.is_empty()) {
-        let candidate = posix::join(&[dir, name]);
+    let extensions = proc::path_extensions(host.env);
+    for (dir, ext) in std::env::split_paths(path)
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .flat_map(|dir| extensions.iter().map(move |ext| (dir.clone(), ext)))
+    {
+        let candidate = posix::join(&[&dir.to_string_lossy(), &format!("{name}{ext}")]);
         let resolved = host.process_cwd.join(&candidate);
         let denied = || CliObservation::unverified(&candidate, None, "permission denied");
         match std::fs::metadata(&resolved) {

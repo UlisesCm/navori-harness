@@ -16,16 +16,9 @@ use crate::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
-use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _, OpenOptionsExt as _};
-use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 use std::time::SystemTime;
-
-use signal_hook::consts::{SIGINT, SIGTERM};
-use signal_hook::iterator::Signals;
 
 use crate::atomic::random_bytes;
 use crate::config;
@@ -39,6 +32,10 @@ use crate::heavy_lock::{self, Acquired};
 use crate::integrity::is_js_whitespace;
 use crate::js_json::JsValue;
 use crate::lockfile::LockOptions;
+use crate::platform::fsmeta::{self, DirBuilderModeExt as _, OpenOptionsModeExt as _};
+use crate::platform::proc;
+use crate::platform::signals::{self, Relay};
+use crate::platform::{env as platform_env, os_str};
 use crate::posix::{js_trim, resolve};
 use crate::process::{Env, ProcessRunner};
 use crate::state_files::{self, Refusal};
@@ -124,83 +121,6 @@ pub fn parse_chain(gate: &str) -> Vec<ChainStep> {
     }
 }
 
-/// Node's `signo_string` for the platform's signal numbers: the name, or `None` without one.
-fn signal_name(number: i32) -> Option<&'static str> {
-    #[cfg(target_os = "linux")]
-    const TABLE: &[(i32, &str)] = &[
-        (1, "SIGHUP"),
-        (2, "SIGINT"),
-        (3, "SIGQUIT"),
-        (4, "SIGILL"),
-        (5, "SIGTRAP"),
-        (6, "SIGABRT"),
-        (7, "SIGBUS"),
-        (8, "SIGFPE"),
-        (9, "SIGKILL"),
-        (10, "SIGUSR1"),
-        (11, "SIGSEGV"),
-        (12, "SIGUSR2"),
-        (13, "SIGPIPE"),
-        (14, "SIGALRM"),
-        (15, "SIGTERM"),
-        (16, "SIGSTKFLT"),
-        (17, "SIGCHLD"),
-        (18, "SIGCONT"),
-        (19, "SIGSTOP"),
-        (20, "SIGTSTP"),
-        (21, "SIGTTIN"),
-        (22, "SIGTTOU"),
-        (23, "SIGURG"),
-        (24, "SIGXCPU"),
-        (25, "SIGXFSZ"),
-        (26, "SIGVTALRM"),
-        (27, "SIGPROF"),
-        (28, "SIGWINCH"),
-        (29, "SIGIO"),
-        (30, "SIGPWR"),
-        (31, "SIGSYS"),
-    ];
-    #[cfg(target_os = "macos")]
-    const TABLE: &[(i32, &str)] = &[
-        (1, "SIGHUP"),
-        (2, "SIGINT"),
-        (3, "SIGQUIT"),
-        (4, "SIGILL"),
-        (5, "SIGTRAP"),
-        (6, "SIGABRT"),
-        (8, "SIGFPE"),
-        (9, "SIGKILL"),
-        (10, "SIGBUS"),
-        (11, "SIGSEGV"),
-        (12, "SIGSYS"),
-        (13, "SIGPIPE"),
-        (14, "SIGALRM"),
-        (15, "SIGTERM"),
-        (16, "SIGURG"),
-        (17, "SIGSTOP"),
-        (18, "SIGTSTP"),
-        (19, "SIGCONT"),
-        (20, "SIGCHLD"),
-        (21, "SIGTTIN"),
-        (22, "SIGTTOU"),
-        (23, "SIGIO"),
-        (24, "SIGXCPU"),
-        (25, "SIGXFSZ"),
-        (26, "SIGVTALRM"),
-        (27, "SIGPROF"),
-        (28, "SIGWINCH"),
-        (29, "SIGINFO"),
-        (30, "SIGUSR1"),
-        (31, "SIGUSR2"),
-    ];
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    const TABLE: &[(i32, &str)] = &[];
-    TABLE
-        .iter()
-        .find(|(value, _)| *value == number)
-        .map(|(_, name)| *name)
-}
-
 /// What [`run_chain`] saw.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainResult {
@@ -228,101 +148,10 @@ impl ChainResult {
     }
 }
 
-/// What the signal thread and the chain loop share: the running step's group leader, the last
-/// signal navori received, and how many chains are running. One lock makes forwarding exact:
-/// whichever side sees both the pid and the signal forwards it.
-struct Relay {
-    pid: Option<u32>,
-    received: Option<i32>,
-    chains: usize,
-}
-
-/// One per process. The TS adds and removes its handlers per chain; here the handler stays
-/// registered and `chains == 0` stands for "no handler", the default disposition.
-static RELAY: Mutex<Relay> = Mutex::new(Relay {
-    pid: None,
-    received: None,
-    chains: 0,
-});
-static SIGNAL_THREAD: Once = Once::new();
-
-fn relay_state() -> MutexGuard<'static, Relay> {
-    RELAY.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// Sends `number` to the process group led by `pid` (`process.kill(-pid, signal)`), best effort.
-/// std has no safe `kill(2)`, so the shell builtin does it.
-fn kill_group(pid: u32, number: i32) {
-    let _ = Command::new("/bin/sh")
-        .args(["-c", "kill -s \"$0\" -- \"-$1\" 2>/dev/null"])
-        .arg(number.to_string())
-        .arg(pid.to_string())
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-/// Catches SIGINT and SIGTERM while alive, that is, while a chain runs.
-struct SignalRelay;
-
-impl SignalRelay {
-    fn install() -> Self {
-        SIGNAL_THREAD.call_once(|| {
-            let Ok(mut signals) = Signals::new([SIGINT, SIGTERM]) else {
-                return;
-            };
-            std::thread::spawn(move || {
-                for number in signals.forever() {
-                    let mut relay = relay_state();
-                    if relay.chains == 0 {
-                        // No chain: the TS has removed its handlers, so the default kills navori.
-                        drop(relay);
-                        let _ = signal_hook::low_level::emulate_default_handler(number);
-                        continue;
-                    }
-                    // `received = signal`: the last one wins.
-                    relay.received = Some(number);
-                    if let Some(pid) = relay.pid {
-                        kill_group(pid, number);
-                    }
-                }
-            });
-        });
-        let mut relay = relay_state();
-        if relay.chains == 0 {
-            relay.pid = None;
-            relay.received = None;
-        }
-        relay.chains += 1;
-        Self
-    }
-
-    fn received(&self) -> Option<i32> {
-        relay_state().received
-    }
-
-    /// Registers the running step; forwards a signal that arrived before it was known.
-    fn running(&self, pid: Option<u32>) {
-        let mut relay = relay_state();
-        relay.pid = pid;
-        if let (Some(pid), Some(number)) = (pid, relay.received) {
-            kill_group(pid, number);
-        }
-    }
-}
-
-impl Drop for SignalRelay {
-    fn drop(&mut self) {
-        let mut relay = relay_state();
-        relay.chains = relay.chains.saturating_sub(1);
-    }
-}
-
 /// Runs the validated chain without a shell; the steps' stdout and stderr go to `log` (one shared
 /// offset) and they see exactly `env`. `cd` is emulated in process. A missing binary is 127.
 pub fn run_chain(gate: &str, repo_cwd: &str, log: &File, env: &Env) -> ChainResult {
-    let relay = SignalRelay::install();
+    let relay = Relay::install();
     let mut cwd = repo_cwd.to_owned();
     let mut status = 0;
     let mut signal = None;
@@ -355,8 +184,8 @@ pub fn run_chain(gate: &str, repo_cwd: &str, log: &File, env: &Env) -> ChainResu
     }
     // `received ??= signal`: the signal navori got wins over the one that ended a step.
     let signal = match relay.received() {
-        Some(SIGINT) => Some("SIGINT"),
-        Some(SIGTERM) => Some("SIGTERM"),
+        Some(signals::SIGINT) => Some("SIGINT"),
+        Some(signals::SIGTERM) => Some("SIGTERM"),
         _ => signal,
     };
     ChainResult {
@@ -371,22 +200,22 @@ fn spawn_step<'a>(
     cwd: &str,
     log: &File,
     env: &Env,
-    relay: &SignalRelay,
+    relay: &Relay,
 ) -> (i32, Option<&'static str>) {
     let (Ok(out), Ok(err)) = (log.try_clone(), log.try_clone()) else {
         return (127, None);
     };
     // Its own process group, like `detached: true`: the relay reaches grandchildren too.
-    let spawned = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(args)
         .current_dir(cwd)
         .env_clear()
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err))
-        .process_group(0)
-        .spawn();
+        .stderr(Stdio::from(err));
+    let spawned = proc::own_group(&mut command).spawn();
     let Ok(mut child) = spawned else {
         return (127, None);
     };
@@ -396,32 +225,16 @@ fn spawn_step<'a>(
     let Ok(status) = waited else {
         return (127, None);
     };
-    match status.signal() {
-        Some(number) => (1, Some(signal_name(number).unwrap_or(""))),
+    match proc::exit_signal(status) {
+        Some(number) => (1, Some(signals::name(number).unwrap_or(""))),
         None => (status.code().unwrap_or(1), None),
     }
 }
 
-/// `os.tmpdir()` on POSIX: `TMPDIR`, else `TMP`, else `TEMP` (empty counts as unset), else
-/// `/tmp`; one trailing `/` is dropped when the path is longer than one character.
+/// `os.tmpdir()` over `env`; see [`platform_env::temp_dir`].
 #[must_use]
 pub fn tmpdir(env: &Env) -> PathBuf {
-    let var = |name: &str| {
-        env.iter()
-            .rev()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-            .filter(|value| !value.is_empty())
-    };
-    let mut bytes = var("TMPDIR")
-        .or_else(|| var("TMP"))
-        .or_else(|| var("TEMP"))
-        .unwrap_or_else(|| OsString::from("/tmp"))
-        .into_vec();
-    if bytes.len() > 1 && bytes.last() == Some(&b'/') {
-        bytes.pop();
-    }
-    PathBuf::from(OsString::from_vec(bytes))
+    platform_env::temp_dir(env)
 }
 
 /// A freshly created private log: its directory, path and the open file.
@@ -475,23 +288,21 @@ pub fn private_log(base: &Path, now: jiff::Timestamp) -> io::Result<PrivateLog> 
 }
 
 /// `pruneForeignLogs`: keeps the newest `keep` own-prefix directories under `base` that belong to
-/// `own_uid` (never `skip`, the run's own directory); symlinks are not followed. Best effort.
-pub fn prune_foreign_logs(base: &Path, keep: usize, own_uid: u32, skip: &Path) {
+/// `own_uid` (never `skip`, the run's own directory); symlinks are not followed. `None` skips the
+/// owner filter (Windows has no numeric owner, divergence D7). Best effort.
+pub fn prune_foreign_logs(base: &Path, keep: usize, own_uid: Option<u32>, skip: &Path) {
     let Ok(entries) = fs::read_dir(base) else {
         return;
     };
     let mut dirs: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
         .filter(|entry| {
-            entry
-                .file_name()
-                .as_bytes()
-                .starts_with(FOREIGN_LOG_PREFIX.as_bytes())
+            os_str::to_bytes(&entry.file_name()).starts_with(FOREIGN_LOG_PREFIX.as_bytes())
         })
         .filter(|entry| entry.path() != skip)
         .filter_map(|entry| {
             let meta = fs::symlink_metadata(entry.path()).ok()?;
-            (meta.is_dir() && meta.uid() == own_uid)
+            (meta.is_dir() && own_uid.is_none_or(|uid| fsmeta::owner_uid(&meta) == Some(uid)))
                 .then(|| meta.modified().ok().map(|mtime| (mtime, entry.path())))
                 .flatten()
         })
@@ -656,7 +467,7 @@ pub fn prepare_foreign(
         return Prepared::Delegate("the private log cannot be created");
     };
     if let Ok(meta) = fs::metadata(&log.dir) {
-        prune_foreign_logs(&base, FOREIGN_LOG_KEEP, meta.uid(), &log.dir);
+        prune_foreign_logs(&base, FOREIGN_LOG_KEEP, fsmeta::owner_uid(&meta), &log.dir);
     }
     Prepared::Ready {
         warnings,

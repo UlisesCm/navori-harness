@@ -13,9 +13,10 @@ use std::time::{Duration, SystemTime};
 use super::{
     ChainOp, ChainResult, FOREIGN_LOG_PREFIX, GateKind, GateOutcome, GateRun, Prepared,
     parse_chain, prepare_foreign, private_log, prune_foreign_logs, run_chain, run_foreign,
-    run_gate, signal_name, timestamp, tmpdir,
+    run_gate, timestamp, tmpdir,
 };
 use crate::lockfile::LockOptions;
+use crate::platform::signals::name as signal_name;
 use crate::process::RealRunner;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -331,7 +332,7 @@ fn prune_keeps_the_newest_twenty_own_directories() {
     fs::create_dir(&skip).expect("skip");
     set_age(&skip, 500_000);
 
-    prune_foreign_logs(&temp.0, 20, uid, &skip);
+    prune_foreign_logs(&temp.0, 20, Some(uid), &skip);
 
     let alive = |n: u64| temp.path(&format!("{FOREIGN_LOG_PREFIX}d{n:05}")).exists();
     assert!((0..20).all(alive), "the 20 newest stay");
@@ -348,9 +349,9 @@ fn prune_ignores_directories_of_other_owners() {
     for n in 0..3 {
         fs::create_dir(temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}"))).expect("dir");
     }
-    prune_foreign_logs(&temp.0, 0, uid.wrapping_add(1), &temp.path("none"));
+    prune_foreign_logs(&temp.0, 0, Some(uid.wrapping_add(1)), &temp.path("none"));
     assert!((0..3).all(|n| temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}")).exists()));
-    prune_foreign_logs(&temp.0, 0, uid, &temp.path("none"));
+    prune_foreign_logs(&temp.0, 0, Some(uid), &temp.path("none"));
     assert!((0..3).all(|n| !temp.path(&format!("{FOREIGN_LOG_PREFIX}{n}")).exists()));
 }
 

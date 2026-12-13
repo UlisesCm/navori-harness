@@ -187,7 +187,7 @@ pub fn candidates<'a>(
     name: &'a str,
     empty: EmptyEntry,
 ) -> impl Iterator<Item = PathBuf> + 'a {
-    let extensions = extensions(env);
+    let extensions = path_extensions(env);
     super::env::get(env, "PATH")
         .into_iter()
         .flat_map(std::env::split_paths)
@@ -229,7 +229,10 @@ pub fn resolve_program(env: &[(OsString, OsString)], base: &Path, name: &str) ->
     find_on_path(env, base, name, EmptyEntry::Cwd)
 }
 
-fn extensions(env: &[(OsString, OsString)]) -> Vec<String> {
+/// The suffixes to try after a bare program name on `env`'s `PATH`: just `""` on Unix, and on
+/// Windows `""` followed by each `PATHEXT` entry (default `.COM;.EXE;.BAT;.CMD`).
+#[must_use]
+pub fn path_extensions(env: &[(OsString, OsString)]) -> Vec<String> {
     let mut list = vec![String::new()];
     if cfg!(windows) {
         let raw = super::env::get(env, "PATHEXT").map_or_else(

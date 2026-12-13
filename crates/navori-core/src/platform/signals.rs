@@ -6,6 +6,11 @@
 
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
+/// SIGINT, on every host (Ctrl-C).
+pub const SIGINT: i32 = 2;
+/// SIGTERM; only Unix delivers it.
+pub const SIGTERM: i32 = 15;
+
 /// Node's `signo_string` for the platform's signal numbers: the name, or `None` without one.
 #[must_use]
 pub fn name(number: i32) -> Option<&'static str> {
