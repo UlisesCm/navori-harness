@@ -3,7 +3,7 @@
 //!
 //! The TS tolerates a missing, corrupt or misshaped registry by treating it as empty, and the
 //! next write then overwrites it; so does the port. A registry it cannot read at all, one with a
-//! lone surrogate, or a write it cannot sort like `localeCompare` is a [`Delegate`], decided before
+//! lone surrogate, or a write it cannot sort like `localeCompare` is a [`Delegate`] (an unmodeled stop), decided before
 //! anything is written, and the caller stops unmodeled.
 
 use std::cmp::Ordering;
@@ -13,6 +13,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
 use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::fs_write::{self, OpenWrite as _};
 use crate::js_json::{self, JsObject, JsValue};
 use crate::lockfile::{LockError, LockOptions, with_file_lock};
 use crate::posix::normalize;
@@ -174,7 +175,7 @@ impl<'a> RepoRegistry<'a> {
         let text = JsValue::Object(root)
             .stringify(Some(2))
             .ok_or(Delegate("registry not serializable"))?;
-        fs::create_dir_all(self.root()).map_err(|_| Delegate("cannot create ~/.navori"))?;
+        fs_write::create_dir_all(self.root()).map_err(|_| Delegate("cannot create ~/.navori"))?;
         // `writeFileSync`: open (O_CREAT|O_TRUNC, 0o666 before the umask, following a symlink)
         // and write in place, so the inode and the mode of an existing registry survive.
         let mut file = fs::OpenOptions::new()
@@ -182,7 +183,7 @@ impl<'a> RepoRegistry<'a> {
             .create(true)
             .truncate(true)
             .mode(0o666)
-            .open(self.file())
+            .open_write(self.file())
             .map_err(|_| Delegate("registry write failed"))?;
         file.write_all(format!("{text}\n").as_bytes())
             .map_err(|_| Delegate("registry write failed"))
@@ -191,7 +192,7 @@ impl<'a> RepoRegistry<'a> {
     /// `withFileLock(registryLockPath(), …)`: creates `~/.navori` first, takes the lock even when
     /// `f` ends up writing nothing, and delegates on a timeout (the TS throws).
     fn locked<T>(&self, f: impl FnOnce() -> Result<T, Delegate>) -> Result<T, Delegate> {
-        fs::create_dir_all(self.root()).map_err(|_| Delegate("cannot create ~/.navori"))?;
+        fs_write::create_dir_all(self.root()).map_err(|_| Delegate("cannot create ~/.navori"))?;
         let lock = self.root().join(".registry.lock");
         match with_file_lock(&lock, self.lock, f) {
             Ok(result) => result,

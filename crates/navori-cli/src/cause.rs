@@ -16,7 +16,7 @@
 
 use navori_core::js_json::JsValue;
 
-/// Exit code of an unmodeled cause (same number as "no TS to delegate to").
+/// Exit code of an unmodeled cause (there is no TS to fall back to).
 pub const EXIT_UNMODELED: u8 = 69;
 
 /// Declares [`CauseId`], its `ALL` list and `as_str` from one table, so a variant, its id and its

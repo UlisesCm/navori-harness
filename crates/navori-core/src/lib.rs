@@ -55,32 +55,17 @@ pub mod posix;
 pub mod process;
 pub mod refresh;
 pub mod remove;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: render/codex/master code migrates after #2037/#2038/master land"
-)]
 pub mod render;
 pub mod semver;
 pub mod spec;
 pub mod state_files;
 pub mod state_root;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: sync migrates after #2037/#2038/master land"
-)]
 pub mod sync;
 pub mod tools;
 pub mod v8_json;
-pub mod zod_lite;
-// legacy-cut P6: migrated after #2037/#2038/master land
-#[allow(
-    clippy::disallowed_methods,
-    reason = "legacy-cut P6: workspace migrates after #2037/#2038/master land"
-)]
 pub mod workspace;
 mod zod;
+pub mod zod_lite;
 
 /// Embedded managed assets as `(repo-relative path, bytes)`, sorted by path.
 pub mod assets {

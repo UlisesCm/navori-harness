@@ -1,7 +1,7 @@
 //! `String.prototype.localeCompare` under Node's default ICU collator, for the one shape the port
 //! reproduces exactly: printable ASCII text under a default locale whose collation of ASCII is
-//! CLDR root's (`und`, `en`, `es`, `C`, `POSIX`). Anything else is `None` and the caller hands the
-//! work to the TS.
+//! CLDR root's (`und`, `en`, `es`, `C`, `POSIX`). Anything else is `None` and the caller stops
+//! unmodeled.
 //!
 //! In CLDR root, printable ASCII has non-ignorable primary weights in the order of [`PRIMARY`]
 //! (each letter shares one weight across cases), uniform secondary weights, and a tertiary weight
