@@ -456,9 +456,9 @@ pub fn collect_cached_traced<'a>(
             cwd.join(directory)
         };
         let candidate = directory.join("bash");
-        if fs::metadata(&candidate)
-            .is_ok_and(|metadata| metadata.is_file() && fsmeta::is_executable(&metadata).unwrap_or(true))
-        {
+        if fs::metadata(&candidate).is_ok_and(|metadata| {
+            metadata.is_file() && fsmeta::is_executable(&metadata).unwrap_or(true)
+        }) {
             bash = Some(candidate.canonicalize().map_err(io_failure)?);
             break;
         }
@@ -632,7 +632,11 @@ fn probe(
     result
 }
 
-fn drain(stream: &mut proc::ProbeReader, output: &mut Vec<u8>, other: usize) -> Result<bool, Ineligible> {
+fn drain(
+    stream: &mut proc::ProbeReader,
+    output: &mut Vec<u8>,
+    other: usize,
+) -> Result<bool, Ineligible> {
     let mut buffer = [0; 4096];
     loop {
         let available = (prepare::MAX_OUTPUT + 1)

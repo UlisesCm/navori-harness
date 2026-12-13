@@ -335,7 +335,10 @@ pub fn probe_pipe() -> std::io::Result<(ProbeReader, std::process::Stdio)> {
         use std::os::unix::net::UnixStream;
         let (parent, child) = UnixStream::pair()?;
         parent.set_nonblocking(true)?;
-        Ok((ProbeReader(parent), std::process::Stdio::from(OwnedFd::from(child))))
+        Ok((
+            ProbeReader(parent),
+            std::process::Stdio::from(OwnedFd::from(child)),
+        ))
     }
     #[cfg(windows)]
     {

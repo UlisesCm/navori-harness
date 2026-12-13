@@ -92,7 +92,8 @@ impl FactsCache {
         let mut file = File::open(&path).ok()?;
         let opened = file.metadata().ok()?;
         // The opened file must be the one inspected, and small.
-        if fsmeta::file_identity(&opened).is_none_or(|id| Some(id) != fsmeta::file_identity(&before))
+        if fsmeta::file_identity(&opened)
+            .is_none_or(|id| Some(id) != fsmeta::file_identity(&before))
             || opened.len() > MAX_ENTRY_BYTES
         {
             return None;

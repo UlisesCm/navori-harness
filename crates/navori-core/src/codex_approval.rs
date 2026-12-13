@@ -474,7 +474,10 @@ fn physical(ctx: &Context<'_>, path: &str) -> Step<String> {
     let mut current = std::path::PathBuf::new();
     for part in Path::new(&absolute).components() {
         current.push(part);
-        if matches!(part, std::path::Component::RootDir | std::path::Component::Prefix(_)) {
+        if matches!(
+            part,
+            std::path::Component::RootDir | std::path::Component::Prefix(_)
+        ) {
             continue;
         }
         let meta = fs::symlink_metadata(&current).map_err(|_| Unavailable)?;

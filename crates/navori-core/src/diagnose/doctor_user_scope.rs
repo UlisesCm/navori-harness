@@ -943,8 +943,8 @@ mod tests {
 
 #[cfg(test)]
 mod pi_health_tests {
-    use std::ffi::OsString;
     use crate::platform::proc;
+    use std::ffi::OsString;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
 

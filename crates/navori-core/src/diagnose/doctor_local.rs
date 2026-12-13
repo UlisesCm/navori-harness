@@ -15,8 +15,8 @@ use crate::diagnose::health::{
 };
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{JsObject, JsValue, number_to_js};
-use crate::platform::fsmeta;
 use crate::markers::{CommentStyle, extract_managed_content, prose_lines, reorder_managed_blocks};
+use crate::platform::fsmeta;
 use crate::render::block_plan::canonical_managed_order;
 use crate::render::claude_md::CLAUDE_COMPUTED_BLOCK_IDS;
 use crate::render::collect::DiskView;
@@ -1198,7 +1198,9 @@ fn lacks_exec_bit(abs: &Path) -> Result<Option<bool>, Unmodeled> {
     let Ok(meta) = std::fs::metadata(abs) else {
         return Ok(None);
     };
-    fsmeta::is_executable(&meta).map(|exec| Some(!exec)).ok_or(Unmodeled)
+    fsmeta::is_executable(&meta)
+        .map(|exec| Some(!exec))
+        .ok_or(Unmodeled)
 }
 
 /// `scanClaudeHookScripts(cwd, config)`: `None` without the Claude engine or a settings file.

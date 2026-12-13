@@ -8,8 +8,8 @@
 //! `friendlyFsError` reports it.
 
 use crate::fs_write::OpenWrite as _;
-use crate::platform::fsmeta::{self, OpenOptionsModeExt as _};
 use crate::platform::errno;
+use crate::platform::fsmeta::{self, OpenOptionsModeExt as _};
 use crate::platform::rand;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -664,9 +664,7 @@ pub mod fault {
             let seen = self.trace.iter().filter(|o| Kind::of(o) == kind).count();
             self.trace.push(op);
             match self.fail {
-                Some((k, nth, errno)) if k == kind && nth == seen => {
-                    Err(errno::error(errno))
-                }
+                Some((k, nth, errno)) if k == kind && nth == seen => Err(errno::error(errno)),
                 _ => Ok(()),
             }
         }
