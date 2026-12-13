@@ -750,3 +750,171 @@ describe("Pi child failure diagnostics", () => {
     expect(text).not.toContain("sk-abcdefghijk");
   });
 });
+
+describe("Pi child usage and identity", () => {
+  type UsageTool = {
+    execute: (
+      ...args: unknown[]
+    ) => Promise<{ isError?: boolean; details: unknown; usage?: unknown }>;
+  };
+  const PARENT = "0197-pi-parent";
+  const usage = (input: number, output: number): Record<string, unknown> => ({
+    input,
+    output,
+    cacheRead: 5,
+    cacheWrite: 1,
+    totalTokens: input + output + 6,
+    cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 },
+  });
+  const jsonl = (value: unknown): string => `${JSON.stringify(value)}\n`;
+
+  // Covers: R12
+  it("the extension returns the summed child usage, and none when a message lacks it", async () => {
+    const roles = freshDir();
+    renderInto(roles, config);
+    const environments: NodeJS.ProcessEnv[] = [];
+    const run = async (
+      messages: unknown[],
+      exitCode = 0,
+      callId = "1",
+    ): Promise<Awaited<ReturnType<UsageTool["execute"]>>> => {
+      let tool: UsageTool | undefined;
+      const spawn = (
+        _program: string,
+        _args: string[],
+        options: { env: NodeJS.ProcessEnv },
+      ): unknown => {
+        environments.push(options.env);
+        const child = Object.assign(new EventEmitter(), {
+          pid: 1,
+          stdin: new PassThrough(),
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+        });
+        setImmediate(() => {
+          for (const message of messages)
+            child.stdout.write(
+              jsonl({
+                type: "message_end",
+                message: { role: "assistant", content: [], ...(message as object) },
+              }),
+            );
+          child.stdout.write(jsonl({ type: "agent_settled" }));
+          child.emit("close", exitCode);
+        });
+        return child;
+      };
+      const exports: Record<string, unknown> = {};
+      const modules: Record<string, unknown> = {
+        "node:child_process": { spawn },
+        "node:fs": { existsSync, readFileSync, statSync },
+        "node:path": { join },
+        "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
+        "@earendil-works/pi-ai": { Type: new Proxy({}, { get: () => () => ({}) }) },
+        "@earendil-works/pi-coding-agent": {
+          VERSION: PINNED_PI_VERSION,
+          defineTool: (value: unknown) => value,
+        },
+      };
+      const code = stripTypeScriptTypes(renderedPiExtension())
+        .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
+        .replace("export default function", "exports.default = function");
+      runInNewContext(code, {
+        exports,
+        require: (id: string) => modules[id],
+        process: {
+          env: {
+            CODEX_SESSION_ID: "outer-session",
+            CODEX_THREAD_ID: "outer-session",
+            CLAUDE_CODE_SESSION_ID: "outer-claude",
+            CLAUDE_CODE_CHILD_SESSION: "1",
+          },
+          platform: "win32",
+          versions: { node: "22.19.0" },
+          stderr: { write: () => true },
+        },
+        Buffer,
+        setTimeout,
+        clearTimeout,
+      });
+      (exports.default as (pi: unknown) => void)({
+        on: () => {},
+        registerTool: (value: UsageTool) => (tool = value),
+      });
+      return tool!.execute(
+        callId,
+        { role: "scout", task: "t" },
+        new AbortController().signal,
+        () => {},
+        {
+          cwd: roles,
+          isProjectTrusted: () => true,
+          model: { provider: "p", id: "m" },
+          sessionManager: { getSessionId: () => PARENT },
+        },
+      );
+    };
+    const summed = await run([{ usage: usage(10, 2) }, { usage: usage(5, 1) }]);
+    expect(summed.usage).toMatchObject({
+      input: 15,
+      output: 3,
+      cacheRead: 10,
+      totalTokens: 30,
+      cost: { total: 0.6 },
+    });
+    expect(summed.details).toEqual({
+      role: "scout",
+      truncated: false,
+      agentId: "pi-scout-1",
+      parentSession: PARENT,
+      outcome: "completed",
+      head: null,
+      worktreeTree: null,
+      handoff: "none",
+    });
+    expect((await run([{ usage: usage(10, 2) }, {}])).usage).toBeUndefined();
+    const failed = await run([], 2);
+    expect(failed.isError).toBe(true);
+    expect(failed.details).toEqual({
+      role: "scout",
+      agentId: "pi-scout-1",
+      parentSession: PARENT,
+      head: null,
+      worktreeTree: null,
+      truncated: false,
+      outcome: "failed",
+      failure: "Pi child exited 2 on openai-codex/gpt-5; inspect Pi auth with /login openai-codex",
+      handoff: "none",
+    });
+    // The spawned environment and the K2 identity share one parent/invocation identity.
+    const concurrent = await Promise.all([
+      run([], 0, "first"),
+      run([], 0, "second"),
+      run([], 2, "failed"),
+    ]);
+    for (const [index, call] of ["first", "second", "failed"].entries()) {
+      const env = environments.at(index - 3)!;
+      expect(env).toMatchObject({
+        NAVORI_PI_PARENT_SESSION: PARENT,
+        NAVORI_PI_CHILD_ID: "pi-scout-" + call,
+      });
+      for (const key of [
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+      ])
+        expect(env).not.toHaveProperty(key);
+      expect(concurrent[index]!.details).toMatchObject({
+        agentId: env.NAVORI_PI_CHILD_ID,
+        parentSession: PARENT,
+      });
+    }
+    const native = await run([], 2, "tool:1:native");
+    expect(native.details).toMatchObject({
+      outcome: "failed",
+      agentId: "pi-scout-tool:1:native",
+      parentSession: PARENT,
+    });
+  });
+});

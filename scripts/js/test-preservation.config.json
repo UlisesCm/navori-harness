@@ -1570,6 +1570,36 @@
           "reason": "legacy-cut B: renamed to \"exige binario en el modo host\"; dist-e2e no longer takes --legacy-tarball or --legacy-pin."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-evidence.test.ts",
+      "removedCases": [
+        {
+          "title": "the extension port yields the same tree as fingerprintTree on a mixed fixture repo",
+          "reason": "TS wave 5: fingerprintTree leaves the TS. Moved to crates/navori-core/tests/pi_extension_fingerprint.rs::the_extension_port_yields_the_same_tree_as_fingerprint_tree_on_a_mixed_fixture_repo, which runs the rendered extension under node on the same fixture (tracked, deleted, untracked, executable, symlink, nested path) and compares the line it records with navori_core::plan::evidence::fingerprint_tree."
+        },
+        {
+          "title": "concurrent fingerprints agree and leave no navori-fp-index* behind",
+          "reason": "TS wave 5: fingerprintTree leaves the TS. Moved to crates/navori-core/tests/pi_extension_fingerprint.rs::concurrent_extension_fingerprints_agree_and_leave_no_scratch_index_behind (two loads in one process: distinct scratch index names, the recorded trees equal fingerprint_tree, no navori-fp-index* left in the git dir)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-plugins.test.ts",
+      "removedCases": [
+        {
+          "title": "the tgrep lane is projected, executed by the bridge, and its parity rows match",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin (no crates/ file carries the parity table), so its rows plugin-script:tgrep/guard-search-routing.sh and plugin-hook-extension:tgrep/tgrep-search-lane stay static in the Pi docs table and the TS constant dies with the cut. The projection and bridge-execution assertions stay, against the Rust render, in the case \"the tgrep lane is projected and executed by the bridge\"."
+        },
+        {
+          "title": "acli and gh comment contracts land in the rendered publish skill, as their rows say",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin, so its rows plugin-skill:acli/acli-comment-channel-publisher and plugin-skill:gh/gh-comment-channel-publisher stay static in the Pi docs table and the TS constant dies with the cut. The rendered publish skill assertions stay, against the Rust render, in the case \"acli and gh comment contracts land in the rendered publish skill\"."
+        },
+        {
+          "title": "prose of a plugin without an MCP server is appended to the role file",
+          "reason": "Director decision, 13 Dec: no bundled plugin reaches the non-MCP branch of rolePluginProse and the Rust render takes no synthetic plugin, so the TS case could only be skipped. The branch (a user local plugin) is pinned in Rust by crates/navori-core/src/render/pi_projection.rs::tests::prose_of_a_plugin_without_an_mcp_server_is_appended_to_the_role_file, with the same three assertions (prose appended to the targeted role, nothing for another role, nothing for the MCP variant without a grant)."
+        }
+      ]
     }
   ],
   "merges": [
@@ -2113,6 +2143,21 @@
         "R8"
       ],
       "wasInCi": []
+    },
+    {
+      "reason": "Director decision (b), 13 Dec: Pi session audit is retired with the audit reader (retired_audit, frozen-ts.patch); first-class-audit.test.ts tested the TS Pi-session parser, correlation and report (parsePiSession, inspectPiSession, resolvePiSession, buildReport, publishReport), which are not ported. Its non-audit case \"the extension returns the summed child usage, and none when a message lacks it\" moved to engines/pi/__tests__/subagent.test.ts with the same title, against the Rust render: it keeps the summed usage, the none-when-missing rule, the exact details of a completed and of a failed child (outcome, failure text, agentId, parentSession) and the spawned environment identity (NAVORI_PI_PARENT_SESSION, NAVORI_PI_CHILD_ID, no CODEX_*/CLAUDE_* leak); only its audit-reader assertions (parse().agents, publishReport) are dropped. The two Pi manifest auditMode cases (\"never emits auditMode (retired) whatever audit.mode says\", \"rejects an unknown auditMode value\") are covered by crates/navori-core/src/render/pi_owned.rs::the_retired_audit_mode_control_is_still_accepted_by_the_reader.",
+      "paths": [
+        "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts"
+      ],
+      "uncovered": [
+        "0053:R1",
+        "A2",
+        "R12",
+        "R3"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts"
+      ]
     }
   ]
 }
