@@ -1,5 +1,13 @@
 import { execFileSync, spawn as spawnProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, existsSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  existsSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EventEmitter } from "node:events";
@@ -8,11 +16,12 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
 import { load as loadScripts } from "./fixtures/load-extension.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
 
 interface Child extends EventEmitter {
   pid: number;
@@ -185,24 +194,17 @@ function load(
 
 const dirs: string[] = [];
 function project(): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-approvals-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-approvals-")));
   dirs.push(dir);
-  renderPiEngine(
+  renderInto(
     dir,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-approvals",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },
       harness: { scribeOwnsMarkdown: true },
     }),
-    // Keep the mandatory ownership binding; unrelated shell policies have their own bridge tests.
-    {
-      hookBindings: PI_HOOK_BINDINGS.filter(
-        (binding) => binding.script === "implementer-no-markdown",
-      ),
-    },
   );
   return dir;
 }
@@ -476,8 +478,25 @@ describe("Pi first-class approvals", () => {
     expect(refused).toMatchObject({ block: true });
     expect(refused!.reason).toMatch(/return this command to the parent/);
     // The command comes from the hook input, not from model text.
+    // The rendered guard binding supplies the reason: the shared ask rule the parent confirms,
+    // named by the prefix of the rendered `permissionRules.ask` entry that matches the command.
+    const { permissionRules } = JSON.parse(
+      readFileSync(join(ctx.cwd, ".pi/navori.json"), "utf8"),
+    ) as { permissionRules: { ask: string[] } };
+    const rules = permissionRules.ask.flatMap((entry) => {
+      const prefix = /^Bash\((.+):\*\)$/.exec(entry)?.[1];
+      return prefix !== undefined && APPROVED.startsWith(`${prefix} `) ? [prefix] : [];
+    });
+    expect(rules).toEqual(["navori master accept"]);
     expect(child.sent).toEqual([
-      { kind: "parent-approval", command: APPROVED, reasons: [], bodyFiles: [] },
+      {
+        kind: "parent-approval",
+        command: APPROVED,
+        reasons: [
+          `[navori] shared permission ask rule ${rules[0]}: this command needs your confirmation before it runs (the same rule asks in Claude and Codex).`,
+        ],
+        bodyFiles: [],
+      },
     ]);
     // A dead channel never turns the block into an allow.
     const dead = load({
@@ -618,14 +637,13 @@ const git = (cwd: string, ...args: string[]): void => {
 
 /** A committed git repo rendered for Pi (publisher enabled by default), with a PR body file. */
 function scriptProject(): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-publish-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-publish-")));
   dirs.push(dir);
   execFileSync("git", ["init", "-q", dir]);
-  renderPiEngine(
+  renderInto(
     dir,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-publish",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
     }),
