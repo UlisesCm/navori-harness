@@ -114,7 +114,7 @@ Codex 已**冻结**：该引擎作为需显式启用的选项保留在 CLI 中�
 
 - 你的仓库无需任何改动。执行 `npm i -g navori@0.13` 后，`navori --version` 应输出 `0.13.1`。
 - 从全局安装的 0.12.x 升级时，请使用 `npm i -g navori@latest`，不要用 `navori update`：在 macOS 和 Linux 上，0.12.x 的 `navori update` 识别不出全局安装，它会用新版本重新渲染 harness，CLI 却仍停留在 0.12.x。如果已经发生，先运行 `npm i -g navori@latest`，再运行 `navori render --apply`。从 0.13.1 起，`navori update` 可以更新全局安装。
-- CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上，该包会运行随包发布的冻结 TypeScript CLI。
+- CLI 现在是 macOS（arm64、x64）和 Linux（arm64、x64）上的原生二进制程序，npm 通过可选的平台包（`navori-<os>-<cpu>`）安装它。在其他平台上（包括 Windows），启动器会报错并退出：请使用 WSL2，或精确固定 `navori@0.13.1`（最后一个包含 TypeScript CLI 的版本）。
 - 使用 npm 12 或更高版本时，除非 `allow-scripts` 包含 `navori`，否则会跳过该包的 postinstall（npm 11 仅发出警告并仍会执行）。三个 bin 会保持为 Node 启动器：navori 仍可工作，但每个钩子都会多耗时约 30 毫秒的 Node 启动开销，`navori doctor` 会报告此情况。修复 A：执行 `npm config set allow-scripts=navori --location=user` 后重新安装，或执行 `npm i -g navori --allow-scripts=navori`。修复 B：运行一次 `navori self-link`。它会用 `navori-<os>-<cpu>` 二进制文件替换三个 bin（全部替换或全部不替换）；运行即表示同意，不会弹出提示。在 pnpm 布局下、开发检出目录中、`bin/` 只读，或 bin 是符号链接或属于其他用户时，它会拒绝执行并说明原因。钩子从不运行它。之后再执行 `npm i -g navori` 会恢复启动器，因此需要重新运行。`npm rebuild navori` 不会运行被阻止的 postinstall。当 `node_modules` 在多个操作系统间共享时，`self-link` 会链接运行它的操作系统的二进制文件。
 - 部分命令仍由这个冻结的 TypeScript CLI 处理，无需另行安装任何东西：
   - 暂时委托，直到完成移植：`init`、`add`、`configure`、`update`、`refresh`、`tools` 的大部分功能，以及 `render --workspace` 和 `sync --workspace`（见 `scripts/js/rust-areas.mjs` 中的 `TRANSITIONAL_DELEGATION`）。
@@ -158,9 +158,9 @@ navori-harness/
 │  └─ ported-history.jsonl  # 只追加的 port/activate 历史
 ├─ packaging/
 │  ├─ npm/            # `navori` 包的 JS bins、启动器与 postinstall
-│  └─ legacy.json     # 冻结 TS（`navori-legacy`）的固定版本
+│  └─ legacy.json     # oracle 参考提交：{ commit, purpose }
 ├─ packages/
-│  ├─ cli/            # 冻结的 TypeScript CLI（委托与无二进制的平台）
+│  ├─ cli/            # 冻结的 TypeScript CLI（oracle 参考源与产物测试套件；不发布）
 │  ├─ core/           # @navori/core — managed assets（agents、skills、presets、hooks）
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -225,18 +225,17 @@ Rust 工具链固定在 `rust-toolchain.toml` 中（1.99.1，含发布所需的�
    之所以自动化，是因为 **0.8.4 和 0.8.5** 都漏掉了这一步，而且第二次漏掉时，准确命令已经写在这里。影响会延迟出现且不易察觉：`check-asset-commands.mjs` 会与最新 tag 比较，因此没有 tag 的发布会拿前一个版本做校验。仓库已经是 0.8.4，它却仍会报告“存在于 v0.8.3”，而检查不会失败。
 
    如需手动执行：`git tag -a vX.Y.Z <第 6 步之后 main 的 HEAD> && git push origin vX.Y.Z`。在 `dev` → `main` 流程启用前发布的 tag 直接指向 `chore(release)` 提交，例如 `v0.8.2` → `285fa51` 和 `v0.8.3` → `6f32a00`。
-8. 合并后在 `main` 上，从发布提交对应的 `rust-release.yml` 运行产物（`navori-<platform>`、`navori-legacy`、`npm-packages`）发布，而不是从 `packages/cli` 发布（先执行 `npm login`）。每个包都以 `--tag next` 发布，因此 `npm i -g navori` 不会拿到发布到一半的版本；`latest` 只在最后移动，顺序如下：
-   1. `node scripts/js/dist-assemble.mjs check-pin` 输出 `packaging/legacy.json is complete`。
-   2. `navori-legacy`：用 `node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir>` 重新构建（integrity 与固定值不一致时会失败）并发布。`npm view navori-legacy@X.Y.Z dist.integrity` 必须等于固定文件中的 `integrity`。
-   3. 从 `npm-packages/` 发布四个平台包（`navori-darwin-arm64`、`navori-darwin-x64`、`navori-linux-arm64`、`navori-linux-x64`）。
-   4. 对这五个包执行 `npm view <package>@X.Y.Z version`。缺少任何一个都不要发布 `navori`。
-   5. `navori`：`dist-assemble.mjs --out <dir> --pack` 加上每个平台一个 `--binary <platform>=<path>`，会从 npm 下载 `navori-legacy` 并对照固定值校验；然后发布该 tarball。
-   6. 在临时目录中做冒烟测试：`npm i navori@next`；`npx navori --version` 输出 `X.Y.Z`，`npx navori doctor --json` 由内嵌的 TypeScript CLI 响应，`scripts/js/dist-legacy-smoke.mjs` 使用已安装的二进制和从 registry 下载的 legacy tarball 通过。
-   7. 按相同顺序（legacy、平台包、最后 `navori`）执行 `npm dist-tag add <package>@X.Y.Z latest`，再执行 `npm view navori version`。
+8. 合并后在 `main` 上，从发布提交对应的 `rust-release.yml` 运行产物（`navori-<platform>`、`npm-packages`）发布，而不是从 `packages/cli` 发布（先执行 `npm login`）。每个包都以 `--tag next` 发布，因此 `npm i -g navori` 不会拿到发布到一半的版本；`latest` 只在最后移动，顺序如下：
+   1. `node scripts/js/dist-assemble.mjs check-release` 输出 `release guards hold`。
+   2. 从 `npm-packages/` 发布四个平台包（`navori-darwin-arm64`、`navori-darwin-x64`、`navori-linux-arm64`、`navori-linux-x64`）。
+   3. 对这四个包执行 `npm view <package>@X.Y.Z version`。缺少任何一个都不要发布 `navori`。
+   4. `navori`：`dist-assemble.mjs --out <dir> --pack` 加上每个平台一个 `--binary <platform>=<path>`；然后发布该 tarball。
+   5. 在临时目录中做冒烟测试：`npm i navori@next`；`npx navori --version` 输出 `X.Y.Z`，`npx navori doctor --json` 可正常响应。
+   6. 按相同顺序（平台包、最后 `navori`）执行 `npm dist-tag add <package>@X.Y.Z latest`，再执行 `npm view navori version`。
 
-   绝不使用 `npm unpublish`。第 7 步之前出错：修复后发布下一个补丁版本。第 7 步之后出错：`npm dist-tag add navori@<previous> latest` 让用户回到上一版本，并用 `npm deprecate` 标记出错的版本。npm 不允许重新发布同一版本：`navori` 固定了平台包和 legacy 的确切版本，因此其中任何一个出错，都需要发布整套包的下一个版本。
+   绝不使用 `npm unpublish`。第 6 步之前出错：修复后发布下一个补丁版本。第 6 步之后出错：`npm dist-tag add navori@<previous> latest` 让用户回到上一版本，并用 `npm deprecate` 标记出错的版本。npm 不允许重新发布同一版本：`navori` 固定了平台包的确切版本，因此其中任何一个出错，都需要发布整套包的下一个版本。
 
-   `packaging/legacy.json` 固定了冻结的 TypeScript CLI（`navori-legacy`），该包会在永久委托和无二进制的平台上运行它。它在切换之前通过 `dist-assemble.mjs legacy ... --write-pin` 构建，并在第 8 步中最先发布；组装时会校验其 `integrity`。只有在明确决定后才修改它。
+   `packaging/legacy.json` 为 `{ commit, purpose }`：oracle 的参考提交。所有者在其上保留标签 `oracle-ref/0.13.1`。只有在明确决定后才修改它。
 
 Website 页脚通过导入 CLI 的 `package.json` 显示版本（`apps/website/src/components/Footer.astro`）；`deploy-website.yml` 的 `paths` 过滤器也会监视该文件，所以第 2 步的版本更新会触发网站重新部署。**如果网站显示旧版本，首先检查这个过滤器**：在 0.8.4 之前，它没有包含 CLI manifest，导致网站落后两个版本；npm 已发布 0.8.4 时，网站仍显示 `v0.8.2`。
 
