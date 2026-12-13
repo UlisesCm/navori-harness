@@ -270,6 +270,34 @@ pub fn is_link(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// A text stamp that changes whenever the file at `meta` is replaced or rewritten: device, inode,
+/// size and the modification and change times with nanoseconds.
+///
+/// Unix: `Some`. Windows: `None`, there is no file identity (divergence D6), so a cache keyed by
+/// the stamp is off.
+#[must_use]
+pub fn stamp(meta: &Metadata) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        Some(format!(
+            "{}:{}:{}:{}.{}:{}.{}",
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        ))
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]

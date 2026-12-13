@@ -298,6 +298,51 @@ pub fn git_bash(env: &[(OsString, OsString)], base: &Path) -> Option<PathBuf> {
     })
 }
 
+/// The read end of a child's stdout or stderr pipe that can be polled without blocking.
+#[cfg(unix)]
+pub struct ProbeReader(std::os::unix::net::UnixStream);
+
+/// The read end of a child's output pipe; no Windows value exists (divergence D6).
+#[cfg(windows)]
+pub enum ProbeReader {}
+
+#[cfg(unix)]
+impl std::io::Read for ProbeReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+
+#[cfg(windows)]
+impl std::io::Read for ProbeReader {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        match *self {}
+    }
+}
+
+/// A non-blocking reader plus the `Stdio` that feeds it, for a probe that polls a child's output
+/// against a deadline.
+///
+/// Unix: a socket pair, so a read never blocks. Windows: `Unsupported` (divergence D6): std has no
+/// pollable pipe, and the caller falls back to its shell path.
+///
+/// # Errors
+/// The socket pair cannot be created, or the host is Windows.
+pub fn probe_pipe() -> std::io::Result<(ProbeReader, std::process::Stdio)> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+        let (parent, child) = UnixStream::pair()?;
+        parent.set_nonblocking(true)?;
+        Ok((ProbeReader(parent), std::process::Stdio::from(OwnedFd::from(child))))
+    }
+    #[cfg(windows)]
+    {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]

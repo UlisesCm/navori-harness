@@ -944,9 +944,8 @@ mod tests {
 #[cfg(test)]
 mod pi_health_tests {
     use std::ffi::OsString;
-    use std::os::unix::process::ExitStatusExt as _;
+    use crate::platform::proc;
     use std::path::{Path, PathBuf};
-    use std::process::ExitStatus;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{PiHealth, is_verified_pi, scan_pi_health};
@@ -998,7 +997,7 @@ mod pi_health_tests {
             assert_eq!((request.program, request.args), ("pi", &["--version"][..]));
             self.0
                 .map(|(code, stdout)| Output {
-                    status: ExitStatus::from_raw(code << 8),
+                    status: proc::status_from_code(code),
                     stdout: stdout.as_bytes().to_vec(),
                 })
                 .ok_or_else(|| Failure::Spawn(std::io::Error::other("no pi")))
