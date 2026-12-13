@@ -12,6 +12,36 @@ use crate::render::assets;
 use crate::render::context::Lang;
 use crate::workspace::patterns::Unmodeled;
 
+/// Keys of the file root.
+pub const FILE_KEYS: [&str; 1] = ["prompts"];
+/// Keys of one prompt; `apps/website/public/schema/prompts.v1.json` declares the same set
+/// (`tests/schema_json_parity.rs`).
+pub const PROMPT_KEYS: [&str; 7] = [
+    "key",
+    "phase",
+    "question",
+    "type",
+    "options",
+    "placeholder",
+    "optional",
+];
+/// Keys of a bilingual text.
+pub const BILINGUAL_KEYS: [&str; 2] = ["es", "en"];
+/// Keys of one option of a `select` prompt.
+pub const OPTION_KEYS: [&str; 2] = ["value", "label"];
+/// `phase` values, as written in the file.
+pub const PHASES: [(&str, Phase); 2] = [("general", Phase::General), ("specific", Phase::Specific)];
+/// `type` values, as written in the file.
+pub const KINDS: [(&str, Kind); 5] = [
+    ("string", Kind::String),
+    ("string-list", Kind::StringList),
+    ("boolean", Kind::Boolean),
+    ("number", Kind::Number),
+    ("select", Kind::Select),
+];
+/// `optional` when a prompt omits it.
+pub const OPTIONAL_DEFAULT: bool = false;
+
 /// `phase`: the wizard walks `general` first, then `specific`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -119,8 +149,8 @@ fn bilingual(value: &JsValue) -> Option<Bilingual> {
         return None;
     };
     Some(Bilingual {
-        es: non_empty_text(field(object, "es")?)?,
-        en: non_empty_text(field(object, "en")?)?,
+        es: non_empty_text(field(object, BILINGUAL_KEYS[0])?)?,
+        en: non_empty_text(field(object, BILINGUAL_KEYS[1])?)?,
     })
 }
 
@@ -136,25 +166,27 @@ fn parse_prompt(entry: &JsValue) -> Option<LoadedPrompt> {
     let JsValue::Object(object) = entry else {
         return None;
     };
-    let key = text(field(object, "key")?).filter(|k| key_is_valid(k))?;
-    let phase = match field(object, "phase") {
+    let [
+        k_key,
+        k_phase,
+        k_question,
+        k_type,
+        k_options,
+        k_placeholder,
+        k_optional,
+    ] = PROMPT_KEYS;
+    let key = text(field(object, k_key)?).filter(|k| key_is_valid(k))?;
+    let phase = match field(object, k_phase) {
         None => None,
-        Some(value) => match text(value)?.as_str() {
-            "general" => Some(Phase::General),
-            "specific" => Some(Phase::Specific),
-            _ => return None,
-        },
+        Some(value) => {
+            let name = text(value)?;
+            Some(PHASES.iter().find(|(n, _)| *n == name)?.1)
+        }
     };
-    let question = bilingual(field(object, "question")?)?;
-    let kind = match text(field(object, "type")?)?.as_str() {
-        "string" => Kind::String,
-        "string-list" => Kind::StringList,
-        "boolean" => Kind::Boolean,
-        "number" => Kind::Number,
-        "select" => Kind::Select,
-        _ => return None,
-    };
-    let options = match field(object, "options") {
+    let question = bilingual(field(object, k_question)?)?;
+    let kind_name = text(field(object, k_type)?)?;
+    let kind = KINDS.iter().find(|(n, _)| *n == kind_name)?.1;
+    let options = match field(object, k_options) {
         None => Vec::new(),
         Some(JsValue::Array(items)) => items
             .iter()
@@ -163,19 +195,19 @@ fn parse_prompt(entry: &JsValue) -> Option<LoadedPrompt> {
                     return None;
                 };
                 Some(PromptOption {
-                    value: non_empty_text(field(option, "value")?)?,
-                    label: bilingual(field(option, "label")?)?,
+                    value: non_empty_text(field(option, OPTION_KEYS[0])?)?,
+                    label: bilingual(field(option, OPTION_KEYS[1])?)?,
                 })
             })
             .collect::<Option<Vec<_>>>()?,
         Some(_) => return None,
     };
-    let placeholder = match field(object, "placeholder") {
+    let placeholder = match field(object, k_placeholder) {
         None => None,
         Some(value) => Some(text(value)?),
     };
-    let optional = match field(object, "optional") {
-        None => false,
+    let optional = match field(object, k_optional) {
+        None => OPTIONAL_DEFAULT,
         Some(JsValue::Bool(flag)) => *flag,
         Some(_) => return None,
     };
@@ -201,7 +233,7 @@ pub fn core_prompts() -> Vec<LoadedPrompt> {
     else {
         return Vec::new();
     };
-    let Some(JsValue::Array(items)) = root.get("prompts") else {
+    let Some(JsValue::Array(items)) = root.get(FILE_KEYS[0]) else {
         return Vec::new();
     };
     items
@@ -219,7 +251,7 @@ pub fn plugin_prompts(manifest: &JsValue) -> Result<Vec<LoadedPrompt>, Unmodeled
     let JsValue::Object(object) = manifest else {
         return Err(Unmodeled);
     };
-    match field(object, "prompts") {
+    match field(object, FILE_KEYS[0]) {
         None => Ok(Vec::new()),
         Some(JsValue::Array(items)) => items
             .iter()
