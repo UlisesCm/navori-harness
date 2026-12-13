@@ -689,3 +689,27 @@ fn scan_yes_with_an_unwritable_config_prints_the_summary_then_the_write_error() 
     assert!(stderr.contains("permission denied"), "{stderr}");
     Ok(())
 }
+
+/// The `plan` group and `plan resume` read what citty reads: a name found on `Object.prototype`
+/// answers as the TS does, and a positional `resume` does not declare is ignored.
+#[test]
+fn plan_reads_prototype_keys_and_extra_positionals_like_citty() -> TestResult {
+    let dir = repo("plan-citty")?;
+    for (key, code, stderr) in [
+        ("toString", 0, ""),
+        ("constructor", 0, ""),
+        (
+            "valueOf",
+            1,
+            "TypeError: Cannot convert undefined or null to object\n",
+        ),
+    ] {
+        let out = run(&dir, &words(&["plan", key]), b"")?;
+        assert_eq!(out.status.code(), Some(code), "{key}");
+        assert!(out.stdout.is_empty(), "{key}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{key}");
+    }
+    let out = run(&dir, &words(&["plan", "resume", "extra"]), b"")?;
+    assert_ne!(out.status.code(), Some(69), "{out:?}");
+    Ok(())
+}

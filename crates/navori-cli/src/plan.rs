@@ -444,6 +444,42 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "gate" if row == Row::Group && help && rest[at + 1..].iter().all(is_help) => {
             return Some(Output::usage(&GATE, PLAN_PARENT, None).emit());
         }
+        // citty looks the name up on a plain object: these are found, and what it then does with
+        // the function is the TS's (measured per key, silent or a crash).
+        name if row == Row::Group && !help && PROTOTYPE_KEYS.contains(&name) => {
+            let (stderr, code) = match name {
+                "constructor" | "toString" | "__proto__" => ("", 0),
+                "toLocaleString" => (
+                    "TypeError: Object.prototype.toLocaleString called on null or undefined\n",
+                    1,
+                ),
+                "isPrototypeOf" => {
+                    return Some(
+                        Output::usage(
+                            &PLAN,
+                            ROOT,
+                            Some(format!(
+                                "Unknown command {}",
+                                Paint {
+                                    color: !citty_no_color()
+                                }
+                                .cyan(name)
+                            )),
+                        )
+                        .emit(),
+                    );
+                }
+                _ => ("TypeError: Cannot convert undefined or null to object\n", 1),
+            };
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: stderr.to_owned(),
+                    code,
+                }
+                .emit(),
+            );
+        }
         name if row != Row::Group
             || PROTOTYPE_KEYS.contains(&name)
             || PLAN.sub_commands.iter().any(|(sub, _)| *sub == name) =>
@@ -766,31 +802,37 @@ fn split_list(value: &str) -> Vec<String> {
 }
 
 /// `--diff [<base>]` as `reparseBareValueFlags` reads it: a bare `--diff` (last, or before
-/// another flag) is `""`. The other tokens go to [`parse_leaf`]; a repeated `--diff` is the TS's.
+/// another flag) is `""`. The other tokens go to [`parse_leaf`].
 fn extract_diff<'a>(tokens: &[&'a str]) -> Option<(Vec<&'a str>, Option<&'a str>)> {
     let mut rest = Vec::new();
     let mut diff = None;
+    let mut all_spaced = true;
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index];
         index += 1;
-        let value = if token == "--diff" {
+        let (value, spaced) = if token == "--diff" {
             match tokens.get(index) {
                 Some(next) if !next.starts_with('-') => {
                     index += 1;
-                    *next
+                    (*next, true)
                 }
-                _ => "",
+                _ => ("", true),
             }
         } else if let Some(value) = token.strip_prefix("--diff=") {
-            value
+            (value, false)
         } else {
             rest.push(token);
             continue;
         };
-        if diff.replace(value).is_some() {
-            return None;
+        // A repeated `--diff <base> --diff <base>` keeps the last one (measured on the pinned TS);
+        // a bare or `=` form in a repeat is read in ways only the TS knows.
+        if let Some(previous) = diff.replace(value) {
+            if !spaced || !all_spaced || value.is_empty() || previous.is_empty() {
+                return None;
+            }
         }
+        all_spaced &= spaced;
     }
     Some((rest, diff))
 }
@@ -1660,11 +1702,8 @@ fn acknowledge_command(
 /// `plan resume [--json]`: `resumePlans(process.cwd())`, compact with `--json` and indented
 /// otherwise. Anything after `resume` other than `--json` is the TS's (citty would accept it).
 fn resume_command(tokens: &[&str]) -> Option<Output> {
-    let json = match tokens {
-        [] => false,
-        ["--json"] => true,
-        _ => return None,
-    };
+    // citty ignores the positionals a command does not declare.
+    let json = parse_leaf(tokens, &[], &["json"], false)?.json;
     let process_cwd = std::env::current_dir().ok()?;
     let process_cwd = process_cwd.to_str()?;
     let warnings = std::cell::RefCell::new(Vec::new());
@@ -1711,6 +1750,14 @@ fn resume_command(tokens: &[&str]) -> Option<Output> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repeated_spaced_diff_keeps_the_last_base_and_other_repeats_stop() {
+        let (rest, diff) = extract_diff(&["wp", "--diff", "HEAD", "--diff", "main"]).unwrap();
+        assert_eq!((rest, diff), (vec!["wp"], Some("main")));
+        assert!(extract_diff(&["--diff", "main", "--diff"]).is_none());
+        assert!(extract_diff(&["--diff=main", "--diff", "main"]).is_none());
+    }
 
     // Covers: R73
     #[test]
