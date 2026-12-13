@@ -22,8 +22,7 @@ const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "dist", "
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as { cases: SurfaceCase[] };
 
 /**
- * Commands that left the TypeScript CLI (they run from the frozen `navori-legacy` and the Rust
- * binary). The golden keeps them because `crates/navori-cli` checks its parser against it, and the
+ * Commands that left the TypeScript CLI (the Rust binary runs them now). The golden keeps them because `crates/navori-cli` checks its parser against it, and the
  * cases that print the whole command list (`--help`, unknown command) differ by design.
  */
 const LEFT_TS = new Set([

@@ -70,7 +70,6 @@ describe("dist-install-local", () => {
   it("finds the main and the platform tarball of dist-assemble --pack", () => {
     const f = fixture();
     const dir = join(f.main, "..");
-    writeFileSync(join(dir, "navori-legacy-0.13.0.tgz"), "l");
     writeFileSync(join(dir, "navori-darwin-arm64-0.13.0.tgz"), "x");
     expect(local.findPacks(dir, PLATFORM)).toEqual({ main: f.main, platform: f.platform });
   });

@@ -118,6 +118,12 @@ describe("engram-write-guard — role allowlists", () => {
     }
   });
 
+  it("a retired role (publisher) gets no engram tool, so it never falls into the read fallback", () => {
+    for (const t of [...READS, ...WRITES]) {
+      expect(run("publisher", `mcp__engram__${t}`).status, t).toBe(DENY);
+    }
+  });
+
   it("decides by tool suffix, so the plugin-prefixed name gets the same verdict", () => {
     expect(run("auditor", "mcp__plugin_engram_engram__mem_save").status).toBe(ALLOW);
     expect(run("scout", "mcp__plugin_engram_engram__mem_save").status).toBe(DENY);

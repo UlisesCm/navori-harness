@@ -13,9 +13,9 @@
   `navori`, `navori-native-hook` and `navori-rust` bins when it answers `--version` with the package
   version ([packaging/npm/lib/install.js](../packaging/npm/lib/install.js)); otherwise the JS bins
   stay and launch it through Node.
-- **The frozen TypeScript CLI** (`navori-legacy`, pinned in
-  [packaging/legacy.json](../packaging/legacy.json)) ships inside the package as `legacy/`. It answers
-  on platforms without a binary. Where the binary is installed, no command delegates to it:
+- **The frozen TypeScript CLI** (its commit pinned in
+  [packaging/legacy.json](../packaging/legacy.json)) no longer ships: it is the oracle's reference
+  and supports the artifact suites. No command delegates to it:
   `PERMANENT_DELEGATION` and `TRANSITIONAL_DELEGATION.commands` in
   [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) are empty. The one `TRANSITIONAL_DELEGATION.hooks`
   entry, `autonomy-guard`, runs natively in shadow. The commands retired by the port are answered by

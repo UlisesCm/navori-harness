@@ -14,9 +14,9 @@
   lugar de los bins `navori`, `navori-native-hook` y `navori-rust` cuando responde `--version` con la
   versión del paquete ([packaging/npm/lib/install.js](../packaging/npm/lib/install.js)); si no, se
   quedan los bins JS y lo lanzan con Node.
-- **El CLI de TypeScript congelado** (`navori-legacy`, fijado en
-  [packaging/legacy.json](../packaging/legacy.json)) viaja dentro del paquete como `legacy/`. Responde
-  en las plataformas sin binario. Donde hay binario instalado, ningún comando se delega: `PERMANENT_DELEGATION`
+- **El CLI de TypeScript congelado** (su commit fijado en
+  [packaging/legacy.json](../packaging/legacy.json)) ya no se publica: es la referencia del oráculo
+  y sostiene las suites de artefacto. Ningún comando se le delega: `PERMANENT_DELEGATION`
   y `TRANSITIONAL_DELEGATION.commands` de [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) están
   vacíos. La única entrada de `TRANSITIONAL_DELEGATION.hooks`, `autonomy-guard`, corre de forma nativa en
   sombra. Los comandos retirados por el port los responde

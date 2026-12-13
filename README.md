@@ -114,7 +114,7 @@ With `harness.planTiers: true`, a `PreToolUse` hook (`navori plan gate`) denies 
 
 - Nothing to change in your repository. After `npm i -g navori@0.13`, `navori --version` must print `0.13.1`.
 - From a global 0.12.x install, update with `npm i -g navori@latest`, not `navori update`: on macOS and Linux the 0.12.x `navori update` does not recognize a global install, so it re-renders the harness with the new release and leaves the CLI at 0.12.x. If that already happened, run `npm i -g navori@latest` and then `navori render --apply`. From 0.13.1 on, `navori update` updates a global install.
-- The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`). On other platforms the package runs the frozen TypeScript CLI that ships inside it.
+- The CLI is now a native binary for macOS (arm64, x64) and Linux (arm64, x64). npm installs it through an optional platform package (`navori-<os>-<cpu>`). On other platforms (Windows included) the launcher stops with an error: use WSL2, or pin `navori@0.13.1` exactly, the last release with the TypeScript CLI.
 - With npm 12 or later, the package's postinstall is skipped unless `allow-scripts` covers `navori` (npm 11 only warns and still runs it). The three bins then stay Node launchers: navori still works, but every hook pays about 30 ms of extra Node startup, and `navori doctor` reports it. Fix A: `npm config set allow-scripts=navori --location=user` and reinstall, or `npm i -g navori --allow-scripts=navori`. Fix B: run `navori self-link` once. It copies the `navori-<os>-<cpu>` binary over the three bins (all or none); running it is the consent, so there is no prompt. It refuses, with the reason, under pnpm, in a development checkout, when `bin/` is read-only, or when a bin is a symlink or owned by another user. Hooks never run it. A later `npm i -g navori` restores the launchers, so run it again. `npm rebuild navori` does not run a blocked postinstall. With `node_modules` shared across operating systems, `self-link` links the binary of the OS that runs it.
 - No command runs on the frozen TypeScript CLI where the binary is installed; you do not need to install anything else. `NAVORI_TS_CLI` is ignored silently. A case the binary does not model stops with exit 69 and a message that names the command and its cause and says `Nothing was written`; exit 72 means it may have written something.
 - `navori doctor --json` is native and never delegates to the TS. Cases it does not model end in a JSON body and an exit code: an invalid config is refused (`config-invalid`, exit 1), a relative `CODEX_HOME` on a Codex repo whose registration is rendered is refused (`codex-home-relative`, exit 1), and a repo with a master plan registry, a plugin that declares hooks or a scan the port lacks stops with exit 69 and `{"ok":false,"error":"unmodeled","cause":"<id>"}`. `provenance` describes the running binary and carries no `host.node` or `host.bun`.
@@ -157,9 +157,9 @@ navori-harness/
 │  └─ ported-history.jsonl  # append-only port/activate history
 ├─ packaging/
 │  ├─ npm/            # JS bins, launcher and postinstall of the `navori` package
-│  └─ legacy.json     # pin of the frozen TS (`navori-legacy`)
+│  └─ legacy.json     # oracle reference commit: { commit, purpose }
 ├─ packages/
-│  ├─ cli/            # the frozen TypeScript CLI (platforms without a binary)
+│  ├─ cli/            # the frozen TypeScript CLI (oracle reference and artifact suites; not shipped)
 │  ├─ core/           # @navori/core — managed assets (agents, skills, presets, hooks)
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -225,18 +225,17 @@ Releases are manual and must follow **this order**. The flow is `dev` → `main`
    This was automated because the step was skipped in **0.8.4 and 0.8.5**, and the second omission happened *after* the exact command had been written here. The damage is delayed and silent: `check-asset-commands.mjs` compares against the latest tag, so a release without a tag is checked against the previous one. It keeps saying "exists in v0.8.3" for a repository already on 0.8.4, and nothing fails.
 
    If you need to do it manually: `git tag -a vX.Y.Z <HEAD of main after step 6> && git push origin vX.Y.Z`. Tags for releases before the `dev` → `main` flow point directly to the `chore(release)` commit, as `v0.8.2` → `285fa51` and `v0.8.3` → `6f32a00`.
-8. On `main` after the merge, publish from the artifacts of the `rust-release.yml` run on the release commit (`navori-<platform>`, `navori-legacy`, `npm-packages`), not from `packages/cli` (`npm login` first). Every package goes out with `--tag next`, so `npm i -g navori` gets nothing half-published; `latest` moves only at the end, in this order:
-   1. `node scripts/js/dist-assemble.mjs check-pin` prints `packaging/legacy.json is complete`.
-   2. `navori-legacy`: rebuild it with `node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir>` (it fails if the integrity differs from the pin) and publish it. `npm view navori-legacy@X.Y.Z dist.integrity` must equal the pin's `integrity`.
-   3. The four platform packages (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) from `npm-packages/`.
-   4. `npm view <package>@X.Y.Z version` for those five. If one is missing, do not publish `navori`.
-   5. `navori`: `dist-assemble.mjs --out <dir> --pack` with one `--binary <platform>=<path>` per platform downloads `navori-legacy` from npm and verifies it against the pin; publish the tarball.
-   6. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, `npx navori doctor --json` answers from the native binary, and `scripts/js/dist-legacy-smoke.mjs` passes with the installed binary and the legacy tarball from the registry.
-   7. `npm dist-tag add <package>@X.Y.Z latest` in the same order (legacy, platform packages, `navori` last), then `npm view navori version`.
+8. On `main` after the merge, publish from the artifacts of the `rust-release.yml` run on the release commit (`navori-<platform>`, `npm-packages`), not from `packages/cli` (`npm login` first). Every package goes out with `--tag next`, so `npm i -g navori` gets nothing half-published; `latest` moves only at the end, in this order:
+   1. `node scripts/js/dist-assemble.mjs check-release` prints `release guards hold`.
+   2. The four platform packages (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) from `npm-packages/`.
+   3. `npm view <package>@X.Y.Z version` for those four. If one is missing, do not publish `navori`.
+   4. `navori`: `dist-assemble.mjs --out <dir> --pack` with one `--binary <platform>=<path>` per platform; publish the tarball.
+   5. Smoke test in a temporary directory: `npm i navori@next`; `npx navori --version` prints `X.Y.Z`, and `npx navori doctor --json` answers.
+   6. `npm dist-tag add <package>@X.Y.Z latest` in the same order (platform packages, `navori` last), then `npm view navori version`.
 
-   Never `npm unpublish`. If something fails before step 7, fix it and publish the next patch. After step 7, `npm dist-tag add navori@<previous> latest` sends users back and `npm deprecate` marks the broken version. npm does not allow republishing a version: `navori` pins the exact version of its platform packages and of the legacy, so a broken one means publishing the next version of the whole set.
+   Never `npm unpublish`. If something fails before step 6, fix it and publish the next patch. After step 6, `npm dist-tag add navori@<previous> latest` sends users back and `npm deprecate` marks the broken version. npm does not allow republishing a version: `navori` pins the exact version of its platform packages, so a broken one means publishing the next version of the whole set.
 
-   `packaging/legacy.json` pins the frozen TypeScript CLI (`navori-legacy`) that the package runs on platforms without a binary. It is built with `dist-assemble.mjs legacy ... --write-pin` before the cutover and published first in step 8; the assembly verifies its `integrity`. Change it only with an explicit decision.
+   `packaging/legacy.json` holds `{ commit, purpose }`: the oracle reference commit. The owner keeps the tag `oracle-ref/0.13.1` on it. Change it only with an explicit decision.
 
 The website footer prints the version by importing the CLI's `package.json` (`apps/website/src/components/Footer.astro`), and `deploy-website.yml` watches that file in its `paths` filter, so the version bump in step 2 redeploys the site. **If the site displays an old version, check that filter first**: until 0.8.4 it did not include the CLI manifest, and the site fell two releases behind, showing `v0.8.2` while 0.8.4 was already on npm.
 

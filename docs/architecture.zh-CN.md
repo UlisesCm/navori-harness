@@ -10,8 +10,8 @@
   当平台二进制（`navori-<os>-<cpu>`）对 `--version` 的回答与包版本一致时，其 postinstall 会用它替换
   `navori`、`navori-native-hook` 和 `navori-rust` 这几个 bin
   （[packaging/npm/lib/install.js](../packaging/npm/lib/install.js)）；否则保留 JS bins，由 Node 启动它。
-- **冻结的 TypeScript CLI**（`navori-legacy`，固定于 [packaging/legacy.json](../packaging/legacy.json)）
-  以 `legacy/` 随包发布。它只负责无二进制的平台。安装了二进制的平台上，没有任何命令委托给它：
+- **冻结的 TypeScript CLI**（其提交固定于 [packaging/legacy.json](../packaging/legacy.json)）
+  不再发布：它是 oracle 的参考源，并支撑产物测试套件。没有任何命令委托给它：
   [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) 中的 `PERMANENT_DELEGATION` 和
   `TRANSITIONAL_DELEGATION.commands` 为空。`TRANSITIONAL_DELEGATION.hooks` 中唯一的条目 `autonomy-guard`
   以原生方式在 shadow 模式下运行。被移植淘汰的命令由 [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs)

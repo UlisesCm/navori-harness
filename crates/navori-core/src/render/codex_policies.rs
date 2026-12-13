@@ -24,6 +24,9 @@ const ROSTER_WRITES: [(&str, Option<&[&str]>); 7] = [
     ("architect", Some(&SPEC_WRITES)),
 ];
 
+/// `RETIRED_ROLES`: denied explicitly, never routed to the unknown-role fallback.
+const RETIRED_ROLES: [&str; 1] = ["publisher"];
+
 fn get<'a>(value: &'a JsValue, key: &str) -> Option<&'a JsValue> {
     match value {
         JsValue::Object(object) => object.get(key),
@@ -170,7 +173,34 @@ pub fn build_engram_policy_shell() -> Option<String> {
     for (id, names) in &grants {
         lines.push(format!("    {id}) {} ;;", print_tools(names)));
     }
+    for id in RETIRED_ROLES {
+        lines.push(format!("    {id}) {} ;;", print_tools(&[])));
+    }
     lines.push(format!("    *) {} ;;", print_tools(&fallback)));
     lines.push("  esac".to_owned());
     Some(lines.join("\n"))
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_role_gets_an_empty_arm_before_the_fallback() {
+        let shell = build_engram_policy_shell().expect("bundled engram manifest");
+        let lines: Vec<&str> = shell.lines().collect();
+        let retired = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("publisher)"));
+        let fallback = lines.iter().position(|l| l.trim_start().starts_with("*)"));
+        let (Some(retired), Some(fallback)) = (retired, fallback) else {
+            panic!("missing publisher or fallback arm:\n{shell}");
+        };
+        assert!(
+            retired < fallback,
+            "retired arm must precede the fallback:\n{shell}"
+        );
+        assert_eq!(lines[retired], "    publisher) : ;;");
+    }
 }

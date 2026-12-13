@@ -34,8 +34,8 @@
  * without it, a hook missing from an engine is reported as a note.
  * A call that does not finish (`--call-timeout`, default 30 s, or a signal) fails the hook: a hung
  * native must not read as an empty "pass".
- * `--manifest` points at another `ported.json` (an installed package ships it under
- * `node_modules/navori/legacy/crates/ported.json`). Without `navori-rust` on PATH every hook
+ * `--manifest` points at another `ported.json` (the checkout's `crates/ported.json`, the one the
+ * binary was built from, when it runs inside the dist-e2e container). Without `navori-rust` on PATH every hook
  * fails with that cause, and the calls still run (dist-e2e documents that state).
  *
  * Usage: node scripts/js/activation-verify.mjs [--root DIR] [--manifest FILE] [--hook ID ...] [--engine claude|pi ...]

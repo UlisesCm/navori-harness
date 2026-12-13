@@ -9,7 +9,7 @@ const { spawnSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const { join } = require("node:path");
-const { findBinary } = require("./launcher.js");
+const { findBinary, platformPackage } = require("./launcher.js");
 
 const BINS = ["navori", "navori-native-hook", "navori-rust"];
 
@@ -87,6 +87,13 @@ function postinstall(root) {
     outcome = `kept the JS bins: ${error instanceof Error ? error.message : String(error)}`;
   }
   process.stdout.write(`navori postinstall: ${outcome}\n`);
+  // Not a failure of the install: the package is still there, but `navori` will only explain itself.
+  if (platformPackage() === undefined) {
+    process.stderr.write(
+      `navori postinstall: warning: no native binary for ${process.platform}-${process.arch} ` +
+        "(supported: darwin/linux arm64/x64). On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+    );
+  }
 }
 
 module.exports = { BINS, shimsRunNode, linkBinary, postinstall };
