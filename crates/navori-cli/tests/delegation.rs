@@ -687,3 +687,33 @@ fn refresh_over_conflict_markers_is_refused_untouched() -> TestResult {
     }
     Ok(())
 }
+
+/// `render --help` and `sync --help` print citty's usage (exit 0), as the TS does.
+#[test]
+fn render_and_sync_help_print_the_usage() -> TestResult {
+    let dir = scratch("render-sync-help")?;
+    for (command, headline) in [
+        (
+            "render",
+            "Render every configured engine from navori.config.json",
+        ),
+        ("sync", "Sync every configured engine from the bundle"),
+    ] {
+        let output = Command::new(BIN)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &dir)
+            .env("NO_COLOR", "1")
+            .args([command, "--help"])
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert_eq!(output.status.code(), Some(0), "{command}: {output:?}");
+        assert!(stdout.starts_with(headline), "{command}: {stdout}");
+        assert!(
+            stdout.contains(&format!("USAGE navori {command} [OPTIONS]")),
+            "{stdout}"
+        );
+    }
+    Ok(())
+}

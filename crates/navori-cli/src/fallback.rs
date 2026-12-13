@@ -41,6 +41,21 @@ pub(crate) fn answer(args: &[OsString]) -> Dispatched {
     if let Some(normalized) = tools_without_undeclared(&raw) {
         return crate::dispatch_native(&normalized);
     }
+    if matches!(first.as_str(), "render" | "sync")
+        && raw.iter().any(|a| a == "--help" || a == "-h")
+        && !raw.iter().any(|a| a == "--")
+    {
+        let cmd = if first == "render" {
+            &crate::native_surface::RENDER
+        } else {
+            &crate::native_surface::SYNC
+        };
+        let target = citty_args::Target {
+            cmd,
+            parent: Some(&ROOT),
+        };
+        return Dispatched::Done(usage_output(target, None).emit());
+    }
     match first.as_str() {
         "render" => stopped(command, CauseId::Render),
         "sync" => stopped(command, CauseId::Sync),

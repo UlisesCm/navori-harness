@@ -123,6 +123,90 @@ const SCAN: Command = Command {
     subs: &[],
 };
 
+/// `render`, only for its `--help` (the rest of its argv is read by `render.rs`, not by citty).
+pub(crate) const RENDER: Command = Command {
+    name: "render",
+    description: "Render every configured engine from navori.config.json",
+    version: None,
+    args: &[
+        Arg::string("cwd", "Directory to render into (default: cwd)"),
+        Arg::boolean(
+            "apply",
+            "Write changes to disk. Without it, render only previews (no files touched).",
+        ),
+        Arg::boolean(
+            "dry-run",
+            "Deprecated: preview is the default now. Kept as an explicit alias for --no-apply.",
+        ),
+        Arg::boolean(
+            "force",
+            "Regenerate settings.json even if corrupted or missing the $navori marker. The previous file is backed up.",
+        ),
+        Arg::string(
+            "workspace",
+            "Render only one workspace by name (skips root). Requires a monorepo config with declared workspaces.",
+        ),
+        Arg::boolean(
+            "json",
+            "Emit a machine-readable JSON result and suppress human output (for CI/automation).",
+        ),
+        Arg::boolean(
+            "all",
+            "Render EVERY repo in the global registry (~/.navori/registry.json), not just the current one. Use after a navori bump to roll changes into all your projects at once.",
+        ),
+        Arg::boolean(
+            "prune",
+            "With --all: drop registry entries whose repo no longer exists before rendering. In a single repo (with --apply): delete outputs left by engines no longer in config.engines (orphaned AGENTS.md/.codex/…), backing them up first.",
+        ),
+        Arg::boolean(
+            "verbose",
+            "With --all: list each changed managed block per repo, not just the counts.",
+        ),
+    ],
+    subs: &[],
+};
+
+/// `sync`, only for its `--help`.
+pub(crate) const SYNC: Command = Command {
+    name: "sync",
+    description: "Sync every configured engine from the bundle, prompting on conflicts",
+    version: None,
+    args: &[
+        Arg::string("cwd", "Directory to sync (default: cwd)"),
+        Arg::boolean("dry-run", "Show plan, do not write"),
+        Arg::boolean("apply", "Apply changes (skip interactive prompt)"),
+        Arg::boolean(
+            "interactive",
+            "Resolve each CLAUDE.md block conflict: see the diff and pick keep-mine or accept-new.",
+        ),
+        Arg::boolean(
+            "yes",
+            "Auto-confirm. Implies --apply. Fails with exit 1 if conflicts exist, unless --accept-new/--keep-mine already resolved them.",
+        ),
+        Arg::boolean(
+            "accept-new",
+            "Resolve EVERY CLAUDE.md block conflict by overwriting your edit with the rendered version, without prompting. Destructive: requires --apply (or --yes) to write, and backs up CLAUDE.md first. Your user zone is never touched.",
+        ),
+        Arg::boolean(
+            "accept-new-files",
+            "Resolve EVERY whole-file conflict (a managed file you edited that still carries its navori marker) by overwriting your edit with the rendered version, without prompting. Destructive: requires --apply (or --yes) to write, and backs up each file first. --accept-new alone never touches whole files.",
+        ),
+        Arg::boolean(
+            "keep-mine",
+            "Resolve EVERY CLAUDE.md block conflict by keeping your edit, applying every non-conflicting change, without prompting. Requires --apply (or --yes) to write.",
+        ),
+        Arg::string(
+            "workspace",
+            "Sync only one workspace by name (skips root). Requires a monorepo config with declared workspaces.",
+        ),
+        Arg::boolean(
+            "json",
+            "Emit a machine-readable JSON result and suppress human output (for CI/automation).",
+        ),
+    ],
+    subs: &[],
+};
+
 const REMOVE: Command = Command {
     name: "remove",
     description: "Disable a plugin and clean up its managed blocks, sub-blocks and scripts",
