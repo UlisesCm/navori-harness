@@ -181,11 +181,11 @@ export function renderWithRust(
   flags: readonly string[] = ["--apply"],
   env: NodeJS.ProcessEnv = process.env,
 ): RenderRun {
-  // A render the binary does not admit natively is delegated to the TS, and this checkout's dist
-  // no longer has `render`: the frozen CLI answers it, as in an installed package (#2036).
+  // The binary answers render itself: there is no TS to delegate to, and a case it does not model
+  // stops with exit 69 (the callers assert on `ok`, so such a stop fails the suite visibly).
   const r = spawnSync(RUST_BIN, ["render", ...flags, "--json", "--cwd", cwd], {
     encoding: "utf-8",
-    env: { NAVORI_TS_CLI: FROZEN_CLI, ...env, NO_COLOR: "1" },
+    env: { ...env, NO_COLOR: "1" },
   });
   const stdout = r.stdout ?? "";
   let json: RenderJson;
