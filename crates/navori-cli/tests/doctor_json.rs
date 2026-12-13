@@ -1,6 +1,5 @@
-//! `navori doctor --json` through the binary: it never reaches the TS. With no TS to delegate to
-//! (`NAVORI_TS_CLI` points nowhere, exit 69 if it were asked), every answer is native: the report,
-//! a compact error body, or a refusal / unmodeled body with its own exit code.
+//! `navori doctor --json` through the binary: every answer is native: the report, a compact error
+//! body, or a refusal / unmodeled body with its own exit code.
 
 #![allow(
     clippy::disallowed_methods,
@@ -33,7 +32,6 @@ fn doctor(dir: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
         .env_clear()
         .env("HOME", &home)
         .env("PATH", "/usr/bin:/bin")
-        .env("NAVORI_TS_CLI", dir.join("no-ts"))
         .env("GIT_DIR", dir.join(".no-git"))
         .current_dir(dir)
         .args(["doctor", "--json"])

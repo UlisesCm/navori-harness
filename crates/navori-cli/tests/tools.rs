@@ -170,7 +170,6 @@ fn el_worker_de_versiones_es_el_binario_nativo_y_solo_alcanza_la_red_por_el_curl
             )
             .env("HOME", dir.join("home"))
             // Any delegation would fail loudly: these calls must stay native.
-            .env("NAVORI_TS_CLI", "/nonexistent/index.js")
             .envs(case.env.iter().copied())
             .output()?;
         let record = dir.join("curl-argv");

@@ -103,7 +103,7 @@ fn unknown_kind(kind: &str) -> String {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     if let Some(output) = usage(call.args) {
-        return crate::outcome(Some(output.emit()));
+        return Outcome::Exit(output.emit());
     }
     match call.args {
         [gate, kind, rest @ ..] if gate == "gate" => route(call, kind, rest),

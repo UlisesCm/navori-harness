@@ -32,9 +32,9 @@ fn parse(rest: &[OsString]) -> Option<Option<OsString>> {
     Some(cwd)
 }
 
-/// Runs `args` (`gate foreign …`), or `None` to hand them to the TS.
+/// Runs `args` (`gate foreign …`); an argv it does not read is an unmodeled stop.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
-    crate::outcome(run_args(call.args))
+    crate::outcome_or(run_args(call.args), crate::cause::CauseId::GateForeign)
 }
 
 fn exit(code: i32) -> ExitCode {

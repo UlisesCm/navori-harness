@@ -8,7 +8,6 @@
 )]
 
 use std::error::Error;
-use std::ffi::OsStr;
 use std::fs::{self, File, FileTimes};
 use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
@@ -552,36 +551,22 @@ fn the_hook_classifies_the_real_output() -> TestResult {
     Ok(())
 }
 
-// --- the version notice exception ---
+// --- no version notice, no delegation ---
 
-fn ts_stub(world: &World) -> Result<PathBuf, Box<dyn Error>> {
-    let pkg = world.root.join("pkg");
-    fs::create_dir_all(pkg.join("dist"))?;
-    fs::write(pkg.join("dist/index.js"), "// stub")?;
-    fs::write(
-        pkg.join("package.json"),
-        r#"{"name":"navori","version":"9.9.9"}"#,
-    )?;
-    world.step("node", "exit 7")?;
-    Ok(pkg.join("dist/index.js"))
-}
-
-fn delegated(world: &World, ts: &OsStr, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+fn run_bare(world: &World, args: &[&str]) -> Result<Output, Box<dyn Error>> {
     Ok(Command::new(BIN)
         .env_clear()
         .env("PATH", world.root.join("bin"))
-        .env("NAVORI_TS_CLI", ts)
         .args(args)
         .output()?)
 }
 
-// Covers: gate foreign stops unmodeled without any notice; any other delegated command prints it
+// Covers: gate foreign stops unmodeled without any notice, and a retired machine command is gone
 #[test]
-fn an_unmodeled_gate_foreign_prints_no_version_notice_but_delegated_commands_do() -> TestResult {
+fn an_unmodeled_gate_foreign_prints_no_version_notice_and_nothing_is_delegated() -> TestResult {
     let world = World::new("notice")?;
-    let ts = ts_stub(&world)?;
-    // `--force` is outside the native subset: it stops with its cause, never reaching the TS.
-    let foreign = delegated(&world, ts.as_os_str(), &["gate", "foreign", "--force"])?;
+    // `--force` is outside the native subset: it stops with its cause.
+    let foreign = run_bare(&world, &["gate", "foreign", "--force"])?;
     assert_eq!(foreign.status.code(), Some(69));
     let stderr = text(&foreign.stderr);
     assert!(
@@ -589,8 +574,11 @@ fn an_unmodeled_gate_foreign_prints_no_version_notice_but_delegated_commands_do(
         "{stderr}"
     );
     assert!(!stderr.contains("warning: delegating"), "{stderr}");
-    let other = delegated(&world, ts.as_os_str(), &["tools", "rust-shadow"])?;
-    assert_eq!(other.status.code(), Some(7));
-    assert!(text(&other.stderr).contains("warning: delegating to TS navori 9.9.9"));
+    // `tools rust-shadow` left with the shadow journal: it is an unknown command now.
+    let other = run_bare(&world, &["tools", "rust-shadow"])?;
+    assert_eq!(other.status.code(), Some(1));
+    let stderr = text(&other.stderr);
+    assert!(stderr.contains("Unknown command"), "{stderr}");
+    assert!(!stderr.contains("warning: delegating"), "{stderr}");
     Ok(())
 }

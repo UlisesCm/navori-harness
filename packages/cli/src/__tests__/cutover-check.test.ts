@@ -547,6 +547,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "audit",
       "registry",
+      "tools rust-shadow",
     ]);
     const byFlag = ["master check"];
     for (const entry of areas.PERMANENT_DELEGATION.filter(

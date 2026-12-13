@@ -108,7 +108,6 @@ fn run(case: &Case, retired_audit_state: bool) -> Result<GateRun, Box<dyn Error>
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &home)
         .env("NAVORI_AUDITS_ROOT", &audits)
-        .env("NAVORI_TS_CLI", &ts)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

@@ -19,14 +19,9 @@ use std::process::{Command, Output, Stdio};
 const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
 type TestResult = Result<(), Box<dyn Error>>;
 
-mod support;
-use support::install_executable;
-
-/// A scratch `HOME`, an empty repo and a TS CLI stub that records any call.
+/// A scratch `HOME`, an empty repo.
 struct World {
     root: PathBuf,
-    called: PathBuf,
-    ts: PathBuf,
 }
 
 impl World {
@@ -37,14 +32,7 @@ impl World {
         }
         fs::create_dir_all(root.join("home"))?;
         fs::create_dir_all(root.join("repo"))?;
-        let called = root.join("ts-called");
-        let ts = root.join("ts.sh");
-        install_executable(
-            &ts,
-            &format!("#!/bin/sh\n: > '{}'\nexit 42\n", called.display()),
-            0o755,
-        )?;
-        Ok(Self { root, called, ts })
+        Ok(Self { root })
     }
 
     fn run(&self, argv: &[&str]) -> Result<Output, Box<dyn Error>> {
@@ -56,13 +44,8 @@ impl World {
             .env("HOME", self.root.join("home"))
             .env("CODEX_HOME", self.root.join("home/.codex"))
             .env("NO_COLOR", "1")
-            .env("NAVORI_TS_CLI", &self.ts)
             .stdin(Stdio::null())
             .output()?)
-    }
-
-    fn delegated(&self) -> bool {
-        self.called.exists()
     }
 }
 
@@ -106,7 +89,6 @@ fn no_argv_of_the_codex_group_reaches_the_ts() -> TestResult {
     ];
     for argv in argvs {
         let output = world.run(argv)?;
-        assert!(!world.delegated(), "{argv:?} reached the TS CLI");
         assert_ne!(output.status.code(), Some(42), "{argv:?}");
     }
     Ok(())
@@ -128,7 +110,6 @@ fn the_retired_subcommands_exit_1_with_one_line_and_no_stdout() -> TestResult {
         let stderr = text(&output.stderr);
         assert_eq!(stderr.lines().count(), 1, "{argv:?}: {stderr}");
         assert!(stderr.contains("retired"), "{argv:?}: {stderr}");
-        assert!(!world.delegated());
     }
     assert_eq!(fs::read_dir(world.root.join("home"))?.count(), 0);
     Ok(())
@@ -170,7 +151,6 @@ fn approval_answers_one_pending_json_line_with_exit_0() -> TestResult {
     let request = world.run(&["codex", "approval", "request"])?;
     assert_eq!(request.status.code(), Some(0));
     assert!(text(&request.stdout).contains(r#""permissionDecision":"deny""#));
-    assert!(!world.delegated());
     Ok(())
 }
 
@@ -179,7 +159,6 @@ fn trust_without_a_config_aborts_and_writes_nothing() -> TestResult {
     let world = World::new("trust")?;
     let output = world.run(&["codex", "trust", "--yes"])?;
     assert_eq!(output.status.code(), Some(1));
-    assert!(!world.delegated());
     assert!(!world.root.join("home/.codex").exists());
     Ok(())
 }
@@ -195,7 +174,6 @@ fn trust_with_no_cwd_exits_1_with_one_line_and_writes_nothing() -> TestResult {
         "navori: --cwd needs a directory"
     );
     assert!(output.stdout.is_empty());
-    assert!(!world.delegated());
     assert!(!world.root.join("home/.codex").exists());
     Ok(())
 }

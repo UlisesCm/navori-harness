@@ -134,7 +134,6 @@ fn any_argv_exits_one_with_one_stderr_line_and_touches_nothing() -> TestResult {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &home)
             .env("NAVORI_AUDITS_ROOT", &audits)
-            .env("NAVORI_TS_CLI", &ts)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -436,7 +435,6 @@ fn run_argv(name: &str, argv: &[&str]) -> Result<Ran, Box<dyn Error>> {
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", &home)
         .env("NAVORI_AUDITS_ROOT", &audits)
-        .env("NAVORI_TS_CLI", &ts)
         .stdin(Stdio::null())
         .output()?;
     let reached = called.exists();

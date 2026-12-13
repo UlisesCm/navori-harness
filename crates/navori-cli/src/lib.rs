@@ -1,4 +1,4 @@
-//! `navori-rust`: parser, native command table and delegation to the TS CLI.
+//! `navori-rust`: parser and native command table; what it does not model stops unmodeled (69/72).
 
 // Test code builds its fixtures with `std::fs` directly; only shipped code goes through `fs_write`.
 #![cfg_attr(
@@ -22,11 +22,11 @@ pub mod codex;
 pub mod codex_approval;
 pub mod commands;
 pub mod configure;
-pub mod delegate;
 pub mod director;
 pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
+pub mod engine_root;
 pub mod facts_cache;
 pub(crate) mod fallback;
 pub mod gate;
@@ -40,7 +40,6 @@ pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
 pub mod init;
 pub(crate) mod init_wizard;
-pub mod journal;
 pub(crate) mod js_path;
 pub mod master;
 pub mod merge;
@@ -101,21 +100,12 @@ pub struct NativeCall<'a> {
 pub enum Outcome {
     /// It ran; the process exits with this code.
     Exit(ExitCode),
-    /// The invocation is outside the native subset: the TS runs it. Returned only before any
-    /// output or effect (R39).
-    Delegate,
     /// A protective, user-facing refusal: stderr names the cause and the fix, the exit is the
     /// domain's. Returned only before any output or effect.
     Refused(cause::Refusal),
     /// This version does not implement the case (exit 69). Returned only before any output or
     /// effect.
     Unmodeled(cause::CauseId),
-}
-
-/// An argv-level result of a command not yet migrated: `None` hands the invocation to the TS before
-/// any output (D3). Legacy-cut: only the sites of P5/P6 still use it.
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
 }
 
 /// An argv-level result of a migrated command: `None` is the unmodeled stop `id`.
@@ -453,6 +443,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: remove::run,
     },
     NativeCommand {
+        path: &["configure"],
+        run: configure::run_group,
+    },
+    NativeCommand {
         path: &["configure", "quality-gate"],
         run: configure::run_quality_gate,
     },
@@ -607,19 +601,10 @@ pub(crate) fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
 /// Entry point shared by the binary and the tests.
 #[must_use]
 pub fn run(args: &[OsString]) -> ExitCode {
-    let looped = delegate::is_loop(
-        std::env::var_os(delegate::DELEGATED_VAR).as_deref(),
-        std::process::id(),
-    );
-    if looped {
-        eprintln!(
-            "navori-rust: delegation loop: {} points back to navori-rust (pid {})",
-            delegate::TS_CLI_VAR,
-            std::process::id()
-        );
-        return ExitCode::from(delegate::EXIT_LOOP);
+    // The TS is gone: a configured `NAVORI_TS_CLI` has nothing left to select.
+    if std::env::var_os("NAVORI_TS_CLI").is_some_and(|value| !value.is_empty()) {
+        eprintln!("navori-rust: NAVORI_TS_CLI is ignored: there is no TS CLI to delegate to");
     }
-    // Internal hooks never delegate, but still obey the global same-process loop guard.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
     }
@@ -654,7 +639,7 @@ pub fn run(args: &[OsString]) -> ExitCode {
         return code;
     }
     notices::before_command(args);
-    dispatch_or_delegate(args)
+    dispatch_or_stop(args)
 }
 
 /// How a dispatch ended, before anything is printed for a stop.
@@ -668,8 +653,6 @@ pub(crate) enum Dispatched {
         /// Why it stopped.
         stop: cause::Stop,
     },
-    /// No native command takes this invocation.
-    Delegate,
 }
 
 /// Selects and runs the native command for `args`, if any.
@@ -701,24 +684,17 @@ pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
                     stop: cause::Stop::Unmodeled(id),
                 };
             }
-            Outcome::Delegate => {}
         }
     }
     // An argv the manifest does not select: citty's answer, or an unmodeled stop (see `fallback`).
-    fallback::answer(args).unwrap_or(Dispatched::Delegate)
+    fallback::answer(args)
 }
 
-/// Runs `args` natively when the manifest selects a native command, else hands them to the TS.
-/// [`run`] without its guards and notices.
-pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
+/// Runs `args` natively; what no native command takes stops unmodeled. [`run`] without its guards
+/// and notices.
+pub(crate) fn dispatch_or_stop(args: &[OsString]) -> ExitCode {
     match dispatch_native(args) {
         Dispatched::Done(code) => code,
         Dispatched::Stopped { command, stop } => stop_exit(&command, &stop),
-        Dispatched::Delegate => {
-            let subcommand = args
-                .first()
-                .map_or_else(|| "(none)".to_owned(), |a| a.to_string_lossy().into_owned());
-            delegate::run(args, &subcommand)
-        }
     }
 }

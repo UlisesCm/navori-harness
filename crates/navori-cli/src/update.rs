@@ -387,7 +387,6 @@ fn refresh(forwarded: &[String]) -> ExitCode {
             stop: crate::cause::Stop::Unmodeled(_),
         } => crate::unmodeled::exit_after_effects(&command, CauseId::UpdateRefresh),
         crate::Dispatched::Stopped { command, stop } => crate::stop_exit(&command, &stop),
-        crate::Dispatched::Delegate => crate::dispatch_or_delegate(&args),
     }
 }
 

@@ -127,7 +127,6 @@ fn run(
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &home)
         .env("NAVORI_AUDITS_ROOT", &audits)
-        .env("NAVORI_TS_CLI", &ts)
         .env("OUT", &record)
         .env("CLAUDE_CODE_SESSION_ID", "s1")
         .output()?;

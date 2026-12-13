@@ -121,7 +121,6 @@ impl World {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.root.join("home"))
             .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
-            .env("NAVORI_TS_CLI", ts_cli())
             .env("TERM", "xterm")
             .env("NO_COLOR", "1")
             .env("COLUMNS", "80");

@@ -8,7 +8,8 @@
 //!   manifest as a canonical argv; when that is already what was typed, the flag is one the native
 //!   command does not implement and the stop is an unmodeled one with the command's cause.
 //! - Any other native command stops unmodeled with its cause ([`unselected_cause`]).
-//! - `render`, `sync` and `tools rust-shadow` still belong to the TS (P6, P9): [`answer`] is `None`.
+//! - `render` and `sync` stop with their own cause, and an argv no native command takes (a root
+//!   flag, an unknown command) with [`CauseId::NativeArgv`]: nothing is handed to the TS.
 
 use std::ffi::OsString;
 
@@ -18,38 +19,39 @@ use crate::native_io::Output;
 use crate::native_surface::ROOT;
 use crate::{Dispatched, NATIVE, cause, help};
 
-/// The answer for an argv the manifest did not select, or `None` to leave it to the TS.
-pub(crate) fn answer(args: &[OsString]) -> Option<Dispatched> {
+/// The answer for an argv the manifest did not select: always a stop or citty's usage.
+pub(crate) fn answer(args: &[OsString]) -> Dispatched {
     // A non-UTF-8 argument is judged by what it can still tell: the command word.
     let raw: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    let first = raw.first()?;
+    let Some(first) = raw.first() else {
+        return stopped("(none)".to_owned(), CauseId::NativeArgv);
+    };
     if args.iter().any(|a| a.to_str().is_none()) && is_native(&raw) {
-        return Some(Dispatched::Stopped {
-            command: first.clone(),
-            stop: cause::Stop::Unmodeled(unselected_cause(&raw)),
-        });
+        return stopped(first.clone(), unselected_cause(&raw));
     }
+    let command = raw.iter().take(2).cloned().collect::<Vec<_>>().join(" ");
     if ROOT.subs.iter().any(|sub| sub.name == first) {
-        // [`pre] already normalized it, and the manifest still does not select the canonical
+        // [`pre`] already normalized it, and the manifest still does not select the canonical
         // argv: the command does not implement something this argv asks for.
-        return Some(Dispatched::Stopped {
-            command: raw.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
-            stop: cause::Stop::Unmodeled(command_cause(first)),
-        });
+        return stopped(command, command_cause(first));
     }
-    if matches!(first.as_str(), "render" | "sync") {
-        return None;
+    match first.as_str() {
+        "render" => stopped(command, CauseId::Render),
+        "sync" => stopped(command, CauseId::Sync),
+        _ if is_native(&raw) => stopped(command, unselected_cause(&raw)),
+        _ => stopped(command, CauseId::NativeArgv),
     }
-    if first == "tools" && raw.get(1).is_some_and(|sub| sub == "rust-shadow") {
-        return None;
+}
+
+/// An unmodeled stop of `command` with `cause`.
+fn stopped(command: String, cause: CauseId) -> Dispatched {
+    Dispatched::Stopped {
+        command,
+        stop: cause::Stop::Unmodeled(cause),
     }
-    is_native(&raw).then(|| Dispatched::Stopped {
-        command: raw.iter().take(2).cloned().collect::<Vec<_>>().join(" "),
-        stop: cause::Stop::Unmodeled(unselected_cause(&raw)),
-    })
 }
 
 /// Whether a native command implements the path `raw` starts with.

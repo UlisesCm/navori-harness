@@ -198,6 +198,12 @@ export const PERMANENT_DELEGATION = [
     reason:
       "registry retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
+  {
+    path: ["tools", "rust-shadow"],
+    subtree: true,
+    reason:
+      "tools rust-shadow retirado con el journal de la sombra: el grupo tools lo responde como comando desconocido (exit 1), no delega en el TS",
+  },
 ];
 validateDelegation(PERMANENT_DELEGATION);
 
@@ -260,19 +266,7 @@ export const PERMANENT_SHELL_HOOKS = [
  * @type {{ commands: ReadonlyArray<Delegation>, hooks: ReadonlyArray<{ hook: string, reason: string }> }}
  */
 export const TRANSITIONAL_DELEGATION = {
-  commands: [
-    {
-      path: ["configure"],
-      reason:
-        "los nueve subcomandos de configure son nativos (0079); solo `configure` sin subcomando (el uso de citty) sigue en el TS",
-    },
-    {
-      path: ["tools", "rust-shadow"],
-      subtree: true,
-      reason:
-        "journal de la sombra; se borra cuando ningún hook quede en sombra (hoy autonomy-guard). routing-watch y bash-outcome-watch quedan en shell (#1701)",
-    },
-  ],
+  commands: [],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
   // one, left with its activation (Ulises, 24 Nov). autonomy-guard (spec 0073 E2) ships in

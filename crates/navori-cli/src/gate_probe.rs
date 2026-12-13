@@ -171,9 +171,9 @@ pub(crate) fn answer(
     })
 }
 
-/// Runs `args` (`gate probe …`), or `None` to hand them to the TS.
+/// Runs `args` (`gate probe …`); an argv it does not read is an unmodeled stop.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
-    crate::outcome(run_args(call.args))
+    crate::outcome_or(run_args(call.args), crate::cause::CauseId::GateProbe)
 }
 
 /// The argv-level implementation of [`run`].

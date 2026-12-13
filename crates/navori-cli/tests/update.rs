@@ -5,8 +5,7 @@
 //! test-only: the TS does not read it). `npm` and `npx` are scripts on a minimal `PATH` that
 //! record their argv, directory and `NAVORI_UPDATE_REEXEC`. `refresh`
 //! without an install runs natively in this process (spec 0068), so those tests assert its output
-//! and what it left on disk. The decoy TS CLI (`NAVORI_TS_CLI`) records its argv as well: a call
-//! to it there would be a delegation.
+//! and what it left on disk.
 
 #![allow(
     clippy::disallowed_methods,
@@ -150,7 +149,6 @@ impl World {
             .env("PATH", path)
             .env("HOME", self.root.join("home"))
             .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
-            .env("NAVORI_TS_CLI", self.root.join("decoy.sh"))
             .env("CALL_LOG", &self.log)
             .env("NAVORI_NPM_REGISTRY", registry)
             .env("NO_COLOR", "1");

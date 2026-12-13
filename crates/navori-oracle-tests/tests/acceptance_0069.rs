@@ -6,7 +6,7 @@
 //! it records its call and, by `BREW_MODE`, drops an executable `tgrep` and exits 0 (`ok`), exits 0
 //! leaving nothing (`silent`) or exits 1 (`fail`). Every step starts from a fresh repo copy and
 //! proves no `tgrep` resolves on the `PATH`. Steps 6-8 (`update`) use a fake `npm`/`npx` that record
-//! their calls, a decoy TS CLI (`NAVORI_TS_CLI`) that would record a delegation, and a
+//! their calls, and a
 //! local HTTP registry reached through `NAVORI_NPM_REGISTRY` (Rust-only, test-only).
 //!
 //! The steps map to tests as: 1 `step_1_*`, 2 `step_2_*`, 3 `step_3_*`, 4 `step_4_*`, 5 `step_5_*`,
@@ -171,7 +171,6 @@ impl World {
             .env("PATH", self.path())
             .env("HOME", self.root.join("home"))
             .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
-            .env("NAVORI_TS_CLI", self.root.join("decoy.sh"))
             .env("CALL_LOG", self.root.join("calls.log"))
             .env("BREW_MODE", brew)
             .env("NAVORI_NPM_REGISTRY", registry)

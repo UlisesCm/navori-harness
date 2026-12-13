@@ -1,9 +1,8 @@
 //! `navori tools`, `tools notice` and `tools session-context`, native (spec 0059 D34, R56, R59).
 //!
 //! The argv shapes citty reads one way only are native, usage and `--help` included; any other
-//! goes to the TS before stdin, output or a write, and so does `tools rust-shadow`. The refresh
-//! worker is [`crate::notices::spawn_worker`]: the TS's, on `PATH`, until the cutover turns the
-//! native notices on (spec 0062 R85).
+//! stops unmodeled before stdin, output or a write. The refresh worker is
+//! [`crate::notices::spawn_worker`].
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -47,8 +46,6 @@ const TOOLS: CommandDef = CommandDef {
     sub_commands: &[
         ("notice", NOTICE.description),
         ("session-context", SESSION_CONTEXT.description),
-        // Still in the TS: listed here, delegated when called.
-        ("rust-shadow", "Machine bridge to the native shadow journal"),
     ],
 };
 
@@ -88,10 +85,6 @@ fn is_help(arg: &&str) -> bool {
 /// `tools` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    // `rust-shadow` has no native implementation and leaves with the P9 deletion.
-    if call.args.get(1).is_some_and(|sub| sub == "rust-shadow") {
-        return Outcome::Delegate;
-    }
     crate::outcome_or(group_args(call.args), crate::cause::CauseId::ToolsGroup)
 }
 
@@ -110,7 +103,7 @@ fn group_args(args: &[OsString]) -> Option<ExitCode> {
     let error = match at.map(|at| rest[at]) {
         None => "No command specified.".to_owned(),
         // Their own rows, or the TS's.
-        Some("notice" | "session-context" | "rust-shadow") => return None,
+        Some("notice" | "session-context") => return None,
         Some(name) if PROTOTYPE_KEYS.contains(&name) => return None,
         Some(name) => {
             let paint = Paint {

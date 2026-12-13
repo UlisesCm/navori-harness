@@ -653,7 +653,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         // reproducible, so the refusal names the variable on stderr, exit 1.
         Err(stop @ Stop::Refused(_)) => {
             clack.out.stderr.push_str(&stop.stderr());
-            clack.out.code = stop.code().into();
+            clack.out.code = stop.code();
             return Some(clack.out);
         }
         Err(Stop::Unmodeled(cause)) => {

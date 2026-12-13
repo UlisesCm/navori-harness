@@ -253,6 +253,13 @@ fn answer<T>(result: Result<Answer<T>, PromptError>) -> Result<T, Halt> {
     }
 }
 
+/// `configure` alone: citty's usage and `--help` are answered before the manifest
+/// ([`crate::fallback`]), so a call reaching this row is an argv shape this version does not read.
+#[must_use]
+pub fn run_group(_: &NativeCall<'_>) -> Outcome {
+    Outcome::Unmodeled(crate::cause::CauseId::Configure)
+}
+
 /// The native `configure quality-gate`.
 #[must_use]
 pub fn run_quality_gate(call: &NativeCall<'_>) -> Outcome {

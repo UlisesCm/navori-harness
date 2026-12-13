@@ -101,6 +101,10 @@ causes! {
     GateRouting => "gate-routing",
     /// `gate fast|full` stopped inside the run (config, lock, cache or command shape).
     GateRun => "gate-run",
+    /// `gate foreign` with an argv shape this version does not read.
+    GateForeign => "gate-foreign",
+    /// `gate probe` with an argv shape this version does not read.
+    GateProbe => "gate-probe",
     /// `gate full --review-*` stopped inside the review-bound run.
     GateReview => "gate-review",
     /// `plan gate` with an argv this version does not read. A hook: denied, never 69.
@@ -433,6 +437,8 @@ mod tests {
                 "gate-args",
                 "gate-routing",
                 "gate-run",
+                "gate-foreign",
+                "gate-probe",
                 "gate-review",
                 "plan-gate-args",
                 "plan-gate-stdin",

@@ -17,10 +17,10 @@ use navori_hooks::runner::{Engine, Evaluation, Failure};
 use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::prepare::{self, Limits, Request};
 
+use crate::engine_root;
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, shell_pwd};
-use crate::journal;
 use crate::quality_gate::on_path;
 
 const ENGINES: &[Engine] = &[Engine::Claude, Engine::Codex];
@@ -203,7 +203,7 @@ pub fn prepare<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;

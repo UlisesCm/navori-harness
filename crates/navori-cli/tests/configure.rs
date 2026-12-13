@@ -168,7 +168,6 @@ impl Fixture {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", home)
-            .env("NAVORI_TS_CLI", &self.decoy)
             .env("MARKER", &self.marker)
             .env("NO_COLOR", "1")
             .stdin(Stdio::null())

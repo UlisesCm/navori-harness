@@ -14,7 +14,6 @@ use navori_core::integrity;
 use navori_core::manifest::{HookMode, Manifest};
 use navori_hooks::runner::{self, Context, Engine, Evaluation, Failure, Verdict};
 
-use crate::journal::{self, CliJournal, ShadowJournal};
 use crate::{
     hook_facts, model_advisor, plan_gate_hook, quality_gate, session_start, shadow, subagent_stop,
 };
@@ -328,8 +327,10 @@ fn dependencies(root: &Path, names: impl Iterator<Item = impl AsRef<str>>) -> Op
         .collect()
 }
 
-/// Select and evaluate a native hook using an explicit registry and owned I/O handles, without
-/// a shadow journal (parity checks and tests). Production calls go through [`run_with_journal`].
+/// Select and evaluate a native hook using an explicit registry and owned I/O handles.
+///
+/// Registration and integrity precede stdin. Automatic shadow calls return the shell result;
+/// forced Rust evaluates only the native callback and never starts the shadow shell.
 pub fn run_with<R: Read, W: Write, E: Write>(
     args: &[OsString],
     manifest: &Manifest,
@@ -339,30 +340,7 @@ pub fn run_with<R: Read, W: Write, E: Write>(
     stdout: &mut W,
     stderr: &mut E,
 ) -> u8 {
-    run_with_journal(args, manifest, registry, mode, None, input, stdout, stderr)
-}
-
-/// Select and evaluate a native hook using an explicit registry and owned I/O handles.
-///
-/// Registration and integrity precede stdin. Automatic shadow calls return the shell result;
-/// forced Rust evaluates only the native callback and never starts the shadow shell. With a
-/// journal, an automatic shadow call is acknowledged before stdin (no acknowledgement keeps the
-/// shell route) and its comparison is recorded after the shell answers.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "owned I/O handles and the journal are explicit seams for byte-exact tests"
-)]
-pub fn run_with_journal<R: Read, W: Write, E: Write>(
-    args: &[OsString],
-    manifest: &Manifest,
-    registry: &[NativeHook],
-    mode: Mode,
-    journal: Option<&dyn ShadowJournal>,
-    input: &mut R,
-    stdout: &mut W,
-    stderr: &mut E,
-) -> u8 {
-    // Anchor for any shadow deadline: before preparation and the journal acknowledgement.
+    // Anchor for any shadow deadline: before preparation.
     let started = std::time::Instant::now();
     if mode == Mode::Shell {
         return 3;
@@ -459,31 +437,6 @@ pub fn run_with_journal<R: Read, W: Write, E: Write>(
         (None, Handler::Prepared(_)) => Err(Failure("hook preparation is missing".to_owned())),
     };
     let shell_environment = environment.as_ref().filter(|_| use_shadow);
-    // Acknowledge before stdin: an observation that cannot be recorded never runs.
-    let observation = match (journal, shell_environment) {
-        (Some(journal), Some(_)) => {
-            let Some(root) = journal::project_root(invocation.engine, &invocation.engine_root)
-            else {
-                return defer(mode, "shadow project root unavailable", stderr);
-            };
-            let deadline = shadow::deadline_for(&invocation.id, started);
-            match journal.begin_until(
-                root,
-                &invocation.id,
-                invocation.engine,
-                handler.implementation,
-                deadline,
-            ) {
-                Some(receipt) => Some((journal, root, receipt)),
-                // Deferring now would hand the call to the shell with no deadline left: the host
-                // would kill it and approve. Go on unobserved; the expired deadline keeps the
-                // shell from starting and the runner answers with its fail-safe.
-                None if deadline.is_some_and(|at| std::time::Instant::now() >= at) => None,
-                None => return defer(mode, "shadow journal unavailable", stderr),
-            }
-        }
-        _ => None,
-    };
     let response = runner::run(
         context,
         input,
@@ -502,14 +455,6 @@ pub fn run_with_journal<R: Read, W: Write, E: Write>(
                     shadow::deadline_for(&invocation.id, started),
                     |bytes| evaluate(bytes, &ShadowLane),
                 );
-                if let Some((journal, root, receipt)) = &observation {
-                    journal.complete_until(
-                        root,
-                        receipt,
-                        observed.comparison,
-                        shadow::deadline_for(&invocation.id, started),
-                    );
-                }
                 let verdict = match observed.shell.code() {
                     0 => Verdict::Permit,
                     1 => Verdict::Error,
@@ -541,18 +486,7 @@ impl Recorder for Native {
     }
 }
 
-/// Without a TS CLI nothing can be recorded, so every shadow observation stays on the shell.
-struct Unavailable;
-
-impl ShadowJournal for Unavailable {
-    fn begin(&self, _: &Path, _: &str, _: Engine, _: &str) -> Option<String> {
-        None
-    }
-
-    fn complete(&self, _: &Path, _: &str, _: shadow::Comparison) {}
-}
-
-/// Production CLI adapter. No unknown hook is delegated to the TS command namespace.
+/// Production CLI adapter.
 #[must_use]
 pub fn run(args: &[OsString]) -> ExitCode {
     let mode = Mode::from_env(std::env::var_os("NAVORI_HOOK_IMPL").as_deref());
@@ -561,17 +495,11 @@ pub fn run(args: &[OsString]) -> ExitCode {
         Ok(manifest) => manifest,
         Err(_) => return ExitCode::from(defer(mode, "invalid embedded manifest", &mut stderr)),
     };
-    let journal = CliJournal::from_process();
-    let unavailable = Unavailable;
-    let journal: &dyn ShadowJournal = journal
-        .as_ref()
-        .map_or(&unavailable, |journal| journal as &dyn ShadowJournal);
-    ExitCode::from(run_with_journal(
+    ExitCode::from(run_with(
         args,
         &manifest,
         &*NATIVE_HOOKS,
         mode,
-        Some(journal),
         &mut io::stdin().lock(),
         &mut io::stdout().lock(),
         &mut stderr,

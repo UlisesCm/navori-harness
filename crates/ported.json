@@ -40,6 +40,7 @@
     { "path": ["configure", "engines"], "flags": ["cwd"] },
     { "path": ["configure", "blocks"], "flags": ["cwd"] },
     { "path": ["configure", "migrate"], "flags": ["cwd", "all", "apply", "dry-run", "yes", "scout", "scout-effort"] },
+    { "path": ["configure"], "flags": ["h", "help"] },
     {
       "path": ["add"],
       "flags": ["cwd", "yes", "skip-install", "suggest"],

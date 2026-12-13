@@ -85,7 +85,6 @@ fn el_worker_de_actualizacion_nativo_reclama_su_token_y_guarda_la_version() -> T
                 format!("{}:/usr/bin:/bin", dir.join("bin").display()),
             )
             .env("HOME", dir.join("home"))
-            .env("NAVORI_TS_CLI", "/nonexistent/index.js")
             .output()?;
         assert!(out.status.success(), "{name}: {out:?}");
         let attempt = fs::read_to_string(state.join("attempt.json"))?;

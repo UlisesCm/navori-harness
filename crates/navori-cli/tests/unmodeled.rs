@@ -65,7 +65,6 @@ fn run(dir: &Path, args: &[OsString], stdin: &[u8]) -> Result<Output, Box<dyn Er
     let mut child = Command::new(BIN)
         .args(args)
         .current_dir(dir)
-        .env("NAVORI_TS_CLI", "/nonexistent/decoy-ts")
         .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
