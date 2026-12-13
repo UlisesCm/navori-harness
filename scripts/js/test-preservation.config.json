@@ -52,6 +52,10 @@
         {
           "title": "push corre shards y merge, PR corre afectados salvo hub o main",
           "reason": "Spec 0062 T10: the sharded coverage, merge and affected jobs left ci.yml with the TS suite; the replacement title asserts the Rust gate in `checks` and the `asset-suites` job."
+        },
+        {
+          "title": "todo PR a main corre check-pin con el historial completo (D53)",
+          "reason": "legacy-cut B: the legacy-pin job and check-pin are deleted; replaced by \"ningún workflow publica, arma ni ensaya navori-legacy; el oráculo sigue trayendo su commit\"."
         }
       ]
     },
@@ -1411,6 +1415,106 @@
         {
           "title": "ships the ceilings inside the published bundle",
           "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-launcher.test.ts",
+      "removedCases": [
+        {
+          "title": "sin binario corre legacy y sin postinstall corre el binario por Node",
+          "reason": "legacy-cut B: replaced by \"con binario lo corre sin tocar NAVORI_TS_CLI y sin binario `navori` explica y sale 1\": without a binary the launcher explains and exits 1 instead of running the frozen TS."
+        },
+        {
+          "title": "declara los cuatro paquetes navori-<os>-<cpu> y rechaza un legacy que no coincide con su integrity",
+          "reason": "legacy-cut B: renamed to \"declara los cuatro paquetes navori-<os>-<cpu> y no empaca TS alguno\"; the integrity half left with the legacy unpack."
+        },
+        {
+          "title": "el manifest del legacy usa el nombre de la constante, no trae scripts y expone navori-legacy",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "deja el TS congelado en legacy con el layout del checkout y ported.json",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "rechaza integrity distinta, nula, nombre externo, versión, ported.json ajeno y nombre anidado incorrectos",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "exige que el pin lleve la versión que estampan los binarios",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-pin construye el commit fijado y, sin pin, HEAD solo antes del corte",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-pin exige que el legacy reconstruido tenga la integrity fijada",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "check-pin rechaza un pin incompleto antes de publicar",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. packaging/legacy.json is now {commit, purpose}: it has no version or integrity to check."
+        },
+        {
+          "title": "check-pin rechaza publicar si la versión de Cargo no es la de packages/cli",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "check-pin rechaza un pin que no es ancestro de HEAD y distingue el historial incompleto",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. The oracle's frozen-ts fails naming the oracle-ref tag when the commit is missing (frozen-ts.test.ts)."
+        },
+        {
+          "title": "check-pin exige packages/cli privado para que npm publish no saque el TS como navori",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "el ensayo del corte corre el comando del job legacy tal como lo trae el workflow",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. dist-legacy-cutover.mjs and the legacy job are deleted."
+        },
+        {
+          "title": "--from-frozen empaca el TS fijado, no publica y excluye los otros --from",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "el workflow usa --from-frozen solo en pull_request y conserva la corrida --from-pin literal",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-dir rechaza un checkout con cambios sin guardar",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-probe.test.ts",
+      "removedCases": [
+        {
+          "title": "cada gestor responde con el binario, el binario por Node o legacy",
+          "reason": "legacy-cut B: renamed to \"cada gestor responde con el binario o por el lanzador de Node\"; the delegationProbe expectations left with the stub lane."
+        },
+        {
+          "title": "distingue el binario del TS congelado sin depender de la versión",
+          "reason": "legacy-cut B: the stub-TS lane check (writeStubCli, laneFailure) is deleted; no frozen TS ships beside the binary, so there is no lane to tell apart."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/frozen-ts.test.ts",
+      "removedCases": [
+        {
+          "title": "gives the tree the version of the pin, as the shipped legacy package has",
+          "reason": "legacy-cut B: renamed to \"gives the tree the workspace version of Cargo.toml\"; legacy.json no longer carries a version."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-e2e.test.ts",
+      "removedCases": [
+        {
+          "title": "exige binario, legacy y pin en el modo host",
+          "reason": "legacy-cut B: renamed to \"exige binario en el modo host\"; dist-e2e no longer takes --legacy-tarball or --legacy-pin."
         }
       ]
     }

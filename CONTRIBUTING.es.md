@@ -242,10 +242,7 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
   `.claude/hooks` y `.pi/navori/hooks`, su cabecera firmada `navori:native-hook` y los hashes de
   `crates/ported.json` se regeneran con `bun run rust:hooks-sync`, nunca a mano. Después de un merge
   o de un conflicto en esos archivos, sigue la skill `rebase-rerender`.
-- **`packages/cli/src` está congelado:** es el CLI de TypeScript que se publica como `navori-legacy`
-  para la delegación permanente y la transitoria y las plataformas sin binario. El corte de 0.13 lo
-  conserva (spec 0062 T10, opción C); el borrado de sus fuentes, salvo las suites de artefacto,
-  queda para un PR posterior.
+- **`packages/cli/src` está congelado:** ya no se publica como `navori-legacy`. Queda como fuente de referencia del oráculo (`packaging/legacy.json`) y para las suites de artefacto; las plataformas sin binario reciben un error del lanzador. El borrado de sus fuentes, salvo las suites de artefacto, queda para un PR posterior (spec 0062 T10, opción C).
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
 

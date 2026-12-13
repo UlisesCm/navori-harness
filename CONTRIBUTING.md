@@ -104,10 +104,7 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
   and `.pi/navori/hooks`, their signed `navori:native-hook` header and the hashes in
   `crates/ported.json` are regenerated with `bun run rust:hooks-sync`, never by hand. After a merge
   or a conflict in those files, follow the `rebase-rerender` skill.
-- **`packages/cli/src` is frozen:** it is the TypeScript CLI that ships as `navori-legacy` for the
-  permanent and the transitional delegation and for platforms without a binary. The 0.13 cutover
-  keeps it (spec 0062 T10, option C); deleting its sources, except the artifact suites, is deferred
-  to a later PR.
+- **`packages/cli/src` is frozen:** it no longer ships as `navori-legacy`. It stays as the oracle's reference source (`packaging/legacy.json`) and for the artifact suites; platforms without a binary get an error from the launcher. Deleting its sources, except the artifact suites, is deferred to a later PR (spec 0062 T10, option C).
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
 

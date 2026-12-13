@@ -27,17 +27,11 @@ interface Probe {
     platformPackage?: string,
   ) => Plan;
   resolvedBinary: (project: string, platformPackage: string) => string | undefined;
-  delegationProbe: (
-    list?: Array<{ path: string[]; subtree?: boolean; flags?: string[]; reason: string }>,
-  ) => string[];
   blockingCase: () => { hook: string; engine: string; expected: { off: { status: number } } };
   isScript: (file: string) => boolean;
   hookPath: (node?: string) => string;
   afterWarmUp: <T>(run: () => T) => T;
   PROBE_BUDGET_ENV: Record<string, string>;
-  STUB_MARK: string;
-  writeStubCli: (dir: string) => string;
-  laneFailure: (native: boolean, output: string) => string | undefined;
 }
 
 const repo = resolve(import.meta.dirname, "..", "..", "..", "..");
@@ -47,7 +41,7 @@ const probe = (await import(
 
 describe("dist-probe", () => {
   // Covers: R84
-  it("cada gestor responde con el binario, el binario por Node o legacy", () => {
+  it("cada gestor responde con el binario o por el lanzador de Node", () => {
     expect(probe.MANAGERS).toEqual(["npm", "pnpm", "bun"]);
     const tarballs = ["/d/navori.tgz", "/d/plat.tgz"];
     const linked = Object.fromEntries(
@@ -99,21 +93,6 @@ describe("dist-probe", () => {
     // the launcher's lookup, from navori's real directory: nothing installed resolves to nothing
     expect(probe.resolvedBinary(tmpdir(), pkg)).toBeUndefined();
 
-    // F45: a permanent delegation entry when there is one, else a subcommand nobody ports
-    expect(probe.delegationProbe([])).toEqual(["__navori-dist-probe"]);
-    expect(
-      probe.delegationProbe([{ path: ["codex", "trust"], subtree: true, reason: "delegated" }]),
-    ).toEqual(["codex", "trust", "--help"]);
-    // retired entries (answered by retired.rs) and flag-only entries never reach the TS
-    expect(
-      probe.delegationProbe([
-        { path: ["audit"], subtree: true, reason: "audit retirado: lo responde retired.rs" },
-        { path: ["doctor"], flags: ["json"], reason: "doctor --json" },
-      ]),
-    ).toEqual(["__navori-dist-probe"]);
-    // the real list has no delegated subtree left: the probe is a subcommand nobody ports
-    expect(probe.delegationProbe()).toEqual(["__navori-dist-probe"]);
-
     // the hook runs under Node's directory and the system's, never a package manager's tools
     expect(probe.hookPath("/opt/node/bin/node")).toBe(
       "/opt/node/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -159,25 +138,5 @@ describe("dist-probe", () => {
     expect(probe.blockingNpm(undefined, {})).toBe("npm");
     expect(argv).not.toContain("--ignore-scripts");
     expect(argv.slice(-2)).toEqual(["/d/a.tgz", "/d/b.tgz"]);
-  });
-  // Covers: R84
-  it("distingue el binario del TS congelado sin depender de la versión", () => {
-    const dir = mkdtempSync(join(tmpdir(), "navori-dist-probe-stub-"));
-    try {
-      const stub = probe.writeStubCli(dir);
-      const ran = spawnSync(process.execPath, [stub, "master", "--help"], { encoding: "utf8" });
-      expect(ran.status).toBe(0);
-      expect(ran.stdout).toContain(probe.STUB_MARK);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-    const viaStub = `${probe.STUB_MARK}\n`;
-    const viaLegacy = "Usage: navori master [options]\n";
-    expect(probe.laneFailure(true, viaStub)).toBeUndefined();
-    expect(probe.laneFailure(false, viaLegacy)).toBeUndefined();
-    // a launcher that fell back to the frozen TS on a platform with a binary
-    expect(probe.laneFailure(true, viaLegacy)).toContain("ignored NAVORI_TS_CLI");
-    // without a binary, the stub must never run
-    expect(probe.laneFailure(false, viaStub)).toContain("without a binary");
   });
 });

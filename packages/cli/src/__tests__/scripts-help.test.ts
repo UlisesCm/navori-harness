@@ -46,7 +46,6 @@ const SCRIPTS = [
   "bench-context",
   "bench-hooks",
   "dist-assemble",
-  "dist-legacy-cutover",
   "gen-pi-extension-asset",
   "hook-fuzz",
   "hook-verdict-replay",

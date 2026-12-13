@@ -128,7 +128,7 @@ clasificador contra el diff real y avisa cuando el trabajo se salió del nivel d
 
 - No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.1`.
 - Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
-- El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`). En otras plataformas, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
+- El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`). En otras plataformas (Windows incluido) el lanzador termina con un error: usa WSL2, o fija `navori@0.13.1` exacto, la última versión con el CLI de TypeScript.
 - Con npm 12 o posterior, el postinstall del paquete se omite salvo que `allow-scripts` incluya `navori` (npm 11 solo avisa y lo ejecuta). Los tres bins quedan como lanzadores de Node: navori funciona, pero cada hook paga unos 30 ms extra de arranque de Node, y `navori doctor` lo indica. Arreglo A: `npm config set allow-scripts=navori --location=user` y reinstala, o `npm i -g navori --allow-scripts=navori`. Arreglo B: corre `navori self-link` una vez. Copia el binario `navori-<os>-<cpu>` sobre los tres bins (todos o ninguno); ejecutarlo es la confirmación, no hay pregunta. Se niega, indicando el motivo, bajo pnpm, en un checkout de desarrollo, si `bin/` es de solo lectura, o si un bin es un enlace simbólico o pertenece a otro usuario. Los hooks nunca lo ejecutan. Un `npm i -g navori` posterior restaura los lanzadores, así que vuelve a correrlo. `npm rebuild navori` no ejecuta un postinstall bloqueado. Con `node_modules` compartido entre sistemas operativos, `self-link` enlaza el binario del sistema que lo ejecuta.
 - Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte:
   - por ahora, hasta portarlos: `init`, `add`, `configure`, `update`, `refresh`, casi todo `tools`, y `render --workspace` y `sync --workspace` (`TRANSITIONAL_DELEGATION` en `scripts/js/rust-areas.mjs`).
@@ -178,9 +178,9 @@ navori-harness/
 │  └─ ported-history.jsonl  # historial port/activate, de solo agregar
 ├─ packaging/
 │  ├─ npm/            # bins JS, lanzador y postinstall del paquete `navori`
-│  └─ legacy.json     # pin del TS congelado (`navori-legacy`)
+│  └─ legacy.json     # commit de referencia del oráculo: { commit, purpose }
 ├─ packages/
-│  ├─ cli/            # el CLI de TypeScript congelado (delegación y plataformas sin binario)
+│  ├─ cli/            # el CLI de TypeScript congelado (referencia del oráculo y suites de artefactos; no se publica)
 │  ├─ core/           # @navori/core — managed assets (agentes, skills, presets, hooks)
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -277,36 +277,24 @@ donde verlo antes — o sea, CI no valida el árbol del release hasta que ya ate
    Los tags de releases anteriores al flujo `dev` → `main` apuntan al commit `chore(release)` directo,
    como `v0.8.2` → `285fa51` y `v0.8.3` → `6f32a00`.
 8. En `main`, tras el merge, publica desde los artefactos del run de `rust-release.yml` del commit
-   del release (`navori-<platform>`, `navori-legacy`, `npm-packages`), no desde `packages/cli`
+   del release (`navori-<platform>`, `npm-packages`), no desde `packages/cli`
    (antes `npm login`). Cada paquete sale con `--tag next`, así que `npm i -g navori` no recibe nada
    a medias; `latest` se mueve solo al final, en este orden:
-   1. `node scripts/js/dist-assemble.mjs check-pin` imprime `packaging/legacy.json is complete`.
-   2. `navori-legacy`: reconstrúyelo con
-      `node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir>` (falla si la integrity no es
-      la del pin) y publícalo. `npm view navori-legacy@X.Y.Z dist.integrity` debe ser igual a la
-      `integrity` del pin.
-   3. Los cuatro paquetes de plataforma (`navori-darwin-arm64`, `navori-darwin-x64`,
-      `navori-linux-arm64`, `navori-linux-x64`) desde `npm-packages/`.
-   4. `npm view <paquete>@X.Y.Z version` para esos cinco. Si falta alguno, no se publica `navori`.
-   5. `navori`: `dist-assemble.mjs --out <dir> --pack` con un `--binary <platform>=<path>` por
-      plataforma baja `navori-legacy` de npm y lo verifica contra el pin; publica el tarball.
-   6. Prueba de humo en un directorio temporal: `npm i navori@next`; `npx navori --version` imprime
-      `X.Y.Z`, `npx navori doctor --json` responde con el CLI de TypeScript embebido y
-      `scripts/js/dist-legacy-smoke.mjs` pasa con el binario instalado y el tarball del legacy
-      bajado del registro.
-   7. `npm dist-tag add <paquete>@X.Y.Z latest` en el mismo orden (legacy, paquetes de plataforma,
+   1. `node scripts/js/dist-assemble.mjs check-release` imprime `release guards hold`.
+   2. Los cuatro paquetes de plataforma (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) desde `npm-packages/`.
+   3. `npm view <paquete>@X.Y.Z version` para esos cuatro. Si falta alguno, no se publica `navori`.
+   4. `navori`: `dist-assemble.mjs --out <dir> --pack` con un `--binary <platform>=<path>` por plataforma; publica el tarball.
+   5. Prueba de humo en un directorio temporal: `npm i navori@next`; `npx navori --version` imprime `X.Y.Z` y `npx navori doctor --json` responde.
+   6. `npm dist-tag add <paquete>@X.Y.Z latest` en el mismo orden (paquetes de plataforma, `navori` al final) y después `npm view navori version`.
       `navori` al final) y después `npm view navori version`.
 
-   Nunca `npm unpublish`. Si algo falla antes del paso 7, se corrige y se publica el siguiente patch.
-   Después del paso 7, `npm dist-tag add navori@<anterior> latest` devuelve a los usuarios a la
+   Nunca `npm unpublish`. Si algo falla antes del paso 6, se corrige y se publica el siguiente patch.
+   Después del paso 6, `npm dist-tag add navori@<anterior> latest` devuelve a los usuarios a la
    versión anterior y `npm deprecate` marca la rota. npm no permite republicar una versión: `navori`
-   fija la versión exacta de sus paquetes de plataforma y del legacy, así que uno roto obliga a
+   fija la versión exacta de sus paquetes de plataforma, así que uno roto obliga a
    publicar la siguiente versión de todo el conjunto.
 
-   `packaging/legacy.json` fija el CLI de TypeScript congelado (`navori-legacy`) que el paquete corre
-   para la delegación permanente y en plataformas sin binario. Se construye con
-   `dist-assemble.mjs legacy ... --write-pin` antes del corte y se publica primero en el paso 8; el
-   ensamblado verifica su `integrity`. Se cambia solo con una decisión explícita.
+   `packaging/legacy.json` contiene `{ commit, purpose }`: el commit de referencia del oráculo. El dueño mantiene la etiqueta `oracle-ref/0.13.1` sobre él. Se cambia solo con una decisión explícita.
 
 El footer del website imprime la versión importando el `package.json` del CLI
 (`apps/website/src/components/Footer.astro`), y `deploy-website.yml` vigila ese archivo en
