@@ -36,6 +36,7 @@ struct Cells {
     unquote_double: Lazy,
     execution: Lazy,
     assignment: Lazy,
+    subst_command: Lazy,
 }
 
 const EXECUTION: &str = concat!(
@@ -98,6 +99,7 @@ impl Rules {
             &c.unquote_double,
             &c.execution,
             &c.assignment,
+            &c.subst_command,
         ] {
             let _ = cell.set(Err("inert policy pattern: broken for a test".to_owned()));
         }
@@ -191,6 +193,15 @@ impl Rules {
 
     fn execution(&self) -> Result<&Regex, String> {
         self.re(&self.cells.execution, EXECUTION)
+    }
+
+    /// A substitution or `${` in command position (after optional `VAR=v`, optionally quoted):
+    /// the shell runs whatever it prints, so it counts as an execution (#2009).
+    fn subst_command(&self) -> Result<&Regex, String> {
+        self.re(
+            &self.cells.subst_command,
+            r#"(?m)(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*["']?(\$\(|\$\{|`)"#,
+        )
     }
 
     fn assignment(&self) -> Result<&Regex, String> {
@@ -327,6 +338,12 @@ pub fn live(cmd: &str, skeleton: &str, rules: &Rules) -> Result<String, String> 
 /// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
 pub fn executes(skeleton: &str, rules: &Rules) -> Result<bool, String> {
     let elided = sed(rules.flags()?, skeleton, "${1}${2} ''");
+    // The wrapper normalization below turns `$(echo bash)` into `$ echo bash`, so a substitution
+    // standing where the command goes is looked for before it.
+    let subst = rules.subst_command()?;
+    if elided.split('\n').any(|line| subst.is_match(line)) {
+        return Ok(true);
+    }
     let tell = sed(rules.command()?, &elided, "$1");
     let tell = sed(rules.backslash()?, &tell, " $1");
     let tell = sed(rules.wrappers()?, &tell, " ");
@@ -472,6 +489,7 @@ mod tests {
                 r.unquote_double(),
                 r.execution(),
                 r.assignment(),
+                r.subst_command(),
             ];
             for (i, regex) in regexes.iter().enumerate() {
                 assert!(

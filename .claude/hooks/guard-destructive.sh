@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:2f7ba51e42c53add9b480a48b08c9d4533e65379d207b81904ca18e358a16a0d impl=sha256:9779bccee44ee76253524aa326726bc8039f9b5d819ca8a6d66f192f2beebfd7
-# navori:managed start id="guard-destructive-base" hash="e17e10f7" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:62454f49ac15974389bfc5fb59780e3666d2407cba666f3d6d03c4ce105768cd impl=sha256:3e3d0e3e03d5ae74398949979d9b8d4ed6409c3ef35d7b0840453f9340f74675
+# navori:managed start id="guard-destructive-base" hash="f53eb982" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -1041,7 +1041,12 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # deciding whether to fall back to the whole command, i.e. to the pre-#462
 # behaviour — it never reaches the rules, so a quoted skip-flag is untouched.
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
+# A substitution (or `${`) where the command goes runs whatever it prints (`$(echo bash) <<EOF`).
+# The normalization below turns `$(` into `$ `, so it is probed on the raw skeleton first.
+_hd_subst='(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*["'"'"']?(\$\(|\$\{|`)'
+if printf '%s' "$skeleton" | grep -qE "$_hd_subst"; then
+  _hd_tell=1
+elif printf '%s' "$skeleton" | sed -E \
   -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
   -e "s/\\\\([A-Za-z])/ \1/g" \
   -e "s/[(){}]/ /g" \

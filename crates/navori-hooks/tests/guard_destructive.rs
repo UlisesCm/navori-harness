@@ -2001,6 +2001,11 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
         format!("bash <<'EOF'\ncp x {owned}\nEOF"),
         format!("echo \"$(date)\"; bash <<'EOF'\ncp x {owned}\nEOF"),
         "cat > CLAUDE.md <<'EOF'\n- don't\nEOF\necho \"$(date)\"".to_owned(),
+        // A substitution where the command goes is an interpreter in disguise.
+        format!("$(echo bash) <<'EOF'\ncp x {owned}\nEOF"),
+        format!("`echo bash` <<'EOF'\ncp x {owned}\nEOF"),
+        format!("\"$(which bash)\" <<'EOF'\ncp x {owned}\nEOF"),
+        format!("a=b $(echo sh) <<'EOF'\ncp x {owned}\nEOF"),
     ];
     let nested = format!("echo $(cp x {owned})");
     blocked.push(nested.clone());

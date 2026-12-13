@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:bf6212e0ed870f39cee2a399c1529c822cfe20f06e71e489d808fba5de2c46b7 impl=sha256:4c15b5a68078c768e9a11ab14c5c1cf6256505d682b8e25d35ab04dd1db5c3ea
+# navori:native-hook v=1 file=sha256:54644e6c6558d59e5db90b40c1b016dc64f63823a81772e9b6b26d0d7c5d579a impl=sha256:4cd4f0f4bf30944572b80bce48ef656a4a1ca97579d9c32322e04c5c7de3525d
 # navori:managed start id="plan-gate-base" hash="aaad81ca" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start

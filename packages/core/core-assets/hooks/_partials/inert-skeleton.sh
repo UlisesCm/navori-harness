@@ -285,7 +285,12 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # deciding whether to fall back to the whole command, i.e. to the pre-#462
 # behaviour — it never reaches the rules, so a quoted skip-flag is untouched.
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
+# A substitution (or `${`) where the command goes runs whatever it prints (`$(echo bash) <<EOF`).
+# The normalization below turns `$(` into `$ `, so it is probed on the raw skeleton first.
+_hd_subst='(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*["'"'"']?(\$\(|\$\{|`)'
+if printf '%s' "$skeleton" | grep -qE "$_hd_subst"; then
+  _hd_tell=1
+elif printf '%s' "$skeleton" | sed -E \
   -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
   -e "s/\\\\([A-Za-z])/ \1/g" \
   -e "s/[(){}]/ /g" \
