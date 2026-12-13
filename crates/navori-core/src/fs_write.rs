@@ -167,7 +167,7 @@ impl OpenWrite for OpenOptions {
 ///
 /// # Errors
 /// As `OpenOptions::open` with `create_new`.
-pub fn create_new_transient<P: AsRef<Path>>(path: P) -> io::Result<File> {
+pub(crate) fn create_new_transient<P: AsRef<Path>>(path: P) -> io::Result<File> {
     OpenOptions::new().write(true).create_new(true).open(path)
 }
 
@@ -175,7 +175,7 @@ pub fn create_new_transient<P: AsRef<Path>>(path: P) -> io::Result<File> {
 ///
 /// # Errors
 /// As `std::fs::remove_file`.
-pub fn remove_transient<P: AsRef<Path>>(path: P) -> io::Result<()> {
+pub(crate) fn remove_transient<P: AsRef<Path>>(path: P) -> io::Result<()> {
     std::fs::remove_file(path)
 }
 
@@ -183,7 +183,7 @@ pub fn remove_transient<P: AsRef<Path>>(path: P) -> io::Result<()> {
 ///
 /// # Errors
 /// As `std::fs::rename`.
-pub fn rename_transient<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+pub(crate) fn rename_transient<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
