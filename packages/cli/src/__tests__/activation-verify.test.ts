@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -153,4 +162,61 @@ describe("activation-verify", () => {
     // --version plus two engines × two calls at 1 s each, not runs × the timeout or the sleep.
     expect(ms).toBeLessThan(15_000);
   }, 30_000);
+});
+
+interface Answering {
+  file: string | null;
+  viaLauncher: boolean;
+}
+const { answeringBinary } = (await import(script)) as {
+  answeringBinary: (entry: string) => Answering;
+};
+
+/** The platform package the npm launcher looks for on this host (`launcher.js` platformPackage). */
+const PLATFORM_PACKAGE = `navori-${process.platform}-${process.arch}`;
+
+/**
+ * An npm-installed `navori` whose postinstall did not run (pnpm, --ignore-scripts): the real
+ * launcher and bin script from `packaging/npm`, linked from `node_modules/.bin`, plus the platform
+ * package's binary when `withBinary`.
+ */
+function npmInstall(withBinary: boolean): { entry: string; binary: string } {
+  const base = mkdtempSync(join(tmpdir(), "activation-verify-npm-"));
+  roots.push(base);
+  const modules = join(base, "node_modules");
+  const pkg = join(modules, "navori");
+  mkdirSync(join(pkg, "bin"), { recursive: true });
+  mkdirSync(join(pkg, "lib"), { recursive: true });
+  copyFileSync(
+    join(repo, "packaging", "npm", "bin", "navori-rust"),
+    join(pkg, "bin", "navori-rust"),
+  );
+  copyFileSync(
+    join(repo, "packaging", "npm", "lib", "launcher.js"),
+    join(pkg, "lib", "launcher.js"),
+  );
+  const binary = join(modules, PLATFORM_PACKAGE, "bin", "navori");
+  if (withBinary) write(binary, `#!/bin/sh\n: '${MANIFEST}'\n`, 0o755);
+  mkdirSync(join(modules, ".bin"), { recursive: true });
+  const entry = join(modules, ".bin", "navori-rust");
+  symlinkSync(join("..", "navori", "bin", "navori-rust"), entry);
+  return { entry, binary };
+}
+
+describe("activation-verify: el binario que responde como navori-rust", () => {
+  it("con el binario en el PATH, revisa ese archivo", () => {
+    const { bin } = fixture("exit 0");
+    const entry = join(bin, "navori-rust");
+    expect(answeringBinary(entry)).toEqual({ file: realpathSync(entry), viaLauncher: false });
+  });
+
+  it("con el launcher de npm en el PATH (pnpm, --ignore-scripts), revisa el binario del paquete de plataforma", () => {
+    const { entry, binary } = npmInstall(true);
+    expect(answeringBinary(entry)).toEqual({ file: realpathSync(binary), viaLauncher: true });
+  });
+
+  it("con el launcher de npm y sin paquete de plataforma, no hay binario que revisar", () => {
+    const { entry } = npmInstall(false);
+    expect(answeringBinary(entry)).toEqual({ file: null, viaLauncher: true });
+  });
 });
