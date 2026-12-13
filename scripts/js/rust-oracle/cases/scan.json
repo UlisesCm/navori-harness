@@ -60,14 +60,14 @@
       "native": true
     },
     {
-      "id": "scan:new-without-yes-delegates",
+      "id": "scan:new-without-yes",
       "fixture": "monorepo",
       "files": { "apps/admin/package.json": "{\"name\":\"admin\"}\n" },
       "stdin": "",
       "args": ["scan"]
     },
     {
-      "id": "scan:python-workspace-delegates",
+      "id": "scan:python-workspace",
       "fixture": "monorepo",
       "files": { "apps/py/package.json": "{\"name\":\"py\"}\n", "apps/py/pyproject.toml": "[project]\nname = \"py\"\n" },
       "args": ["scan", "--yes"]

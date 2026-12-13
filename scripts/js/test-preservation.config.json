@@ -1943,5 +1943,132 @@
         "R16"
       ]
     }
+  ],
+  "retiredOracleCases": [
+    {
+      "id": "all:invalid-config-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "init-delegates:husky-file",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-extra-positional-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-invalid-reference-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-missing-opening-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-source-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:classify-draft-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-locked-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-bad-history-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-escalation-record-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-incomplete-history-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-locked-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-repeated-decision-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "render-delegates:no-config",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "spec-bad-config:check-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:accept-new-files-keep-mine",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:bulk-conflict",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:prose-accept-new-files",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:prose-accept-new-files-json",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "tools:rust-shadow-no-command-delegates",
+      "disposition": "obsolete",
+      "reason": "legacy-cut: the `tools rust-shadow` command and the shadow mode it drove are deleted with the TS delegation; nothing is left to check."
+    }
   ]
 }

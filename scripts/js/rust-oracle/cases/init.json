@@ -61,7 +61,6 @@
     { "id": "init:full-monorepo-git", "fixture": "init-monorepo", "files": { ".git/hooks/.keep": "" }, "args": ["init", "--full"], "native": true },
     { "id": "init:full-monorepo-lang-en", "fixture": "init-monorepo", "args": ["init", "--full", "--lang", "en"], "native": true },
     { "id": "init:monorepo-scan-yes-coexist", "fixture": "init-monorepo", "files": { ".claude/agents/mia.md": "# Mia\n\nHand-made agent.\n", "CLAUDE.md": "# Mine\n\nMy notes.\n" }, "args": ["init", "--yes", "--scan-monorepo"], "native": true },
-    { "id": "init-delegates:husky-file", "fixture": "init-node-foreign", "files": { ".husky": "not a directory\n" }, "args": ["init", "--full"] },
     { "id": "init:conflict-markers", "fixture": "init-python", "files": { "CLAUDE.md": "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch\n" }, "args": ["init", "--yes"] },
     { "id": "init:corrupt-registry", "fixture": "init-python", "setup": [{ "write": ".navori/registry.json", "in": "home", "content": "{not json" }], "args": ["init", "--yes"] }
   ]

@@ -588,7 +588,6 @@ export function hermeticEnv(work, tsCli, binDir) {
     NODE_NO_WARNINGS: "1",
     NAVORI_NO_UPDATE_NOTIFIER: "1",
     NO_COLOR: "1",
-    NAVORI_TS_CLI: tsCli,
     TZ: "UTC",
     LC_ALL: "C",
   };

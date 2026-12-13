@@ -191,10 +191,10 @@
       "args": ["status", "--json"],
       "native": true
     },
-    { "id": "status:native-hooks-delegates", "fixture": "self-hosted", "args": ["status"] },
+    { "id": "status:native-hooks", "fixture": "self-hosted", "args": ["status"] },
     { "id": "status:monorepo-json", "fixture": "monorepo", "args": ["status", "--json"], "native": true },
     {
-      "id": "status:codex-dir-delegates",
+      "id": "status:codex-dir",
       "fixture": "codex",
       "setup": [["render", "--apply"]],
       "args": ["status"],

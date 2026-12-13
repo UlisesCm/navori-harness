@@ -29,6 +29,7 @@ interface Preservation {
     notes?: string[];
   }) => string[];
   parseNameStatus: (output: string) => { modified: string[]; deleted: string[] };
+  retiredOracleViolations: (entries: unknown[], liveIds: Set<string> | null) => string[];
   baseSuiteLists: (readBase: (path: string) => string | null) => string[] | null;
   compareLiteralBaseline: (input: {
     baseline: { positive?: unknown[]; negative?: unknown[] };
@@ -49,8 +50,14 @@ const SCRIPT = resolve(
   "check-test-preservation.mjs",
 );
 // Loaded by computed URL: a static import would pull the root script under this package's rootDir.
-const { compareFile, compareLiteralBaseline, checkPreservation, parseNameStatus, baseSuiteLists } =
-  (await import(pathToFileURL(SCRIPT).href)) as Preservation;
+const {
+  compareFile,
+  compareLiteralBaseline,
+  checkPreservation,
+  parseNameStatus,
+  baseSuiteLists,
+  retiredOracleViolations,
+} = (await import(pathToFileURL(SCRIPT).href)) as Preservation;
 
 const BASE = [
   "// Covers: R1, R2",
@@ -379,5 +386,22 @@ describe("check-test-preservation", () => {
         "cannot read the CI suite lists at the merge-base",
       );
     });
+  });
+});
+
+describe("retiredOracleCases", () => {
+  it("wants an id, a disposition and a reason, and no retired id left in the cases", () => {
+    const ok = { id: "a:b", disposition: "unmodeled-stop", reason: "the TS rejected it" };
+    expect(retiredOracleViolations([ok], new Set(["other"]))).toEqual([]);
+    expect(retiredOracleViolations([ok], new Set(["a:b"]))).toEqual([
+      "retiredOracleCases[0]: a:b is retired but still an oracle case",
+    ]);
+    expect(
+      retiredOracleViolations([{ id: "x", disposition: "nope", reason: " " }, ok, ok], null),
+    ).toEqual([
+      "retiredOracleCases[0]: x needs a disposition (unmodeled-stop | obsolete | modeled)",
+      "retiredOracleCases[0]: x has no reason",
+      "retiredOracleCases[2]: a:b is declared twice",
+    ]);
   });
 });
