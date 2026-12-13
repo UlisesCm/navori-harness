@@ -714,6 +714,50 @@ describe("rust oracle", () => {
     expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
+  describe("máscara node-stack (pila V8 de una excepción no capturada)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stderr" as const, mask: ["node-stack"] };
+    const stack =
+      "Error: Pi resource parent is a symlink: .pi\n    at preparePiEngine (file:///w/dist/index.js:1:2)\n    at async main (file:///w/dist/index.js:3:4)\n\nNode.js v22.1.0\n";
+
+    it("quita solo las líneas `at` y el pie de Node en el lado TS", () => {
+      expect(oracle.maskSide(stack, "ts", ctx, where)).toBe(
+        "Error: Pi resource parent is a symlink: .pi\n",
+      );
+      expect(oracle.maskSide("Error: a\nsecond line\n", "ts", ctx, where)).toBe(
+        "Error: a\nsecond line\n",
+      );
+    });
+
+    it("no toca el lado Rust, ni stdout, y un mensaje distinto sigue siendo diferencia", () => {
+      expect(oracle.maskSide(stack, "rust", ctx, where)).toBe(stack);
+      expect(oracle.maskSide(stack, "ts", ctx, { ...where, stream: "stdout" })).toBe(stack);
+      const out = (
+        text: string,
+      ): { status: number; signal: null; stdout: Buffer; stderr: Buffer; trees: object } => ({
+        status: 1,
+        signal: null,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.from(text),
+        trees: {},
+      });
+      const same = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: Pi resource parent is a symlink: .pi\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(same).toEqual([]);
+      const other = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: another\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(other.map((d: { kind: string }) => d.kind)).toEqual(["stderr"]);
+    });
+  });
+
   // Covers: R8
   describe("máscara parse-error (mensaje de error de parseo JSON)", () => {
     const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };

@@ -196,6 +196,9 @@ export const RULES = [
  *   `@PARSE-ERROR@`. The label, the path or plugin id, every neighbouring line and the exit
  *   code stay compared. A message that spans lines leaves its tail visible, so a case whose
  *   corrupt file makes one fails instead of hiding it.
+ * - `node-stack`: the TS ends in an uncaught `Error` whose V8 stack names its own `dist/` files.
+ *   TS side, stderr only: the `    at ...` frame lines and a trailing `Node.js vX` footer are
+ *   removed, so the `Error: <message>` line (the user-facing text) is still compared with Rust.
  *
  * @param {string} text
  * @param {"ts" | "rust"} side
@@ -207,6 +210,7 @@ export const RULES = [
 export function maskSide(text, side, ctx, where) {
   if (side !== "rust" || ctx.selfCheck) {
     let out = text;
+    if (where.mask.includes("node-stack") && where.stream === "stderr") out = stripNodeStack(out);
     if (where.mask.includes("provenance") && where.stream === "stdout")
       out = replaceProvenance(out, ctx.tsCli);
     if (where.mask.includes("parse-error") && where.stream === "stdout")
@@ -225,6 +229,18 @@ export function maskSide(text, side, ctx, where) {
   if (where.mask.includes("version") && where.stream === "stdout")
     out = replaceVersion(out, ctx.rustVersion);
   return out;
+}
+
+/**
+ * Drops V8 stack frames (`    at ...`) and the `Node.js vX` footer (with the blank line before
+ * it) from an uncaught-exception stderr; every other line is kept.
+ *
+ * @param {string} text
+ */
+export function stripNodeStack(text) {
+  return text
+    .replace(/^ +at .*\n/gm, "")
+    .replace(/\n*^Node\.js v[^\n]*\n?/gm, "\n");
 }
 
 /** Placeholder for the runtime's JSON parse-error message (see the `parse-error` mask). */
