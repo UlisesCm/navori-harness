@@ -186,7 +186,6 @@ pub fn build_engram_policy_shell() -> Option<String> {
 mod tests {
     use super::*;
 
-    // Divergence: engram-retired-role-deny
     #[test]
     fn retired_role_gets_an_empty_arm_before_the_fallback() {
         let shell = build_engram_policy_shell().expect("bundled engram manifest");
