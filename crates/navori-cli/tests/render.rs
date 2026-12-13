@@ -671,6 +671,37 @@ fn disabling_pi_prunes_only_what_pi_ownership_says_is_navoris() -> TestResult {
     Ok(())
 }
 
+/// `preparePiEngine` refuses a Pi parent that is a symlink (dangling or not) before any engine
+/// writes: exit 1, empty stdout, the TS message on stderr, and the tree byte-identical, even
+/// with another engine in the same render.
+#[test]
+fn a_symlinked_pi_parent_is_refused_before_any_write() -> TestResult {
+    for (link, name) in [(".pi", ".pi"), (".pi/agents", ".pi/agents")] {
+        let world = LocalSkills::new("pi-parent-symlink", r#"["claude"]"#, "[]")?;
+        fs::write(
+            world.repo.join("navori.config.json"),
+            r#"{"name":"demo","preset":"custom","engines":["claude","pi"],"language":"en"}"#,
+        )?;
+        let target = world.repo.join("missing-pi");
+        let at = world.repo.join(link);
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&target, &at)?;
+        let before = snapshot(&world.repo)?;
+        let out = world.run(&["render", "--apply", "--json"])?;
+        assert_eq!(out.status.code(), Some(1), "{name}: {out:?}");
+        assert!(out.stdout.is_empty(), "{name}: {out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim_end(),
+            format!("Error: Pi resource parent is a symlink: {name}")
+        );
+        assert_eq!(snapshot(&world.repo)?, before, "{name}: tree untouched");
+        assert!(!target.exists(), "{name}: the link target stays missing");
+    }
+    Ok(())
+}
+
 /// `refreshRepoName`'s pre-check: only an entry for this very repo under another name rewrites
 /// the registry; an absent, foreign or malformed registry never does.
 // Covers: R47

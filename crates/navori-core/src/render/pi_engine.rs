@@ -896,6 +896,22 @@ fn keep_note(warnings: &mut Vec<String>, native: bool, rel: &str) {
     }
 }
 
+/// The Pi parent directories that `lstat` as symlinks are refused by `preparePiEngine` with
+/// `Pi resource parent is a symlink: <rel>`, before any write. Returns the first one, in the TS
+/// order; a path that cannot be read stays with [`plan_pi_engine`], which delegates.
+#[must_use]
+pub fn pi_symlinked_parent(view: &dyn RepoView) -> Option<&'static str> {
+    [
+        ".pi",
+        ".pi/extensions",
+        ".pi/agents",
+        ".pi/navori",
+        ".pi/navori/hooks",
+    ]
+    .into_iter()
+    .find(|rel| view.symlink(rel) == Some(true))
+}
+
 /// `preparePiEngine(...)` then `finalize()`, with `owned_paths` the sealed target inventory.
 ///
 /// # Errors

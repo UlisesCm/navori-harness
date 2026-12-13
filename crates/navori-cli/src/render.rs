@@ -579,8 +579,23 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             .map_or(WorkspaceMode::Full, WorkspaceMode::Only),
         ..RenderOptions::default()
     };
-    let Ok(preview) = plan_render(&DiskView(&cwd), &admitted.config, &cwd, &options) else {
-        return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
+    let preview = match run_render(&DiskView(&cwd), &admitted.config, &cwd, &options, None) {
+        Ok(preview) => preview,
+        // A refusal the TS throws while planning (nothing written yet): it prints the intro,
+        // then escapes citty as an `Error`.
+        Err(RenderError::Thrown(message)) => {
+            if !json {
+                let intro = Clack::from_env().intro("navori render");
+                let _ = std::io::stdout().write_all(
+                    crate::clack::paint(&intro, crate::clack::stdout_colors()).as_bytes(),
+                );
+            }
+            let _ = writeln!(std::io::stderr(), "Error: {message}");
+            return Outcome::Exit(ExitCode::FAILURE);
+        }
+        Err(_) => {
+            return Outcome::Unmodeled(delegate_cause(&cwd, &admitted.config, CauseId::Render));
+        }
     };
     let mut stderr = String::new();
     for _ in 0..2 {

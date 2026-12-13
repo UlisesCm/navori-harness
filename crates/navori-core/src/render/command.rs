@@ -56,7 +56,9 @@ use crate::render::native_hooks::embedded_native_hooks;
 use crate::render::nested_gitignore::{
     EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
 };
-use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
+use crate::render::pi_engine::{
+    PiEngineInput, PiEnginePlan, pi_observed, pi_seal, pi_symlinked_parent, plan_pi_engine,
+};
 use crate::render::plugins::{LoadedPlugin, load_enabled_plugins};
 use crate::render::presets::{AssetRoot, load_preset};
 use crate::render::prose::{
@@ -929,6 +931,11 @@ pub fn plan_target(
     // Pi classifies its resources with its own validators, and a vetoed generation excludes its
     // new files from the shared seal.
     let (pi_classified, pi_excluded) = if has_pi {
+        if let Some(rel) = pi_symlinked_parent(view) {
+            return Err(RenderError::Thrown(format!(
+                "Pi resource parent is a symlink: {rel}"
+            )));
+        }
         pi_observed(view, &pi_input).map_err(|_| RenderError::Delegate)?
     } else {
         (Vec::new(), Vec::new())
