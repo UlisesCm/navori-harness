@@ -1231,7 +1231,10 @@ describe("rust oracle", () => {
       readFileSync(resolve(here, "fixtures", "cli-surface.golden.json"), "utf8"),
     ) as { cases: Array<{ args: string[] }> };
     const surface = cases.filter((c) => c.id.startsWith("surface:"));
-    expect(surface.map((c) => c.args)).toEqual(golden.cases.map((c) => c.args));
+    // minus the entries retired in `retiredOracleCases` (the TS rejects them, Rust stops unmodeled)
+    expect(surface.map((c) => c.args)).toEqual(
+      golden.cases.filter((c) => c.args.join("_") !== "no-such-command").map((c) => c.args),
+    );
     // natively ported commands mask the Rust version; delegated ones mask nothing
     expect(surface.find((c) => c.id === "surface:--version")?.mask).toEqual(["version"]);
     expect(surface.find((c) => c.id === "surface:init_--help")?.mask).toBeUndefined();

@@ -76,6 +76,9 @@ export const SURFACE_GOLDEN = join(
   "cli-surface.golden.json",
 );
 export const MANIFEST_PATH = join(REPO_ROOT, "crates", "ported.json");
+
+/** The preservation config: its `retiredOracleCases` are never run. */
+const RETIRED_CONFIG = join(REPO_ROOT, "scripts", "js", "test-preservation.config.json");
 const DEV_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
 const DEV_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
 const CARGO_TOML = join(REPO_ROOT, "Cargo.toml");
@@ -1138,7 +1141,7 @@ export function readAreaCases(dir) {
  * Cases to run: the hand-written ones plus one per entry of the CLI surface golden. A surface case
  * the manifest selects natively masks the Rust version (see {@link maskSide}).
  *
- * @param {{ casesDir?: string, goldenPath?: string, manifestPath?: string }} [paths]
+ * @param {{ casesDir?: string, goldenPath?: string, manifestPath?: string, retiredPath?: string }} [paths]
  * @returns {OracleCase[]}
  */
 export function loadCases(paths = {}) {
@@ -1152,12 +1155,17 @@ export function loadCases(paths = {}) {
     ...(selectsNative(manifest, c.args) ? { mask: ["version"] } : {}),
   }));
   const cliVersion = JSON.parse(readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8")).version;
+  const retired = new Set(
+    (JSON.parse(readFileSync(paths.retiredPath ?? RETIRED_CONFIG, "utf8")).retiredOracleCases ?? []).map(
+      (entry) => entry.id,
+    ),
+  );
   return [
     ...handWritten,
     ...surface,
     ...repoSpecCases(),
     ...antiRollbackCases(cliVersion),
-  ];
+  ].filter((c) => !retired.has(c.id));
 }
 
 /** `version` of the workspace package in the root `Cargo.toml`. */
