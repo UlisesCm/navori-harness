@@ -318,6 +318,24 @@ pub fn live(cmd: &str, skeleton: &str, rules: &Rules) -> Result<String, String> 
     )
 }
 
+/// The execution tell of [`live`] alone: whether a segment of the skeleton starts with an
+/// interpreter or a path, i.e. runs what a heredoc body or a script wrote. Rule 6d reads the
+/// skeleton instead of the whole command only when this is false (#2009): a body fed to
+/// `bash` must stay visible to it.
+///
+/// # Errors
+/// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
+pub fn executes(skeleton: &str, rules: &Rules) -> Result<bool, String> {
+    let elided = sed(rules.flags()?, skeleton, "${1}${2} ''");
+    let tell = sed(rules.command()?, &elided, "$1");
+    let tell = sed(rules.backslash()?, &tell, " $1");
+    let tell = sed(rules.wrappers()?, &tell, " ");
+    let tell = sed(rules.unquote_single()?, &tell, "$1");
+    let tell = sed(rules.unquote_double()?, &tell, "$1");
+    let execution = rules.execution()?;
+    Ok(tell.split('\n').any(|line| execution.is_match(line)))
+}
+
 /// `scan` of `navori_inert_segments`: continuations joined, `command `, `\x` and `(` neutralized.
 ///
 /// # Errors

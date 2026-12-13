@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:17d052baa5067a5444a2c94fb8f613144e4f6d0fb16f13cec8907e19749ab503 impl=sha256:cb04f3d7cd31c64c8e08de816d6b6c8d6cfe648221517bf0ded1c56702474450
-# navori:managed start id="subagent-no-background-base" hash="378cacb2" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:42158b8c6872f904a620894aa37459abf1fe7734b3d0a2716d2fb86d78eb7301 impl=sha256:e259a2be3c2373575c86629476c61e80db07adc4e38aff202efac4f48682c0fe
+# navori:managed start id="subagent-no-background-base" hash="110b5049" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -578,6 +578,7 @@ fi
 # of the invocation (`git commit -m "" --no-verify` is still a skip-flag), and
 # `--body-file` is untouched: `([[:space:]]+|=)` can't match its `-`.
 _hd_flags='-m|--message|--body|--title|--description|--notes'
+_hd_raw="$skeleton"
 skeleton=$(printf '%s' "$skeleton" | sed -E \
   -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
   -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
@@ -614,15 +615,25 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # command position. Unquoting is safe HERE and not below: its only effect is
 # deciding whether to fall back to the whole command, i.e. to the pre-#462
 # behaviour — it never reaches the rules, so a quoted skip-flag is untouched.
-if [ "$_hd_whole" = 1 ] || printf '%s' "$skeleton" | sed -E \
+_hd_tell=0
+if printf '%s' "$skeleton" | sed -E \
   -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
   -e "s/\\\\([A-Za-z])/ \1/g" \
   -e "s/[(){}]/ /g" \
   -e "s/'([^']*)'/\1/g" \
   -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+  _hd_tell=1
+fi
+if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
   live="$cmd"
+  # Rule 6d reads the command with its inert heredoc bodies elided, flag values kept (#2009):
+  # a body is data, and an apostrophe in it is not a quote the copy walk may pair. Only when
+  # nothing in the command runs an interpreter or a path (the tell): a body fed to `bash` is
+  # what it runs, so that case keeps the whole command.
+  if [ "$_hd_tell" = 1 ]; then live_copy="$cmd"; else live_copy="$_hd_raw"; fi
 else
   live="$skeleton"
+  live_copy="$live"
 fi
 }
 

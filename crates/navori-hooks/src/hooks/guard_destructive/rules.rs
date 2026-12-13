@@ -786,14 +786,23 @@ pub(super) fn evaluate(
         }
     }
     // 6d. Copy/move/install/link onto exact render-owned paths.
-    if rendered.owned_paths != "-" && copy_dest_possible(&live) {
+    // When `live` fell back to the whole command only because of a substitution, the walk reads
+    // the skeleton instead (inert heredoc bodies elided): a body's apostrophe is data, not a
+    // quote to pair (#2009). Substitutions and flag values stay in it; a command that also
+    // runs an interpreter or a path keeps the whole text, as a body may be what it runs.
+    let copy_text = if live == cmd && !inert::executes(&skeleton, rules)? {
+        &skeleton
+    } else {
+        &live
+    };
+    if rendered.owned_paths != "-" && copy_dest_possible(copy_text) {
         let inputs = Inputs {
             root: project.get(),
             cwd: &host.cwd,
             pwd: &host.pwd,
             owned: &rendered.owned_paths,
         };
-        match copy_dest::verdict(&live, &inputs) {
+        match copy_dest::verdict(copy_text, &inputs) {
             CopyDest::Safe => {}
             // Same verdict and reason, honest message and route: the quoting was unreadable.
             CopyDest::Unparsed => {
