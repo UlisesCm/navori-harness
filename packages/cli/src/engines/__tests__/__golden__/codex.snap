@@ -2991,6 +2991,7 @@ nv_engram_allowed() {
     auditor) printf '%s\n' 'mem_get_observation' 'mem_save' 'mem_search' ;;
     scribe) : ;;
     architect) : ;;
+    publisher) : ;;
     *) printf '%s\n' 'mem_get_observation' 'mem_search' ;;
   esac
 }
