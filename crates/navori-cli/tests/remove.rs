@@ -1,6 +1,11 @@
 //! Native `remove` (spec 0058 T30, R48; spec 0067 M2): native with or without `--yes`; without
 //! it the run asks natively.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::ffi::OsString;
@@ -145,7 +150,6 @@ impl Fixture {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", &self.home)
             .env("NAVORI_BACKUP_ROOT", &self.backups)
-            .env("NAVORI_TS_CLI", &self.decoy)
             .env("MARKER", &self.marker)
             .envs(env.iter().copied())
             .stdin(Stdio::null())

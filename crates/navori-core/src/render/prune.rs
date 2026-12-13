@@ -6,8 +6,8 @@
 //! Deletes and rewrites go through [`crate::commit::commit_writes`]; the only second mutation is
 //! the empty-directory sweep, which goes through [`Fs::remove_empty_dir`].
 //!
-//! Delegated: a file under `.pi/` (judged by Pi's own validators in the TS, `applyPiOwnership`)
-//! and an entry whose name is not UTF-8 (Node would stringify it lossily).
+//! A file under `.pi/` is re-judged by Pi's own validators afterwards (`applyPiOwnership`, spec
+//! 0047 R11). An entry whose name is not UTF-8 is delegated (Node would stringify it lossily).
 
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
@@ -16,6 +16,10 @@ use crate::fs::Fs;
 use crate::js_json::JsValue;
 use crate::render::collect::{DiskView, PendingWrite};
 use crate::render::nested_gitignore::should_have_nested_gitignore;
+use crate::render::pi_owned::{
+    owns_pi_agent, owns_pi_manifest, owns_pi_orchestrator, owns_pi_source,
+};
+use crate::render::pi_roles::is_pi_rendered_role;
 use crate::render::removable::{
     KeepReason, RetireDecision, navori_authorship, retire_decision_of, strip_write,
 };
@@ -119,9 +123,6 @@ impl Walk<'_> {
     }
 
     fn visit_file(&mut self, rel: &str, abs: &Path) -> Result<(), PruneDelegate> {
-        if rel.starts_with(".pi/") {
-            return Err(PruneDelegate);
-        }
         if let Some(reason) = (self.keep_rule)(abs) {
             self.keep(rel, reason);
             return Ok(());
@@ -141,12 +142,128 @@ impl Walk<'_> {
     }
 }
 
+/// `isPiShellScript`: a Pi hook or script, marker-managed shell rather than a whole-file owned one.
+fn is_pi_shell_script(rel: &str) -> bool {
+    let Some(rest) = rel.strip_prefix(".pi/navori/") else {
+        return false;
+    };
+    let Some(stem) = rest.strip_suffix(".sh") else {
+        return false;
+    };
+    if let Some(name) = stem.strip_prefix("hooks/") {
+        return !name.is_empty()
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+    }
+    stem.strip_prefix("scripts/").is_some_and(|name| {
+        name.bytes()
+            .next()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-'))
+    })
+}
+
+/// `piOwnershipVerdict`: `None` for ours, else why the file stays.
+fn pi_verdict(cwd: &Path, rel: &str) -> Option<KeepReason> {
+    let path = cwd.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&path) else {
+        return Some(KeepReason::Foreign);
+    };
+    if !meta.is_file() {
+        return Some(KeepReason::Foreign);
+    }
+    if is_pi_shell_script(rel) {
+        return match navori_authorship(&DiskView(cwd), rel, None, true) {
+            crate::render::removable::Authorship::Ours => None,
+            crate::render::removable::Authorship::Foreign => Some(KeepReason::Foreign),
+            _ => Some(KeepReason::Modified),
+        };
+    }
+    let Ok(bytes) = std::fs::read(&path) else {
+        return Some(KeepReason::Foreign);
+    };
+    let content = String::from_utf8_lossy(&bytes);
+    let agent = rel
+        .strip_prefix(".pi/agents/")
+        .and_then(|name| name.strip_suffix(".md"))
+        .filter(|name| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+        });
+    let owned = match rel {
+        ".pi/navori.json" => owns_pi_manifest(&content),
+        ".pi/extensions/navori.ts" => owns_pi_source(&content),
+        ".pi/navori/orchestrator.md" => owns_pi_orchestrator(&content),
+        _ => agent.is_some_and(|name| is_pi_rendered_role(name) && owns_pi_agent(&content, name)),
+    };
+    if owned {
+        return None;
+    }
+    let claims = content.contains("navori:managed-file id=\"pi-") || pi_runtime_claim(&content);
+    Some(if claims {
+        KeepReason::Modified
+    } else {
+        KeepReason::Foreign
+    })
+}
+
+/// `/"_navori"\s*:\s*{\s*"id": "pi-runtime"/`.
+fn pi_runtime_claim(content: &str) -> bool {
+    static CLAIM: std::sync::LazyLock<Option<regex::Regex>> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#""_navori"\s*:\s*\{\s*"id": "pi-runtime""#).ok()
+    });
+    CLAIM.as_ref().is_some_and(|re| re.is_match(content))
+}
+
+/// `applyPiOwnership`: for `.pi/` only, Pi's verdict replaces the generic one (symlinks and
+/// ephemerals keep theirs). A Pi shell script is cut around the user's text when still ours; any
+/// other mixed `.pi` file stays whole.
+fn apply_pi_ownership(cwd: &Path, plan: PrunePlan) -> PrunePlan {
+    let is_pi = |rel: &str| rel.starts_with(".pi/");
+    let mut out = PrunePlan::default();
+    for (rel, content) in plan.strip {
+        if !is_pi(&rel) {
+            out.strip.push((rel, content));
+        } else if !is_pi_shell_script(&rel) {
+            out.keep.push((rel, KeepReason::Modified));
+        } else if let Some(reason) = pi_verdict(cwd, &rel) {
+            out.keep.push((rel, reason));
+        } else {
+            out.strip.push((rel, content));
+        }
+    }
+    for rel in plan.remove {
+        if !is_pi(&rel) {
+            out.remove.push(rel);
+        } else if let Some(reason) = pi_verdict(cwd, &rel) {
+            out.keep.push((rel, reason));
+        } else {
+            out.remove.push(rel);
+        }
+    }
+    for (rel, reason) in plan.keep {
+        let rejudge = is_pi(&rel)
+            && !is_pi_shell_script(&rel)
+            && matches!(reason, KeepReason::Foreign | KeepReason::Modified);
+        if !rejudge {
+            out.keep.push((rel, reason));
+        } else if let Some(reason) = pi_verdict(cwd, &rel) {
+            out.keep.push((rel, reason));
+        } else {
+            out.remove.push(rel);
+        }
+    }
+    out
+}
+
 /// `planOrphanRemoval(cwd, paths, config, skip, keepRule)`: what `render --prune` may delete out
 /// of the orphaned outputs of a disabled engine, file by file. `skip` are the ephemeral harness
 /// paths (a trailing `/` is dropped); the walk never descends into them.
 ///
 /// # Errors
-/// [`PruneDelegate`] for a `.pi/**` file or a non-UTF-8 entry name.
+/// [`PruneDelegate`] for a non-UTF-8 entry name.
 pub fn plan_orphan_removal(
     cwd: &Path,
     paths: &[String],
@@ -168,7 +285,7 @@ pub fn plan_orphan_removal(
     for path in paths {
         walk.visit(path, 0)?;
     }
-    Ok(walk.plan)
+    Ok(apply_pi_ownership(cwd, walk.plan))
 }
 
 /// The `--prune` verdict of `runRenderCore`: the plan with the nested `.gitignore` of an engine
@@ -314,10 +431,89 @@ mod tests {
     }
 
     #[test]
-    fn pi_files_and_non_utf8_names_delegate() {
+    fn a_pi_file_is_judged_by_pi_ownership_not_the_generic_markers() {
+        let dir = fixture("pi-verdicts");
+        // Ours: the extension carries Pi's own header; deleting it is the point of the prune.
+        write(
+            &dir,
+            ".pi/extensions/navori.ts",
+            &crate::render::pi_owned::serialize_pi_source("export {};\n"),
+        );
+        // Claims navori but fails Pi's validators: edited, kept.
+        write(
+            &dir,
+            ".pi/navori/orchestrator.md",
+            "<!-- navori:managed-file id=\"pi-orchestrator\" -->\nedited\n",
+        );
+        // Carries nothing of navori's: foreign, kept, even with a generic marker inside.
+        write(&dir, ".pi/settings.json", "{\"theme\":\"dark\"}");
+        write(
+            &dir,
+            ".pi/notes.txt",
+            "# navori:managed start id=\"x\" hash=\"0\"\n# navori:managed end id=\"x\"\n",
+        );
+        let plan = plan(&dir, &[".pi"], &["claude"]).expect("plan");
+        assert_eq!(plan.remove, [".pi/extensions/navori.ts"]);
+        assert!(plan.strip.is_empty());
+        let kept: std::collections::BTreeMap<_, _> = plan.keep.iter().cloned().collect();
+        assert_eq!(
+            kept.get(".pi/navori/orchestrator.md"),
+            Some(&KeepReason::Modified)
+        );
+        assert_eq!(kept.get(".pi/settings.json"), Some(&KeepReason::Foreign));
+        assert_eq!(kept.get(".pi/notes.txt"), Some(&KeepReason::Foreign));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_pi_symlink_keeps_its_generic_verdict_and_a_pi_script_is_judged_by_authorship() {
+        let dir = fixture("pi-links");
+        write(&dir, "elsewhere/a.ts", "x");
+        std::fs::create_dir_all(dir.join(".pi/extensions")).expect("mkdir");
+        std::os::unix::fs::symlink(
+            dir.join("elsewhere/a.ts"),
+            dir.join(".pi/extensions/navori.ts"),
+        )
+        .expect("link");
+        // A hook that is the user's own text, no navori block: foreign, never stripped.
+        write(&dir, ".pi/navori/hooks/mine.sh", "#!/bin/sh\necho mine\n");
+        let plan = plan(&dir, &[".pi"], &["claude"]).expect("plan");
+        assert!(plan.remove.is_empty() && plan.strip.is_empty());
+        let kept: std::collections::BTreeMap<_, _> = plan.keep.iter().cloned().collect();
+        assert_eq!(
+            kept.get(".pi/extensions/navori.ts"),
+            Some(&KeepReason::Symlink)
+        );
+        assert_eq!(
+            kept.get(".pi/navori/hooks/mine.sh"),
+            Some(&KeepReason::Foreign)
+        );
+        assert!(std::fs::read_to_string(dir.join("elsewhere/a.ts")).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pi_shell_script_paths_match_the_ts_pattern() {
+        for yes in [
+            ".pi/navori/hooks/guard-destructive.sh",
+            ".pi/navori/scripts/a_b/c-d.e.sh",
+        ] {
+            assert!(is_pi_shell_script(yes), "{yes}");
+        }
+        for no in [
+            ".pi/navori/hooks/Guard.sh",
+            ".pi/navori/hooks/a/b.sh",
+            ".pi/navori/scripts/.hidden.sh",
+            ".pi/navori/hooks/a.txt",
+            ".pi/hooks/a.sh",
+        ] {
+            assert!(!is_pi_shell_script(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn non_utf8_names_delegate() {
         let dir = fixture("delegate");
-        write(&dir, ".pi/x.json", "{}");
-        assert_eq!(plan(&dir, &[".pi"], &["claude"]), Err(PruneDelegate));
         let odd = dir.join(".cursor");
         std::fs::create_dir_all(&odd).expect("mkdir");
         // APFS rejects non-UTF-8 names; where the filesystem takes one, the walk delegates.

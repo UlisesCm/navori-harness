@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:f148de8a47c50552dfbd52df1a76119588725351353fb22d27e1857b9662ed75 impl=sha256:4b1938b439b581d1615393e70ad3bcd5c11273b528101258af2bd74aaeccc82c
+# navori:native-hook v=1 file=sha256:d5f06f4711bef79bcaa71cb63200a9c5bee1c6928f0b2fa54dceb142c1dd2103 impl=sha256:6c6d360c1584566f35d9a4a8db6d488bd94b52ddcb07e2b984473d67aecb4e7f
 # navori:managed start id="pii-egress-guard-base" hash="69ecf8f7" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start

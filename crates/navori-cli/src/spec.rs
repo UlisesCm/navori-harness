@@ -6,6 +6,7 @@
 //! read differently, a config `readConfig` rejects or this port does not model, or a file that is
 //! not UTF-8.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::process::ExitCode;
 
@@ -105,23 +106,23 @@ enum Row {
 /// `spec` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(run(call.args, Row::Group), CauseId::SpecGroup)
 }
 
 /// `spec classify`.
 #[must_use]
 pub fn run_classify(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Classify))
+    outcome(run(call.args, Row::Classify), CauseId::SpecClassify)
 }
 
 /// `spec check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(run(call.args, Row::Check), CauseId::SpecCheck)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
@@ -670,8 +671,18 @@ fn check_command(feature: &str, cwd: &str, json: bool) -> Option<Output> {
             one_page_check(&mut out, feature, cwd, &base.dir, json)?;
             return Some(out);
         }
-        // `readFileSync` of a directory or a special file throws or blocks: the TS's to answer.
-        Some(false) => return None,
+        // `readFileSync` of a directory throws EISDIR, uncaught: its message and exit 1. A special
+        // file blocks or reads differently: the TS's to answer.
+        Some(false) => {
+            let path = js_resolve(&[&base.dir, "spec.md"]);
+            if std::fs::metadata(&path).is_ok_and(|meta| meta.is_dir()) {
+                out.stderr
+                    .push_str("Error: EISDIR: illegal operation on a directory, read\n");
+                out.code = 1;
+                return Some(out);
+            }
+            return None;
+        }
         None => {}
     }
     let spec = match load_spec(&mut out, base, feature, cwd, json)? {
@@ -684,6 +695,10 @@ fn check_command(feature: &str, cwd: &str, json: bool) -> Option<Output> {
     };
     let result: SpecCheck =
         check::check(&spec.parsed, spec.thresholds, requirements.as_deref()).ok()?;
+    // A cut surrogate pair prints U+FFFD in text and `\ud83d` in JSON, which is not modeled.
+    if json && result.lone_surrogate {
+        return None;
+    }
     let where_ = |line: Option<usize>| {
         line.map_or_else(
             || spec.tasks_path.clone(),

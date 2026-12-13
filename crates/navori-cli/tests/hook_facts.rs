@@ -1,4 +1,9 @@
 //! Real prepared profiles/oracles and bounded collection, without registry or CLI hook wiring.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 use navori_cli::hook::{Invocation, Recorder, Snapshot};
 use navori_cli::hook_facts::{
     PROBE_EXTRA_MS_CAP, PROBE_EXTRA_MS_VAR, collect, command_v, prepare_guard_destructive,

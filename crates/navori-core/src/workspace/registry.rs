@@ -12,6 +12,26 @@ use std::time::Duration;
 
 use regex::Regex;
 
+thread_local! {
+    /// While set, [`list`] and [`load`] read a legacy `<name>.json` in place instead of stopping,
+    /// so a caller can decide everything BEFORE it moves the first file.
+    static PLANNING_LEGACY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` reading the legacy workspace layout as if [`migrate_legacy_all`] had already moved it,
+/// without touching the disk.
+pub fn planning_legacy<T>(f: impl FnOnce() -> T) -> T {
+    /// Restores the flag on drop, also when the closure panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PLANNING_LEGACY.set(self.0);
+        }
+    }
+    let _restore = Restore(PLANNING_LEGACY.replace(true));
+    f()
+}
+
 use crate::fs::Fs;
 use crate::js_json::{self, JsObject, JsValue};
 use crate::posix::{basename, dirname, js_trim, normalize};
@@ -136,11 +156,16 @@ pub fn list(env: &Env) -> Result<Vec<String>, Stop> {
         return Ok(Vec::new());
     }
     let entries = names(&root)?;
+    let mut legacy = Vec::new();
     for entry in &entries {
         if let Some(name) = entry.strip_suffix(".json")
             && kebab(name)
             && !root.join(name).join(MANIFEST_NAME).exists()
         {
+            if PLANNING_LEGACY.get() {
+                legacy.push(name.to_owned());
+                continue;
+            }
             return Err(Stop::Delegate("legacy workspace layout"));
         }
     }
@@ -151,6 +176,7 @@ pub fn list(env: &Env) -> Result<Vec<String>, Stop> {
             fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) && full.join(MANIFEST_NAME).exists()
         })
         .collect();
+    out.extend(legacy);
     // `Array.prototype.sort`: UTF-16 code units, which is byte order for the kebab names that load.
     out.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     Ok(out)
@@ -367,9 +393,13 @@ pub fn validate(value: &JsValue) -> Result<Option<Workspace>, Stop> {
 pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     let legacy = root(env)?.join(format!("{name}.json"));
     let dir = directory(env, name)?;
-    let path = dir.join(MANIFEST_NAME);
+    let mut path = dir.join(MANIFEST_NAME);
     if legacy.exists() && !path.exists() {
-        return Err(Stop::Delegate("legacy workspace layout"));
+        if !PLANNING_LEGACY.get() {
+            return Err(Stop::Delegate("legacy workspace layout"));
+        }
+        // Planning: read the manifest where the migration would move it from.
+        path = legacy;
     }
     if !path.exists() {
         return Ok(None);
@@ -377,7 +407,14 @@ pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     let bytes = fs::read(&path).map_err(|_| Stop::Throw)?;
     let text = String::from_utf8(bytes).map_err(|_| Stop::Delegate("workspace is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let parsed = js_json::parse(text).ok_or(Stop::Delegate("workspace JSON outside the model"))?;
+    // `JSON.parse` throws on invalid text: the TS's `loadWorkspace` throws, a caller skips it.
+    let parsed = match js_json::parse_checked(text) {
+        Ok(parsed) => parsed,
+        Err(js_json::ParseFailure::Invalid(_)) => return Err(Stop::Throw),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return Err(Stop::Delegate("workspace JSON outside the model"));
+        }
+    };
     validate(&parsed)?.map(Some).ok_or(Stop::Throw)
 }
 

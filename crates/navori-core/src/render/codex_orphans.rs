@@ -8,7 +8,7 @@
 //! workspace no longer holds.
 //!
 //! Not modeled, and delegated: a retired plugin's script still under `.codex/scripts/`
-//! (`retiredAssetKeepReason` needs the hook-source scan) and local skills.
+//! (`retiredAssetKeepReason` needs the hook-source scan).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -393,6 +393,7 @@ pub fn collect_codex_orphans_scoped(
         .iter()
         .map(|s| s.id.as_str())
         .chain(scope.hoisted.iter().map(|h| h.id.as_str()))
+        .chain(scope.local.iter().map(String::as_str))
         .map(|id| format!(".agents/skills/{id}/SKILL.md"))
         .collect();
     scan_skill_dirs(view, cwd, &skills, config, plugins, scope, &mut out)?;
@@ -408,6 +409,12 @@ pub fn collect_codex_orphans_scoped(
             manual.push(format!(".agents/skills/{}/agents/openai.yaml", skill.id));
         }
     }
+    manual.extend(
+        scope
+            .local_manual
+            .iter()
+            .map(|id| format!(".agents/skills/{id}/agents/openai.yaml")),
+    );
     for (name, kind) in read_dir_safe(cwd, ".agents/skills") {
         let rel = format!(".agents/skills/{name}/agents/openai.yaml");
         if kind != Kind::Dir || manual.contains(&rel) || !view.exists(&rel) {

@@ -3,6 +3,7 @@
 //! `owner` (c) is only decided by the human. The (c) floor lives in code, so no edit of the file
 //! can lower it.
 
+use crate::fs_write::OpenWrite as _;
 use std::fmt;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -271,12 +272,12 @@ pub enum InitError {
 pub fn init(checkout: &Path, date: &str) -> Result<PathBuf, InitError> {
     let target = path(checkout);
     if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(InitError::Io)?;
+        crate::fs_write::create_dir_all(parent).map_err(InitError::Io)?;
     }
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&target)
+        .open_write(&target)
         .map_err(|error| {
             if error.kind() == std::io::ErrorKind::AlreadyExists {
                 InitError::Exists

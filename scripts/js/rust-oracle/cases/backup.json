@@ -14,7 +14,7 @@
     {"id": "backup:list", "fixture": "aged-backups", "args": ["backup", "list"], "native": true},
     {"id": "backup:list-limit", "fixture": "aged-backups", "args": ["backup", "list", "--limit", "2"], "native": true},
     {"id": "backup:list-limit-zero", "fixture": "aged-backups", "args": ["backup", "list", "--limit=0"], "native": true},
-    {"id": "backup:list-limit-hex-delegates", "fixture": "aged-backups", "args": ["backup", "list", "--limit", "0x2"]},
+    {"id": "backup:list-limit-hex", "fixture": "aged-backups", "args": ["backup", "list", "--limit", "0x2"]},
     {"id": "backup:prune", "fixture": "aged-backups", "args": ["backup", "prune"], "native": true},
     {"id": "backup:prune-days", "fixture": "aged-backups", "args": ["backup", "prune", "--days", "3"], "native": true},
     {"id": "backup:prune-max-mb", "fixture": "aged-backups", "args": ["backup", "prune", "--max-mb=0"], "native": true},

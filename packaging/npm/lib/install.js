@@ -31,12 +31,14 @@ function tempName(target, kind) {
  * Replaces the three bins with `binary`, all or none: every copy is staged first under an
  * unpredictable name (created exclusively), the originals are saved, and if a rename fails the
  * bins already replaced are restored. No `*.tmp` is left behind.
- * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv, ops?: Pick<typeof fs, "copyFileSync" | "chmodSync" | "renameSync" | "rmSync" | "readFileSync"> }} options
+ * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv, platform?: string, ops?: Pick<typeof fs, "copyFileSync" | "chmodSync" | "renameSync" | "rmSync" | "readFileSync"> }} options
  * `ops` exists so tests can inject a failing filesystem.
  * @returns {string} what happened, for the install log
  */
-function linkBinary({ root, binary, env, ops = fs }) {
+function linkBinary({ root, binary, env, platform = process.platform, ops = fs }) {
   if (shimsRunNode(env)) return "kept the JS bins: pnpm runs bins through node";
+  // npm's `.cmd` shims on Windows also run `node <bin>`, and a `.exe` cannot take the extensionless bin's place.
+  if (platform === "win32") return "kept the JS bins: win32 runs bins through the Node shim";
   if (binary === undefined) return "kept the JS bins: no binary for this platform";
   const { version } = JSON.parse(ops.readFileSync(join(root, "package.json"), "utf8"));
   const probe = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 });

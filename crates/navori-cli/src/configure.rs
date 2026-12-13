@@ -10,6 +10,7 @@
 //! the subcommand needs one, and none of them renders. `migrate` is not here yet and keeps
 //! delegating.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -252,6 +253,13 @@ fn answer<T>(result: Result<Answer<T>, PromptError>) -> Result<T, Halt> {
     }
 }
 
+/// `configure` alone: citty's usage and `--help` are answered before the manifest
+/// ([`crate::fallback`]), so a call reaching this row is an argv shape this version does not read.
+#[must_use]
+pub fn run_group(_: &NativeCall<'_>) -> Outcome {
+    Outcome::Unmodeled(crate::cause::CauseId::Configure)
+}
+
 /// The native `configure quality-gate`.
 #[must_use]
 pub fn run_quality_gate(call: &NativeCall<'_>) -> Outcome {
@@ -308,7 +316,7 @@ pub fn run_blocks(call: &NativeCall<'_>) -> Outcome {
 
 fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Configure);
     };
     let colors = stdout_colors();
     match execute(call.args, call.entry, &base, colors, &mut Terminal) {
@@ -354,7 +362,7 @@ fn execute(
     colors: bool,
     ask: &mut dyn Ask,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Configure));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };

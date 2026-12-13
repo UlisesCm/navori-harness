@@ -59,6 +59,8 @@ pub struct Pending {
     stderr: Vec<u8>,
     can_ask: bool,
     codex_copy: bool,
+    /// The Pi copy blocks on exit 2 and shows no hook prompt.
+    pi_copy: bool,
 }
 
 /// Where the decision stopped.
@@ -234,6 +236,7 @@ pub fn evaluate(
         stderr,
         can_ask: can_ask(&context.script, jq, field(EVENT), field(MODE)),
         codex_copy: context.codex_copy(),
+        pi_copy: context.script.contains("/.pi/navori/"),
     };
     if !navori_on_path() {
         return Ok(Step::Done(no_verdict(
@@ -273,6 +276,7 @@ pub fn after_call(
         mut stderr,
         can_ask,
         codex_copy,
+        pi_copy,
     } = pending;
     if !out.is_empty() {
         stderr.extend_from_slice(out);
@@ -280,6 +284,22 @@ pub fn after_call(
     }
     Ok(match status {
         0 => finish(Vec::new(), stderr, 0),
+        // `navori plan gate` denies with its cause when this version cannot decide the call
+        // (legacy-cut A1): as any hook without a verdict, ask where the host shows it, else block.
+        2 if unmodeled_cause(out).is_some() => {
+            let cause = unmodeled_cause(out).unwrap_or_default();
+            no_verdict(
+                stderr,
+                can_ask && !pi_copy,
+                codex_copy,
+                &format!(
+                    "[navori] BLOCKED by plan-gate: this navori version cannot decide this call ({cause}) — report it, or pin navori@0.13.1."
+                ),
+                &format!(
+                    "[navori] plan-gate could not check the workplan: this navori version cannot decide this call ({cause}), so there is no verdict. Approve to dispatch the implementer WITHOUT the plan gate, or deny. If you are an agent, report this to the user and wait."
+                ),
+            )
+        }
         2 => {
             if let Some(line) = hint()? {
                 stderr.extend_from_slice(line.as_bytes());
@@ -298,6 +318,15 @@ pub fn after_call(
             ),
         ),
     })
+}
+
+/// The cause id of `navori plan gate`'s "this version cannot decide this call (<id>)" denial.
+fn unmodeled_cause(output: &[u8]) -> Option<&str> {
+    let text = std::str::from_utf8(output).ok()?;
+    let rest =
+        text.strip_prefix("navori: plan gate: blocked, this version cannot decide this call (")?;
+    let end = rest.find(')')?;
+    Some(&rest[..end])
 }
 
 /// `plan_gate_version_num`: `major*10^6 + minor*10^3 + patch` of a dotted version, the
@@ -378,8 +407,63 @@ pub fn stale_hint(
 
 #[cfg(test)]
 mod tests {
-    use super::{fast_allow, version_num};
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    use super::{Pending, after_call, fast_allow, version_num};
     use crate::shell::Locale;
+    use crate::shell::gate_ask::can_ask;
+
+    const DENIAL: &[u8] = b"navori: plan gate: blocked, this version cannot decide this call (plan-gate-args). Report it: https://example.test";
+
+    // Covers: R50
+    #[test]
+    fn an_unmodeled_denial_asks_or_blocks_by_mode_and_engine() {
+        for (script, engine) in [
+            (".claude/hooks/plan-gate.sh", "claude"),
+            (".codex/hooks/plan-gate.sh", "codex"),
+            ("/.pi/navori/hooks/plan-gate.sh", "pi"),
+        ] {
+            for mode in [
+                "default",
+                "acceptEdits",
+                "auto",
+                "bypassPermissions",
+                "dontAsk",
+                "plan",
+                "weird",
+                "",
+            ] {
+                let can_ask = can_ask(script, true, "PreToolUse", mode);
+                let pending = Pending {
+                    stderr: Vec::new(),
+                    can_ask,
+                    codex_copy: engine == "codex",
+                    pi_copy: engine == "pi",
+                };
+                let evaluation = after_call(pending, 2, DENIAL, || Ok(None)).expect("evaluation");
+                let asks = engine == "claude" && matches!(mode, "default" | "acceptEdits" | "auto");
+                let stdout = String::from_utf8_lossy(&evaluation.stdout);
+                let stderr = String::from_utf8_lossy(&evaluation.stderr);
+                if asks {
+                    assert!(
+                        stdout.contains("\"permissionDecision\":\"ask\""),
+                        "{engine} {mode}: {stdout}"
+                    );
+                    assert_eq!(evaluation.verdict, crate::runner::Verdict::Permit);
+                } else {
+                    assert!(stdout.is_empty(), "{engine} {mode}: {stdout}");
+                    assert_eq!(
+                        evaluation.verdict,
+                        crate::runner::Verdict::Block,
+                        "{engine} {mode}"
+                    );
+                    assert!(
+                        stderr.contains("(plan-gate-args)"),
+                        "{engine} {mode}: {stderr}"
+                    );
+                }
+            }
+        }
+    }
 
     // Covers: R50
     #[test]

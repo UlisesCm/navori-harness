@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 /**
  * Spec 0060 D40/D41 (R77, R78): the one inventory of CLI subcommands, flags and hooks, and the
@@ -124,8 +125,14 @@ const RETIRED_MASTER_V1 = [
   "template",
 ];
 
-/** @type {ReadonlyArray<Delegation>} */
-export const PERMANENT_DELEGATION = [
+/**
+ * Commands the binary answers itself, before the manifest (`retired.rs`: exit 1 with the
+ * replacement, or the unknown-command usage). They are retirements, not delegations: there is no
+ * TS to delegate to, so `--check-delegation-empty` does not count them, but `cutover:check` still
+ * treats them as needing no native port.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const RETIRED_COMMANDS = [
   ...RETIRED_MASTER_V1.map((name) => ({
     path: ["master", name],
     subtree: true,
@@ -197,8 +204,21 @@ export const PERMANENT_DELEGATION = [
     reason:
       "registry retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
   },
+  {
+    path: ["tools", "rust-shadow"],
+    subtree: true,
+    reason:
+      "tools rust-shadow retirado con el journal de la sombra: el grupo tools lo responde como comando desconocido (exit 1), no delega en el TS",
+  },
 ];
-validateDelegation(PERMANENT_DELEGATION);
+validateDelegation(RETIRED_COMMANDS);
+
+/**
+ * Legacy-cut C4: no command delegates to the TS any more (there is no TS CLI). Kept, empty, as the
+ * list the checks and `permanentlyDelegated` accept.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const PERMANENT_DELEGATION = [];
 
 /**
  * Amendment of R20 (0062): hooks that keep their shell body in every engine after the cutover,
@@ -259,19 +279,7 @@ export const PERMANENT_SHELL_HOOKS = [
  * @type {{ commands: ReadonlyArray<Delegation>, hooks: ReadonlyArray<{ hook: string, reason: string }> }}
  */
 export const TRANSITIONAL_DELEGATION = {
-  commands: [
-    {
-      path: ["configure"],
-      reason:
-        "los nueve subcomandos de configure son nativos (0079); solo `configure` sin subcomando (el uso de citty) sigue en el TS",
-    },
-    {
-      path: ["tools", "rust-shadow"],
-      subtree: true,
-      reason:
-        "journal de la sombra; se borra cuando ningún hook quede en sombra (hoy autonomy-guard). routing-watch y bash-outcome-watch quedan en shell (#1701)",
-    },
-  ],
+  commands: [],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
   // one, left with its activation (Ulises, 24 Nov). autonomy-guard (spec 0073 E2) ships in
@@ -327,7 +335,7 @@ export function permanentShellHook(id, list = PERMANENT_SHELL_HOOKS) {
  * @param {string} [flag]
  * @param {ReadonlyArray<Delegation>} [list]
  */
-export function permanentlyDelegated(path, flag, list = PERMANENT_DELEGATION) {
+export function permanentlyDelegated(path, flag, list = RETIRED_COMMANDS) {
   validateDelegation(list);
   const key = path.join(" ");
   return list.some(
@@ -444,4 +452,38 @@ export function areaInventoryCheck(area, manifest, commands, hooks) {
     }),
     hooks: hooks.filter((id) => areaOf({ hook: id }) === area && !(id in manifest.hooks)),
   };
+}
+
+/**
+ * Legacy-cut C4: the delegation entries PR A itself removes (its P5/P9 delete `configure` without
+ * subcommand and `tools rust-shadow`). Anything else left in the lists is another PR's debt.
+ */
+export const REMOVED_BY_LEGACY_CUT_A = ["configure", "tools rust-shadow"];
+
+/**
+ * Command delegation entries (permanent and transitional) outside `allowed`.
+ * @param {ReadonlyArray<string>} allowed space-joined command paths still tolerated.
+ * @returns {{ remaining: string[], unexpected: string[] }} every entry, and those not allowed.
+ */
+export function delegationEntries(allowed) {
+  const remaining = [
+    ...PERMANENT_DELEGATION.map((entry) => entry.path.join(" ")),
+    ...TRANSITIONAL_DELEGATION.commands.map((entry) => entry.path.join(" ")),
+  ];
+  return { remaining, unexpected: remaining.filter((path) => !allowed.includes(path)) };
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--check-delegation-empty")) {
+    // `--final` is the check after PR A's P9: nothing may remain.
+    const { remaining, unexpected } = delegationEntries(
+      argv.includes("--final") ? [] : REMOVED_BY_LEGACY_CUT_A,
+    );
+    process.stdout.write(`delegation entries left: ${remaining.join(", ") || "(none)"}\n`);
+    for (const path of unexpected) {
+      process.stdout.write(`  not removed by this PR: ${path}\n`);
+    }
+    process.exit(unexpected.length === 0 ? 0 : 1);
+  }
 }

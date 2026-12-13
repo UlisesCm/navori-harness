@@ -447,14 +447,12 @@ fn state_directories_and_odd_plans_follow_the_ts() {
         ..Call::default()
     };
     assert_eq!(reason(&same(&t, &escaping)), "full (tasks-unreadable)");
-    // A workplan with a `source` projection is judged by the TS.
+    // A workplan with a `source` projection is judged natively, as the TS does.
     let mut with_source: Value = serde_json::from_str(&plan(&json!({}), &phases())).expect("json");
     with_source["source"] = json!({});
     write_plan(&t, &with_source.to_string());
-    let theirs = ts(&t, &phase_call(Some("1")));
-    assert_eq!(theirs.code, 0);
-    assert!(rust(&t, &phase_call(Some("1"))).is_none());
-    // A lone surrogate is out of Rust's reach too.
+    assert_eq!(same(&t, &phase_call(Some("1"))).code, 0);
+    // A lone surrogate stays out of Rust's reach: the CLI reports it as an unmodeled cause.
     write_plan(
         &t,
         &plan(&json!({}), &phases()).replace("\"objective\":\"o\"", "\"objective\":\"\\ud800\""),

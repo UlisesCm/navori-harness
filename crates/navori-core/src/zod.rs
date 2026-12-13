@@ -9,6 +9,15 @@ use crate::js_json::{JsObject, JsValue};
 pub(crate) struct Invalid;
 pub(crate) type Parsed = Result<JsValue, Invalid>;
 
+/// A [`Shape`] key whose value failed (`"(root)"` when the input is not an object).
+pub(crate) struct Failed(pub(crate) &'static str);
+
+impl From<Failed> for Invalid {
+    fn from(_: Failed) -> Self {
+        Self
+    }
+}
+
 pub(crate) fn object(value: &JsValue) -> Result<&JsObject, Invalid> {
     match value {
         JsValue::Object(object) => Ok(object),
@@ -93,9 +102,9 @@ pub(crate) struct Shape<'a> {
 }
 
 impl<'a> Shape<'a> {
-    pub(crate) fn new(value: &'a JsValue) -> Result<Self, Invalid> {
+    pub(crate) fn new(value: &'a JsValue) -> Result<Self, Failed> {
         Ok(Self {
-            input: object(value)?,
+            input: object(value).map_err(|_| Failed("(root)"))?,
             output: JsObject::new(),
             known: Vec::new(),
         })
@@ -106,10 +115,11 @@ impl<'a> Shape<'a> {
         mut self,
         key: &'static str,
         parse: impl Fn(&JsValue) -> Parsed,
-    ) -> Result<Self, Invalid> {
+    ) -> Result<Self, Failed> {
         self.known.push(key);
         if let Some(value) = self.input.get(key) {
-            self.output.insert(key, parse(value)?);
+            self.output
+                .insert(key, parse(value).map_err(|_| Failed(key))?);
         }
         Ok(self)
     }
@@ -119,10 +129,11 @@ impl<'a> Shape<'a> {
         mut self,
         key: &'static str,
         parse: impl Fn(&JsValue) -> Parsed,
-    ) -> Result<Self, Invalid> {
+    ) -> Result<Self, Failed> {
         self.known.push(key);
         let value = self.input.get(key).unwrap_or(&JsValue::Undefined);
-        self.output.insert(key, parse(value)?);
+        self.output
+            .insert(key, parse(value).map_err(|_| Failed(key))?);
         Ok(self)
     }
 
@@ -132,10 +143,10 @@ impl<'a> Shape<'a> {
         key: &'static str,
         fallback: JsValue,
         parse: impl Fn(&JsValue) -> Parsed,
-    ) -> Result<Self, Invalid> {
+    ) -> Result<Self, Failed> {
         self.known.push(key);
         let value = match self.input.get(key) {
-            Some(value) => parse(value)?,
+            Some(value) => parse(value).map_err(|_| Failed(key))?,
             None => fallback,
         };
         self.output.insert(key, value);

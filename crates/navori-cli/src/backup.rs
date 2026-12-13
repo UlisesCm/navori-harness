@@ -6,6 +6,7 @@
 //! differently from plain digits, a backup root the TS cannot resolve, a name that is not UTF-8
 //! and colored output.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -127,29 +128,41 @@ enum Row {
 /// `backup` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group, &mut Terminal))
+    outcome(
+        run(call.args, Row::Group, &mut Terminal),
+        CauseId::BackupGroup,
+    )
 }
 
 /// `backup list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List, &mut Terminal))
+    outcome(
+        run(call.args, Row::List, &mut Terminal),
+        CauseId::BackupList,
+    )
 }
 
 /// `backup restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore, &mut Terminal))
+    outcome(
+        run(call.args, Row::Restore, &mut Terminal),
+        CauseId::BackupRestore,
+    )
 }
 
 /// `backup prune`.
 #[must_use]
 pub fn run_prune(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Prune, &mut Terminal))
+    outcome(
+        run(call.args, Row::Prune, &mut Terminal),
+        CauseId::BackupPrune,
+    )
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
@@ -289,15 +302,105 @@ pub(crate) fn parse_leaf<'a>(
     Some(leaf)
 }
 
-/// `intFlagOrExit(raw, flag, fallback)` for plain digits; anything else `Number()` would read
-/// (spaces, hex, exponents, a sign) is the TS's.
-pub(crate) fn int_flag(raw: Option<&str>, fallback: Option<u64>) -> Option<Option<u64>> {
-    match raw {
-        None => Some(fallback),
-        Some(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
-            text.parse().ok().map(Some)
+/// `Number(text)` (`StringToNumber`): NaN as `None`.
+fn js_number(text: &str) -> Option<f64> {
+    let text = navori_core::posix::js_trim(text);
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            if digits.is_empty() {
+                return None;
+            }
+            // Accumulated as a double, like the engine does.
+            return digits.chars().try_fold(0.0_f64, |acc, c| {
+                c.to_digit(radix)
+                    .map(|d| acc * f64::from(radix) + f64::from(d))
+            });
         }
-        Some(_) => None,
+    }
+    let (sign, body) = match text.as_bytes().first() {
+        Some(b'-') => (-1.0, &text[1..]),
+        Some(b'+') => (1.0, &text[1..]),
+        _ => (1.0, text),
+    };
+    if body == "Infinity" {
+        return Some(sign * f64::INFINITY);
+    }
+    let bytes = body.as_bytes();
+    let (mut i, mut digits) = (0, 0);
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        digits += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+    }
+    if i != bytes.len() {
+        return None;
+    }
+    body.parse::<f64>().ok().map(|n| sign * n)
+}
+
+/// `intFlagOrExit(raw, flag, fallback)`: `Number(raw)` must be a non-negative integer; anything
+/// else is the TS's `p.cancel` on stdout with exit 1.
+///
+/// # Errors
+/// The cancel output for a value that is not a non-negative integer.
+pub(crate) fn int_flag(
+    raw: Option<&str>,
+    flag: &str,
+    fallback: Option<u64>,
+) -> Result<Option<u64>, Output> {
+    let Some(text) = raw.filter(|text| !text.is_empty()) else {
+        return Ok(fallback);
+    };
+    match js_number(text) {
+        Some(n) if n.is_finite() && n.fract() == 0.0 && n >= 0.0 =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "checked above"
+            )]
+            Ok(Some(n as u64))
+        }
+        _ => {
+            let mut clack = Clack::default();
+            clack.cancel(&format!(
+                "--{flag} must be a non-negative integer, got '{text}'"
+            ));
+            clack.out.code = 1;
+            Err(clack.out)
+        }
     }
 }
 
@@ -402,7 +505,10 @@ fn human_age(mtime: f64, now: f64) -> String {
 
 fn list(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     let backups = list_backups(root)?;
-    let limit = int_flag(options.get("limit"), Some(20))?.unwrap_or(20);
+    let limit = match int_flag(options.get("limit"), "limit", Some(20)) {
+        Ok(limit) => limit.unwrap_or(20),
+        Err(out) => return Some(out),
+    };
     let shown = usize::try_from(limit)
         .unwrap_or(usize::MAX)
         .min(backups.len());
@@ -575,8 +681,14 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
 }
 
 fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
-    let days = int_flag(options.get("days"), None)?;
-    let max_mb = int_flag(options.get("max-mb"), None)?;
+    let days = match int_flag(options.get("days"), "days", None) {
+        Ok(days) => days,
+        Err(out) => return Some(out),
+    };
+    let max_mb = match int_flag(options.get("max-mb"), "max-mb", None) {
+        Ok(max_mb) => max_mb,
+        Err(out) => return Some(out),
+    };
     #[expect(
         clippy::cast_precision_loss,
         reason = "flag values far below 2^53 days"
@@ -594,7 +706,7 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
         return Some(clack.out);
     }
     for dir in &pruned {
-        clack.log(Symbol::Bar, &format!("  · {}", dir.to_str()?));
+        clack.log(Symbol::Bar, &format!("  · {}", dir.to_string_lossy()));
     }
     clack.outro(&format!("Limpié {} backup(s)", pruned.len()));
     Some(clack.out)
@@ -613,9 +725,13 @@ mod tests {
             Some("my-repo")
         );
         assert_eq!(backup_id_repo_label("my-repo-2026-10-31"), None);
-        assert_eq!(int_flag(Some("12"), None), Some(Some(12)));
-        assert_eq!(int_flag(Some("0x1"), None), None);
-        assert_eq!(int_flag(None, Some(20)), Some(Some(20)));
+        assert_eq!(int_flag(Some("12"), "n", None).ok(), Some(Some(12)));
+        assert_eq!(int_flag(Some("0x2"), "n", None).ok(), Some(Some(2)));
+        assert_eq!(int_flag(Some(" 1e1 "), "n", None).ok(), Some(Some(10)));
+        assert!(int_flag(Some("1.5"), "n", None).is_err());
+        assert!(int_flag(Some("-3"), "n", None).is_err());
+        assert!(int_flag(Some("5px"), "n", None).is_err());
+        assert_eq!(int_flag(None, "n", Some(20)).ok(), Some(Some(20)));
         assert_eq!(human_age(0.0, 59_999.0), "(recién)");
         assert_eq!(human_age(0.0, 3_600_000.0 * 25.0), "(hace 1 d)");
         assert_eq!(iso(1.9).as_deref(), Some("1970-01-01T00:00:00.001Z"));

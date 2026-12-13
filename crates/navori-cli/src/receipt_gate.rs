@@ -29,7 +29,7 @@ const GATE_STRINGS: &[&str] = &[
 /// `receipt gate`.
 #[must_use]
 pub fn run_gate(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args))
+    crate::outcome_or(run(call.args), crate::cause::CauseId::ReceiptGate)
 }
 
 fn run(args: &[OsString]) -> Option<ExitCode> {

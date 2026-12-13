@@ -7,6 +7,7 @@
 //! with the success sentinel. Any error is a miss. A document [`js_json::parse`] does not read is
 //! [`Probe::Delegate`]: the caller hands the invocation to the TS before writing anything.
 
+use crate::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -619,7 +620,7 @@ pub fn ensure_state_dir(repo: &Path, dir: &Path) -> io::Result<()> {
     for part in rest.components() {
         current.push(part);
         if fs::metadata(&current).is_err() {
-            fs::create_dir(&current)?;
+            crate::fs_write::create_dir(&current)?;
         }
         let meta = fs::symlink_metadata(&current)?;
         if meta.file_type().is_symlink() || !meta.is_dir() {
@@ -639,7 +640,7 @@ fn write_state_file(repo: &Path, dir: &Path, name: &str, content: &str) -> io::R
         .write(true)
         .create_new(true)
         .mode(0o644)
-        .open(&temporary)?;
+        .open_write(&temporary)?;
     let written = (|| {
         file.write_all(content.as_bytes())?;
         file.sync_all()?;
@@ -647,10 +648,10 @@ fn write_state_file(repo: &Path, dir: &Path, name: &str, content: &str) -> io::R
         if has_symlink_ancestor(repo, &destination).unwrap_or(true) {
             return Err(io::Error::other("state artifact escapes checkout"));
         }
-        fs::rename(&temporary, &destination)
+        crate::fs_write::rename(&temporary, &destination)
     })();
     if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = crate::fs_write::remove_file(&temporary);
     }
     written
 }

@@ -80,6 +80,30 @@ jobs:
           path: binaries
       - name: Release guards
         run: node scripts/js/dist-assemble.mjs check-release
+      # packaging/platforms.json is the one platform list: the build matrix, the probe matrix and the
+      # `--binary` arguments below must name exactly its entries. Reads files only; publishes nothing.
+      - name: Platform list matches the release matrices
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const list = JSON.parse(readFileSync("packaging/platforms.json", "utf8")).platforms;
+            const wf = readFileSync(".github/workflows/rust-release.yml", "utf8");
+            const section = (from, to) => wf.slice(wf.indexOf(from), to === undefined ? undefined : wf.indexOf(to));
+            const names = (text, re) => [...text.matchAll(re)].map((m) => m[1]);
+            const found = {
+              "build matrix": names(section("\n  build:", "\n  package:"), /- platform: (\S+)/g),
+              "probe matrix": names(section("\n  probe:"), /- platform: (\S+)/g),
+              "--binary arguments": names(section("\n  package:", "\n  probe:"), /--binary ([\w-]+)=/g),
+            };
+            let bad = 0;
+            for (const [where, keys] of Object.entries(found)) {
+              if (JSON.stringify([...keys].sort()) !== JSON.stringify([...list].sort())) {
+                console.error(`${where} has [${keys}] but packaging/platforms.json has [${list}]`);
+                bad += 1;
+              }
+            }
+            process.exit(bad === 0 ? 0 : 1);
+          '
       - name: Assemble navori and navori-<os>-<cpu> without publishing
         run: |
           # The binaries' artifacts are navori-<os>-<cpu>/.

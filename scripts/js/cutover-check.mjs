@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   AREAS,
   PERMANENT_DELEGATION,
+  RETIRED_COMMANDS,
   PERMANENT_SHELL_HOOKS,
   TRANSITIONAL_DELEGATION,
   areaOf,
@@ -188,7 +189,7 @@ function excusedRequires(path, requires, delegation) {
  * @returns {Finding[]}
  */
 export function cutoverFindings(input) {
-  const delegation = input.delegation ?? PERMANENT_DELEGATION;
+  const delegation = input.delegation ?? [...PERMANENT_DELEGATION, ...RETIRED_COMMANDS];
   const shellHooks = input.shellHooks ?? PERMANENT_SHELL_HOOKS;
   const transitional = input.transitional ?? TRANSITIONAL_DELEGATION;
   const r17Debt = input.r17Debt ?? R17_DEBT;

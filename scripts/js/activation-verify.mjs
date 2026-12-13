@@ -43,9 +43,10 @@
  * Exit: 0 all hooks pass, 1 a hook fails, 2 usage or setup error.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
+import { dirname, resolve, join } from "node:path";
 import { createSandbox, parseClaudeRegistrations, parsePiRegistrations, writePayload } from "./bench-hooks.mjs";
 import { isMain } from "./is-main.mjs";
 
@@ -288,6 +289,32 @@ function timeOnce(command, payload, cwd, env, timeoutMs) {
 }
 
 /**
+ * The file that answers as `navori-rust`: the entry on PATH, or, when that entry is the npm JS
+ * launcher (`packaging/npm/bin/navori-rust`, left in place when the manager skipped the
+ * postinstall), the platform binary the launcher itself would run (`findBinary`), or null when it
+ * finds none.
+ * @param {string} entry the `navori-rust` found on PATH
+ * @returns {{ file: string | null, viaLauncher: boolean }}
+ */
+export function answeringBinary(entry) {
+  let real = realpathSync(entry);
+  // pnpm's `.bin` entries are shell shims, not symlinks: `exec node "$basedir/<rel>/bin/navori-rust"`.
+  const shim = /"\$basedir\/([^"]*\/bin\/navori-rust)"/.exec(readFileSync(real).subarray(0, 4096).toString("utf8"));
+  if (shim !== null) {
+    const target = resolve(dirname(entry), shim[1]);
+    if (existsSync(target)) real = realpathSync(target);
+  }
+  const head = readFileSync(real).subarray(0, 512).toString("utf8");
+  if (!head.startsWith("#!") || !head.includes("lib/launcher.js")) return { file: real, viaLauncher: false };
+  const root = resolve(dirname(real), "..");
+  const launcherPath = join(root, "lib", "launcher.js");
+  if (!existsSync(launcherPath)) return { file: null, viaLauncher: true };
+  /** @type {{ findBinary: (root: string) => string | undefined }} */
+  const launcher = createRequire(launcherPath)(launcherPath);
+  return { file: launcher.findBinary(root) ?? null, viaLauncher: true };
+}
+
+/**
  * @param {ReturnType<typeof parseArgs>} args
  */
 export function verify(args) {
@@ -302,7 +329,8 @@ export function verify(args) {
   const binary = which.status === 0 && found !== "" ? found : null;
   const probe = binary === null ? null : bashBounded('"$VERIFY_BIN" --version', args.root, { ...process.env, VERIFY_BIN: binary }, args.callTimeoutMs);
   const version = probe === null ? null : probe.unfinished === null ? probe.stdout.trim() : `unknown: --version ${probe.unfinished}`;
-  const embedsManifest = binary !== null && readFileSync(binary).includes(manifestBytes);
+  const answering = binary === null ? null : answeringBinary(binary);
+  const embedsManifest = answering?.file != null && readFileSync(answering.file).includes(manifestBytes);
 
   const registrations = registrationsOf(args.root);
   const sandbox = createSandbox(args.root);
@@ -329,6 +357,7 @@ export function verify(args) {
         const problems = [];
         if (ported[hook]?.mode !== "active") problems.push(`ported.json mode is ${ported[hook]?.mode ?? "missing"}, not active`);
         if (binary === null) problems.push("navori-rust is not on PATH");
+        else if (answering?.file == null) problems.push("navori-rust on PATH is the npm launcher and its platform package has no binary");
         else if (!embedsManifest) problems.push("navori-rust does not embed this crates/ported.json: reinstall the binary");
         const script = reg.engine === "claude" ? `.claude/hooks/${hook}.sh` : `.pi/navori/hooks/${hook}.sh`;
         const scriptPath = join(args.root, script);
@@ -380,7 +409,7 @@ export function verify(args) {
   } finally {
     sandbox.cleanup();
   }
-  return { binary, version, embedsManifest, root: args.root, rows };
+  return { binary, answering: answering?.file ?? null, version, embedsManifest, root: args.root, rows };
 }
 
 /**

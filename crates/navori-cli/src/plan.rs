@@ -11,13 +11,15 @@
 //! (`plan::gate::acknowledge_front` and `plan::escalation`) delegate where their cores do; the
 //! group delegates `gate`, which has its own manifest row.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::process::ExitCode;
 
-use navori_core::config::Config;
+use crate::cause::CauseId;
+use navori_core::config::{self, Config};
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{self, JsValue};
 use navori_core::plan::acceptance_index;
@@ -251,6 +253,14 @@ const RESUME: CommandDef = CommandDef {
     sub_commands: &[],
 };
 
+/// `plan gate`'s own help: citty prints it for `--help`; the hook itself has its own manifest row.
+const GATE: CommandDef = CommandDef {
+    name: "gate",
+    description: "PreToolUse(Agent) gate for harness.planTiers (R16/R17/R19) — reads the hook payload from stdin",
+    args: &[],
+    sub_commands: &[],
+};
+
 const PLAN: CommandDef = CommandDef {
     name: "plan",
     description: "Classify, render, update and check a level-1/2 workplan",
@@ -324,53 +334,84 @@ enum Row {
 /// `plan` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(call.args, Row::Group)
 }
 
 /// `plan classify`.
 #[must_use]
 pub fn run_classify(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Classify))
+    outcome(call.args, Row::Classify)
 }
 
 /// `plan check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(call.args, Row::Check)
 }
 
 /// `plan render`.
 #[must_use]
 pub fn run_render(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Render))
+    outcome(call.args, Row::Render)
 }
 
 /// `plan update`.
 #[must_use]
 pub fn run_update(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Update))
+    outcome(call.args, Row::Update)
 }
 
 /// `plan escalation-reset`.
 #[must_use]
 pub fn run_escalation_reset(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::EscalationReset))
+    outcome(call.args, Row::EscalationReset)
 }
 
 /// `plan acknowledge`.
 #[must_use]
 pub fn run_acknowledge(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Acknowledge))
+    outcome(call.args, Row::Acknowledge)
 }
 
 /// `plan resume`.
 #[must_use]
 pub fn run_resume(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Resume))
+    outcome(call.args, Row::Resume)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+thread_local! {
+    /// Set when `plan acknowledge` stops at its front matter, so the stop names that cause.
+    static FRONT_UNMODELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Row {
+    /// The cause of a row that stops with `None`.
+    const fn cause(self) -> CauseId {
+        match self {
+            Self::Group => CauseId::PlanGroup,
+            Self::Classify => CauseId::PlanClassify,
+            Self::Check => CauseId::PlanCheck,
+            Self::Render => CauseId::PlanRender,
+            Self::Update => CauseId::PlanUpdate,
+            Self::EscalationReset => CauseId::PlanEscalationReset,
+            Self::Acknowledge => CauseId::PlanAcknowledge,
+            Self::Resume => CauseId::PlanResume,
+        }
+    }
+}
+
+/// Runs `row` and maps a `None` to its unmodeled stop.
+fn outcome(args: &[OsString], row: Row) -> Outcome {
+    run(args, row).map_or_else(
+        || {
+            Outcome::Unmodeled(if FRONT_UNMODELED.take() {
+                CauseId::PlanAcknowledgeFront
+            } else {
+                row.cause()
+            })
+        },
+        Outcome::Exit,
+    )
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
@@ -400,6 +441,45 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "escalation-reset" => (&ESCALATION_RESET, Row::EscalationReset),
         "acknowledge" => (&ACKNOWLEDGE, Row::Acknowledge),
         "resume" => (&RESUME, Row::Resume),
+        "gate" if row == Row::Group && help && rest[at + 1..].iter().all(is_help) => {
+            return Some(Output::usage(&GATE, PLAN_PARENT, None).emit());
+        }
+        // citty looks the name up on a plain object: these are found, and what it then does with
+        // the function is the TS's (measured per key, silent or a crash).
+        name if row == Row::Group && !help && PROTOTYPE_KEYS.contains(&name) => {
+            let (stderr, code) = match name {
+                "constructor" | "toString" | "__proto__" => ("", 0),
+                "toLocaleString" => (
+                    "TypeError: Object.prototype.toLocaleString called on null or undefined\n",
+                    1,
+                ),
+                "isPrototypeOf" => {
+                    return Some(
+                        Output::usage(
+                            &PLAN,
+                            ROOT,
+                            Some(format!(
+                                "Unknown command {}",
+                                Paint {
+                                    color: !citty_no_color()
+                                }
+                                .cyan(name)
+                            )),
+                        )
+                        .emit(),
+                    );
+                }
+                _ => ("TypeError: Cannot convert undefined or null to object\n", 1),
+            };
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: stderr.to_owned(),
+                    code,
+                }
+                .emit(),
+            );
+        }
         name if row != Row::Group
             || PROTOTYPE_KEYS.contains(&name)
             || PLAN.sub_commands.iter().any(|(sub, _)| *sub == name) =>
@@ -470,7 +550,11 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     } else {
         (rest[at + 1..].to_vec(), None)
     };
-    let options = parse_leaf(&tokens, strings, booleans)?;
+    let last_wins = matches!(
+        row,
+        Row::Classify | Row::Check | Row::Render | Row::EscalationReset
+    );
+    let options = parse_leaf(&tokens, strings, booleans, last_wins)?;
     let Some(feature) = options.feature else {
         let error = "Missing required positional argument: FEATURE".to_owned();
         return Some(Output::usage(leaf, PLAN_PARENT, Some(error)).emit());
@@ -489,8 +573,22 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     }
     // `resolveStateRoot` runs outside any `try`: its throw is an uncaught stack trace.
     let cwd = options.get("cwd").unwrap_or(process_cwd);
-    let root =
-        state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir")).ok()?;
+    let root = match state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir"))
+    {
+        Ok(root) => root,
+        // The throw escapes: its message on stderr (the stack trace is the TS's), exit 1.
+        Err(Refusal::Message(message)) => {
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: format!("Error: {message}\n"),
+                    code: 1,
+                }
+                .emit(),
+            );
+        }
+        Err(Refusal::Unmodeled) => return None,
+    };
     let out = match row {
         Row::Classify => match diff {
             Some(base) => classify_diff(feature, &options, &root, base)?,
@@ -513,6 +611,8 @@ struct LeafOptions<'a> {
     positionals: usize,
     strings: Vec<(&'static str, &'a str)>,
     booleans: Vec<&'static str>,
+    /// Declared booleans given as `--no-<name>`: explicitly false, which wins over a draft.
+    negated: Vec<&'static str>,
     json: bool,
 }
 
@@ -528,15 +628,21 @@ impl<'a> LeafOptions<'a> {
     fn flag(&self, camel: &str, kebab: &str) -> bool {
         self.booleans.iter().any(|b| *b == camel || *b == kebab)
     }
+
+    /// A declared boolean given as `--no-<name>` in either spelling (and not turned on after).
+    fn negated(&self, camel: &str, kebab: &str) -> bool {
+        self.negated.iter().any(|b| *b == camel || *b == kebab)
+    }
 }
 
-/// `None` for any shape whose citty reading is not certain: unknown or short options, `--no-*`,
-/// a boolean with `=`, a repeated string option, or a value that is empty or looks like an
-/// option.
+/// `None` for any shape whose citty reading is not certain: unknown or short options, a `--no-*`
+/// that is not a declared boolean's, a boolean with `=`, a repeated string option (unless
+/// `last_wins`, where citty keeps the last value) or a value that is empty or looks like an option.
 fn parse_leaf<'a>(
     tokens: &[&'a str],
     strings: &[&'static str],
     booleans: &[&'static str],
+    last_wins: bool,
 ) -> Option<LeafOptions<'a>> {
     let mut options = LeafOptions::default();
     let mut index = 0;
@@ -557,17 +663,30 @@ fn parse_leaf<'a>(
             if *name == "json" {
                 options.json = true;
             } else {
+                options.negated.retain(|n| n != name);
                 options.booleans.push(name);
             }
+            continue;
+        }
+        if let Some(name) = body
+            .strip_prefix("no-")
+            .and_then(|rest| booleans.iter().find(|b| **b == rest && **b != "json"))
+        {
+            options.booleans.retain(|b| b != name);
+            options.negated.push(name);
             continue;
         }
         let (name, inline) = body
             .split_once('=')
             .map_or((body, None), |(n, v)| (n, Some(v)));
         let name = *strings.iter().find(|known| **known == name)?;
-        // Only `--progress` repeats (`restoreRepeatedFlags`); any other repeat is the TS's.
+        // Only `--progress` repeats (`restoreRepeatedFlags`); elsewhere a repeat keeps the last
+        // value where the leaf does not restore it, and is unmodeled where it does.
         if name != "progress" && options.get(name).is_some() {
-            return None;
+            if !last_wins {
+                return None;
+            }
+            options.strings.retain(|(key, _)| *key != name);
         }
         let value = if let Some(inline) = inline {
             inline
@@ -609,8 +728,19 @@ fn string_list(value: Option<&JsValue>) -> Option<Option<Vec<String>>> {
 
 /// `projectClassifyContext(cwd)`, printing the warnings its `readConfig` writes.
 fn project_context(out: &mut Output, cwd: &str) -> Option<ProjectContext> {
-    let Some(config) = read_config(cwd)? else {
-        // `readConfig` throws on a missing file and the TS catches it.
+    let path = format!("{cwd}/navori.config.json");
+    let config = if std::path::Path::new(&path).exists() {
+        match config::read(&std::fs::read(&path).ok()?) {
+            Ok(config) => Some(config),
+            // Lossy decoding is Node's; every other `readConfig` throw is caught by the TS.
+            Err(config::Delegate::NotUtf8) => return None,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let Some(config) = config else {
+        // `readConfig` throws on a missing or invalid file and the TS catches it.
         return Some(ProjectContext::default());
     };
     print_warnings(out, &config);
@@ -672,31 +802,37 @@ fn split_list(value: &str) -> Vec<String> {
 }
 
 /// `--diff [<base>]` as `reparseBareValueFlags` reads it: a bare `--diff` (last, or before
-/// another flag) is `""`. The other tokens go to [`parse_leaf`]; a repeated `--diff` is the TS's.
+/// another flag) is `""`. The other tokens go to [`parse_leaf`].
 fn extract_diff<'a>(tokens: &[&'a str]) -> Option<(Vec<&'a str>, Option<&'a str>)> {
     let mut rest = Vec::new();
     let mut diff = None;
+    let mut all_spaced = true;
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index];
         index += 1;
-        let value = if token == "--diff" {
+        let (value, spaced) = if token == "--diff" {
             match tokens.get(index) {
                 Some(next) if !next.starts_with('-') => {
                     index += 1;
-                    *next
+                    (*next, true)
                 }
-                _ => "",
+                _ => ("", true),
             }
         } else if let Some(value) = token.strip_prefix("--diff=") {
-            value
+            (value, false)
         } else {
             rest.push(token);
             continue;
         };
-        if diff.replace(value).is_some() {
+        // A repeated `--diff <base> --diff <base>` keeps the last one (measured on the pinned TS);
+        // a bare or `=` form in a repeat is read in ways only the TS knows.
+        if let Some(previous) = diff.replace(value)
+            && (!spaced || !all_spaced || value.is_empty() || previous.is_empty())
+        {
             return None;
         }
+        all_spaced &= spaced;
     }
     Some((rest, diff))
 }
@@ -925,6 +1061,9 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
         .unwrap_or_default();
     let on = |index: usize, from_draft: bool| {
         let (camel, kebab, _) = DECLARED[index];
+        if options.negated(camel, kebab) && !options.flag(camel, kebab) {
+            return false;
+        }
         options.flag(camel, kebab) || from_draft
     };
     let input = ClassifyInput {
@@ -1038,7 +1177,7 @@ impl PlanStateLock {
             .write(true)
             .create_new(true)
             .mode(0o666)
-            .open(&path)
+            .open_write(&path)
             .map_err(|e| format!("cannot take {path}: {e}"))?;
         let _ = writeln!(file, "{}", std::process::id());
         Ok(Self { path })
@@ -1047,7 +1186,7 @@ impl PlanStateLock {
 
 impl Drop for PlanStateLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = navori_core::fs_write::remove_file(&self.path);
     }
 }
 
@@ -1137,8 +1276,7 @@ fn usage_error(out: &mut Output, message: &str) {
     fail(out, &format!("ERROR: {message}"));
 }
 
-/// `evidenceRequired` may be true: an identified Claude child, Pi or Codex session, where
-/// `validateEvidence` (git, D42) decides a `cumplido`.
+/// An identified Claude child, Pi or Codex session: `evidenceRequired` may be true there.
 fn evidence_session() -> bool {
     let var = |name: &str| std::env::var_os(name);
     let pi = var("PI_SESSION_ID").is_some_and(|v| {
@@ -1180,8 +1318,11 @@ fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
 }
 
 fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // An identified session needs git evidence.
-    if evidence_session() {
+    // An identified session in a repo with a config needs git evidence (`evidenceRequired`); one
+    // without `navori.config.json` means no navori setup (R12) and records no evidence.
+    if evidence_session()
+        && std::path::Path::new(&format!("{}/navori.config.json", root.cwd)).exists()
+    {
         return None;
     }
     let mut out = Output::default();
@@ -1506,7 +1647,10 @@ fn acknowledge_command(
     };
     let cwd = options.get("cwd").unwrap_or(process_cwd);
     let scope = match acknowledge_front(cwd, feature, opening, &ctx) {
-        AckFront::Delegate => return None,
+        AckFront::Delegate => {
+            FRONT_UNMODELED.set(true);
+            return None;
+        }
         AckFront::Deny(error) => {
             acknowledge_denied(&mut out, json, &error);
             return Some(out);
@@ -1558,11 +1702,8 @@ fn acknowledge_command(
 /// `plan resume [--json]`: `resumePlans(process.cwd())`, compact with `--json` and indented
 /// otherwise. Anything after `resume` other than `--json` is the TS's (citty would accept it).
 fn resume_command(tokens: &[&str]) -> Option<Output> {
-    let json = match tokens {
-        [] => false,
-        ["--json"] => true,
-        _ => return None,
-    };
+    // citty ignores the positionals a command does not declare.
+    let json = parse_leaf(tokens, &[], &["json"], false)?.json;
     let process_cwd = std::env::current_dir().ok()?;
     let process_cwd = process_cwd.to_str()?;
     let warnings = std::cell::RefCell::new(Vec::new());
@@ -1610,6 +1751,16 @@ fn resume_command(tokens: &[&str]) -> Option<Output> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_repeated_spaced_diff_keeps_the_last_base_and_other_repeats_stop() {
+        assert_eq!(
+            extract_diff(&["wp", "--diff", "HEAD", "--diff", "main"]),
+            Some((vec!["wp"], Some("main")))
+        );
+        assert!(extract_diff(&["--diff", "main", "--diff"]).is_none());
+        assert!(extract_diff(&["--diff=main", "--diff", "main"]).is_none());
+    }
+
     // Covers: R73
     #[test]
     fn leaf_args_delegate_every_uncertain_shape() {
@@ -1619,6 +1770,7 @@ mod tests {
             &["x", "--critical-area", "--files=a,b", "--json"],
             strings,
             booleans,
+            false,
         );
         assert_eq!(
             ok,
@@ -1627,20 +1779,54 @@ mod tests {
                 positionals: 1,
                 strings: vec![("files", "a,b")],
                 booleans: vec!["critical-area"],
+                negated: Vec::new(),
                 json: true,
             })
         );
         for argv in [
-            &["x", "--no-critical-area"][..],
+            &["x", "--no-json"][..],
+            &["x", "--no-files"],
             &["x", "--critical-area=true"],
             &["x", "--files"],
             &["x", "--files="],
-            &["x", "--files", "a", "--files", "b"],
             &["x", "--diff"],
             &["x", "-j"],
         ] {
-            assert_eq!(parse_leaf(argv, strings, booleans), None, "{argv:?}");
+            assert_eq!(parse_leaf(argv, strings, booleans, false), None, "{argv:?}");
         }
+        // A `--no-<declared>` is an explicit false that a later `--<declared>` turns back on.
+        let off = parse_leaf(
+            &["x", "--critical-area", "--no-critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            off.as_ref()
+                .map(|o| o.negated("criticalArea", "critical-area")),
+            Some(true)
+        );
+        assert_eq!(
+            off.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(false)
+        );
+        let on = parse_leaf(
+            &["x", "--no-critical-area", "--critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            on.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(true)
+        );
+        // A repeated string option keeps the last value only where the leaf does not restore it.
+        let repeated = ["x", "--files", "a", "--files", "b"];
+        assert_eq!(parse_leaf(&repeated, strings, booleans, false), None);
+        assert_eq!(
+            parse_leaf(&repeated, strings, booleans, true).and_then(|o| o.get("files")),
+            Some("b")
+        );
         assert_eq!(split_list(" a , ,b,"), ["a", "b"]);
     }
 }

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
@@ -236,6 +236,73 @@ export function parseSuiteList(text, name) {
   return [...body.matchAll(/"([^"]+)"/g)].map((item) => item[1]);
 }
 
+const ORACLE_DISPOSITIONS = ["unmodeled-stop", "obsolete", "modeled"];
+
+/**
+ * Validates `retiredOracleCases[]`: a differential-oracle case deleted because the Rust binary no
+ * longer answers it like the TS (`unmodeled-stop`: it stops with its cause), the command is gone
+ * (`obsolete`) or it is now a native case under another id (`modeled`). Every entry needs an id, a
+ * known disposition and a reason, and the id must not survive in the cases directory.
+ *
+ * @param {unknown[]} entries
+ * @param {Set<string> | null} liveIds the ids of `scripts/js/rust-oracle/cases`; null skips that check
+ * @param {Set<string> | null} [surfaceIds] the `surface:*` ids generated from the CLI surface
+ *   golden: a retired `surface:` id must name one of them (a misspelled one would retire nothing);
+ *   null skips that check
+ * @returns {string[]} violations
+ */
+export function retiredOracleViolations(entries, liveIds, surfaceIds = null) {
+  const violations = [];
+  const seen = new Set();
+  entries.forEach((entry, index) => {
+    const label = `retiredOracleCases[${index}]`;
+    const e = entry && typeof entry === "object" ? entry : {};
+    if (typeof e.id !== "string" || e.id === "") {
+      violations.push(`${label}: no id`);
+      return;
+    }
+    if (seen.has(e.id)) violations.push(`${label}: ${e.id} is declared twice`);
+    seen.add(e.id);
+    if (!ORACLE_DISPOSITIONS.includes(e.disposition))
+      violations.push(`${label}: ${e.id} needs a disposition (${ORACLE_DISPOSITIONS.join(" | ")})`);
+    if (typeof e.reason !== "string" || e.reason.trim() === "")
+      violations.push(`${label}: ${e.id} has no reason`);
+    if (surfaceIds && e.id.startsWith("surface:") && !surfaceIds.has(e.id))
+      violations.push(`${label}: ${e.id} is not a case of the CLI surface golden`);
+    if (liveIds?.has(e.id)) violations.push(`${label}: ${e.id} is retired but still an oracle case`);
+  });
+  return violations;
+}
+
+/**
+ * The ids of every oracle case under `scripts/js/rust-oracle/cases`.
+ *
+ * @returns {Set<string>}
+ */
+function oracleCaseIds() {
+  const dir = resolve(REPO_ROOT, "scripts/js/rust-oracle/cases");
+  const ids = new Set();
+  for (const name of readdirSync(dir)) {
+    for (const m of readFileSync(resolve(dir, name), "utf8").matchAll(/"id": ?"([^"]+)"/g)) ids.add(m[1]);
+  }
+  return ids;
+}
+
+/**
+ * The `surface:*` oracle ids the CLI surface golden generates (same naming as `loadCases`).
+ *
+ * @returns {Set<string>}
+ */
+function surfaceCaseIds() {
+  const golden = JSON.parse(
+    readFileSync(
+      resolve(REPO_ROOT, "packages/cli/src/__tests__/fixtures/cli-surface.golden.json"),
+      "utf8",
+    ),
+  );
+  return new Set(golden.cases.map((c) => `surface:${c.args.join("_")}`));
+}
+
 /**
  * Validates the `retired[]` declarations (a whole area deleted with its TypeScript). A path ending
  * in `/` is a prefix, any other is one exact file; globs are not accepted. Every entry needs a
@@ -339,8 +406,9 @@ export function retiredViolations({ retired, deleted, survivors, suites, baseSui
  * only needed for `config.retired`
  * @returns {string[]} violations
  */
-export function checkPreservation({ config, changes, readBase, readNow, survivors = [], suites = [], baseSuites = null, notes }) {
+export function checkPreservation({ config, changes, readBase, readNow, survivors = [], suites = [], baseSuites = null, notes, oracleIds = null, surfaceIds = null }) {
   const violations = [];
+  violations.push(...retiredOracleViolations(config.retiredOracleCases ?? [], oracleIds, surfaceIds));
   const files = config.files ?? [];
   const merges = config.merges ?? [];
   const absorbed = new Set(merges.flatMap((merge) => merge.from));
@@ -517,7 +585,7 @@ function main(argv) {
   // The same lists at the merge-base: a suite dropped in this diff still counts as one CI ran.
   const baseSuites = baseSuiteLists(readBase);
   const notes = [];
-  const violations = checkPreservation({ config, changes, readBase, readNow, survivors, suites, baseSuites, notes });
+  const violations = checkPreservation({ config, changes, readBase, readNow, survivors, suites, baseSuites, notes, oracleIds: oracleCaseIds(), surfaceIds: surfaceCaseIds() });
   if (violations.length > 0) {
     process.stderr.write(
       `check-test-preservation: FAILED\n${notes.map((n) => `  . ${n}`).join("\n")}${notes.length > 0 ? "\n" : ""}${violations.map((v) => `  - ${v}`).join("\n")}\n`,

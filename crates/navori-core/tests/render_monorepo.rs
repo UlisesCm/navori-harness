@@ -2,6 +2,10 @@
 //! 0078). Expectations come from `buildContextoMonorepoBody` and `runRenderCore`'s workspace loop.
 
 #![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+#![allow(
     clippy::expect_used,
     reason = "a failed fixture step is the test failing"
 )]

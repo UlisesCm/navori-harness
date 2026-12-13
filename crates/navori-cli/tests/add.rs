@@ -4,6 +4,11 @@
 //! `tgrep` is the real bundled plugin (`brew install tgrep`); the installer is a `brew` script on
 //! a minimal `PATH` that records its call and, on request, leaves a `tgrep` next to itself.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::ffi::OsString;
 use std::fs;
@@ -67,7 +72,7 @@ fn add_is_native_with_its_four_flags() -> TestResult {
     Ok(())
 }
 
-/// A repo with a config, a home, a backup root, a decoy TS CLI and a `bin` with the fake `brew`.
+/// A repo with a config, a home, a backup root and a `bin` with the fake `brew`.
 struct World {
     root: PathBuf,
     repo: PathBuf,
@@ -130,7 +135,6 @@ impl World {
             ("PATH", path.into()),
             ("HOME", self.root.join("home").into()),
             ("NAVORI_BACKUP_ROOT", self.root.join("backups").into()),
-            ("NAVORI_TS_CLI", self.root.join("decoy.sh").into()),
             ("MARKER", self.marker.clone().into()),
             ("BREW_LOG", self.brew_log.clone().into()),
             ("BREW_MODE", brew_mode.into()),
@@ -223,10 +227,6 @@ impl World {
         fs::read_to_string(&self.brew_log).unwrap_or_default()
     }
 
-    fn reached_ts(&self) -> bool {
-        self.marker.exists()
-    }
-
     fn rendered(&self) -> bool {
         self.repo.join("CLAUDE.md").exists()
     }
@@ -257,7 +257,6 @@ fn yes_registers_runs_the_manifest_command_renders_and_verifies() -> TestResult 
         w.config()
     );
     assert!(w.root.join("bin/tgrep").exists());
-    assert!(!w.reached_ts());
     Ok(())
 }
 
@@ -471,7 +470,6 @@ fn the_errors_of_the_typescript_write_nothing() -> TestResult {
     assert!(stdout.contains("Directorio no encontrado:"), "{stdout}");
     assert_eq!(w.config(), before);
     assert!(!w.rendered());
-    assert!(!w.reached_ts());
 
     let bare = World::new("no-config", "")?;
     let (code, stdout, _) = bare.run(&["add", "tgrep"], "ok")?;
@@ -483,25 +481,19 @@ fn the_errors_of_the_typescript_write_nothing() -> TestResult {
 
 // Covers: R1
 #[test]
-fn what_is_outside_the_native_envelope_goes_to_the_ts_before_any_output() -> TestResult {
-    let monorepo = r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaces":[{"path":"apps/web","name":"web"}]},"plugins":{"engram":{"enabled":true}}}"#;
-    for (name, config, args) in [
-        ("suggest-workspaces", monorepo, &["add", "--suggest"][..]),
-        ("workspaces", monorepo, &["add", "tgrep", "--skip-install"]),
-        ("invalid", "{ not json", &["add", "tgrep", "--skip-install"]),
-    ] {
-        let w = World::new(&format!("delegate-{name}"), config)?;
-        let before = w.config();
-        let out = w.command(args, "ok").stdin(Stdio::null()).output()?;
-        assert!(w.reached_ts(), "{name} did not reach the TS");
-        assert_eq!(out.status.code(), Some(97), "{name}");
-        assert!(
-            out.stdout.is_empty(),
-            "{name}: Rust printed before delegating"
-        );
-        assert_eq!(w.config(), before, "{name}");
-        assert_eq!(w.brew_calls(), "");
-    }
+fn what_is_outside_the_native_envelope_stops_unmodeled_before_any_output() -> TestResult {
+    let w = World::new("unmodeled-invalid", "{ not json")?;
+    let before = w.config();
+    let out = w
+        .command(&["add", "tgrep", "--skip-install"], "ok")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_eq!(out.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("(add). Nothing was written."), "{stderr}");
+    assert!(out.stdout.is_empty(), "Rust printed before stopping");
+    assert_eq!(w.config(), before);
+    assert_eq!(w.brew_calls(), "");
     Ok(())
 }
 
@@ -560,7 +552,6 @@ fn suggest_with_nothing_to_suggest_prints_the_green_outro_and_writes_nothing() -
         "\u{250c}  navori add --suggest\n\u{2502}\n\u{2514}  Nothing to suggest \u{2014} the preset matches the stack, engram is already enabled, and there's no available external provider left to enable.\n\n"
     );
     assert_eq!(snapshot(&w.repo)?, before);
-    assert!(!w.reached_ts());
     assert_eq!(w.brew_calls(), "");
     Ok(())
 }
@@ -598,7 +589,6 @@ fn suggest_names_engram_and_every_provider_not_enabled() -> TestResult {
         "{stdout}"
     );
     assert_eq!(snapshot(&w.repo)?, before);
-    assert!(!w.reached_ts());
     Ok(())
 }
 
@@ -622,7 +612,6 @@ fn suggest_names_the_detected_stack_when_the_preset_differs() -> TestResult {
     );
     assert!(!stdout.contains("Plugin engram"), "{stdout}");
     assert_eq!(snapshot(&w.repo)?, before);
-    assert!(!w.reached_ts());
     Ok(())
 }
 
@@ -653,6 +642,21 @@ fn suggest_speaks_the_repo_language_and_keeps_the_ts_errors() -> TestResult {
     assert_eq!(code, 1);
     assert!(stdout.contains("No hay navori.config.json en"), "{stdout}");
     assert!(!bare.config_path().exists());
-    assert!(!bare.reached_ts());
+    Ok(())
+}
+
+// Covers: R1
+#[test]
+fn a_monorepo_renders_its_workspaces_when_a_plugin_is_added() -> TestResult {
+    let config = r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","plugins":{"engram":{"enabled":true}},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"minimal"}}"#;
+    let w = World::new("monorepo", config)?;
+    fs::create_dir_all(w.repo.join("apps/api"))?;
+    let (code, stdout, stderr) = w.run(&["add", "tgrep", "--skip-install"], "ok")?;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(w.config().contains("tgrep"), "{}", w.config());
+    assert!(w.repo.join("CLAUDE.md").is_file());
+    assert!(w.repo.join("apps/api/CLAUDE.md").is_file());
+    let (code, stdout, _) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}");
     Ok(())
 }

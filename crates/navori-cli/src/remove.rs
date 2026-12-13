@@ -7,6 +7,7 @@
 //! effect (B1). Without `--yes` the run asks natively, with default no (R8, an intended
 //! divergence from the TS's yes), and R4 refuses without a terminal.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -131,7 +132,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Remove);
     };
     let host = Host::from_env();
     match execute(call.args, call.entry, &base, &host, &mut Terminal) {
@@ -164,11 +165,27 @@ fn execute(
     host: &Host,
     ask: &mut dyn Ask,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Remove));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
-    if args.plugin == "engram" || args.cwd.to_str().is_none() {
+    if args.plugin == "engram" && args.cwd.join("navori.config.json").exists() {
+        // Always on (#68): the TS cancels its own intro on stdout, in the default locale (it reads
+        // the repo's language only after this check), and exits 1.
+        let clack = Clack::from_env();
+        return Ok(Output {
+            stdout: format!(
+                "{}{}",
+                clack.intro("navori remove engram"),
+                clack.cancel(i18n::remove_engram_always_on(
+                    navori_core::render::context::Lang::Es
+                ))
+            ),
+            stderr: String::new(),
+            code: 1,
+        });
+    }
+    if args.cwd.to_str().is_none() {
         return delegate();
     }
     let config_path = args.cwd.join("navori.config.json");
@@ -436,7 +453,11 @@ mod tests {
     fn every_delegation_comes_before_the_question() {
         let mut ask = answers(vec![Ok(Answer::Picked(true))]);
         let world = world("delegate", "es");
-        assert!(world.run("engram", &[], &mut ask).is_none());
+        // engram is cancelled natively (exit 1) before any question.
+        let engram = world
+            .run("engram", &[], &mut ask)
+            .expect("cancelled natively");
+        assert_eq!(engram.code, 1);
         let mut host_off = world;
         host_off.host.home = None;
         assert!(host_off.run("tgrep", &[], &mut ask).is_none());

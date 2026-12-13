@@ -3,6 +3,11 @@
 //! record an audit event; audit is retired, so an identity (and an old session log) changes
 //! nothing. The "TS CLI" is a stub that would leave a record if it were called.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -122,7 +127,6 @@ fn run(
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &home)
         .env("NAVORI_AUDITS_ROOT", &audits)
-        .env("NAVORI_TS_CLI", &ts)
         .env("OUT", &record)
         .env("CLAUDE_CODE_SESSION_ID", "s1")
         .output()?;

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
@@ -25,8 +26,21 @@ import { isMain } from "./is-main.mjs";
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PACKAGING = join(REPO_ROOT, "packaging");
 
-/** The binary platforms (R21), named as `process.platform`-`process.arch`. */
-export const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
+const launcher = createRequire(import.meta.url)(join(PACKAGING, "npm", "lib", "launcher.js"));
+
+/** The binary platforms (R21), named as `process.platform`-`process.arch`: `packaging/platforms.json`, the one list. */
+export const PLATFORMS = launcher.PLATFORMS;
+
+/** The binary's file name in a platform package (`navori.exe` on win32). */
+export const binaryName = launcher.binaryName;
+
+/**
+ * The npm `os` field of the `navori` package, derived from the platform list: every OS that has a
+ * binary and no other, so a platform added to the list is installable without a second edit.
+ * @param {string[]} platforms
+ * @returns {string[]}
+ */
+export const npmOs = (platforms) => [...new Set(platforms.map((p) => p.split("-")[0]))];
 
 /** The npm name of a platform package (D51; Plan B of Q24: unscoped, no `navori` org). */
 export const platformPackage = (platform) => `navori-${platform}`;
@@ -69,7 +83,7 @@ function packedFilename(stdout) {
  * @param {string} version
  * @param {Record<string, unknown>} ts the `packages/cli/package.json` it inherits metadata from
  */
-export function mainManifest(version, ts) {
+export function mainManifest(version, ts, platforms = PLATFORMS) {
   return {
     name: "navori",
     version,
@@ -81,7 +95,8 @@ export function mainManifest(version, ts) {
     bin: { navori: "bin/navori", "navori-native-hook": "bin/navori-native-hook", "navori-rust": "bin/navori-rust" },
     files: ["bin", "lib", "postinstall.js", "README.md"],
     scripts: { postinstall: "node postinstall.js" },
-    optionalDependencies: Object.fromEntries(PLATFORMS.map((p) => [platformPackage(p), version])),
+    os: npmOs(platforms),
+    optionalDependencies: Object.fromEntries(platforms.map((p) => [platformPackage(p), version])),
     engines: ts.engines,
   };
 }
@@ -103,12 +118,13 @@ export function platformManifest(platform, version, ts) {
 
 /**
  * Writes the packages under `out`.
- * @param {{ out: string, binaries: Record<string, string>, version?: string }} options
+ * @param {{ out: string, binaries: Record<string, string>, version?: string, platforms?: string[] }} options
+ * `platforms` defaults to the list; tests pass another one to exercise a platform not shipped yet.
  * @returns {{ main: string, platforms: Record<string, string> }} the package directories
  */
-export function assemble({ out, binaries, version = workspaceVersion() }) {
+export function assemble({ out, binaries, version = workspaceVersion(), platforms: list = PLATFORMS }) {
   for (const platform of Object.keys(binaries)) {
-    if (!PLATFORMS.includes(platform)) throw new Error(`unknown platform ${platform}; expected one of ${PLATFORMS.join(", ")}`);
+    if (!list.includes(platform)) throw new Error(`unknown platform ${platform}; expected one of ${list.join(", ")}`);
   }
   const ts = JSON.parse(readFileSync(join(REPO_ROOT, "packages", "cli", "package.json"), "utf8"));
   const main = join(out, "navori");
@@ -117,7 +133,9 @@ export function assemble({ out, binaries, version = workspaceVersion() }) {
   cpSync(join(PACKAGING, "npm"), main, { recursive: true });
   for (const bin of ["navori", "navori-native-hook", "navori-rust"]) chmodSync(join(main, "bin", bin), 0o755);
   copyFileSync(join(REPO_ROOT, "packages", "cli", "README.md"), join(main, "README.md"));
-  writeFileSync(join(main, "package.json"), `${JSON.stringify(mainManifest(version, ts), null, 2)}\n`);
+  // The launcher reads the list next to itself once installed, where `packaging/` is not.
+  copyFileSync(join(PACKAGING, "platforms.json"), join(main, "lib", "platforms.json"));
+  writeFileSync(join(main, "package.json"), `${JSON.stringify(mainManifest(version, ts, list), null, 2)}\n`);
 
   /** @type {Record<string, string>} */
   const platforms = {};
@@ -125,8 +143,9 @@ export function assemble({ out, binaries, version = workspaceVersion() }) {
     const dir = join(out, `navori-${platform}`);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(join(dir, "bin"), { recursive: true });
-    copyFileSync(binary, join(dir, "bin", "navori"));
-    chmodSync(join(dir, "bin", "navori"), 0o755);
+    const file = join(dir, "bin", binaryName(platform));
+    copyFileSync(binary, file);
+    if (!platform.startsWith("win32-")) chmodSync(file, 0o755);
     writeFileSync(join(dir, "package.json"), `${JSON.stringify(platformManifest(platform, version, ts), null, 2)}\n`);
     platforms[platform] = dir;
   }

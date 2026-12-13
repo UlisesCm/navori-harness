@@ -176,7 +176,7 @@ pub(super) fn run(
 
 /// A relative `CODEX_HOME` makes the TS doctor throw while it builds the engine evidence (it reads
 /// the trust state unguarded there): a refusal that names the variable, exit 1.
-fn refuse_relative_codex_home(codex: Option<&CodexHealth>) -> Result<(), Stop> {
+pub(super) fn refuse_relative_codex_home(codex: Option<&CodexHealth>) -> Result<(), Stop> {
     match codex.and_then(|codex| codex.trust_read_error.as_ref()) {
         Some(message) => Err(relative_codex_home(message.clone())),
         None => Ok(()),
@@ -185,7 +185,11 @@ fn refuse_relative_codex_home(codex: Option<&CodexHealth>) -> Result<(), Stop> {
 
 /// A render dry run that stops on a codex repo whose `CODEX_HOME` is relative is the TS throwing
 /// there: name the variable instead of the scan.
-fn refuse_relative_env(stop: Stop, config: &Config, env: &[(OsString, OsString)]) -> Stop {
+pub(super) fn refuse_relative_env(
+    stop: Stop,
+    config: &Config,
+    env: &[(OsString, OsString)],
+) -> Stop {
     let relative = env
         .iter()
         .rev()

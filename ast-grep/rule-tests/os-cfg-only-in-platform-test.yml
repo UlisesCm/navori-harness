@@ -53,6 +53,12 @@ invalid:
   - |
     use std::os::windows::process::CommandExt;
   - |
+    use std::os::fd::AsRawFd;
+  - |
+    fn a(f: &std::fs::File) -> i32 {
+        std::os::fd::AsRawFd::as_raw_fd(f)
+    }
+  - |
     fn a() {
         let mode = std::os::unix::fs::MetadataExt::mode(&meta);
     }

@@ -3,6 +3,10 @@
 //! as skipped, as the TS does, and still counts the rest.
 
 #![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+#![allow(
     clippy::expect_used,
     reason = "a failed fixture step is the test failing"
 )]

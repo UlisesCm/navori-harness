@@ -430,7 +430,7 @@ fn answer(result: Result<Evaluation, Failure>, engine: Engine, hook: &str) -> An
                     hook,
                     gating: true,
                 },
-                &mut std::io::empty(),
+                &mut &br#"{"permission_mode":"default"}"#[..],
                 || Ok(true),
                 |_| Err(failure),
             );

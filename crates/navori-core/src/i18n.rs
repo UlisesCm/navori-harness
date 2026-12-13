@@ -580,6 +580,15 @@ pub const fn sync_markerless_backup_hint(lang: Lang) -> &'static str {
     }
 }
 
+/// `remove.engramAlwaysOn`.
+#[must_use]
+pub const fn remove_engram_always_on(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "engram es always-on con navori; no se puede quitar.",
+        Lang::En => "engram is always-on with navori; it can't be removed.",
+    }
+}
+
 /// `remove.notDeclared(id)`.
 #[must_use]
 pub fn remove_not_declared(lang: Lang, id: &str) -> String {
@@ -1565,6 +1574,16 @@ pub fn common_no_config(lang: Lang, path: &str) -> String {
     match lang {
         Lang::Es => format!("No hay navori.config.json en {path}. Corre 'navori init' primero."),
         Lang::En => format!("No navori.config.json at {path}. Run 'navori init' first."),
+    }
+}
+
+/// The config at `path` is not one the native reader accepts. New in the port: the pin prints the
+/// zod message.
+#[must_use]
+pub fn common_config_invalid(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("{path} no es una configuraci\u{f3}n v\u{e1}lida de navori."),
+        Lang::En => format!("{path} is not a valid navori configuration."),
     }
 }
 
@@ -7291,11 +7310,7 @@ impl CodexTrust {
     /// message, the port never hands this command to the TS.
     #[must_use]
     pub fn config_invalid(self, path: &str) -> String {
-        if self.0 == Lang::Es {
-            format!("{path} no es una configuraci\u{f3}n v\u{e1}lida de navori.")
-        } else {
-            format!("{path} is not a valid navori configuration.")
-        }
+        common_config_invalid(self.0, path)
     }
 
     /// An enabled plugin could not be loaded. New in the port.

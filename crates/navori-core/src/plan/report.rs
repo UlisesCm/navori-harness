@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use crate::js_json::{JsValue, number_to_js};
 use crate::plan::check::{Criterion, Evidence, Plan, ProjectContext, schema};
 use crate::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
-use crate::plan::expected::{Expected, parse_expected};
+use crate::plan::expected::{Expected, matches_compiles, parse_expected};
 use crate::posix::js_trim;
 
 /// One `CheckFinding`.
@@ -151,7 +151,11 @@ fn structural(plan: &Plan, feature: &str) -> Option<Vec<Finding>> {
                 "acceptance-expected-invalid",
                 format!("{}: {reason}", c.id),
             )),
-            Expected::NeedsJs => return None,
+            Expected::NeedsJs => {
+                if matches_compiles(&c.expected) != Some(true) {
+                    return None;
+                }
+            }
             Expected::Free | Expected::Exit(_) | Expected::Contains(_) => {}
         }
     }
@@ -488,8 +492,18 @@ mod tests {
                 "progress-unevidenced"
             ]
         );
-        let needs_js = plan(
+        // A `matches:` that certainly compiles is judged; one only JS can compile is the caller's.
+        let compiles = plan(
             r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"matches: /a/"}]"#,
+        );
+        assert_eq!(
+            check_report(&compiles, "f", &project)
+                .map(|r| format_report(&r))
+                .as_deref(),
+            Some("OK")
+        );
+        let needs_js = plan(
+            r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"matches: /(?<n>a)/"}]"#,
         );
         assert_eq!(check_report(&needs_js, "f", &project), None);
         assert_eq!(check_report(&plan(r#","level":7"#), "f", &project), None);

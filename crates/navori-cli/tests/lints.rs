@@ -1,6 +1,11 @@
 //! The workspace lint table must reject `unwrap` in production code, and accept clean code
 //! (which also proves `-D warnings` sees no unknown lint name in the table).
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

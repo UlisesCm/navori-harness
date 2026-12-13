@@ -5,6 +5,8 @@ use std::io;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
+use crate::fs_write::OpenWrite as _;
+
 /// Creates (or truncates) `path` for writing, readable only by its owner where the OS allows it.
 ///
 /// Unix: mode `0o600` on creation (an existing file keeps its mode). Windows: no POSIX modes, so a
@@ -24,7 +26,7 @@ pub fn create_private(path: &Path) -> io::Result<File> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    options.open(path)
+    options.open_write(path)
 }
 
 /// Creates `path` and its missing parents, the new directories private to the owner where the OS

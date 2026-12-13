@@ -73,19 +73,28 @@ impl Leaf {
 /// `receipt review begin`.
 #[must_use]
 pub fn run_begin(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args, Leaf::Begin))
+    crate::outcome_or(
+        run(call.args, Leaf::Begin),
+        crate::cause::CauseId::ReceiptReview,
+    )
 }
 
 /// `receipt review seal`.
 #[must_use]
 pub fn run_seal(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args, Leaf::Seal))
+    crate::outcome_or(
+        run(call.args, Leaf::Seal),
+        crate::cause::CauseId::ReceiptReview,
+    )
 }
 
 /// `receipt review preflight`.
 #[must_use]
 pub fn run_preflight(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(run(call.args, Leaf::Preflight))
+    crate::outcome_or(
+        run(call.args, Leaf::Preflight),
+        crate::cause::CauseId::ReceiptReview,
+    )
 }
 
 fn run(args: &[OsString], leaf: Leaf) -> Option<ExitCode> {

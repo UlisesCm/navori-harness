@@ -4,6 +4,7 @@
 //! config `readConfig` accepts (or none), a usable backup root and a colorless stdout; anything
 //! else is handed to the TS before any output or effect.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -98,30 +99,30 @@ fn read_config(cwd: &Path) -> Result<Option<Config>, ()> {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let Some(args) = parse_args(call.args, call.entry, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     if !colorless(
         |name| std::env::var_os(name),
         std::io::stdout().is_terminal(),
     ) {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     }
     let Some(cwd_text) = args.cwd.to_str() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let Ok(config) = read_config(&args.cwd) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let lang = config.as_ref().map_or(Lang::Es, Config::lang);
     let Ok(plan) = plan_adoption(cwd_text, &args.path, navori_core::STAMP_VERSION) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let root = backup_root();
     if args.apply && matches!(plan, AdoptPlan::Adopt { .. }) && root.is_err() {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     }
 
     let mut stderr: String = config
