@@ -77,6 +77,27 @@ pub fn read(bytes: &[u8]) -> Result<Config, Delegate> {
     Ok(Config { data, warnings })
 }
 
+/// Why [`read`] refuses `bytes`, in one Spanish phrase for a `config-invalid` refusal: invalid
+/// JSON, a retired key, or the first top-level field whose value fails the schema
+/// (`el campo \`engines\``). `None` when the config reads, or is not valid UTF-8.
+#[must_use]
+pub fn invalid_cause(bytes: &[u8]) -> Option<String> {
+    match read(bytes) {
+        Ok(_) | Err(Delegate::NotUtf8) => None,
+        Err(Delegate::Json) => Some("JSON inválido".to_owned()),
+        Err(Delegate::RetiredKeys) => Some("clave retirada".to_owned()),
+        Err(Delegate::Schema) => {
+            let text = std::str::from_utf8(bytes).ok()?;
+            let raw = js_json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
+            Some(match schema::navori_config(&raw) {
+                Err(schema::Failed("(root)")) => "la raíz debe ser un objeto".to_owned(),
+                Err(schema::Failed(key)) => format!("el campo `{key}`"),
+                Ok(_) => "esquema inválido".to_owned(),
+            })
+        }
+    }
+}
+
 /// The zod issues (`path: message`) of a config whose only schema failure is `claudePlugins`: a
 /// key that is not `plugin@marketplace` ("Invalid key in record") or a value that is not a boolean.
 /// `None` when the config reads fine, fails for any other reason, or the failure is not entirely
@@ -892,6 +913,7 @@ mod unknown_keys {
 /// `NavoriConfigSchema`, field by field, with zod 4 semantics.
 mod schema {
     use super::{JsObject, JsString, JsValue, is_js_whitespace, js_trim};
+    pub(super) use crate::zod::Failed;
     use crate::zod::{
         Invalid, Parsed, Shape, array_of, boolean, empty_array, kebab, non_empty,
         non_empty_strings, object, one_of, safe_integer_at_least, safe_rel_path, string, strings,
@@ -1303,7 +1325,7 @@ mod schema {
     }
 
     /// `NavoriConfigSchema.safeParse(raw).data`.
-    pub(super) fn navori_config(raw: &JsValue) -> Parsed {
+    pub(super) fn navori_config(raw: &JsValue) -> Result<JsValue, Failed> {
         Ok(Shape::new(raw)?
             .optional("$schema", string)?
             .required("name", kebab)?

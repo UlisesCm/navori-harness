@@ -554,18 +554,15 @@ fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
             format!("No navori.config.json at {config_path}"),
         )
     } else {
-        match std::fs::read(&config_path).map(|bytes| config::read(&bytes)) {
-            // `readConfig` throws a `ConfigError` for these; a config that is not UTF-8 is the
-            // TS decoding with replacement characters, which the port does not model.
-            Err(_)
-            | Ok(Err(
-                config::Delegate::Json | config::Delegate::RetiredKeys | config::Delegate::Schema,
-            )) => (
-                "config-invalid",
-                i18n::CodexTrust(lang).config_invalid(&config_path),
-            ),
-            Ok(_) => return None,
-        }
+        // `readConfig` throws a `ConfigError` for an unreadable, non-JSON, retired-key or
+        // schema-failing config; one that is not UTF-8 is the TS decoding with replacement
+        // characters, which the port does not model.
+        let cause = match std::fs::read(&config_path) {
+            Err(_) => "no se puede leer".to_owned(),
+            Ok(bytes) => config::invalid_cause(&bytes)?,
+        };
+        let base = i18n::CodexTrust(lang).config_invalid(&config_path);
+        ("config-invalid", format!("{base} ({cause})"))
     };
     let stdout = if args.json {
         let mut root = js_json::JsObject::new();

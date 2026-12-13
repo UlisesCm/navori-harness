@@ -709,10 +709,14 @@ fn a_missing_config_or_directory_is_answered_not_stopped() -> TestResult {
 /// the text report are the TS's; only the detail sentence is the port's own.
 #[test]
 fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestResult {
-    for body in [
-        "{bad",
-        r#"{"name":"x","preset":"custom","engines":[]}"#,
-        r#"["not an object"]"#,
+    // The oracle masks `detail` (`config-invalid-detail`), so the cause is pinned here.
+    for (body, cause) in [
+        ("{bad", "JSON inválido"),
+        (
+            r#"{"name":"x","preset":"custom","engines":[]}"#,
+            "el campo `engines`",
+        ),
+        (r#"["not an object"]"#, "la raíz debe ser un objeto"),
     ] {
         let world = LocalSkills::new("invalid-config", r#"["claude"]"#, "[]")?;
         fs::write(world.repo.join("navori.config.json"), body)?;
@@ -727,6 +731,10 @@ fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestR
             text.contains(&path.display().to_string()) && text.ends_with("\"}\n"),
             "{body}: {text}"
         );
+        assert!(
+            text.contains(cause),
+            "{body}: the detail names {cause}: {text}"
+        );
         for args in [
             &["render"][..],
             &["render", "--apply"],
@@ -739,6 +747,10 @@ fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestR
         assert!(
             human.starts_with("┌  navori render\n└  "),
             "{body}: {human}"
+        );
+        assert!(
+            human.contains(cause),
+            "{body}: the message names {cause}: {human}"
         );
         assert_eq!(snapshot(&world.repo)?, before, "{body}: tree untouched");
     }
