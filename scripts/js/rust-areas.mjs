@@ -125,8 +125,14 @@ const RETIRED_MASTER_V1 = [
   "template",
 ];
 
-/** @type {ReadonlyArray<Delegation>} */
-export const PERMANENT_DELEGATION = [
+/**
+ * Commands the binary answers itself, before the manifest (`retired.rs`: exit 1 with the
+ * replacement, or the unknown-command usage). They are retirements, not delegations: there is no
+ * TS to delegate to, so `--check-delegation-empty` does not count them, but `cutover:check` still
+ * treats them as needing no native port.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const RETIRED_COMMANDS = [
   ...RETIRED_MASTER_V1.map((name) => ({
     path: ["master", name],
     subtree: true,
@@ -205,7 +211,14 @@ export const PERMANENT_DELEGATION = [
       "tools rust-shadow retirado con el journal de la sombra: el grupo tools lo responde como comando desconocido (exit 1), no delega en el TS",
   },
 ];
-validateDelegation(PERMANENT_DELEGATION);
+validateDelegation(RETIRED_COMMANDS);
+
+/**
+ * Legacy-cut C4: no command delegates to the TS any more (there is no TS CLI). Kept, empty, as the
+ * list the checks and `permanentlyDelegated` accept.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const PERMANENT_DELEGATION = [];
 
 /**
  * Amendment of R20 (0062): hooks that keep their shell body in every engine after the cutover,
@@ -322,7 +335,7 @@ export function permanentShellHook(id, list = PERMANENT_SHELL_HOOKS) {
  * @param {string} [flag]
  * @param {ReadonlyArray<Delegation>} [list]
  */
-export function permanentlyDelegated(path, flag, list = PERMANENT_DELEGATION) {
+export function permanentlyDelegated(path, flag, list = RETIRED_COMMANDS) {
   validateDelegation(list);
   const key = path.join(" ");
   return list.some(
