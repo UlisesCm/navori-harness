@@ -491,7 +491,8 @@ mod shadow_dispatch {
         let scratch = Scratch::new()?;
         let counter = scratch.0.join("must-not-exist");
         for (engine, event, gating, expected) in [
-            (".claude", "PreToolUse", true, 0),
+            // The payload has no `permission_mode`: no host is known to show an `ask`.
+            (".claude", "PreToolUse", true, 2),
             (".claude", "Stop", true, 1),
             (".claude", "PreToolUse", false, 1),
             (".codex", "PreToolUse", true, 2),
@@ -574,7 +575,8 @@ mod shadow_dispatch {
         let _serial = SERIAL.lock()?;
         let scratch = Scratch::new()?;
         for (engine, event, expected) in [
-            (".claude", "PreToolUse", 0),
+            // The payload has no `permission_mode`: no host is known to show an `ask`.
+            (".claude", "PreToolUse", 2),
             (".claude", "Stop", 1),
             (".codex", "PreToolUse", 2),
             (".pi/navori", "tool_call", 2),
@@ -778,20 +780,23 @@ fn input_and_handler_panics_use_the_host_safe_verdict() -> TestResult {
                         &manifest,
                         &registry(fail),
                         Mode::Auto,
-                        &mut &b"{}"[..],
+                        &mut &br#"{"permission_mode":"default"}"#[..],
                         &mut stdout,
                         &mut stderr,
                     )
                 };
+                // `ask` needs a Claude host that shows it: known from the payload only. An
+                // unreadable input carries no `permission_mode`, so it exits 2 everywhere.
+                let asks = gating && dir == ".claude" && !input_error;
                 let expected = if !gating {
                     1
-                } else if dir == ".claude" {
+                } else if asks {
                     0
                 } else {
                     2
                 };
                 assert_eq!(code, expected);
-                if gating && dir == ".claude" {
+                if asks {
                     assert_eq!(
                         serde_json::from_slice::<serde_json::Value>(&stdout)?["hookSpecificOutput"]
                             ["permissionDecision"],

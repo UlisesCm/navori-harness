@@ -61,8 +61,7 @@ fn the_setters_and_multiselects_are_native_and_the_rest_of_configure_is_not() ->
         assert!(selected(args), "{args:?}");
     }
     for args in [
-        &["configure"][..],
-        &["configure", "plugins", "--yes"],
+        &["configure", "plugins", "--yes"][..],
         &["configure", "engines", "--yes"],
         &["configure", "blocks", "--fast", "x"],
         &["configure", "migrate", "--force"],
