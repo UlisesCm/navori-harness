@@ -219,6 +219,17 @@ fn choices_from_flags(args: &ConfigureArgs) -> Vec<(String, JsValue)> {
     choices
 }
 
+/// Whether the config at `cwd` parses in JS but not here because of a `__proto__` key.
+fn has_proto_key(cwd: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(cwd.join("navori.config.json")) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    text.contains("__proto__")
+        && js_json::parse_checked(text) == Err(js_json::ParseFailure::Unmodeled)
+}
+
 /// `rawConfigLang(cwd)`: `JSON.parse` of the file with no BOM strip, `resolveLang` of `language`;
 /// anything unreadable is the default. `Err` when the TS might read a language this does not.
 fn raw_lang(cwd: &Path) -> Result<Lang, ToTs> {
@@ -303,6 +314,9 @@ pub(super) fn execute(
             code: 1,
             ..Output::default()
         });
+    }
+    if has_proto_key(&args.cwd) {
+        return Err(Outcome::Unmodeled(CauseId::ConfigureProtoKey));
     }
     let Ok(lang) = raw_lang(&args.cwd) else {
         return delegate();

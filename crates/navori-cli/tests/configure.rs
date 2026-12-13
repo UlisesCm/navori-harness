@@ -792,3 +792,22 @@ fn migrate_all_resolves_relative_registry_paths_against_the_working_directory() 
     )));
     Ok(())
 }
+
+// Divergence: configure-migrate-proto-key
+#[test]
+fn a_proto_key_in_the_config_stops_unmodeled_naming_the_cause() -> TestResult {
+    let config = r#"{"name":"n","__proto__":{"x":1},"preset":"custom"}"#;
+    let fixture = Fixture::new("proto-key", config)?;
+    let out = fixture.run(&["configure", "migrate", "--yes"])?;
+    assert_eq!(out.status.code(), Some(69));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains(
+            "a `__proto__` key in navori.config.json is not supported; this case is not supported"
+        ),
+        "{stderr}"
+    );
+    assert!(stderr.contains("(configure-proto-key)"), "{stderr}");
+    assert_eq!(fixture.config()?, config);
+    Ok(())
+}

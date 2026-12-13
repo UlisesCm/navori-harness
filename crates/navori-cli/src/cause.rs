@@ -179,6 +179,9 @@ causes! {
     Remove => "remove",
     /// `configure <subcommand>` with an argv, config or plan this version does not read.
     Configure => "configure",
+    /// `configure migrate` over a `navori.config.json` with a `__proto__` key. Not modeled on
+    /// purpose: the shared JSON reader refuses that key and nobody uses it in a config.
+    ConfigureProtoKey => "configure-proto-key",
     /// `configure` without a subcommand. Refused, usage.
     ConfigureUsage => "configure-usage",
     /// `migrations` alone, `--help` or an unknown subcommand shape.
@@ -271,6 +274,9 @@ impl CauseId {
             }
             Self::DoctorCodexHomeConfig | Self::StatusCodexHomeConfig => {
                 Some("codex: an invalid ~/.codex/config.toml is not supported yet")
+            }
+            Self::ConfigureProtoKey => {
+                Some("a `__proto__` key in navori.config.json is not supported")
             }
             _ => None,
         }
@@ -476,6 +482,7 @@ mod tests {
                 "update-refresh",
                 "remove",
                 "configure",
+                "configure-proto-key",
                 "configure-usage",
                 "migrations-group",
                 "migrations-list",
