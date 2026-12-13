@@ -827,10 +827,10 @@ fn extract_diff<'a>(tokens: &[&'a str]) -> Option<(Vec<&'a str>, Option<&'a str>
         };
         // A repeated `--diff <base> --diff <base>` keeps the last one (measured on the pinned TS);
         // a bare or `=` form in a repeat is read in ways only the TS knows.
-        if let Some(previous) = diff.replace(value) {
-            if !spaced || !all_spaced || value.is_empty() || previous.is_empty() {
-                return None;
-            }
+        if let Some(previous) = diff.replace(value)
+            && (!spaced || !all_spaced || value.is_empty() || previous.is_empty())
+        {
+            return None;
         }
         all_spaced &= spaced;
     }
@@ -1753,8 +1753,10 @@ mod tests {
 
     #[test]
     fn a_repeated_spaced_diff_keeps_the_last_base_and_other_repeats_stop() {
-        let (rest, diff) = extract_diff(&["wp", "--diff", "HEAD", "--diff", "main"]).unwrap();
-        assert_eq!((rest, diff), (vec!["wp"], Some("main")));
+        assert_eq!(
+            extract_diff(&["wp", "--diff", "HEAD", "--diff", "main"]),
+            Some((vec!["wp"], Some("main")))
+        );
         assert!(extract_diff(&["--diff", "main", "--diff"]).is_none());
         assert!(extract_diff(&["--diff=main", "--diff", "main"]).is_none());
     }
