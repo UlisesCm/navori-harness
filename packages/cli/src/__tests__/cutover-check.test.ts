@@ -532,7 +532,7 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("la lista de delegación permanente declara los subcomandos v1 de master y los grupos congelados de E3 como subárboles, doctor --json por bandera, y cada entrada lleva motivo", () => {
+  it("la lista de delegación permanente declara los subcomandos v1 de master y los grupos congelados de E3 como subárboles, master check por bandera, y cada entrada lleva motivo", () => {
     for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
     expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
       ...MASTER_RETIRED.map((name) => `master ${name}`),
@@ -547,16 +547,12 @@ describe("cutover-check (spec 0062 T8)", () => {
       "ticket",
       "audit",
       "registry",
-      "doctor",
     ]);
-    const byFlag = ["master check", "doctor"];
+    const byFlag = ["master check"];
     for (const entry of areas.PERMANENT_DELEGATION.filter(
       (e) => !byFlag.includes(e.path.join(" ")),
     ))
       expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === "doctor")?.flags).toEqual([
-      "json",
-    ]);
     expect(
       areas.PERMANENT_DELEGATION.find((e) => e.path.join(" ") === "master check")?.flags,
     ).toEqual(["stage", "part", "fit", "json"]);
@@ -584,8 +580,8 @@ describe("cutover-check (spec 0062 T8)", () => {
     expect(areas.permanentlyDelegated(["workspace", "link"])).toBe(false);
     expect(areas.permanentlyDelegated(["workspace"])).toBe(false);
     expect(areas.permanentlyDelegated(["ticket", "new"])).toBe(true);
-    // doctor delega solo --json: el comando y sus demás banderas siguen contando
-    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(true);
+    // doctor --json es nativo: ni el comando ni ninguna de sus banderas siguen delegados
+    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"], "strict")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor", "fix"], "json")).toBe(false);
   });
@@ -609,15 +605,15 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("un doctor portado sin --json no deja esa bandera pendiente, y las demás sí", () => {
+  it("un doctor portado con --json no deja bandera pendiente, y una sin portar sí", () => {
     const input = ready();
     delete input.delegation;
-    input.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    input.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     input.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     expect(cutover.cutoverFindings(input)).toEqual([]);
     const extra = ready();
     delete extra.delegation;
-    extra.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    extra.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     extra.commands.push({ path: ["doctor"], flags: ["json", "strict", "fix"] });
     expect(cutover.cutoverFindings(extra)).toEqual([{ check: "flag", detail: "doctor --fix" }]);
   });

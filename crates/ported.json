@@ -20,7 +20,7 @@
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["status"], "flags": ["cwd", "json"] },
-    { "path": ["doctor"], "flags": ["cwd", "strict"] },
+    { "path": ["doctor"], "flags": ["cwd", "strict", "json"] },
     {
       "path": ["sync"],
       "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive", "workspace"],

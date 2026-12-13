@@ -1068,6 +1068,23 @@ struct EngineSkillPlan {
     plugins: Vec<LoadedPlugin>,
 }
 
+/// The ids of the skills `strategy.plan(cwd, config, { repoRoot })` of `engine` plans, in plan
+/// order (for `doctor`'s inventory and evidence).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a preset or a plugin cannot be loaded.
+pub(crate) fn planned_skill_ids(
+    engine: SkillEngine,
+    config: &JsValue,
+    repo_root: &Path,
+) -> Result<Vec<String>, RenderError> {
+    Ok(plan_engine_skills(engine, config, repo_root)?
+        .skills
+        .into_iter()
+        .map(|unit| unit.id)
+        .collect())
+}
+
 /// `strategy.plan(cwd, config, { repoRoot })` of `engine`.
 fn plan_engine_skills(
     engine: SkillEngine,
