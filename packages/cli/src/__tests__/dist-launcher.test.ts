@@ -24,12 +24,13 @@ import { afterEach, describe, expect, it } from "vitest";
 /** Spec 0062 T6 (R21, R22): the `navori` npm package's launcher, postinstall and assembly. */
 
 type Env = Record<string, string | undefined>;
-type Step = { program: string; args: string[]; env: Env } | { exit: number };
+type Step = { program: string; args: string[]; env: Env } | { exit: number; explain?: boolean };
 interface Launcher {
   PLATFORMS: string[];
   NO_NATIVE_HOOK: number;
   platformPackage: (platform?: string, arch?: string) => string | undefined;
   callerEnv: (env: Env) => Env;
+  noBinaryMessage: (root: string, platform: string, arch: string) => string;
   plan: (
     name: "navori" | "navori-native-hook" | "navori-rust",
     options: { root: string; binary?: string; argv: string[]; env: Env },
@@ -138,18 +139,13 @@ function executable(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-/** An installed `navori` package: the real JS bins, a fake frozen TS and, optionally, a binary. */
+/** An installed `navori` package: the real JS bins and, optionally, a binary. */
 function installed(binaryBody?: string): string {
   const root = join(scratch(), "node_modules", "navori");
   cpSync(npmDir, root, { recursive: true });
   writeFileSync(
     join(root, "package.json"),
     `${JSON.stringify({ name: "navori", version: "9.9.9" })}\n`,
-  );
-  mkdirSync(join(root, "legacy", "dist"), { recursive: true });
-  writeFileSync(
-    join(root, "legacy", "dist", "index.js"),
-    "console.log(['legacy', ...process.argv.slice(2)].join(' ')); process.exitCode = 3;\n",
   );
   const pkg = launcher.platformPackage();
   if (binaryBody !== undefined && pkg !== undefined) {
@@ -178,8 +174,7 @@ function bin(
 
 describe("lanzador del paquete navori", () => {
   // Covers: R22
-  it("sin binario corre legacy y sin postinstall corre el binario por Node", () => {
-    const legacy = (root: string): string => join(root, "legacy", "dist", "index.js");
+  it("con binario lo corre sin tocar NAVORI_TS_CLI y sin binario `navori` explica y sale 1", () => {
     const env = {
       PATH: "/usr/bin",
       NODE_PATH: "/p/node_modules/.bin/../.pnpm/x/node_modules:/mine",
@@ -189,20 +184,11 @@ describe("lanzador del paquete navori", () => {
       program: "/bin/nv",
       args: ["a"],
       // pnpm's shim prefix is dropped; the caller's own entry stays
-      env: { PATH: "/usr/bin", NODE_PATH: "/mine", NAVORI_TS_CLI: legacy("/pkg") },
+      env: { PATH: "/usr/bin", NODE_PATH: "/mine" },
     });
-    expect(
-      launcher.plan("navori", {
-        root: "/pkg",
-        binary: "/bin/nv",
-        argv: [],
-        env: { NAVORI_TS_CLI: "/x.js" },
-      }),
-    ).toMatchObject({ env: { NAVORI_TS_CLI: "/x.js" } });
     expect(launcher.plan("navori", { root: "/pkg", argv: ["a"], env })).toEqual({
-      program: process.execPath,
-      args: [legacy("/pkg"), "a"],
-      env,
+      exit: 1,
+      explain: true,
     });
     expect(launcher.plan("navori-native-hook", { root: "/pkg", argv: [], env })).toEqual({
       exit: 127,
@@ -219,12 +205,12 @@ describe("lanzador del paquete navori", () => {
 
   // Covers: R22
   it.runIf(launcher.PLATFORMS.includes(host))(
-    "los bins JS ejecutan el binario, el TS congelado o salen con 127, y reproducen su salida",
+    "los bins JS ejecutan el binario o salen (1 con mensaje, 127 los hooks), y reproducen su salida",
     () => {
       const withBinary = installed('echo "binary $* ts=$NAVORI_TS_CLI"; exit 7');
       const run = bin(withBinary, "navori", ["x", "y"]);
       expect(run.status).toBe(7);
-      expect(run.stdout).toBe(`binary x y ts=${join(withBinary, "legacy", "dist", "index.js")}\n`);
+      expect(run.stdout).toBe("binary x y ts=\n");
       expect(bin(withBinary, "navori-native-hook", ["hook"]).stdout).toMatch(/^binary hook /);
       expect(bin(withBinary, "navori-rust", ["hook"]).stdout).toMatch(/^binary hook /);
 
@@ -232,13 +218,23 @@ describe("lanzador del paquete navori", () => {
       expect(bin(killed, "navori").signal).toBe("SIGTERM");
 
       const without = installed();
-      const legacy = bin(without, "navori", ["--version"]);
-      expect(legacy.stdout).toBe("legacy --version\n");
-      expect(legacy.status).toBe(3);
+      const none = bin(without, "navori", ["--version"]);
+      expect(none.status).toBe(1);
+      expect(none.stderr).toBe(launcher.noBinaryMessage(without, process.platform, process.arch));
       expect(bin(without, "navori-native-hook", ["hook"]).status).toBe(launcher.NO_NATIVE_HOOK);
       expect(bin(without, "navori-rust", ["hook"]).status).toBe(launcher.NO_NATIVE_HOOK);
     },
   );
+});
+
+describe("mensaje sin binario", () => {
+  it("nombra la plataforma, las soportadas y la salida WSL2 / navori@0.13.1", () => {
+    const root = installed();
+    expect(launcher.noBinaryMessage(root, "win32", "x64")).toBe(
+      "navori 9.9.9 has no native binary for win32-x64. Supported: darwin/linux arm64/x64. " +
+        "On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+    );
+  });
 });
 
 describe("postinstall", () => {
@@ -268,6 +264,10 @@ describe("postinstall", () => {
     const run = spawnSync(process.execPath, [join(root, "postinstall.js")], { encoding: "utf8" });
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(/^navori postinstall: /);
+    // it warns only where no binary exists
+    expect(run.stderr.includes("warning: no native binary")).toBe(
+      !launcher.PLATFORMS.includes(host),
+    );
   });
 });
 
