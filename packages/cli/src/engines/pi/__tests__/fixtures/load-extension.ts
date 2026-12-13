@@ -1,6 +1,6 @@
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
-import { PI_EXTENSION_SOURCE } from "../../extension-source.ts";
+import { renderedPiExtension } from "../helpers/pi-extension.ts";
 import { PINNED_PI_VERSION } from "./pinned-pi-version.ts";
 
 export type Handler = (event: Record<string, unknown>, ctx: unknown) => Promise<unknown> | unknown;
@@ -16,7 +16,7 @@ export function load(
     version?: string;
     /** When given, receives EVERY handler per event (the returned map keeps only the first). */
     collect?: Map<string, Handler[]>;
-    /** Extension source to load instead of the default one (e.g. rendered with knowledge grants). */
+    /** Extension source to load instead of the default one (the Rust render of a Pi-only config). */
     source?: string;
     /** Receives every tool the extension registers, by name. */
     tools?: Map<string, unknown>;
@@ -37,7 +37,7 @@ export function load(
     },
   };
   const exports: { default?: (pi: unknown) => void } = {};
-  const source = stripTypeScriptTypes(options.source ?? PI_EXTENSION_SOURCE)
+  const source = stripTypeScriptTypes(options.source ?? renderedPiExtension())
     .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
     .replace("export default function", "exports.default = function");
   runInNewContext(source, {

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderClaudeEngine } from "../../claude/index.ts";
-import { renderPiEngine } from "../index.ts";
+import {
+  minimalConfig,
+  renderFresh,
+  renderHarness,
+  type RenderedHarness,
+} from "../../../__tests__/helpers/rust-render.ts";
 
 /**
  * #1484: the Pi bindings that ride an opt-in flag carry a real `when`, so
@@ -16,17 +18,12 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function render(extra: Record<string, unknown> = {}): { cwd: string; warnings: string[] } {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-gated-"));
-  dirs.push(cwd);
-  const config = NavoriConfigSchema.parse({
-    name: "pi-gated",
-    engines: ["pi"],
-    preset: "custom",
-    branchBase: "main",
-    ...extra,
-  });
-  return { cwd, warnings: renderPiEngine(cwd, config).warnings };
+function render(extra: Record<string, unknown> = {}): RenderedHarness {
+  const rendered = renderFresh(
+    minimalConfig({ name: "pi-gated", engines: ["pi"], branchBase: "main", ...extra }),
+  );
+  dirs.push(rendered.cwd);
+  return rendered;
 }
 
 function manifestScripts(cwd: string): string[] {
@@ -75,13 +72,9 @@ describe("Pi hook bindings behind an opt-in flag", () => {
 
 describe("agents index follows the scribe gate (Claude)", () => {
   function indexOf(harness: Record<string, unknown>): string {
-    const cwd = mkdtempSync(join(tmpdir(), "navori-agents-index-"));
-    dirs.push(cwd);
-    renderClaudeEngine(
-      cwd,
-      NavoriConfigSchema.parse({ name: "idx", engines: ["claude"], preset: "custom", harness }),
+    return renderHarness(minimalConfig({ name: "idx", engines: ["claude"], harness })).read(
+      ".claude/context/20-agentes-disponibles.md",
     );
-    return readFileSync(join(cwd, ".claude/context/20-agentes-disponibles.md"), "utf8");
   }
 
   it("lists the scribe only with scribeOwnsMarkdown", () => {

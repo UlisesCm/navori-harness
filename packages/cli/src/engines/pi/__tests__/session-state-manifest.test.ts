@@ -1,20 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { ownsPiManifest } from "../owned-file.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { ownsPiManifest } from "./helpers/pi-owned.ts";
 
 /** Renders only the Pi manifest for a config with the given harness/audit overrides. */
 function render(extra: Record<string, unknown> = {}): string {
-  const target = mkdtempSync(join(tmpdir(), "navori-pi-session-state-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-session-state-")));
   try {
-    renderPiEngine(
-      target,
-      NavoriConfigSchema.parse({ name: "pi-ss", preset: "custom", engines: ["pi"], ...extra }),
+    return renderInto(target, minimalConfig({ name: "pi-ss", engines: ["pi"], ...extra })).read(
+      ".pi/navori.json",
     );
-    return readFileSync(join(target, ".pi/navori.json"), "utf8");
   } finally {
     rmSync(target, { recursive: true, force: true });
   }

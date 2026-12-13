@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { getPluginAssetsRoot } from "../../lib/render/bundled-assets.ts";
-import { renderWithRust } from "./frozen-cli.ts";
+import { renderWithRust, type RenderRun } from "./frozen-cli.ts";
 
 /**
  * A harness rendered by the Rust binary, the render the product ships. Asset suites read the
@@ -27,6 +27,12 @@ export interface RenderedHarness {
   json<T>(rel: string): T;
   /** Absolute path of a rendered file. */
   path(rel: string): string;
+  /** The render run that produced the tree: exit status, raw output and the parsed `--json`. */
+  run: RenderRun;
+  /** Every warning the run reported, across the root, the engines and the workspaces. */
+  warnings: string[];
+  /** Backup directories the run reported (an engine pass that replaced or removed a file). */
+  backupPaths: string[];
 }
 
 /** One Claude hook entry in `.claude/settings.json`. */
@@ -116,10 +122,31 @@ export function renderInto(
   }
   return {
     cwd,
+    run,
+    warnings: renderWarnings(run),
+    backupPaths: renderBackupPaths(run),
     path: (rel) => join(cwd, rel),
     read: (rel) => readFileSync(join(cwd, rel), "utf-8"),
     json: <T>(rel: string): T => JSON.parse(readFileSync(join(cwd, rel), "utf-8")) as T,
   };
+}
+
+/** Every `warnings[]` the `--json` of a render carries, in report order. */
+function renderWarnings(run: RenderRun): string[] {
+  const engines = [
+    ...(run.json.extraEngines ?? []),
+    ...(run.json.workspaces ?? []).flatMap((w) => w.extraEngines ?? []),
+  ];
+  return engines.flatMap((e) => e.warnings ?? []);
+}
+
+/** The `backupPath` of every engine pass that reported one. */
+function renderBackupPaths(run: RenderRun): string[] {
+  const engines = [
+    ...(run.json.extraEngines ?? []),
+    ...(run.json.workspaces ?? []).flatMap((w) => w.extraEngines ?? []),
+  ] as Array<{ backupPath?: string | null }>;
+  return engines.flatMap((e) => (typeof e.backupPath === "string" ? [e.backupPath] : []));
 }
 
 /**
