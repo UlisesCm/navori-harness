@@ -92,9 +92,20 @@ jobs:
           echo "windows cargo check: exit ${status}, ${errors} error lines"
           echo "### windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
           tail -n 40 check.log
-          # Report-only until W-main migrates the remaining sites: a red check here would read as a
-          # regression on every PR. W-main ends with `exit "$status"` and drops continue-on-error.
+          # Report-only until the first green run on windows-latest: a red check here would read as
+          # a regression on every PR. Then this becomes `exit "$status"` and `continue-on-error`
+          # goes (solution_windows §5.6, last W-main step).
           exit 0
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest
+      - run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast
+      - name: test floor and must-run set
+        shell: bash
+        run: |
+          cargo nextest list --workspace --exclude navori-oracle-tests --locked --message-format oneline > tests.list
+          node scripts/js/check-windows-test-floor.mjs tests.list
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
   # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
