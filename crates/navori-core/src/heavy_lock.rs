@@ -32,6 +32,8 @@ pub const BYPASS_VAR: &str = "NAVORI_HEAVY_LOCK";
 pub const HOLDER_VAR: &str = "NAVORI_HEAVY_LOCK_HOLDER";
 const LOCK_FILE: &str = "navori-heavy.lock";
 const POLL: Duration = Duration::from_secs(1);
+/// How often a waiter repeats that it is still waiting, with the time it has waited (#2019).
+pub const REPORT_EVERY: Duration = Duration::from_secs(5 * 60);
 
 /// Who holds the lock, as the file says.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +104,17 @@ pub fn waiting_message(holder: &Holder) -> String {
     )
 }
 
+/// The line a waiter repeats every [`REPORT_EVERY`] while `holder` keeps the lock.
+#[must_use]
+pub fn still_waiting_message(holder: &Holder, waited: Duration) -> String {
+    format!(
+        "navori heavy-lock: still waiting for \"{}\" (pid {}) after {} min",
+        holder.job,
+        holder.pid,
+        waited.as_secs() / 60
+    )
+}
+
 /// The production wait hook: one second between polls.
 pub fn sleep_wait(_holder: &Holder) {
     std::thread::sleep(POLL);
@@ -110,8 +123,32 @@ pub fn sleep_wait(_holder: &Holder) {
 /// Takes the lock for `job` run from `cwd`, waiting while another live process holds it.
 /// `wait` is called with the holder before every poll (production: [`sleep_wait`]; tests free
 /// the lock from it, so nothing sleeps). The holder is announced on stderr once, and again only
-/// when it changes.
+/// when it changes; while the same holder keeps it, the wait is reported every [`REPORT_EVERY`].
 pub fn acquire(cwd: &Path, job: &str, env: &Env, wait: &mut dyn FnMut(&Holder)) -> Acquired {
+    let started = std::time::Instant::now();
+    acquire_timed(
+        cwd,
+        job,
+        env,
+        wait,
+        &mut || started.elapsed(),
+        &mut |line| {
+            eprintln!("{line}");
+        },
+    )
+}
+
+/// [`acquire`] with the clock of the still-waiting report and the sink of its lines: `waited`
+/// returns the time since the call began (tests advance it from `wait`, so nothing sleeps) and
+/// `log` receives each line [`acquire`] prints on stderr.
+pub fn acquire_timed(
+    cwd: &Path,
+    job: &str,
+    env: &Env,
+    wait: &mut dyn FnMut(&Holder),
+    waited: &mut dyn FnMut() -> Duration,
+    log: &mut dyn FnMut(&str),
+) -> Acquired {
     let off = var(env, BYPASS_VAR).is_some_and(|value| value == "off");
     let ci = var(env, "GITHUB_ACTIONS").is_some_and(|value| value == "true");
     if off || ci {
@@ -130,10 +167,10 @@ pub fn acquire(cwd: &Path, job: &str, env: &Env, wait: &mut dyn FnMut(&Holder)) 
         iso_millis(jiff::Timestamp::now().as_millisecond()),
     );
     if let Err(err) = stage(&tmp, &body) {
-        eprintln!("navori heavy-lock: running unlocked ({err})");
+        log(&format!("navori heavy-lock: running unlocked ({err})"));
         return Acquired::Unlocked;
     }
-    let outcome = acquire_staged(&lock, &tmp, me, var(env, HOLDER_VAR), wait);
+    let outcome = acquire_staged(&lock, &tmp, me, var(env, HOLDER_VAR), wait, waited, log);
     let _ = crate::fs_write::remove_file(&tmp);
     outcome
 }
@@ -144,9 +181,12 @@ fn acquire_staged(
     me: u32,
     inherited: Option<&OsString>,
     wait: &mut dyn FnMut(&Holder),
+    waited: &mut dyn FnMut() -> Duration,
+    log: &mut dyn FnMut(&str),
 ) -> Acquired {
     let mut announced: Option<Holder> = None;
     let mut steals = 0_u32;
+    let mut next_report = waited() + REPORT_EVERY;
     loop {
         match crate::fs_write::hard_link(tmp, lock) {
             Ok(()) => {
@@ -157,7 +197,7 @@ fn acquire_staged(
             }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
             Err(err) => {
-                eprintln!("navori heavy-lock: running unlocked ({err})");
+                log(&format!("navori heavy-lock: running unlocked ({err})"));
                 return Acquired::Unlocked;
             }
         }
@@ -172,8 +212,15 @@ fn acquire_staged(
             }
             if alive(holder.pid) {
                 if announced.as_ref() != Some(holder) {
-                    eprintln!("{}", waiting_message(holder));
+                    log(&waiting_message(holder));
                     announced = Some(holder.clone());
+                    next_report = waited() + REPORT_EVERY;
+                } else {
+                    let now = waited();
+                    if now >= next_report {
+                        log(&still_waiting_message(holder, now));
+                        next_report = now + REPORT_EVERY;
+                    }
                 }
                 wait(holder);
                 continue;
