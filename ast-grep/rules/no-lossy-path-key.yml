@@ -1,0 +1,32 @@
+id: no-lossy-path-key
+language: rust
+severity: error
+message: "A path made by `strip_prefix` or `join` must not become text with `to_string_lossy()`: on Windows it keeps `\\`. Use `platform::paths::to_key` (or `to_key_strict`)."
+note: "Keys end up in manifests, prune lists and owned-path sets, which are byte-compared across hosts. Tests are exempt. The `ignores:` list is only platform/** and the test globs; never add a file to it."
+files:
+  - "crates/*/src/**/*.rs"
+  - "crates/*/build.rs"
+ignores:
+  - "crates/*/src/platform/**"
+  - "crates/*/src/**/tests.rs"
+  - "crates/*/src/**/*_tests.rs"
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        kind: field_expression
+        all:
+          - has:
+              field: field
+              regex: ^to_string_lossy$
+          - has:
+              field: value
+              regex: (strip_prefix|\.join)\(
+    - not:
+        inside:
+          stopBy: end
+          kind: mod_item
+          has:
+            field: name
+            regex: ^(tests|[a-z_]+_tests)$

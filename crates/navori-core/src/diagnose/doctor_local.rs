@@ -820,9 +820,8 @@ pub fn scan_retired_plugin_leftovers(
                         .path
                         .strip_prefix(cwd)
                         .ok()
-                        .and_then(Path::to_str)
-                        .ok_or(Unmodeled)?
-                        .to_owned();
+                        .and_then(crate::platform::paths::to_key_strict)
+                        .ok_or(Unmodeled)?;
                     references.push(RetiredReference {
                         script: (*script).to_owned(),
                         source,

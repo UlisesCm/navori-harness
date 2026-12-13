@@ -791,10 +791,7 @@ fn rerender(cwd: &Path) -> std::result::Result<String, String> {
 
 /// The path of `file` relative to the repo, as `file.slice(cwd.length + 1)`.
 fn relative(cwd: &Path, file: &Path) -> String {
-    file.strip_prefix(cwd)
-        .unwrap_or(file)
-        .to_string_lossy()
-        .into_owned()
+    navori_core::platform::paths::to_key(file.strip_prefix(cwd).unwrap_or(file))
 }
 
 fn valid_slug(slug: &str) -> bool {

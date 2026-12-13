@@ -434,7 +434,9 @@ pub(crate) fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> O
         if meta.is_dir() {
             collect_files(root, &full, out)?;
         } else if meta.is_file() {
-            out.push(full.strip_prefix(root).ok()?.to_str()?.to_owned());
+            out.push(navori_core::platform::paths::to_key_strict(
+                full.strip_prefix(root).ok()?,
+            )?);
         }
     }
     Some(())

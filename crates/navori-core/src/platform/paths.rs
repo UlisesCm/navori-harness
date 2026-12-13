@@ -20,6 +20,19 @@ pub fn to_key(path: &Path) -> String {
     }
 }
 
+/// [`to_key`] for a path that must be valid UTF-8: `None` otherwise, like `Path::to_str`.
+///
+/// Unix: the text unchanged. Windows: forward slashes, as [`to_key`].
+#[must_use]
+pub fn to_key_strict(path: &Path) -> Option<String> {
+    let text = path.to_str()?;
+    Some(if cfg!(windows) {
+        windows_key(text)
+    } else {
+        text.to_owned()
+    })
+}
+
 /// The comparison key of an existing path: canonicalized (symlinks and 8.3 short names resolved,
 /// the verbatim `\\?\` prefix dropped), then [`to_key`], with the drive letter upper-cased.
 ///
@@ -79,6 +92,12 @@ pub fn null_device() -> &'static str {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
     use super::*;
+
+    #[test]
+    fn keys_strict_matches_to_key_for_utf8_paths() {
+        let path = Path::new("a/b.md");
+        assert_eq!(to_key_strict(path), Some(to_key(path)));
+    }
 
     #[test]
     fn windows_key_strips_verbatim_and_flips_slashes() {

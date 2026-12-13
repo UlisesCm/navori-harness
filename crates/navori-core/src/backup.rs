@@ -177,7 +177,7 @@ impl BackupStore {
 /// `relative(repoRoot, abs)` for a path under the root.
 fn relative(root: &Path, abs: &Path) -> String {
     abs.strip_prefix(root)
-        .map(|rel| rel.to_string_lossy().into_owned())
+        .map(crate::platform::paths::to_key)
         .unwrap_or_default()
 }
 

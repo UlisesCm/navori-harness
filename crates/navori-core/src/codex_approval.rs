@@ -471,16 +471,20 @@ fn git(ctx: &Context<'_>, cwd: &str, args: &[&str]) -> Step<String> {
 fn physical(ctx: &Context<'_>, path: &str) -> Step<String> {
     let process_cwd = ctx.process_cwd.to_str().ok_or(Unavailable)?;
     let absolute = resolve(process_cwd, path);
-    let mut current = String::new();
-    for part in absolute.split('/').filter(|p| !p.is_empty()) {
-        current = format!("{current}/{part}");
+    let mut current = std::path::PathBuf::new();
+    for part in Path::new(&absolute).components() {
+        current.push(part);
+        if matches!(part, std::path::Component::RootDir | std::path::Component::Prefix(_)) {
+            continue;
+        }
         let meta = fs::symlink_metadata(&current).map_err(|_| Unavailable)?;
         if meta.file_type().is_symlink() {
             return Err(Unavailable);
         }
     }
     let real = fs::canonicalize(&absolute).map_err(|_| Unavailable)?;
-    real.to_str().map(str::to_owned).ok_or(Unavailable)
+    real.to_str().ok_or(Unavailable)?;
+    crate::platform::paths::canonical_key(&real).map_err(|_| Unavailable)
 }
 
 /// `stateRoot(cwd, deadline)`: the physical checkout and its handoffs directory.

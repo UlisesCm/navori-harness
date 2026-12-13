@@ -642,7 +642,7 @@ fn collect_text(cwd: &Path, dir: &Path, parts: &mut Vec<String>) -> Result<(), U
                 continue;
             }
             let rel = abs.strip_prefix(cwd).map_err(|_| Unmodeled)?;
-            let rel = format!("{}/", rel.to_str().ok_or(Unmodeled)?);
+            let rel = format!("{}/", crate::platform::paths::to_key_strict(rel).ok_or(Unmodeled)?);
             if EPHEMERAL_HARNESS_PATHS.contains(&rel.as_str()) {
                 continue;
             }

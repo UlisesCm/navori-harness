@@ -228,7 +228,7 @@ fn locate(cwd: &Path) -> Option<(String, PathBuf)> {
     let mut lines = text.lines();
     let top = fs::canonicalize(lines.next()?).ok()?;
     let common = fs::canonicalize(lines.next()?).ok()?;
-    Some((top.to_str()?.to_owned(), common))
+    Some((crate::platform::paths::to_key_strict(&top)?, common))
 }
 
 /// Whether `pid` is a live process; see [`proc::pid_alive`] (a failure to ask counts as alive, the
