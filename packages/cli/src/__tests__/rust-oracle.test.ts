@@ -124,6 +124,12 @@ interface Oracle {
       base: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[] };
+  isSmallRun: (argv: string[], cases?: OracleCase[]) => boolean;
+  SMALL_RUN_CASES: number;
+  withWorktreeLock: <T>(
+    fn: () => Promise<T> | T,
+    opts?: { file?: string; cwd?: string; env?: NodeJS.ProcessEnv; wait?: () => Promise<void> },
+  ) => Promise<T>;
   runCases: (
     cases: OracleCase[],
     opts: { ts: Runner; rust: Runner; tsCli: string; tmpRoot?: string },
@@ -153,6 +159,92 @@ function stub(dir: string, name: string, body: string): Runner {
   chmodSync(path, 0o755);
   return { cmd: path, args: [], version: "1.0.0" };
 }
+
+describe("rust oracle: small runs skip the heavy lock (#2019)", () => {
+  const cases = Array.from({ length: 12 }, (_, n) => ({
+    id: `area:case-${n}`,
+    fixture: "f",
+    args: [],
+  }));
+
+  it("is small only with --only selecting 1 to SMALL_RUN_CASES cases", () => {
+    expect(oracle.SMALL_RUN_CASES).toBe(10);
+    expect(oracle.isSmallRun(["--only", "case-1,case-2"], cases)).toBe(true);
+    // case-1 also matches case-10 and case-11: three cases.
+    expect(oracle.isSmallRun(["--only", "case-1"], cases)).toBe(true);
+    expect(oracle.isSmallRun([], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "area:"], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "nothing"], cases)).toBe(false);
+  });
+
+  // Two runs of one worktree share target/frozen-ts and the cargo target: the worktree lock keeps
+  // them one at a time even without the machine-wide lock; other worktrees never wait on it.
+  const tick = (): Promise<void> => new Promise((done) => setImmediate(done));
+
+  it("runs two concurrent runs of one worktree one after the other", async () => {
+    const file = join(tmp(), "navori-oracle.lock");
+    const order: string[] = [];
+    let finishFirst = (): void => {};
+    let waits = 0;
+    const first = oracle.withWorktreeLock(
+      async () => {
+        order.push("first:start");
+        await new Promise<void>((done) => (finishFirst = done));
+        order.push("first:end");
+      },
+      { file, cwd: root, env: {} },
+    );
+    await tick();
+    const second = oracle.withWorktreeLock(
+      () => {
+        order.push("second");
+      },
+      {
+        file,
+        cwd: root,
+        env: {},
+        wait: () => {
+          waits += 1;
+          if (waits === 1) finishFirst();
+          return tick();
+        },
+      },
+    );
+    await Promise.all([first, second]);
+    expect(order).toEqual(["first:start", "first:end", "second"]);
+    expect(waits).toBeGreaterThan(0);
+  });
+
+  it("lets runs of different worktrees hold their locks at the same time", async () => {
+    const order: string[] = [];
+    let finishFirst = (): void => {};
+    const first = oracle.withWorktreeLock(
+      async () => {
+        order.push("a:start");
+        await new Promise<void>((done) => (finishFirst = done));
+        order.push("a:end");
+      },
+      { file: join(tmp(), "navori-oracle.lock"), cwd: root, env: {} },
+    );
+    await tick();
+    await oracle.withWorktreeLock(
+      () => {
+        order.push("b");
+      },
+      {
+        file: join(tmp(), "navori-oracle.lock"),
+        cwd: root,
+        env: {},
+        wait: () => {
+          throw new Error("must not wait");
+        },
+      },
+    );
+    finishFirst();
+    await first;
+    expect(order).toEqual(["a:start", "b", "a:end"]);
+  });
+});
 
 describe("rust oracle", () => {
   const homeSnapshot = (home: string): string[] =>
