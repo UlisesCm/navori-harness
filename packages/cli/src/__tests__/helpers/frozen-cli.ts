@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 /**
  * The commands retired from this package (`plan`, `handoff`, `receipt`, `spec`, `status`, `update`,
- * `scan`, `add`, `backup`, ...) run from the frozen TS CLI, the same code `navori-legacy` ships.
+ * `scan`, `add`, `backup`, ...) run from the frozen TS CLI, the commit `packaging/legacy.json` pins.
  * Suites whose subject is live code but that drive a retired command (a hook shim, a Pi session)
  * point it at this CLI: `$NAVORI_TS_CLI` (exported to the CI suites) or the tree
  * `bun run frozen-ts` prepares.

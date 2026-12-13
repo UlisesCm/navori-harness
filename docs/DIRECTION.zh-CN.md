@@ -54,16 +54,13 @@ navori **首先服务自己的团队**：每项功能都应回答“它能否帮
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)）。此前的非目标"Rust 控制平面"不再适用。
 切换之后适用以下规则：
 
-- **`packages/cli/src` 中的 TS 已冻结。** 它是 `navori-legacy` 的来源：该包在永久委托和过渡委托
-  （`scripts/js/rust-areas.mjs`）以及无二进制的平台上运行这个 TypeScript CLI；它也支撑产物测试套件。
-  它只为修复 legacy 而修改，并经人工审查。删除它以及差异 oracle 推迟到后续 PR（spec 0062 T10，方案 C）。
-- **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori`、四个平台包 `navori-<os>-<cpu>`
-  以及固定于 `packaging/legacy.json` 的 `navori-legacy`。`packages/cli` 是私有的：它是版本号的来源
-  （`STAMP_VERSION`、发布 tag），而不是一个包。
+- **`packages/cli/src` 中的 TS 已冻结。** 它不再以 `navori-legacy` 发布，也不再在委托或无二进制的平台上运行；它是 oracle 的参考源，并支撑产物测试套件。它只为修复该参考而修改，并经人工审查。删除它以及差异 oracle 推迟到后续 PR（spec 0062 T10，方案 C）。
+- **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori` 和四个平台包 `navori-<os>-<cpu>`，不含 TypeScript。无二进制的平台会由启动器报错：Windows 请使用 WSL2，或精确固定 `navori@0.13.1`。`packaging/legacy.json` 为 `{ commit, purpose }`，仅供 oracle 使用；所有者在该提交上保留标签 `oracle-ref/0.13.1`。`packages/cli` 是私有的：它是版本号的来源（`STAMP_VERSION`、发布 tag），而不是一个包。
 - **`crates/ported.json` 决定哪些部分原生运行，** `crates/ported-history.jsonl` 记录每一次移植和激活。
   该历史只能追加（`scripts/js/rust-manifest-check.mjs`）。
-- **在固定 legacy 之后修改 `crates/ported.json` 会强制发布新版本**（0.13.1 或更高），因为 legacy
-  必须携带与其一同发布的版本的 manifest（spec 0062 D53、D54）。
+- **修改 `crates/ported.json` 不再因 legacy 强制发布新版本**，因为 `navori-legacy` 已不再发布（spec 0062 D53、D54）。
+
+**决定（2026-12-11）：** 0.13.2 不随包发布 `navori-legacy`。无原生二进制的平台上启动器会报错：Windows 请使用 WSL2，或精确固定 `navori@0.13.1`。0.13.1 是最后一个发布 TypeScript CLI 的版本。
 
 ## 设计原则与不变量（没有新理由时不重新讨论）
 

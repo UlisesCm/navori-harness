@@ -4,15 +4,16 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { workspaceVersion } from "./dist-assemble.mjs";
 import { isMain } from "./is-main.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 
 /**
  * Frozen TS: the reference every differential check compares Rust against.
  *
- * The TS code is the one at the commit pinned in `packaging/legacy.json` (the same commit the
- * release ships as `navori-legacy`), extracted from git into `target/frozen-ts/<commit>/` and built
- * once. The DATA both sides embed (`packages/core/core-assets`, `packages/plugins/*`,
+ * The TS code is the one at the commit pinned in `packaging/legacy.json` (`{ commit, purpose }`:
+ * the oracle's reference, the last TS release; nothing ships it any more), extracted from git into
+ * `target/frozen-ts/<commit>/` and built once. The DATA both sides embed (`packages/core/core-assets`, `packages/plugins/*`,
  * `crates/ported.json`) is overlaid from the working tree on every run, so the frozen code sees
  * exactly what the Rust binary embeds (`crates/navori-core/build.rs`) and an asset edit after the
  * pin is not a divergence. Deleting TS under `packages/cli/src` in dev never changes the reference.
@@ -32,6 +33,13 @@ const SHA = /^[0-9a-f]{40}$/;
 /** The declared patch of the reference, relative to a repo root. */
 export const PATCH_FILE = join("scripts", "js", "rust-oracle", "frozen-ts.patch");
 export const PATCH_DECLARATION = join("scripts", "js", "rust-oracle", "frozen-ts-patch.json");
+
+/**
+ * The tag the owner keeps on the reference commit so it survives a force-push or a branch deletion.
+ * It is optional for the build: {@link ensureCommit} fetches it when it exists and falls back to the
+ * commit itself, which stays reachable from `dev` while history is merged, never squashed.
+ */
+export const ORACLE_REF_TAG = "oracle-ref/0.13.1";
 
 /** Entry point a commit must carry to count as a TS tree (same test as `legacySource`). */
 const TS_ENTRY = join("packages", "cli", "src", "index.ts");
@@ -190,15 +198,26 @@ function git(args, cwd) {
 }
 
 /**
- * Makes sure the object of `commit` is in the local repo; fetches that single commit if not.
+ * Makes sure the object of `commit` is in the local repo. If not, it tries the tag
+ * {@link ORACLE_REF_TAG} from `origin` (best effort: the owner may not have created it yet), then
+ * the commit itself, one commit deep, so a shallow checkout needs no `fetch-depth: 0`.
  * @param {string} commit
  * @param {string} repo
+ * @throws {Error} naming the tag when the object is in neither place
  */
 function ensureCommit(commit, repo) {
-  if (git(["cat-file", "-e", `${commit}^{commit}`], repo).status === 0) return;
-  process.stderr.write(`frozen-ts: fetching ${commit}\n`);
-  run("git", ["fetch", "--no-tags", "--depth=1", "origin", commit], repo, true);
-  if (git(["cat-file", "-e", `${commit}^{commit}`], repo).status !== 0) throw new Error(`commit ${commit} is not available`);
+  const has = () => git(["cat-file", "-e", `${commit}^{commit}`], repo).status === 0;
+  if (has()) return;
+  process.stderr.write(`frozen-ts: fetching ${ORACLE_REF_TAG} or ${commit}\n`);
+  const tagRef = `refs/tags/${ORACLE_REF_TAG}`;
+  git(["fetch", "--no-tags", "--depth=1", "origin", `${tagRef}:${tagRef}`], repo);
+  if (has()) return;
+  git(["fetch", "--no-tags", "--depth=1", "origin", commit], repo);
+  if (!has()) {
+    throw new Error(
+      `commit ${commit} is not available: origin has neither the tag ${ORACLE_REF_TAG} nor the commit (a force-push or a deleted branch dropped it); ask the owner to push the tag ${ORACLE_REF_TAG} on it, or fetch the full history`,
+    );
+  }
 }
 
 /**
@@ -311,18 +330,16 @@ function currentStamp(commit, patchHash = null) {
 }
 
 /**
- * Gives the frozen tree the version of the pin, as `dist-assemble legacy --version` does for the
- * shipped `navori-legacy`: a release pins the dev tip BEFORE its version bump, so the extracted
- * `packages/cli/package.json` still says the previous version while the real legacy (and the Rust
- * binary) stamp the release one. A repo without a pin file (tests) keeps the tree as extracted.
+ * Gives the frozen tree the workspace version (`Cargo.toml` `[workspace.package]`, what the binary
+ * stamps and answers to `--version`): a release bumps the version after the pin, so the extracted
+ * `packages/cli/package.json` would still say the old one and the oracle would compare two versions.
+ * A repo without a `Cargo.toml` (tests) keeps the tree as extracted.
  * @param {string} root frozen tree
- * @param {string} repo repo holding `packaging/legacy.json`
+ * @param {string} repo repo holding `Cargo.toml`
  */
-function stampPinVersion(root, repo) {
-  const pinFile = join(repo, "packaging", "legacy.json");
-  if (!existsSync(pinFile)) return;
-  const { version } = JSON.parse(readFileSync(pinFile, "utf8"));
-  if (typeof version !== "string") return;
+function stampWorkspaceVersion(root, repo) {
+  if (!existsSync(join(repo, "Cargo.toml"))) return;
+  const version = workspaceVersion(repo);
   const manifest = join(root, "packages", "cli", "package.json");
   const parsed = JSON.parse(readFileSync(manifest, "utf8"));
   if (parsed.version === version) return;
@@ -364,7 +381,7 @@ export function prepare(opts = {}) {
     built = true;
   }
   overlay(root, repo, commit);
-  stampPinVersion(root, repo);
+  stampWorkspaceVersion(root, repo);
   const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
   return {
     root,

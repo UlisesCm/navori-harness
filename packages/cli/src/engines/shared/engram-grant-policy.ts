@@ -14,6 +14,13 @@ import { ROSTER_AGENTS } from "./roster.ts";
 const ENGRAM_ID = "engram";
 /** Server-wide wildcard token; the shell policy treats it as "every engram tool". */
 const WILDCARD = "*";
+/**
+ * Roles retired from the roster that a stale thread may still announce as its
+ * `agent_type`. Denied explicitly: without an arm they would fall into the
+ * unknown-role read fallback. Twin of `RETIRED_ROLES` in
+ * `crates/navori-core/src/render/codex_policies.rs`.
+ */
+const RETIRED_ROLES: readonly string[] = ["publisher"];
 const AGENT_TARGET = /^\.claude\/agents\/([^/]+)\.md$/;
 
 /**
@@ -87,7 +94,7 @@ function printTools(names: readonly string[]): string {
  * Compile the per-role engram allowlist into the shell `case` body that
  * `engram-write-guard.sh` interpolates (`{{engramPolicy}}`). `$1` is the role;
  * the arm prints the bare tool names it may call, one per line. A role with no
- * grant prints nothing (everything denied); the `*` arm covers `default` and
+ * grant prints nothing (everything denied), as does every retired role; the `*` arm covers `default` and
  * unknown roles with {@link engramFallbackGrant}.
  */
 export function buildEngramPolicyShell(manifest?: PluginManifest): string {
@@ -95,9 +102,11 @@ export function buildEngramPolicyShell(manifest?: PluginManifest): string {
   const arms = ROSTER_AGENTS.map(
     (agent) => `    ${agent.id}) ${printTools(grants[agent.id] ?? [])} ;;`,
   );
+  const retired = RETIRED_ROLES.map((id) => `    ${id}) ${printTools([])} ;;`);
   return [
     '  case "$1" in',
     ...arms,
+    ...retired,
     `    *) ${printTools(engramFallbackGrant(grants))} ;;`,
     "  esac",
   ].join("\n");

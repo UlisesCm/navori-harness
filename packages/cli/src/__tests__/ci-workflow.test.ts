@@ -85,14 +85,21 @@ describe("ci workflow", () => {
   });
 
   // Covers: R22
-  it("todo PR a main corre check-pin con el historial completo (D53)", () => {
-    const pin = job("legacy-pin");
-    expect(pin).toContain("github.base_ref == 'main'");
-    expect(pin).toContain(LABEL_FILTER);
-    expect(pin).toContain("fetch-depth: 0");
-    expect(pin).toContain("node scripts/js/dist-assemble.mjs check-pin");
-    // ci.yml has no `paths:` filter, so a dev → main PR that touches no release file still runs it.
+  it("ningún workflow publica, arma ni ensaya navori-legacy; el oráculo sigue trayendo su commit", () => {
+    const workflows = join(import.meta.dirname, "../../../../.github/workflows");
+    expect(workflow).not.toMatch(/^ {2}legacy-pin:$/m);
+    for (const name of ["ci.yml", "rust-release.yml", "rust.yml"]) {
+      expect(readFileSync(join(workflows, name), "utf8")).not.toMatch(
+        /navori-legacy|dist-legacy|check-pin|^ {2}legacy(?:-cutover|-smoke)?:$/m,
+      );
+    }
+    // ci.yml has no `paths:` filter, so every PR runs its jobs.
     expect(workflow).not.toMatch(/^\s+paths:/m);
+    // The shallow jobs that build the frozen TS fetch the pinned commit themselves (ensureCommit),
+    // so none of them depends on `fetch-depth: 0` or on the oracle-ref tag existing.
+    expect(
+      readFileSync(join(import.meta.dirname, "../../../../scripts/js/frozen-ts.mjs"), "utf8"),
+    ).toContain('"fetch", "--no-tags", "--depth=1", "origin", commit');
   });
 
   it("a full label added after opening starts the suite and other labels only repeat checks (#1551, #1562)", () => {

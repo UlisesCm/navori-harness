@@ -94,15 +94,7 @@ is the first release that ships it
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)). The earlier non-goal "Rust control
 plane" no longer applies. These rules hold after the cutover:
 
-- **The TS in `packages/cli/src` is frozen.** It is the source of `navori-legacy`, the TypeScript
-  CLI the package runs for the permanent and the transitional delegation
-  (`scripts/js/rust-areas.mjs`) and on platforms without a binary, and it supports the artifact
-  suites. It changes only to fix the legacy, reviewed by hand. navori ends without TypeScript except
-  the Pi extension (decided 2026-12-02): it is deleted area by area, and each deletion PR declares
-  the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
-- **A pull request packs the legacy with `dist-assemble.mjs legacy --from-frozen`:** the pinned TS
-  with the branch's assets and `crates/ported.json`. That proves the packaging and the delegation,
-  not the raw pin, which `check-pin` and the release (`--from-pin`) keep proving.
+- **The TS in `packages/cli/src` is frozen.** It is no longer shipped as `navori-legacy` and no longer runs for delegation or on platforms without a binary; it is the oracle's reference source and supports the artifact suites. It changes only to fix that reference, reviewed by hand. navori ends without TypeScript except the Pi extension (decided 2026-12-02): it is deleted area by area, and each deletion PR declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
   `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
@@ -112,16 +104,14 @@ plane" no longer applies. These rules hold after the cutover:
   and `frozen-ts-patch.json`), for a retirement decided after the pin that every case would
   otherwise show (`audit`, decided 2026-12-02). It names a closed list of files under
   `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
-  apply fails the preparation, and its hash rebuilds the reference. The raw pin stays what
-  `--from-pin` and the release build.
-- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
-  `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
-  `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),
-  not a package.
+  apply fails the preparation, and its hash rebuilds the reference. The reference commit in
+  `packaging/legacy.json` is used only by the oracle.
+- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the four `navori-<os>-<cpu>` platform packages, with no TypeScript. Platforms without a binary get an error from the launcher: use WSL2 on Windows, or pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
 - **`crates/ported.json` decides what runs natively,** and `crates/ported-history.jsonl` records
   every port and activation. The history is append-only (`scripts/js/rust-manifest-check.mjs`).
-- **A change to `crates/ported.json` after the legacy pin forces a new release** (0.13.1 or later),
-  because the legacy must carry the manifest of the release it ships with (spec 0062 D53, D54).
+- **A change to `crates/ported.json` no longer forces a release because of the legacy,** since navori-legacy is no longer shipped (spec 0062 D53, D54).
+
+**Decision (2026-12-11):** 0.13.2 ships without `navori-legacy`. On platforms without a native binary the launcher errors: use WSL2 on Windows, or pin `navori@0.13.1` exactly. 0.13.1 is the last release that ships the TypeScript CLI.
 
 ## Design principles and invariants (do not revisit without a new reason)
 

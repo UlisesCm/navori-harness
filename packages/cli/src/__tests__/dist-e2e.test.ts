@@ -119,33 +119,14 @@ describe("dist-e2e", () => {
     expect(e2e.imageTag("26.13.0", `${text}#`)).not.toBe(e2e.imageTag("26.13.0", text));
   });
 
-  it("exige binario, legacy y pin en el modo host", () => {
+  it("exige binario en el modo host", () => {
     expect(() => e2e.parseArgs([])).toThrow(/required/);
-    const options = e2e.parseArgs([
-      "--binary",
-      "b",
-      "--legacy-tarball",
-      "l",
-      "--legacy-pin",
-      "p",
-      "--managers",
-      "npm",
-      "--alias",
-    ]);
+    const options = e2e.parseArgs(["--binary", "b", "--managers", "npm", "--alias"]);
     expect(options.managers).toEqual(["npm"]);
     expect(options.alias).toBe(true);
-    expect(() =>
-      e2e.parseArgs([
-        "--binary",
-        "b",
-        "--legacy-tarball",
-        "l",
-        "--legacy-pin",
-        "p",
-        "--managers",
-        "yarn",
-      ]),
-    ).toThrow(/unknown scenario/);
+    expect(() => e2e.parseArgs(["--binary", "b", "--managers", "yarn"])).toThrow(
+      /unknown scenario/,
+    );
     expect(e2e.median([3, 1, 2])).toBe(2);
     expect(e2e.median([4, 1, 2, 3])).toBe(2.5);
   });

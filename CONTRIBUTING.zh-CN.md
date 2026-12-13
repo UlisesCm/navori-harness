@@ -98,8 +98,7 @@
   `.pi/navori/hooks` 中的渲染副本、带签名的 `navori:native-hook` 头部以及
   `crates/ported.json` 中的哈希，都用 `bun run rust:hooks-sync` 重新生成，绝不手工修改。
   这些文件经过合并或出现冲突后，按 `rebase-rerender` skill 处理。
-- **`packages/cli/src` 已冻结：** 它是以 `navori-legacy` 发布的 TypeScript CLI，用于永久委托、过渡委托和
-  无二进制的平台。0.13 切换保留它（spec 0062 T10，方案 C）；删除其源码（产物测试套件除外）推迟到后续 PR。
+- **`packages/cli/src` 已冻结：** 它不再以 `navori-legacy` 发布。它保留为 oracle 的参考源（`packaging/legacy.json`）和产物测试套件；无二进制的平台会由启动器报错。删除其源码（产物测试套件除外）推迟到后续 PR（spec 0062 T10，方案 C）。
 - **历史：** `crates/ported-history.jsonl` 只能追加（`rust-manifest-check.mjs`）：错误的行不会被修改，
   更正记录在后续的行或 spec 中。
 
