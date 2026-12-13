@@ -329,10 +329,9 @@ function currentStamp(commit, patchHash = null) {
 }
 
 /**
- * Gives the frozen tree the version of the pin, as `dist-assemble legacy --version` does for the
- * shipped `navori-legacy`: a release pins the dev tip BEFORE its version bump, so the extracted
- * `packages/cli/package.json` still says the previous version while the real legacy (and the Rust
- * binary) stamp the release one. A repo without a pin file (tests) keeps the tree as extracted.
+ * Gives the frozen tree the version of the pin when the pin declares one (a repo's own
+ * `packaging/legacy.json` is `{ commit, purpose }` and declares none, so the tree keeps the version
+ * it was extracted with). A repo without a pin file (tests) keeps the tree as extracted.
  * @param {string} root frozen tree
  * @param {string} repo repo holding `packaging/legacy.json`
  */
