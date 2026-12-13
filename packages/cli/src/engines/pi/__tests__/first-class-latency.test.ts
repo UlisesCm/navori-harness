@@ -1,9 +1,8 @@
-import { appendFileSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, beforeAll, afterAll } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { load } from "./fixtures/load-extension.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
 
@@ -50,14 +49,13 @@ function percentile(sorted: readonly number[], p: number): number {
 describe("Pi bridge latency", () => {
   // Covers: R17
   it("measures per-bash-call overhead over a benign corpus", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-latency-"));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-latency-")));
     dirs.push(dir);
     repoTplMaster.copyInto(dir);
-    renderPiEngine(
+    renderInto(
       dir,
-      NavoriConfigSchema.parse({
+      minimalConfig({
         name: "pi-latency",
-        preset: "custom",
         engines: ["pi"],
         branchBase: "main",
         qualityGate: { fast: "bun test", full: "bun test" },

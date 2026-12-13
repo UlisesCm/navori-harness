@@ -1043,6 +1043,24 @@
       ]
     },
     {
+      "path": "packages/cli/src/engines/pi/__tests__/denials.test.ts",
+      "removedCases": [
+        {
+          "title": "ignores unrelated or malformed failure %#",
+          "reason": "retire-audit: it.each of 7 cases on classifyPiExtensionDenial, whose only consumer was the audit reader retired in #2029 (retired_audit); the rendered PI_EXTENSION_DENIALS table stays pinned by the 2 remaining cases."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/runtime-version.test.ts",
+      "removedCases": [
+        {
+          "title": "serializes independently of the function identifier",
+          "reason": "pi-suites: it tested serializeAnonymousFunction, a TS bundler internal that renders the runtime check; the Rust render embeds a static template with no serializer (the embedded check and its 1.4.0 floor are covered by this suite and pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor)."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/engines/pi/__tests__/gated-units.test.ts",
       "removedCases": [
         {
