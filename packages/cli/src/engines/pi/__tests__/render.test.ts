@@ -277,7 +277,9 @@ describe("Pi sync resolution", () => {
 
     const second = renderWithRust(cwd);
     const skip = piSkipped(second).find((sk) => sk.path.endsWith("SKILL.md"));
-    expect(skip?.reason).toBeDefined();
+    expect(skip?.reason).toBe(
+      "bloque managed editado por el usuario; resuélvelo con 'navori sync --interactive' (o 'navori sync --accept-new-files --apply' para aceptar la versión renderizada)",
+    );
     expect(skip).not.toHaveProperty("resolution");
   });
 });

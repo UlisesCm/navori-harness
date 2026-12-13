@@ -782,7 +782,7 @@ describe("hook bridge: direct native call", () => {
   /** A hook script with the renderer's Pi native block; `twin` breaks one space so the bridge keeps bash. */
   function wrapped(mode: "shadow" | "active", gating = true, twin = false): string {
     const block = nativeBlock(mode, gating);
-    return `#!/usr/bin/env bash\n${twin ? block.replace("      0|1|2) ", "      0|1|2)  ") : block}\n${SHELL_BODY}`;
+    return `#!/usr/bin/env bash\n${twin ? edit(block, "      0|1|2) ", "      0|1|2)  ") : block}\n${SHELL_BODY}`;
   }
   /**
    * The native block of the guard script the Rust render writes for Pi (an active, gating hook),
@@ -799,13 +799,17 @@ describe("hook bridge: direct native call", () => {
     const rendered = script.slice(start, script.indexOf(endMarker, start) + endMarker.length);
     expect(rendered.startsWith("# navori:native-runtime start")).toBe(true);
     let block = rendered.split("guard-destructive").join("probe");
-    if (mode === "shadow") block = block.replace('--via-script "$0"', '--via-script "$0" --shadow');
+    if (mode === "shadow") block = edit(block, '--via-script "$0"', '--via-script "$0" --shadow');
     if (!gating) {
-      block = block
-        .replace(">&1 || exit 2;", ">&1 || exit 1;")
-        .replace(">&2 || :; exit 2 ;;", ">&2 || :; exit 1 ;;");
+      block = edit(block, ">&1 || exit 2;", ">&1 || exit 1;");
+      block = edit(block, ">&2 || :; exit 2 ;;", ">&2 || :; exit 1 ;;");
     }
     return block;
+  }
+  /** Replaces `from` once, failing when the rendered block no longer contains it. */
+  function edit(block: string, from: string, to: string): string {
+    expect(block).toContain(from);
+    return block.replace(from, to);
   }
   async function decideWith(
     body: string,

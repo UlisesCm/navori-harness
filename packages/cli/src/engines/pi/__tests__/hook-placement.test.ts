@@ -191,7 +191,9 @@ describe("Pi hook placement and manifest v2", () => {
     mkdirSync(join(cwd, ".pi"), { recursive: true });
     writeFileSync(join(cwd, ".pi/navori.json"), future);
     const result = renderInto(cwd, configWith());
-    expect(piSkipped(result.run).find((skip) => skip.path === ".pi/navori.json")).toBeDefined();
+    expect(piSkipped(result.run).find((skip) => skip.path === ".pi/navori.json")?.reason).toBe(
+      "Pi manifest was written by a newer Navori; update this CLI before rendering.",
+    );
     expect(readFileSync(join(cwd, ".pi/navori.json"), "utf8")).toBe(future);
     expect(existsSync(join(cwd, HOOK))).toBe(false);
     expect(existsSync(join(cwd, ".pi/extensions/navori.ts"))).toBe(false);
