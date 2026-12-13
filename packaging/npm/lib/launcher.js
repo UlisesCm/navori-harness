@@ -4,10 +4,32 @@
 // by default in bun and pnpm) or because this platform has no binary (then it only explains so).
 
 const { spawnSync } = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
+/**
+ * The platform list, `process.platform`-`process.arch` keys: `packaging/platforms.json` in the
+ * repo, a copy of it in `lib/` once assembled. It is the one place that says which platforms ship a
+ * binary: the assembler, the probe, the npm `os` field and the release matrices follow it.
+ * @returns {string[]}
+ */
+function loadPlatforms() {
+  const own = join(__dirname, "platforms.json");
+  const file = existsSync(own) ? own : join(__dirname, "..", "..", "platforms.json");
+  return JSON.parse(readFileSync(file, "utf8")).platforms;
+}
+
 /** The platforms with a binary package (R21); anything else has no binary. */
-const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
+const PLATFORMS = loadPlatforms();
+
+/**
+ * The file name of the binary inside a platform package: `navori.exe` on win32, `navori` elsewhere.
+ * @param {string} platform `process.platform`, or a `<os>-<cpu>` key
+ * @returns {string}
+ */
+function binaryName(platform = process.platform) {
+  return platform === "win32" || platform.startsWith("win32-") ? "navori.exe" : "navori";
+}
 
 /** Exit code of `navori-native-hook` and `navori-rust` without a binary: the hook prologue runs its shell body. */
 const NO_NATIVE_HOOK = 127;
@@ -28,10 +50,10 @@ function platformPackage(platform = process.platform, arch = process.arch) {
  * @param {string} root the `navori` package directory
  * @returns {string | undefined}
  */
-function findBinary(root, pkg = platformPackage()) {
+function findBinary(root, pkg = platformPackage(), platform = process.platform) {
   if (pkg === undefined) return undefined;
   try {
-    return require.resolve(`${pkg}/bin/navori`, { paths: [root] });
+    return require.resolve(`${pkg}/bin/${binaryName(platform)}`, { paths: [root] });
   } catch {
     // An optional dependency the manager skipped, or one that failed to install.
     return undefined;
@@ -107,4 +129,4 @@ function launch(name, root) {
   process.exit(result.status ?? 1);
 }
 
-module.exports = { PLATFORMS, NO_NATIVE_HOOK, platformPackage, findBinary, noBinaryMessage, callerEnv, plan, launch };
+module.exports = { PLATFORMS, NO_NATIVE_HOOK, loadPlatforms, binaryName, platformPackage, findBinary, noBinaryMessage, callerEnv, plan, launch };

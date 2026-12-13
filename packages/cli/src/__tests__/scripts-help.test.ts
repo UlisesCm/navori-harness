@@ -109,6 +109,13 @@ beforeAll(() => {
   // post-cutover-check reads the manifest at module load (read-only), before its entry guard.
   mkdirSync(join(root, "crates"));
   cpSync(join(REAL_ROOT, "crates", "ported.json"), join(root, "crates", "ported.json"));
+  // dist-assemble loads the npm launcher at module load, and the launcher reads the platform list.
+  mkdirSync(join(root, "packaging", "npm", "lib"), { recursive: true });
+  cpSync(
+    join(REAL_ROOT, "packaging", "npm", "lib", "launcher.js"),
+    join(root, "packaging", "npm", "lib", "launcher.js"),
+  );
+  cpSync(join(REAL_ROOT, "packaging", "platforms.json"), join(root, "packaging", "platforms.json"));
   symlinkSync(join(REAL_ROOT, "node_modules"), join(root, "node_modules"));
   symlinkSync(
     join(REAL_ROOT, "packages", "cli", "node_modules"),

@@ -27,6 +27,7 @@ type Env = Record<string, string | undefined>;
 type Step = { program: string; args: string[]; env: Env } | { exit: number; explain?: boolean };
 interface Launcher {
   PLATFORMS: string[];
+  binaryName: (platform?: string) => string;
   NO_NATIVE_HOOK: number;
   platformPackage: (platform?: string, arch?: string) => string | undefined;
   callerEnv: (env: Env) => Env;
@@ -41,6 +42,7 @@ interface Install {
     root: string;
     binary?: string;
     env: Env;
+    platform?: string;
     ops?: Record<string, unknown>;
   }) => string;
 }
@@ -55,12 +57,22 @@ interface SelfLink {
 }
 interface Assemble {
   PLATFORMS: string[];
+  binaryName: (platform?: string) => string;
+  npmOs: (platforms: string[]) => string[];
+  assemble: (options: {
+    out: string;
+    binaries: Record<string, string>;
+    version: string;
+    platforms?: string[];
+  }) => { main: string; platforms: Record<string, string> };
   assertReleaseVersions: (workspace: string, stamp: string) => void;
   assertPrivateCli: (manifest: { private?: unknown }) => void;
   mainManifest: (
     version: string,
     ts: Record<string, unknown>,
+    platforms?: string[],
   ) => {
+    os: string[];
     bin: Record<string, string>;
     optionalDependencies: Record<string, string>;
     scripts: Record<string, string>;
@@ -75,6 +87,7 @@ interface Assemble {
 
 const repo = resolve(import.meta.dirname, "..", "..", "..", "..");
 const npmDir = join(repo, "packaging", "npm");
+const platformsFile = join(repo, "packaging", "platforms.json");
 const require = createRequire(import.meta.url);
 const launcher = require(join(npmDir, "lib", "launcher.js")) as Launcher;
 const install = require(join(npmDir, "lib", "install.js")) as Install;
@@ -105,6 +118,8 @@ function executable(path: string, body: string): void {
 function installed(binaryBody?: string): string {
   const root = join(scratch(), "node_modules", "navori");
   cpSync(npmDir, root, { recursive: true });
+  // What the assembler adds: the launcher reads the platform list next to itself.
+  copyFileSync(platformsFile, join(root, "lib", "platforms.json"));
   writeFileSync(
     join(root, "package.json"),
     `${JSON.stringify({ name: "navori", version: "9.9.9" })}\n`,
@@ -244,6 +259,7 @@ describe("ensamblado", () => {
       "navori-linux-arm64": "1.2.3",
       "navori-linux-x64": "1.2.3",
     });
+    expect(main.os).toEqual(["darwin", "linux"]);
     expect(main.bin).toEqual({
       navori: "bin/navori",
       "navori-native-hook": "bin/navori-native-hook",
@@ -256,6 +272,55 @@ describe("ensamblado", () => {
       os: ["linux"],
       cpu: ["arm64"],
     });
+  });
+
+  // One list: W-main adds win32 by editing packaging/platforms.json alone.
+  it("packaging/platforms.json, el campo os de npm y los paquetes por plataforma coinciden", () => {
+    const listed = (JSON.parse(readFileSync(platformsFile, "utf8")) as { platforms: string[] })
+      .platforms;
+    expect(listed.length).toBeGreaterThan(0);
+    expect(launcher.PLATFORMS).toEqual(listed);
+    expect(assemble.PLATFORMS).toEqual(listed);
+    const main = assemble.mainManifest("1.2.3", {});
+    expect(new Set(main.os)).toEqual(new Set(listed.map((p) => p.split("-")[0])));
+    expect(Object.keys(main.optionalDependencies)).toEqual(listed.map((p) => `navori-${p}`));
+    for (const platform of listed) {
+      const [os, cpu] = platform.split("-");
+      expect(assemble.platformManifest(platform, "1.2.3", {})).toMatchObject({
+        os: [os],
+        cpu: [cpu],
+      });
+    }
+    // Today the list has no win32, so neither does the field.
+    expect(main.os).toEqual(["darwin", "linux"]);
+  });
+
+  it("una entrada win32 en la lista añade win32 a os y nombra el binario navori.exe", () => {
+    const withWin = [...launcher.PLATFORMS, "win32-x64"];
+    const main = assemble.mainManifest("1.2.3", {}, withWin);
+    expect(main.os).toEqual(["darwin", "linux", "win32"]);
+    expect(main.optionalDependencies["navori-win32-x64"]).toBe("1.2.3");
+    expect(launcher.binaryName("win32")).toBe("navori.exe");
+    expect(assemble.binaryName("win32-x64")).toBe("navori.exe");
+    expect(assemble.binaryName("linux-x64")).toBe("navori");
+    const out = scratch();
+    const exe = join(out, "src.exe");
+    writeFileSync(exe, "MZ");
+    const dirs = assemble.assemble({
+      out,
+      binaries: { "win32-x64": exe },
+      version: "1.2.3",
+      platforms: withWin,
+    });
+    expect(existsSync(join(dirs.platforms["win32-x64"] ?? "", "bin", "navori.exe"))).toBe(true);
+    // The JS shim stays: the bins of the main package are not replaced on win32.
+    expect(readFileSync(join(dirs.main, "bin", "navori"), "utf8")).toContain("launcher.js");
+    expect(readFileSync(join(dirs.main, "lib", "platforms.json"), "utf8")).toBe(
+      readFileSync(platformsFile, "utf8"),
+    );
+    expect(
+      install.linkBinary({ root: dirs.main, binary: exe, env: {}, platform: "win32" }),
+    ).toMatch(/kept the JS bins: win32/);
   });
 
   // Covers: R22
