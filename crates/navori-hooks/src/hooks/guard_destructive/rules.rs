@@ -760,7 +760,11 @@ pub(super) fn evaluate(
         };
         let absolute = format!(
             r#"["']?({}|{unresolved})["']?/{}["']?"#,
-            regex::escape(project),
+            project_spellings(project)
+                .iter()
+                .map(|form| regex::escape(form))
+                .collect::<Vec<_>>()
+                .join("|"),
             managed_path(engine == Engine::Pi)
         );
         let compile = |pattern: String| {
@@ -836,9 +840,48 @@ pub(super) fn evaluate(
     Ok(Outcome::Allow { copy_only, ask })
 }
 
+/// The ways a shell can spell the project directory (A10). A Unix path has one. A Windows drive
+/// path also reads `C:/x` and, under Git Bash, `/c/x`; every spelling must be caught alike, so the
+/// guard decides the same whichever one a command uses.
+fn project_spellings(project: &str) -> Vec<String> {
+    use navori_core::platform::paths::{from_msys, windows_key};
+    let slashed = windows_key(project);
+    let drive = if let Some(drive) = from_msys(project) {
+        Some(drive)
+    } else if slashed.as_bytes().get(1) == Some(&b':') && slashed.as_bytes().get(2) == Some(&b'/') {
+        Some(slashed.clone())
+    } else {
+        None
+    };
+    let Some(drive) = drive else {
+        return vec![project.to_owned()];
+    };
+    let letter = drive[..1].to_ascii_lowercase();
+    let msys = format!("/{letter}{}", &drive[2..]);
+    let mut forms = vec![project.to_owned()];
+    for form in [drive, slashed, msys] {
+        if !forms.contains(&form) {
+            forms.push(form);
+        }
+    }
+    forms
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deny_parity_the_project_has_one_spelling_on_unix_and_three_on_a_drive() {
+        assert_eq!(project_spellings("/proj"), ["/proj"]);
+        for root in [r"C:\proj", "C:/proj", "/c/proj"] {
+            let forms = project_spellings(root);
+            for expected in ["C:/proj", "/c/proj"] {
+                assert!(forms.iter().any(|f| f == expected), "{root}: {forms:?}");
+            }
+            assert_eq!(forms[0], root);
+        }
+    }
 
     /// Patterns compile on first use, so nothing at runtime proves they are all valid: this does.
     #[test]

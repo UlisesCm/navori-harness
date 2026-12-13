@@ -22,6 +22,13 @@ use crate::render::plan::CORE_SOURCE_ID;
 /// `GITIGNORE_MANAGED_ID`.
 pub const GITIGNORE_MANAGED_ID: &str = "gitignore-harness";
 
+/// The managed block of the repo `.gitattributes` (only under `project.platforms: ["win32"]`).
+pub const GITATTRIBUTES_MANAGED_ID: &str = "gitattributes-harness";
+
+/// What the block says: every text file is LF in the index and in the working tree, so a Windows
+/// checkout never turns a hook script into CRLF.
+const GITATTRIBUTES_BODY: &str = "* text=auto eol=lf\n*.sh text eol=lf";
+
 /// `PRETTIERIGNORE_MANAGED_ID`.
 pub const PRETTIERIGNORE_MANAGED_ID: &str = "prettierignore-harness";
 
@@ -268,6 +275,61 @@ pub fn plan_gitignore(
         status,
         content,
         skipped_reason,
+        entries: Vec::new(),
+    }))
+}
+
+/// Whether `project.platforms` lists `win32`.
+fn win32(config: &JsValue) -> bool {
+    matches!(
+        get(config, "project").and_then(|p| get(p, "platforms")),
+        Some(JsValue::Array(items)) if items.iter().any(|i| matches!(i, JsValue::String(s) if s.to_rust().as_deref() == Some("win32")))
+    )
+}
+
+/// The `.gitattributes` block: injected under `win32`, and removed once `win32` is not listed.
+/// Lines outside the block are never touched, CRLF included. `None` when there is nothing to do
+/// (no `win32` and no block on disk).
+///
+/// # Errors
+/// [`IgnoreFileDelegate`] when `.gitattributes` exists but cannot be read as text.
+pub fn plan_gitattributes(
+    view: &dyn RepoView,
+    config: &JsValue,
+    force: bool,
+    lang: Lang,
+    ambient_floor: Option<&str>,
+) -> Result<Option<IgnoreFile>, IgnoreFileDelegate> {
+    let existing = read_if_exists(view, ".gitattributes").map_err(|_| IgnoreFileDelegate)?;
+    if win32(config) {
+        let (status, content, skipped_reason) = inject(
+            existing.as_deref().unwrap_or(""),
+            GITATTRIBUTES_MANAGED_ID,
+            GITATTRIBUTES_BODY,
+            force,
+            lang,
+            ambient_floor,
+        );
+        return Ok(Some(IgnoreFile {
+            rel_path: ".gitattributes",
+            status,
+            content,
+            skipped_reason,
+            entries: Vec::new(),
+        }));
+    }
+    let Some(existing) = existing else {
+        return Ok(None);
+    };
+    let stripped = remove_managed_section(&existing, GITATTRIBUTES_MANAGED_ID, CommentStyle::Shell);
+    if stripped == existing {
+        return Ok(None);
+    }
+    Ok(Some(IgnoreFile {
+        rel_path: ".gitattributes",
+        status: InjectStatus::Updated,
+        content: stripped,
+        skipped_reason: None,
         entries: Vec::new(),
     }))
 }
