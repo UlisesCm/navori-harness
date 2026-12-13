@@ -15,14 +15,9 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "scripts/js/dist-*.mjs"
-      # What the legacy job's `--from-frozen` imports.
-      - "scripts/js/frozen-ts.mjs"
-      - "scripts/js/rust-oracle/frozen-ts.patch"
-      - "scripts/js/rust-oracle/frozen-ts-patch.json"
+      # What the dist-*.mjs scripts import.
       - "scripts/js/is-main.mjs"
       - "scripts/js/script-help.mjs"
-      # The legacy job builds the frozen TS from packages/cli.
-      - "packages/cli/**"
       - ".github/workflows/rust-release.yml"
 
 permissions:
@@ -71,63 +66,8 @@ jobs:
           path: target/${{ matrix.target }}/release/navori-rust
           if-no-files-found: error
 
-  # The frozen TS as its own package (option E), never published here. `--from-pin` builds the
-  # commit `packaging/legacy.json` pins (the one before the cutover, so it still has
-  # packages/cli/src) at the pinned version; while the pin is empty it builds this commit. A pull
-  # request packs the pinned TS with this commit's assets and crates/ported.json instead (see the
-  # steps).
-  legacy:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: bun install --frozen-lockfile
-      # The release command, which dist-legacy-cutover.mjs reads from this exact `- run:` line.
-      # It runs everywhere but on a pull request, e.g. workflow_dispatch: the rehearsal before a
-      # release, where a stale pin must still fail and the rebuilt tarball must match the pin.
-      - run: node scripts/js/dist-assemble.mjs legacy --from-pin --out legacy-package --pin-out legacy-package/pin.json
-        if: github.event_name != 'pull_request'
-      # A pull request packs the pinned TS with this commit's assets and crates/ported.json (#1877):
-      # the binaries come from this commit, and the package step requires both to carry the same
-      # crates/ported.json, which every re-signature on dev changes after the pin. It is not the TS
-      # that gets published (neither was `--from HEAD`): the job proves packaging and delegation,
-      # while check-pin and workflow_dispatch keep proving the raw pin. It also keeps working while
-      # packages/cli/src is deleted area by area.
-      - if: github.event_name == 'pull_request'
-        run: node scripts/js/dist-assemble.mjs legacy --from-frozen --out legacy-package --pin-out legacy-package/pin.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: navori-legacy
-          path: |
-            legacy-package/*.tgz
-            legacy-package/pin.json
-          if-no-files-found: error
-
-  # The legacy job on the tree the cutover leaves (no packages/cli/src, pin filled in): it must
-  # build the pinned commit and assemble navori, and refuse an empty pin with its own message.
-  legacy-cutover:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: node scripts/js/dist-legacy-cutover.mjs
-
   package:
-    needs: [build, legacy]
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,9 +80,8 @@ jobs:
           path: binaries
       - name: Assemble navori and navori-<os>-<cpu> without publishing
         run: |
-          # navori-legacy/ holds the tarball and its pin; the binaries' artifacts are navori-<os>-<cpu>/.
+          # The binaries' artifacts are navori-<os>-<cpu>/.
           node scripts/js/dist-assemble.mjs --out npm-packages --pack \
-            --legacy-tarball "$(ls binaries/navori-legacy/*.tgz)" --legacy-pin binaries/navori-legacy/pin.json \
             --binary darwin-arm64=binaries/navori-darwin-arm64/navori-rust \
             --binary darwin-x64=binaries/navori-darwin-x64/navori-rust \
             --binary linux-arm64=binaries/navori-linux-arm64/navori-rust \
@@ -154,9 +93,9 @@ jobs:
           if-no-files-found: error
 
   # R84: on each platform with a binary, npm, pnpm and bun install the packages with and without
-  # scripts, and `navori --version`, a guard-destructive block and a delegated subcommand answer.
+  # scripts, and `navori --version` and a guard-destructive block answer.
   probe:
-    needs: [build, legacy]
+    needs: [build]
     strategy:
       fail-fast: false
       matrix:
@@ -189,25 +128,5 @@ jobs:
         with:
           name: navori-${{ matrix.platform }}
           path: binary
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: navori-legacy
-          path: legacy
       - run: chmod +x binary/navori-rust
-      - run: node scripts/js/dist-probe.mjs --binary binary/navori-rust --legacy-tarball "$(ls legacy/*.tgz)" --legacy-pin legacy/pin.json
-
-  # The fast probe (23 steps x 5 configs) against the freshly built legacy and the Linux binary.
-  legacy-smoke:
-    needs: [build, legacy]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: navori-*
-          path: binaries
-      - run: chmod +x binaries/navori-linux-x64/navori-rust
-      - run: node scripts/js/dist-legacy-smoke.mjs --binary binaries/navori-linux-x64/navori-rust --legacy-tarball "$(ls binaries/navori-legacy/*.tgz)"
+      - run: node scripts/js/dist-probe.mjs --binary binary/navori-rust
