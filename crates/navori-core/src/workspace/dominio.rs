@@ -153,7 +153,7 @@ pub fn parse_entry(id: &str, raw: &str) -> Result<Entry, Stop> {
 
 /// `listEntries(ws)`: canonical, then deprecated, then superseded, by title within. Titles are
 /// ordered by `localeCompare`, approximated by [`compare_approximate`] (ICU root, no locale
-/// tailoring: see the `dominio-inject-locale-collation` divergence).
+/// tailoring: same root cause as the `scan-locale-collation` divergence).
 ///
 /// # Errors
 /// [`Stop::Throw`] when the Dominio directory cannot be read; [`Stop::Delegate`] for a title
