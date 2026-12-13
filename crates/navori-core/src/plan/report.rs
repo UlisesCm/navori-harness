@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 
 use crate::js_json::{JsValue, number_to_js};
-use crate::plan::check::{Criterion, Evidence, Plan, ProjectContext, schema};
+use crate::plan::check::{Criterion, Evidence, Plan, ProjectContext, schema, schema_issues};
 use crate::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
 use crate::plan::expected::{Expected, matches_compiles, parse_expected};
 use crate::posix::js_trim;
@@ -235,6 +235,18 @@ fn level_finding(plan: &Plan, project: &ProjectContext) -> Option<Option<Finding
 /// `None` where only the TS can answer.
 #[must_use]
 pub fn check_report(raw: &JsValue, feature: &str, project: &ProjectContext) -> Option<Report> {
+    // A schema rejection is a verdict: one `schema` finding per problem (zod's paths, this
+    // port's wording: see `schema_issues`).
+    if let Some(issues) = schema_issues(raw) {
+        return Some(Report {
+            ok: false,
+            findings: issues
+                .into_iter()
+                .map(|(path, reason)| finding("schema", format!("{path}: {reason}")))
+                .collect(),
+            warnings: Vec::new(),
+        });
+    }
     let plan = schema(raw)?;
     let mut findings = structural(&plan, feature)?;
     findings.extend(level_finding(&plan, project)?);
@@ -506,7 +518,15 @@ mod tests {
             r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"matches: /(?<n>a)/"}]"#,
         );
         assert_eq!(check_report(&needs_js, "f", &project), None);
-        assert_eq!(check_report(&plan(r#","level":7"#), "f", &project), None);
+        // A schema rejection is a verdict: a `schema` finding naming the path.
+        let rejected = check_report(&plan(r#","level":7"#), "f", &project);
+        assert_eq!(
+            rejected.map(|r| (r.ok, r.findings)),
+            Some((
+                false,
+                vec![finding("schema", "level: has an invalid value".to_owned())]
+            ))
+        );
     }
 
     // Covers: R73
@@ -544,5 +564,20 @@ mod tests {
             text.ends_with("## Decisiones\n- 2026-01-01 — t\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_rejected_workplan_always_gets_a_named_problem_and_a_valid_one_none() {
+        let project = ProjectContext::default();
+        let valid = plan("");
+        assert!(crate::plan::check::schema_issues(&valid).is_none());
+        for text in ["[]", "{}", r#"{"feature":"f","source":{}}"#] {
+            let raw = crate::js_json::parse(text).unwrap_or(JsValue::Null);
+            let report = check_report(&raw, "f", &project);
+            assert!(
+                report.is_some_and(|r| !r.ok && !r.findings.is_empty()),
+                "{text}"
+            );
+        }
     }
 }
