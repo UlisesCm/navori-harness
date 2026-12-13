@@ -19,11 +19,11 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write as _};
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use crate::platform::os_str;
 use crate::process::Env;
 
 /// `NAVORI_HEAVY_LOCK=off` skips the lock.
@@ -88,7 +88,7 @@ impl Drop for Guard {
 fn var<'a>(env: &'a Env, key: &str) -> Option<&'a OsString> {
     env.iter()
         .rev()
-        .find(|(name, _)| name.as_bytes() == key.as_bytes())
+        .find(|(name, _)| os_str::to_bytes(name) == key.as_bytes())
         .map(|(_, value)| value)
 }
 

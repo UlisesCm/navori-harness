@@ -17,12 +17,12 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{JsObject, JsValue};
+use crate::platform::os_str;
 use crate::posix::js_trim;
 use crate::process::{Env, ProcessRunner, Request};
 use crate::render::library_skills::{
@@ -1495,7 +1495,7 @@ pub fn count_dep_imports(root: &Path, dep_names: &[&str]) -> HashMap<String, usi
 
 /// Orders directory entry names by their raw bytes (`readdirSync` order, never the lossy name).
 fn byte_order(a: &OsStr, b: &OsStr) -> std::cmp::Ordering {
-    a.as_bytes().cmp(b.as_bytes())
+    os_str::to_bytes(a).cmp(os_str::to_bytes(b))
 }
 
 fn count_walk(dir: &Path, deps: &[&str], budget: &mut usize, counts: &mut HashMap<String, usize>) {
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn non_utf8_names_sort_by_raw_bytes_not_lossy() {
         // Both names decode lossily to U+FFFD; only the raw bytes (0xFF > 0xEF) order them.
-        let raw = OsStr::from_bytes(b"\xff").to_os_string();
+        let raw = os_str::from_bytes(b"\xff".to_vec());
         let replacement = OsString::from("\u{fffd}");
         let mut names = vec![raw.clone(), replacement.clone()];
         names.sort_by(|a, b| byte_order(a, b));

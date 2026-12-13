@@ -4,13 +4,13 @@
 //!
 //! Every mutation goes through [`Fs`]; reads use `std::fs`, following symlinks like `statSync`.
 
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Zoned;
 
 use crate::fs::{Fs, FsError, Syscall, node_message};
 use crate::integrity::{is_js_whitespace, js_trim_end};
+use crate::platform::{fsmeta, os_str};
 
 /// Env var that redirects the whole backup store (writes and purge).
 pub const BACKUP_ROOT_ENV: &str = "NAVORI_BACKUP_ROOT";
@@ -212,7 +212,7 @@ fn copy_recursive(
             );
         }
         // libuv's `scandir` sorts entries bytewise; `read_dir` returns them in disk order.
-        names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        names.sort_by(|a, b| os_str::to_bytes(a).cmp(os_str::to_bytes(b)));
         for name in names {
             copy_recursive(fs, &abs.join(name), backup_dir, root, exclude, copied)?;
         }
@@ -240,13 +240,7 @@ pub const MAX_TOTAL_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 /// `stat.mtimeMs`: milliseconds since the epoch, with the sub-millisecond fraction.
 fn mtime_ms(meta: &std::fs::Metadata) -> f64 {
-    use std::os::unix::fs::MetadataExt;
-    #[allow(
-        clippy::cast_precision_loss,
-        reason = "`mtimeMs` is a JS number built from the same seconds and nanoseconds"
-    )]
-    let ms = meta.mtime() as f64 * 1000.0 + meta.mtime_nsec() as f64 / 1e6;
-    ms
+    fsmeta::mtime_ms_precise(meta).unwrap_or(0.0)
 }
 
 /// `dirSizeBytes(dir)`: the regular files under `dir`, symlinks followed; a failure mid-walk
@@ -257,7 +251,7 @@ fn dir_size_bytes(dir: &Path) -> u64 {
         let mut names: Vec<_> = std::fs::read_dir(dir)?
             .map(|entry| entry.map(|e| e.file_name()))
             .collect::<Result<_, _>>()?;
-        names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        names.sort_by(|a, b| os_str::to_bytes(a).cmp(os_str::to_bytes(b)));
         for name in names {
             let full = dir.join(name);
             let meta = std::fs::metadata(&full)?;
@@ -320,7 +314,7 @@ pub fn purge_old_backups(
                 .file_name(),
         );
     }
-    names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+    names.sort_by(|a, b| os_str::to_bytes(a).cmp(os_str::to_bytes(b)));
     let mut pruned = Vec::new();
     let mut survivors: Vec<(PathBuf, f64)> = Vec::new();
     for name in names {

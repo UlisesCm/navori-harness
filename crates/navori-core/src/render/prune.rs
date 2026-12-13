@@ -9,11 +9,11 @@
 //! A file under `.pi/` is re-judged by Pi's own validators afterwards (`applyPiOwnership`, spec
 //! 0047 R11). An entry whose name is not UTF-8 is delegated (Node would stringify it lossily).
 
-use std::os::unix::ffi::OsStrExt as _;
 use std::path::Path;
 
 use crate::fs::Fs;
 use crate::js_json::JsValue;
+use crate::platform::os_str;
 use crate::render::collect::{DiskView, PendingWrite};
 use crate::render::nested_gitignore::should_have_nested_gitignore;
 use crate::render::pi_owned::{
@@ -114,7 +114,7 @@ impl Walk<'_> {
             .filter_map(Result::ok)
             .map(|e| e.file_name())
             .collect();
-        names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        names.sort_by(|a, b| os_str::to_bytes(a).cmp(os_str::to_bytes(b)));
         for name in names {
             let name = name.to_str().ok_or(PruneDelegate)?;
             self.visit(&format!("{rel}/{name}"), depth + 1)?;
@@ -335,7 +335,7 @@ pub fn remove_empty_dirs(fs: &mut dyn Fs, cwd: &Path, roots: &[String]) -> std::
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.file_name())
             .collect();
-        dirs.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
+        dirs.sort_by(|a, b| os_str::to_bytes(a).cmp(os_str::to_bytes(b)));
         for name in dirs {
             let Some(name) = name.to_str() else { continue };
             sweep(fs, cwd, &format!("{rel}/{name}"), depth + 1)?;
@@ -517,7 +517,7 @@ mod tests {
         let odd = dir.join(".cursor");
         std::fs::create_dir_all(&odd).expect("mkdir");
         // APFS rejects non-UTF-8 names; where the filesystem takes one, the walk delegates.
-        if std::fs::write(odd.join(std::ffi::OsStr::from_bytes(b"\xff.md")), "x").is_ok() {
+        if std::fs::write(odd.join(os_str::from_bytes(b"\xff.md".to_vec())), "x").is_ok() {
             assert_eq!(plan(&dir, &[".cursor"], &["claude"]), Err(PruneDelegate));
         }
         let _ = std::fs::remove_dir_all(&dir);

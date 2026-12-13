@@ -35,7 +35,6 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -211,7 +210,7 @@ impl Matcher for HostGrep<'_> {
         let args = [
             OsString::from("-qiF"),
             OsString::from("-e"),
-            OsString::from_vec(needle.to_vec()),
+            navori_core::platform::os_str::from_bytes(needle.to_vec()),
         ];
         let env = subcommand::child_env(self.env, self.cwd.as_os_str(), None, program, &[]);
         let started = Instant::now();

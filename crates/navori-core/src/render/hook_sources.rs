@@ -12,6 +12,8 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use crate::platform::os_str;
+
 /// One file that can run a command when a commit, a push or CI fires.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookSource {
@@ -94,10 +96,7 @@ fn names(dir: &Path) -> Vec<(OsString, std::fs::FileType)> {
         .filter_map(Result::ok)
         .filter_map(|e| Some((e.file_name(), e.file_type().ok()?)))
         .collect();
-    out.sort_by(|a, b| {
-        std::os::unix::ffi::OsStrExt::as_bytes(a.0.as_os_str())
-            .cmp(std::os::unix::ffi::OsStrExt::as_bytes(b.0.as_os_str()))
-    });
+    out.sort_by(|a, b| os_str::to_bytes(&a.0).cmp(os_str::to_bytes(&b.0)));
     out
 }
 

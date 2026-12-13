@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fmt;
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -423,9 +422,9 @@ impl<'a> Plan<'a> {
             }
             let path = match (fields[offset + 1], fields[offset + 2]) {
                 (b"1", b"") => None,
-                (b"0", path) if !path.is_empty() => {
-                    Some(PathBuf::from(OsString::from_vec(path.to_vec())))
-                }
+                (b"0", path) if !path.is_empty() => Some(PathBuf::from(
+                    navori_core::platform::os_str::from_bytes(path.to_vec()),
+                )),
                 _ => return Err(Ineligible("tool discovery failed, not absent".into())),
             };
             if path.is_none() && !matches!(tool, Tool::Jq | Tool::Node) {
