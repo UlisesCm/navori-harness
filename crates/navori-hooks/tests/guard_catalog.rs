@@ -2,9 +2,9 @@
 //! is decided by the rendered guard scripts (`guard-destructive` and `implementer-no-markdown`) of
 //! each engine copy under each shell, and the verdict must be the one the catalog declares.
 //!
-//! The copies are the ones this repository renders (Claude, Pi) plus the Codex mirror
-//! (`support/codex_render.rs`); `NAVORI_HOOK_IMPL=shell` keeps the native runtime out of the way,
-//! so the shell program itself is what answers.
+//! The copies are the ones this repository renders (Claude, Pi) plus the Codex mirror, planned in
+//! process by `navori_core`'s `run_render` from a minimal Codex config (`codex_scripts`); `NAVORI_HOOK_IMPL=shell` keeps the native runtime out of the way, so the
+//! shell program itself is what answers.
 
 use std::error::Error;
 use std::fs;
@@ -16,8 +16,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 
-#[path = "support/codex_render.rs"]
-mod codex_render;
+use std::sync::OnceLock;
+
+use navori_core::config;
+use navori_core::render::collect::DiskView;
+use navori_core::render::command::{RenderOptions, run_render};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -252,6 +255,58 @@ fn catalog() -> Vec<Row> {
     rows
 }
 
+/// The Codex copies of the guard scripts, as `(path under the project, content)`, planned once
+/// per test binary by the Rust render of a minimal Codex-only config. The plan
+/// is dry: nothing is written to the checkout.
+fn codex_scripts() -> Result<&'static [(String, String)], String> {
+    static SCRIPTS: OnceLock<Result<Vec<(String, String)>, String>> = OnceLock::new();
+    SCRIPTS
+        .get_or_init(|| {
+            // Plugins and presets resolve from the repo, so the config stays minimal.
+            let config = config::read(br#"{"name":"guard-catalog","preset":"custom","language":"es","engines":["claude","pi","codex"],"harness":{"scribeOwnsMarkdown":true},"plugins":{"tgrep":{"enabled":true}}}"#)
+                .map_err(|e| format!("{e:?}"))?;
+            // An empty scratch repo, so the plan sees no existing file; removed right after.
+            let root = std::env::temp_dir()
+                .join(format!("navori-guard-catalog-codex-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+            let plan = run_render(
+                &DiskView(&root),
+                &config,
+                &root,
+                &RenderOptions::default(),
+                None,
+            );
+            let _ = fs::remove_dir_all(&root);
+            let plan = plan.map_err(|e| format!("{e:?}"))?;
+            let codex = plan
+                .extra_engines
+                .into_iter()
+                .find_map(|extra| extra.codex)
+                .ok_or("the render planned no Codex engine")?;
+            let wanted = [
+                ".codex/hooks/guard-destructive.sh",
+                ".codex/hooks/implementer-no-markdown.sh",
+                ".codex/scripts/guard-search-routing.sh",
+            ];
+            let all: Vec<String> = codex.pending.iter().map(|w| w.rel_path.clone()).collect();
+            let found: Vec<(String, String)> = codex
+                .pending
+                .into_iter()
+                .filter(|write| wanted.contains(&write.rel_path.as_str()))
+                .map(|write| (write.rel_path, write.content))
+                .collect();
+            if found.len() == wanted.len() {
+                Ok(found)
+            } else {
+                Err(format!("lacks {wanted:?}; planned {all:?}"))
+            }
+        })
+        .as_ref()
+        .map(Vec::as_slice)
+        .map_err(Clone::clone)
+}
+
 /// A scratch project with the three engines' guard scripts installed under their own hook dirs.
 struct Project {
     root: PathBuf,
@@ -286,11 +341,9 @@ impl Project {
             return Err("git init failed".into());
         }
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let codex = codex_render::codex_root()?;
         for (hooks, source) in [
             (".claude/hooks", workspace.join(".claude/hooks")),
             (".pi/navori/hooks", workspace.join(".pi/navori/hooks")),
-            (".codex/hooks", codex.join(".codex/hooks")),
         ] {
             let dir = root.join(hooks);
             fs::create_dir_all(&dir)?;
@@ -302,6 +355,11 @@ impl Project {
             fs::create_dir_all(&scripts)?;
             let routing = source.join("../scripts/guard-search-routing.sh");
             fs::copy(routing, scripts.join("guard-search-routing.sh"))?;
+        }
+        for (rel, content) in codex_scripts()? {
+            let path = root.join(rel);
+            fs::create_dir_all(path.parent().ok_or("parent")?)?;
+            fs::write(path, content)?;
         }
         Ok(Self { root })
     }
