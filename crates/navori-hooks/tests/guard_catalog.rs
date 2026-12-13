@@ -256,7 +256,7 @@ fn catalog() -> Vec<Row> {
 }
 
 /// The Codex copies of the guard scripts, as `(path under the project, content)`, planned once
-/// per test binary by the Rust render of a minimal Codex-only config. The plan
+/// per test binary by the Rust render of a minimal claude+pi+codex config. The plan
 /// is dry: nothing is written to the checkout.
 fn codex_scripts() -> Result<&'static [(String, String)], String> {
     static SCRIPTS: OnceLock<Result<Vec<(String, String)>, String>> = OnceLock::new();
