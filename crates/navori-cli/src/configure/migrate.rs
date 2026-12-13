@@ -145,8 +145,14 @@ fn load(root: &Path, as_given: &str, choices: &[(String, JsValue)]) -> Result<Lo
     let bytes = std::fs::read(&config_path).map_err(|_| ToTs)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| ToTs)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let Some(JsValue::Object(raw)) = js_json::parse(text) else {
-        return Err(ToTs);
+    let raw = match js_json::parse(text) {
+        Some(JsValue::Object(raw)) => raw,
+        // An array, string, number or boolean: `raw.name` is `undefined` and
+        // `migrateRetiredConfigKeys` finds no record, so the plan is clean and nothing is written.
+        Some(JsValue::Array(_) | JsValue::String(_) | JsValue::Number(_) | JsValue::Bool(_)) => {
+            JsObject::new()
+        }
+        _ => return Err(ToTs),
     };
     let name = match raw.get("name") {
         Some(JsValue::String(name)) => name.to_rust().ok_or(ToTs)?,
