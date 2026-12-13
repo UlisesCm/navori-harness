@@ -19,7 +19,7 @@ use std::os::unix::fs::OpenOptionsExt as _;
 use std::process::ExitCode;
 
 use crate::cause::CauseId;
-use navori_core::config::Config;
+use navori_core::config::{self, Config};
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{self, JsValue};
 use navori_core::plan::acceptance_index;
@@ -253,6 +253,14 @@ const RESUME: CommandDef = CommandDef {
     sub_commands: &[],
 };
 
+/// `plan gate`'s own help: citty prints it for `--help`; the hook itself has its own manifest row.
+const GATE: CommandDef = CommandDef {
+    name: "gate",
+    description: "PreToolUse(Agent) gate for harness.planTiers (R16/R17/R19) — reads the hook payload from stdin",
+    args: &[],
+    sub_commands: &[],
+};
+
 const PLAN: CommandDef = CommandDef {
     name: "plan",
     description: "Classify, render, update and check a level-1/2 workplan",
@@ -433,6 +441,9 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "escalation-reset" => (&ESCALATION_RESET, Row::EscalationReset),
         "acknowledge" => (&ACKNOWLEDGE, Row::Acknowledge),
         "resume" => (&RESUME, Row::Resume),
+        "gate" if row == Row::Group && help && rest[at + 1..].iter().all(is_help) => {
+            return Some(Output::usage(&GATE, PLAN_PARENT, None).emit());
+        }
         name if row != Row::Group
             || PROTOTYPE_KEYS.contains(&name)
             || PLAN.sub_commands.iter().any(|(sub, _)| *sub == name) =>
@@ -503,7 +514,11 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     } else {
         (rest[at + 1..].to_vec(), None)
     };
-    let options = parse_leaf(&tokens, strings, booleans)?;
+    let last_wins = matches!(
+        row,
+        Row::Classify | Row::Check | Row::Render | Row::EscalationReset
+    );
+    let options = parse_leaf(&tokens, strings, booleans, last_wins)?;
     let Some(feature) = options.feature else {
         let error = "Missing required positional argument: FEATURE".to_owned();
         return Some(Output::usage(leaf, PLAN_PARENT, Some(error)).emit());
@@ -560,6 +575,8 @@ struct LeafOptions<'a> {
     positionals: usize,
     strings: Vec<(&'static str, &'a str)>,
     booleans: Vec<&'static str>,
+    /// Declared booleans given as `--no-<name>`: explicitly false, which wins over a draft.
+    negated: Vec<&'static str>,
     json: bool,
 }
 
@@ -575,15 +592,21 @@ impl<'a> LeafOptions<'a> {
     fn flag(&self, camel: &str, kebab: &str) -> bool {
         self.booleans.iter().any(|b| *b == camel || *b == kebab)
     }
+
+    /// A declared boolean given as `--no-<name>` in either spelling (and not turned on after).
+    fn negated(&self, camel: &str, kebab: &str) -> bool {
+        self.negated.iter().any(|b| *b == camel || *b == kebab)
+    }
 }
 
-/// `None` for any shape whose citty reading is not certain: unknown or short options, `--no-*`,
-/// a boolean with `=`, a repeated string option, or a value that is empty or looks like an
-/// option.
+/// `None` for any shape whose citty reading is not certain: unknown or short options, a `--no-*`
+/// that is not a declared boolean's, a boolean with `=`, a repeated string option (unless
+/// `last_wins`, where citty keeps the last value) or a value that is empty or looks like an option.
 fn parse_leaf<'a>(
     tokens: &[&'a str],
     strings: &[&'static str],
     booleans: &[&'static str],
+    last_wins: bool,
 ) -> Option<LeafOptions<'a>> {
     let mut options = LeafOptions::default();
     let mut index = 0;
@@ -604,17 +627,30 @@ fn parse_leaf<'a>(
             if *name == "json" {
                 options.json = true;
             } else {
+                options.negated.retain(|n| n != name);
                 options.booleans.push(name);
             }
+            continue;
+        }
+        if let Some(name) = body
+            .strip_prefix("no-")
+            .and_then(|rest| booleans.iter().find(|b| **b == rest && **b != "json"))
+        {
+            options.booleans.retain(|b| b != name);
+            options.negated.push(name);
             continue;
         }
         let (name, inline) = body
             .split_once('=')
             .map_or((body, None), |(n, v)| (n, Some(v)));
         let name = *strings.iter().find(|known| **known == name)?;
-        // Only `--progress` repeats (`restoreRepeatedFlags`); any other repeat is the TS's.
+        // Only `--progress` repeats (`restoreRepeatedFlags`); elsewhere a repeat keeps the last
+        // value where the leaf does not restore it, and is unmodeled where it does.
         if name != "progress" && options.get(name).is_some() {
-            return None;
+            if !last_wins {
+                return None;
+            }
+            options.strings.retain(|(key, _)| *key != name);
         }
         let value = if let Some(inline) = inline {
             inline
@@ -656,8 +692,19 @@ fn string_list(value: Option<&JsValue>) -> Option<Option<Vec<String>>> {
 
 /// `projectClassifyContext(cwd)`, printing the warnings its `readConfig` writes.
 fn project_context(out: &mut Output, cwd: &str) -> Option<ProjectContext> {
-    let Some(config) = read_config(cwd)? else {
-        // `readConfig` throws on a missing file and the TS catches it.
+    let path = format!("{cwd}/navori.config.json");
+    let config = if std::path::Path::new(&path).exists() {
+        match config::read(&std::fs::read(&path).ok()?) {
+            Ok(config) => Some(config),
+            // Lossy decoding is Node's; every other `readConfig` throw is caught by the TS.
+            Err(config::Delegate::NotUtf8) => return None,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let Some(config) = config else {
+        // `readConfig` throws on a missing or invalid file and the TS catches it.
         return Some(ProjectContext::default());
     };
     print_warnings(out, &config);
@@ -972,6 +1019,9 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
         .unwrap_or_default();
     let on = |index: usize, from_draft: bool| {
         let (camel, kebab, _) = DECLARED[index];
+        if options.negated(camel, kebab) && !options.flag(camel, kebab) {
+            return false;
+        }
         options.flag(camel, kebab) || from_draft
     };
     let input = ClassifyInput {
@@ -1184,8 +1234,7 @@ fn usage_error(out: &mut Output, message: &str) {
     fail(out, &format!("ERROR: {message}"));
 }
 
-/// `evidenceRequired` may be true: an identified Claude child, Pi or Codex session, where
-/// `validateEvidence` (git, D42) decides a `cumplido`.
+/// An identified Claude child, Pi or Codex session: `evidenceRequired` may be true there.
 fn evidence_session() -> bool {
     let var = |name: &str| std::env::var_os(name);
     let pi = var("PI_SESSION_ID").is_some_and(|v| {
@@ -1227,8 +1276,11 @@ fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
 }
 
 fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // An identified session needs git evidence.
-    if evidence_session() {
+    // An identified session in a repo with a config needs git evidence (`evidenceRequired`); one
+    // without `navori.config.json` means no navori setup (R12) and records no evidence.
+    if evidence_session()
+        && std::path::Path::new(&format!("{}/navori.config.json", root.cwd)).exists()
+    {
         return None;
     }
     let mut out = Output::default();
@@ -1669,6 +1721,7 @@ mod tests {
             &["x", "--critical-area", "--files=a,b", "--json"],
             strings,
             booleans,
+            false,
         );
         assert_eq!(
             ok,
@@ -1677,20 +1730,54 @@ mod tests {
                 positionals: 1,
                 strings: vec![("files", "a,b")],
                 booleans: vec!["critical-area"],
+                negated: Vec::new(),
                 json: true,
             })
         );
         for argv in [
-            &["x", "--no-critical-area"][..],
+            &["x", "--no-json"][..],
+            &["x", "--no-files"],
             &["x", "--critical-area=true"],
             &["x", "--files"],
             &["x", "--files="],
-            &["x", "--files", "a", "--files", "b"],
             &["x", "--diff"],
             &["x", "-j"],
         ] {
-            assert_eq!(parse_leaf(argv, strings, booleans), None, "{argv:?}");
+            assert_eq!(parse_leaf(argv, strings, booleans, false), None, "{argv:?}");
         }
+        // A `--no-<declared>` is an explicit false that a later `--<declared>` turns back on.
+        let off = parse_leaf(
+            &["x", "--critical-area", "--no-critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            off.as_ref()
+                .map(|o| o.negated("criticalArea", "critical-area")),
+            Some(true)
+        );
+        assert_eq!(
+            off.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(false)
+        );
+        let on = parse_leaf(
+            &["x", "--no-critical-area", "--critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            on.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(true)
+        );
+        // A repeated string option keeps the last value only where the leaf does not restore it.
+        let repeated = ["x", "--files", "a", "--files", "b"];
+        assert_eq!(parse_leaf(&repeated, strings, booleans, false), None);
+        assert_eq!(
+            parse_leaf(&repeated, strings, booleans, true).and_then(|o| o.get("files")),
+            Some("b")
+        );
         assert_eq!(split_list(" a , ,b,"), ["a", "b"]);
     }
 }
