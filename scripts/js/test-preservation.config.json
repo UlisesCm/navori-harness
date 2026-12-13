@@ -1448,6 +1448,24 @@
           "reason": "TS wave 5: moved with its reference to Rust, crates/navori-core/tests/tree_fingerprint_shell.rs::shell_fingerprint_tolerates_inherited_git_env_and_keeps_the_index (bogus GIT_INDEX_FILE, explicit GIT_DIR, index bytes and mtime unchanged)."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-migration.test.ts",
+      "removedCases": [
+        {
+          "title": "reports completed and unfinished Pi paths when the commit fails midway",
+          "reason": "TS wave 5: the commit is Rust now. The Completed/unfinished report after a failure midway is asserted by crates/navori-core/tests/fs.rs::injected_failures_after_the_backup_keep_every_unwritten_original (builds the text at fs.rs:957) over the production code in crates/navori-core/src/commit.rs:170-192."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/render.test.ts",
+      "removedCases": [
+        {
+          "title": "reports completed and unfinished paths after a non-transactional commit failure",
+          "reason": "TS wave 5: the commit is Rust now. The Completed/unfinished report after a failure midway is asserted by crates/navori-core/tests/fs.rs::injected_failures_after_the_backup_keep_every_unwritten_original (builds the text at fs.rs:957) over the production code in crates/navori-core/src/commit.rs:170-192."
+        }
+      ]
     }
   ],
   "merges": [
