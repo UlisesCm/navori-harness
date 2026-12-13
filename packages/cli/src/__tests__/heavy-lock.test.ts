@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   acquireHeavyLock,
+  HEAVY_LOCK_REPORT_MS,
   heavyChildEnv,
   heavyWaitingMessage,
   type HeavyHolder,
@@ -108,6 +109,31 @@ describe("acquireHeavyLock", () => {
     });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain('"hook oracle"');
+  });
+
+  it("reports every five minutes how long it has waited for the same holder", async () => {
+    plant(body(process.pid));
+    const lines: string[] = [];
+    let clock = 0;
+    let polls = 0;
+    await acquireHeavyLock({
+      cwd: repo,
+      job: "oracle:rust",
+      env: env(),
+      log: (line) => lines.push(line),
+      now: () => clock,
+      wait: () => {
+        polls += 1;
+        clock += 2 * 60_000;
+        if (polls === 6) rmSync(lock());
+      },
+    });
+    // Waited 0, 2, 4 (no report), 6 (report), 8, 10 (no report), then free at 12.
+    expect(lines).toEqual([
+      expect.stringContaining("waiting for"),
+      `navori heavy-lock: still waiting for "oracle:rust" (pid ${process.pid}) after 6 min`,
+    ]);
+    expect(HEAVY_LOCK_REPORT_MS).toBe(5 * 60_000);
   });
 
   it("steals a dead holder without waiting", async () => {

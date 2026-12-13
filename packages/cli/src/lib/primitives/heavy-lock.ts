@@ -4,7 +4,8 @@ import { join } from "node:path";
 
 /**
  * Machine-wide lock for heavy local jobs (#1944): `gate full`, `check:post-cutover`,
- * `oracle:rust` and the hook oracle of every worktree of one repo run one at a time.
+ * `oracle:rust` and the hook oracle of every worktree of one repo run one at a time. A small
+ * `oracle:rust --only` run (at most `SMALL_RUN_CASES` cases, #2019) does not take it.
  *
  * The lock is `<realpath(git common dir)>/navori-heavy.lock`, one JSON line
  * `{"v":1,"pid":N,"job":"…","worktree":"…","since":"<ISO>"}`, with no directory of its own:
@@ -27,6 +28,8 @@ export const HEAVY_LOCK_BYPASS_VAR = "NAVORI_HEAVY_LOCK";
 export const HEAVY_LOCK_HOLDER_VAR = "NAVORI_HEAVY_LOCK_HOLDER";
 const LOCK_FILE = "navori-heavy.lock";
 const POLL_MS = 1_000;
+/** How often a waiter repeats that it is still waiting, with the time it has waited (#2019). */
+export const HEAVY_LOCK_REPORT_MS = 5 * 60_000;
 
 /** Who holds the lock, as the file says. */
 export interface HeavyHolder {
@@ -56,6 +59,14 @@ export interface HeavyLockOptions {
   wait?: (holder: HeavyHolder) => Promise<void> | void;
   /** Where the waiting line goes. Defaults to stderr. */
   log?: (line: string) => void;
+  /** Milliseconds clock for the still-waiting report. Defaults to `Date.now`. */
+  now?: () => number;
+}
+
+/** The line a waiter repeats every {@link HEAVY_LOCK_REPORT_MS} while `holder` keeps the lock. */
+export function heavyStillWaitingMessage(holder: HeavyHolder, waitedMs: number): string {
+  const minutes = Math.floor(waitedMs / 60_000);
+  return `navori heavy-lock: still waiting for "${holder.job}" (pid ${holder.pid}) after ${minutes} min`;
 }
 
 /** The line a waiter prints for `holder`. */
@@ -139,7 +150,8 @@ function steal(lock: string, seen: string, n: number): void {
 
 /**
  * Takes the heavy-job lock for `options.job`, waiting while another live process holds it. The
- * holder is announced once, and again only when it changes. See the module doc for the rules.
+ * holder is announced once and again when it changes; while the same holder keeps it, the wait is
+ * reported every {@link HEAVY_LOCK_REPORT_MS} with the time waited. See the module doc for the rules.
  */
 export async function acquireHeavyLock(options: HeavyLockOptions): Promise<HeavyAcquired> {
   const env = options.env ?? process.env;
@@ -154,6 +166,7 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const wait =
     options.wait ?? ((): Promise<void> => new Promise((done) => setTimeout(done, POLL_MS)));
+  const now = options.now ?? Date.now;
   const body = `${JSON.stringify({
     v: 1,
     pid: process.pid,
@@ -170,6 +183,8 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   try {
     let announced: HeavyHolder | undefined;
     let steals = 0;
+    const started = now();
+    let nextReport = started + HEAVY_LOCK_REPORT_MS;
     for (;;) {
       try {
         linkSync(tmp, lock);
@@ -202,6 +217,10 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
           ) {
             log(heavyWaitingMessage(holder));
             announced = holder;
+            nextReport = now() + HEAVY_LOCK_REPORT_MS;
+          } else if (now() >= nextReport) {
+            log(heavyStillWaitingMessage(holder, now() - started));
+            nextReport = now() + HEAVY_LOCK_REPORT_MS;
           }
           await wait(holder);
           continue;
