@@ -1600,6 +1600,28 @@
           "reason": "Director decision, 13 Dec: no bundled plugin reaches the non-MCP branch of rolePluginProse and the Rust render takes no synthetic plugin, so the TS case could only be skipped. The branch (a user local plugin) is pinned in Rust by crates/navori-core/src/render/pi_projection.rs::tests::prose_of_a_plugin_without_an_mcp_server_is_appended_to_the_role_file, with the same three assertions (prose appended to the targeted role, nothing for another role, nothing for the MCP variant without a grant)."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts",
+      "removedCases": [
+        {
+          "title": "documented support matches admitted runtime controls",
+          "reason": "Director decision (c), 13 Dec: no Rust twin carries ENGINE_CAPABILITIES.pi.controls or runtimeAdmissions (the render emits no control-state or admission table), so the rows of the Support matrix and Runtime admissions tables stay static in the Pi docs and the TS constant dies with the cut. The version half stays, renamed to \"documented versions match the floor the rendered extension enforces and the pinned runtime\": the documented minimum is read from the PI_MIN_VERSION the Rust render embeds (pinned in pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor) and the tested version is the pinned devDependency."
+        },
+        {
+          "title": "support matrix matches PI_PARITY",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin (no crates/ file carries the parity table), so the generated parity table stays static in the Pi docs and the TS constant (with renderPiParityDoc) dies with the cut. The behaviour its rows describe stays asserted in the guard, gate, publishing and plugin suites against the Rust render."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-guards.test.ts",
+      "removedCases": [
+        {
+          "title": "a script with a binding is never declared unsupported, and an unbound one is",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin, so its hook rows are static in the Pi docs and nobody can compare them with the bindings. The binding half stays against the Rust render in \"the guard, background and drift scripts are bound in the manifest and copied to the project\" (the three scripts are bound in .pi/navori.json and their copies exist); their verdicts are asserted by the other cases of this file."
+        }
+      ]
     }
   ],
   "merges": [
@@ -2157,6 +2179,18 @@
       ],
       "wasInCi": [
         "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts"
+      ]
+    },
+    {
+      "reason": "Director decision, 13 Dec: TS syntax validation before writing a Pi resource was removed by design. Rust owns a Pi source by its digest only, without parsing it (crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing, declared divergence pi-source-hash-ownership), so \"rejects correctly hashed invalid source/agent before any write\", the Node fallback validator cases and the Bun validation case have nothing to check. That the rendered extension is valid and loads is covered by extension-load.test.ts, which loads the Rust render in Pi.",
+      "paths": [
+        "packages/cli/src/engines/pi/__tests__/render-syntax.test.ts"
+      ],
+      "uncovered": [
+        "R6"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/pi/__tests__/render-syntax.test.ts"
       ]
     }
   ]

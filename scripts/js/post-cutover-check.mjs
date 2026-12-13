@@ -76,7 +76,6 @@ export const ARTIFACT_SUITES = [
   "src/engines/pi/__tests__/session-state-manifest.test.ts",
   "src/engines/pi/__tests__/subagent.test.ts",
   "src/engines/pi/__tests__/trust.test.ts",
-  "src/engines/pi/__tests__/render-syntax.test.ts",
   "src/engines/pi/__tests__/rust-tree.test.ts",
   "src/__tests__/native-hook-failclosed.test.ts",
 ];

@@ -16,9 +16,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
-// Deferred to batch 6: the PI_PARITY inventory case below still reads the TS tables.
-import { PI_PARITY, piParityKey, type PiDirectParity } from "../../shared/pi-parity.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
 import { load } from "./fixtures/load-extension.ts";
 
 interface Ctx {
@@ -729,27 +726,17 @@ describe("Pi guards: the managed-path sources agree", () => {
   });
 });
 
-describe("Pi guards: the parity inventory follows the bindings", () => {
+describe("Pi guards: the rendered manifest binds the guard scripts", () => {
   // Covers: R2, R8, R9
-  it("a script with a binding is never declared unsupported, and an unbound one is", () => {
-    const bound = new Set(PI_HOOK_BINDINGS.map((binding) => binding.script));
+  it("the guard, background and drift scripts are bound in the manifest and copied to the project", () => {
+    const dir = piProject();
+    const { hooks } = JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as {
+      hooks: Array<{ script: string; path: string }>;
+    };
     for (const script of ["guard-destructive", "subagent-no-background", "managed-drift-watch"]) {
-      expect(bound.has(script), script).toBe(true);
-    }
-    for (const [key, row] of Object.entries(PI_PARITY)) {
-      if (!key.startsWith("hook:") || "control" in row) continue;
-      const script = key.slice("hook:".length);
-      const declared = (row as PiDirectParity).state;
-      if (bound.has(script)) expect(declared, key).toMatch(/^(enforced|advisory)$/);
-      else if (declared === "enforced" || declared === "advisory") {
-        // Only a row backed by the extension itself (not by a script binding) may be proven without one.
-        expect((row as PiDirectParity).evidence, key).toMatch(/^pi-extension:/);
-      }
-    }
-    for (const id of ["class:bash-deny"]) {
-      expect((PI_PARITY[piParityKey("permission-rule", id)] as PiDirectParity).state).toBe(
-        "enforced",
-      );
+      const binding = hooks.find((hook) => hook.script === script);
+      expect(binding, script).toBeDefined();
+      expect(existsSync(join(dir, binding!.path)), binding?.path).toBe(true);
     }
   });
 });
