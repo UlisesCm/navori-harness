@@ -55,6 +55,8 @@ interface SelfLink {
 }
 interface Assemble {
   PLATFORMS: string[];
+  assertReleaseVersions: (workspace: string, stamp: string) => void;
+  assertPrivateCli: (manifest: { private?: unknown }) => void;
   mainManifest: (
     version: string,
     ts: Record<string, unknown>,
@@ -254,6 +256,27 @@ describe("ensamblado", () => {
       os: ["linux"],
       cpu: ["arm64"],
     });
+  });
+
+  // Covers: R22
+  it("check-release exige la misma versión en Cargo y packages/cli, y packages/cli privado", () => {
+    expect(() => assemble.assertReleaseVersions("0.13.0", "0.13.0")).not.toThrow();
+    expect(() => assemble.assertReleaseVersions("0.13.0-rust.1", "0.12.5")).toThrow(
+      "Cargo.toml is 0.13.0-rust.1 but packages/cli/package.json is 0.12.5",
+    );
+    expect(() => assemble.assertPrivateCli({ private: true })).not.toThrow();
+    expect(() => assemble.assertPrivateCli({})).toThrow("must be private: true");
+    expect(() => assemble.assertPrivateCli({ private: "true" })).toThrow("must be private: true");
+    // the command itself, on this checkout
+    const run = spawnSync(
+      process.execPath,
+      [join(repo, "scripts", "js", "dist-assemble.mjs"), "check-release"],
+      {
+        encoding: "utf8",
+      },
+    );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain("release guards hold");
   });
 });
 

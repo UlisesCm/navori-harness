@@ -168,7 +168,41 @@ export function parseArgs(argv) {
   return { out, binaries, pack: packIt };
 }
 
+/**
+ * The check before publishing that the binary's version (Cargo) is the stamp (`packages/cli`): the
+ * hooks run a ported subcommand in process only when `navori --version` answers STAMP_VERSION
+ * (`hook_facts.rs` `in_process`, plan-gate `same_version`), and the published `navori` is the binary.
+ * @param {string} workspace the `[workspace.package]` version of `Cargo.toml`
+ * @param {string} stamp the `packages/cli/package.json` version
+ */
+export function assertReleaseVersions(workspace, stamp) {
+  if (workspace !== stamp) {
+    throw new Error(
+      `Cargo.toml is ${workspace} but packages/cli/package.json is ${stamp}: the published navori would answer --version with ${workspace}, so the hooks' in-process lane would never run; set both to the release version`,
+    );
+  }
+}
+
+/**
+ * The check before publishing that `packages/cli` cannot be published by mistake: its manifest is
+ * `private`, so `npm publish` there refuses instead of shipping the TS as `navori`.
+ * @param {{ private?: unknown }} manifest `packages/cli/package.json`
+ */
+export function assertPrivateCli(manifest) {
+  if (manifest.private !== true) {
+    throw new Error("packages/cli/package.json must be private: true, so npm publish there cannot ship the TS as navori");
+  }
+}
+
 async function main(argv) {
+  if (argv[0] === "check-release") {
+    if (argv.length > 1) throw new Error("check-release takes no options");
+    const cli = JSON.parse(readFileSync(join(REPO_ROOT, "packages", "cli", "package.json"), "utf8"));
+    assertReleaseVersions(workspaceVersion(), cli.version);
+    assertPrivateCli(cli);
+    process.stdout.write(`dist-assemble: release guards hold (${cli.version}, packages/cli private)\n`);
+    return 0;
+  }
   const options = parseArgs(argv);
   mkdirSync(options.out, { recursive: true });
   const dirs = assemble({ out: options.out, binaries: options.binaries });
@@ -185,6 +219,7 @@ async function main(argv) {
 }
 
 const USAGE = `usage: node scripts/js/dist-assemble.mjs --out <dir> --binary linux-x64=<path> [--binary ...] [--pack]
+       node scripts/js/dist-assemble.mjs check-release
   -h, --help  print this text and exit`;
 
 if (isMain(import.meta.url)) {

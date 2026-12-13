@@ -309,6 +309,11 @@ jobs:
       - name: Smoke-test the built CLI on the published Node floor
         run: node packages/cli/scripts/smoke-node-floor.mjs
 
+      # Release guards (spec 0062 D53): Cargo and packages/cli share one version, and packages/cli
+      # stays private so `npm publish` there cannot ship the TS as `navori`.
+      - name: Release guards
+        run: node scripts/js/dist-assemble.mjs check-release
+
   # The TS tests that stay after the cutover (spec 0062 T10): only those that read the shipped
   # assets, the plugin assets or the docs, from the explicit list in scripts/js/asset-suites.mjs.
   # Outside the R18 budget of `check:post-cutover`, which runs the artifact suites itself.

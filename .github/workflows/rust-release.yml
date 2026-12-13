@@ -78,6 +78,8 @@ jobs:
         with:
           pattern: navori-*
           path: binaries
+      - name: Release guards
+        run: node scripts/js/dist-assemble.mjs check-release
       - name: Assemble navori and navori-<os>-<cpu> without publishing
         run: |
           # The binaries' artifacts are navori-<os>-<cpu>/.
