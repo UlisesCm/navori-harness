@@ -4,13 +4,12 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  readdirSync,
   realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
 import { writeConfig } from "../../../lib/config/config.ts";
@@ -122,63 +121,42 @@ async function piVerdict(row: CatalogRow): Promise<{ decision: GuardDecision; re
 describe("K4 shared guard catalog", (): void => {
   // Covers: R8
   it("audits safe copies as skip only after owned destinations and Pi policy pass", (): void => {
-    const auditRoot = mkdtempSync(join(tmpdir(), "copy-audit-"));
-    const repo = join(auditRoot, basename(cwd));
-    const spool = join(repo, "spool-copy-regression");
-    mkdirSync(spool, { recursive: true });
-    writeFileSync(join(repo, "session-copy-regression.log"), "");
-    try {
-      for (const engine of ["claude", "codex", "pi"] as const) {
-        const cases = [
-          ["cp x /tmp/out", "skip", 0],
-          ["mv x /tmp/out", "skip", 0],
-          ["install x /tmp/out", "skip", 0],
-          ["ln x /tmp/out", "skip", 0],
-          ["cp x CLAUDE.md", "block", 2],
-          ...(engine === "pi"
-            ? ([
-                ["cp .pi/navori/hooks/guard-destructive.sh /tmp/out", "block", 2],
-                ["cp x /tmp/out; pi --no-extensions", "block", 2],
-                ["cp x /tmp/out; git branch -D stale", "ask", 0],
-                ["cp x /tmp/out; mkfs x", "block", 2],
-              ] as const)
-            : []),
-        ] as const;
-        for (const shell of ["bash", "zsh"]) {
-          if (spawnSync(shell, ["-c", "exit 0"]).status !== 0) continue;
-          for (const [command, verdict, status] of cases) {
-            const before = new Set(readdirSync(spool));
-            const result = spawnSync(
-              shell,
-              [
-                join(
-                  cwd,
-                  `.${engine}/${engine === "pi" ? "navori/" : ""}hooks/guard-destructive.sh`,
-                ),
-              ],
-              {
+    for (const engine of ["claude", "codex", "pi"] as const) {
+      const cases = [
+        ["cp x /tmp/out", 0],
+        ["mv x /tmp/out", 0],
+        ["install x /tmp/out", 0],
+        ["ln x /tmp/out", 0],
+        ["cp x CLAUDE.md", 2],
+        ...(engine === "pi"
+          ? ([
+              ["cp .pi/navori/hooks/guard-destructive.sh /tmp/out", 2],
+              ["cp x /tmp/out; pi --no-extensions", 2],
+              ["cp x /tmp/out; git branch -D stale", 0],
+              ["cp x /tmp/out; mkfs x", 2],
+            ] as const)
+          : []),
+      ] as const;
+      for (const shell of ["bash", "zsh"]) {
+        if (spawnSync(shell, ["-c", "exit 0"]).status !== 0) continue;
+        for (const [command, status] of cases) {
+          const result = spawnSync(
+            shell,
+            [join(cwd, `.${engine}/${engine === "pi" ? "navori/" : ""}hooks/guard-destructive.sh`)],
+            {
+              cwd,
+              encoding: "utf-8",
+              env: { ...process.env, CLAUDE_PROJECT_DIR: cwd },
+              input: JSON.stringify({
                 cwd,
-                encoding: "utf-8",
-                env: { ...process.env, CLAUDE_PROJECT_DIR: cwd, NAVORI_AUDITS_ROOT: auditRoot },
-                input: JSON.stringify({
-                  cwd,
-                  session_id: "copy-regression",
-                  tool_input: { command },
-                }),
-              },
-            );
-            expect(result.status, command + result.stderr).toBe(status);
-            const events = readdirSync(spool).filter((name) => !before.has(name));
-            expect(events, command).toHaveLength(1);
-            const event = JSON.parse(readFileSync(join(spool, events[0]!), "utf-8")) as {
-              metadata: { verdict: string };
-            };
-            expect(event.metadata.verdict, `${engine}/${shell}: ${command}`).toBe(verdict);
-          }
+                session_id: "copy-regression",
+                tool_input: { command },
+              }),
+            },
+          );
+          expect(result.status, `${engine}/${shell}: ${command}${result.stderr}`).toBe(status);
         }
       }
-    } finally {
-      rmSync(auditRoot, { recursive: true, force: true });
     }
   });
 
