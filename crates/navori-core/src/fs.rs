@@ -664,7 +664,9 @@ pub mod fault {
             let seen = self.trace.iter().filter(|o| Kind::of(o) == kind).count();
             self.trace.push(op);
             match self.fail {
-                Some((k, nth, errno)) if k == kind && nth == seen => Err(errno::error(errno)),
+                Some((k, nth, errno)) if k == kind && nth == seen => {
+                    Err(crate::platform::errno::error(errno))
+                }
                 _ => Ok(()),
             }
         }
