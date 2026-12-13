@@ -21,7 +21,13 @@ pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
 fn run_args(args: &[OsString]) -> Option<ExitCode> {
     // citty prints the usage when `--help` or `-h` appears anywhere; `dominio inject` declares no
     // flag, so everything else (long and short flags, `--no-*`, `--`, positionals) is ignored.
-    if args.iter().skip(2).any(|a| a == "--help" || a == "-h") {
+    // After `--` they are positionals.
+    if args
+        .iter()
+        .skip(2)
+        .take_while(|a| *a != "--")
+        .any(|a| a == "--help" || a == "-h")
+    {
         return Some(
             crate::native_io::Output::usage(
                 &crate::dominio::INJECT,

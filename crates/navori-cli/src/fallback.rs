@@ -74,7 +74,11 @@ pub(crate) fn without_undeclared(args: &[OsString]) -> Option<Vec<OsString>> {
         if rest.is_empty() || rest == ["--help"] {
             return None;
         }
-        let help = rest.iter().any(|t| *t == "--help" || *t == "-h");
+        // After `--` a help flag is a positional.
+        let help = rest
+            .iter()
+            .take_while(|t| **t != "--")
+            .any(|t| *t == "--help" || *t == "-h");
         let mut canonical = vec![OsString::from("dominio"), OsString::from("inject")];
         if help {
             canonical.push(OsString::from("--help"));

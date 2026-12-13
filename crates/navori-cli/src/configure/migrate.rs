@@ -230,6 +230,21 @@ fn has_proto_key(cwd: &Path) -> bool {
         && js_json::parse_checked(text) == Err(js_json::ParseFailure::Unmodeled)
 }
 
+/// Whether any repo of the registry has a config with a `__proto__` key (the `--all` sweep reads
+/// them all, and must stop before it writes the first).
+fn any_registered_proto_key(base: &Path, host: &Host) -> bool {
+    let Some(home) = host.home.as_deref() else {
+        return false;
+    };
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let Ok(entries) = RepoRegistry::new(home, &env).read() else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|entry| has_proto_key(&resolve(base, Path::new(&entry.path))))
+}
+
 /// `rawConfigLang(cwd)`: `JSON.parse` of the file with no BOM strip, `resolveLang` of `language`;
 /// anything unreadable is the default. `Err` when the TS might read a language this does not.
 fn raw_lang(cwd: &Path) -> Result<Lang, ToTs> {
@@ -315,7 +330,8 @@ pub(super) fn execute(
             ..Output::default()
         });
     }
-    if has_proto_key(&args.cwd) {
+    // Before any output or write: this repo's config, or (with `--all`) any registered repo's.
+    if has_proto_key(&args.cwd) || (args.all && any_registered_proto_key(base, host)) {
         return Err(Outcome::Unmodeled(CauseId::ConfigureProtoKey));
     }
     let Ok(lang) = raw_lang(&args.cwd) else {

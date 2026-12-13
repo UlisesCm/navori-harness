@@ -830,6 +830,10 @@ fn dominio_inject_reads_help_and_ignores_other_flags_and_invalid_manifests() -> 
         assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
         assert_eq!(String::from_utf8(out.stdout)?, text, "{args:?}");
     }
+    // After `--` a help flag is a positional: the inject runs.
+    let after = run_with_home(&dir, &home, &["dominio", "inject", "--", "--help"])?;
+    assert_eq!(after.status.code(), Some(0), "{after:?}");
+    assert_eq!(String::from_utf8(after.stdout)?, text);
     for args in [
         &["dominio", "inject", "-h"][..],
         &["dominio", "inject", "--x", "--help"],
