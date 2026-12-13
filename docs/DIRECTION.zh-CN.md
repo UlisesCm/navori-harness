@@ -60,7 +60,7 @@ navori **首先服务自己的团队**：每项功能都应回答“它能否帮
   该历史只能追加（`scripts/js/rust-manifest-check.mjs`）。
 - **修改 `crates/ported.json` 不再因 legacy 强制发布新版本**，因为 `navori-legacy` 已不再发布（spec 0062 D53、D54）。
 
-**决定：** 0.13.2 不随包发布 `navori-legacy`。无原生二进制的平台上启动器会报错：Windows 请使用 WSL2，或精确固定 `navori@0.13.1`。0.13.1 是最后一个发布 TypeScript CLI 的版本。
+**决定（2026-12-11）：** 0.13.2 不随包发布 `navori-legacy`。无原生二进制的平台上启动器会报错：Windows 请使用 WSL2，或精确固定 `navori@0.13.1`。0.13.1 是最后一个发布 TypeScript CLI 的版本。
 
 ## 设计原则与不变量（没有新理由时不重新讨论）
 

@@ -104,14 +104,14 @@ plane" no longer applies. These rules hold after the cutover:
   and `frozen-ts-patch.json`), for a retirement decided after the pin that every case would
   otherwise show (`audit`, decided 2026-12-02). It names a closed list of files under
   `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
-  apply fails the preparation, and its hash rebuilds the reference. The raw pin stays what
-  `--from-pin` and the release build.
+  apply fails the preparation, and its hash rebuilds the reference. The reference commit in
+  `packaging/legacy.json` is used only by the oracle.
 - **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the four `navori-<os>-<cpu>` platform packages, with no TypeScript. Platforms without a binary get an error from the launcher: use WSL2 on Windows, or pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
 - **`crates/ported.json` decides what runs natively,** and `crates/ported-history.jsonl` records
   every port and activation. The history is append-only (`scripts/js/rust-manifest-check.mjs`).
 - **A change to `crates/ported.json` no longer forces a release because of the legacy,** since navori-legacy is no longer shipped (spec 0062 D53, D54).
 
-**Decision:** 0.13.2 ships without `navori-legacy`. On platforms without a native binary the launcher errors: use WSL2 on Windows, or pin `navori@0.13.1` exactly. 0.13.1 is the last release that ships the TypeScript CLI.
+**Decision (2026-12-11):** 0.13.2 ships without `navori-legacy`. On platforms without a native binary the launcher errors: use WSL2 on Windows, or pin `navori@0.13.1` exactly. 0.13.1 is the last release that ships the TypeScript CLI.
 
 ## Design principles and invariants (do not revisit without a new reason)
 

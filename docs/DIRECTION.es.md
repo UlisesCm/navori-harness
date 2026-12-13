@@ -99,7 +99,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
   puerto y cada activación. El historial es de solo agregar (`scripts/js/rust-manifest-check.mjs`).
 - **Un cambio en `crates/ported.json` ya no obliga a un release por el legacy,** porque `navori-legacy` ya no se publica (spec 0062 D53, D54).
 
-**Decisión:** 0.13.2 se publica sin `navori-legacy`. En plataformas sin binario nativo el lanzador da error: en Windows usa WSL2, o fija `navori@0.13.1` exacto. 0.13.1 es la última versión que publica el CLI de TypeScript.
+**Decisión (2026-12-11):** 0.13.2 se publica sin `navori-legacy`. En plataformas sin binario nativo el lanzador da error: en Windows usa WSL2, o fija `navori@0.13.1` exacto. 0.13.1 es la última versión que publica el CLI de TypeScript.
 
 ## Principios de diseño / invariantes (NO se re-litigan sin razón nueva)
 
