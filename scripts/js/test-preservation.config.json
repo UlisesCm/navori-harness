@@ -1505,7 +1505,7 @@
       "removedCases": [
         {
           "title": "gives the tree the version of the pin, as the shipped legacy package has",
-          "reason": "legacy-cut B: renamed to \"gives the tree the version of the pin when the pin declares one\"; nothing ships the legacy package any more."
+          "reason": "legacy-cut B: renamed to \"gives the tree the workspace version of Cargo.toml\"; legacy.json no longer carries a version."
         }
       ]
     },

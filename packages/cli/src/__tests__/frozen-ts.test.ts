@@ -323,10 +323,11 @@ describe("prepare", () => {
     expect(existsSync(join(root, "packages", "core", "core-assets", "a.txt"))).toBe(true);
   });
 
-  it("gives the tree the version of the pin when the pin declares one", () => {
+  it("gives the tree the workspace version of Cargo.toml", () => {
     const repo = fakeRepo();
     const commit = commitAll(repo);
-    write(join(repo, "packaging", "legacy.json"), JSON.stringify({ version: "9.9.10", commit }));
+    write(join(repo, "packaging", "legacy.json"), JSON.stringify({ commit }));
+    write(join(repo, "Cargo.toml"), '[workspace.package]\nversion = "9.9.10"\n');
     const dir = tmp();
     const root = join(dir, commit);
     write(join(root, ".ready"), stamp(commit));

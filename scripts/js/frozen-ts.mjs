@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { workspaceVersion } from "./dist-assemble.mjs";
 import { isMain } from "./is-main.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 
@@ -329,17 +330,16 @@ function currentStamp(commit, patchHash = null) {
 }
 
 /**
- * Gives the frozen tree the version of the pin when the pin declares one (a repo's own
- * `packaging/legacy.json` is `{ commit, purpose }` and declares none, so the tree keeps the version
- * it was extracted with). A repo without a pin file (tests) keeps the tree as extracted.
+ * Gives the frozen tree the workspace version (`Cargo.toml` `[workspace.package]`, what the binary
+ * stamps and answers to `--version`): a release bumps the version after the pin, so the extracted
+ * `packages/cli/package.json` would still say the old one and the oracle would compare two versions.
+ * A repo without a `Cargo.toml` (tests) keeps the tree as extracted.
  * @param {string} root frozen tree
- * @param {string} repo repo holding `packaging/legacy.json`
+ * @param {string} repo repo holding `Cargo.toml`
  */
-function stampPinVersion(root, repo) {
-  const pinFile = join(repo, "packaging", "legacy.json");
-  if (!existsSync(pinFile)) return;
-  const { version } = JSON.parse(readFileSync(pinFile, "utf8"));
-  if (typeof version !== "string") return;
+function stampWorkspaceVersion(root, repo) {
+  if (!existsSync(join(repo, "Cargo.toml"))) return;
+  const version = workspaceVersion(repo);
   const manifest = join(root, "packages", "cli", "package.json");
   const parsed = JSON.parse(readFileSync(manifest, "utf8"));
   if (parsed.version === version) return;
@@ -381,7 +381,7 @@ export function prepare(opts = {}) {
     built = true;
   }
   overlay(root, repo, commit);
-  stampPinVersion(root, repo);
+  stampWorkspaceVersion(root, repo);
   const version = JSON.parse(readFileSync(join(root, "packages", "cli", "package.json"), "utf8")).version;
   return {
     root,
