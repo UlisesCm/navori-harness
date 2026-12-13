@@ -32,6 +32,7 @@ import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
  *
  *   node scripts/js/rust-oracle.mjs                        every case; exit 1 on any difference
  *   node scripts/js/rust-oracle.mjs --only <a>[,<b>...]    only the cases whose id contains one
+ *                                                          (up to 10 cases skip the heavy lock)
  *   node scripts/js/rust-oracle.mjs --report <file>        also write the JSON report
  *   node scripts/js/rust-oracle.mjs --rust-bin <path>      use that binary and skip `cargo build`
  *   node scripts/js/rust-oracle.mjs --self-check           TS against itself: proves the harness is deterministic
@@ -1226,6 +1227,32 @@ function flagValue(argv, name) {
  * @param {string[]} argv
  * @returns {number} exit code: 0 no differences, 1 differences, 2 cannot run
  */
+/**
+ * Cases `--only` keeps: those whose id contains one of its comma-separated parts; all without it.
+ * @param {OracleCase[]} cases
+ * @param {string[]} argv
+ */
+export function selectCases(cases, argv) {
+  const only = flagValue(argv, "--only")?.split(",").filter(Boolean);
+  return cases.filter((c) => !only || only.some((part) => c.id.includes(part)));
+}
+
+/** At most this many `--only` cases run outside the heavy lock (#2019). */
+export const SMALL_RUN_CASES = 10;
+
+/**
+ * Whether `argv` is a small run: `--only` selecting between 1 and {@link SMALL_RUN_CASES} cases.
+ * A small run takes seconds, so it skips the machine-wide heavy lock instead of queueing behind
+ * (and holding up) a full gate or a full oracle run of another worktree.
+ * @param {string[]} argv
+ * @param {OracleCase[]} [cases]
+ */
+export function isSmallRun(argv, cases) {
+  if (flagValue(argv, "--only") === undefined) return false;
+  const selected = selectCases(cases ?? loadCases(), argv).length;
+  return selected > 0 && selected <= SMALL_RUN_CASES;
+}
+
 export function main(argv) {
   let dist = process.env.NAVORI_TS_CLI;
   let tsVersionSource = DEV_VERSION_SOURCE;
@@ -1266,8 +1293,7 @@ export function main(argv) {
     }
     rust = { cmd: resolve(bin), args: [], version: rustVersion() };
   }
-  const only = flagValue(argv, "--only")?.split(",").filter(Boolean);
-  const cases = loadCases({ tsVersionSource }).filter((c) => !only || only.some((part) => c.id.includes(part)));
+  const cases = selectCases(loadCases({ tsVersionSource }), argv);
   if (cases.length === 0) {
     process.stderr.write("rust-oracle: no case matches\n");
     return 2;
@@ -1312,7 +1338,7 @@ export function main(argv) {
 
 const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--ts dev] [--divergences <file>] [--rust-bin <path> | --self-check]
   Differential oracle: navori (frozen TS of the pin) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
-  --only <ids>       only the cases whose id contains one of them
+  --only <ids>       only the cases whose id contains one of them; up to 10 cases skip the heavy lock
   --report <file>    also write the JSON report
   --rust-bin <path>  use that binary and skip cargo build
   --self-check       TS against itself
@@ -1322,8 +1348,10 @@ const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--r
 
 if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
-  // #1944: heavy local job; its cargo and oracle children nest under this lock.
-  process.exitCode = await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, () =>
-    main(process.argv.slice(2)),
-  );
+  const argv = process.argv.slice(2);
+  // #1944: heavy local job; its cargo and oracle children nest under this lock. A small `--only`
+  // run (#2019) skips it.
+  process.exitCode = isSmallRun(argv)
+    ? main(argv)
+    : await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, () => main(argv));
 }

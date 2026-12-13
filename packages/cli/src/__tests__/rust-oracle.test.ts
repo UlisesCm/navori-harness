@@ -124,6 +124,8 @@ interface Oracle {
       base: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[] };
+  isSmallRun: (argv: string[], cases?: OracleCase[]) => boolean;
+  SMALL_RUN_CASES: number;
   runCases: (
     cases: OracleCase[],
     opts: { ts: Runner; rust: Runner; tsCli: string; tmpRoot?: string },
@@ -153,6 +155,24 @@ function stub(dir: string, name: string, body: string): Runner {
   chmodSync(path, 0o755);
   return { cmd: path, args: [], version: "1.0.0" };
 }
+
+describe("rust oracle: small runs skip the heavy lock (#2019)", () => {
+  const cases = Array.from({ length: 12 }, (_, n) => ({
+    id: `area:case-${n}`,
+    fixture: "f",
+    args: [],
+  }));
+
+  it("is small only with --only selecting 1 to SMALL_RUN_CASES cases", () => {
+    expect(oracle.SMALL_RUN_CASES).toBe(10);
+    expect(oracle.isSmallRun(["--only", "case-1,case-2"], cases)).toBe(true);
+    // case-1 also matches case-10 and case-11: three cases.
+    expect(oracle.isSmallRun(["--only", "case-1"], cases)).toBe(true);
+    expect(oracle.isSmallRun([], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "area:"], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "nothing"], cases)).toBe(false);
+  });
+});
 
 describe("rust oracle", () => {
   const homeSnapshot = (home: string): string[] =>
