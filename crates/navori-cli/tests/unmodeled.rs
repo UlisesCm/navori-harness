@@ -132,10 +132,10 @@ fn gate_run_stops_unmodeled() -> TestResult {
 #[test]
 fn gate_through_the_node_with_an_unadmitted_flag_is_unmodeled() -> TestResult {
     assert_unmodeled(
-        "gate-routing",
-        &words(&["gate", "foreign", "--force"]),
-        "gate",
-        "gate-routing",
+        "gate-foreign",
+        &words(&["gate", "foreign", "--no-cwd"]),
+        "gate foreign",
+        "gate-foreign",
     )
 }
 
@@ -711,5 +711,75 @@ fn plan_reads_prototype_keys_and_extra_positionals_like_citty() -> TestResult {
     }
     let out = run(&dir, &words(&["plan", "resume", "extra"]), b"")?;
     assert_ne!(out.status.code(), Some(69), "{out:?}");
+    Ok(())
+}
+
+/// A home with one workspace whose repo is `repo`, optionally in the legacy `<name>.json` layout,
+/// and a Dominio entry; returns the home.
+fn dominio_home(repo: &Path, legacy: bool) -> Result<PathBuf, Box<dyn Error>> {
+    let home = repo.join("home");
+    let root = home.join(".navori/workspaces");
+    fs::create_dir_all(&root)?;
+    let manifest = format!(
+        "{{\"name\":\"acme\",\"defaults\":{{\"language\":\"en\"}},\"repos\":[{{\"name\":\"r\",\"path\":{:?}}}]}}",
+        repo.to_str().ok_or("path")?
+    );
+    if legacy {
+        fs::write(root.join("acme.json"), &manifest)?;
+    } else {
+        fs::create_dir_all(root.join("acme"))?;
+        fs::write(root.join("acme/workspace.json"), &manifest)?;
+    }
+    fs::create_dir_all(root.join("acme/dominio"))?;
+    fs::write(
+        root.join("acme/dominio/a.md"),
+        "---\ntitle: \u{c1}rbol\n---\nbody\n",
+    )?;
+    fs::write(
+        root.join("acme/dominio/b.md"),
+        "---\ntitle: Zeta\n---\nbody\n",
+    )?;
+    Ok(home)
+}
+
+fn run_with_home(dir: &Path, home: &Path, args: &[&str]) -> Result<Output, Box<dyn Error>> {
+    Ok(Command::new(BIN)
+        .args(args)
+        .current_dir(dir)
+        .env("HOME", home)
+        .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
+        .env("NO_COLOR", "1")
+        .output()?)
+}
+
+/// `dominio inject` ignores flags and positionals it does not declare (citty), and reads a legacy
+/// workspace layout by migrating it first, as `listWorkspaces()` does.
+#[test]
+fn dominio_inject_ignores_undeclared_argv_and_migrates_the_legacy_layout() -> TestResult {
+    let dir = repo("dominio-inject")?;
+    let home = dominio_home(&dir, true)?;
+    let plain = run_with_home(&dir, &home, &["dominio", "inject"])?;
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let text = String::from_utf8(plain.stdout)?;
+    // Accented title sorts with its base letter, before `Zeta`.
+    assert!(text.find("\u{c1}rbol") < text.find("Zeta"), "{text}");
+    assert!(home.join(".navori/workspaces/acme/workspace.json").exists());
+    assert!(!home.join(".navori/workspaces/acme.json").exists());
+    let extra = run_with_home(&dir, &home, &["dominio", "inject", "--x", "extra"])?;
+    assert_eq!(extra.status.code(), Some(0), "{extra:?}");
+    assert_eq!(String::from_utf8(extra.stdout)?, text);
+    Ok(())
+}
+
+/// `gate probe|foreign` ignore a long flag they do not declare, like citty.
+#[test]
+fn gate_probe_and_foreign_ignore_undeclared_flags() -> TestResult {
+    let dir = repo("gate-flags")?;
+    let home = dominio_home(&dir, true)?;
+    for kind in ["probe", "foreign"] {
+        let out = run_with_home(&dir, &home, &["gate", kind, "--force"])?;
+        assert_ne!(out.status.code(), Some(69), "{kind}: {out:?}");
+        assert_ne!(out.status.code(), Some(72), "{kind}: {out:?}");
+    }
     Ok(())
 }

@@ -26,6 +26,10 @@ fn parse(rest: &[OsString]) -> Option<Option<OsString>> {
                 }
                 cwd = Some(value);
             }
+            Arg::Long(name) if crate::gate_probe::ignorable_long(name) && name != "cwd" => {
+                let _ = parser.optional_value();
+            }
+            Arg::Value(_) => {}
             _ => return None,
         }
     }
@@ -53,7 +57,18 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         None => process_cwd.clone(),
     };
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    match prepare_foreign(&env, &process_cwd, &cwd_arg, now(), &RealRunner) {
+    let mut prepared = prepare_foreign(&env, &process_cwd, &cwd_arg, now(), &RealRunner);
+    if matches!(prepared, Prepared::Delegate(_)) {
+        // `listWorkspaces()` moves a legacy `<name>.json` into its directory before it lists; a
+        // pass that found one moves it and reads again.
+        navori_core::workspace::registry::migrate_legacy_all(
+            &mut navori_core::fs::RealFs::default(),
+            &env,
+        )
+        .ok()?;
+        prepared = prepare_foreign(&env, &process_cwd, &cwd_arg, now(), &RealRunner);
+    }
+    match prepared {
         Prepared::Delegate(_) => None,
         Prepared::Refuse { warnings, message } => {
             let mut text = String::new();
@@ -98,16 +113,21 @@ mod tests {
         assert_eq!(parse(&argv(&["--cwd", "x"])), Some(Some("x".into())));
         assert_eq!(parse(&argv(&["--cwd=y"])), Some(Some("y".into())));
         for delegated in [
-            &["extra"][..],
-            &["--cwd"],
+            &["--cwd"][..],
             &["--cwd", "--force"],
             &["--cwd="],
             &["--cwd", "a", "--cwd", "b"],
-            &["--force"],
-            &["--index"],
+            &["--help"],
+            &["--no-cwd"],
             &["-c"],
         ] {
             assert_eq!(parse(&argv(delegated)), None, "{delegated:?}");
         }
+        // Undeclared long flags and positionals are ignored, as citty does.
+        assert_eq!(parse(&argv(&["--force", "--index", "extra"])), Some(None));
+        assert_eq!(
+            parse(&argv(&["--force", "--cwd", "x"])),
+            Some(Some("x".into()))
+        );
     }
 }

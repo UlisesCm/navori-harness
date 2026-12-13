@@ -565,12 +565,12 @@ fn run_bare(world: &World, args: &[&str]) -> Result<Output, Box<dyn Error>> {
 #[test]
 fn an_unmodeled_gate_foreign_prints_no_version_notice_and_nothing_is_delegated() -> TestResult {
     let world = World::new("notice")?;
-    // `--force` is outside the native subset: it stops with its cause.
-    let foreign = run_bare(&world, &["gate", "foreign", "--force"])?;
+    // `--no-cwd` (a citty negation) is outside the native subset: it stops with its cause.
+    let foreign = run_bare(&world, &["gate", "foreign", "--no-cwd"])?;
     assert_eq!(foreign.status.code(), Some(69));
     let stderr = text(&foreign.stderr);
     assert!(
-        stderr.contains("(gate-routing). Nothing was written."),
+        stderr.contains("(gate-foreign). Nothing was written."),
         "{stderr}"
     );
     assert!(!stderr.contains("warning: delegating"), "{stderr}");

@@ -47,7 +47,9 @@ fn parse(rest: &[OsString]) -> Option<Options> {
     while let Some(arg) = parser.next().ok()? {
         let name = match arg {
             Arg::Long(name) => name.to_owned(),
-            _ => return None,
+            // citty declares no positionals here: they are ignored.
+            Arg::Value(_) => continue,
+            Arg::Short(_) => return None,
         };
         match name.as_str() {
             "index" | "clean" | "full" => {
@@ -68,10 +70,21 @@ fn parse(rest: &[OsString]) -> Option<Options> {
                 }
                 options.cwd = Some(value);
             }
+            _ if ignorable_long(&name)
+                && !matches!(name.as_str(), "index" | "clean" | "full" | "cwd") =>
+            {
+                let _ = parser.optional_value();
+            }
             _ => return None,
         }
     }
     Some(options)
+}
+
+/// A long flag the command does not declare, which citty ignores (not a help request or a
+/// `--no-<flag>` negation, whose reading is the TS's).
+pub(crate) fn ignorable_long(name: &str) -> bool {
+    name != "help" && !name.starts_with("no-")
 }
 
 /// `qualityGate.<kind>` of the parsed config; `Err` for a string Rust would re-encode.
@@ -225,7 +238,6 @@ mod tests {
         assert_eq!(parse(&argv(&["--full"])).map(|o| o.full), Some(true));
         for delegated in [
             &["--full=x"][..],
-            &["extra"][..],
             &["--clean=false"],
             &["--no-clean"],
             &["--cwd"],
@@ -233,9 +245,11 @@ mod tests {
             &["--cwd="],
             &["--cwd", "a", "--cwd", "b"],
             &["-c"],
-            &["--force"],
+            &["--help"],
         ] {
             assert_eq!(parse(&argv(delegated)), None, "{delegated:?}");
         }
+        // Undeclared long flags and positionals are ignored, as citty does.
+        assert!(parse(&argv(&["--force", "extra", "--full"])).is_some_and(|o| o.full));
     }
 }

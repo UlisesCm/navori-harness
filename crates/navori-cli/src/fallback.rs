@@ -38,9 +38,6 @@ pub(crate) fn answer(args: &[OsString]) -> Dispatched {
         // argv: the command does not implement something this argv asks for.
         return stopped(command, command_cause(first));
     }
-    if let Some(normalized) = tools_without_undeclared(&raw) {
-        return crate::dispatch_native(&normalized);
-    }
     if matches!(first.as_str(), "render" | "sync")
         && raw.iter().any(|a| a == "--help" || a == "-h")
         && !raw.iter().any(|a| a == "--")
@@ -64,21 +61,27 @@ pub(crate) fn answer(args: &[OsString]) -> Dispatched {
     }
 }
 
-/// `tools notice|session-context` typed with long flags it does not declare: citty ignores them,
+/// `tools notice|session-context` and `gate foreign|probe` typed with long flags they do not declare: citty ignores them,
 /// so the argv goes back through the manifest without them. `None` when nothing was dropped.
-fn tools_without_undeclared(raw: &[String]) -> Option<Vec<OsString>> {
-    let [first, sub, rest @ ..] = raw else {
+pub(crate) fn without_undeclared(args: &[OsString]) -> Option<Vec<OsString>> {
+    let raw: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
+    let [first, sub, rest @ ..] = raw.as_slice() else {
         return None;
     };
-    let declared: &[&str] = match (first.as_str(), sub.as_str()) {
+    let declared: &[&str] = match (*first, *sub) {
         ("tools", "notice") => &["ack", "help"],
         ("tools", "session-context") => &["notice-reserve", "help"],
+        ("gate", "foreign") => &["cwd", "help"],
+        ("gate", "probe") => &["index", "clean", "full", "cwd", "help"],
+        ("dominio", "inject") => &["help"],
         _ => return None,
     };
-    let tokens: Vec<&str> = rest.iter().map(String::as_str).collect();
-    let kept = crate::tools::without_undeclared(&tokens, declared);
-    (kept.len() != tokens.len()).then(|| {
-        [first.as_str(), sub.as_str()]
+    if rest.iter().any(|t| t.starts_with("--no-") || *t == "--") {
+        return None;
+    }
+    let kept = crate::tools::without_undeclared(rest, declared);
+    (kept.len() != rest.len()).then(|| {
+        [*first, *sub]
             .into_iter()
             .chain(kept)
             .map(OsString::from)

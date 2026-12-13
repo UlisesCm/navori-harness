@@ -667,6 +667,9 @@ pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
     if let Some(answer) = fallback::pre(args) {
         return answer;
     }
+    if let Some(normalized) = fallback::without_undeclared(args) {
+        return dispatch_native(&normalized);
+    }
     let invocation = parser::parse(args);
     if let Some((native, entry)) = dispatch(&manifest, &invocation) {
         let command = entry.path.join(" ");
