@@ -3,7 +3,7 @@
 //!
 //! Native inside the manifest entry: one positional plugin id, `--yes`, `--skip-install` and
 //! `--cwd`, a config `readConfig` accepts before and after the plugin is enabled, within
-//! `when.engines`, without monorepo workspaces, and a plugin `load_plugin` models. `--suggest`
+//! `when.engines` (a monorepo renders its workspaces too), and a plugin `load_plugin` models. `--suggest`
 //! prints the stack, engram and external-provider suggestions and writes nothing; colour on a
 //! terminal, a stack detection Rust does not model and a note clack could wrap go to the TS.
 //! Everything outside the envelope goes to the TS
@@ -45,9 +45,8 @@ use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::i18n::{self, Add};
 use navori_core::manifest::Command;
 use navori_core::process::RealRunner;
-use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
-use navori_core::render::command::{RenderOptions, plan_render};
+use navori_core::render::command::plan_render;
 use navori_core::render::context::Lang;
 use navori_core::render::plugins::{
     PluginLoadError, bundled_plugin_ids, load_plugin, retired_plugin,
@@ -152,7 +151,7 @@ fn within(config: &Config, entry: &Command) -> bool {
             return false;
         }
     }
-    !has_monorepo_workspaces(&config.data)
+    true
 }
 
 fn warnings(config: &Config) -> String {
@@ -749,7 +748,7 @@ fn execute(
         if !within(&enabled, entry)
             || host.root.is_err()
             || registry_needs_refresh(home, &args.cwd, config_name(&enabled).as_deref())
-            || plan_render(&view, &enabled, &args.cwd, &RenderOptions::default()).is_err()
+            || plan_render(&view, &enabled, &args.cwd, &crate::init::render_options()).is_err()
         {
             return delegate();
         }
@@ -783,7 +782,12 @@ fn execute(
         o.stdout
             .push_str(&clack.success(&ta.added(id, &config_path.to_string_lossy())));
         let mut backups = BackupStore::new(host.root.clone(), std::process::id());
-        match apply_render(&args.cwd, &enabled, &RenderOptions::default(), &mut backups) {
+        match apply_render(
+            &args.cwd,
+            &enabled,
+            &crate::init::render_options(),
+            &mut backups,
+        ) {
             Ok((plan, record)) => {
                 o.stderr.push_str(&record);
                 o.stdout.push_str(&render_summary(clack, cwd_text, &plan));

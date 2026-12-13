@@ -666,3 +666,21 @@ fn suggest_speaks_the_repo_language_and_keeps_the_ts_errors() -> TestResult {
     assert!(!bare.reached_ts());
     Ok(())
 }
+
+// Covers: R1
+#[test]
+fn a_monorepo_renders_its_workspaces_when_a_plugin_is_added() -> TestResult {
+    let config = r#"{"name":"mono","preset":"custom","engines":["claude"],"language":"en","plugins":{"engram":{"enabled":true}},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"}],"workspaceHarness":"minimal"}}"#;
+    let w = World::new("monorepo", config)?;
+    fs::create_dir_all(w.repo.join("apps/api"))?;
+    let (code, stdout, stderr) = w.run(&["add", "tgrep", "--skip-install"], "ok")?;
+    assert_eq!(code, 0, "{stdout}{stderr}");
+    assert!(!w.marker.exists(), "handed to the TS");
+    assert!(w.config().contains("tgrep"), "{}", w.config());
+    assert!(w.repo.join("CLAUDE.md").is_file());
+    assert!(w.repo.join("apps/api/CLAUDE.md").is_file());
+    let (code, stdout, _) = w.run(&["add", "--suggest"], "ok")?;
+    assert_eq!(code, 0, "{stdout}");
+    assert!(!w.marker.exists(), "handed to the TS");
+    Ok(())
+}

@@ -123,7 +123,7 @@
       "native": true
     },
     {
-      "id": "monorepo:add-delegates",
+      "id": "monorepo:add",
       "fixture": "monorepo",
       "args": ["add", "tgrep", "--skip-install"],
       "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
@@ -181,7 +181,7 @@
       "native": true
     },
     {
-      "id": "monorepo:add-suggest-delegates",
+      "id": "monorepo:add-suggest",
       "fixture": "monorepo",
       "args": ["add", "--suggest"],
       "env": { "PATH": "@NODE_DIR@:/usr/bin:/bin" }
