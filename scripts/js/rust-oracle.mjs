@@ -233,14 +233,16 @@ export function maskSide(text, side, ctx, where) {
 
 /**
  * Drops V8 stack frames (`    at ...`) and the `Node.js vX` footer (with the blank line before
- * it) from an uncaught-exception stderr; every other line is kept.
+ * it) from an uncaught-exception stderr, and the blank line the frames leave at the end; every
+ * other line is kept.
  *
  * @param {string} text
  */
 export function stripNodeStack(text) {
   return text
     .replace(/^ +at .*\n/gm, "")
-    .replace(/\n*^Node\.js v[^\n]*\n?/gm, "\n");
+    .replace(/\n*^Node\.js v[^\n]*\n?/gm, "\n")
+    .replace(/\n{2,}$/, "\n");
 }
 
 /** Placeholder for the runtime's JSON parse-error message (see the `parse-error` mask). */
