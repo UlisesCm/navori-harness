@@ -717,6 +717,10 @@ fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestR
             "el campo `engines`",
         ),
         (r#"["not an object"]"#, "la raíz debe ser un objeto"),
+        (
+            r#"{"name":"x","preset":"custom","engines":["claude"],"harness":{"leader":true}}"#,
+            "clave retirada `harness.leader`",
+        ),
     ] {
         let world = LocalSkills::new("invalid-config", r#"["claude"]"#, "[]")?;
         fs::write(world.repo.join("navori.config.json"), body)?;
@@ -754,6 +758,29 @@ fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestR
         );
         assert_eq!(snapshot(&world.repo)?, before, "{body}: tree untouched");
     }
+    Ok(())
+}
+
+/// A `navori.config.json` that exists but cannot be read (here a directory) is `readConfig`'s
+/// "Cannot read": `config-invalid`, exit 1, naming the cause, nothing written.
+#[test]
+fn an_unreadable_config_is_answered_as_config_invalid() -> TestResult {
+    let world = LocalSkills::new("unreadable-config", r#"["claude"]"#, "[]")?;
+    fs::remove_file(world.repo.join("navori.config.json"))?;
+    fs::create_dir(world.repo.join("navori.config.json"))?;
+    let before = snapshot(&world.repo)?;
+    let json = world.run(&["render", "--json"])?;
+    assert_eq!(json.status.code(), Some(1), "{json:?}");
+    let text = String::from_utf8(json.stdout)?;
+    assert!(
+        text.starts_with(r#"{"command":"render","ok":false,"reason":"config-invalid","detail":""#),
+        "{text}"
+    );
+    assert!(text.contains("no se puede leer"), "{text}");
+    let human = String::from_utf8(world.run(&["render"])?.stdout)?;
+    assert!(human.starts_with("┌  navori render\n└  "), "{human}");
+    assert!(human.contains("no se puede leer"), "{human}");
+    assert_eq!(snapshot(&world.repo)?, before, "tree untouched");
     Ok(())
 }
 

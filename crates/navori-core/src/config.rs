@@ -85,7 +85,14 @@ pub fn invalid_cause(bytes: &[u8]) -> Option<String> {
     match read(bytes) {
         Ok(_) | Err(Delegate::NotUtf8) => None,
         Err(Delegate::Json) => Some("JSON inválido".to_owned()),
-        Err(Delegate::RetiredKeys) => Some("clave retirada".to_owned()),
+        Err(Delegate::RetiredKeys) => {
+            let text = std::str::from_utf8(bytes).ok()?;
+            let raw = js_json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
+            Some(format!(
+                "clave retirada `{}`",
+                first_retired_key(&raw).unwrap_or_default()
+            ))
+        }
         Err(Delegate::Schema) => {
             let text = std::str::from_utf8(bytes).ok()?;
             let raw = js_json::parse(text.strip_prefix('\u{feff}').unwrap_or(text))?;
@@ -423,6 +430,22 @@ pub const RETIRED: &[Retired] = &[
 
 /// The three sections that share the agent-role keys (`CONFIG_ROLE_SECTIONS`).
 pub const ROLE_SECTIONS: [&str; 3] = ["harness", "models", "effort"];
+
+/// The first `section.key` [`has_retired_keys`] trips on, in the TS's scan order.
+fn first_retired_key(raw: &JsValue) -> Option<String> {
+    let JsValue::Object(root) = raw else {
+        return None;
+    };
+    ROLE_SECTIONS.iter().find_map(|section| {
+        let Some(JsValue::Object(values)) = root.get(section) else {
+            return None;
+        };
+        RETIRED
+            .iter()
+            .find(|r| r.only.is_none_or(|only| only == *section) && values.has(r.key))
+            .map(|r| format!("{section}.{}", r.key))
+    })
+}
 
 /// `checkRetiredConfigKeys` throws for any of these; the message is the TS's to print.
 fn has_retired_keys(raw: &JsValue) -> bool {
