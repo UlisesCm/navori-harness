@@ -366,3 +366,12 @@ fn a_manifest_with_invalid_json_is_a_throw_not_a_stop() {
     let env = env_for(&home);
     assert_eq!(super::load(&env, "bad"), Err(Stop::Throw));
 }
+
+#[test]
+fn planning_legacy_restores_its_flag_when_the_closure_panics() {
+    let (_temp, env) = legacy_home(&[("a.json", "{\"name\":\"a\"}")]);
+    let panicked = std::panic::catch_unwind(|| super::planning_legacy(|| panic!("boom")));
+    assert!(panicked.is_err());
+    // Back outside planning: the legacy layout is a stop again.
+    assert!(matches!(super::list(&env), Err(Stop::Delegate(_))));
+}

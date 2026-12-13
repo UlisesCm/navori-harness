@@ -21,10 +21,15 @@ thread_local! {
 /// Runs `f` reading the legacy workspace layout as if [`migrate_legacy_all`] had already moved it,
 /// without touching the disk.
 pub fn planning_legacy<T>(f: impl FnOnce() -> T) -> T {
-    let previous = PLANNING_LEGACY.replace(true);
-    let out = f();
-    PLANNING_LEGACY.set(previous);
-    out
+    /// Restores the flag on drop, also when the closure panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PLANNING_LEGACY.set(self.0);
+        }
+    }
+    let _restore = Restore(PLANNING_LEGACY.replace(true));
+    f()
 }
 
 use crate::fs::Fs;
