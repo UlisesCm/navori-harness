@@ -46,8 +46,19 @@ jobs:
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
+          - platform: win32-x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: .exe
+          - platform: win32-arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            exe: .exe
     runs-on: ${{ matrix.runner }}
     steps:
+      # autocrlf off first: the build must see the bytes git stores (every asset is LF).
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup show active-toolchain
       - if: runner.os == 'Linux'
@@ -60,10 +71,17 @@ jobs:
           out=$(ldd "target/${{ matrix.target }}/release/navori-rust" 2>&1 || true)
           echo "$out"
           echo "$out" | grep -Eq "not a dynamic executable|statically linked"
+      - name: No VCRUNTIME dependency on Windows (+crt-static)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          out=$(dumpbin //dependents "target/${{ matrix.target }}/release/navori-rust.exe")
+          echo "$out"
+          if echo "$out" | grep -qi 'VCRUNTIME'; then echo "VCRUNTIME dependency found"; exit 1; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: navori-${{ matrix.platform }}
-          path: target/${{ matrix.target }}/release/navori-rust
+          path: target/${{ matrix.target }}/release/navori-rust${{ matrix.exe }}
           if-no-files-found: error
 
   package:
@@ -111,7 +129,9 @@ jobs:
             --binary darwin-arm64=binaries/navori-darwin-arm64/navori-rust \
             --binary darwin-x64=binaries/navori-darwin-x64/navori-rust \
             --binary linux-arm64=binaries/navori-linux-arm64/navori-rust \
-            --binary linux-x64=binaries/navori-linux-x64/navori-rust
+            --binary linux-x64=binaries/navori-linux-x64/navori-rust \
+            --binary win32-arm64=binaries/navori-win32-arm64/navori-rust.exe \
+            --binary win32-x64=binaries/navori-win32-x64/navori-rust.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages
@@ -134,8 +154,16 @@ jobs:
             runner: ubuntu-latest
           - platform: linux-arm64
             runner: ubuntu-24.04-arm
+          - platform: win32-x64
+            runner: windows-latest
+            exe: .exe
+          - platform: win32-arm64
+            runner: windows-11-arm
+            exe: .exe
     runs-on: ${{ matrix.runner }}
     steps:
+      - if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -146,7 +174,8 @@ jobs:
       - run: npm install --global pnpm@12.16.1
       # npm 12 blocks install scripts that allowScripts does not cover (11.x only warns); the
       # npm-allow-scripts-blocked scenario runs through it, beside the Node one the other scenarios use.
-      - run: |
+      - shell: bash
+        run: |
           npm install --prefix "$RUNNER_TEMP/npm-blocking" npm@12.2.3
           echo "NAVORI_DIST_NPM=$RUNNER_TEMP/npm-blocking/node_modules/.bin/npm" >> "$GITHUB_ENV"
       - run: bun install --frozen-lockfile
@@ -154,5 +183,6 @@ jobs:
         with:
           name: navori-${{ matrix.platform }}
           path: binary
-      - run: chmod +x binary/navori-rust
-      - run: node scripts/js/dist-probe.mjs --binary binary/navori-rust
+      - if: runner.os != 'Windows'
+        run: chmod +x binary/navori-rust
+      - run: node scripts/js/dist-probe.mjs --binary binary/navori-rust${{ matrix.exe }}
