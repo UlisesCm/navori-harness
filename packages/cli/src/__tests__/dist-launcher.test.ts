@@ -206,7 +206,7 @@ describe("lanzador del paquete navori", () => {
 });
 
 describe("mensaje sin binario", () => {
-  it("nombra la plataforma, las soportadas y la salida navori@0.13.1", () => {
+  it("nombra la plataforma, las soportadas y la salida WSL2 / navori@0.13.1", () => {
     const root = installed();
     expect(launcher.noBinaryMessage(root, "freebsd", "x64")).toBe(
       "navori 9.9.9 has no native binary for freebsd-x64. Supported: darwin, linux and win32 on arm64/x64. " +
