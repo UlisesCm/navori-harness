@@ -811,3 +811,22 @@ fn a_proto_key_in_the_config_stops_unmodeled_naming_the_cause() -> TestResult {
     assert_eq!(fixture.config()?, config);
     Ok(())
 }
+
+// Divergence: configure-migrate-proto-key
+#[test]
+fn migrate_all_stops_before_writing_when_a_later_repo_has_a_proto_key() -> TestResult {
+    let fixture = Fixture::new("all-proto", RETIRED)?;
+    let first = fixture.repo.clone();
+    let second = fixture.sibling("b", r#"{"name":"b","__proto__":{"x":1},"preset":"custom"}"#)?;
+    fixture.registry(&[(&first, None), (&second, None)])?;
+    let before = fixture.config()?;
+    let out = fixture.run(&["configure", "migrate", "--all", "--apply"])?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("(configure-proto-key). Nothing was written."),
+        "{stderr}"
+    );
+    assert_eq!(fixture.config()?, before, "the first repo is untouched");
+    Ok(())
+}
