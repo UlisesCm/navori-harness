@@ -1977,6 +1977,20 @@
       "uncovered": [
         "R16"
       ]
+    },
+    {
+      "reason": "Guard catalog port: guard-catalog-parity.test.ts (81 s, imported the TS render and the Pi extension bridge) and fixtures/guard-catalog.ts become crates/navori-hooks/tests/guard_catalog.rs, which runs the rendered guard-destructive and implementer-no-markdown scripts of the Claude, Codex and Pi copies under bash and zsh. Row mapping, all ported (none has an equivalent named case in guard_destructive/guard_copy_dest/guard_payload/critical_paths_guard, which are corpus and differential loops): destructive-*, owned-copy-*, allowed-*, markdown-*, markdown-read, doctrine-write, markdown-edit, reviewer-markdown, pi-control-copy-out, search-routing-*, search-extraction-*, pi-disable-extension, recursive-remove-ask -> rows of catalog() run by catalog_{claude,codex,pi}_{bash,zsh}; recursive-remove-ask's Claude settings layer -> claude_settings_ask_for_a_recursive_remove; the safe-copy test (cp x /tmp/out; pi --no-extensions | git branch -D | mkfs) -> safe_copies, run by the same six tests; the macOS physical-alias test -> owned-copy-7 and allowed-7; the Codex apply_patch test -> codex_apply_patch_stays_in_the_edit_lane_under_{bash,zsh}. Not decidable by the shell guard, so not ported: approved-by-question (the Pi extension asks on --approved-by, extension-source.ts) and pi-managed-write (the Pi extension blocks writes to .pi/navori.json; denials.test.ts keeps asserting it). Its test-budget entry goes with the file.",
+      "paths": [
+        "packages/cli/src/engines/shared/__tests__/guard-catalog-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/fixtures/guard-catalog.ts"
+      ],
+      "uncovered": [
+        "R2",
+        "R6",
+        "R7",
+        "R8"
+      ],
+      "wasInCi": []
     }
   ]
 }
