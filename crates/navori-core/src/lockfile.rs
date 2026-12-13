@@ -5,8 +5,7 @@
 //! the stale threshold is taken over by renaming it to a unique name (atomic: one racer wins) and
 //! deleting that; a contended lock is polled every 50 ms until the wait timeout.
 
-use crate::fs_write::OpenWrite as _;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -55,7 +54,7 @@ struct Held {
 impl Drop for Held {
     fn drop(&mut self) {
         drop(self.file.take());
-        let _ = crate::fs_write::remove_file(&self.path);
+        let _ = crate::fs_write::remove_transient(&self.path);
     }
 }
 
@@ -75,8 +74,8 @@ fn steal(path: &Path) -> io::Result<()> {
     let mut stolen = path.as_os_str().to_owned();
     stolen.push(format!(".{}.{millis}.stale", std::process::id()));
     let stolen = PathBuf::from(stolen);
-    crate::fs_write::rename(path, &stolen)?;
-    let _ = crate::fs_write::remove_file(&stolen);
+    crate::fs_write::rename_transient(path, &stolen)?;
+    let _ = crate::fs_write::remove_transient(&stolen);
     Ok(())
 }
 
@@ -92,11 +91,7 @@ pub fn with_file_lock<T>(
 ) -> Result<T, LockError> {
     let start = Instant::now();
     let file = loop {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open_write(lock_path)
-        {
+        match crate::fs_write::create_new_transient(lock_path) {
             Ok(mut file) => {
                 // Breadcrumb for stuck locks; the file's existence is what matters.
                 let _ = file.write_all(format!("{}\n", std::process::id()).as_bytes());

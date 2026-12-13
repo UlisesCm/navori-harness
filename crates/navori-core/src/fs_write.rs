@@ -80,7 +80,10 @@ pub fn remove_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
 /// # Errors
 /// As `std::fs::create_dir`.
 pub fn create_dir<P: AsRef<Path>>(path: P) -> io::Result<()> {
-    mark();
+    // An existing directory is an `AlreadyExists` error and changes nothing.
+    if !path.as_ref().exists() {
+        mark();
+    }
     std::fs::create_dir(path)
 }
 
@@ -89,7 +92,10 @@ pub fn create_dir<P: AsRef<Path>>(path: P) -> io::Result<()> {
 /// # Errors
 /// As `std::fs::create_dir_all`.
 pub fn create_dir_all<P: AsRef<Path>>(path: P) -> io::Result<()> {
-    mark();
+    // Only a directory that is missing is a mutation: refreshing under an existing one is not.
+    if !path.as_ref().is_dir() {
+        mark();
+    }
     std::fs::create_dir_all(path)
 }
 
@@ -153,6 +159,32 @@ impl OpenWrite for OpenOptions {
         mark();
         self.open(path)
     }
+}
+
+/// Creates the advisory lock file at `path` exclusively WITHOUT marking: a lock file exists only
+/// while its holder runs and is always removed on release, so it is never what an unmodeled stop
+/// has to account for (the write it protects marks itself).
+///
+/// # Errors
+/// As `OpenOptions::open` with `create_new`.
+pub fn create_new_transient<P: AsRef<Path>>(path: P) -> io::Result<File> {
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+/// `remove_file` for a transient lock file (see [`create_new_transient`]); does not mark.
+///
+/// # Errors
+/// As `std::fs::remove_file`.
+pub fn remove_transient<P: AsRef<Path>>(path: P) -> io::Result<()> {
+    std::fs::remove_file(path)
+}
+
+/// `rename` for taking over a stale lock file (see [`create_new_transient`]); does not mark.
+///
+/// # Errors
+/// As `std::fs::rename`.
+pub fn rename_transient<P: AsRef<Path>, Q: AsRef<Path>>(from: P, to: Q) -> io::Result<()> {
+    std::fs::rename(from, to)
 }
 
 #[cfg(test)]
