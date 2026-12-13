@@ -679,5 +679,22 @@
       "crates/navori-cli/src/unmodeled.rs::an_invalid_codex_home_config_says_what_is_not_supported"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "tools-rust-shadow-retired",
+    "ref": "spec 0071",
+    "introducedBy": "e708e9e579152c65db28e6c95d17c0da2d7896e4",
+    "reason": "legacy-cut: `tools rust-shadow` (the bridge to the shadow journal) is retired with the journal, so the `tools` usage no longer lists it and `tools rust-shadow` is an unknown command; the pinned TS still lists and runs it.",
+    "kind": "cli",
+    "cases": {
+      "tools:group-no-command": "sha256:7bf08ab6d56596fe5986d5013cb86027e51648a7059568b571fd8533fb4af679",
+      "tools:group-help": "sha256:7bf08ab6d56596fe5986d5013cb86027e51648a7059568b571fd8533fb4af679",
+      "tools:group-unknown": "sha256:7bf08ab6d56596fe5986d5013cb86027e51648a7059568b571fd8533fb4af679",
+      "surface:tools_--help": "sha256:7bf08ab6d56596fe5986d5013cb86027e51648a7059568b571fd8533fb4af679"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/tools.rs::the_tools_usage_no_longer_lists_the_retired_rust_shadow"
+    ],
+    "rustOnly": true
   }
 ]

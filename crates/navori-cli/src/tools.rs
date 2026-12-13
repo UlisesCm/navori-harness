@@ -131,7 +131,30 @@ fn request<'a>(argv: &[&'a str], flag: &'static str) -> Option<Request<'a>> {
     if rest.iter().any(is_help) {
         return Some(Request::Usage);
     }
-    parse_leaf(rest, &[flag], &[]).map(Request::Run)
+    parse_leaf(&without_undeclared(rest, &[flag, "help"]), &[flag], &[]).map(Request::Run)
+}
+
+/// `rest` without the long flags the command does not declare (mri reads them, citty ignores
+/// them): `--x`, `--x=v` and the one value `--x v` takes when the next token is not a flag.
+pub(crate) fn without_undeclared<'a>(rest: &[&'a str], declared: &[&str]) -> Vec<&'a str> {
+    let mut kept = Vec::with_capacity(rest.len());
+    let mut index = 0;
+    while index < rest.len() {
+        let token = rest[index];
+        index += 1;
+        let Some(body) = token.strip_prefix("--") else {
+            kept.push(token);
+            continue;
+        };
+        let name = body.split_once('=').map_or(body, |(name, _)| name);
+        if declared.contains(&name) {
+            kept.push(token);
+        } else if !body.contains('=') && rest.get(index).is_some_and(|next| !next.starts_with('-'))
+        {
+            index += 1;
+        }
+    }
+    kept
 }
 
 /// `tools notice [--ack <pairs>]`, or `None` for the TS.

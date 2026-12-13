@@ -38,12 +38,37 @@ pub(crate) fn answer(args: &[OsString]) -> Dispatched {
         // argv: the command does not implement something this argv asks for.
         return stopped(command, command_cause(first));
     }
+    if let Some(normalized) = tools_without_undeclared(&raw) {
+        return crate::dispatch_native(&normalized);
+    }
     match first.as_str() {
         "render" => stopped(command, CauseId::Render),
         "sync" => stopped(command, CauseId::Sync),
         _ if is_native(&raw) => stopped(command, unselected_cause(&raw)),
         _ => stopped(command, CauseId::NativeArgv),
     }
+}
+
+/// `tools notice|session-context` typed with long flags it does not declare: citty ignores them,
+/// so the argv goes back through the manifest without them. `None` when nothing was dropped.
+fn tools_without_undeclared(raw: &[String]) -> Option<Vec<OsString>> {
+    let [first, sub, rest @ ..] = raw else {
+        return None;
+    };
+    let declared: &[&str] = match (first.as_str(), sub.as_str()) {
+        ("tools", "notice") => &["ack", "help"],
+        ("tools", "session-context") => &["notice-reserve", "help"],
+        _ => return None,
+    };
+    let tokens: Vec<&str> = rest.iter().map(String::as_str).collect();
+    let kept = crate::tools::without_undeclared(&tokens, declared);
+    (kept.len() != tokens.len()).then(|| {
+        [first.as_str(), sub.as_str()]
+            .into_iter()
+            .chain(kept)
+            .map(OsString::from)
+            .collect()
+    })
 }
 
 /// An unmodeled stop of `command` with `cause`.
