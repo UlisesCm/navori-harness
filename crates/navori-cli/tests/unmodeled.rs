@@ -660,3 +660,32 @@ fn group_nodes_without_their_subcommand_entry_are_unmodeled() -> TestResult {
     );
     Ok(())
 }
+
+/// `scan --yes` over a directory it cannot write to prints its summary and then fails with the
+/// write error and exit 1, as the TS does; it is neither an unmodeled stop nor a panic.
+#[test]
+fn scan_yes_with_an_unwritable_config_prints_the_summary_then_the_write_error() -> TestResult {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = repo("scan-readonly")?;
+    fs::write(
+        dir.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaces":[]},"plugins":{}}"#,
+    )?;
+    fs::write(
+        dir.join("package.json"),
+        r#"{"name":"demo","workspaces":["apps/*"]}"#,
+    )?;
+    fs::create_dir_all(dir.join("apps/admin"))?;
+    fs::write(dir.join("apps/admin/package.json"), r#"{"name":"admin"}"#)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555))?;
+    let out = run(&dir, &words(&["scan", "--yes"]), b"");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755))?;
+    let out = out?;
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("apps/admin"), "{stdout}");
+    assert!(stderr.starts_with("Error: Cannot write "), "{stderr}");
+    assert!(stderr.contains("permission denied"), "{stderr}");
+    Ok(())
+}

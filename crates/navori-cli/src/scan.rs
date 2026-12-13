@@ -402,8 +402,16 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
     push_warnings(&mut clack.out, &config, 3);
     let mut fs = RealFs::default();
     // The only boundary after an attempted effect: the write is an atomic rename, so a failure
-    // leaves the config intact and the TS re-runs the scan; nothing was emitted yet.
-    write_file_atomic(&mut fs, Path::new(&config_path), &written).ok()?;
+    // leaves the config intact. The TS has already printed the summary and then dies with the
+    // error (a stack trace on stderr, exit 1): the summary stays and stderr carries the message.
+    if let Err(error) = write_file_atomic(&mut fs, Path::new(&config_path), &written) {
+        clack
+            .out
+            .stderr
+            .push_str(&format!("Error: {}\n", error.message));
+        clack.out.code = 1;
+        return Some(clack.out);
+    }
     clack.log(Symbol::Success, &text.added(added.len(), &config_path));
     clack.outro(text.render_hint());
     Some(clack.out)
