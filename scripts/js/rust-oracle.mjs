@@ -22,7 +22,10 @@ import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
-import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+import {
+  acquireHeavyLock,
+  withHeavyLock,
+} from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
@@ -113,7 +116,10 @@ export const RULES = [
     token: "@ISO@",
     // toISOString()
     apply: (t) =>
-      t.replace(/(?<![\dA-Za-z])\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z(?![\dA-Za-z])/g, "@ISO@"),
+      t.replace(
+        /(?<![\dA-Za-z])\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z(?![\dA-Za-z])/g,
+        "@ISO@",
+      ),
   },
   {
     name: "EPOCHMS",
@@ -137,7 +143,10 @@ export const RULES = [
     token: "@BACKUP@",
     // backup.ts: `<repo>-YYYY-MM-DDTHH-mm-ss-SSS-p<pid>-<seq>`; the stamp is replaced, `p<pid>` is @PID@'s
     apply: (t) =>
-      t.replace(/(?<=-)\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}(?=-p\d+-\d+(?![\d]))/g, "@BACKUP@"),
+      t.replace(
+        /(?<=-)\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}(?=-p\d+-\d+(?![\d]))/g,
+        "@BACKUP@",
+      ),
   },
   {
     name: "PID",
@@ -161,10 +170,12 @@ export const RULES = [
     // Only the random suffix and the stamp are replaced; the base directory, the prefix and the
     // file name around them stay visible.
     apply: (t) =>
-      t.replace(
-        /(?<=navori-gate-foreign-)[A-Za-z0-9]{6}(?=\/fast-\d{8}T\d{9}Z\.log(?![\dA-Za-z]))/g,
-        "@RAND@",
-      ).replace(/(?<=navori-gate-foreign-@RAND@\/fast-)\d{8}T\d{9}Z(?=\.log)/g, "@STAMP@"),
+      t
+        .replace(
+          /(?<=navori-gate-foreign-)[A-Za-z0-9]{6}(?=\/fast-\d{8}T\d{9}Z\.log(?![\dA-Za-z]))/g,
+          "@RAND@",
+        )
+        .replace(/(?<=navori-gate-foreign-@RAND@\/fast-)\d{8}T\d{9}Z(?=\.log)/g, "@STAMP@"),
   },
   {
     name: "GATE_LOG",
@@ -234,8 +245,7 @@ export function maskSide(text, side, ctx, where) {
     const notice = `navori-rust: warning: delegating to TS navori ${ctx.tsVersion} at ${ctx.tsCli} (navori-rust is ${ctx.rustVersion})\n`;
     if (ctx.rustVersion !== ctx.tsVersion) out = out.replace(notice, "");
   }
-  if (where.mask.includes("parse-error") && where.stream === "stdout")
-    out = replaceParseError(out);
+  if (where.mask.includes("parse-error") && where.stream === "stdout") out = replaceParseError(out);
   if (where.mask.includes("version") && where.stream === "stdout")
     out = replaceVersion(out, ctx.rustVersion);
   return out;
@@ -557,22 +567,34 @@ export function compareOutcomes(ts, rust, ctx, mask = []) {
   const streams = mask.includes("stderr") ? ["stdout"] : ["stdout", "stderr"];
   for (const stream of /** @type {Array<"stdout" | "stderr">} */ (streams)) {
     const side = (outcome, which) =>
-      mapBuffer(outcome[stream], (t) => normalizeText(maskSide(t, which, ctx, { stream, mask }), ctx.workDirs));
+      mapBuffer(outcome[stream], (t) =>
+        normalizeText(maskSide(t, which, ctx, { stream, mask }), ctx.workDirs),
+      );
     if (stream === "stdout" && ctx.compare === "json") {
       // Field by field, with the closed path masks (see rust-oracle/json-compare.mjs).
       diffs.push(
-        ...compareDoctorJson(side(ts, "ts").toString("utf8"), side(rust, "rust").toString("utf8"), ctx, mask),
+        ...compareDoctorJson(
+          side(ts, "ts").toString("utf8"),
+          side(rust, "rust").toString("utf8"),
+          ctx,
+          mask,
+        ),
       );
       continue;
     }
     diffs.push(...compareBytes(stream, side(ts, "ts"), side(rust, "rust")));
   }
   for (const root of Object.keys(ts.trees)) {
-    diffs.push(...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), (t) => normalizeText(t, ctx.workDirs)));
+    diffs.push(
+      ...compareTrees(root, ts.trees[root], rust.trees[root] ?? new Map(), (t) =>
+        normalizeText(t, ctx.workDirs),
+      ),
+    );
   }
   const tsCalls = (ts.calls ?? []).join("\n");
   const rustCalls = (rust.calls ?? []).join("\n");
-  if (tsCalls !== rustCalls) diffs.push({ kind: "calls", detail: `ts:\n${tsCalls}\nrust:\n${rustCalls}` });
+  if (tsCalls !== rustCalls)
+    diffs.push({ kind: "calls", detail: `ts:\n${tsCalls}\nrust:\n${rustCalls}` });
   return diffs;
 }
 
@@ -593,7 +615,10 @@ export function stubEnv(work, tools, pathValue, recordings = RECORDINGS_DIR) {
   for (const tool of tools) {
     if (!STUB_TOOLS.includes(tool)) throw new Error(`rust-oracle: ${tool} is not a stubbed tool`);
     const wrapper = join(dir, tool);
-    writeFileSync(wrapper, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(STUB_SCRIPT)} ${tool} "$@"\n`);
+    writeFileSync(
+      wrapper,
+      `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(STUB_SCRIPT)} ${tool} "$@"\n`,
+    );
     chmodSync(wrapper, 0o755);
   }
   return {
@@ -679,16 +704,26 @@ function gitInit(repo, env) {
 function applySetup(repo, env, ts, steps) {
   for (const step of steps) {
     if (Array.isArray(step)) {
-      const prep = spawnSync(ts.cmd, [...ts.args, ...step], { cwd: repo, env, input: "", timeout: RUN_TIMEOUT_MS });
+      const prep = spawnSync(ts.cmd, [...ts.args, ...step], {
+        cwd: repo,
+        env,
+        input: "",
+        timeout: RUN_TIMEOUT_MS,
+      });
       if (prep.status !== 0) throw new Error(`setup ${step.join(" ")} failed: ${prep.stderr}`);
     } else if ("navori" in step) {
       // `env` on the step (e.g. a native Codex thread) applies to that setup run only.
       const stepEnv = { ...env, ...(step.env ?? {}) };
-      const run = spawnSync(ts.cmd, [...ts.args, ...step.navori], { cwd: repo, env: stepEnv, input: "" });
+      const run = spawnSync(ts.cmd, [...ts.args, ...step.navori], {
+        cwd: repo,
+        env: stepEnv,
+        input: "",
+      });
       if (run.status !== 0)
         throw new Error(`setup navori ${step.navori.join(" ")} failed: ${run.stdout}${run.stderr}`);
     } else if ("chmod" in step) {
-      const base = step.in === "home" ? env.HOME : step.in === "audits" ? env.NAVORI_AUDITS_ROOT : repo;
+      const base =
+        step.in === "home" ? env.HOME : step.in === "audits" ? env.NAVORI_AUDITS_ROOT : repo;
       chmodSync(join(base, step.chmod), step.mode);
     } else if ("remove" in step) {
       rmSync(join(repo, step.remove), { recursive: true, force: true });
@@ -722,7 +757,9 @@ export function copyFixture(from, to) {
   mkdirSync(to, { recursive: true });
   for (const entry of readdirSync(from, { withFileTypes: true })) {
     if (entry.name === FIXTURE_MANIFEST) continue;
-    const name = entry.name.endsWith(".fixture") ? entry.name.slice(0, -".fixture".length) : entry.name;
+    const name = entry.name.endsWith(".fixture")
+      ? entry.name.slice(0, -".fixture".length)
+      : entry.name;
     const target = join(to, name);
     if (entry.isDirectory()) copyFixture(join(from, entry.name), target);
     else cpSync(join(from, entry.name), target, { verbatimSymlinks: true });
@@ -773,7 +810,15 @@ function layout(work, testCase, opts) {
     mkdirSync(dirname(join(repo, rel)), { recursive: true });
     writeFileSync(join(repo, rel), text);
   }
-  for (const dir of ["home", "tmp", "backups", "audits", "git-template/hooks", "git-template/info", "xdg"]) {
+  for (const dir of [
+    "home",
+    "tmp",
+    "backups",
+    "audits",
+    "git-template/hooks",
+    "git-template/info",
+    "xdg",
+  ]) {
     mkdirSync(join(work, dir), { recursive: true });
   }
   applyFixtureManifest(join(opts.fixturesDir, testCase.fixture), work, Date.now());
@@ -815,7 +860,8 @@ function runOnce(work, runner, testCase, opts) {
   const base = { ...hermeticEnv(work, opts.tsCli, opts.binDir), ...caseEnv };
   // A case that sets its own `PATH` (a missing-tools case) still finds the measured binary
   // first: an install always has it, and the case is about the other tools.
-  if (opts.binDir && caseEnv.PATH !== undefined) base.PATH = `${opts.binDir}${delimiter}${caseEnv.PATH}`;
+  if (opts.binDir && caseEnv.PATH !== undefined)
+    base.PATH = `${opts.binDir}${delimiter}${caseEnv.PATH}`;
   const env = testCase.tools ? { ...base, ...stubEnv(work, testCase.tools, base.PATH) } : base;
   // A write-failure case: these directories are read-only during the run, then restored so the
   // snapshot and the cleanup can walk them.
@@ -832,7 +878,9 @@ function runOnce(work, runner, testCase, opts) {
   for (const rel of testCase.readonly ?? []) chmodSync(join(repo, rel), 0o755);
   if (run.error) throw new Error(`cannot run ${runner.cmd}: ${run.error.message}`);
   const callLog = join(work, "calls.jsonl");
-  const calls = existsSync(callLog) ? readFileSync(callLog, "utf8").split("\n").filter(Boolean) : [];
+  const calls = existsSync(callLog)
+    ? readFileSync(callLog, "utf8").split("\n").filter(Boolean)
+    : [];
   return {
     calls,
     status: run.status,
@@ -957,7 +1005,11 @@ export function runCase(testCase, opts) {
 export function applyKnown(testCase, differences, selfCheck = false) {
   const entry = testCase.known;
   if (!entry || selfCheck) return { differences, known: [] };
-  if (typeof entry.issue !== "string" || typeof entry.why !== "string" || !Array.isArray(entry.kinds))
+  if (
+    typeof entry.issue !== "string" ||
+    typeof entry.why !== "string" ||
+    !Array.isArray(entry.kinds)
+  )
     throw new Error(`rust-oracle: case ${testCase.id}: \`known\` needs issue, kinds and why`);
   const known = differences.filter((d) => entry.kinds.includes(d.kind));
   const rest = differences.filter((d) => !entry.kinds.includes(d.kind));
@@ -983,9 +1035,14 @@ export function runCaseOrSetupFailure(testCase, opts) {
   try {
     return runCase(testCase, opts);
   } catch (error) {
-    for (const dir of ["w", "template"]) rmSync(join(opts.base, dir), { recursive: true, force: true });
+    for (const dir of ["w", "template"])
+      rmSync(join(opts.base, dir), { recursive: true, force: true });
     const message = error instanceof Error ? error.message : String(error);
-    return { id: testCase.id, exit: null, differences: [{ kind: "setup", detail: message.split("\n")[0] }] };
+    return {
+      id: testCase.id,
+      exit: null,
+      differences: [{ kind: "setup", detail: message.split("\n")[0] }],
+    };
   }
 }
 
@@ -1037,7 +1094,14 @@ function managedBlock(style, id, body, version) {
 export const ANTI_ROLLBACK_LEVELS = ["absent", "lower", "equal", "higher"];
 
 /** The operations of the matrix (D26; `codex-config` and `agents-md` from spec 0059 T21, R63). */
-export const ANTI_ROLLBACK_OPS = ["inject", "hook", "settings", "remove", "codex-config", "agents-md"];
+export const ANTI_ROLLBACK_OPS = [
+  "inject",
+  "hook",
+  "settings",
+  "remove",
+  "codex-config",
+  "agents-md",
+];
 
 /** The fixture each operation overlays: Claude's own, or the engine that owns the marker. */
 const ANTI_ROLLBACK_FIXTURE = { "codex-config": "codex", "agents-md": "prose-engines" };
@@ -1068,7 +1132,9 @@ export function antiRollbackCases(cliVersion) {
   const cases = [];
   for (const op of ANTI_ROLLBACK_OPS) {
     const fixture = ANTI_ROLLBACK_FIXTURE[op] ?? "fresh-init";
-    const base = JSON.parse(readFileSync(join(FIXTURES_DIR, fixture, "navori.config.json"), "utf8"));
+    const base = JSON.parse(
+      readFileSync(join(FIXTURES_DIR, fixture, "navori.config.json"), "utf8"),
+    );
     for (const floor of ANTI_ROLLBACK_LEVELS) {
       for (const marker of ANTI_ROLLBACK_LEVELS) {
         const config = { ...base };
@@ -1079,19 +1145,28 @@ export function antiRollbackCases(cliVersion) {
         /** @type {Record<string, string>} */
         const files = { "navori.config.json": `${JSON.stringify(config, null, 2)}\n` };
         if (op === "inject") {
-          files["CLAUDE.md"] = `# Notes\n\n${managedBlock("html", "idioma-rol", "Older body.", stamp)}`;
+          files["CLAUDE.md"] =
+            `# Notes\n\n${managedBlock("html", "idioma-rol", "Older body.", stamp)}`;
         } else if (op === "hook") {
           files[".claude/hooks/implementer-no-markdown.sh"] =
             `${managedBlock("shell", "implementer-no-markdown-base", "#!/usr/bin/env bash\nexit 0", stamp)}`;
         } else if (op === "remove") {
-          files["CLAUDE.md"] = `# Notes\n\n${managedBlock("html", "tgrep-search-v2", "Older body.", stamp)}`;
+          files["CLAUDE.md"] =
+            `# Notes\n\n${managedBlock("html", "tgrep-search-v2", "Older body.", stamp)}`;
         } else if (op === "codex-config") {
-          files[".codex/config.toml"] = managedBlock("shell", "codex-config-base", 'model = "older"', stamp);
+          files[".codex/config.toml"] = managedBlock(
+            "shell",
+            "codex-config-base",
+            'model = "older"',
+            stamp,
+          );
         } else if (op === "agents-md") {
-          files["AGENTS.md"] = `# Notes\n\n${managedBlock("html", "navori-agents", "Older body.", stamp)}`;
+          files["AGENTS.md"] =
+            `# Notes\n\n${managedBlock("html", "navori-agents", "Older body.", stamp)}`;
         } else {
           const navori = stamp === null ? { managed: true } : { managed: true, version: stamp };
-          files[".claude/settings.json"] = `${JSON.stringify({ $navori: navori, hooks: {} }, null, 2)}\n`;
+          files[".claude/settings.json"] =
+            `${JSON.stringify({ $navori: navori, hooks: {} }, null, 2)}\n`;
         }
         cases.push({
           id: `anti-rollback:${op}:floor-${floor}:marker-${marker}`,
@@ -1121,7 +1196,10 @@ function decoyCli(base) {
   const path = join(base, "decoy", "dist", "index.js");
   if (!existsSync(path)) {
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, 'process.stderr.write("rust-oracle: delegated to the TS\\n");\nprocess.exitCode = 97;\n');
+    writeFileSync(
+      path,
+      'process.stderr.write("rust-oracle: delegated to the TS\\n");\nprocess.exitCode = 97;\n',
+    );
   }
   return path;
 }
@@ -1136,7 +1214,9 @@ function decoyCli(base) {
  */
 export function selectsNative(manifest, args) {
   if (args.length === 1 && ["--version", "--help", "-h"].includes(args[0])) {
-    return manifest.commands.some((c) => c.path.join(" ") === (args[0] === "-h" ? "--help" : args[0]));
+    return manifest.commands.some(
+      (c) => c.path.join(" ") === (args[0] === "-h" ? "--help" : args[0]),
+    );
   }
   const first = args.findIndex((a) => a.startsWith("-"));
   const path = first === -1 ? args : args.slice(0, first);
@@ -1151,7 +1231,8 @@ export function selectsNative(manifest, args) {
     (c) =>
       c.path.every((token, i) => path[i] === token) &&
       flags.every((f) => (c.flags ?? []).includes(f)) &&
-      (c.requires === undefined || c.requires.some((needed) => needed.every((f) => flags.includes(f)))),
+      (c.requires === undefined ||
+        c.requires.some((needed) => needed.every((f) => flags.includes(f)))),
   );
 }
 
@@ -1165,12 +1246,15 @@ export function selectsNative(manifest, args) {
 export function readAreaCases(dir) {
   const seen = new Map();
   const cases = [];
-  for (const name of readdirSync(dir).filter((n) => n.endsWith(".json")).sort()) {
+  for (const name of readdirSync(dir)
+    .filter((n) => n.endsWith(".json"))
+    .sort()) {
     const file = JSON.parse(readFileSync(join(dir, name), "utf8"));
     if (file.schema !== 1 || !Array.isArray(file.cases))
       throw new Error(`rust-oracle: ${name}: expected { "schema": 1, "cases": [...] }`);
     for (const c of file.cases) {
-      if (seen.has(c.id)) throw new Error(`rust-oracle: case ${c.id} in ${seen.get(c.id)} and ${name}`);
+      if (seen.has(c.id))
+        throw new Error(`rust-oracle: case ${c.id} in ${seen.get(c.id)} and ${name}`);
       seen.set(c.id, name);
       cases.push(c);
     }
@@ -1195,23 +1279,24 @@ export function loadCases(paths = {}) {
     args: c.args,
     ...(selectsNative(manifest, c.args) ? { mask: ["version"] } : {}),
   }));
-  const cliVersion = JSON.parse(readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8")).version;
+  const cliVersion = JSON.parse(
+    readFileSync(paths.tsVersionSource ?? DEV_VERSION_SOURCE, "utf8"),
+  ).version;
   const retired = new Set(
-    (JSON.parse(readFileSync(paths.retiredPath ?? RETIRED_CONFIG, "utf8")).retiredOracleCases ?? []).map(
-      (entry) => entry.id,
-    ),
+    (
+      JSON.parse(readFileSync(paths.retiredPath ?? RETIRED_CONFIG, "utf8")).retiredOracleCases ?? []
+    ).map((entry) => entry.id),
   );
-  return [
-    ...handWritten,
-    ...surface,
-    ...repoSpecCases(),
-    ...antiRollbackCases(cliVersion),
-  ].filter((c) => !retired.has(c.id));
+  return [...handWritten, ...surface, ...repoSpecCases(), ...antiRollbackCases(cliVersion)].filter(
+    (c) => !retired.has(c.id),
+  );
 }
 
 /** `version` of the workspace package in the root `Cargo.toml`. */
 function rustVersion() {
-  const m = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/ms.exec(readFileSync(CARGO_TOML, "utf8"));
+  const m = /^\[workspace\.package\][^[]*?^version\s*=\s*"([^"]+)"/ms.exec(
+    readFileSync(CARGO_TOML, "utf8"),
+  );
   if (!m) throw new Error("cannot read [workspace.package].version from Cargo.toml");
   return m[1];
 }
@@ -1253,6 +1338,39 @@ export function isSmallRun(argv, cases) {
   return selected > 0 && selected <= SMALL_RUN_CASES;
 }
 
+/**
+ * The checkout's own oracle lock, which every run takes, small or not: two runs of one worktree
+ * share `target/frozen-ts/` (which `prepare` may wipe and rebuild) and the cargo `target/`, so they
+ * run one at a time even when a small run skips the machine-wide lock (#2019). Runs of different
+ * worktrees use different files and never wait on each other here.
+ */
+export const WORKTREE_LOCK = join(REPO_ROOT, "target", "navori-oracle.lock");
+
+/**
+ * Runs `fn` under the worktree oracle lock at `file`. It does not export the holder variable: the
+ * run's children keep the machine-wide holder they inherited, so a nested heavy job still passes.
+ * @template T
+ * @param {() => Promise<T> | T} fn
+ * @param {{ file?: string, cwd?: string, env?: NodeJS.ProcessEnv, wait?: () => void }} [opts] tests
+ * @returns {Promise<T>}
+ */
+export async function withWorktreeLock(fn, opts = {}) {
+  const file = opts.file ?? WORKTREE_LOCK;
+  mkdirSync(dirname(file), { recursive: true });
+  const acquired = await acquireHeavyLock({
+    cwd: opts.cwd ?? REPO_ROOT,
+    job: "oracle:rust",
+    file,
+    env: opts.env,
+    wait: opts.wait,
+  });
+  try {
+    return await fn();
+  } finally {
+    if (acquired.kind === "held") acquired.release();
+  }
+}
+
 export function main(argv) {
   let dist = process.env.NAVORI_TS_CLI;
   let tsVersionSource = DEV_VERSION_SOURCE;
@@ -1264,14 +1382,18 @@ export function main(argv) {
       dist = frozen.cli;
       tsVersionSource = join(frozen.root, "packages", "cli", "package.json");
     } catch (err) {
-      process.stderr.write(`rust-oracle: cannot prepare the frozen TS: ${err instanceof Error ? err.message : String(err)}\n`);
+      process.stderr.write(
+        `rust-oracle: cannot prepare the frozen TS: ${err instanceof Error ? err.message : String(err)}\n`,
+      );
       return 2;
     }
   } else if (process.env.NAVORI_FROZEN_TS) {
     tsVersionSource = join(process.env.NAVORI_FROZEN_TS, "packages", "cli", "package.json");
   }
   if (!existsSync(dist)) {
-    process.stderr.write(`rust-oracle: ${dist} not found; run \`bun run frozen-ts\` (or \`bun run ensure-dist\` with --ts dev)\n`);
+    process.stderr.write(
+      `rust-oracle: ${dist} not found; run \`bun run frozen-ts\` (or \`bun run ensure-dist\` with --ts dev)\n`,
+    );
     return 2;
   }
   const tsVersion = JSON.parse(readFileSync(tsVersionSource, "utf8")).version;
@@ -1312,22 +1434,34 @@ export function main(argv) {
   // The measured binary goes first on `PATH`, where an install puts it (the hook scripts and
   // `doctor` look `navori-rust` up there); a self-check measures no binary.
   const binDir = selfCheck ? undefined : dirname(rust.cmd);
-  const results = runCases(cases, { ts, rust, tsCli: dist, selfCheck, binDir }, (result, testCase) => {
-    const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
-    for (const d of result.differences) {
-      process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
-    }
-    for (const d of result.known ?? []) {
-      process.stdout.write(`KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`);
-    }
-  });
+  const results = runCases(
+    cases,
+    { ts, rust, tsCli: dist, selfCheck, binDir },
+    (result, testCase) => {
+      const label = declaredCases.has(result.id) ? "DECLARED" : "DIFF";
+      for (const d of result.differences) {
+        process.stdout.write(`${label} ${result.id} [${d.kind}] ${d.detail}\n`);
+      }
+      for (const d of result.known ?? []) {
+        process.stdout.write(
+          `KNOWN ${result.id} (${testCase.known?.issue}) [${d.kind}] ${d.detail}\n`,
+        );
+      }
+    },
+  );
   // A declared case that no longer differs (stale) or differs otherwise (changed) is an error.
-  const applied = applyCli(registry, results, { partial: only !== undefined });
+  const applied = applyCli(registry, results, { partial: flagValue(argv, "--only") !== undefined });
   for (const err of applied.errors) process.stderr.write(`rust-oracle: ${err}\n`);
   const declared = new Set(applied.declared);
   const total = results.reduce((n, r) => n + (declared.has(r.id) ? 0 : r.differences.length), 0);
   const known = results.reduce((n, r) => n + (r.known?.length ?? 0), 0);
-  const report = { cases: results.length, differences: total, declared: applied.declared.length, known, results };
+  const report = {
+    cases: results.length,
+    differences: total,
+    declared: applied.declared.length,
+    known,
+    results,
+  };
   const reportPath = flagValue(argv, "--report");
   if (reportPath) writeFileSync(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   process.stdout.write(
@@ -1350,8 +1484,9 @@ if (isMain(import.meta.url)) {
   exitOnHelp(process.argv.slice(2), USAGE);
   const argv = process.argv.slice(2);
   // #1944: heavy local job; its cargo and oracle children nest under this lock. A small `--only`
-  // run (#2019) skips it.
+  // run (#2019) skips it, but every run takes the worktree's own lock.
+  const run = () => withWorktreeLock(() => main(argv));
   process.exitCode = isSmallRun(argv)
-    ? main(argv)
-    : await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, () => main(argv));
+    ? await run()
+    : await withHeavyLock({ cwd: REPO_ROOT, job: "oracle:rust" }, run);
 }

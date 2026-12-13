@@ -63,6 +63,24 @@ describe("acquireHeavyLock", () => {
     expect(readdirSync(join(repo, ".git")).filter((name) => name.startsWith("navori"))).toEqual([]);
   });
 
+  it("with `file`, uses that lock alone: a held machine-wide lock does not block it", async () => {
+    plant(body(process.pid));
+    const own = join(repo, "own.lock");
+    const got = await acquireHeavyLock({
+      cwd: repo,
+      job: "oracle:rust",
+      env: env(),
+      file: own,
+      wait: noWait,
+    });
+    if (got.kind !== "held") throw new Error(got.kind);
+    expect(JSON.parse(readFileSync(own, "utf8"))).toMatchObject({ pid: process.pid });
+    got.release();
+    expect(existsSync(own)).toBe(false);
+    // The machine-wide lock is untouched.
+    expect(readFileSync(lock(), "utf8")).toBe(body(process.pid));
+  });
+
   it("names a live holder to the wait hook and takes the lock once freed", async () => {
     plant(body(process.pid));
     const seen: HeavyHolder[] = [];

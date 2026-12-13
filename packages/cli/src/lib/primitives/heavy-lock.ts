@@ -59,6 +59,12 @@ export interface HeavyLockOptions {
   wait?: (holder: HeavyHolder) => Promise<void> | void;
   /** Where the waiting line goes. Defaults to stderr. */
   log?: (line: string) => void;
+  /**
+   * Absolute path of the lock file in place of the machine-wide one in the git common dir: the
+   * same protocol scoped to whatever that path covers (e.g. one worktree's `target/`). Its
+   * directory must exist.
+   */
+  file?: string;
   /** Milliseconds clock for the still-waiting report. Defaults to `Date.now`. */
   now?: () => number;
 }
@@ -161,8 +167,8 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   const where = locate(options.cwd);
   if (!where) return { kind: "unlocked" };
   const [worktree, common] = where;
-  const lock = join(common, LOCK_FILE);
-  const tmp = join(common, `${LOCK_FILE}.${process.pid}.tmp`);
+  const lock = options.file ?? join(common, LOCK_FILE);
+  const tmp = `${lock}.${process.pid}.tmp`;
   const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const wait =
     options.wait ?? ((): Promise<void> => new Promise((done) => setTimeout(done, POLL_MS)));
