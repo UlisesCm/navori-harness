@@ -68,12 +68,24 @@ pub(crate) fn without_undeclared(args: &[OsString]) -> Option<Vec<OsString>> {
     let [first, sub, rest @ ..] = raw.as_slice() else {
         return None;
     };
+    if (*first, *sub) == ("dominio", "inject") {
+        // No declared flag: citty reads only a help request, and ignores every other token (long
+        // and short flags, `--no-*`, `--`, positionals).
+        if rest.is_empty() || rest == ["--help"] {
+            return None;
+        }
+        let help = rest.iter().any(|t| *t == "--help" || *t == "-h");
+        let mut canonical = vec![OsString::from("dominio"), OsString::from("inject")];
+        if help {
+            canonical.push(OsString::from("--help"));
+        }
+        return Some(canonical);
+    }
     let declared: &[&str] = match (*first, *sub) {
         ("tools", "notice") => &["ack", "help"],
         ("tools", "session-context") => &["notice-reserve", "help"],
         ("gate", "foreign") => &["cwd", "help"],
         ("gate", "probe") => &["index", "clean", "full", "cwd", "help"],
-        ("dominio", "inject") => &["help"],
         _ => return None,
     };
     if rest.iter().any(|t| t.starts_with("--no-") || *t == "--") {

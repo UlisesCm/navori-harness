@@ -783,3 +783,63 @@ fn gate_probe_and_foreign_ignore_undeclared_flags() -> TestResult {
     }
     Ok(())
 }
+
+/// A stop decided while planning leaves the tree byte-identical: the legacy layout is moved only
+/// after everything that can stop has been read.
+#[test]
+fn a_dominio_inject_stop_leaves_the_legacy_layout_untouched() -> TestResult {
+    let dir = repo("dominio-stop")?;
+    let home = dominio_home(&dir, true)?;
+    // A second workspace whose manifest is not UTF-8: the port cannot read it, so it stops.
+    let bad = home.join(".navori/workspaces/bad");
+    fs::create_dir_all(&bad)?;
+    fs::write(bad.join("workspace.json"), [0xff, 0xfe, 0xfd])?;
+    let before = snapshot(&dir)?;
+    let out = run_with_home(&dir, &home, &["dominio", "inject"])?;
+    assert_eq!(out.status.code(), Some(69), "{out:?}");
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("Nothing was written."),
+        "{out:?}"
+    );
+    assert_eq!(snapshot(&dir)?, before, "a stop must not move anything");
+    assert!(home.join(".navori/workspaces/acme.json").exists());
+    Ok(())
+}
+
+/// `dominio inject` prints the usage on a help request anywhere, ignores every other flag, and
+/// skips a workspace whose manifest is invalid JSON (the TS throws and the loop moves on).
+#[test]
+fn dominio_inject_reads_help_and_ignores_other_flags_and_invalid_manifests() -> TestResult {
+    let dir = repo("dominio-flags")?;
+    let home = dominio_home(&dir, false)?;
+    let broken = home.join(".navori/workspaces/broken");
+    fs::create_dir_all(&broken)?;
+    fs::write(broken.join("workspace.json"), "{nope")?;
+    let plain = run_with_home(&dir, &home, &["dominio", "inject"])?;
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let text = String::from_utf8(plain.stdout)?;
+    assert!(text.contains("Zeta"), "{text}");
+    for args in [
+        &["dominio", "inject", "-x"][..],
+        &["dominio", "inject", "--no-x"],
+        &["dominio", "inject", "--", "extra"],
+        &["dominio", "inject", "-x", "y", "--z=1"],
+    ] {
+        let out = run_with_home(&dir, &home, args)?;
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+        assert_eq!(String::from_utf8(out.stdout)?, text, "{args:?}");
+    }
+    for args in [
+        &["dominio", "inject", "-h"][..],
+        &["dominio", "inject", "--x", "--help"],
+    ] {
+        let out = run_with_home(&dir, &home, args)?;
+        assert_eq!(out.status.code(), Some(0), "{args:?}");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("USAGE"),
+            "{args:?}"
+        );
+    }
+    Ok(())
+}

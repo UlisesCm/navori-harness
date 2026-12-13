@@ -337,3 +337,32 @@ fn migrate_legacy_all_without_a_root_is_a_no_op() {
     let mut fs_ = crate::fs::RealFs::default();
     assert_eq!(super::migrate_legacy_all(&mut fs_, &env), Ok(()));
 }
+
+#[test]
+fn planning_legacy_lists_and_loads_a_legacy_manifest_without_moving_it() {
+    let manifest = "{\"name\":\"a\",\"repos\":[{\"name\":\"r\",\"path\":\"/tmp/r\"}]}";
+    let (temp, env) = legacy_home(&[("a.json", manifest)]);
+    let root = temp.path("home/.navori/workspaces");
+    // Outside planning the legacy layout is the caller's to migrate: a stop.
+    assert!(matches!(super::list(&env), Err(Stop::Delegate(_))));
+    assert!(matches!(super::load(&env, "a"), Err(Stop::Delegate(_))));
+    super::planning_legacy(|| {
+        assert_eq!(super::list(&env), Ok(vec!["a".to_owned()]));
+        assert!(matches!(super::load(&env, "a"), Ok(Some(_))));
+    });
+    assert!(root.join("a.json").exists(), "planning moves nothing");
+    assert!(!root.join("a").exists());
+    // The flag does not leak past the closure.
+    assert!(matches!(super::list(&env), Err(Stop::Delegate(_))));
+}
+
+#[test]
+fn a_manifest_with_invalid_json_is_a_throw_not_a_stop() {
+    let temp = Temp::new("invalid-json");
+    let home = temp.path("home");
+    let dir = home.join(".navori/workspaces/bad");
+    fs::create_dir_all(&dir).expect("dir");
+    fs::write(dir.join("workspace.json"), "{nope").expect("manifest");
+    let env = env_for(&home);
+    assert_eq!(super::load(&env, "bad"), Err(Stop::Throw));
+}
