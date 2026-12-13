@@ -64,3 +64,98 @@ pub fn parse_expected(text: &str) -> Option<Expected> {
     }
     Some(Expected::Free)
 }
+
+/// Whether `new RegExp(source, flags)` certainly compiles, for a `matches: /source/flags` clause.
+///
+/// Only a conservative subset is judged (plain ASCII, the escapes `\d \D \w \W \s \S \b \B` and
+/// escaped punctuation, bounded `{n,m}` repeats, no `(?` groups): there JS and Rust accept and
+/// reject the same sources, so a pattern Rust compiles compiles in JS. Anything else is `None`
+/// (the caller stops unmodeled), as is a subset pattern Rust rejects.
+#[must_use]
+pub fn matches_compiles(expected: &str) -> Option<bool> {
+    let rest = expected.strip_prefix("matches: /")?;
+    let end = rest.rfind('/')?;
+    let (source, flags) = (&rest[..end], &rest[end + 1..]);
+    if source.is_empty() || !flags.chars().all(|f| matches!(f, 'i' | 'm' | 's' | 'u')) {
+        return None;
+    }
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\\' => {
+                let next = *bytes.get(i + 1)?;
+                if !matches!(
+                    next,
+                    b'd' | b'D'
+                        | b'w'
+                        | b'W'
+                        | b's'
+                        | b'S'
+                        | b'b'
+                        | b'B'
+                        | b'.'
+                        | b'/'
+                        | b'\\'
+                        | b'('
+                        | b')'
+                        | b'['
+                        | b']'
+                        | b'{'
+                        | b'}'
+                        | b'|'
+                        | b'*'
+                        | b'+'
+                        | b'?'
+                        | b'^'
+                        | b'$'
+                        | b'-'
+                ) {
+                    return None;
+                }
+                i += 2;
+                continue;
+            }
+            b'(' if bytes.get(i + 1) == Some(&b'?') => return None,
+            b'{' => {
+                let close = source[i..].find('}')? + i;
+                let body = &source[i + 1..close];
+                let mut parts = body.splitn(2, ',');
+                let low = parts.next()?;
+                let high = parts.next();
+                let digits = |s: &str| !s.is_empty() && s.bytes().all(|d| d.is_ascii_digit());
+                if !digits(low) || high.is_some_and(|h| !h.is_empty() && !digits(h)) {
+                    return None;
+                }
+                i = close + 1;
+                continue;
+            }
+            b'}' => return None,
+            0x20..=0x7e => {}
+            _ => return None,
+        }
+        i += 1;
+    }
+    let mut builder = regex::RegexBuilder::new(source);
+    builder
+        .case_insensitive(flags.contains('i'))
+        .multi_line(flags.contains('m'))
+        .dot_matches_new_line(flags.contains('s'));
+    builder.build().ok().map(|_| true)
+}
+
+#[cfg(test)]
+mod matches_tests {
+    use super::matches_compiles;
+
+    #[test]
+    fn only_the_certain_subset_is_judged() {
+        assert_eq!(matches_compiles("matches: /a+/"), Some(true));
+        assert_eq!(matches_compiles("matches: /^ok \\d{2,3}$/i"), Some(true));
+        assert_eq!(matches_compiles("matches: /(?<n>a)/"), None);
+        assert_eq!(matches_compiles("matches: /(a/"), None);
+        assert_eq!(matches_compiles("matches: /a{/"), None);
+        assert_eq!(matches_compiles("matches: /caf\u{e9}/"), None);
+    }
+}

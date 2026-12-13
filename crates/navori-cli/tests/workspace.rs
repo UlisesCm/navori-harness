@@ -6,6 +6,11 @@
 //! `registry`) exit 1 with empty stdout and one stderr line that names the replacement, before the
 //! manifest, and touch nothing. The five ported ones run on a scratch `HOME`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -13,9 +18,6 @@ use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_navori-rust");
 type TestResult = Result<(), Box<dyn Error>>;
-
-mod support;
-use support::install_executable;
 
 /// Every path of a tree with its bytes (`None` for a directory).
 type Tree = Vec<(PathBuf, Option<Vec<u8>>)>;
@@ -25,8 +27,6 @@ struct World {
     root: PathBuf,
     home: PathBuf,
     repo: PathBuf,
-    called: PathBuf,
-    ts: PathBuf,
 }
 
 impl World {
@@ -38,20 +38,7 @@ impl World {
         let (home, repo) = (root.join("home"), root.join("repo"));
         fs::create_dir_all(&home)?;
         fs::create_dir_all(&repo)?;
-        let called = root.join("ts-called");
-        let ts = root.join("ts.sh");
-        install_executable(
-            &ts,
-            &format!("#!/bin/sh\n: > '{}'\nexit 42\n", called.display()),
-            0o755,
-        )?;
-        Ok(Self {
-            root,
-            home,
-            repo,
-            called,
-            ts,
-        })
+        Ok(Self { root, home, repo })
     }
 
     /// Runs the binary in the repo with a clean environment and no terminal.
@@ -63,7 +50,6 @@ impl World {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", &self.home)
             .env("NO_COLOR", "1")
-            .env("NAVORI_TS_CLI", &self.ts)
             .stdin(std::process::Stdio::null())
             .output()?)
     }
@@ -148,7 +134,6 @@ fn a_retired_argv_exits_one_with_one_line_and_touches_nothing() -> TestResult {
             stderr.contains(names),
             "{argv:?} must name {names}: {stderr}"
         );
-        assert!(!world.called.exists(), "{argv:?} reached the TS CLI");
     }
     assert_eq!(before, snapshot(&world.root)?, "a retired argv wrote files");
     Ok(())
@@ -180,7 +165,6 @@ fn no_argv_of_workspace_reaches_the_ts_cli() -> TestResult {
     for argv in NATIVE {
         let out = world.run(argv)?;
         assert_ne!(out.status.code(), Some(42), "{argv:?} was delegated");
-        assert!(!world.called.exists(), "{argv:?} reached the TS CLI");
     }
     Ok(())
 }
@@ -255,7 +239,6 @@ fn init_link_ls_and_render_work_end_to_end_on_a_scratch_home() -> TestResult {
         "{}",
         text(&again.stdout)
     );
-    assert!(!world.called.exists());
     Ok(())
 }
 

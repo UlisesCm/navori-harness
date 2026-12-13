@@ -1,4 +1,9 @@
 //! Host-fact cache (spec 0057 R17): replay only for an unchanged, private, fresh entry.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 use navori_cli::facts_cache::{
     FactsCache, MAX_AGE_MS, jq_init_present, key, lookup, now_ms, stamp,
 };

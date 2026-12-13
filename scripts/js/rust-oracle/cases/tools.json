@@ -36,7 +36,6 @@
     {"id":"tools:session-context-help","fixture":"tools","args":["tools","session-context","-h"],"native":true},
     {"id":"tools:notice-positional","fixture":"tools","args":["tools","notice","extra"],"native":true},
     {"id":"tools:notice-ack-inline","fixture":"tools","args":["tools","notice","--ack=engram@9.9.9"],"native":true},
-    {"id":"tools:session-context-inline","fixture":"tools","args":["tools","session-context","--notice-reserve=512"],"native":true},
-    {"id":"tools:rust-shadow-no-command-delegates","fixture":"tools","args":["tools","rust-shadow"]}
+    {"id":"tools:session-context-inline","fixture":"tools","args":["tools","session-context","--notice-reserve=512"],"native":true}
   ]
 }

@@ -339,24 +339,28 @@ fn what_the_port_does_not_reproduce_delegates_before_any_output() {
         let world = World::new(name, &config);
         let before = world.snapshot();
         let (code, out) = world.run(&flags, &mut Scripted::new(Vec::new()));
-        assert!(matches!(code, Err(Outcome::Delegate)), "{name}");
+        assert!(matches!(code, Err(Outcome::Unmodeled(_))), "{name}");
         assert!(out.log.is_empty(), "{name}: {:?}", out.log);
         assert_eq!(world.snapshot(), before, "{name}");
     }
 }
 
 #[test]
-fn a_corrupt_registry_delegates_an_apply_but_not_a_dry_run() {
+fn a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it() {
     let world = World::new("registry", CONFIG);
+    let registry = world.dir.join("home/.navori/registry.json");
     std::fs::create_dir_all(world.dir.join("home/.navori")).expect("mkdir");
-    std::fs::write(world.dir.join("home/.navori/registry.json"), "{not json").expect("registry");
-    let before = world.snapshot();
-    let (code, out) = world.run(&["--yes"], &mut Scripted::new(Vec::new()));
-    assert!(matches!(code, Err(Outcome::Delegate)));
-    assert!(out.log.is_empty());
-    assert_eq!(world.snapshot(), before);
+    std::fs::write(&registry, "{not json").expect("registry");
     let (code, _) = world.run(&["--dry-run"], &mut Scripted::new(Vec::new()));
     assert_eq!(code.expect("native"), 0);
+    assert_eq!(
+        std::fs::read_to_string(&registry).expect("read"),
+        "{not json"
+    );
+    let (code, _) = world.run(&["--yes"], &mut Scripted::new(Vec::new()));
+    assert_eq!(code.expect("native"), 0);
+    let text = std::fs::read_to_string(&registry).expect("read");
+    assert!(text.contains("\"repos\""), "{text}");
 }
 
 /// Makes `dir` read-only until dropped, so a write into it fails for real (and the world's
@@ -472,7 +476,7 @@ fn a_tree_that_changes_during_the_question_cancels_before_the_write() {
 }
 
 #[test]
-fn conflict_markers_delegate_in_every_mode() {
+fn conflict_markers_are_refused_in_every_mode() {
     let world = World::new("markers", CONFIG);
     let claude_md = world.repo.join("CLAUDE.md");
     let text = std::fs::read_to_string(&claude_md).expect("CLAUDE.md");
@@ -481,13 +485,15 @@ fn conflict_markers_delegate_in_every_mode() {
         format!("<<<<<<< HEAD\n{text}=======\nx\n>>>>>>> b\n"),
     )
     .expect("write");
+    let before = world.snapshot();
     for flags in [
         vec!["--dry-run"],
         vec!["--yes"],
         vec!["--yes", "--config-only"],
     ] {
         let (code, out) = world.run(&flags, &mut Scripted::new(Vec::new()));
-        assert!(matches!(code, Err(Outcome::Delegate)), "{flags:?}");
+        assert!(matches!(code, Err(Outcome::Exit(_))), "{flags:?}");
         assert!(out.log.is_empty());
+        assert_eq!(world.snapshot(), before, "{flags:?}");
     }
 }

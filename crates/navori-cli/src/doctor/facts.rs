@@ -67,7 +67,7 @@ use navori_core::tools::notice::Plugins;
 use super::{HooksInShell, current_uid, git_succeeds, hooks_in_shell, project_strings, text};
 use crate::cause::{Cause, CauseId, Stop};
 use crate::native_io::{member, specs_dir};
-use crate::render::{home, pending_changes};
+use crate::render::{home, pending_changes_or_unknown};
 
 /// The scan set of the report: every finding `doctorCommand.run` computes, whatever it prints.
 pub(super) struct Facts {
@@ -213,8 +213,18 @@ impl Facts {
         markers.extend(list_context_markers(root).cause(CauseId::DoctorManagedScans)?);
         let plugins = load_enabled_plugins(member(Some(&config.data), "plugins"))
             .cause(CauseId::DoctorPluginLoad)?;
-        let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, env)
-            .cause(CauseId::DoctorHealthVerdict)?;
+        // Node reads the machine `config.toml` with `smol-toml`; a file this crate's parser rejects
+        // or accepts differently is the one stop of the verdict that names a cause.
+        let verdict =
+            compute_health_verdict(root, config, &plugins, &RealRunner, env).map_err(|_| {
+                let codex = engines.iter().any(|e| e == "codex");
+                let file = navori_core::render::codex_trust::default_codex_home_config_path();
+                Stop::Unmodeled(if codex && file.is_some_and(|path| path.exists()) {
+                    CauseId::DoctorCodexHomeConfig
+                } else {
+                    CauseId::DoctorHealthVerdict
+                })
+            })?;
         let known = known_drift_sources(&plugins.loaded);
         let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION)
             .cause(CauseId::DoctorManagedScans)?;
@@ -290,7 +300,7 @@ impl Facts {
             None
         };
         let render_pending = if claude_md_exists {
-            Some(pending_changes(root, config).cause(CauseId::DoctorAssetScans)?)
+            pending_changes_or_unknown(root, config).cause(CauseId::DoctorAssetScans)?
         } else {
             None
         };

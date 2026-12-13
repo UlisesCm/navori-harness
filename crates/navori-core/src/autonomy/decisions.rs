@@ -6,6 +6,7 @@
 //! intact line each. A lock or write failure is an error: `navori merge` then refuses, because no
 //! log means no merge (spec 0073 C8).
 
+use crate::fs_write::OpenWrite as _;
 use std::fmt;
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -113,7 +114,7 @@ impl std::error::Error for DecisionError {}
 /// Any I/O failure other than the directory already existing.
 pub fn ensure_dir(dir: &Path) -> std::io::Result<()> {
     if let Some(parent) = dir.parent() {
-        std::fs::create_dir_all(parent)?;
+        crate::fs_write::create_dir_all(parent)?;
     }
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => Err(error),
@@ -140,7 +141,7 @@ fn write_line(dir: &Path, entry: &Entry) -> std::io::Result<()> {
     let mut file = OpenOptions::new()
         .append(true)
         .create(true)
-        .open(dir.join(DECISIONS_FILE))?;
+        .open_write(dir.join(DECISIONS_FILE))?;
     file.write_all(line.as_bytes())?;
     file.sync_all()
 }

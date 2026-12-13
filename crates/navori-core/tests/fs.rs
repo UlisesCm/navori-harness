@@ -2,6 +2,11 @@
 //! the modes Node leaves under umask `022` and `077`, the messages of real failures and the
 //! cleanup after an injected one.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;

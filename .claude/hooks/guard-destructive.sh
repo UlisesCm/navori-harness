@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:edd483fe59d0ae0e6a49116fa6ee807b285968ea244b14622a9193a0d76f4dd4 impl=sha256:ad363af26264547f3396ce23bf7a747aef42c7faf0b6a51f2e49bbacc3742bd8
+# navori:native-hook v=1 file=sha256:477df69c47331d045f16aa96a39ffe656bee9036ba5c954a12e8814406772926 impl=sha256:ea3faa974ad2cf2e468eb36f043be4e2cec3e54b300eb2b1e66c48238123248d
 # navori:managed start id="guard-destructive-base" hash="b0bb14dc" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start

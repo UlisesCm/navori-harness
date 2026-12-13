@@ -3,7 +3,7 @@
 //! The command asks ONE question whose answer never changes what is written, only whether, so
 //! the whole delegation boundary fits before the first byte of output: [`gather`] reads every
 //! input, plans the config write and both renders (the preview over the current config and the
-//! apply over the new one) and hands the run to the TS (`Err(Outcome::Delegate)`) for anything
+//! apply over the new one) and stops the run as unmodeled (`Err(Outcome::Unmodeled)`) for anything
 //! the port does not reproduce. After the intro only three outcomes exist that the TS does not
 //! have: no terminal at the question (`--yes` answers it), the config write failing, and the
 //! tree changing during the question (the render is planned again before the write, and a
@@ -15,6 +15,7 @@
 //! the port models (`refreshWorkspaceScopes` runs on the raw config, enabled or not; both
 //! renders cover the root and every declared workspace, `WorkspaceMode::Full`).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -220,7 +221,7 @@ fn has_workspaces(raw: &JsObject) -> bool {
     reason = "one function per phase of `refresh`, input by input in the TS order"
 )]
 fn gather(args: RefreshArgs, entry: &Command, host: &Host) -> Result<Prepared, Outcome> {
-    let delegate = || Outcome::Delegate;
+    let delegate = || Outcome::Unmodeled(CauseId::Refresh);
     if !Report::from_env().unicode {
         return Err(delegate());
     }
@@ -260,9 +261,12 @@ fn gather(args: RefreshArgs, entry: &Command, host: &Host) -> Result<Prepared, O
             return Err(delegate());
         }
     }
-    // As `init`: markers are the TS's in every mode.
-    if !conflict_markers::scan(&args.cwd, &configured_engines(&config.data)).is_empty() {
-        return Err(delegate());
+    // As `init`: markers are refused (#1660) in every mode, before anything is written.
+    let conflicts = conflict_markers::scan(&args.cwd, &configured_engines(&config.data));
+    if !conflicts.is_empty() {
+        return Err(crate::render::refuse_conflicts(
+            "refresh", &config, false, &conflicts,
+        ));
     }
     let detected = detect_project(&args.cwd, &RealRunner, &host.env).map_err(|_| delegate())?;
     let workspaces = if has_workspaces(&raw) {
@@ -512,7 +516,7 @@ fn execute(
     ask: &mut dyn Ask,
     sink: &mut dyn Sink,
 ) -> Result<u8, Outcome> {
-    let args = parse_args(argv, entry, base).ok_or(Outcome::Delegate)?;
+    let args = parse_args(argv, entry, base).ok_or(Outcome::Unmodeled(CauseId::Refresh))?;
     match gather(args, entry, host)? {
         Prepared::Stop(text) => {
             Printer {
@@ -531,7 +535,7 @@ fn execute(
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Refresh);
     };
     match execute(
         call.args,

@@ -57,8 +57,8 @@ pub struct CodexModelResolution {
 }
 
 /// The resolution is left to the TS: the family is `constructor` (`CODEX_FAMILY_FALLBACK[value]`
-/// reads a function from `Object.prototype`), or the catalog exists but [`js_json::parse`] does
-/// not read it, which covers invalid JSON and the JSON it does not model.
+/// reads a function from `Object.prototype`), or the catalog is valid JSON that
+/// [`js_json::parse`] does not model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelDelegate;
 
@@ -98,7 +98,13 @@ pub fn read_codex_catalog_slugs(catalog: Option<&Path>) -> Result<Vec<String>, M
     let Some(bytes) = catalog.and_then(|path| std::fs::read(path).ok()) else {
         return Ok(Vec::new());
     };
-    let root = js_json::parse(&String::from_utf8_lossy(&bytes)).ok_or(ModelDelegate)?;
+    // `JSON.parse` failing is caught by the TS (no slugs); only JSON this parser cannot model is
+    // the TS's to read.
+    let root = match js_json::parse_checked(&String::from_utf8_lossy(&bytes)) {
+        Ok(root) => root,
+        Err(js_json::ParseFailure::Invalid(_)) => return Ok(Vec::new()),
+        Err(js_json::ParseFailure::Unmodeled) => return Err(ModelDelegate),
+    };
     let JsValue::Object(root) = root else {
         return Ok(Vec::new());
     };

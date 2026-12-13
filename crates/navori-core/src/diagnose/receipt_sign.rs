@@ -9,6 +9,7 @@
 //! rename. The early `mkdir` of the state directory is done like the TS does it, before any
 //! other check, so a delegation after it leaves nothing the TS would not leave.
 
+use crate::fs_write::OpenWrite as _;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
@@ -365,14 +366,15 @@ fn write_receipt(root: &StateRoot, text: &str) -> Step<()> {
     let mut file = OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(temp_path)
+        .open_write(temp_path)
         .map_err(|e| message(&e, Syscall::Open, None))?;
     file.write_all(text.as_bytes())
         .map_err(|e| message(&e, Syscall::Write, None))?;
     drop(file);
     artifact_path(root, &name).map_err(refusal)?;
     artifact_path(root, "receipt.txt").map_err(refusal)?;
-    fs::rename(temp_path, dest_path).map_err(|e| message(&e, Syscall::Rename, Some(dest_path)))
+    crate::fs_write::rename(temp_path, dest_path)
+        .map_err(|e| message(&e, Syscall::Rename, Some(dest_path)))
 }
 
 fn sign(options: &SignOptions<'_>) -> Step<ReceiptResult> {

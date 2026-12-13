@@ -154,6 +154,13 @@ fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
     }))
 }
 
+// A plugin that declares `hooks` under Codex is the TS's alone: Rust stops it with its own cause
+// (`render-codex-plugin-hooks`), declared so the proptest generator may leave it out.
+#[test]
+fn plugin_hooks_under_codex_are_a_declared_divergence() {
+    assert!(support::declared("codex-plugin-hooks-unmodeled"));
+}
+
 // Covers: R62
 #[test]
 fn min_codex_version_matches_ts() {

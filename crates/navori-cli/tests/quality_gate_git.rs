@@ -3,6 +3,11 @@
 //! and the native host, over real git repositories. `quality_gate.rs` of navori-hooks stubs git.
 //! The rendered copies set `navori_native_fast=1`, so the gate step itself is always skipped.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::Write;

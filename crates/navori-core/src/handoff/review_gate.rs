@@ -10,6 +10,7 @@
 //! is this call's own file, nothing else was written, so it is removed and the TS reserves it
 //! again. After the chain has run, every refusal is native.
 
+use crate::fs_write::OpenWrite as _;
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -208,7 +209,7 @@ fn reserve(ready: &Ready) -> Result<(), String> {
         .write(true)
         .create_new(true)
         .mode(0o644)
-        .open(&ready.path)
+        .open_write(&ready.path)
         .map(drop)
         .map_err(|e| node_message(&e, Syscall::Open, Path::new(&ready.path), None))
 }
@@ -278,7 +279,7 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
         GateOutcome::Done(done) => done,
         GateOutcome::Delegate(_) => {
             // Nothing but the empty reservation exists: take it back so the TS can reserve it.
-            let _ = std::fs::remove_file(&ready.path);
+            let _ = crate::fs_write::remove_file(&ready.path);
             return Reviewed::Delegate;
         }
     };

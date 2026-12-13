@@ -19,6 +19,7 @@
 //! validation message) and is not written. Without a terminal a question exits 1 naming the flag that avoids it, `--yes`
 //! included for the confirmation, as 0067 R4; `harness.scout` has no flag and says so.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -62,7 +63,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Configure);
     };
     let colors = crate::clack::stdout_colors();
     match execute(
@@ -144,8 +145,14 @@ fn load(root: &Path, as_given: &str, choices: &[(String, JsValue)]) -> Result<Lo
     let bytes = std::fs::read(&config_path).map_err(|_| ToTs)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| ToTs)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let Some(JsValue::Object(raw)) = js_json::parse(text) else {
-        return Err(ToTs);
+    let raw = match js_json::parse(text) {
+        Some(JsValue::Object(raw)) => raw,
+        // An array, string, number or boolean: `raw.name` is `undefined` and
+        // `migrateRetiredConfigKeys` finds no record, so the plan is clean and nothing is written.
+        Some(JsValue::Array(_) | JsValue::String(_) | JsValue::Number(_) | JsValue::Bool(_)) => {
+            JsObject::new()
+        }
+        _ => return Err(ToTs),
     };
     let name = match raw.get("name") {
         Some(JsValue::String(name)) => name.to_rust().ok_or(ToTs)?,
@@ -210,6 +217,32 @@ fn choices_from_flags(args: &ConfigureArgs) -> Vec<(String, JsValue)> {
         }
     }
     choices
+}
+
+/// Whether the config at `cwd` parses in JS but not here because of a `__proto__` key.
+fn has_proto_key(cwd: &Path) -> bool {
+    let Ok(bytes) = std::fs::read(cwd.join("navori.config.json")) else {
+        return false;
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    text.contains("__proto__")
+        && js_json::parse_checked(text) == Err(js_json::ParseFailure::Unmodeled)
+}
+
+/// Whether any repo of the registry has a config with a `__proto__` key (the `--all` sweep reads
+/// them all, and must stop before it writes the first).
+fn any_registered_proto_key(base: &Path, host: &Host) -> bool {
+    let Some(home) = host.home.as_deref() else {
+        return false;
+    };
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let Ok(entries) = RepoRegistry::new(home, &env).read() else {
+        return false;
+    };
+    entries
+        .iter()
+        .any(|entry| has_proto_key(&resolve(base, Path::new(&entry.path))))
 }
 
 /// `rawConfigLang(cwd)`: `JSON.parse` of the file with no BOM strip, `resolveLang` of `language`;
@@ -280,7 +313,7 @@ pub(super) fn execute(
     ask: &mut dyn Ask,
     host: &Host,
 ) -> Result<Output, Outcome> {
-    let delegate = || Err(Outcome::Delegate);
+    let delegate = || Err(Outcome::Unmodeled(CauseId::Configure));
     let Some(args) = parse_args(argv, entry, base) else {
         return delegate();
     };
@@ -297,6 +330,10 @@ pub(super) fn execute(
             ..Output::default()
         });
     }
+    // Before any output or write: this repo's config, or (with `--all`) any registered repo's.
+    if has_proto_key(&args.cwd) || (args.all && any_registered_proto_key(base, host)) {
+        return Err(Outcome::Unmodeled(CauseId::ConfigureProtoKey));
+    }
     let Ok(lang) = raw_lang(&args.cwd) else {
         return delegate();
     };
@@ -310,7 +347,7 @@ pub(super) fn execute(
     } else {
         single(&args, &ctx, ask, host)
     };
-    result.map_err(|ToTs| Outcome::Delegate)
+    result.map_err(|ToTs| Outcome::Unmodeled(CauseId::Configure))
 }
 
 struct Ctx {

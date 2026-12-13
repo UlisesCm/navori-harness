@@ -401,9 +401,9 @@ pub fn known_drift_sources(loaded: &[LoadedPlugin]) -> Vec<String> {
 /// skipped, as render skips it).
 ///
 /// # Errors
-/// A workspace path that is absolute or not UTF-8 (`join` and `Path::join` differ there), or
-/// that exists as something other than a directory (the TS render refuses it, so its counts are
-/// unknown there).
+/// A workspace path that is absolute or not UTF-8 (`join` and `Path::join` differ there). One
+/// that exists as a regular file stays in the list: the scans read nothing under it, as the TS
+/// scans do (only the render refuses it, see [`render_refuses_workspaces`]).
 pub fn existing_workspaces(
     cwd: &Path,
     config: &JsValue,
@@ -415,13 +415,19 @@ pub fn existing_workspaces(
         }
         let dir = cwd.join(&workspace.path);
         if dir.exists() {
-            if !dir.is_dir() {
-                return Err(Unmodeled);
-            }
             out.push((workspace.path, dir));
         }
     }
     Ok(out)
+}
+
+/// Whether an enabled workspace path exists as something other than a directory: the TS render
+/// refuses it (`runRender` throws), so `computeRenderPending` is `null` there.
+pub fn render_refuses_workspaces(cwd: &Path, config: &JsValue) -> bool {
+    enabled_workspaces(config).iter().any(|workspace| {
+        let dir = cwd.join(&workspace.path);
+        dir.exists() && !dir.is_dir()
+    })
 }
 
 /// `rel(path)` of the scans: the path under a workspace names the workspace first.

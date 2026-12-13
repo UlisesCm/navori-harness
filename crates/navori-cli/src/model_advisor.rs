@@ -14,10 +14,10 @@ use navori_hooks::runner::{Engine, Evaluation, Failure};
 use navori_hooks::shell::capture::CaptureContext;
 use navori_hooks::shell::prepare::{self, Limits, Request};
 
+use crate::engine_root;
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, shell_pwd};
-use crate::journal;
 use crate::quality_gate::on_path;
 
 const ENGINES: &[Engine] = &[Engine::Claude, Engine::Codex];
@@ -58,8 +58,8 @@ impl Host for SystemHost<'_> {
         if self.shadow {
             return Ok(());
         }
-        fs::create_dir_all(self.path(dir)).map_err(|e| thrown(&e))?;
-        fs::write(self.path(path), content).map_err(|e| thrown(&e))
+        navori_core::fs_write::create_dir_all(self.path(dir)).map_err(|e| thrown(&e))?;
+        navori_core::fs_write::write(self.path(path), content).map_err(|e| thrown(&e))
     }
 
     fn sentinel(&self, dir: &str, name: Option<&str>) -> Result<(), Failure> {
@@ -70,13 +70,14 @@ impl Host for SystemHost<'_> {
             if Some(other) == name {
                 continue;
             }
-            match fs::remove_file(self.path(&format!("{dir}/{other}"))) {
+            match navori_core::fs_write::remove_file(self.path(&format!("{dir}/{other}"))) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(thrown(&e)),
                 _ => {}
             }
         }
         if let Some(name) = name {
-            fs::write(self.path(&format!("{dir}/{name}")), "").map_err(|e| thrown(&e))?;
+            navori_core::fs_write::write(self.path(&format!("{dir}/{name}")), "")
+                .map_err(|e| thrown(&e))?;
         }
         Ok(())
     }
@@ -125,7 +126,7 @@ pub fn prepare<'a>(
         source: CONTRACT,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;

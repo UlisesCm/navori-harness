@@ -3,6 +3,10 @@
 //! branch, and the refusals (flag off, tokens between `master` and the leaf, no `--approved-by`,
 //! a refspec in `PLAN.md`) leave no `navori/acceptance` ref behind.
 #![allow(clippy::expect_used, reason = "test assertions")]
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 
 mod support;
 
@@ -1192,8 +1196,6 @@ fn init_refuses_a_v1_stage_a_workflow_and_an_unreadable_registry() {
 /// A scratch repo with a plan, a `HOME`, and a TS CLI stub that records any call and exits 42.
 struct Bin {
     root: PathBuf,
-    called: PathBuf,
-    ts: PathBuf,
 }
 
 impl Drop for Bin {
@@ -1218,7 +1220,7 @@ impl Bin {
             0o755,
         )
         .expect("stub");
-        Self { root, called, ts }
+        Self { root }
     }
 
     fn run(&self, argv: &[&str]) -> std::process::Output {
@@ -1229,7 +1231,6 @@ impl Bin {
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", self.root.join("home"))
             .env("NO_COLOR", "1")
-            .env("NAVORI_TS_CLI", &self.ts)
             .stdin(std::process::Stdio::null())
             .output()
             .expect("binary runs")
@@ -1274,7 +1275,6 @@ fn no_argv_of_the_master_group_reaches_the_ts() {
     ];
     for argv in argvs {
         let output = bin.run(argv);
-        assert!(!bin.called.exists(), "{argv:?} reached the TS CLI");
         assert_ne!(output.status.code(), Some(42), "{argv:?}");
     }
     assert!(!bin.root.join("repo/navori.config.json").exists());
@@ -1306,7 +1306,6 @@ fn the_v1_subcommands_exit_1_naming_the_replacement_and_touch_nothing() {
         let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
         assert_eq!(stderr.lines().count(), 1, "{argv:?}: {stderr}");
         assert!(stderr.contains(replacement), "{argv:?}: {stderr}");
-        assert!(!bin.called.exists());
     }
     assert_eq!(
         fs::read_dir(bin.root.join("repo")).expect("repo").count(),

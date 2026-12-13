@@ -1,4 +1,13 @@
-//! `navori-rust`: parser, native command table and delegation to the TS CLI.
+//! `navori-rust`: parser and native command table; what it does not model stops unmodeled (69/72).
+
+// Test code builds its fixtures with `std::fs` directly; only shipped code goes through `fs_write`.
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )
+)]
 
 pub mod add;
 pub mod adopt;
@@ -13,12 +22,13 @@ pub mod codex;
 pub mod codex_approval;
 pub mod commands;
 pub mod configure;
-pub mod delegate;
 pub mod director;
 pub mod doctor;
 pub mod dominio;
 pub mod dominio_inject;
+pub mod engine_root;
 pub mod facts_cache;
+pub(crate) mod fallback;
 pub mod gate;
 pub mod gate_foreign;
 pub mod gate_probe;
@@ -30,13 +40,13 @@ pub mod hook_facts;
 pub mod implementer_no_markdown_hook;
 pub mod init;
 pub(crate) mod init_wizard;
-pub mod journal;
 pub(crate) mod js_path;
 pub mod master;
 pub mod merge;
 pub mod migrations;
 pub mod model_advisor;
 pub(crate) mod native_io;
+pub(crate) mod native_surface;
 pub mod notices;
 pub mod parser;
 pub mod pii_egress_guard_hook;
@@ -66,6 +76,7 @@ pub mod status;
 pub mod subagent_stop;
 pub mod sync;
 pub mod tools;
+pub mod unmodeled;
 pub mod update;
 pub mod workspace;
 
@@ -89,9 +100,6 @@ pub struct NativeCall<'a> {
 pub enum Outcome {
     /// It ran; the process exits with this code.
     Exit(ExitCode),
-    /// The invocation is outside the native subset: the TS runs it. Returned only before any
-    /// output or effect (R39).
-    Delegate,
     /// A protective, user-facing refusal: stderr names the cause and the fix, the exit is the
     /// domain's. Returned only before any output or effect.
     Refused(cause::Refusal),
@@ -100,9 +108,9 @@ pub enum Outcome {
     Unmodeled(cause::CauseId),
 }
 
-/// An argv-level result: `None` hands the invocation to the TS before any output (D3).
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+/// An argv-level result of a migrated command: `None` is the unmodeled stop `id`.
+pub(crate) fn outcome_or(code: Option<ExitCode>, id: cause::CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 /// A natively implemented command. Listing one here is not enough to run it: the manifest must
@@ -435,6 +443,10 @@ pub const NATIVE: &[NativeCommand] = &[
         run: remove::run,
     },
     NativeCommand {
+        path: &["configure"],
+        run: configure::run_group,
+    },
+    NativeCommand {
         path: &["configure", "quality-gate"],
         run: configure::run_quality_gate,
     },
@@ -574,28 +586,23 @@ pub fn dispatch<'m>(
     Some((native, entry))
 }
 
-/// Prints a stop on stderr and exits with its code.
-fn stop_exit(stop: &cause::Stop) -> ExitCode {
-    eprint!("{}", stop.stderr());
-    ExitCode::from(stop.code())
+/// Prints a stop on stderr and exits with its code; an unmodeled one goes through the one exit
+/// function ([`unmodeled::exit`]: 69 before any write, 72 after).
+pub(crate) fn stop_exit(command: &str, stop: &cause::Stop) -> ExitCode {
+    match stop {
+        cause::Stop::Unmodeled(id) => unmodeled::exit(command, *id),
+        cause::Stop::Refused(_) => {
+            eprint!("{}", stop.stderr());
+            ExitCode::from(stop.code())
+        }
+    }
 }
 
 /// Entry point shared by the binary and the tests.
 #[must_use]
 pub fn run(args: &[OsString]) -> ExitCode {
-    let looped = delegate::is_loop(
-        std::env::var_os(delegate::DELEGATED_VAR).as_deref(),
-        std::process::id(),
-    );
-    if looped {
-        eprintln!(
-            "navori-rust: delegation loop: {} points back to navori-rust (pid {})",
-            delegate::TS_CLI_VAR,
-            std::process::id()
-        );
-        return ExitCode::from(delegate::EXIT_LOOP);
-    }
-    // Internal hooks never delegate, but still obey the global same-process loop guard.
+    // The TS is gone: `NAVORI_TS_CLI` selects nothing and is ignored silently, because the test
+    // tooling exports it (the frozen TS of the oracle) around every binary it runs.
     if args.first().is_some_and(|arg| arg == "hook") {
         return hook::run(&args[1..]);
     }
@@ -630,31 +637,65 @@ pub fn run(args: &[OsString]) -> ExitCode {
         return code;
     }
     notices::before_command(args);
-    dispatch_or_delegate(args)
+    dispatch_or_stop(args)
 }
 
-/// Runs `args` natively when the manifest selects a native command, else hands them to the TS.
-/// [`run`] without its guards and notices: `update` runs `refresh` through it, in the same
-/// process, as the TS runs it in-process.
-pub(crate) fn dispatch_or_delegate(args: &[OsString]) -> ExitCode {
+/// How a dispatch ended, before anything is printed for a stop.
+pub(crate) enum Dispatched {
+    /// A native command ran; the process exits with this code.
+    Done(ExitCode),
+    /// A native command stopped: `command` is the selected entry's path.
+    Stopped {
+        /// The command path, space-joined.
+        command: String,
+        /// Why it stopped.
+        stop: cause::Stop,
+    },
+}
+
+/// Selects and runs the native command for `args`, if any.
+pub(crate) fn dispatch_native(args: &[OsString]) -> Dispatched {
     let manifest = match Manifest::embedded() {
         Ok(manifest) => manifest,
         Err(error) => {
             eprintln!("navori-rust: invalid embedded manifest: {error}");
-            return ExitCode::FAILURE;
+            return Dispatched::Done(ExitCode::FAILURE);
         }
     };
+    if let Some(answer) = fallback::pre(args) {
+        return answer;
+    }
+    if let Some(normalized) = fallback::without_undeclared(args) {
+        return dispatch_native(&normalized);
+    }
     let invocation = parser::parse(args);
     if let Some((native, entry)) = dispatch(&manifest, &invocation) {
+        let command = entry.path.join(" ");
         match (native.run)(&NativeCall { args, entry }) {
-            Outcome::Exit(code) => return code,
-            Outcome::Refused(refusal) => return stop_exit(&cause::Stop::Refused(refusal)),
-            Outcome::Unmodeled(id) => return stop_exit(&cause::Stop::Unmodeled(id)),
-            Outcome::Delegate => {}
+            Outcome::Exit(code) => return Dispatched::Done(code),
+            Outcome::Refused(refusal) => {
+                return Dispatched::Stopped {
+                    command,
+                    stop: cause::Stop::Refused(refusal),
+                };
+            }
+            Outcome::Unmodeled(id) => {
+                return Dispatched::Stopped {
+                    command,
+                    stop: cause::Stop::Unmodeled(id),
+                };
+            }
         }
     }
-    let subcommand = args
-        .first()
-        .map_or_else(|| "(none)".to_owned(), |a| a.to_string_lossy().into_owned());
-    delegate::run(args, &subcommand)
+    // An argv the manifest does not select: citty's answer, or an unmodeled stop (see `fallback`).
+    fallback::answer(args)
+}
+
+/// Runs `args` natively; what no native command takes stops unmodeled. [`run`] without its guards
+/// and notices.
+pub(crate) fn dispatch_or_stop(args: &[OsString]) -> ExitCode {
+    match dispatch_native(args) {
+        Dispatched::Done(code) => code,
+        Dispatched::Stopped { command, stop } => stop_exit(&command, &stop),
+    }
 }

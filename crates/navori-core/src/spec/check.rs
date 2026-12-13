@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::classify::{Classification, Shape, Thresholds, classify};
 use super::tasks::{Format, ParsedTasks, Task};
-use super::text::utf16_prefix;
+use super::text::utf16_prefix_lossy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -36,6 +36,8 @@ pub struct Finding {
 /// A `SpecCheck`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpecCheck {
+    /// An excerpt cut a surrogate pair: text prints U+FFFD there, JSON would print `\ud83d`.
+    pub lone_surrogate: bool,
     pub format: Format,
     pub ok: bool,
     pub findings: Vec<Finding>,
@@ -86,6 +88,7 @@ pub fn check(
     use Severity::{Error, Warning};
     let classification = classify(parsed, thresholds);
     let mut findings = Findings(Vec::new());
+    let mut lone_surrogate = false;
 
     if parsed.format == Format::Legacy {
         for warning in &classification.warnings {
@@ -99,6 +102,7 @@ pub fn check(
         }
         return Ok(SpecCheck {
             format: parsed.format,
+            lone_surrogate: false,
             ok: true,
             findings: findings.0,
             classification,
@@ -312,7 +316,8 @@ pub fn check(
         );
     }
     for item in &parsed.malformed {
-        let excerpt = utf16_prefix(&item.text, 60).ok_or(LoneSurrogate)?;
+        let (excerpt, cut) = utf16_prefix_lossy(&item.text, 60);
+        lone_surrogate |= cut;
         findings.add(
             "task-malformed",
             Error,
@@ -365,6 +370,7 @@ pub fn check(
     let ok = !findings.0.iter().any(|f| f.severity == Error);
     Ok(SpecCheck {
         format: parsed.format,
+        lone_surrogate,
         ok,
         findings: findings.0,
         classification,

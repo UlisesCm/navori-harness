@@ -2,6 +2,11 @@
 //! branch warning, `git log --oneline -15`, overflow notice) between the rendered shell copy and
 //! the native host, over real git repositories. `session_start.rs` of navori-hooks stubs git.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::Write;

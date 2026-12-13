@@ -2,6 +2,11 @@
 //! binary, with a recorded `gh` on `PATH`, a local bare origin, a consenting main checkout, a linked
 //! worktree and, where a terminal is needed, a pseudo-terminal from `script(1)`.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::io::{Read as _, Write as _};

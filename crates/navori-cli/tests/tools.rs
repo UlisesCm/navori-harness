@@ -3,6 +3,11 @@
 //! flag and the token written to `attempts.json`. It opens no sockets: its only network path is the
 //! `curl` of `PATH`, here a fake that records its argv and fails, so `latest.json` stays absent.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -165,7 +170,6 @@ fn el_worker_de_versiones_es_el_binario_nativo_y_solo_alcanza_la_red_por_el_curl
             )
             .env("HOME", dir.join("home"))
             // Any delegation would fail loudly: these calls must stay native.
-            .env("NAVORI_TS_CLI", "/nonexistent/index.js")
             .envs(case.env.iter().copied())
             .output()?;
         let record = dir.join("curl-argv");
@@ -205,5 +209,55 @@ fn el_worker_de_versiones_es_el_binario_nativo_y_solo_alcanza_la_red_por_el_curl
         fs::remove_dir_all(&dir)?;
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+    Ok(())
+}
+
+// Divergence: tools-rust-shadow-retired
+#[test]
+fn the_tools_usage_no_longer_lists_the_retired_rust_shadow() -> TestResult {
+    for args in [&["tools"][..], &["tools", "--help"], &["tools", "nope"]] {
+        let output = Command::new(BIN)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .args(args)
+            .output()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("notice|session-context"),
+            "{args:?}: {stdout}"
+        );
+        assert!(!stdout.contains("rust-shadow"), "{args:?}: {stdout}");
+    }
+    let unknown = Command::new(BIN)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["tools", "rust-shadow"])
+        .output()?;
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&unknown.stderr).contains("Unknown command"));
+    Ok(())
+}
+
+/// citty ignores a long flag the command does not declare (and the value it takes), so
+/// `tools notice --json x` is the plain `tools notice`, not an unmodeled stop.
+#[test]
+fn tools_commands_ignore_undeclared_long_flags_like_citty() -> TestResult {
+    let dir = scratch("undeclared-flags")?;
+    for args in [
+        &["tools", "notice", "--json"][..],
+        &["tools", "notice", "--json", "x"],
+        &["tools", "notice", "--json=x"],
+        &["tools", "session-context", "--nope"],
+    ] {
+        let output = Command::new(BIN)
+            .current_dir(&dir)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", &dir)
+            .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
+            .args(args)
+            .output()?;
+        assert_ne!(output.status.code(), Some(69), "{args:?}: {output:?}");
+    }
     Ok(())
 }

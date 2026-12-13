@@ -1,5 +1,10 @@
 //! `navori self-link` on the native binary: it reports, writes nothing and never reaches the TS.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::process::Command;
@@ -29,7 +34,6 @@ fn self_link_rerun_reports_and_writes_nothing_and_never_delegates() -> TestResul
     let output = Command::new(BIN)
         .arg("self-link")
         .current_dir(&dir)
-        .env("NAVORI_TS_CLI", &ts)
         .output()?;
 
     assert_eq!(output.status.code(), Some(0), "{output:?}");

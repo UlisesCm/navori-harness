@@ -360,6 +360,64 @@ pub fn validate_request_path(
     Some(None)
 }
 
+/// The `path: message` issues zod 4 reports for `ImplHandoffSchema.safeParse(raw)`, in its order;
+/// empty when it accepts. `None` for a failure this port does not describe.
+#[must_use]
+pub fn parse_issues(raw: &JsValue) -> Option<Vec<String>> {
+    use crate::zod_lite::{Schema, issues, optional, required};
+    let text = || Schema::Str { non_empty: true };
+    let strings = || Schema::Array(Box::new(Schema::Str { non_empty: false }));
+    let schema = Schema::Object(vec![
+        required("feature", text()),
+        required("status", Schema::Enum(&["DONE", "BLOCKED"])),
+        required("worktree", text()),
+        required("branch", text()),
+        required("commits", strings()),
+        required("filesTouched", strings()),
+        required(
+            "verification",
+            Schema::Object(vec![
+                required("command", text()),
+                required(
+                    "exitCode",
+                    Schema::Int {
+                        min: None,
+                        max: None,
+                        positive: false,
+                    },
+                ),
+                required("summary", text()),
+            ]),
+        ),
+        required(
+            "markdownRequests",
+            Schema::Array(Box::new(Schema::Object(vec![
+                required("path", text()),
+                required("intent", text()),
+                required("evidence", text()),
+            ]))),
+        ),
+        optional("rootCause", Schema::Str { non_empty: false }),
+        optional("blockers", strings()),
+        optional(
+            "head",
+            Schema::Regex {
+                message: "head must be a 40-hex git sha",
+                valid: is_git_sha,
+            },
+        ),
+        optional("acceptance", Schema::Array(Box::new(Schema::Unknown))),
+        optional(
+            "doubts",
+            Schema::Array(Box::new(Schema::Object(vec![
+                required("file", text()),
+                required("reason", text()),
+            ]))),
+        ),
+    ]);
+    issues(&schema, raw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

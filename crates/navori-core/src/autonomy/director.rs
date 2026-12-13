@@ -9,6 +9,7 @@
 //!
 //! This is a seatbelt: a session that exports the director's session id passes.
 
+use crate::fs_write::OpenWrite as _;
 use std::fmt;
 use std::path::Path;
 use std::str::FromStr as _;
@@ -357,15 +358,17 @@ pub fn validate_log(
 /// # Errors
 /// [`LeaseError::Store`] when the store cannot be locked or the file cannot be removed.
 pub fn release(dir: &Path) -> Result<bool, LeaseError> {
-    locked(dir, LockOptions::default(), || {
-        match std::fs::remove_file(dir.join(LEASE_FILE)) {
+    locked(
+        dir,
+        LockOptions::default(),
+        || match crate::fs_write::remove_file(dir.join(LEASE_FILE)) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(LeaseError::Store(format!(
                 "cannot remove the director lease: {error}"
             ))),
-        }
-    })
+        },
+    )
     .map_err(|error| store_error(&error))?
 }
 
@@ -644,7 +647,7 @@ pub fn queue_add(
         return Err(QueueError::Recommend(new.recommend.to_owned()));
     }
     locked(dir, LockOptions::default(), || {
-        std::fs::create_dir_all(dir.join(QUEUE_DIR))
+        crate::fs_write::create_dir_all(dir.join(QUEUE_DIR))
             .map_err(|error| QueueError::Store(format!("cannot create the queue: {error}")))?;
         let next = queue_ids(dir)?
             .iter()
@@ -1324,7 +1327,7 @@ pub fn report(
     if body.len() > MAX_BODY {
         return Err(ChannelError::TooLong);
     }
-    std::fs::create_dir_all(&dir).map_err(|error| ChannelError::Io(error.to_string()))?;
+    crate::fs_write::create_dir_all(&dir).map_err(|error| ChannelError::Io(error.to_string()))?;
     let text = serde_json::to_string_pretty(&json!({
         "v": 1,
         "at": now.to_string(),
@@ -1347,7 +1350,7 @@ pub fn report(
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&path)
+            .open_write(&path)
         {
             Ok(mut file) => {
                 file.write_all(format!("{text}\n").as_bytes())
@@ -1440,12 +1443,13 @@ fn take_inbox_locked(dir: &Path) -> Result<Vec<Message>, ChannelError> {
     let mut delivered = Vec::with_capacity(messages.len());
     if !paths.is_empty() {
         let archive = dir.join("read");
-        std::fs::create_dir_all(&archive).map_err(|error| ChannelError::Io(error.to_string()))?;
+        crate::fs_write::create_dir_all(&archive)
+            .map_err(|error| ChannelError::Io(error.to_string()))?;
         for (path, message) in paths.iter().zip(messages) {
             let Some(file) = path.file_name() else {
                 continue;
             };
-            match std::fs::rename(path, archive.join(file)) {
+            match crate::fs_write::rename(path, archive.join(file)) {
                 Ok(()) => delivered.push(message),
                 // Someone else already moved it: they delivered it.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}

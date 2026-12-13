@@ -229,18 +229,19 @@ pub(crate) fn missing_feature(def: &CommandDef, parent: Parent<'_>) -> Output {
 /// `receipt`.
 #[must_use]
 pub fn run_receipt(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(group(call.args, &["receipt"], &RECEIPT, ROOT))
+    crate::outcome_or(
+        group(call.args, &["receipt"], &RECEIPT, ROOT),
+        crate::cause::CauseId::ReceiptUsage,
+    )
 }
 
 /// `receipt review`.
 #[must_use]
 pub fn run_review(call: &NativeCall<'_>) -> Outcome {
-    crate::outcome(group(
-        call.args,
-        &["receipt", "review"],
-        &REVIEW,
-        RECEIPT_PARENT,
-    ))
+    crate::outcome_or(
+        group(call.args, &["receipt", "review"], &REVIEW, RECEIPT_PARENT),
+        crate::cause::CauseId::ReceiptUsage,
+    )
 }
 
 /// A group command alone, with `--help`, or with an unknown subcommand; a known subcommand is its

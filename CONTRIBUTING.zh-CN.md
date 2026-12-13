@@ -122,34 +122,27 @@ node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target
 ## Rust 迁移分支（`navori-rust` 本地）
 
 这些说明来自 `migration/rust` 上的共存阶段（[spec 0057](specs/0057-migracion-rust/requirements.md)）。
-自切换（spec 0062 T10）起，`dev` 包含 Rust workspace，不再有单独的迁移分支；关于委托、原生命令和钩子的说明仍然描述该二进制程序。
+自切换（spec 0062 T10）起，`dev` 包含 Rust workspace，不再有单独的迁移分支；关于原生命令和钩子的说明仍然描述该二进制程序，且不再有任何命令委托给 TS CLI。
 
 - **从检出安装：** `cargo install --path crates/navori-cli --locked` 会安装 `navori-rust`，即钩子开头脚本查找的
   二进制程序；`navori-rust --version` 报告 `Cargo.toml` 中 workspace 的版本。
-- **委托：** 未列入 `crates/ported.json` 的子命令交给 TS CLI（依次为 `NAVORI_TS_CLI`、本检出的
-  `packages/cli/dist`、`PATH` 中的 `navori`）。请先运行 `bun run build`。
+- **委托：** 安装了二进制的地方没有委托。二进制未建模的情形以退出码 69 结束，消息指明命令和原因（`Nothing was written`）；可能已写入时退出码为 72。`NAVORI_TS_CLI` 被静默忽略。
 - **原生命令：** `render` 在无 workspace、且 `engines` 为 `claude`、`codex`、`agents-md`、`cursor`、
   `copilot` 与 `pi` 的非空子集的根目录中以原生方式运行，支持 `--cwd`、
   `--dry-run`、`--json`、`--apply` 与 `--force`，且仅在无颜色时（stdout 不是 TTY、未设置 `FORCE_COLOR`，且
-  `CI` 仅与 `NO_COLOR` 同时出现）；其他情况在输出前委托。使用 Codex 或 Pi 时，`project.localSkills`、
-  声明了 `hooks` 的插件，以及磁盘上并非 navori 原样拥有的插件脚本也会委托。若 `~/.navori/registry.json` 以其他名称
-  列出该仓库，apply 也会委托。其来源行显示 `core: (embedded)`，原生命令在 spec 0060 之前不显示更新提示。
+  `CI` 仅与 `NO_COLOR` 同时出现）；其他情况在输出前以退出码 69 结束。使用 Codex 或 Pi 时，`project.localSkills`、
+  声明了 `hooks` 的插件，以及磁盘上并非 navori 原样拥有的插件脚本也会以退出码 69 结束。若 `~/.navori/registry.json` 以其他名称
+  列出该仓库，apply 也会以退出码 69 结束。其来源行显示 `core: (embedded)`，原生命令在 spec 0060 之前不显示更新提示。
 - **`adopt`** 以原生方式运行，支持 `--apply` 与 `--cwd`（一个位置参数路径、有效配置或无配置、可用的
   备份根目录，且无颜色）。
 - **`sync`** 仅在不会提示时以原生方式运行：带有 `--apply`、`--yes`、`--dry-run`、`--json`、
   `--accept-new`、`--keep-mine` 或 `--accept-new-files` 之一（条目的 `requires`）。`--interactive` 与
-  `--workspace` 会委托；当 `--accept-new-files --apply` 接受某个文案类 engine 的文件时（TS 在此会抛出
-  异常）也会委托。**`remove <plugin>`** 仅在带 `--yes` 时以原生方式运行。两者覆盖的 engine 与
+  `--workspace` 以退出码 69 结束；当 `--accept-new-files --apply` 接受某个文案类 engine 的文件时（TS 在此会抛出
+  异常）也会以退出码 69 结束。**`remove <plugin>`** 仅在带 `--yes` 时以原生方式运行。两者覆盖的 engine 与
   `render` 相同。
 - **原生 hook：** `ported.json` 中的 hook 仅在 `PATH` 中有 `navori-rust` 时以原生方式运行；否则运行
   渲染出的 shell。`NAVORI_HOOK_IMPL=shell` 强制使用 shell，`NAVORI_HOOK_IMPL=rust` 强制原生评估，
-  无法评估时直接失败而不是回退。影子观测记录在 `.navori/state/rust-shadow/`
-  （`navori tools rust-shadow report`）。每次调用记录一条 `begin` 和一条带比较标志的 `complete`；
-  仅在出现分歧时附加 `shellCode`/`nativeCode`。hook 的 payload、stdout 和 stderr 从不保存，因此
-  journal 本身无法诊断真实分歧：replay 和 fuzz 使用合成输入，要复现真实分歧需在 journal 之外手动
-  捕获 payload。若报告显示 `legacyPayloadRows` > 0，用
-  `rm <checkout>/.navori/state/rust-shadow/*.jsonl` 删除仍带 payload 的旧 journal。
-  这也会删除已累积的影子证据（readiness），并重新开始 D9 的观测窗口。
+  无法评估时直接失败而不是回退。shadow 日志已不存在：`tools rust-shadow` 与 `.navori/state/rust-shadow/` 均已移除。只有 `autonomy-guard` 仍在 shadow 中运行：由 shell 主体裁决，且不记录任何内容。钩子采用失败关闭：未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问，其他情况以退出码 2 阻止（建议性钩子为 1）。
 - **重新生成 Pi 扩展资源：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
   写出 `.pi/extensions/navori.ts`，该资源派生自编译后的 TS CLI。当 TS 的 Pi 扩展变化时
   （`packages/cli/src/engines/pi/`，合并 `dev` 时也一样），运行

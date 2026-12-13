@@ -13,6 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use crate::cause::CauseId;
 use lexopt::Arg;
 use navori_core::gate::run::{GateDone, GateKind, GateOutcome, GateRun, run_gate};
 use navori_core::handoff::review_edit_binding::Host;
@@ -111,9 +112,12 @@ fn kind_of(args: &[OsString]) -> Option<GateKind> {
     }
 }
 
-/// Runs `args` (`gate fast|full …`), or hands them to the TS.
+/// Runs `args` (`gate fast|full …`), or stops with the cause that this version cannot answer.
 pub fn run(call: &crate::NativeCall<'_>) -> crate::Outcome {
-    crate::outcome(run_args(call.args))
+    match run_args(call.args) {
+        Ok(code) => crate::Outcome::Exit(code),
+        Err(id) => crate::Outcome::Unmodeled(id),
+    }
 }
 
 fn exit(code: i32) -> ExitCode {
@@ -140,13 +144,13 @@ fn print(done: &GateDone) {
     }
 }
 
-fn run_args(args: &[OsString]) -> Option<ExitCode> {
-    let kind = kind_of(args)?;
-    let options = parse(args.get(2..)?)?;
-    let process_cwd = std::env::current_dir().ok()?;
+fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
+    let kind = kind_of(args).ok_or(CauseId::GateArgs)?;
+    let options = args.get(2..).and_then(parse).ok_or(CauseId::GateArgs)?;
+    let process_cwd = std::env::current_dir().map_err(|_| CauseId::GateRun)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     if options.review() {
-        return run_review(kind, &options, &process_cwd, &env);
+        return run_review(kind, &options, &process_cwd, &env).ok_or(CauseId::GateReview);
     }
     let cwd = options
         .cwd
@@ -162,10 +166,10 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         lock: LockOptions::default(),
     };
     match run_gate(&request) {
-        GateOutcome::Delegate(_) => None,
+        GateOutcome::Delegate(_) => Err(CauseId::GateRun),
         GateOutcome::Done(done) => {
             print(&done);
-            Some(exit(done.exit_code))
+            Ok(exit(done.exit_code))
         }
     }
 }
@@ -347,6 +351,6 @@ mod tests {
         ] {
             assert_eq!(kind_of(&argv(other)), None, "{other:?}");
         }
-        assert!(run_args(&argv(&["gate", "probe"])).is_none());
+        assert!(run_args(&argv(&["gate", "probe"])).is_err());
     }
 }

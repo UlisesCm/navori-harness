@@ -5,8 +5,12 @@
 //! test-only: the TS does not read it). `npm` and `npx` are scripts on a minimal `PATH` that
 //! record their argv, directory and `NAVORI_UPDATE_REEXEC`. `refresh`
 //! without an install runs natively in this process (spec 0068), so those tests assert its output
-//! and what it left on disk. The decoy TS CLI (`NAVORI_TS_CLI`) records its argv as well: a call
-//! to it there would be a delegation.
+//! and what it left on disk.
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -145,7 +149,6 @@ impl World {
             .env("PATH", path)
             .env("HOME", self.root.join("home"))
             .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
-            .env("NAVORI_TS_CLI", self.root.join("decoy.sh"))
             .env("CALL_LOG", &self.log)
             .env("NAVORI_NPM_REGISTRY", registry)
             .env("NO_COLOR", "1");
@@ -330,28 +333,19 @@ fn the_exit_code_of_refresh_is_the_commands_own() -> TestResult {
 
 // Covers: R5
 #[test]
-fn a_refresh_that_delegates_gets_the_flags_and_its_exit_code_is_the_commands_own() -> TestResult {
-    let w = World::new("refresh-delegates", CONFIG_EN, None)?;
-    // Conflict markers: `refresh` hands over to the TS in every mode.
-    fs::write(
-        w.repo.join("CLAUDE.md"),
-        "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n",
-    )?;
+fn a_refresh_that_stops_unmodeled_after_the_install_step_exits_72() -> TestResult {
+    // A BOM before the config: `refresh` stops in every mode (its raw `JSON.parse` does not strip
+    // it); update is past its install step, so 72.
+    let w = World::new("refresh-delegates", &format!("\u{feff}{CONFIG_EN}"), None)?;
     let registry = Registry::version(CURRENT)?;
     let run = w.run(
         &["update", "--yes", "--dry-run", "--config-only"],
         &registry.url,
         &[("TS_EXIT", "7")],
     )?;
-    assert_eq!(run.code, 7, "{}", run.stdout);
+    assert_eq!(run.code, 72, "{}", run.stdout);
     assert!(!run.stdout.contains("navori refresh"), "{}", run.stdout);
-    assert_eq!(
-        w.calls(),
-        [format!(
-            "decoy.sh refresh --cwd {0} --yes --dry-run --config-only | cwd={0} reexec=",
-            w.cwd_arg()
-        )]
-    );
+    assert!(w.calls().is_empty(), "the TS was reached: {:?}", w.calls());
     Ok(())
 }
 
@@ -716,20 +710,23 @@ fn a_directory_that_does_not_exist_reports_in_the_default_language_and_refresh_f
 
 // Covers: R5
 #[test]
-fn a_positional_or_an_unknown_flag_goes_to_the_ts_before_any_output() -> TestResult {
+fn update_help_is_citty_usage_and_never_reaches_the_ts_or_the_registry() -> TestResult {
     let w = World::new("delegates", CONFIG_EN, None)?;
     let registry = Registry::version(CURRENT)?;
-    for args in [
-        &["update", "extra"][..],
-        &["update", "--help"],
-        &["update", "--yes=1"],
-    ] {
+    for args in [&["update", "--help"][..], &["update", "-h"]] {
         let run = w.run(args, &registry.url, &[])?;
-        // The decoy TS answers: its own marker and no registry query by this binary.
-        assert!(run.stdout.is_empty(), "{args:?}: {}", run.stdout);
+        assert_eq!(run.code, 0, "{args:?}");
+        assert!(
+            run.stdout.contains("navori update [OPTIONS]"),
+            "{args:?}: {}",
+            run.stdout
+        );
     }
     assert_eq!(registry.hits(), 0);
-    assert_eq!(w.calls().len(), 3, "{:?}", w.calls());
-    assert!(w.calls().iter().all(|c| c.starts_with("decoy.sh update")));
+    assert!(
+        w.calls().iter().all(|c| c.starts_with("decoy.sh update")),
+        "{:?}",
+        w.calls()
+    );
     Ok(())
 }

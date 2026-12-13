@@ -204,7 +204,7 @@ fn repo_registry_uncovered_locale_delegates_before_writing() {
 }
 
 #[test]
-fn repo_registry_unreadable_or_misshaped_registry_delegates_never_empty() {
+fn repo_registry_corrupt_or_misshaped_registry_is_empty_like_the_ts() {
     let env = no_env();
     for text in [
         "not json",
@@ -216,12 +216,13 @@ fn repo_registry_unreadable_or_misshaped_registry_delegates_never_empty() {
     ] {
         let home = Home::new(Some(text));
         let registry = RepoRegistry::new(&home.0, &env);
-        assert_eq!(
-            registry.prune(),
-            Err(Delegate("registry shape not modeled")),
+        assert_eq!(registry.read(), Ok(Vec::new()), "{text}");
+        let pruned = registry.prune().expect("prune");
+        assert!(
+            pruned.kept.is_empty() && pruned.removed.is_empty(),
             "{text}"
         );
-        assert_eq!(home.text(), text, "{text}");
+        assert_eq!(home.text(), text, "pruning nothing writes nothing: {text}");
     }
     // A directory where the file should be cannot be read at all.
     let home = Home::new(None);
@@ -347,18 +348,20 @@ fn register_adds_updates_and_leaves_an_unchanged_entry_alone() {
 }
 
 #[test]
-fn plan_register_delegates_on_a_corrupt_registry_and_never_writes() {
+fn a_corrupt_registry_is_planned_empty_and_register_overwrites_it() {
     let home = Home::new(Some("{not json"));
     let repo = home.repo("r", true);
     let env = no_env();
     let registry = RepoRegistry::new(&home.0, &env);
-    assert!(registry.plan_register(&repo, "r").is_err());
-    assert_eq!(home.text(), "{not json");
+    assert_eq!(registry.plan_register(&repo, "r"), Ok(Register::Added));
+    assert_eq!(home.text(), "{not json", "the plan writes nothing");
+    assert_eq!(registry.register(&repo, "r"), Ok(Register::Added));
+    assert!(home.text().contains("\"name\": \"r\""), "{}", home.text());
 }
 
 #[test]
 fn a_register_that_fails_after_a_good_plan_is_silent_for_the_caller() {
-    // `registerRepoSafe`: the plan passed, then the registry went bad; `register` errs and the
+    // `registerRepoSafe`: the plan passed, then the registry became unreadable; `register` errs and the
     // caller ignores it, so init still exits 0 without a line.
     let home = Home::new(None);
     let repo = home.repo("r", true);
@@ -366,6 +369,6 @@ fn a_register_that_fails_after_a_good_plan_is_silent_for_the_caller() {
     let registry = RepoRegistry::new(&home.0, &env);
     assert_eq!(registry.plan_register(&repo, "r"), Ok(Register::Added));
     fs::create_dir_all(home.0.join(".navori")).expect("dir");
-    fs::write(home.registry(), "{not json").expect("corrupt");
+    fs::create_dir_all(home.registry()).expect("a directory where the file was");
     assert!(registry.register(&repo, "r").is_err());
 }

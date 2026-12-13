@@ -17,7 +17,7 @@ use crate::handoff::ownership::read_ownership;
 use crate::handoff::review::parse_sidecar;
 use crate::handoff::review_evidence::{EvidenceOptions, correlate_review};
 use crate::js_json::{JsObject, JsValue};
-use crate::plan::check::schema;
+use crate::plan::check::{Parsed, parse_workplan};
 use crate::plan::evidence::{
     Current, EvidenceVerdict, FingerprintOptions, Git, ValidateInput, fingerprint_tree, read_head,
     validate_evidence,
@@ -206,9 +206,19 @@ impl Pass<'_> {
                 .ok()
                 .and_then(|b| String::from_utf8(b).ok())
                 .ok_or(Stop::Unmodeled)?;
-            let raw = crate::js_json::parse(&text).ok_or(Stop::Unmodeled)?;
-            // `schema` also refuses a `source` projection, which is never judged here.
-            let plan = schema(&raw).ok_or(Stop::Unmodeled)?;
+            let Some(raw) = crate::js_json::parse(&text) else {
+                // `JSON.parse` throws: its message is the reason, when Rust can name it.
+                return match crate::v8_json::error_message(&text) {
+                    Some(message) => Err(Stop::Thrown(message)),
+                    None => Err(Stop::Unmodeled),
+                };
+            };
+            // A `source` projection is never judged here.
+            let plan = match parse_workplan(&raw) {
+                Parsed::Valid(plan) => plan,
+                Parsed::Rejected => return thrown("invalid workplan binding"),
+                Parsed::Unmodeled => return Err(Stop::Unmodeled),
+            };
             if *name != format!("workplan_{}.json", plan.feature) {
                 return thrown("invalid workplan binding");
             }
