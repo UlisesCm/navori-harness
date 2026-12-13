@@ -29,7 +29,11 @@ interface Preservation {
     notes?: string[];
   }) => string[];
   parseNameStatus: (output: string) => { modified: string[]; deleted: string[] };
-  retiredOracleViolations: (entries: unknown[], liveIds: Set<string> | null) => string[];
+  retiredOracleViolations: (
+    entries: unknown[],
+    liveIds: Set<string> | null,
+    surfaceIds?: Set<string> | null,
+  ) => string[];
   baseSuiteLists: (readBase: (path: string) => string | null) => string[] | null;
   compareLiteralBaseline: (input: {
     baseline: { positive?: unknown[]; negative?: unknown[] };
@@ -390,6 +394,17 @@ describe("check-test-preservation", () => {
 });
 
 describe("retiredOracleCases", () => {
+  it("rejects a retired surface: id that is not a case of the surface golden", () => {
+    const entry = (id: string) => ({ id, disposition: "unmodeled-stop", reason: "rejected" });
+    const golden = new Set(["surface:no-such-command"]);
+    expect(retiredOracleViolations([entry("surface:no-such-command")], null, golden)).toEqual([]);
+    expect(retiredOracleViolations([entry("surface:no-such-comand")], null, golden)).toEqual([
+      "retiredOracleCases[0]: surface:no-such-comand is not a case of the CLI surface golden",
+    ]);
+    // other ids are not checked against the golden
+    expect(retiredOracleViolations([entry("plan:x")], null, golden)).toEqual([]);
+  });
+
   it("wants an id, a disposition and a reason, and no retired id left in the cases", () => {
     const ok = { id: "a:b", disposition: "unmodeled-stop", reason: "the TS rejected it" };
     expect(retiredOracleViolations([ok], new Set(["other"]))).toEqual([]);
