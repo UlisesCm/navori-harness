@@ -64,6 +64,9 @@ causes! {
     /// The health verdict stopped: a Codex scan that cannot be read, a plugin that declares hooks,
     /// a machine `config.toml` the two TOML parsers might read differently, unreadable settings.
     DoctorHealthVerdict => "doctor-health-verdict",
+    /// `doctor` over a Codex home `config.toml` that this crate's TOML parser and the TS's may read
+    /// differently (invalid, or valid for one only). Not modeled on purpose.
+    DoctorCodexHomeConfig => "doctor-codex-home-config",
     /// The managed-block scans (markers, drift, order, malformed markers).
     DoctorManagedScans => "doctor-managed-scans",
     /// The per-repo scans of `doctor_local` (agents, retired assets, mcp, monorepo, presets).
@@ -215,7 +218,7 @@ causes! {
     /// `status` with an argv or repo this version does not read.
     Status => "status",
     /// `status` over a Codex home `config.toml` that this crate's TOML parser and the TS's may read
-    /// differently (invalid, or valid for one only). Stops for P9 to decide.
+    /// differently (invalid, or valid for one only). Not modeled on purpose.
     StatusCodexHomeConfig => "status-codex-home-config",
     /// `director` reached through its group node with a subcommand whose own entry is missing.
     DirectorGroup => "director-group",
@@ -261,6 +264,9 @@ impl CauseId {
             Self::RenderCodexPluginHooks => Some("codex: plugin hooks are not supported yet"),
             Self::RenderCodexPluginScript => {
                 Some("codex: a plugin script that navori does not own is not supported yet")
+            }
+            Self::DoctorCodexHomeConfig | Self::StatusCodexHomeConfig => {
+                Some("codex: an invalid ~/.codex/config.toml is not supported yet")
             }
             _ => None,
         }
@@ -410,6 +416,7 @@ mod tests {
                 "doctor-master-registry",
                 "doctor-plugin-load",
                 "doctor-health-verdict",
+                "doctor-codex-home-config",
                 "doctor-managed-scans",
                 "doctor-local-scans",
                 "doctor-machine-scans",

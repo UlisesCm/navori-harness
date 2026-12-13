@@ -87,6 +87,11 @@ use crate::native_io::{Output, member, read_config};
 use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
 
+thread_local! {
+    /// The cause of a text stop that names one more precise than [`CauseId::DoctorText`].
+    static TEXT_CAUSE: std::cell::Cell<Option<CauseId>> = const { std::cell::Cell::new(None) };
+}
+
 mod facts;
 mod json;
 use facts::{Extras, Facts};
@@ -163,7 +168,7 @@ fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
     } else {
         doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let mut out = native.ok_or(CauseId::DoctorText)?;
+    let mut out = native.ok_or_else(|| TEXT_CAUSE.take().unwrap_or(CauseId::DoctorText))?;
     out.stdout = paint(&out.stdout, stdout_colors());
     Ok(out.emit())
 }
@@ -651,7 +656,12 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             clack.out.code = stop.code().into();
             return Some(clack.out);
         }
-        Err(Stop::Unmodeled(_)) => return None,
+        Err(Stop::Unmodeled(cause)) => {
+            if cause == CauseId::DoctorCodexHomeConfig {
+                TEXT_CAUSE.set(Some(cause));
+            }
+            return None;
+        }
     };
     let td = Doctor(report.lang);
     let lang = report.lang;

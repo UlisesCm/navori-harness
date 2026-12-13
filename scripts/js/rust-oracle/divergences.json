@@ -367,7 +367,7 @@
     "reason": "navori scan orders the monorepo workspaces by path with an approximation of ICU root (base letters, then accent, then case, lower case first, then UTF-16 code units; Latin-1 and Latin Extended-A letters, no locale tailoring). Under a default locale with its own tailoring (Danish treats aa as after z) the pinned TS orders by that locale and Rust does not; the rest of the tool does not reproduce the tailorings either.",
     "kind": "cli",
     "cases": {
-      "scan:unmodeled-locale-delegates": "sha256:9db5f1be682dfcbe659ebd5fb4fbb6288ff648e7f355d0776409859dce5287db"
+      "scan:unmodeled-locale": "sha256:9db5f1be682dfcbe659ebd5fb4fbb6288ff648e7f355d0776409859dce5287db"
     },
     "rustTests": [
       "crates/navori-core/tests/collate_approximate.rs::the_locale_tailoring_is_not_reproduced"
@@ -660,6 +660,23 @@
     "rustTests": [
       "crates/navori-cli/tests/delegation.rs::init_over_conflict_markers_is_refused_untouched",
       "crates/navori-cli/tests/delegation.rs::refresh_over_conflict_markers_is_refused_untouched"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "codex-home-config-unmodeled",
+    "ref": "spec 0059",
+    "introducedBy": "6413d4a7c5030ddb285123c59c56782ba0947af2",
+    "reason": "doctor and status over a machine ~/.codex/config.toml that the two TOML parsers may read differently (invalid, or valid for only one of them) are not modeled: Rust stops with exit 69 and says 'codex: an invalid ~/.codex/config.toml is not supported yet' (causes doctor-codex-home-config, status-codex-home-config) before any output; the pinned TS reports. No repo checked uses codex.",
+    "kind": "cli",
+    "cases": {
+      "doctor:codex-home-config-invalid": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
+      "doctor:codex-home-config-leap-second": "sha256:19e6a62da676b5b08ea62d33a34fc345cbf2ab7f3f882b84dbbe224146e633b9",
+      "status:codex-home-config-invalid": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174",
+      "status:codex-home-config-leap-second": "sha256:963b8f8e3b604219db9c8d309375d1feb1ed50b80f900a7917b53f96363f1174"
+    },
+    "rustTests": [
+      "crates/navori-cli/src/unmodeled.rs::an_invalid_codex_home_config_says_what_is_not_supported"
     ],
     "rustOnly": true
   }

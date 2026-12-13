@@ -133,7 +133,7 @@
       "note": "two workspaces whose paths are outside the modelled collation: Rust hands the run to the TS"
     },
     {
-      "id": "scan:unmodeled-locale-delegates",
+      "id": "scan:unmodeled-locale",
       "fixture": "monorepo",
       "files": {
         "apps/aa/package.json": "{\"name\":\"aa\"}\n",

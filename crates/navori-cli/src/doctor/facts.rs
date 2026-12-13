@@ -213,8 +213,18 @@ impl Facts {
         markers.extend(list_context_markers(root).cause(CauseId::DoctorManagedScans)?);
         let plugins = load_enabled_plugins(member(Some(&config.data), "plugins"))
             .cause(CauseId::DoctorPluginLoad)?;
-        let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, env)
-            .cause(CauseId::DoctorHealthVerdict)?;
+        // Node reads the machine `config.toml` with `smol-toml`; a file this crate's parser rejects
+        // or accepts differently is the one stop of the verdict that names a cause.
+        let verdict =
+            compute_health_verdict(root, config, &plugins, &RealRunner, env).map_err(|_| {
+                let codex = engines.iter().any(|e| e == "codex");
+                let file = navori_core::render::codex_trust::default_codex_home_config_path();
+                Stop::Unmodeled(if codex && file.is_some_and(|path| path.exists()) {
+                    CauseId::DoctorCodexHomeConfig
+                } else {
+                    CauseId::DoctorHealthVerdict
+                })
+            })?;
         let known = known_drift_sources(&plugins.loaded);
         let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION)
             .cause(CauseId::DoctorManagedScans)?;

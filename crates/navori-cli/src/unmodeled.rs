@@ -149,6 +149,22 @@ mod tests {
         );
     }
 
+    // Divergence: codex-home-config-unmodeled
+    #[test]
+    fn an_invalid_codex_home_config_says_what_is_not_supported() {
+        for (command, id) in [
+            ("doctor", CauseId::DoctorCodexHomeConfig),
+            ("status", CauseId::StatusCodexHomeConfig),
+        ] {
+            let text = message(command, id, false);
+            assert!(
+                text.contains("codex: an invalid ~/.codex/config.toml is not supported yet"),
+                "{text}"
+            );
+            assert!(text.contains("Nothing was written."), "{text}");
+        }
+    }
+
     #[test]
     fn a_stop_after_effects_outside_fs_write_is_exit_72() {
         // `update` installs through a child process before it re-enters refresh: the flag is down
