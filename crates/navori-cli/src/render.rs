@@ -428,6 +428,7 @@ pub(crate) fn apply_render(
     options: &RenderOptions,
     backups: &mut BackupStore,
 ) -> Result<(RenderPlan, String), String> {
+    refuse_win32_before_writing(cwd, config);
     let mut fs = RealFs::default();
     let now = local_now();
     let mut apply = Apply {
@@ -449,6 +450,19 @@ pub(crate) fn apply_render(
             Err("render: a step declined after the preview accepted it".to_owned())
         }
         Err(error) => Err(error.message()),
+    }
+}
+
+/// The win32 opt-in and Claude Code floor (Q6): every apply (`render`, `init`, `sync`, `add`,
+/// `render --all`) passes here before its first write. A refusal prints its line and exits 69, so
+/// nothing is written (`navori_core::win32_gate`).
+fn refuse_win32_before_writing(cwd: &Path, config: &Config) {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    if let Some(refusal) =
+        navori_core::win32_gate::check(config.win32(), &navori_core::process::RealRunner, &env, cwd)
+    {
+        eprintln!("{}", refusal.message());
+        std::process::exit(i32::from(crate::cause::EXIT_UNMODELED));
     }
 }
 
@@ -668,6 +682,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         let Some(home) = home() else {
             return Outcome::Unmodeled(CauseId::Render);
         };
+        refuse_win32_before_writing(&cwd, &admitted.config);
         refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();

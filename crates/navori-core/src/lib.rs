@@ -63,6 +63,7 @@ pub mod state_root;
 pub mod sync;
 pub mod tools;
 pub mod v8_json;
+pub mod win32_gate;
 pub mod workspace;
 mod zod;
 pub mod zod_lite;
