@@ -76,18 +76,13 @@ fn evaluation(verdict: Verdict, stdout: &[u8], stderr: &[u8]) -> Evaluation {
     }
 }
 
-fn assert_safe(response: &Response, engine: Engine, gating: bool) -> TestResult {
-    if engine == Engine::Claude && gating {
-        assert_eq!(response.code(), 0);
-        let output: serde_json::Value = serde_json::from_slice(response.stdout())?;
-        assert_eq!(output["hookSpecificOutput"]["hookEventName"], "PreToolUse");
-        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "ask");
-        assert!(response.stderr().is_empty());
-    } else {
-        assert_eq!(response.code(), if gating { 2 } else { 1 });
-        assert!(response.stdout().is_empty());
-        assert!(!response.stderr().is_empty());
-    }
+/// The safe failure of a payload without `permission_mode`: every engine blocks (exit 2, or 1 for
+/// an advisory hook) because no host shows an ask there. The Claude ask per mode is covered by
+/// `navori-hooks/tests/safe_failure_matrix.rs`.
+fn assert_safe(response: &Response, _engine: Engine, gating: bool) -> TestResult {
+    assert_eq!(response.code(), if gating { 2 } else { 1 });
+    assert!(response.stdout().is_empty());
+    assert!(!response.stderr().is_empty());
     Ok(())
 }
 

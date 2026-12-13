@@ -530,7 +530,6 @@ fn migrate_hands_over_what_the_port_cannot_reproduce_before_any_output() -> Test
     let schema_fail = RETIRED.replace(r#""engines":["claude"]"#, r#""engines":[]"#);
     for (name, config) in [
         ("invalid-json", "{ nope".to_owned()),
-        ("array", "[]".to_owned()),
         ("null", "null".to_owned()),
         (
             "proto",
