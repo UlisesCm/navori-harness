@@ -535,10 +535,13 @@ fn refuse_workspace(admitted: &Admitted, name: &str, error: &FilterError) -> Out
     Outcome::Exit(ExitCode::FAILURE)
 }
 
-/// The two refusals `render` answers before reading any config: a `--cwd` that does not exist
-/// (`directory-missing`) and a directory without `navori.config.json` (`config-missing`, the
-/// `reasonCode` of `runRenderCore`). Both exit 1 with the intro first in text mode, and the
-/// language is the default one (`es`) because no config was read. `None` when neither applies.
+/// The refusals `render` answers before it has a usable config: a `--cwd` that does not exist
+/// (`directory-missing`), a directory without `navori.config.json` (`config-missing`) and a
+/// config `readConfig` throws on (`config-invalid`: unreadable, not JSON, a retired key or a
+/// schema failure), the `reasonCode`s of `runRenderCore`. All exit 1 with the intro first in text
+/// mode, nothing written, and the language is the default one (`es`) because no config was read.
+/// The `config-invalid` detail is the port's own sentence, not the zod issue list (mask
+/// `config-invalid-detail`). `None` when none applies.
 fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
     let lang = navori_core::render::context::Lang::Es;
     let cwd = args.cwd.to_string_lossy();
@@ -551,7 +554,18 @@ fn refuse_missing_target(args: &RenderArgs) -> Option<Outcome> {
             format!("No navori.config.json at {config_path}"),
         )
     } else {
-        return None;
+        match std::fs::read(&config_path).map(|bytes| config::read(&bytes)) {
+            // `readConfig` throws a `ConfigError` for these; a config that is not UTF-8 is the
+            // TS decoding with replacement characters, which the port does not model.
+            Err(_)
+            | Ok(Err(
+                config::Delegate::Json | config::Delegate::RetiredKeys | config::Delegate::Schema,
+            )) => (
+                "config-invalid",
+                i18n::CodexTrust(lang).config_invalid(&config_path),
+            ),
+            Ok(_) => return None,
+        }
     };
     let stdout = if args.json {
         let mut root = js_json::JsObject::new();

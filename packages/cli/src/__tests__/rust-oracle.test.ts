@@ -714,6 +714,33 @@ describe("rust oracle", () => {
     expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
+  describe("máscara config-invalid-detail (texto de un config-invalid de render)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stdout" as const, mask: ["config-invalid-detail"] };
+    const json = (detail: string): string =>
+      `${JSON.stringify({ command: "render", ok: false, reason: "config-invalid", detail })}\n`;
+    const human = (detail: string): string => `┌  navori render\n└  ${detail}\n\n`;
+
+    it("iguala solo el detalle, en JSON y en texto, en los dos lados", () => {
+      const ts = 'Validation failed for /w/navori.config.json\n  - engines: Too small "x"';
+      const rust = "/w/navori.config.json no es una configuración válida de navori.";
+      for (const make of [json, human]) {
+        expect(oracle.maskSide(make(ts), "ts", ctx, where)).toBe(
+          oracle.maskSide(make(rust), "rust", ctx, where),
+        );
+      }
+      expect(oracle.maskSide(human(ts), "ts", ctx, where)).toContain("┌  navori render\n");
+    });
+
+    it("deja a la vista otro reason, otro orden de claves y el stderr", () => {
+      const other = `${JSON.stringify({ command: "render", ok: false, reason: "config-missing", detail: "x" })}\n`;
+      expect(oracle.maskSide(other, "ts", ctx, where)).toBe(other);
+      const swapped = `${JSON.stringify({ command: "render", reason: "config-invalid", ok: false, detail: "x" })}\n`;
+      expect(oracle.maskSide(swapped, "ts", ctx, where)).toBe(swapped);
+      expect(oracle.maskSide(json("x"), "ts", ctx, { ...where, stream: "stderr" })).toBe(json("x"));
+    });
+  });
+
   describe("máscara node-stack (pila V8 de una excepción no capturada)", () => {
     const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
     const where = { stream: "stderr" as const, mask: ["node-stack"] };

@@ -704,6 +704,47 @@ fn a_missing_config_or_directory_is_answered_not_stopped() -> TestResult {
     Ok(())
 }
 
+/// A config `readConfig` throws on (not JSON, a schema failure such as `engines: []`) is answered
+/// as `config-invalid`, exit 1, nothing written: the JSON keys and their order and the intro of
+/// the text report are the TS's; only the detail sentence is the port's own.
+#[test]
+fn an_invalid_config_is_answered_as_config_invalid_and_writes_nothing() -> TestResult {
+    for body in [
+        "{bad",
+        r#"{"name":"x","preset":"custom","engines":[]}"#,
+        r#"["not an object"]"#,
+    ] {
+        let world = LocalSkills::new("invalid-config", r#"["claude"]"#, "[]")?;
+        fs::write(world.repo.join("navori.config.json"), body)?;
+        let before = snapshot(&world.repo)?;
+        let json = world.run(&["render", "--json"])?;
+        assert_eq!(json.status.code(), Some(1), "{body}: {json:?}");
+        let text = String::from_utf8(json.stdout)?;
+        let path = world.repo.join("navori.config.json");
+        let prefix = r#"{"command":"render","ok":false,"reason":"config-invalid","detail":""#;
+        assert!(text.starts_with(prefix), "{body}: {text}");
+        assert!(
+            text.contains(&path.display().to_string()) && text.ends_with("\"}\n"),
+            "{body}: {text}"
+        );
+        for args in [
+            &["render"][..],
+            &["render", "--apply"],
+            &["render", "--apply", "--json"],
+        ] {
+            let out = world.run(args)?;
+            assert_eq!(out.status.code(), Some(1), "{body} {args:?}: {out:?}");
+        }
+        let human = String::from_utf8(world.run(&["render"])?.stdout)?;
+        assert!(
+            human.starts_with("┌  navori render\n└  "),
+            "{body}: {human}"
+        );
+        assert_eq!(snapshot(&world.repo)?, before, "{body}: tree untouched");
+    }
+    Ok(())
+}
+
 /// `preparePiEngine` refuses a Pi parent that is a symlink (dangling or not) before any engine
 /// writes: exit 1, empty stdout, the TS message on stderr, and the tree byte-identical, even
 /// with another engine in the same render.
