@@ -57,9 +57,9 @@ flowchart TD
 
     click CORE "../packages/core/core-assets" "Core 资源"
     click PRESET "../packages/core/core-assets/presets" "Presets"
-    click WS "../packages/cli/src/lib/workspace/workspace.ts" "Workspace 默认值"
-    click PROJ "../packages/cli/src/lib/config/schema.ts" "Config schema (Zod)"
-    click ENGINE "../packages/cli/src/engines" "Engine adapters"
+    click WS "../crates/navori-cli/src/workspace.rs" "Workspace 默认值"
+    click PROJ "../crates/navori-core/src/config.rs" "Config schema (serde)"
+    click ENGINE "../crates/navori-core/src/render" "Engine adapters"
 ```
 
 > **Plugins**（engram / gh / acli / tgrep / codegraph / cognitive）在 Project config 层中声明，render 会将它们与 core + preset 一起应用——见下方 pipeline。[packages/plugins/](../packages/plugins)
@@ -90,7 +90,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     CMD["navori render"]
-    READ["readConfig + Zod validate<br/>(single-pass)"]
+    READ["readConfig + serde validate<br/>(single-pass)"]
     ENG["renderClaudeEngine()"]
     P1["computeRenderPlan()<br/>CLAUDE.md (core+preset+plugins)"]
     P2["planSettings()<br/>.claude/settings.json"]
@@ -113,12 +113,12 @@ flowchart TD
     GATE -- "--apply" --> WRITE
 
     click CMD "../crates/navori-core/src/render/command.rs" "render command"
-    click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
-    click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
-    click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
-    click P2 "../packages/cli/src/engines/claude/build-settings.ts" "buildClaudeSettings"
-    click P3 "../packages/cli/src/engines/shared/render-managed-file.ts" "renderManagedFile"
-    click WRITE "../packages/cli/src/lib/primitives/atomic.ts" "writeFileAtomic"
+    click READ "../crates/navori-core/src/config.rs" "readConfig"
+    click ENG "../crates/navori-core/src/render/claude.rs" "Claude engine"
+    click P1 "../crates/navori-core/src/render/plan.rs" "computeRenderPlan"
+    click P2 "../crates/navori-core/src/render/claude_settings.rs" "buildClaudeSettings"
+    click P3 "../crates/navori-core/src/render/managed_file.rs" "renderManagedFile"
+    click WRITE "../crates/navori-core/src/atomic.rs" "writeFileAtomic"
 ```
 
 ## 3. 命令生命周期 — 如何使用
@@ -177,7 +177,7 @@ slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`�
 - **`version`** → 最近一次修改区块内容（或其 frontmatter）的 navori 版本，而不是最近一次渲染它的版本。使用更新的 CLI 对未变内容重新 render，文件会保持逐字节相同；无版本的区块才会被标记。hash（body 的 sha1）不会改变。`.claude/settings.json` 和 `.mcp.json` 中的 `$navori.version` 遵循同一规则。
 - **`harnessVersion`**（`navori.config.json` 可选的顶层键）→ 最近一次实际应用变更的 navori 版本。只有当 `render`/`sync`/`adopt --apply` 写入或删除了内容时才会写入；它不会降低。如果文件不在 navori 写入的规范 JSON 中，则会省略并发出警告。
 - **Anti-rollback (#79)** → 每个区块的最低版本 = max（marker 的 `version`、`harnessVersion`）。较旧的 CLI 会跳过（`downgrade-skipped`）它会降级的区块和 JSON；`render --force` 仅在 `settings.json`/`.mcp.json` 中覆盖此保护。整个 apply 不会被拒绝。已接受的缺口：资源从 A→B→A 时，只有在较新 CLI 应用了其他实际变更后才受保护。
-- **Marker 之外** → 属于你，不可触碰。这就是护城河：幂等重新生成而不破坏你的工作。参见 [marker.ts](../packages/cli/src/lib/render/marker.ts)。
+- **Marker 之外** → 属于你，不可触碰。这就是护城河：幂等重新生成而不破坏你的工作。参见 [markers.rs](../crates/navori-core/src/markers.rs)。
 
 ### 在 `sync` 中解决完整文件
 
@@ -189,7 +189,7 @@ slice 在 `slice/S<n>-…` 分支上构建，或在 PR 标题中标记 `[S<n>]`�
 - **`sync --json`** 添加 `acceptNewFiles`，并为每个冲突添加 `resolvable`（`bulk` | `none`），绝不会包含 `basis` 或内容。它报告解决后的状态：已解决文件会从 `conflicts[]` 和 `targets[].skipped` 移出，并进入 `written`/`backups`。
 - **`resolution` 和 `markerlessResolution`：**保留完整 marker 的文件会有 `resolution`（可批量解决）。完全没有 `navori:managed` 文本的文件（#1242 未接管的 plugin scripts、`foreign` 资源）会有 `markerlessResolution`：只能通过 `--interactive` 替换整个文件，使用新鲜 render（`existingContent` 为 null，#637），给出中性警告，默认选择“保留”，并备份到 `~/.navori/backups`（保留 30 天；`navori backup restore`）。批量 flags（`--accept-new-files`、`--yes`、`--json`、`--dry-run`）从不读取它：`resolvable` 仍为 `none`，JSON 结构不变；没有交互回答时会显示 `sync.markerlessFilesInteractiveOnly`。部分 marker 或注释中的 `navori:managed` 字样都不产生这两个字段：需手动解决、将文件移到一旁，再运行 `navori render --apply`。
 
-参见 [sync.rs](../crates/navori-core/src/sync.rs) 和 [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts)。
+参见 [sync.rs](../crates/navori-core/src/sync.rs) 和 [commit.rs](../crates/navori-core/src/commit.rs)。
 
 ## 6. Claude Code 权限模式 — 参考表
 
@@ -240,12 +240,12 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 
 ## 7. 退役插件
 
-退役插件（`RETIRED_PLUGINS`，位于 [lib/config/plugins.ts](../packages/cli/src/lib/config/plugins.ts)）不再有 manifest，因此无法重新 render 它的 scripts 来比较字节。判定来自文件本身以及仍有哪些调用方。策略位于 [engines/shared/retired-plugin-assets.ts](../packages/cli/src/engines/shared/retired-plugin-assets.ts)，由三个删除位置共用：Claude 清理、`.codex/scripts` 清理，以及 `render --prune`。只有 `retiredAssetKeepReason` 返回 `null` 时才会删除路径；否则会保留，render 会显示原因，`doctor` 也会报告。
+退役插件（`RETIRED_PLUGINS`，位于 [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)）不再有 manifest，因此无法重新 render 它的 scripts 来比较字节。判定来自文件本身以及仍有哪些调用方。策略位于 [render/retirements.rs](../crates/navori-core/src/render/retirements.rs)，由三个删除位置共用：Claude 清理、`.codex/scripts` 清理，以及 `render --prune`。只有 `retiredAssetKeepReason` 返回 `null` 时才会删除路径；否则会保留，render 会显示原因，`doctor` 也会报告。
 
 **归属。** 逐个文件评估（目录会完整遍历；任意位置出现 symlink 都会保留它）。符合以下三种情况之一时，文件归 navori 所有：
 
 - managed marker 完整（hash 已验证，未被更新版本的 navori 封存），且 managed 区块外没有内容；
-- 没有 marker，但逐字节等于 #637 之前的 render（旧版指纹，位于 [legacy-plugin-script-fingerprints.ts](../packages/cli/src/engines/shared/legacy-plugin-script-fingerprints.ts)）；
+- 没有 marker，但逐字节等于 #637 之前的 render（旧版指纹，位于 [render/plugin_scripts.rs](../crates/navori-core/src/render/plugin_scripts.rs)）；
 - 没有 marker，且注册表条目声明 `deleteForeign`（script marker 出现之前留下的残余文件，不在指纹表中）。
 
 完整 marker 的区块之外如果有内容，则会作为 `modified` 保留。
@@ -256,7 +256,7 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 - `settings-referenced`：本次 render 没有重写的、包含 hooks 的 config（被跳过的 `settings.json` 或 `config.toml`，或 `.claude/settings.local.json`）引用该 script。
 - `hook-referenced`：某个 hook source 引用了该 script。
 
-其他保留原因（`foreign`、`newer`、`modified`、`ephemeral`、`symlink`）位于 [lib/render/removable.ts](../packages/cli/src/lib/render/removable.ts) 的 `KeepReason` 中。查找方式是匹配基础文件名的子字符串，因此比较保守：注释中提到 script 也会使其保留。
+其他保留原因（`foreign`、`newer`、`modified`、`ephemeral`、`symlink`）位于 [render/removable.rs](../crates/navori-core/src/render/removable.rs) 的 `KeepReason` 中。查找方式是匹配基础文件名的子字符串，因此比较保守：注释中提到 script 也会使其保留。
 
 **读取的 hook sources。** [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts) 中的 `readHookSources` 会在每次 render 中惰性运行一次：
 
@@ -268,22 +268,22 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 
 **退役区块。** 退役插件的 managed 区块和子区块会从 `CLAUDE.md` 与 skills 文件中移除，并由守卫保护（#1273）：手动编辑的区块标记为 `retired-kept`；由更新版 navori 封存的区块标记为 `downgrade-skipped`。两者都不算冲突。
 
-**`doctor`。** [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts) 中的 `scanRetiredPluginLeftovers` 会报告 config 仍声明的退役 ID、磁盘上的退役 scripts 及其保留原因（如果下一次 `render --apply` 会删除则没有原因）、仍存在的退役区块，以及 hook sources 中的引用；当 script 不存在时设置 `scriptMissing`。这些仅是警告：不会进入 `computeHealthVerdict`，因此不会改变 `ok`、exit 2 或 `--strict`。
+**`doctor`。** [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs) 中的 `scanRetiredPluginLeftovers` 会报告 config 仍声明的退役 ID、磁盘上的退役 scripts 及其保留原因（如果下一次 `render --apply` 会删除则没有原因）、仍存在的退役区块，以及 hook sources 中的引用；当 script 不存在时设置 `scriptMissing`。这些仅是警告：不会进入 `computeHealthVerdict`，因此不会改变 `ok`、exit 2 或 `--strict`。
 
 ## 关键文件
 
 | 组件 | 文件 |
 |---|---|
-| Config + schema (Zod) | [lib/config/schema.ts](../packages/cli/src/lib/config/schema.ts) · [lib/config/config.ts](../packages/cli/src/lib/config/config.ts) |
-| Render plan (CLAUDE.md) | [lib/render-plan.ts](../packages/cli/src/lib/render/render-plan.ts) |
-| Managed markers (inject/diff/hash) | [lib/marker.ts](../packages/cli/src/lib/render/marker.ts) |
-| Claude engine | [engines/claude/index.ts](../packages/cli/src/engines/claude/index.ts) |
-| Settings deep merge | [engines/claude/build-settings.ts](../packages/cli/src/engines/claude/build-settings.ts) |
-| Agent/skill/hook render | [engines/shared/render-managed-file.ts](../packages/cli/src/engines/shared/render-managed-file.ts) |
-| Presets / Plugins | [lib/presets.ts](../packages/cli/src/lib/config/presets.ts) · [lib/plugins.ts](../packages/cli/src/lib/config/plugins.ts) |
-| Health check (doctor/status) | [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts) |
-| Stack detection | [lib/diagnose/detect.ts](../packages/cli/src/lib/diagnose/detect.ts) |
-| Commands | [src/commands/](../packages/cli/src/commands) |
+| Config + schema (serde) | [config.rs](../crates/navori-core/src/config.rs) |
+| Render plan (CLAUDE.md) | [render/plan.rs](../crates/navori-core/src/render/plan.rs) |
+| Managed markers (inject/diff/hash) | [markers.rs](../crates/navori-core/src/markers.rs) |
+| Claude engine | [render/claude.rs](../crates/navori-core/src/render/claude.rs) |
+| Settings deep merge | [render/claude_settings.rs](../crates/navori-core/src/render/claude_settings.rs) |
+| Agent/skill/hook render | [render/managed_file.rs](../crates/navori-core/src/render/managed_file.rs) |
+| Presets / Plugins | [render/presets.rs](../crates/navori-core/src/render/presets.rs) · [render/plugins.rs](../crates/navori-core/src/render/plugins.rs) |
+| Health check (doctor/status) | [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs) |
+| Stack detection | [diagnose/detect.rs](../crates/navori-core/src/diagnose/detect.rs) |
+| Commands | [navori-cli/src/](../crates/navori-cli/src) |
 | Bundled assets | [core-assets/](../packages/core/core-assets) · [plugins/](../packages/plugins) |
 
 > 生成 v0.2 的 release plan 位于

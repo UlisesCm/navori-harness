@@ -68,9 +68,9 @@ flowchart TD
 
     click CORE "../packages/core/core-assets" "Core assets"
     click PRESET "../packages/core/core-assets/presets" "Presets"
-    click WS "../packages/cli/src/lib/workspace/workspace.ts" "Workspace defaults"
-    click PROJ "../packages/cli/src/lib/config/schema.ts" "Config schema (Zod)"
-    click ENGINE "../packages/cli/src/engines" "Engine adapters"
+    click WS "../crates/navori-cli/src/workspace.rs" "Workspace defaults"
+    click PROJ "../crates/navori-core/src/config.rs" "Config schema (serde)"
+    click ENGINE "../crates/navori-core/src/render" "Engine adapters"
 ```
 
 > **Plugins** (engram / gh / acli / tgrep / codegraph / cognitive) are declared in Project config
@@ -102,7 +102,7 @@ Operational warnings when using `root`:
 ```mermaid
 flowchart TD
     CMD["navori render"]
-    READ["readConfig + Zod validate<br/>(single-pass)"]
+    READ["readConfig + serde validate<br/>(single-pass)"]
     ENG["renderClaudeEngine()"]
     P1["computeRenderPlan()<br/>CLAUDE.md (core+preset+plugins)"]
     P2["planSettings()<br/>.claude/settings.json"]
@@ -125,12 +125,12 @@ flowchart TD
     GATE -- "--apply" --> WRITE
 
     click CMD "../crates/navori-core/src/render/command.rs" "render command"
-    click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
-    click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
-    click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
-    click P2 "../packages/cli/src/engines/claude/build-settings.ts" "buildClaudeSettings"
-    click P3 "../packages/cli/src/engines/shared/render-managed-file.ts" "renderManagedFile"
-    click WRITE "../packages/cli/src/lib/primitives/atomic.ts" "writeFileAtomic"
+    click READ "../crates/navori-core/src/config.rs" "readConfig"
+    click ENG "../crates/navori-core/src/render/claude.rs" "Claude engine"
+    click P1 "../crates/navori-core/src/render/plan.rs" "computeRenderPlan"
+    click P2 "../crates/navori-core/src/render/claude_settings.rs" "buildClaudeSettings"
+    click P3 "../crates/navori-core/src/render/managed_file.rs" "renderManagedFile"
+    click WRITE "../crates/navori-core/src/atomic.rs" "writeFileAtomic"
 ```
 
 ## 3. Command lifecycle — how you use it
@@ -189,7 +189,7 @@ The whole model revolves around markers in generated files. Regeneration is idem
 - **`version`** is the navori version that last changed the block's content (or frontmatter), not the version that last rendered it. Re-rendering unchanged content with a newer CLI leaves the file byte-identical; unversioned blocks are stamped. The hash (sha1 of the body) does not change. `$navori.version` in `.claude/settings.json` and `.mcp.json` follows the same rule.
 - **`harnessVersion`** (optional top-level key in `navori.config.json`) is the last navori version that applied a real change. It is written only by `render`/`sync`/`adopt --apply` when something was written or deleted; it never decreases, and is omitted with a warning if the file is not in the canonical JSON written by navori.
 - **Anti-rollback (#79)** — per-block floor = max(`version` marker, `harnessVersion`). An older CLI skips (`downgrade-skipped`) blocks and JSON it would downgrade; `render --force` only overrides this in `settings.json`/`.mcp.json`. The full apply is not rejected. Accepted gap: an asset that goes A→B→A is protected only if the newer CLI applied another real change.
-- **Outside the markers** — yours, untouched. That is the moat: idempotent regeneration without destroying your work. See [marker.ts](../packages/cli/src/lib/render/marker.ts).
+- **Outside the markers** — yours, untouched. That is the moat: idempotent regeneration without destroying your work. See [markers.rs](../crates/navori-core/src/markers.rs).
 
 ### Resolving complete files in `sync`
 
@@ -201,7 +201,7 @@ A complete managed file (agent, skill, hook, plugin script, `AGENTS.md`, etc.) e
 - **`sync --json`** adds `acceptNewFiles` and, per conflict, `resolvable` (`bulk` | `none`), never `basis` or content. It reports the post-resolution state: resolved files leave `conflicts[]` and `targets[].skipped`, and enter `written`/`backups`.
 - **`resolution` and `markerlessResolution`:** a file retaining its complete marker has `resolution` (bulk-resolvable). One with no `navori:managed` text (plugin scripts that #1242 does not adopt, `foreign` assets) has `markerlessResolution`: complete-file replacement available only with `--interactive`, using a fresh render (`existingContent` null, #637), a neutral warning, default “keep,” and backup under `~/.navori/backups` (30 days; `navori backup restore`). Bulk flags (`--accept-new-files`, `--yes`, `--json`, `--dry-run`) never read it: `resolvable` stays `none` and the JSON shape does not change; without an interactive answer, a `sync.markerlessFilesInteractiveOnly` warning appears. A partial marker or a mention of `navori:managed` in a comment has neither field: resolve manually, move it aside, and run `navori render --apply`.
 
-See [sync.rs](../crates/navori-core/src/sync.rs) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
+See [sync.rs](../crates/navori-core/src/sync.rs) and [commit.rs](../crates/navori-core/src/commit.rs).
 
 ## 6. Claude Code permission modes — reference table
 
@@ -271,12 +271,12 @@ PII egress (#1445). The rule "never send the user's personal data to an external
 
 ## 7. Retiring plugins
 
-A retired plugin (`RETIRED_PLUGINS`, in [lib/config/plugins.ts](../packages/cli/src/lib/config/plugins.ts)) no longer has a manifest, so nothing can re-render its scripts to compare bytes. The verdict comes from the file itself and who can still call it. The policy lives in [engines/shared/retired-plugin-assets.ts](../packages/cli/src/engines/shared/retired-plugin-assets.ts) and is shared by three deletion sites: the Claude sweep, the `.codex/scripts` sweep, and `render --prune`. A path is deleted only when `retiredAssetKeepReason` returns `null`; otherwise it is preserved, render warns with the reason, and `doctor` reports it.
+A retired plugin (`RETIRED_PLUGINS`, in [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)) no longer has a manifest, so nothing can re-render its scripts to compare bytes. The verdict comes from the file itself and who can still call it. The policy lives in [render/retirements.rs](../crates/navori-core/src/render/retirements.rs) and is shared by three deletion sites: the Claude sweep, the `.codex/scripts` sweep, and `render --prune`. A path is deleted only when `retiredAssetKeepReason` returns `null`; otherwise it is preserved, render warns with the reason, and `doctor` reports it.
 
 **Ownership.** Evaluation is per file (a directory is traversed completely; a symlink anywhere preserves it). A file belongs to navori if it meets one of three conditions:
 
 - intact managed marker (verified hash, not sealed by a newer navori) and nothing outside the managed block;
-- no marker, but byte-for-byte equal to the pre-#637 render (legacy fingerprint, in [legacy-plugin-script-fingerprints.ts](../packages/cli/src/engines/shared/legacy-plugin-script-fingerprints.ts));
+- no marker, but byte-for-byte equal to the pre-#637 render (legacy fingerprint, in [render/plugin_scripts.rs](../crates/navori-core/src/render/plugin_scripts.rs));
 - no marker, and the registry entry declares `deleteForeign` (script remnants from before script markers, not listed in the fingerprint table).
 
 An intact marker with content outside the block is preserved as `modified`.
@@ -287,7 +287,7 @@ An intact marker with content outside the block is preserved as `modified`.
 - `settings-referenced`: a config containing hooks that this render did not rewrite (`settings.json` or `config.toml` omitted, or `.claude/settings.local.json`) names the script.
 - `hook-referenced`: a hook source names the script.
 
-Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) are in `KeepReason` in [lib/render/removable.ts](../packages/cli/src/lib/render/removable.ts). The search is a basename substring match and is conservative: a comment naming the script also preserves it.
+Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) are in `KeepReason` in [render/removable.rs](../crates/navori-core/src/render/removable.rs). The search is a basename substring match and is conservative: a comment naming the script also preserves it.
 
 **Hook sources read.** `readHookSources`, in [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts), runs lazily once per render:
 
@@ -299,22 +299,22 @@ Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlin
 
 **Retired blocks.** Managed blocks and sub-blocks for retired plugins are removed from `CLAUDE.md` and skills files, with a guard (#1273): a manually edited block is marked `retired-kept`, and one sealed by a newer navori is `downgrade-skipped`. Neither counts as a conflict.
 
-**`doctor`.** `scanRetiredPluginLeftovers`, in [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts), reports retired IDs still declared in the config, retired scripts on disk with their preservation reason (or without one if the next `render --apply` will delete them), retired blocks present, and references in hook sources; it sets `scriptMissing` when the script no longer exists. These are warnings only: they do not enter `computeHealthVerdict`, so they do not change `ok`, exit 2, or `--strict`.
+**`doctor`.** `scanRetiredPluginLeftovers`, in [diagnose/doctor_local.rs](../crates/navori-core/src/diagnose/doctor_local.rs), reports retired IDs still declared in the config, retired scripts on disk with their preservation reason (or without one if the next `render --apply` will delete them), retired blocks present, and references in hook sources; it sets `scriptMissing` when the script no longer exists. These are warnings only: they do not enter `computeHealthVerdict`, so they do not change `ok`, exit 2, or `--strict`.
 
 ## Key files
 
 | Component | File |
 |---|---|
-| Config + schema (Zod) | [lib/config/schema.ts](../packages/cli/src/lib/config/schema.ts) · [lib/config/config.ts](../packages/cli/src/lib/config/config.ts) |
-| Render plan (CLAUDE.md) | [lib/render-plan.ts](../packages/cli/src/lib/render/render-plan.ts) |
-| Managed markers (inject/diff/hash) | [lib/marker.ts](../packages/cli/src/lib/render/marker.ts) |
-| Claude engine | [engines/claude/index.ts](../packages/cli/src/engines/claude/index.ts) |
-| Settings deep merge | [engines/claude/build-settings.ts](../packages/cli/src/engines/claude/build-settings.ts) |
-| Agent/skill/hook rendering | [engines/shared/render-managed-file.ts](../packages/cli/src/engines/shared/render-managed-file.ts) |
-| Presets / Plugins | [lib/presets.ts](../packages/cli/src/lib/config/presets.ts) · [lib/plugins.ts](../packages/cli/src/lib/config/plugins.ts) |
-| Health check (doctor/status) | [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts) |
-| Stack detection | [lib/diagnose/detect.ts](../packages/cli/src/lib/diagnose/detect.ts) |
-| Commands | [src/commands/](../packages/cli/src/commands) |
+| Config + schema (serde) | [config.rs](../crates/navori-core/src/config.rs) |
+| Render plan (CLAUDE.md) | [render/plan.rs](../crates/navori-core/src/render/plan.rs) |
+| Managed markers (inject/diff/hash) | [markers.rs](../crates/navori-core/src/markers.rs) |
+| Claude engine | [render/claude.rs](../crates/navori-core/src/render/claude.rs) |
+| Settings deep merge | [render/claude_settings.rs](../crates/navori-core/src/render/claude_settings.rs) |
+| Agent/skill/hook rendering | [render/managed_file.rs](../crates/navori-core/src/render/managed_file.rs) |
+| Presets / Plugins | [render/presets.rs](../crates/navori-core/src/render/presets.rs) · [render/plugins.rs](../crates/navori-core/src/render/plugins.rs) |
+| Health check (doctor/status) | [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs) |
+| Stack detection | [diagnose/detect.rs](../crates/navori-core/src/diagnose/detect.rs) |
+| Commands | [navori-cli/src/](../crates/navori-cli/src) |
 | Bundled assets | [core-assets/](../packages/core/core-assets) · [plugins/](../packages/plugins) |
 
 > The release plan that produced v0.2 is in
