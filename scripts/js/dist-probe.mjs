@@ -210,8 +210,8 @@ export function hookPrologue({ bins, script, input }) {
     };
     const { result, ms } = afterWarmUp(run);
     const failures = [];
-    if (result.stderr.includes("native runtime unavailable or deferred") || result.status !== 2) {
-      failures.push(`the rendered hook prologue did not reach the native runtime (exit ${result.status}): ${result.stderr.trim().slice(0, 300)}`);
+    if ((result.stderr ?? "").includes("native runtime unavailable or deferred") || result.status !== 2) {
+      failures.push(`the rendered hook prologue did not reach the native runtime (exit ${result.status}): ${(result.stderr ?? "").trim().slice(0, 300)}`);
     }
     return { failures, ms };
   } finally {
@@ -279,12 +279,12 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
   const ownShim = shim(join(bins, "navori"));
   const own = spawnSync(ownShim.file, ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000, shell: ownShim.shell });
   if (native) {
-    if (own.status !== 0 || own.stdout.trim().split(/\s+/).at(-1) !== version) {
-      failures.push(`navori --version answered ${JSON.stringify(own.stdout.trim())} (exit ${own.status}), expected ${version}`);
+    if (own.status !== 0 || (own.stdout ?? "").trim().split(/\s+/).at(-1) !== version) {
+      failures.push(`navori --version answered ${JSON.stringify((own.stdout ?? "").trim())} (exit ${own.status}), expected ${version}; ${own.error?.message ?? ""}`);
     }
   } else if (own.status !== 1 || !own.stderr.includes("has no native binary") || !own.stderr.includes("navori@0.13.1")) {
     // No platform package: the launcher explains and exits 1, it never runs anything else.
-    failures.push(`navori without a binary answered exit ${own.status}, stderr ${JSON.stringify(own.stderr.trim().slice(0, 200))}; expected the no-native-binary message (exit 1)`);
+    failures.push(`navori without a binary answered exit ${own.status}, stderr ${JSON.stringify((own.stderr ?? "").trim().slice(0, 200))}; expected the no-native-binary message (exit 1)`);
   }
   // Linked (npm/bun with scripts): every bin, `navori-rust` included, IS the binary, not a script.
   for (const name of ["navori", "navori-native-hook", "navori-rust"]) {
@@ -317,7 +317,7 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
           env: { ...process.env, PATH: hookPath(), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         });
         failures.push(
-          `navori-native-hook did not block a destructive command: ${JSON.stringify(result.available ? { status: result.status } : result)}; stderr: ${again.stderr.trim().slice(0, 300)}`,
+          `navori-native-hook did not block a destructive command: ${JSON.stringify(result.available ? { status: result.status } : result)}; stderr: ${(again.stderr ?? "").trim().slice(0, 300)}`,
         );
       }
     } finally {
@@ -384,7 +384,7 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
     try {
       const link = run(["navori", "self-link"]);
       if (readOnly) {
-        if (link.status === 0 || !/read-only/.test(link.stderr)) failures.push(`self-link on a read-only bin/ answered exit ${link.status}: ${link.stderr.trim().slice(0, 200)}`);
+        if (link.status === 0 || !/read-only/.test(link.stderr)) failures.push(`self-link on a read-only bin/ answered exit ${link.status}: ${(link.stderr ?? "").trim().slice(0, 200)}`);
         if (!scripts().every(Boolean)) failures.push("self-link changed a bin of a read-only bin/");
         if (!noteOf(doctor()).includes("allow-scripts=navori")) failures.push("doctor, after the refusal: the note is gone");
         return failures;
@@ -399,7 +399,7 @@ export function checkBlocked({ prefix, platform, installOutput, readOnly, npm })
       const stamped = stamp();
       const again = run(["navori", "self-link"]);
       if (again.status !== 0 || !/ya es el binario|already the native binary/.test(again.stdout) || stamp() !== stamped) {
-        failures.push(`self-link again did not report and leave the bins alone (exit ${again.status}): ${again.stdout.trim()}`);
+        failures.push(`self-link again did not report and leave the bins alone (exit ${again.status}): ${(again.stdout ?? "").trim()}`);
       }
       if (noteOf(doctor()) !== "") failures.push("doctor, after: still warns about the Node launcher");
       return failures;
