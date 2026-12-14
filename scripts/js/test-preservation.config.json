@@ -2294,6 +2294,17 @@
       "wasInCi": []
     },
     {
+      "reason": "remove of a retired plugin with seeded leftovers is unmodeled in Rust (exit 69); tracked in #2069; the current rejection is pinned by crates/navori-cli/tests/unmodeled.rs::remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled",
+      "paths": [
+        "packages/cli/src/commands/__tests__/retired-plugin-cli.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/unmodeled.rs::remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
       "reason": "Final TS cut: hook-shadow-report read the shadow journal the TS `tools rust-shadow` wrote; the report is oracle-only and retired (the native shadow runner keeps its Rust tests).",
       "paths": [
         "packages/cli/src/__tests__/hook-shadow-report.test.ts"
