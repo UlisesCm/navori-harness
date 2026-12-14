@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:f7aac2f5c0baa608ca76cefabc23ef31e2aab43cba904f7a4587f54352886d4a impl=sha256:216ad578a91b4cdde09f1858d2728208a2bf503140112b2d7f9d796ea353eee5
-# navori:managed start id="guard-destructive-base" hash="c2400633" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:5a7ba21d6daf44cc61c05387265f7fe21f378d52bf4dd3b1069f11529fa0241c impl=sha256:216ad578a91b4cdde09f1858d2728208a2bf503140112b2d7f9d796ea353eee5
+# navori:managed start id="guard-destructive-base" hash="f5253e3e" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2922,15 +2922,18 @@ if [ -n "${nv_project_dir:-}" ]; then
   cpd_drive=
   case $cpd_base in
     /[A-Za-z]|/[A-Za-z]/*)
-      cpd_tail=$(printf '%s' "$cpd_base" | cut -c3-)
-      cpd_drive="$(printf '%s' "$cpd_base" | cut -c2 | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+      # Parameter expansion only: the hook's tools are sed, tr, grep and awk (no cut, no paste).
+      cpd_tail=${cpd_base#??}
+      cpd_letter=${cpd_base#/}
+      cpd_letter=${cpd_letter%"${cpd_letter#?}"}
+      cpd_drive="$(printf '%s' "$cpd_letter" | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
   esac
   cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
   if [ -z "$cpd_drive" ]; then
     case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
   fi
   if [ -n "$cpd_drive" ]; then
-    cpd_msys="/$(printf '%s' "$cpd_drive" | cut -c1 | tr 'A-Z' 'a-z')$(printf '%s' "$cpd_drive" | cut -c3-)"
+    cpd_msys="/$(printf '%s' "${cpd_drive%%:*}" | tr 'A-Z' 'a-z')${cpd_drive#??}"
     for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
       case "
 $cpd_forms
@@ -2943,7 +2946,7 @@ $cpd_form" ;;
       esac
     done
   fi
-  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | paste -sd'|' -)
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | tr '\n' '|' | sed 's#|$##')
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)

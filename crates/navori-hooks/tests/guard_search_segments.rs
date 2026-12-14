@@ -10,6 +10,14 @@ use navori_hooks::hooks::guard_destructive::search::segments;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// The bash the hooks run under: Git for Windows' on Windows (never the WSL launcher in System32 that
+/// a bare `bash` can resolve to), plain `bash` elsewhere.
+fn bash() -> std::path::PathBuf {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    navori_core::platform::proc::git_bash(&env, &cwd).unwrap_or_else(|| "bash".into())
+}
+
 /// The sed script of the hook, in the shell text that runs it (single quotes keep its backslashes).
 const PIPELINE: &str = r#"sed -e :a -e '$!N' -e 's/\\\n/ /' -e ta -e P -e D | awk "$NV_AWK""#;
 
@@ -27,7 +35,7 @@ fn awk_program() -> Result<String, Box<dyn Error>> {
 /// command travel in the environment and on stdin, never in argv, which a Windows C runtime would
 /// re-parse and mangle.
 fn shell_segments(program: &str, cmd: &str) -> Result<String, Box<dyn Error>> {
-    let mut child = Command::new("bash")
+    let mut child = Command::new(bash())
         .args(["-c", PIPELINE])
         .env("NV_AWK", program)
         .stdin(Stdio::piped())

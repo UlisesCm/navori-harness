@@ -9,6 +9,14 @@ use navori_hooks::hooks::guard_destructive::copy_dest::{CopyDest, Inputs, verdic
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// The bash the hooks run under: Git for Windows' on Windows (never the WSL launcher in System32 that
+/// a bare `bash` can resolve to), plain `bash` elsewhere.
+fn bash() -> std::path::PathBuf {
+    let env: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    let cwd = std::env::current_dir().unwrap_or_default();
+    navori_core::platform::proc::git_bash(&env, &cwd).unwrap_or_else(|| "bash".into())
+}
+
 const OWNED: &str =
     ".claude/hooks/guard.sh\n.claude/settings.json\nAGENTS.md\n.agents/skills/x/SKILL.md";
 
@@ -34,7 +42,7 @@ while IFS= read -r -d '' live; do
   navori_copy_dest_safe; echo $?
 done
 "#;
-    let mut child = Command::new("bash")
+    let mut child = Command::new(bash())
         .args(["-c", script])
         .env("NV_TEST_PARTIAL", partial)
         .env("NV_TEST_ROOT", root)
