@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, closeSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, closeSync, realpathSync, rmSync, statSync, writeFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -259,7 +259,11 @@ export function resolvedBinary(project, platformPackage) {
  * @returns {{ file: string, shell: boolean }}
  */
 export function shim(file) {
-  return process.platform === "win32" ? { file: `${file}.cmd`, shell: true } : { file, shell: false };
+  if (process.platform !== "win32") return { file, shell: false };
+  // npm and pnpm write `<name>.cmd`; bun writes a `<name>.exe` launcher.
+  if (existsSync(`${file}.cmd`)) return { file: `${file}.cmd`, shell: true };
+  if (existsSync(`${file}.exe`)) return { file: `${file}.exe`, shell: false };
+  return { file, shell: false };
 }
 
 /**
@@ -267,6 +271,8 @@ export function shim(file) {
  * @param {{ project: string, version: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
  */
 export function checkInstall({ project, version, native, linked, hooks, binary, platformPackage, timings = [] }) {
+  // Windows keeps the JS bins (the launcher spawns navori.exe), so nothing is ever linked there.
+  if (process.platform === "win32") linked = false;
   const failures = [];
   if (native && binary !== undefined && platformPackage !== undefined) {
     const found = resolvedBinary(project, platformPackage);
@@ -294,7 +300,8 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
     }
   }
 
-  const hook = join(project, "node_modules", ".bin", "navori-native-hook");
+  // Windows: the bin is a JS shim, so the hook runs the platform package's navori.exe directly.
+  const hook = (process.platform === "win32" && platformPackage !== undefined ? resolvedBinary(project, platformPackage) : undefined) ?? join(project, "node_modules", ".bin", "navori-native-hook");
   if (native) {
     const c = blockingCase();
     const cwd = mkdtempSync(join(tmpdir(), "navori-probe-cwd-"));
