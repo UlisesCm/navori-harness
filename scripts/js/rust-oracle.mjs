@@ -25,7 +25,7 @@ import { isMain } from "./is-main.mjs";
 import {
   acquireHeavyLock,
   withHeavyLock,
-} from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+} from "./heavy-lock.mjs";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";

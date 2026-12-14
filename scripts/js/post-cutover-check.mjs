@@ -7,7 +7,7 @@ import { postCutoverBudget } from "./cutover-check.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
 import { frozenStepEnv } from "./frozen-ts.mjs";
-import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+import { withHeavyLock } from "./heavy-lock.mjs";
 
 /**
  * Spec 0062 T8 (R18; D17 of 0057): `bun run check:post-cutover`, the full gate with the
