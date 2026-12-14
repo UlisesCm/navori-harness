@@ -252,6 +252,7 @@ fn copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands() 
             cwd,
             pwd,
             owned: OWNED,
+            windows_host: false,
         };
         let mismatches: Vec<String> = lives
             .iter()
@@ -284,6 +285,7 @@ fn many_substitutions_after_many_words_stay_fast() {
         cwd: "/tmp/proj",
         pwd: "/tmp",
         owned: OWNED,
+        windows_host: false,
     };
     let started = std::time::Instant::now();
     assert_eq!(verdict(&live, &inputs), CopyDest::Safe);

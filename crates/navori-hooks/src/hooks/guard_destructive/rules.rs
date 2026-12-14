@@ -797,6 +797,7 @@ pub(super) fn evaluate(
             cwd: &host.cwd,
             pwd: &host.pwd,
             owned: &rendered.owned_paths,
+            windows_host: navori_core::platform::host::is_windows(),
         };
         match copy_dest::verdict(&live, &inputs) {
             CopyDest::Safe => {}
@@ -881,6 +882,72 @@ mod tests {
                 assert!(forms.iter().any(|f| f == expected), "{root}: {forms:?}");
             }
             assert_eq!(forms[0], root);
+        }
+    }
+
+    /// A10 (rule 6b): the shell computes the same set of project spellings as `project_spellings`,
+    /// by running the real lines of the hook that build `cpd_literal`.
+    #[cfg(unix)]
+    #[test]
+    fn deny_parity_6b_spellings_match_the_shell_for_every_path_form() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let lines: Vec<&str> = source.lines().collect();
+        let Some(start) = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("cpd_base="))
+        else {
+            panic!("cpd_base= not found in the hook");
+        };
+        let Some(end) = lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("cpd_literal="))
+        else {
+            panic!("cpd_literal= not found in the hook");
+        };
+        let snippet = lines[start..=end].join("\n");
+        for root in [
+            "/proj",
+            "/proj/",
+            r"C:\proj",
+            "C:/proj",
+            "/c/proj",
+            "/c",
+            r"\\?\C:\proj",
+            "/home/me/app",
+        ] {
+            let script = format!("{snippet}\nprintf '%s' \"$cpd_literal\"");
+            let output = std::process::Command::new("bash")
+                .args(["-c", &script, "bash"])
+                .env("nv_project_dir", root)
+                .output();
+            let Ok(output) = output else {
+                panic!("bash runs");
+            };
+            let text = String::from_utf8_lossy(&output.stdout).into_owned();
+            // `\X` escapes the shell added: drop them to compare the spellings themselves.
+            let mut shell: Vec<String> = text
+                .split('|')
+                .map(|form| {
+                    let mut plain = String::new();
+                    let mut chars = form.chars();
+                    while let Some(c) = chars.next() {
+                        if c == '\\' {
+                            if let Some(next) = chars.next() {
+                                plain.push(next);
+                            }
+                        } else {
+                            plain.push(c);
+                        }
+                    }
+                    plain
+                })
+                .collect();
+            let mut rust = project_spellings(root.strip_suffix('/').unwrap_or(root));
+            shell.sort();
+            rust.sort();
+            assert_eq!(shell, rust, "{root}");
         }
     }
 

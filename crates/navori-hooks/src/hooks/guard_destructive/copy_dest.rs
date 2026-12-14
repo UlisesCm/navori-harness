@@ -22,6 +22,9 @@ pub struct Inputs<'a> {
     pub pwd: &'a str,
     /// `NV_COPY_OWNED` — `nv_owned_paths`, newline-separated.
     pub owned: &'a str,
+    /// The hook runs on a Windows host (`uname` says MINGW, MSYS or Cygwin): only there is an MSYS
+    /// root such as `/c/proj` a drive path.
+    pub windows_host: bool,
 }
 
 /// The partial's exit status: `exit (bad ? 2 : qbad ? 3 : 0)`.
@@ -767,14 +770,15 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
     }
     .as_bytes()
     .to_vec();
-    // A drive root, a UNC or verbatim root, or an MSYS drive root (`/c/proj`): paths in the other
+    // A drive root, a UNC or verbatim root, or (on a Windows host only) an MSYS root (`/c/proj`): paths in the other
     // spellings are folded to the drive form so every spelling decides alike (A10).
     let windows = (root.len() >= 2 && root[0].is_ascii_alphabetic() && root[1] == b':')
         || root.starts_with(b"\\\\")
-        || std::str::from_utf8(&root)
-            .ok()
-            .and_then(navori_core::platform::paths::from_msys)
-            .is_some();
+        || (inputs.windows_host
+            && std::str::from_utf8(&root)
+                .ok()
+                .and_then(navori_core::platform::paths::from_msys)
+                .is_some());
     let mut program = Program {
         root: Vec::new(),
         cwd: Vec::new(),
@@ -851,6 +855,7 @@ mod tests {
                 cwd: "/tmp/proj",
                 pwd: "/tmp",
                 owned: "owned.txt",
+                windows_host: false,
             },
         )
     }
@@ -930,6 +935,7 @@ mod tests {
             cwd: "/tmp/proj",
             pwd: "/tmp",
             owned: "owned.txt",
+            windows_host: false,
         };
         let mut rng = Lcg(0x5EED);
         let mut leaves = 0;

@@ -835,7 +835,35 @@ if [ -n "${nv_project_dir:-}" ]; then
   # Strip a trailing slash before escaping: a trailing `/` would otherwise
   # need a doubled `//` to line up with `/${managed_path}` below and silently
   # stop matching (round 2 review, informational note 1).
-  cpd_literal=$(printf '%s' "${nv_project_dir%/}" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g')
+  # A Windows drive project is also spelled C:/x and /c/x (Git Bash): every spelling is matched,
+  # like `project_spellings` in the Rust twin. A Unix project has the one spelling.
+  cpd_base=${nv_project_dir%/}
+  cpd_forms=$cpd_base
+  cpd_drive=
+  case $cpd_base in
+    /[A-Za-z]|/[A-Za-z]/*)
+      cpd_tail=$(printf '%s' "$cpd_base" | cut -c3-)
+      cpd_drive="$(printf '%s' "$cpd_base" | cut -c2 | tr 'a-z' 'A-Z'):${cpd_tail:-/}" ;;
+  esac
+  cpd_slashed=$(printf '%s' "$cpd_base" | sed -E -e 's#\\#/#g' -e 's#^//\?/##')
+  if [ -z "$cpd_drive" ]; then
+    case $cpd_slashed in [A-Za-z]:/*) cpd_drive=$cpd_slashed ;; esac
+  fi
+  if [ -n "$cpd_drive" ]; then
+    cpd_msys="/$(printf '%s' "$cpd_drive" | cut -c1 | tr 'A-Z' 'a-z')$(printf '%s' "$cpd_drive" | cut -c3-)"
+    for cpd_form in "$cpd_drive" "$cpd_slashed" "$cpd_msys"; do
+      case "
+$cpd_forms
+" in
+        *"
+$cpd_form
+"*) ;;
+        *) cpd_forms="$cpd_forms
+$cpd_form" ;;
+      esac
+    done
+  fi
+  cpd_literal=$(printf '%s\n' "$cpd_forms" | sed -E 's#[^a-zA-Z0-9_/ -]#\\&#g' | paste -sd'|' -)
   if [ "$nv_engine" = codex ]; then
     # The UNRESOLVED command substitution text itself — the exact form
     # `.codex/config.toml` uses for every hook command (build-config-toml.ts)

@@ -18,11 +18,23 @@
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
+  # NV_COPY_WINHOST=1 only on a Windows host (Git Bash, MSYS, Cygwin): only there is an MSYS root
+  # such as /c/proj a drive path; on Unix it is an ordinary directory.
+  nv_cd_winhost=0
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) nv_cd_winhost=1 ;; esac
   LC_ALL=C NV_COPY_ROOT=${nv_project_dir:-} NV_COPY_CWD="$(payload_field cwd)" \
-    NV_COPY_OWNED="$nv_owned_paths" awk '
+    NV_COPY_WINHOST=$nv_cd_winhost NV_COPY_OWNED="$nv_owned_paths" awk '
   function slashes(p) { if (windows) gsub(/\\/, "/", p); return p }
+  # Windows spellings of one path folded to the drive form: the //?/ verbatim prefix dropped, an
+  # MSYS /c/x turned into C:/x. Only in Windows mode.
+  function driveform(p) {
+    if (!windows) return p
+    if (substr(p,1,4) == "//?/") p = substr(p,5)
+    if (p ~ /^\/[A-Za-z](\/|$)/) p = toupper(substr(p,2,1)) ":" (length(p) > 2 ? substr(p,3) : "/")
+    return p
+  }
   function norm(p, context,    n,a,i,k,out) {
-    p = slashes(p)
+    p = driveform(slashes(p))
     if (index(p, "${CLAUDE_PROJECT_DIR}") == 1)
       p = root substr(p, 22)
     else if (index(p, "$CLAUDE_PROJECT_DIR") == 1)
@@ -187,8 +199,8 @@ navori_copy_dest_safe() {
     if (root == "") root = ENVIRON["PWD"]
     # Backslashes are separators only for Windows roots; on Unix they may
     # be literal filename characters inside shell quotes.
-    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\")
-    root = slashes(root); cwd = slashes(ENVIRON["NV_COPY_CWD"])
+    windows = (root ~ /^[A-Za-z]:/ || substr(root,1,2) == "\\\\" || (ENVIRON["NV_COPY_WINHOST"] == "1" && root ~ /^\/[A-Za-z](\/|$)/))
+    root = driveform(slashes(root)); cwd = driveform(slashes(ENVIRON["NV_COPY_CWD"]))
     # Use the same conservative spelling when Claude supplies the lexical root.
     if (root ~ /^\/(var|tmp)(\/|$)/) root = "/private" root
     if (cwd == "") cwd = root

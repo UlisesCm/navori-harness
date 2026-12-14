@@ -616,7 +616,14 @@ fn allows_bash_unasked(allow: &[JsValue]) -> bool {
 }
 
 /// The Windows shells a Bash command can start besides PowerShell's own tool.
-const WINDOWS_SHELLS: [&str; 5] = ["cmd", "cmd.exe", "pwsh", "powershell", "powershell.exe"];
+const WINDOWS_SHELLS: [&str; 6] = [
+    "cmd",
+    "cmd.exe",
+    "pwsh",
+    "pwsh.exe",
+    "powershell",
+    "powershell.exe",
+];
 
 /// Whether `project.platforms` lists `win32` (the opt-in of the Windows harness).
 fn win32_enabled(config: &JsValue) -> bool {
@@ -1138,7 +1145,15 @@ mod tests {
         let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
         let ask_at = win.find("\"ask\"").unwrap_or(0);
         let deny_at = win.find("\"deny\"").unwrap_or(win.len());
-        for shell in ["cmd", "cmd.exe", "pwsh", "powershell", "powershell.exe"] {
+        // Named by hand, not from the constant: dropping a name must fail here.
+        for shell in [
+            "cmd",
+            "cmd.exe",
+            "pwsh",
+            "pwsh.exe",
+            "powershell",
+            "powershell.exe",
+        ] {
             let rule = format!("Bash({shell}:*)");
             assert!(win[ask_at..].contains(&rule), "{rule} asks");
             assert!(!win[..ask_at].contains(&rule), "{rule} is never allowed");
