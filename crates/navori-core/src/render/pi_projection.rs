@@ -691,8 +691,9 @@ fn read_servers(doc: Option<&JsValue>) -> Vec<(String, McpEntry)> {
 /// `mcpServerDiagnostics(cwd, config)`, with Pi's agent dir resolved as the TS does.
 ///
 /// # Errors
-/// [`PiDelegate`] when an existing `mcp.json` is not JSON this parser reads (the TS's own
-/// verdict on it is not reproduced).
+/// [`PiDelegate`] when no home directory resolves Pi's agent dir. An `mcp.json` that exists but
+/// cannot be read or parsed is not an error: it warns (`Could not read …`, never its content) and
+/// is treated as absent.
 pub fn mcp_server_diagnostics(
     cwd: &Path,
     plugins: &[LoadedPlugin],
@@ -708,19 +709,27 @@ pub fn mcp_server_diagnostics(
             .join(".pi")
             .join("agent"),
     };
-    let read = |path: &Path| -> Result<Option<JsValue>, PiDelegate> {
-        match std::fs::read(path) {
-            Err(_) => Ok(None),
-            Ok(bytes) => js_json::parse(&String::from_utf8_lossy(&bytes))
-                .map(Some)
-                .ok_or(PiDelegate),
+    let mut out = Vec::new();
+    // `readDoc`: absent is silent; present but unreadable or unparsable warns, then reads as absent.
+    let mut read = |path: &Path| -> Option<JsValue> {
+        if !path.exists() {
+            return None;
         }
+        let doc = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| js_json::parse(&String::from_utf8_lossy(&bytes)));
+        if doc.is_none() {
+            out.push(format!(
+                "Could not read {}; check its JSON.",
+                path.to_string_lossy()
+            ));
+        }
+        doc
     };
-    let global_doc = read(&agent_dir.join("mcp.json"))?;
-    let project_doc = read(&cwd.join(".pi").join("mcp.json"))?;
+    let global_doc = read(&agent_dir.join("mcp.json"));
+    let project_doc = read(&cwd.join(".pi").join("mcp.json"));
     let global = read_servers(global_doc.as_ref());
     let project = read_servers(project_doc.as_ref());
-    let mut out = Vec::new();
     for id in ids {
         let norm = id.replace('-', "_");
         let g = global.iter().find(|(n, _)| *n == norm).map(|(_, e)| e);
