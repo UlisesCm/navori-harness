@@ -442,6 +442,12 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// The path in lower case, for comparing names a case-insensitive file system treats alike.
+    #[cfg(windows)]
+    fn lower(path: PathBuf) -> String {
+        path.to_string_lossy().to_lowercase()
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_resolves_through_pathext() {
@@ -449,9 +455,10 @@ mod tests {
         let dir = scratch("windows");
         std::fs::write(dir.join("tool.cmd"), b"@echo off\r\n").unwrap();
         let mut env = vec![(OsString::from("Path"), dir.as_os_str().to_owned())];
+        // PATHEXT spells the extension in upper case; the file system does not care.
         assert_eq!(
-            resolve_program(&env, &dir, "tool"),
-            Some(dir.join("tool.cmd"))
+            resolve_program(&env, &dir, "tool").map(lower),
+            Some(lower(dir.join("tool.cmd")))
         );
         env.push((OsString::from("PATHEXT"), OsString::from(".EXE")));
         assert_eq!(resolve_program(&env, &dir, "tool"), None);
@@ -482,7 +489,10 @@ mod tests {
         ];
         assert_eq!(git_bash(&env, &dir), None);
         std::fs::write(git.join("bash.exe"), b"").unwrap();
-        assert_eq!(git_bash(&env, &dir), Some(git.join("bash.exe")));
+        assert_eq!(
+            git_bash(&env, &dir).map(lower),
+            Some(lower(git.join("bash.exe")))
+        );
         env.clear();
         assert_eq!(git_bash(&env, &dir), None);
         std::fs::remove_dir_all(&dir).unwrap();

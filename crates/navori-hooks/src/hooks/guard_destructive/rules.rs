@@ -886,6 +886,7 @@ mod tests {
 
     /// A10: the `rm` root pattern of the shell hook and its Rust twin decide alike on drive roots
     /// (`C:`, `C:/`, `C:\\`, `/c`, `/c/Windows`), on Unix roots and on harmless targets.
+    #[cfg(unix)]
     #[test]
     fn deny_parity_rm_root_matches_the_shell_pattern_on_drive_forms() {
         let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

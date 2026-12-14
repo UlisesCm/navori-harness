@@ -100,11 +100,15 @@ jobs:
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast
+      # `.config/windows-known-failing.txt` is the debt of tests whose fixtures assume Unix; it only
+      # shrinks. The floor counts what runs after it.
+      - name: tests
+        shell: bash
+        run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast -E "$(node scripts/js/windows-skip-filter.mjs)"
       - name: test floor and must-run set
         shell: bash
         run: |
-          cargo nextest list --workspace --exclude navori-oracle-tests --locked --message-format oneline > tests.list
+          cargo nextest list --workspace --exclude navori-oracle-tests --locked --message-format oneline -E "$(node scripts/js/windows-skip-filter.mjs)" > tests.list
           node scripts/js/check-windows-test-floor.mjs tests.list
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
