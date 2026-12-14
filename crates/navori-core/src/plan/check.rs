@@ -378,6 +378,114 @@ pub(crate) fn parse_workplan(raw: &JsValue) -> Parsed {
     Parsed::Rejected
 }
 
+/// The plan of a workplan whose only unmodeled part is a well-formed `source` projection.
+fn delivery_plan(raw: &JsValue) -> V<Box<Plan>> {
+    if has_lone_surrogate(raw) {
+        return None;
+    }
+    let JsValue::Object(object) = raw else {
+        return None;
+    };
+    let source = object
+        .get("source")
+        .filter(|s| !matches!(s, JsValue::Undefined))?;
+    let mut stripped = object.clone();
+    stripped.remove("source");
+    if !source_is_well_formed(source) {
+        return None;
+    }
+    schema(&JsValue::Object(stripped)).map(Box::new)
+}
+
+/// zod 4's word for the type of a rejected value.
+const fn zod_received(value: &JsValue) -> &'static str {
+    match value {
+        JsValue::Undefined => "undefined",
+        JsValue::Null => "null",
+        JsValue::Bool(_) => "boolean",
+        JsValue::Number(_) => "number",
+        JsValue::String(_) => "string",
+        JsValue::Array(_) => "array",
+        JsValue::Object(_) => "object",
+    }
+}
+
+/// zod's issue for a `z.string().min(1)` field, if it has one.
+fn zod_string(path: &str, value: Option<&JsValue>, out: &mut Vec<String>) {
+    match value.unwrap_or(&JsValue::Undefined) {
+        JsValue::String(s) if s.units().is_empty() => out.push(format!(
+            "{path}: Too small: expected string to have >=1 characters"
+        )),
+        JsValue::String(_) => {}
+        other => out.push(format!(
+            "{path}: Invalid input: expected string, received {}",
+            zod_received(other)
+        )),
+    }
+}
+
+/// `schema: <path>: <zod message>` for a workplan zod rejects, in zod's order, when every issue
+/// is of a class this port words exactly: a required string left empty or of another type
+/// (`feature`, `objective`, a criterion's `description`, `command`, `expected`), an empty or
+/// non-array `acceptance`, a criterion that is not an object or whose `id` fails its pattern. A
+/// workplan with any other fault is `None`: zod's text for it is not reproduced.
+fn zod_findings(raw: &JsValue) -> V<Vec<(String, String)>> {
+    let o = object(raw)?;
+    if diagnose(raw).iter().any(|(path, _)| {
+        !matches!(
+            path.split('.').next(),
+            Some("feature" | "objective" | "acceptance")
+        )
+    }) {
+        return None;
+    }
+    let mut issues = Vec::new();
+    zod_string("feature", o.get("feature"), &mut issues);
+    zod_string("objective", o.get("objective"), &mut issues);
+    match o.get("acceptance").unwrap_or(&JsValue::Undefined) {
+        JsValue::Array(items) => {
+            if items.is_empty() {
+                issues.push("acceptance: Too small: expected array to have >=1 items".to_owned());
+            }
+            for (index, item) in items.iter().enumerate() {
+                let at = |key: &str| format!("acceptance.{index}.{key}");
+                let JsValue::Object(c) = item else {
+                    issues.push(format!(
+                        "acceptance.{index}: Invalid input: expected object, received {}",
+                        zod_received(item)
+                    ));
+                    continue;
+                };
+                match c.get("id").unwrap_or(&JsValue::Undefined) {
+                    JsValue::String(s) if s.to_rust().is_some_and(|id| acceptance_id(&id)) => {}
+                    JsValue::String(_) => issues.push(format!(
+                        "{}: acceptance id must look like A1, A2, ...",
+                        at("id")
+                    )),
+                    other => issues.push(format!(
+                        "{}: Invalid input: expected string, received {}",
+                        at("id"),
+                        zod_received(other)
+                    )),
+                }
+                for key in ["description", "command", "expected"] {
+                    zod_string(&at(key), c.get(key), &mut issues);
+                }
+            }
+        }
+        other => issues.push(format!(
+            "acceptance: Invalid input: expected array, received {}",
+            zod_received(other)
+        )),
+    }
+    (!issues.is_empty()).then(|| {
+        issues
+            .into_iter()
+            .map(|issue| ("schema".to_owned(), issue))
+            .collect()
+    })
+}
+
 /// One schema problem of a rejected workplan: `(path, reason)`, the path dotted like zod's
 /// (`acceptance.0`, `classification.level`) or `(root)`.
 pub type SchemaIssue = (String, String);
@@ -629,12 +737,7 @@ fn structural(plan: &Plan, feature: &str) -> V<()> {
         }
         match parse_expected(&c.expected)? {
             Expected::Invalid(_) => return None,
-            Expected::NeedsJs => {
-                if crate::plan::expected::matches_compiles(&c.expected) != Some(true) {
-                    return None;
-                }
-            }
-            Expected::Free | Expected::Exit(_) | Expected::Contains(_) => {}
+            Expected::Free | Expected::Exit(_) | Expected::Contains(_) | Expected::NeedsJs => {}
         }
     }
     if plan
@@ -707,8 +810,9 @@ pub enum CheckReport {
     },
     /// Not ok: `(rule, message)` per finding, in the TS's order.
     Failed(Vec<(String, String)>),
-    /// A schema failure (zod's text), a `source` projection, a lone surrogate or evidence notes:
-    /// Rust does not reproduce the TS's output for it.
+    /// A schema failure outside the classes [`zod_findings`] words, a `source` that is not a
+    /// well-formed delivery projection, a lone surrogate or evidence notes: Rust does not
+    /// reproduce the TS's output for it.
     NeedsTs,
 }
 
@@ -719,8 +823,16 @@ pub fn check_workplan_report(
     feature: &str,
     project: &ProjectContext,
 ) -> CheckReport {
-    let Parsed::Valid(plan) = parse_workplan(raw) else {
-        return CheckReport::NeedsTs;
+    let (plan, delivery_v1) = match parse_workplan(raw) {
+        Parsed::Valid(plan) => (plan, false),
+        // A well-formed `source` makes `checkWorkplan` add the `delivery-v1-workplan` finding.
+        Parsed::Unmodeled => match delivery_plan(raw) {
+            Some(plan) => (plan, true),
+            None => return CheckReport::NeedsTs,
+        },
+        Parsed::Rejected => {
+            return zod_findings(raw).map_or(CheckReport::NeedsTs, CheckReport::Failed);
+        }
     };
     let mut findings: Vec<(String, String)> = Vec::new();
     let mut add = |rule: &str, message: String| findings.push((rule.to_owned(), message));
@@ -764,11 +876,6 @@ pub fn check_workplan_report(
             None => return CheckReport::NeedsTs,
             Some(Expected::Invalid(reason)) => {
                 add("acceptance-expected-invalid", format!("{}: {reason}", c.id));
-            }
-            Some(Expected::NeedsJs) => {
-                if crate::plan::expected::matches_compiles(&c.expected) != Some(true) {
-                    return CheckReport::NeedsTs;
-                }
             }
             Some(_) => {}
         }
@@ -838,6 +945,12 @@ pub fn check_workplan_report(
             ),
         );
     }
+    if delivery_v1 {
+        add(
+            "delivery-v1-workplan",
+            "es un workplan de entrega v1 (source.kind master-delivery); la v1 del plan maestro es de solo lectura: corre navori master migrate".to_owned(),
+        );
+    }
     if findings.is_empty() {
         return CheckReport::Ok {
             level: plan.level,
@@ -885,6 +998,63 @@ mod source_tests {
         assert_eq!(
             verdict(&full.replace(r#""E1""#, r#""E1","extra":1"#)),
             "rejected"
+        );
+    }
+}
+
+#[cfg(test)]
+mod zod_text_tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+
+    use super::{CheckReport, ProjectContext, check_workplan_report};
+    use crate::js_json::parse;
+
+    const HEAD: &str = r#""feature":"f","level":1,"classification":{"score":0,"level":0,"signals":[]},"objective":"o""#;
+
+    fn report(extra: &str) -> CheckReport {
+        let text = format!("{{{HEAD}{extra}}}");
+        let raw = parse(&text).expect("test JSON parses");
+        check_workplan_report(&raw, "f", &ProjectContext::default())
+    }
+
+    fn schema(lines: &[&str]) -> CheckReport {
+        CheckReport::Failed(
+            lines
+                .iter()
+                .map(|l| ("schema".to_owned(), (*l).to_owned()))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_rejected_workplan_gets_zods_words_for_the_modelled_faults() {
+        assert_eq!(
+            report(""),
+            schema(&["acceptance: Invalid input: expected array, received undefined"])
+        );
+        assert_eq!(
+            report(r#","acceptance":[]"#),
+            schema(&["acceptance: Too small: expected array to have >=1 items"])
+        );
+        assert_eq!(
+            report(r#","acceptance":[7,{"id":"x","description":"","command":3}]"#),
+            schema(&[
+                "acceptance.0: Invalid input: expected object, received number",
+                "acceptance.1.id: acceptance id must look like A1, A2, ...",
+                "acceptance.1.description: Too small: expected string to have >=1 characters",
+                "acceptance.1.command: Invalid input: expected string, received number",
+                "acceptance.1.expected: Invalid input: expected string, received undefined",
+            ])
+        );
+    }
+
+    #[test]
+    fn a_fault_outside_the_modelled_classes_stays_with_the_ts() {
+        // A fault outside feature/objective/acceptance: zod's wording is not modelled.
+        let raw = parse(r#"{"feature":"f","level":7}"#).expect("test JSON parses");
+        assert_eq!(
+            check_workplan_report(&raw, "f", &ProjectContext::default()),
+            CheckReport::NeedsTs
         );
     }
 }
