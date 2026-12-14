@@ -450,9 +450,9 @@ gate cache, and a branch switch in one moves the other. Rule: **one session, one
   evidence.
 - `worktree-reclaim` removes a worktree only when it is clean, pushed and its PR is merged (see
   [Session lifecycle](#session-lifecycle)); the next task starts in a new one.
-- A global `navori` linked to a checkout's `packages/cli/dist` (as in navori's own repo) runs that build
-  from every worktree. Rebuild it after each pull of `<base>` in that checkout:
-  `bun run --filter navori build`.
+- The global `navori` is `navori-rust`, installed with `cargo install --path crates/navori-cli --locked`.
+  A `navori` on `PATH` can be a symlink to that installed binary, so it runs the build from the last install.
+  After changing the Rust sources, reinstall it from the checkout.
 
 ## Limits and headless runs
 

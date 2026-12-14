@@ -306,9 +306,9 @@ de gates, y un cambio de rama en una mueve a la otra. Regla: **una sesión, un w
   cualquier otra forma no se registra evidencia.
 - `worktree-reclaim` borra un worktree solo cuando está limpio, empujado y con su PR mergeada (ver
   [Ciclo de vida de la sesión](#ciclo-de-vida-de-la-sesión)); la siguiente tarea empieza en uno nuevo.
-- Un `navori` global enlazado al `packages/cli/dist` de un checkout (como en el repo de navori) corre ese
-  build desde todos los worktrees. Reconstrúyelo después de cada pull de `<base>` en ese checkout:
-  `bun run --filter navori build`.
+- El `navori` global es `navori-rust`, instalado con `cargo install --path crates/navori-cli --locked`.
+  Un `navori` en `PATH` puede ser un enlace simbólico a ese binario instalado, así que corre el build de la última instalación.
+  Después de cambiar las fuentes de Rust, reinstálalo desde el checkout.
 
 ## Límites y ejecuciones sin interfaz
 

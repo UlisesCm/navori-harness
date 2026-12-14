@@ -304,8 +304,9 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
   `cd <worktree 绝对根路径> && <完全相同的命令>` 运行验收标准；其他形式都不会记录证据。
 - `worktree-reclaim` 只会删除干净、已推送且其 PR 已合并的 worktree（见[会话生命周期](#会话生命周期)）；
   下一项任务从新的 worktree 开始。
-- 链接到某个检出 `packages/cli/dist` 的全局 `navori`（如 navori 自身的仓库）会在所有 worktree 中运行该构建。
-  在该检出每次 pull `<base>` 之后重新构建：`bun run --filter navori build`。
+- 全局 `navori` 是通过 `cargo install --path crates/navori-cli --locked` 安装的 `navori-rust`。
+  `PATH` 中的 `navori` 可能是指向该已安装二进制程序的符号链接，因此运行的是上次安装的构建。
+  修改 Rust 源码后，请从该检出重新安装。
 
 ## 限制与无头运行
 
