@@ -201,7 +201,7 @@ fn decision(value: &JsValue) -> Option<String> {
 
 /// `z.string().datetime({ offset: true })`: a real calendar date-time with seconds, `Z` or
 /// `+HH:MM`; anything this rejects goes to the TS, so it may be stricter than zod.
-fn datetime_offset(text: &str) -> bool {
+pub(crate) fn datetime_offset(text: &str) -> bool {
     let b = text.as_bytes();
     if b.len() < 20 {
         return false;
@@ -945,6 +945,42 @@ pub fn acknowledge(
     }
 }
 
+/// Whether the rejection log of `feature` under `state` holds a line zod rejects (neither a
+/// rejection nor a reset record). The TS prints zod's raw issue dump for it; the gate asks this
+/// after an [`Stop::Unmodeled`] to deny with its own text (declared divergence
+/// `plan-gate-history-zod-text`) instead of stopping unmodeled. `false` where the log cannot be
+/// read exactly, or its lines fail for another reason.
+#[must_use]
+pub fn history_is_malformed(state: &str, feature: &str) -> bool {
+    let path = format!("{state}/workplan_{feature}.gate.jsonl");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_LOG_BYTES {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    if !content.is_empty() && !content.ends_with('\n') {
+        return false;
+    }
+    for line in content.split('\n') {
+        if js_trim(line).is_empty() {
+            continue;
+        }
+        if line.len() > 8192 {
+            return false;
+        }
+        match parse_json(line) {
+            Ok(value) if history_entry(&value).is_none() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn status(feature: &str, status: &str, reference: Option<&str>) -> JsValue {
     let mut o = JsObject::new();
     o.insert("status", JsValue::string(status));
@@ -1312,10 +1348,14 @@ fn acknowledged_tip(view: &View, binding: &Binding) -> R<(Grant, usize)> {
 ///
 /// # Errors
 /// [`Stop::Message`] with the text the TS throws, [`Stop::Unmodeled`] as for [`gate_state`].
-pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> {
+pub fn consume_for_gate(
+    fs: &mut dyn crate::fs::Fs,
+    binding: &Binding,
+    dispatch_unchanged: &dyn Fn() -> bool,
+) -> R<()> {
     let view = View::default();
     let (tip, lineage_bytes) = acknowledged_tip(&view, binding)?;
-    if !unchanged(&view, binding)? {
+    if !dispatch_unchanged() || !unchanged(&view, binding)? {
         return message("escalation inputs changed before consumption");
     }
     let epoch = epoch_paths(binding)?;
@@ -1329,6 +1369,10 @@ pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> 
         let text = format!("{}\n", stringify(&JsValue::Object(burn))?);
         if lineage_bytes + text.len() > LINEAGE_BYTES {
             return message("oversized escalation lineage");
+        }
+        // `publish`: the inputs are revalidated right before the burn is published.
+        if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
+            return message("escalation inputs changed before publication");
         }
         Write::Create {
             mkdirs,
@@ -1349,7 +1393,7 @@ pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> 
             Stop::Message(cause)
         }
     })?;
-    if !unchanged(&View::default(), binding)? {
+    if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
         return message(
             "escalation inputs changed after consumption; acknowledgement remains consumed",
         );
