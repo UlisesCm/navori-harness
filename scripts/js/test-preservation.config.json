@@ -1675,6 +1675,29 @@
           "reason": "Final TS cut: the golden wiring.snap is compared with the Rust wrapper and command in native_hook_parity.rs::wiring_matches_the_golden and crates/navori-hooks/tests/golden_wiring.rs."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/codex-hook-payloads.test.ts",
+      "removedCases": [
+        {
+          "title": "does not mistake the observed Codex 0.158.0 delegation shape for a typed implementer",
+          "reason": "Final TS cut: evaluatePlanGate left the TS; the Rust gate decides every payload shape and its cases are the 367 recorded TS verdicts of plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared."
+        },
+        {
+          "title": "denies dispatch with no opening line under both payload shapes",
+          "reason": "Final TS cut: same verdict check moved to plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared (Claude and Codex payloads)."
+        },
+        {
+          "title": "allows a valid workplan under both payload shapes from the neutral state root",
+          "reason": "Final TS cut: same verdict check moved to plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared (Claude and Codex payloads)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R4",
+          "reason": "Only the removed plan-gate payload case carried it; the Rust gate verdicts for both payload shapes are in plan_gate_ts_parity.rs."
+        }
+      ]
     }
   ],
   "merges": [
@@ -2862,6 +2885,109 @@
         "R33",
         "R53",
         "R54"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS plan gate (evaluatePlanGate, applyPlanGate, escalation, shared check rules, render) is deleted; navori plan gate runs from the Rust binary. The 75 TS gate cases are the recorded verdicts of plan_gate_ts_parity.rs; the shell half of plan-gate.sh (R24, R34) moved to src/lib/__tests__/plan-gate-hook.test.ts, which runs over the Rust-rendered hook.",
+      "paths": [
+        "packages/cli/src/lib/plan/__tests__/check.test.ts",
+        "packages/cli/src/lib/plan/__tests__/escalation.test.ts",
+        "packages/cli/src/lib/plan/__tests__/render.test.ts",
+        "packages/cli/src/lib/plan/__tests__/plan-gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared",
+        "crates/navori-core/tests/plan_gate_ts_parity.rs::the_escalation_cases_are_exactly_the_ones_recorded_at_a_fixed_root",
+        "crates/navori-cli/tests/plan_gate.rs::an_acknowledged_escalation_on_a_codex_dispatch_is_burned_with_the_claim",
+        "crates/navori-cli/tests/plan_gate.rs::an_allowed_dispatch_logs_no_audit_event",
+        "crates/navori-core/src/plan/check.rs",
+        "crates/navori-core/src/plan/escalation.rs",
+        "crates/navori-core/src/plan/gate.rs",
+        "crates/navori-oracle-tests/tests/plan_gate_parity.rs",
+        "crates/navori-oracle-tests/tests/plan_acknowledge_parity.rs"
+      ],
+      "uncovered": [
+        "R15",
+        "R11",
+        "R20",
+        "R9",
+        "R19",
+        "R1",
+        "R2",
+        "R4",
+        "R16",
+        "R17",
+        "R7",
+        "R6",
+        "R5",
+        "R28",
+        "R12",
+        "1286:R19",
+        "#1286",
+        "R8",
+        "#1331",
+        "R3",
+        "R34",
+        "R24",
+        "0045:R15"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/plan/__tests__/plan-gate.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS native-actor provenance, review-evidence correlation and receipt libraries are deleted; the Rust handoff and receipt twins are held by the oracle.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/engine-neutral-state-integration.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/actor-provenance.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-evidence.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/handoff/review_evidence.rs",
+        "crates/navori-core/src/diagnose/receipt.rs::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr",
+        "crates/navori-oracle-tests/tests/receipt_sign_parity.rs",
+        "crates/navori-oracle-tests/tests/review_gate_parity.rs"
+      ],
+      "uncovered": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "R13",
+        "R16"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the audit command and its readers are retired by decision (retired-audit).",
+      "paths": [
+        "packages/cli/src/__tests__/pi-audit-close.test.ts",
+        "packages/cli/src/lib/audit/__tests__/cli-event.test.ts"
+      ],
+      "noRust": "feature retired by decision: audit (navori-cli/tests/retired_audit.rs asserts the command is gone)",
+      "uncovered": [
+        "R10",
+        "R11",
+        "R5",
+        "R8",
+        "R9",
+        "R4",
+        "R3",
+        "R16",
+        "R17",
+        "R55",
+        "R70",
+        "R21",
+        "R26"
       ],
       "wasInCi": []
     }
