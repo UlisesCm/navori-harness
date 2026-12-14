@@ -191,3 +191,20 @@ jobs:
       - if: runner.os != 'Windows'
         run: chmod +x binary/navori-rust
       - run: node scripts/js/dist-probe.mjs --binary binary/navori-rust${{ matrix.exe }}
+      # A9: a render on Windows leaves no carriage return in any shell script. The render refuses
+      # without Claude Code 2.1.295 or newer on PATH, so a fake `claude.cmd` stands in for it.
+      - name: Rendered shell scripts hold no CR (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          d=$(mktemp -d)
+          mkdir "$d/bin" "$d/repo" "$d/home"
+          printf '@echo off\r\necho 2.1.300 (Claude Code)\r\n' > "$d/bin/claude.cmd"
+          printf '{"name":"demo","preset":"custom","engines":["claude"],"language":"en","project":{"platforms":["win32"]}}' > "$d/repo/navori.config.json"
+          cd "$d/repo"
+          git init -q
+          PATH="$d/bin:$PATH" HOME="$d/home" "$GITHUB_WORKSPACE/binary/navori-rust.exe" render --apply
+          scripts=$(find .claude -name '*.sh' | wc -l)
+          echo "rendered $scripts shell scripts"
+          [ "$scripts" -gt 0 ]
+          if grep -rlI --include='*.sh' $'\r' .claude; then echo "carriage return in a rendered script"; exit 1; fi

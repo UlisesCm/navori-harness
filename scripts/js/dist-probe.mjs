@@ -156,8 +156,13 @@ export function blockingCase(corpus = readCorpus()) {
  * package delivers a native verdict; which host tools the binary accredits (a Homebrew `jq` on
  * GitHub's macOS images is not, so the hook defers to its shell body) is the hooks flow's matrix.
  */
-export function hookPath(node = process.execPath) {
-  return [dirname(node), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(delimiter);
+export function hookPath(node = process.execPath, platform = process.platform) {
+  // Windows: Git for Windows' `bash` and its coreutils, never System32 (the WSL launcher).
+  const system =
+    platform === "win32"
+      ? ["C:\\Program Files\\Git\\bin", "C:\\Program Files\\Git\\usr\\bin"]
+      : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
+  return [dirname(node), ...system].join(delimiter);
 }
 
 /**
