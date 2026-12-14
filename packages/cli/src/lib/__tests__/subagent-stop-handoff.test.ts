@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { acrossShells } from "./helpers/shells.ts";
-import { RUST_BIN } from "../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderedHook } from "../../__tests__/helpers/rust-render.ts";
 
 /**

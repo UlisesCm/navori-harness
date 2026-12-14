@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc e1bd2aa5f13c2283d107bc627684bdad4f0f0de4dc055c6bbdf5a64fcf054a6b # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"]}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, same_config = true, extras = Extras { gitignore_mode: None, user_gitignore: 0, prettier: false, user_prettierignore: false, orphans: false }, force = false
+cc 024a272ebb140310a3dd2058292e4fe5672996a35a9d7dc04052ac93efd4b352 # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"]}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, same_config = true
+cc a21045d81c379deb72377724d0df2938515e3d2f77b391d6c1ccfdf2b2aba06b # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"],\"harness\":{\"planTiers\":true,\"scout\":false}}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, floor = None, same_config = false
+cc f2696783d2c96cd368361adeab3a02f580d376526004173c9e871c65b1db5c69 # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"]}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, same_config = true, json = false, bulk = None
+cc 4785c0cf6a5dccede1d989f6f18dfd24ee3b18fe4fd1a4424f59296b9768ca59 # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"]}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, same_config = false, extras = Extras { gitignore_mode: None, user_gitignore: 0, prettier: false, user_prettierignore: false, orphans: false }, canonical = false, json = false, force = false
+cc 45390e44b1b1c80ae0a72f31d08e2f4bf51e909664eb4b61ca26fbbaf4724290 # shrinks to config = "{\"name\":\"demo\",\"preset\":\"custom\",\"engines\":[\"claude\"]}", recipe = Recipe { baseline: None, restamp: None, edits: [] }, json = false, bulk = None, files = false

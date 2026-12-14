@@ -17,7 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { writeConfig } from "../config/config.ts";
 import { checkReceipt, signReceipt } from "../diagnose/receipt.ts";
 import { resolveStateRoot, writeStateFileAtomic } from "../primitives/state-root.ts";
-import { renderWithRust } from "../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust } from "../../__tests__/helpers/rust-bin.ts";
 import { NavoriConfigSchema } from "../config/schema.ts";
 
 const temporary: string[] = [];

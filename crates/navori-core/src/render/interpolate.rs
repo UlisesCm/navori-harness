@@ -18,7 +18,8 @@ const JS_WS: &str = r"\t\n\x0B\x0C\r \u{A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2
 
 /// `DEFAULT_COMPACT_ADVICE_TOKENS`.
 const DEFAULT_COMPACT_ADVICE_TOKENS: f64 = 175_000.0;
-/// `PROGRESS_SOFT_CAP_BYTES` / `PROGRESS_HARD_CAP_BYTES` (`lib/assets/doc-budgets.ts`).
+/// `PROGRESS_SOFT_CAP_BYTES` / `PROGRESS_HARD_CAP_BYTES`: the source of the ceilings. The
+/// pre-commit hook repeats the hard cap and `pre-commit-probe.test.ts` pins the two together.
 const PROGRESS_SOFT_CAP_BYTES: &str = "4000";
 const PROGRESS_HARD_CAP_BYTES: &str = "8000";
 /// `NON_IMPLEMENTER_ROLES` (`engines/shared/roster.ts`).

@@ -9,6 +9,8 @@ provider authentication, and its user-level agent resources.
 This guide documents the verified state only. The machine-checked contract (versions, support matrix,
 runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
 
+The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`, edited by hand; there is no generator. Its syntax is checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
+
 ## Requirements and setup
 
 - Minimum supported Pi version: **1.4.0**
@@ -448,9 +450,9 @@ gate cache, and a branch switch in one moves the other. Rule: **one session, one
   evidence.
 - `worktree-reclaim` removes a worktree only when it is clean, pushed and its PR is merged (see
   [Session lifecycle](#session-lifecycle)); the next task starts in a new one.
-- A global `navori` linked to a checkout's `packages/cli/dist` (as in navori's own repo) runs that build
-  from every worktree. Rebuild it after each pull of `<base>` in that checkout:
-  `bun run --filter navori build`.
+- The global `navori` is `navori-rust`, installed with `cargo install --path crates/navori-cli --locked`.
+  A `navori` on `PATH` can be a symlink to that installed binary, so it runs the build from the last install.
+  After changing the Rust sources, reinstall it from the checkout.
 
 ## Limits and headless runs
 
@@ -499,72 +501,6 @@ Limits, stated plainly:
 - Without its own `.codegraph/` in a worktree, the server resolves the index from a parent directory.
 - A user-installed `gentle-engram` package still loads in children. Its native `mem_*` tools are filtered out by
   `--tools`, but its hooks still run. Navori does not pass `--no-extensions`; that is the user's choice.
-
-## Live comparison with Claude
-
-The M5 reader links confirmed Pi children to their invocation IDs and preserves failures after spawn.
-M6 adds `navori audit --by-engine --published-from <bare>`: unavailable Git or transcript evidence stays
-unavailable, and missing minimum observations produce `inconclusive`. Correlation is descriptive;
-it does not grant actor authority or establish an independent reviewer.
-
-The repository's developer-only driver is [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
-It prepares two real Git checkouts from the same fixture, 60 search files, one local bare remote,
-and a local `gh` test double. Its `auth status` preflight explains that local publication requires no
-GitHub authentication; it neither reads credentials nor authenticates against GitHub. Unsupported
-commands still exit with status 64. The fixture uses `npm test` as the safe gate command; the package's test
-script runs `node --test` without dependencies. Published refs are `claude/benchmark` and `pi/benchmark`.
-The Git configuration and templates are local to the fixture. Native engines still retain their normal
-filesystem/network access and native permissions; this driver is not an OS sandbox.
-
-Preparation does not start a model:
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-Copy the returned physical `root` into `NAVORI_BENCH_ROOT`. After obtaining separate authorization for
-the accounts, models and spending budget, launch one engine from the operator's own POSIX terminal:
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-Run them sequentially. The driver requires native `--session-id` support (observed in Claude Code
-2.1.309 and Pi 1.3.0); this observation does not expand the runtime admissions verified by the pinned
-SDK tests. Claude's fixture roles use Sonnet; Pi inherits the explicit selected provider/model.
-The execution flag is not a monetary cap. The operator controls native approvals and the authorized
-spending limit. MCP tools are disabled for this comparison; native security settings remain active.
-
-While the parent is open, use another terminal to obtain the next exact prompt:
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-Repeat for tasks 3–5 and for Pi, pasting each returned prompt into that engine. Task 2 activates the
-existing failing pagination test in **tracked bytes**, invalidating task 1's cached gate. During task 5,
-run `/compact` when the parent pauses, then send another turn. Exit each parent after its five tasks.
-The driver never supplies approval responses and never uses a permission-bypass flag.
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-Collection runs `navori audit --by-engine --published-from` against this run's private audits directory
-(`NAVORI_AUDITS_ROOT`), without `--all-repos`, because the audit reader rejects that flag together with
-`--by-engine`. The scoped cohort admits only the session headers allocated to this run. Native source
-verification remains with the audit reader.
-Partial observations retain their metrics and failures; missing stage labels cannot earn `pass`.
-Labels do not prove task execution. `comparisonVerification: unverified` keeps operator verification
-of the five real tasks and actual models separate from the K1 metric result.
-No launched models or missing sources yield `inconclusive`.
-Record the real result, native versions, actual resolved models and scripted parity results in
-`specs/0053-pi-igualar-claude/evals.md`. The comparison has n = 1, permits different models, and does
-not equate correlated approval with independent review. Local preparation is not the live acceptance.
-
-The partial live result (Claude Code only, Pi not run, `inconclusive`, no parity claim) is recorded in
-[evals.md](../specs/0053-pi-igualar-claude/evals.md).
 
 ## Parity inventory
 

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { renderWithRust, type RenderJson } from "../../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust, type RenderJson } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig } from "../../../__tests__/helpers/rust-render.ts";
 import { piSkipped, piWritten } from "./helpers/pi-run.ts";
 import { serializePiAgent, serializePiManifest, serializePiSource } from "./helpers/pi-owned.ts";

@@ -28,7 +28,6 @@
         "rust-tests (1)",
         "rust-tests (2)",
         "rust-tests (3)",
-        "node-floor",
         "asset-suites"
       ],
       "label": "full",

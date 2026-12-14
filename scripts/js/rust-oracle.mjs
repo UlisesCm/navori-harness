@@ -25,7 +25,7 @@ import { isMain } from "./is-main.mjs";
 import {
   acquireHeavyLock,
   withHeavyLock,
-} from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+} from "./heavy-lock.mjs";
 import { prepare, readPin } from "./frozen-ts.mjs";
 import { applyCli, declaredCaseIds, readRegistry, validate } from "./rust-oracle/divergences.mjs";
 import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
@@ -42,9 +42,8 @@ import { compareDoctorJson } from "./rust-oracle/json-compare.mjs";
  *
  * The TS side is the FROZEN TS (`scripts/js/frozen-ts.mjs`): the code of the commit pinned in
  * `packaging/legacy.json`, built once into `target/frozen-ts/`, with the current assets and
- * `crates/ported.json` overlaid. `NAVORI_TS_CLI` overrides the dist; `--ts dev` compares against
- * the working tree's own `packages/cli/dist/` instead (corroboration only; build it with
- * `bun run ensure-dist`).
+ * `crates/ported.json` overlaid. `NAVORI_TS_CLI` overrides the dist. The checkout has no TS CLI
+ * of its own any more, so the frozen tree is the only reference.
  *
  * Each case copies its fixture to ONE path (`<tmp>/w/repo`), runs the TS CLI, snapshots, wipes the
  * whole work dir, copies the fixture again to the SAME path and runs `navori-rust`. Path-derived
@@ -83,7 +82,6 @@ export const MANIFEST_PATH = join(REPO_ROOT, "crates", "ported.json");
 
 /** The preservation config: its `retiredOracleCases` are never run. */
 const RETIRED_CONFIG = join(REPO_ROOT, "scripts", "js", "test-preservation.config.json");
-const DEV_DIST = join(REPO_ROOT, "packages", "cli", "dist", "index.js");
 const DEV_VERSION_SOURCE = join(REPO_ROOT, "packages", "cli", "package.json");
 const CARGO_TOML = join(REPO_ROOT, "Cargo.toml");
 const RUN_TIMEOUT_MS = 120_000;
@@ -1374,9 +1372,7 @@ export async function withWorktreeLock(fn, opts = {}) {
 export function main(argv) {
   let dist = process.env.NAVORI_TS_CLI;
   let tsVersionSource = DEV_VERSION_SOURCE;
-  if (flagValue(argv, "--ts") === "dev") {
-    dist = DEV_DIST;
-  } else if (!dist) {
+  if (!dist) {
     try {
       const frozen = prepare();
       dist = frozen.cli;
@@ -1392,7 +1388,7 @@ export function main(argv) {
   }
   if (!existsSync(dist)) {
     process.stderr.write(
-      `rust-oracle: ${dist} not found; run \`bun run frozen-ts\` (or \`bun run ensure-dist\` with --ts dev)\n`,
+      `rust-oracle: ${dist} not found; run \`bun run frozen-ts\`\n`,
     );
     return 2;
   }
@@ -1421,7 +1417,7 @@ export function main(argv) {
     return 2;
   }
   // Declared divergences (post-pin changes) only make sense against the pinned TS.
-  const checkRegistry = !selfCheck && flagValue(argv, "--ts") !== "dev";
+  const checkRegistry = !selfCheck;
   /** @type {import("./rust-oracle/divergences.mjs").Divergence[]} */
   let registry = [];
   if (checkRegistry) {
@@ -1470,14 +1466,13 @@ export function main(argv) {
   return total === 0 && applied.errors.length === 0 ? 0 : 1;
 }
 
-const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--ts dev] [--divergences <file>] [--rust-bin <path> | --self-check]
+const USAGE = `usage: node scripts/js/rust-oracle.mjs [--only <a>[,<b>...]] [--report <file>] [--divergences <file>] [--rust-bin <path> | --self-check]
   Differential oracle: navori (frozen TS of the pin) vs navori-rust; builds navori-cli unless --rust-bin/--self-check.
   --only <ids>       only the cases whose id contains one of them; up to 10 cases skip the heavy lock
   --report <file>    also write the JSON report
   --rust-bin <path>  use that binary and skip cargo build
   --self-check       TS against itself
   --divergences <f>  registry of declared post-pin divergences (default: rust-oracle/divergences.json)
-  --ts dev           reference = the working tree's packages/cli/dist (corroboration)
   -h, --help         print this text and exit`;
 
 if (isMain(import.meta.url)) {

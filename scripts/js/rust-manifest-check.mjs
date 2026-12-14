@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
-import { expandHookIncludes } from "../../packages/cli/src/lib/render/hook-includes.ts";
+import { expandHookIncludes } from "./hook-includes.mjs";
 import { permanentShellHook, permanentlyDelegated } from "./rust-areas.mjs";
 import { isMain } from "./is-main.mjs";
 

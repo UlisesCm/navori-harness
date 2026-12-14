@@ -14,6 +14,7 @@ import { getCoreRoot } from "../render/bundled-assets.ts";
 import { shellSingleQuote } from "../primitives/shell-escape.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
 import { shellSensitive, type HookShell } from "./helpers/shells.ts";
+import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 
 const GATE_SENSITIVE =
   "runner lookup via PATH, `command -v` and exit-status propagation of the gate are shell-specific";
@@ -79,7 +80,7 @@ function runAsk(
   mkdirSync(resolve(target, ".."), { recursive: true });
   writeFileSync(target, readFileSync(script, "utf-8"));
   chmodSync(target, 0o755);
-  const realNavori = `exec '${process.execPath}' '${resolve("dist/index.js")}' "$@"`;
+  const realNavori = `exec '${RUST_BIN}' "$@"`;
   if (navoriShim !== null)
     writeFileSync(join(binDir, "navori"), `#!/bin/sh\n${navoriShim ?? ""}\n${realNavori}\n`, {
       mode: 0o700,

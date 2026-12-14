@@ -13,17 +13,24 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runGate } from "../lib/gate/run.ts";
+import { RUST_BIN } from "./helpers/rust-bin.ts";
 
 /**
- * The versioned `scripts/git-hooks/pre-commit` runs `gate probe --index` before
+ * The versioned `scripts/git-hooks/pre-commit` runs `navori gate probe --index` before
  * `bun run check:fast`. A `bun` shim on PATH stands in for the gate (`run` appends to a
- * log) and, for the probe, either answers a scripted exit code or hands over to the real
- * CLI, so both the hook's control flow and the real index/temporary-index behaviour run.
+ * log); a `navori` shim answers the probe with a scripted exit code or hands over to the
+ * Rust binary, so both the hook's control flow and the real index/temporary-index behaviour run.
  */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
 const HOOK = resolve(REPO_ROOT, "scripts", "git-hooks", "pre-commit");
-const CLI_INDEX = resolve(REPO_ROOT, "packages", "cli", "src", "index.ts");
+const INTERPOLATE_RS = resolve(
+  REPO_ROOT,
+  "crates",
+  "navori-core",
+  "src",
+  "render",
+  "interpolate.rs",
+);
 
 const realBun = (() => {
   const found = spawnSync("which", ["bun"], { encoding: "utf8" });
@@ -45,8 +52,11 @@ function git(...args: string[]): string {
   return execFileSync("git", args, { cwd: repo, encoding: "utf8", env: cleanEnv() }).trim();
 }
 
-/** `git commit` with the hook live; returns the exit status and what the shim saw. */
-function commit(args: string[], probe: string): { status: number | null; gateRuns: number } {
+/** `git commit` with the hook live; returns the exit status, the hook's stderr and the gate runs. */
+function commitWithOutput(
+  args: string[],
+  probe: string,
+): { status: number | null; gateRuns: number; stderr: string } {
   writeFileSync(log, "");
   const result = spawnSync("git", ["commit", "-q", "-m", "x", ...args], {
     cwd: repo,
@@ -54,7 +64,13 @@ function commit(args: string[], probe: string): { status: number | null; gateRun
     env: cleanEnv({ PROBE_MODE: probe }),
   });
   const gateRuns = readFileSync(log, "utf8").split("\n").filter(Boolean).length;
-  return { status: result.status, gateRuns };
+  return { status: result.status, gateRuns, stderr: result.stderr };
+}
+
+/** `git commit` with the hook live; returns the exit status and what the shim saw. */
+function commit(args: string[], probe: string): { status: number | null; gateRuns: number } {
+  const { status, gateRuns } = commitWithOutput(args, probe);
+  return { status, gateRuns };
 }
 
 beforeEach(() => {
@@ -67,17 +83,24 @@ beforeEach(() => {
     `#!/usr/bin/env bash
 if [ "$1" = --version ]; then exec "${realBun}" --version; fi
 if [ "$1" = run ]; then echo "$*" >> "${log}"; exit 0; fi
+exit 0
+`,
+  );
+  writeFileSync(
+    join(bin, "navori"),
+    `#!/usr/bin/env bash
 env | grep '^GIT_' | sort > "${envLog}"
 case "\${PROBE_MODE:-real}" in
   hit) exit 0 ;;
   miss) exit 1 ;;
   old) echo 'navori gate: unknown kind "probe"' >&2; exit 2 ;;
   crash) kill -SEGV $$ ;;
-  real) exec "${realBun}" "${CLI_INDEX}" "\${@:2}" ;;
+  real) exec "${RUST_BIN}" "$@" ;;
 esac
 `,
   );
   chmodSync(join(bin, "bun"), 0o755);
+  chmodSync(join(bin, "navori"), 0o755);
   git("init", "-q", "-b", "main");
   git("config", "user.email", "t@example.com");
   git("config", "user.name", "T");
@@ -125,6 +148,29 @@ describe("pre-commit probe", () => {
   });
 
   // Covers: R17
+  it("warns loudly when the probe fails, and stays silent on a plain miss", () => {
+    for (const [mode, loud] of [
+      ["miss", false],
+      ["old", true],
+      ["crash", true],
+    ] as const) {
+      writeFileSync(join(repo, "a.txt"), `warn ${mode}\n`);
+      git("add", "a.txt");
+      const { stderr } = commitWithOutput([], mode);
+      expect(stderr.includes("the gate cache is NOT in use"), mode).toBe(loud);
+    }
+  });
+
+  it("keeps the session-state ceiling of the hook equal to the one the render stamps", () => {
+    const hook = readFileSync(HOOK, "utf8").match(/^\s*navori_progress_hard_cap=(\d+)$/m)?.[1];
+    const render = readFileSync(INTERPOLATE_RS, "utf8").match(
+      /const PROGRESS_HARD_CAP_BYTES: &str = "(\d+)";/,
+    )?.[1];
+    expect(hook).toBeDefined();
+    expect(hook).toBe(render);
+  });
+
+  // Covers: R17
   it("hands the probe only an absolute GIT_INDEX_FILE and no other GIT_* variable", () => {
     writeFileSync(join(repo, "a.txt"), "env\n");
     git("add", "a.txt");
@@ -140,13 +186,22 @@ describe("pre-commit probe", () => {
     }
   });
 
-  it.skipIf(realBun === "")(
+  it(
     // Covers: R17
     "real CLI: a recorded green skips the commit's gate, `git commit <path>` uses the temporary index",
-    async () => {
+    () => {
+      /** Records a green `fast` for the bytes now in the worktree and index, as `navori gate fast` does. */
+      const runGate = (): void => {
+        const run = spawnSync(RUST_BIN, ["gate", "fast"], {
+          cwd: repo,
+          encoding: "utf8",
+          env: cleanEnv(),
+        });
+        expect(run.status, run.stderr).toBe(0);
+      };
       // Plain commit of the recorded bytes: hit.
       writeFileSync(join(repo, "a.txt"), "one\n");
-      await runGate({ cwd: repo, kind: "fast" });
+      runGate();
       git("add", "a.txt");
       expect(commit([], "real")).toEqual({ status: 0, gateRuns: 0 });
 
@@ -159,13 +214,13 @@ describe("pre-commit probe", () => {
       // a.txt (new) and b.txt (as in HEAD). Recorded on both edits => not those bytes => miss.
       writeFileSync(join(repo, "a.txt"), "three\n");
       writeFileSync(join(repo, "b.txt"), "edited\n");
-      await runGate({ cwd: repo, kind: "fast" });
+      runGate();
       expect(commit(["a.txt"], "real")).toEqual({ status: 0, gateRuns: 1 });
 
       // Recorded on exactly the bytes the temporary index will hold: hit.
       writeFileSync(join(repo, "a.txt"), "four\n");
       git("checkout", "--", "b.txt");
-      await runGate({ cwd: repo, kind: "fast" });
+      runGate();
       expect(commit(["a.txt"], "real")).toEqual({ status: 0, gateRuns: 0 });
       expect(existsSync(join(repo, ".git", "index.lock"))).toBe(false);
     },

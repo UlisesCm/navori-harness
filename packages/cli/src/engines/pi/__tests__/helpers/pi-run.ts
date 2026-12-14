@@ -1,4 +1,4 @@
-import type { RenderFileEntry, RenderRun } from "../../../../__tests__/helpers/frozen-cli.ts";
+import type { RenderFileEntry, RenderRun } from "../../../../__tests__/helpers/rust-bin.ts";
 
 /**
  * The files the Pi pass of a render wrote or updated, as the binary reports them (`path` and

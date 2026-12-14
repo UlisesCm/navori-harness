@@ -32,7 +32,6 @@
     "check:deps": "node scripts/js/check-deps-sync.mjs",
     "check:links": "node scripts/js/check-links.mjs",
     "frozen-ts": "node scripts/js/frozen-ts.mjs",
-    "ensure-dist": "bun packages/cli/scripts/ensure-dist.ts",
     "oracle:rust": "node scripts/js/rust-oracle.mjs",
     "rust:hooks-sync": "node scripts/js/rust-hooks-sync.mjs",
     "rust:verify": "node scripts/js/rust-verify.mjs",

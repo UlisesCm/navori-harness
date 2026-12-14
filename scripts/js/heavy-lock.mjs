@@ -21,7 +21,7 @@ import { join } from "node:path";
  * not match is ignored. `NAVORI_HEAVY_LOCK=off` and `GITHUB_ACTIONS=true` bypass the lock.
  * Outside a git checkout, or with an unwritable common dir, the job runs unlocked: a missing lock
  * never blocks it. The Rust twin is `crates/navori-core/src/heavy_lock.rs`; both speak this
- * format. Only `node:` imports and erasable syntax: the `.mjs` scripts import this file directly.
+ * format. Only `node:` imports: the `.mjs` scripts import this file directly.
  */
 
 export const HEAVY_LOCK_BYPASS_VAR = "NAVORI_HEAVY_LOCK";
@@ -31,81 +31,82 @@ const POLL_MS = 1_000;
 /** How often a waiter repeats that it is still waiting, with the time it has waited (#2019). */
 export const HEAVY_LOCK_REPORT_MS = 5 * 60_000;
 
-/** Who holds the lock, as the file says. */
-export interface HeavyHolder {
-  pid: number;
-  job: string;
-  worktree: string;
-  since: string;
-}
+/**
+ * Who holds the lock, as the file says.
+ * @typedef {{ pid: number, job: string, worktree: string, since: string }} HeavyHolder
+ */
 
-/** The outcome of {@link acquireHeavyLock}. */
-export type HeavyAcquired =
-  /** The lock is ours until `release()`; export `pid` as the holder variable to children. */
-  | { kind: "held"; pid: number; release: () => void }
-  /** An ancestor already holds it: run without waiting or releasing. */
-  | { kind: "nested" }
-  /** Bypassed, outside git or the lock cannot be written: run without it. */
-  | { kind: "unlocked" };
+/**
+ * The outcome of {@link acquireHeavyLock}: `held` (ours until `release()`; export `pid` as the
+ * holder variable to children), `nested` (an ancestor already holds it) or `unlocked` (bypassed,
+ * outside git or the lock cannot be written: run without it).
+ * @typedef {{ kind: "held", pid: number, release: () => void } | { kind: "nested" } | { kind: "unlocked" }} HeavyAcquired
+ */
 
-export interface HeavyLockOptions {
-  /** Directory the job runs in; its checkout decides the lock. */
-  cwd: string;
-  /** What it runs (`gate full`, `oracle:rust`, …). */
-  job: string;
-  /** Defaults to `process.env`. */
-  env?: NodeJS.ProcessEnv;
-  /** Called with the holder before every poll; tests free the lock from it. Defaults to 1 s. */
-  wait?: (holder: HeavyHolder) => Promise<void> | void;
-  /** Where the waiting line goes. Defaults to stderr. */
-  log?: (line: string) => void;
-  /**
-   * Absolute path of the lock file in place of the machine-wide one in the git common dir: the
-   * same protocol scoped to whatever that path covers (e.g. one worktree's `target/`). Its
-   * directory must exist.
-   */
-  file?: string;
-  /** Milliseconds clock for the still-waiting report. Defaults to `Date.now`. */
-  now?: () => number;
-}
+/**
+ * @typedef {object} HeavyLockOptions
+ * @property {string} cwd Directory the job runs in; its checkout decides the lock.
+ * @property {string} job What it runs (`gate full`, `oracle:rust`, …).
+ * @property {NodeJS.ProcessEnv} [env] Defaults to `process.env`.
+ * @property {(holder: HeavyHolder) => Promise<void> | void} [wait] Called with the holder before
+ *   every poll; tests free the lock from it. Defaults to 1 s.
+ * @property {(line: string) => void} [log] Where the waiting line goes. Defaults to stderr.
+ * @property {string} [file] Absolute path of the lock file in place of the machine-wide one in the
+ *   git common dir: the same protocol scoped to whatever that path covers. Its directory must exist.
+ * @property {() => number} [now] Milliseconds clock for the still-waiting report. Defaults to `Date.now`.
+ */
 
-/** The line a waiter repeats every {@link HEAVY_LOCK_REPORT_MS} while `holder` keeps the lock. */
-export function heavyStillWaitingMessage(holder: HeavyHolder, waitedMs: number): string {
+/**
+ * The line a waiter repeats every {@link HEAVY_LOCK_REPORT_MS} while `holder` keeps the lock.
+ * @param {HeavyHolder} holder
+ * @param {number} waitedMs
+ * @returns {string}
+ */
+export function heavyStillWaitingMessage(holder, waitedMs) {
   const minutes = Math.floor(waitedMs / 60_000);
   return `navori heavy-lock: still waiting for "${holder.job}" (pid ${holder.pid}) after ${minutes} min`;
 }
 
-/** The line a waiter prints for `holder`. */
-export function heavyWaitingMessage(holder: HeavyHolder): string {
+/**
+ * The line a waiter prints for `holder`.
+ * @param {HeavyHolder} holder
+ * @returns {string}
+ */
+export function heavyWaitingMessage(holder) {
   const clock = holder.since.slice(11, 19) || holder.since;
   return `navori heavy-lock: waiting for "${holder.job}" (pid ${holder.pid}, worktree ${holder.worktree}, since ${clock}) — ${HEAVY_LOCK_BYPASS_VAR}=off to skip`;
 }
 
-function parse(body: string): HeavyHolder | undefined {
+/**
+ * @param {string} body
+ * @returns {HeavyHolder | undefined}
+ */
+function parse(body) {
   try {
-    const value: unknown = JSON.parse(body);
+    const value = JSON.parse(body);
     if (typeof value !== "object" || value === null) return undefined;
-    const v = value as Record<string, unknown>;
-    if (v.v !== 1) return undefined;
-    if (!Number.isInteger(v.pid) || (v.pid as number) < 1) return undefined;
-    if (typeof v.job !== "string" || typeof v.worktree !== "string") return undefined;
-    if (typeof v.since !== "string") return undefined;
-    return { pid: v.pid as number, job: v.job, worktree: v.worktree, since: v.since };
+    if (value.v !== 1) return undefined;
+    if (!Number.isInteger(value.pid) || value.pid < 1) return undefined;
+    if (typeof value.job !== "string" || typeof value.worktree !== "string") return undefined;
+    if (typeof value.since !== "string") return undefined;
+    return { pid: value.pid, job: value.job, worktree: value.worktree, since: value.since };
   } catch {
     return undefined;
   }
 }
 
-function alive(pid: number): boolean {
+/** @param {number} pid */
+function alive(pid) {
   try {
     process.kill(pid, 0);
     return true;
   } catch (err) {
-    return (err as NodeJS.ErrnoException).code !== "ESRCH";
+    return /** @type {NodeJS.ErrnoException} */ (err).code !== "ESRCH";
   }
 }
 
-function read(path: string): string | undefined {
+/** @param {string} path */
+function read(path) {
   try {
     return readFileSync(path, "utf8");
   } catch {
@@ -113,8 +114,12 @@ function read(path: string): string | undefined {
   }
 }
 
-/** `[worktree toplevel, git common dir]`, both real paths; undefined outside a checkout. */
-function locate(cwd: string): [string, string] | undefined {
+/**
+ * `[worktree toplevel, git common dir]`, both real paths; undefined outside a checkout.
+ * @param {string} cwd
+ * @returns {[string, string] | undefined}
+ */
+function locate(cwd) {
   try {
     const out = execFileSync(
       "git",
@@ -136,8 +141,13 @@ function locate(cwd: string): [string, string] | undefined {
   }
 }
 
-/** Removes the stale `seen` body: rename it aside, re-read, put it back if it was a fresh holder. */
-function steal(lock: string, seen: string, n: number): void {
+/**
+ * Removes the stale `seen` body: rename it aside, re-read, put it back if it was a fresh holder.
+ * @param {string} lock
+ * @param {string} seen
+ * @param {number} n
+ */
+function steal(lock, seen, n) {
   const aside = `${lock}.${process.pid}.${n}.stale`;
   try {
     renameSync(lock, aside);
@@ -158,8 +168,10 @@ function steal(lock: string, seen: string, n: number): void {
  * Takes the heavy-job lock for `options.job`, waiting while another live process holds it. The
  * holder is announced once and again when it changes; while the same holder keeps it, the wait is
  * reported every {@link HEAVY_LOCK_REPORT_MS} with the time waited. See the module doc for the rules.
+ * @param {HeavyLockOptions} options
+ * @returns {Promise<HeavyAcquired>}
  */
-export async function acquireHeavyLock(options: HeavyLockOptions): Promise<HeavyAcquired> {
+export async function acquireHeavyLock(options) {
   const env = options.env ?? process.env;
   if (env[HEAVY_LOCK_BYPASS_VAR] === "off" || env.GITHUB_ACTIONS === "true") {
     return { kind: "unlocked" };
@@ -169,9 +181,8 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   const [worktree, common] = where;
   const lock = options.file ?? join(common, LOCK_FILE);
   const tmp = `${lock}.${process.pid}.tmp`;
-  const log = options.log ?? ((line: string) => process.stderr.write(`${line}\n`));
-  const wait =
-    options.wait ?? ((): Promise<void> => new Promise((done) => setTimeout(done, POLL_MS)));
+  const log = options.log ?? ((line) => process.stderr.write(`${line}\n`));
+  const wait = options.wait ?? (() => new Promise((done) => setTimeout(done, POLL_MS)));
   const now = options.now ?? Date.now;
   const body = `${JSON.stringify({
     v: 1,
@@ -183,11 +194,12 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
   try {
     writeFileSync(tmp, body);
   } catch (err) {
-    log(`navori heavy-lock: running unlocked (${(err as Error).message})`);
+    log(`navori heavy-lock: running unlocked (${/** @type {Error} */ (err).message})`);
     return { kind: "unlocked" };
   }
   try {
-    let announced: HeavyHolder | undefined;
+    /** @type {HeavyHolder | undefined} */
+    let announced;
     let steals = 0;
     const started = now();
     let nextReport = started + HEAVY_LOCK_REPORT_MS;
@@ -203,8 +215,8 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
           },
         };
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== "EEXIST") {
-          log(`navori heavy-lock: running unlocked (${(err as Error).message})`);
+        if (/** @type {NodeJS.ErrnoException} */ (err).code !== "EEXIST") {
+          log(`navori heavy-lock: running unlocked (${/** @type {Error} */ (err).message})`);
           return { kind: "unlocked" };
         }
       }
@@ -242,11 +254,11 @@ export async function acquireHeavyLock(options: HeavyLockOptions): Promise<Heavy
 /**
  * `process.env` of a child of `acquired`: the holder variable set when we hold the lock, the
  * environment untouched when nested or unlocked (a nested job inherits the one it was given).
+ * @param {HeavyAcquired} acquired
+ * @param {NodeJS.ProcessEnv} [env]
+ * @returns {NodeJS.ProcessEnv}
  */
-export function heavyChildEnv(
-  acquired: HeavyAcquired,
-  env: NodeJS.ProcessEnv = process.env,
-): NodeJS.ProcessEnv {
+export function heavyChildEnv(acquired, env = process.env) {
   return acquired.kind === "held" ? { ...env, [HEAVY_LOCK_HOLDER_VAR]: String(acquired.pid) } : env;
 }
 
@@ -254,11 +266,12 @@ export function heavyChildEnv(
  * Runs `fn` under the heavy-job lock of `options`: waits for it, exports the holder variable to
  * this process's children while we hold it, and releases it when `fn` settles. For the `.mjs`
  * scripts, whose own children (shards, cargo) must nest under their lock.
+ * @template T
+ * @param {HeavyLockOptions} options
+ * @param {() => Promise<T> | T} fn
+ * @returns {Promise<T>}
  */
-export async function withHeavyLock<T>(
-  options: HeavyLockOptions,
-  fn: () => Promise<T> | T,
-): Promise<T> {
+export async function withHeavyLock(options, fn) {
   const acquired = await acquireHeavyLock(options);
   const env = options.env ?? process.env;
   const before = env[HEAVY_LOCK_HOLDER_VAR];
