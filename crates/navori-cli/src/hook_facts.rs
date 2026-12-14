@@ -446,7 +446,13 @@ pub fn collect_cached_traced<'a>(
     }
     let path = prepare::env_value(env, "PATH").ok_or_else(|| Ineligible("missing PATH".into()))?;
     let mut bash = None;
-    for directory in std::env::split_paths(path) {
+    // Windows: Git for Windows' `bash.exe` through PATHEXT, never the WSL launcher in System32.
+    if navori_core::platform::host::is_windows() {
+        bash = proc::git_bash(env, cwd)
+            .map(|found| found.canonicalize().map_err(io_failure))
+            .transpose()?;
+    }
+    for directory in std::env::split_paths(path).filter(|_| bash.is_none()) {
         if Instant::now() >= deadline {
             return Err(Ineligible("probe deadline expired resolving Bash".into()));
         }
