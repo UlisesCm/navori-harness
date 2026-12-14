@@ -23,6 +23,7 @@ export const ASSET_SUITES = [
   "src/__tests__/command-docs-inventory.test.ts",
   "src/__tests__/direction-claude-first.test.ts",
   "src/__tests__/doc-budgets-check.test.ts",
+  "src/__tests__/heavy-lock.test.ts",
   "src/__tests__/hook-payload-fields.test.ts",
   "src/__tests__/hook-verdict-replay.test.ts",
   "src/__tests__/landing-inventory.test.ts",

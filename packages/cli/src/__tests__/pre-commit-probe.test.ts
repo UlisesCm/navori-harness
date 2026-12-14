@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RUST_BIN } from "./helpers/rust-bin.ts";
 
 /**
  * The versioned `scripts/git-hooks/pre-commit` runs `navori gate probe --index` before
@@ -30,9 +31,6 @@ const INTERPOLATE_RS = resolve(
   "render",
   "interpolate.rs",
 );
-/** The Rust binary (`navori-rust`): `$NAVORI_RUST_BIN` or the debug build at the repo root. */
-const RUST_BIN: string =
-  process.env.NAVORI_RUST_BIN ?? resolve(REPO_ROOT, "target", "debug", "navori-rust");
 
 const realBun = (() => {
   const found = spawnSync("which", ["bun"], { encoding: "utf8" });

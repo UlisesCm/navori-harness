@@ -18,9 +18,10 @@ import { shellSingleQuote } from "../lib/primitives/shell-escape.ts";
 import { PROGRESS_SOFT_CAP_BYTES } from "../lib/assets/doc-budgets.ts";
 import { sessionStartVars } from "../lib/__tests__/helpers/session-start-vars.ts";
 import { shellSensitive } from "../lib/__tests__/helpers/shells.ts";
+import { RUST_BIN } from "./helpers/rust-bin.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
-const DIST = join(ROOT, "packages/cli/dist/index.js");
+const NAVORI = RUST_BIN;
 let root: string;
 let home: string;
 let state: string;
@@ -188,7 +189,7 @@ describe.each(shellSensitive("SessionStart frame parsing and UTF-8 byte accounti
       writeFileSync(join(bin, "engram"), "#!/bin/sh\nprintf 'engram 3.0.0\\n'\n", { mode: 0o755 });
       writeFileSync(
         join(bin, "navori"),
-        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellSingleQuote(log)}\nexec ${shellSingleQuote(process.execPath)} ${shellSingleQuote(DIST)} "$@"\n`,
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellSingleQuote(log)}\nexec ${shellSingleQuote(NAVORI)} "$@"\n`,
         { mode: 0o755 },
       );
       const env = {
@@ -199,7 +200,7 @@ describe.each(shellSensitive("SessionStart frame parsing and UTF-8 byte accounti
         PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
         NAVORI_AUDITS_ROOT: join(root, "audits"),
       };
-      const notice = spawnSync(process.execPath, [DIST, "tools", "notice"], {
+      const notice = spawnSync(NAVORI, ["tools", "notice"], {
         cwd: root,
         env,
         encoding: "utf8",
