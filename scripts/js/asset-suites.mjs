@@ -137,7 +137,6 @@ export const ASSET_SUITES = [
   "src/__tests__/rust-tarball.test.ts",
   "src/__tests__/scripts-help.test.ts",
   "src/__tests__/toolchain-pins.test.ts",
-  "src/lib/diagnose/__tests__/source-classify.test.ts",
   // Left out at the cutover although they test something live: scripts/js, the Vitest setup and
   // the test helpers every run above goes through, a shipped shell partial and plugin assets, and
   // the TS modules the tools-table generators import (plan-tables and tools-tables `--check` in
@@ -153,9 +152,6 @@ export const ASSET_SUITES = [
   "src/__tests__/vitest-scheduling.test.ts",
   "src/__tests__/vitest-workers.test.ts",
   "src/lib/__tests__/plugin-invariants-contract.test.ts",
-  "src/lib/plan/__tests__/classify.test.ts",
-  "src/lib/plan/__tests__/expected.test.ts",
-  "src/lib/spec/__tests__/tasks.test.ts",
 ];
 
 /**

@@ -2943,7 +2943,8 @@
         "R3",
         "R34",
         "R24",
-        "0045:R15"
+        "0045:R15",
+        "0045:R17"
       ],
       "wasInCi": [
         "packages/cli/src/lib/plan/__tests__/plan-gate.test.ts"
@@ -3170,6 +3171,50 @@
       "wasInCi": [
         "packages/cli/src/lib/workspace/__tests__/dominio.test.ts",
         "packages/cli/src/lib/workspace/__tests__/workspace.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS complexity classifier, expected-clause parser, plan signals, one-page spec tasks/check/classify/requirements and the source classifier are deleted; navori plan classify, spec check and the doctor source rules run from the Rust binary, whose tables are pinned to the frozen TS.",
+      "paths": [
+        "packages/cli/src/lib/spec/__tests__/check.test.ts",
+        "packages/cli/src/lib/spec/__tests__/real-specs.test.ts",
+        "packages/cli/src/lib/plan/__tests__/classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/expected.test.ts",
+        "packages/cli/src/lib/spec/__tests__/tasks.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/source-classify.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/plan/expected.rs",
+        "crates/navori-core/tests/plan_tables.rs",
+        "crates/navori-oracle-tests/tests/plan_parity.rs",
+        "crates/navori-core/src/spec/tasks.rs",
+        "crates/navori-core/src/spec/mod.rs",
+        "crates/navori-oracle-tests/tests/onepage_parity.rs",
+        "crates/navori-core/tests/source_classify_artifacts.rs"
+      ],
+      "uncovered": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R9",
+        "R21",
+        "R19",
+        "0045:R17",
+        "R11",
+        "R10",
+        "R8",
+        "R7",
+        "R12",
+        "R13",
+        "R14"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/diagnose/__tests__/source-classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/expected.test.ts",
+        "packages/cli/src/lib/spec/__tests__/tasks.test.ts"
       ]
     }
   ],
