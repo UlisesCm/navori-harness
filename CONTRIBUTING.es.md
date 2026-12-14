@@ -300,14 +300,17 @@ aparte; lo que dicen sobre comandos nativos y hooks describe el binario, y ning�
   `autonomy-guard` sigue en `shadow`, donde decide el cuerpo shell y no se registra nada. Los hooks fallan
   cerrados: un caso no modelado o un fallo del hook pregunta solo en Claude Code con los modos `default`,
   `acceptEdits` y `auto`, y en otro caso bloquea con salida 2 (salida 1 en hooks informativos).
-- **Regenerar el asset de la extensión Pi:** `navori-rust` escribe `.pi/extensions/navori.ts` desde
-  `crates/navori-core/assets/pi/extension.ts.in`, derivado del CLI TS compilado. Cuando cambia la
-  extensión Pi del TS (`packages/cli/src/engines/pi/`, también al integrar `dev`), corre
-  `bun run build && node scripts/js/gen-pi-extension-asset.mjs` y commitea el asset junto al cambio.
-  El job `oracle` corre `--check` y falla si quedó viejo.
+- **Fuente de la extensión Pi:** `navori-rust` escribe `.pi/extensions/navori.ts` desde
+  `crates/navori-core/assets/pi/extension.ts.in`, que se edita a mano; no hay generador. Su sintaxis la comprueba
+  `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 - **Checks:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `bun run oracle:rust`, `node scripts/js/gen-pi-extension-asset.mjs
-  --check` y `node scripts/js/rust-manifest-check.mjs`.
+  `cargo test --workspace`, `bun run oracle:rust` y `node scripts/js/rust-manifest-check.mjs`.
+- **Guardas de release:** `node scripts/js/dist-assemble.mjs check-release` corre en el job `manifest` de
+  `.github/workflows/rust.yml` y en `.github/workflows/rust-release.yml`.
+- **`retired[]` en `scripts/js/test-preservation.config.json`:** cada entrada nombra un test `rust`, que
+  `rustTestExists` en `scripts/js/check-test-preservation.mjs` verifica que exista, o marca `noRust` cuando no
+  aplica un reemplazo en Rust. `crates/navori-core/examples/hook_assets.rs` respalda `scripts/js/hook-assets.mjs`;
+  se ejecuta con `cargo run -p navori-core --example hook_assets` o apuntando `NAVORI_HOOK_ASSETS_BIN` a un binario compilado.
 
 ## Sesiones en paralelo
 
@@ -322,9 +325,6 @@ cd .claude/worktrees/<name> && bun install && claude   # o: pi
 ```
 
 - El checkout principal es para revisar y mergear, no para una sesión de trabajo.
-- El `navori` global está enlazado al `packages/cli/dist` del checkout principal, así que todos los
-  worktrees corren ese build. Después de cada pull de `dev` ahí, reconstrúyelo:
-  `bun run --filter navori build`.
 - Renderiza desde un worktree con el CLI compilado de ese mismo worktree, nunca con el `navori` global: el
   global renderiza los assets del checkout principal encima de los de la rama. `bun run render:apply` en la
   raíz del worktree compila el binario de Rust de ese worktree y renderiza con él; después de ese build, corre
@@ -415,5 +415,5 @@ Así, un parcial nuevo sin test de comportamiento hace fallar la suite; no pasa 
 
 - Commits: Conventional, español neutro, atómicos (`feat|fix|chore|docs(scope): mensaje`).
 - Cada ticket en branch nueva, creada desde `dev`, con PR hacia `dev` (en CI corre el job requerido
-  `checks`, con el gate de Rust y los checks baratos, más los jobs `asset-suites` y `node-floor`). `dev` entra a `main` por PR con merge commit, no squash, y ese PR debe pasar el gate completo.
+  `checks`, con el gate de Rust y los checks baratos, más el job `asset-suites`). `dev` entra a `main` por PR con merge commit, no squash, y ese PR debe pasar el gate completo.
 - No commitees el harness local (`CLAUDE.md`, `.claude/`) de un repo `/bonum`.
