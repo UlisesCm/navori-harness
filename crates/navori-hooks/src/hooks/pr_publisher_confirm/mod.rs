@@ -44,8 +44,9 @@ pub struct Rendered {
     pub node: NodePrograms,
     /// The Codex arm's `node -e` program that runs `navori codex approval request`.
     pub approval: String,
-    /// `navori_pr_delivery`: the render-time `autonomy.delivery`, shell-unquoted. Unresolved (key
-    /// absent) is `<not configured: autonomy.delivery>`; unrendered, the placeholder itself.
+    /// `navori_pr_delivery`: the render-time `autonomy.delivery`, shell-unquoted. An absent key
+    /// renders `pr`; `<not configured: autonomy.delivery>` now comes only from older renders (or an
+    /// empty declared value); unrendered, the placeholder itself.
     pub delivery: String,
     /// `navori_pr_target`: the render-time PR target, shell-unquoted.
     pub target: String,
