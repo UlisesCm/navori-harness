@@ -10,7 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 
 const dirs: string[] = [];

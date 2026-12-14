@@ -20,7 +20,7 @@ import {
   renderWithRust,
   type RenderEngineJson,
   type RenderRun,
-} from "../../../__tests__/helpers/frozen-cli.ts";
+} from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig } from "../../../__tests__/helpers/rust-render.ts";
 import { renderedPiExtension } from "./helpers/pi-extension.ts";
 

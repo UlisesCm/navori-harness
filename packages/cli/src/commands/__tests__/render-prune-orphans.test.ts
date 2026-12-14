@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderWithRust, type RenderJson } from "../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust, type RenderJson } from "../../__tests__/helpers/rust-bin.ts";
 import { cliVersion, managedSection, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { listFiles, makeSandboxDirs, navoriAuthored } from "./prune-fixtures.ts";
 

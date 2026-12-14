@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
-import { RUST_BIN } from "../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 
 /**
  * `navori remove` for a RETIRED plugin, through the Rust binary (the TS `remove` is retired).

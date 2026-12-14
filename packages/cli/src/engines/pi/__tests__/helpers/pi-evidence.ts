@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { FROZEN_CLI, RUST_BIN } from "../../../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../../../__tests__/helpers/rust-bin.ts";
 
 /** The shipped hook partial whose `navori_tree_fingerprint` the evidence recorders run. */
 const BASH_OUTCOME = join(
@@ -97,7 +97,7 @@ export function planUpdateCloses(
   const run = spawnSync(
     RUST_BIN,
     ["plan", "update", feature, "--progress", "A1=cumplido", "--json", "--cwd", cwd],
-    { encoding: "utf8", env: { NAVORI_TS_CLI: FROZEN_CLI, ...env, NO_COLOR: "1" } },
+    { encoding: "utf8", env: { ...env, NO_COLOR: "1" } },
   );
   return { status: run.status ?? -1, stdout: run.stdout, stderr: run.stderr };
 }

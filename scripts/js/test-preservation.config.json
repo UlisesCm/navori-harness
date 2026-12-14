@@ -1038,6 +1038,15 @@
       ]
     },
     {
+      "path": "packages/cli/src/engines/pi/__tests__/rust-tree.test.ts",
+      "removedCases": [
+        {
+          "title": "el config.toml de Codex que escribe navori-rust lo lee el parser de las suites de trust",
+          "reason": "ts-final-cut: moved to Rust, covered by the_codex_config_toml_a_render_writes_parses_with_a_hooks_table (crates/navori-cli/tests/render.rs)."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/engines/pi/__tests__/first-class-lifecycle.test.ts",
       "removedCases": [
         {

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { writeConfig } from "../../../lib/config/config.ts";
-import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/rust-bin.ts";
 
 /**
  * Spec 0043 T11 / R8 — `workspaceHarness: "root"` under the Codex engine: a
