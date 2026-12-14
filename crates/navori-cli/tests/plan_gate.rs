@@ -293,9 +293,8 @@ fn a_payload_json_the_reader_does_not_model_stops_unmodeled() -> TestResult {
 
 const LEVEL2: &str = r#"{"feature": "demo", "level": 2, "classification": {"score": 8, "level": 2, "signals": []}, "objective": "o", "acceptance": [{"id": "A1", "description": "d", "command": "bun x", "expected": "exit 0"}], "files": [{"path": "src/a.ts", "new": false}], "solution": {"path": "solution_demo.md", "verdict": "READY"}, "phases": [{"name": "p", "acceptance": ["A1"]}], "risks": [{"risk": "r", "rollback": "b"}], "progress": {"A1": "pendiente"}}"#;
 
-// Divergence: plan-gate-codex-escalation-consume
 #[test]
-fn an_acknowledged_escalation_on_a_codex_dispatch_stops_unmodeled() -> TestResult {
+fn an_acknowledged_escalation_on_a_codex_dispatch_is_burned_with_the_claim() -> TestResult {
     let repo = fresh_repo("plan-gate-codex-ack")?;
     let handoffs = repo.join(".navori/state/handoffs");
     fs::write(handoffs.join("workplan_demo.json"), LEVEL2)?;
@@ -340,12 +339,15 @@ fn an_acknowledged_escalation_on_a_codex_dispatch_stops_unmodeled() -> TestResul
     )?;
     let codex = r#"{"tool_input":{"agent_type":"implementer","message":"gAAAAAxyz"}}"#;
     let (code, stderr) = gate(&repo, codex, true)?;
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(stderr.contains("plan-gate-unevaluable"), "{stderr}");
-    assert!(marker.exists(), "the stop happens before the claim");
-    // The same acknowledged state allows on Claude: the TS allows the Codex dispatch too.
+    assert_eq!(code, Some(0), "the TS allows it: {stderr}");
+    assert!(!marker.exists(), "the marker is claimed and removed");
+    // The acknowledgement was burned with the claim: a second attempt is denied.
     let (code, stderr) = gate(&repo, claude, false)?;
-    assert_eq!(code, Some(0), "{stderr}");
+    assert_eq!(code, Some(2), "{stderr}");
+    assert!(
+        stderr.contains("escalation acknowledgement already consumed"),
+        "{stderr}"
+    );
     fs::remove_dir_all(repo.join(".."))?;
     Ok(())
 }
@@ -411,14 +413,7 @@ const KEPT_SITES: &[(&str, &str)] = &[
         "declared:plan-gate-js-json-unmodeled",
     ),
     ("unreadable config", "race"),
-    (
-        "escalation acknowledgement of a Codex dispatch",
-        "declared:plan-gate-codex-escalation-consume",
-    ),
-    (
-        "escalation consumption the port does not model",
-        "declared:plan-gate-codex-escalation-consume",
-    ),
+    ("escalation consumption the port does not model", "race"),
 ];
 
 #[test]

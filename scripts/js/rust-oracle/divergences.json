@@ -758,20 +758,6 @@
     "rustOnly": true
   },
   {
-    "id": "plan-gate-codex-escalation-consume",
-    "ref": "spec 0059",
-    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
-    "reason": "A Codex dispatch of a level-2 or level-3 feature whose escalation was acknowledged (`navori plan acknowledge`) is allowed by the TS, which burns the acknowledgement between the dispatch claim and its removal. The port does not interleave the two writes, so Rust stops before any write and denies (exit 2, cause plan-gate-unevaluable). The path-bound escalation cases of the recorded oracle cannot verify that interleaving, so the stop stays instead of an unverified allow.",
-    "kind": "module",
-    "tests": [
-      "plan_gate_parity"
-    ],
-    "rustTests": [
-      "crates/navori-cli/tests/plan_gate.rs::an_acknowledged_escalation_on_a_codex_dispatch_stops_unmodeled"
-    ],
-    "rustOnly": true
-  },
-  {
     "id": "plan-gate-js-json-unmodeled",
     "ref": "spec 0059",
     "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",

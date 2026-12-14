@@ -1348,10 +1348,14 @@ fn acknowledged_tip(view: &View, binding: &Binding) -> R<(Grant, usize)> {
 ///
 /// # Errors
 /// [`Stop::Message`] with the text the TS throws, [`Stop::Unmodeled`] as for [`gate_state`].
-pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> {
+pub fn consume_for_gate(
+    fs: &mut dyn crate::fs::Fs,
+    binding: &Binding,
+    dispatch_unchanged: &dyn Fn() -> bool,
+) -> R<()> {
     let view = View::default();
     let (tip, lineage_bytes) = acknowledged_tip(&view, binding)?;
-    if !unchanged(&view, binding)? {
+    if !dispatch_unchanged() || !unchanged(&view, binding)? {
         return message("escalation inputs changed before consumption");
     }
     let epoch = epoch_paths(binding)?;
@@ -1365,6 +1369,10 @@ pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> 
         let text = format!("{}\n", stringify(&JsValue::Object(burn))?);
         if lineage_bytes + text.len() > LINEAGE_BYTES {
             return message("oversized escalation lineage");
+        }
+        // `publish`: the inputs are revalidated right before the burn is published.
+        if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
+            return message("escalation inputs changed before publication");
         }
         Write::Create {
             mkdirs,
@@ -1385,7 +1393,7 @@ pub fn consume_for_gate(fs: &mut dyn crate::fs::Fs, binding: &Binding) -> R<()> 
             Stop::Message(cause)
         }
     })?;
-    if !unchanged(&View::default(), binding)? {
+    if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
         return message(
             "escalation inputs changed after consumption; acknowledgement remains consumed",
         );

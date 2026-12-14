@@ -696,10 +696,17 @@ fn read_dispatch(
     deny(format!("{lead}{fix}."))
 }
 
-/// `claimDispatch` without an escalation burn: `Ok(None)` when the claim spent this exact
-/// marker. A failed rename other than `ENOENT` quotes a Node error message: delegated, since
+/// `claimDispatch(file, raw, now, burn)`: `Ok(None)` when the claim spent this exact marker. The
+/// acknowledged escalation `binding`, if any, is burned between the claim and its removal, the
+/// way the TS interleaves them; a burn failure is the denial the TS throws, after the claim is
+/// cleaned up. A failed rename other than `ENOENT` quotes a Node error message: delegated, since
 /// nothing moved.
-fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>> {
+fn claim_dispatch(
+    file: &Path,
+    raw: &str,
+    binding: Option<&crate::plan::escalation::Binding>,
+    ctx: &Context<'_>,
+) -> R<Option<String>> {
     let base = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -720,18 +727,43 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
         };
     }
     let unchanged = || matches!(read_snapshot(&claim), Ok(Some(text)) if text == raw);
-    let verdict = if !unchanged() {
-        Some("dispatch changed during evaluation; rewrite it and retry.".to_owned())
-    } else if !unchanged() {
-        Some("dispatch changed during consumption; attempt stays spent.".to_owned())
+    let verdict: R<Option<String>> = if !unchanged() {
+        Ok(Some(
+            "dispatch changed during evaluation; rewrite it and retry.".to_owned(),
+        ))
     } else {
-        None
+        let burned = match binding {
+            Some(binding) => burn_escalation(binding, &unchanged),
+            None => Ok(()),
+        };
+        match burned {
+            Err(stop) => Err(stop),
+            Ok(()) if !unchanged() => Ok(Some(
+                "dispatch changed during consumption; attempt stays spent.".to_owned(),
+            )),
+            Ok(()) => Ok(None),
+        }
     };
     // Only the selected bytes are deleted; anything else returns to its public name when free.
     if unchanged() || crate::fs_write::hard_link(&claim, file).is_ok() {
         let _ = crate::fs_write::remove_file(&claim);
     }
-    Ok(verdict)
+    verdict
+}
+
+/// `consumeEscalation(binding, dispatchUnchanged)` with its failures as gate stops.
+fn burn_escalation(
+    binding: &crate::plan::escalation::Binding,
+    dispatch_unchanged: &dyn Fn() -> bool,
+) -> R<()> {
+    let mut fs = crate::fs::RealFs::default();
+    match crate::plan::escalation::consume_for_gate(&mut fs, binding, dispatch_unchanged) {
+        Ok(()) => Ok(()),
+        Err(crate::plan::escalation::Stop::Message(message)) => deny(message),
+        Err(crate::plan::escalation::Stop::Unmodeled) => {
+            delegate("escalation consumption the port does not model")
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1431,24 +1463,20 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
             )?;
         }
     }
-    if let Some(binding) = cap.binding.take() {
-        // `consumeEscalation`: a Codex dispatch burns it between the claim and the delete.
-        if consume.is_some() {
-            return delegate("escalation acknowledgement of a Codex dispatch");
-        }
-        let mut fs = crate::fs::RealFs::default();
-        match crate::plan::escalation::consume_for_gate(&mut fs, &binding) {
-            Ok(()) => {}
-            Err(crate::plan::escalation::Stop::Message(message)) => return deny(message),
-            Err(crate::plan::escalation::Stop::Unmodeled) => {
-                return delegate("escalation consumption the port does not model");
+    let binding = cap.binding.take();
+    match consume {
+        // `claimDispatch(.., burn)`: a Codex dispatch burns the escalation between the claim and
+        // the removal of the marker.
+        Some((file, raw)) => {
+            if let Some(reason) = claim_dispatch(&file, &raw, binding.as_ref(), ctx)? {
+                return deny(reason);
             }
         }
-    }
-    if let Some((file, raw)) = consume
-        && let Some(reason) = claim_dispatch(&file, &raw, ctx)?
-    {
-        return deny(reason);
+        None => {
+            if let Some(binding) = &binding {
+                burn_escalation(binding, &|| true)?;
+            }
+        }
     }
     Ok(())
 }

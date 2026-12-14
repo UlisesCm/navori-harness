@@ -175,9 +175,7 @@ fn a_malformed_history_line_is_denied_by_both_with_different_text() -> Result<()
 /// Rust test that pins the new behaviour (`scripts/js/rust-oracle/divergences.json`).
 #[test]
 fn the_remaining_declared_divergences_are_pinned_by_their_rust_tests() {
-    // The audit event the TS logs after an allow, a Codex dispatch of an acknowledged escalation,
-    // and JSON the shared reader does not model: `navori-cli/tests/plan_gate.rs`.
+    // The audit event the TS logs after an allow and JSON the shared reader does not model: `navori-cli/tests/plan_gate.rs`.
     assert!(support::declared("plan-gate-dispatch-outcome-retired"));
-    assert!(support::declared("plan-gate-codex-escalation-consume"));
     assert!(support::declared("plan-gate-js-json-unmodeled"));
 }
