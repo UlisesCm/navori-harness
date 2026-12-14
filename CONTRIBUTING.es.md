@@ -163,9 +163,9 @@ Hay dos niveles:
      `chore(release)` NO es una excepción; ver "Releases" en el `README.md`.
    - **el `navori.config.json`** de este repo, que define qué se renderiza.
 
-   El check rebuildea antes de renderizar a propósito: `dist/assets/` es una copia del core y de
-   los plugins hecha en build, y renderizar con un `dist` viejo compara contra los assets
-   anteriores y pasa en silencio.
+   Render lee los assets del core y de los plugins embebidos en el binario de Rust: `crates/navori-core/build.rs`
+   embebe `packages/core/core-assets/` y `packages/plugins/*/`. Un binario viejo renderiza los assets anteriores
+   y puede pasar en silencio, así que recompílalo antes (`bun run render:apply` compila y renderiza).
 
    Dos reglas que solo se descubren cuando ya te mordieron (#435):
 

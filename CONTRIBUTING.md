@@ -50,7 +50,7 @@ There are two levels:
    - **A version bump in `packages/cli/package.json`**: each managed-block marker stamps `readCliVersion()`, so a version bump makes the **entire** mirror stale. In the measured 0.6.0 → 0.6.1 change, **30 files** were `updated`, including 16 `CLAUDE.md` blocks. A `chore(release)` commit is **not** an exception; see "Releases" in `README.md`.
    - **This repo's `navori.config.json`**, which defines what gets rendered.
 
-   The check rebuilds before rendering on purpose: `dist/assets/` is a build-time copy of core and plugin assets. Rendering with an old `dist` compares against the previous assets and can pass silently.
+   Render reads the core and plugin assets embedded in the Rust binary: `crates/navori-core/build.rs` embeds `packages/core/core-assets/` and `packages/plugins/*/`. A stale binary renders the old assets and can pass silently, so rebuild it first (`bun run render:apply` builds and renders).
 
    Two rules tend to become clear only after they have caused trouble (#435):
 

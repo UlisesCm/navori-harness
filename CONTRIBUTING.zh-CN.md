@@ -50,7 +50,7 @@
    - **`packages/cli/package.json` 版本升级**：每个 managed 区块的 marker 都会记录 `readCliVersion()`，所以升级版本会使**整个**镜像过期。实测从 0.6.0 升到 0.6.1 时，`updated` 了 **30 个文件**，其中包括 `CLAUDE.md` 的 16 个区块。`chore(release)` 提交也不例外；参见 `README.md` 中的 "Releases"。
    - **此仓库的 `navori.config.json`**，它定义了哪些内容会被渲染。
 
-   检查会先重新构建再渲染，这是有意为之：`dist/assets/` 是 build 时复制的 core 和 plugin assets。使用旧 `dist` 渲染时，比较的是旧 assets，可能会静默通过。
+   渲染读取嵌入 Rust 二进制程序的 core 与 plugin assets：`crates/navori-core/build.rs` 嵌入 `packages/core/core-assets/` 和 `packages/plugins/*/`。旧二进制程序会渲染旧 assets，并可能静默通过，因此需先重新构建（`bun run render:apply` 会构建并渲染）。
 
    有两条规则通常要等踩过坑才会记住（#435）：
 
