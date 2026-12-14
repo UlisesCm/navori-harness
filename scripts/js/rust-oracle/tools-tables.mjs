@@ -10,9 +10,16 @@ exitOnHelp(
   "usage: node scripts/js/rust-oracle/tools-tables.mjs [--check]\n  (no flag)   rewrite crates/navori-core/tests/fixtures/tools_tables.json\n  --check     exit 1 when the committed table differs from a fresh one\n  -h, --help  print this text and exit",
 );
 
-const { tc } = await import("../../../packages/cli/src/lib/i18n.ts");
-const { readEntry } = await import("../../../packages/cli/src/lib/workspace/dominio.ts");
-const { WorkspaceConfigSchema } = await import("../../../packages/cli/src/lib/workspace/workspace.ts");
+import { join as joinPath } from "node:path";
+import { pathToFileURL } from "node:url";
+import { prepare } from "../frozen-ts.mjs";
+
+// The TS answers come from the FROZEN TS of the pin (the checkout has no TS CLI of its own).
+const FROZEN_SRC = joinPath(prepare().root, "packages", "cli", "src");
+const frozen = (relative) => import(pathToFileURL(joinPath(FROZEN_SRC, relative)).href);
+const { tc } = await frozen("lib/i18n.ts");
+const { readEntry } = await frozen("lib/workspace/dominio.ts");
+const { WorkspaceConfigSchema } = await frozen("lib/workspace/workspace.ts");
 
 /**
  * Spec 0059 T13: the TS answers for the pure helpers of `dominio inject`, `tools notice` and
