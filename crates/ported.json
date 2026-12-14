@@ -186,7 +186,7 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:5b0f4b8df59be685e9fef5421fc2af653c08fd2c31f1998c3ec74a7353b37b59"
+      "impl": "sha256:504127ed6b4ae0736ab5d2ff5c3ee3c72e47d13e9f13a11ebfbc2c33430abb72"
     },
     "subagent-no-background": {
       "mode": "active",
