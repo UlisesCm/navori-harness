@@ -605,6 +605,16 @@ fn plugin_hooks_to_claude_shape(entries: &[JsValue]) -> Result<JsValue, Settings
     Ok(JsValue::Object(out))
 }
 
+/// Whether an `allow` rule runs any Bash command without asking (a bare `Bash`).
+fn allows_bash_unasked(allow: &[JsValue]) -> bool {
+    allow.iter().any(|item| {
+        matches!(
+            text(Some(item)).as_deref(),
+            Some("Bash" | "Bash(*)" | "Bash(*:*)")
+        )
+    })
+}
+
 /// The Windows shells a Bash command can start besides PowerShell's own tool.
 const WINDOWS_SHELLS: [&str; 5] = ["cmd", "cmd.exe", "pwsh", "powershell", "powershell.exe"];
 
@@ -1050,12 +1060,7 @@ pub fn build_claude_settings(
         }
         // `cmd` and `pwsh` through the Bash tool skip the PowerShell rule above. Where an `allow`
         // rule would run them unasked (a bare `Bash`), they are denied; otherwise they ask.
-        let broad = rules.allow.iter().any(|item| {
-            matches!(
-                text(Some(item)).as_deref(),
-                Some("Bash" | "Bash(*)" | "Bash(*:*)")
-            )
-        });
+        let broad = allows_bash_unasked(&rules.allow);
         for shell in WINDOWS_SHELLS {
             let rule = JsValue::string(&format!("Bash({shell}:*)"));
             let target = if broad { &mut deny } else { &mut ask };
@@ -1141,6 +1146,22 @@ mod tests {
         assert!(deny_at > 0);
         let plain = settings_text(r#"{"name":"demo"}"#);
         assert!(!plain.contains("Bash(cmd:*)"));
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_are_denied_where_an_allow_would_run_bash_unasked() {
+        use super::allows_bash_unasked;
+        let allow = |rules: &[&str]| -> Vec<JsValue> {
+            rules.iter().map(|rule| JsValue::string(rule)).collect()
+        };
+        for broad in ["Bash", "Bash(*)", "Bash(*:*)"] {
+            assert!(allows_bash_unasked(&allow(&["Read", broad])), "{broad}");
+        }
+        assert!(!allows_bash_unasked(&allow(&[
+            "Bash(git status:*)",
+            "Read"
+        ])));
+        assert!(!allows_bash_unasked(&[]));
     }
 
     #[test]
