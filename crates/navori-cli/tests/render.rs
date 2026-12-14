@@ -494,6 +494,25 @@ fn a_missing_local_skill_with_codex_is_a_warning_not_a_stop() -> TestResult {
     Ok(())
 }
 
+/// The Codex `config.toml` read check `rust-tree.test.ts` kept in TS: the file a codex render
+/// writes parses as TOML and carries a non-empty `hooks` table.
+// Covers: R19
+#[test]
+fn the_codex_config_toml_a_render_writes_parses_with_a_hooks_table() -> TestResult {
+    let world = LocalSkills::new("codex-config-toml", r#"["codex"]"#, "[]")?;
+    let out = world.run(&["render", "--apply"])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    let text = fs::read_to_string(world.repo.join(".codex/config.toml"))?;
+    let config: toml::Table = text.parse()?;
+    let hooks = config
+        .get("hooks")
+        .and_then(toml::Value::as_table)
+        .ok_or("no [hooks] table in .codex/config.toml")?;
+    assert!(!hooks.is_empty(), "{text}");
+    Ok(())
+}
+
 /// Without Claude the missing-skill warning lands on the first extra engine (codex here), once.
 #[test]
 fn a_missing_local_skill_without_claude_is_named_once_on_the_first_engine() -> TestResult {
