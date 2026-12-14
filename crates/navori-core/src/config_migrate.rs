@@ -195,45 +195,32 @@ mod tests {
             .expect("stringify")
     }
 
-    /// The `RETIRED_CONFIG_KEYS` literal of the frozen TS, as `(key, replacement, only)`.
-    fn ts_table() -> Vec<(String, Option<String>, Option<String>)> {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../packages/cli/src/lib/config/config.ts"
-        );
-        let source = std::fs::read_to_string(path).expect("TS config source");
-        let start = source
-            .find("export const RETIRED_CONFIG_KEYS")
-            .expect("table start");
-        let body = &source[start..];
-        let body = &body[body.find("= [").expect("open") + 3..];
-        let body = &body[..body.find("\n];").expect("close")];
-        let code: String = body
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let quoted = |entry: &str, name: &str| -> Option<String> {
-            let at = entry.find(&format!("{name}: "))? + name.len() + 2;
-            let rest = entry[at..].trim_start_matches('[').trim_start();
-            let rest = rest.strip_prefix('"')?;
-            Some(rest[..rest.find('"')?].to_owned())
-        };
-        code.split('{')
-            .skip(1)
-            .map(|entry| {
-                let entry = &entry[..entry.find('}').expect("entry end")];
-                (
-                    quoted(entry, "key").expect("key"),
-                    quoted(entry, "replacement"),
-                    quoted(entry, "sections"),
-                )
-            })
-            .collect()
+    /// The retired-keys contract, pinned as `(key, replacement, only)`. It was copied from the
+    /// `RETIRED_CONFIG_KEYS` literal of the TS CLI (`lib/config/config.ts`, spec 0032 R33 and R40)
+    /// before that file was deleted; the order is the one `migrateRetiredConfigKeys` reports in.
+    /// Extending the table is a deliberate edit of both this list and `config::RETIRED`.
+    fn pinned_table() -> Vec<(String, Option<String>, Option<String>)> {
+        [
+            ("leader", Some("orchestrator"), None),
+            ("researcher", Some("scout"), None),
+            ("explorer", Some("scout"), None),
+            ("ticketAudit", Some("auditor"), None),
+            ("commitPrPilot", Some("publisher"), None),
+            ("architect", None, Some("harness")),
+        ]
+        .into_iter()
+        .map(|(key, replacement, only)| {
+            (
+                key.to_owned(),
+                replacement.map(str::to_owned),
+                only.map(str::to_owned),
+            )
+        })
+        .collect()
     }
 
     #[test]
-    fn migrate_retired_table_matches_the_ts_list() {
+    fn migrate_retired_table_matches_the_pinned_contract() {
         let rust: Vec<(String, Option<String>, Option<String>)> = RETIRED
             .iter()
             .map(|r| {
@@ -244,7 +231,7 @@ mod tests {
                 )
             })
             .collect();
-        assert_eq!(rust, ts_table());
+        assert_eq!(rust, pinned_table());
     }
 
     #[test]

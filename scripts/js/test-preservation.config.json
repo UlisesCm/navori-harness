@@ -2365,7 +2365,7 @@
       "noRust": "the report (scripts/js/hook-shadow-report.mjs: journal aggregation, windows, verdict table) is oracle-only tooling deleted with its suite; the native shadow runner keeps its own tests in shadow.rs"
     },
     {
-      "reason": "Final TS cut: receipt sign/check, the handoff check, review gate and parallel handoff libraries have native twins; the TS modules that only the TS CLI reached (handoff/check) are deleted and their dead suites retire. receipt.ts, review-evidence, review-schema, parallel and gate/run stay for scripts/js/check-scribe-parallel-live.mjs (second batch).",
+      "reason": "Final TS cut: receipt sign/check, the handoff check, review gate and parallel handoff libraries have native twins; the TS modules that only the TS CLI reached (handoff/check) are deleted and their dead suites retire. The scribe-parallel live probe (scripts/js/check-scribe-parallel-live.mjs) that kept receipt.ts, review-evidence, review-schema, parallel and gate/run alive is deleted in the second batch.",
       "paths": [
         "packages/cli/src/lib/diagnose/__tests__/receipt.test.ts",
         "packages/cli/src/lib/handoff/__tests__/check.test.ts",
