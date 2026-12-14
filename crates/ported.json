@@ -264,9 +264,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pr-publisher-confirm-base": "sha256:bb8ffede0219bf474ee6ea4e4bb75c18cb62667280e1de8571aef390d7027a30"
+        "pr-publisher-confirm-base": "sha256:2e2a1b268dfab8da95710bc6f912509126b52b40e1ae7700dbbfc6f997c8fb26"
       },
-      "impl": "sha256:a2fa49c1dc9d40fb8427deb71e099c887147b71f94ef1dc263b3b178ca630909"
+      "impl": "sha256:496af7955234f723fc8d40c186da15652198d8e1656066f09b8a9d93462e6ab9"
     },
     "autonomy-guard": {
       "mode": "shadow",

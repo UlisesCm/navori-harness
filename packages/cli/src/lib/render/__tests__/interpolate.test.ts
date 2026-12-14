@@ -22,6 +22,18 @@ const CONFIG = {
   },
 } as unknown as NavoriConfig;
 
+describe("interpolate — autonomy.delivery default (#2045)", () => {
+  it("renders pr when absent or null, the declared value otherwise", () => {
+    const template = "d={{shq:autonomy.delivery}}";
+    const withDelivery = (delivery: unknown): NavoriConfig =>
+      ({ ...CONFIG, autonomy: { delivery } }) as unknown as NavoriConfig;
+    expect(interpolate(template, CONFIG)).toBe("d='pr'");
+    expect(interpolate(template, withDelivery(null))).toBe("d='pr'");
+    expect(interpolate(template, withDelivery("merge"))).toBe("d='merge'");
+    expect(interpolate(template, withDelivery(5))).toBe("d='5'");
+  });
+});
+
 describe("interpolate — default mode", () => {
   // Covers: R8
   it("shell-quotes exact owned paths and defaults to the empty sentinel", () => {

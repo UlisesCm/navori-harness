@@ -95,6 +95,23 @@ function resolveSanitized(
 const PLACEHOLDER_RE = /\{\{\s*(?:(shq|raw):)?\s*([a-zA-Z][a-zA-Z0-9_.]*)\s*\}\}/g;
 const KEY_LINE_RE = /^([a-zA-Z_][a-zA-Z0-9_]*):\s*\{\{\s*([a-zA-Z][a-zA-Z0-9_.]*)\s*\}\}\s*$/;
 
+/**
+ * The `autonomy.delivery` built-in: absent or null is `pr`; a declared string, number or boolean
+ * renders as itself (so `5` is "5" and the hook asks); an object or array yields no entry and
+ * takes the normal unresolved path. `autonomy` is not in the zod schema, hence the narrowing.
+ */
+function deliveryVar(config: NavoriConfig): Record<string, string> {
+  const autonomy: unknown = (config as Record<string, unknown>).autonomy;
+  const declared: unknown =
+    typeof autonomy === "object" && autonomy !== null
+      ? (autonomy as Record<string, unknown>).delivery
+      : undefined;
+  if (declared === undefined || declared === null) return { "autonomy.delivery": "pr" };
+  if (typeof declared === "string" || typeof declared === "number" || typeof declared === "boolean")
+    return { "autonomy.delivery": String(declared) };
+  return {};
+}
+
 export function interpolate(
   content: string,
   config: NavoriConfig,
@@ -106,6 +123,9 @@ export function interpolate(
     "harness.compactAdviceTokens": String(
       config.harness?.compactAdviceTokens ?? DEFAULT_COMPACT_ADVICE_TOKENS,
     ),
+    // Absent or null means `pr` (managed/autonomia.md); without it the hook renders
+    // `<not configured: ...>` and doctor flags it as residue (#2045). Objects/arrays: no entry.
+    ...deliveryVar(config),
     // Not config keys (no `navori.*` section exists, so a user can never shadow
     // them): constants of the harness, defined once in doc-budgets.ts and shared
     // by the hooks, `doctor` and the closeout doctrine (#1263).
