@@ -4,7 +4,7 @@
 
 Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资源，并为获准的角色添加 `navori_subagent` 扩展工具。项目的信任设置、MCP、提供方身份验证以及用户级代理资源仍由 Pi 管理。
 
-本指南只记录已经验证的状态。机器检查的契约（版本、支持矩阵和运行时准入项）由 `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts` 解析。
+本指南只记录已经验证的状态。机器检查的契约（版本、支持矩阵和运行时准入项）由 Pi 的 first-class e2e 测试解析（已随 TS 切换退役）。
 
 扩展的唯一源文件是 `crates/navori-core/assets/pi/extension.ts.in`，由人工编辑；没有生成器。其语法由 `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
 
@@ -130,7 +130,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 ### 延迟
 
-每次通过桥接执行 bash 调用时，所有已绑定脚本都会并发运行：p50 为 26.7 ms，p95 为 31.1 ms，最大值为 34.6 ms（macOS，n=60）。测量方式见 `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`。
+每次通过桥接执行 bash 调用时，所有已绑定脚本都会并发运行：p50 为 26.7 ms，p95 为 31.1 ms，最大值为 34.6 ms（macOS，n=60）。测量方式见 Pi 延迟测试（已随 TS 切换退役）。
 
 ## 插件
 
@@ -196,7 +196,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 **检查顺序（`tool_call`）。** 对每次调用，扩展依次执行：(1) 阻止 `powershell` 调用；(2) 读取 manifest；若无法读取或版本不是 v2，则阻止 `bash`、`edit` 和 `write`；(3) `edit` 或 `write` 进入受管理文件通道；(4) 运行桥接脚本，若 `enforced` 脚本阻止操作，则停止调用；(5) 针对 `--approved-by` 声明以及每个 `ask` 判定结果，一并请求一次确认。确认绑定到用户看到的确切输入；输入发生变化时会拒绝操作。
 
-**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `crates/navori-core/src/render/pi_roles.rs` 中的 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
+**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
 
 **发布确认。** 在任何发布操作前，这些脚本都会询问，并在询问中显示正文：
 
@@ -341,7 +341,7 @@ scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他�
 
 ## 兼容性清单
 
-`PI_PARITY`（`packages/cli/src/engines/shared/pi-parity.ts`）列出 Navori 为其他引擎输出的每个单元（核心 hooks、共享权限规则、插件 manifest 片段），以及 Pi 当前对每个单元提供的能力。
+`PI_PARITY` 列出 Navori 为其他引擎输出的每个单元（核心 hooks、共享权限规则、插件 manifest 片段），以及 Pi 当前对每个单元提供的能力。
 每行有一种状态：
 
 - `enforced`：会阻止或要求某些 Pi 无法自行绕过的操作。阻止操作的文本策略行属于安全带，而不是沙箱（Pi 没有权限系统），并且必须列出其绕过方式类别。
@@ -352,7 +352,7 @@ scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他�
 缺少对应行的单元会导致清单测试失败（`pi-parity.test.ts`），并指出缺失项。某行会一直保持 `unsupported`，直到实现该功能的更改同时更新状态、代码和测试。
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 每个安全带行的绕过方式类别（安全带是文本检查，不是沙箱）：
 
@@ -514,7 +514,7 @@ scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他�
 
 ## 无凭据端到端测试结果
 
-自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
+自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run test:assets`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
 
 明确列出的限制：
 
