@@ -16,25 +16,24 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
+import {
+  hookRegistration,
+  minimalConfig,
+  renderHarness,
+} from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
 import {
   createRepoTemplate,
   emptyRepo,
   type RepoTemplate,
 } from "../../__tests__/helpers/repo-template.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import { resolveHarnessPlan } from "../../engines/shared/harness-plan.ts";
-import { EPHEMERAL_HARNESS_PATHS } from "../../engines/shared/ephemeral-paths.ts";
-import type { NavoriConfig } from "../config/config.ts";
-import { resolveStateRoot } from "../primitives/state-root.ts";
-import { writeAcceptanceIndex } from "../plan/acceptance-index.ts";
 import {
-  computeWorktreeTree,
+  evidenceAccepted,
   readEvidenceLog,
-  readHead,
-  validateEvidence,
+  resolveStateRoot,
+  writeAcceptanceIndex,
   type EvidenceLine,
-} from "../plan/evidence.ts";
+} from "../../__tests__/helpers/plan-state.ts";
 
 /**
  * Behavioral tests for core-assets/hooks/routing-watch.sh (spec 0020, R2/R3).
@@ -395,27 +394,13 @@ describe.runIf(runsBash)("routing-watch.sh — and never becomes noise (spec 002
   });
 });
 
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-  // #1484: the hook is registered only with planTiers.
-  harness: { planTiers: true },
-} as unknown as NavoriConfig;
+// #1484: the hook is registered only with planTiers.
+const MINIMAL_CONFIG = minimalConfig({ harness: { planTiers: true } });
 
 describe("routing-watch — wiring (spec 0020)", () => {
   // Covers: R2
   it("queda registrado en PostToolUse y su sello es efímero", () => {
-    const post = (
-      buildClaudeSettings(MINIMAL_CONFIG, []).hooks as {
-        PostToolUse?: Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
-      }
-    ).PostToolUse;
-    const bucket = post?.find((b) => b.hooks.some((h) => h.command.includes("routing-watch.sh")));
+    const bucket = hookRegistration(MINIMAL_CONFIG, "PostToolUse", "routing-watch.sh");
     expect(bucket).toBeDefined();
     // Confined to the write tools plus the subagent tool: those are the only
     // events that can change the answer, and the matcher is what keeps a Read
@@ -429,16 +414,16 @@ describe("routing-watch — wiring (spec 0020)", () => {
     }
 
     // Materialized in every onboarded repo, not just this one.
-    const plan = resolveHarnessPlan(MINIMAL_CONFIG, resolve(getCoreRoot(), "core-assets"), null);
-    expect(plan.hooks.map((h) => h.id)).toContain("routing-watch");
+    expect(bucket?.installed).toBe(true);
 
     // The stamp moved from `.claude/` to the Git common dir, then to
-    // checkout-local `.navori/state/hooks/`. The legacy entry stays in
-    // `EPHEMERAL_HARNESS_PATHS` (round 2, #1024):
+    // checkout-local `.navori/state/hooks/`. The legacy entry stays in the
+    // rendered `.claude/.gitignore` (round 2, #1024):
     // a repo onboarded on navori <=0.10.0 already has the old stamp on disk,
     // this hook never deletes it, and dropping the entry untracked those
     // leftovers retroactively on every repo's next render. Legacy, not stale.
-    expect(EPHEMERAL_HARNESS_PATHS).toContain(".claude/.routing-watch/");
+    const ignored = renderHarness(MINIMAL_CONFIG).read(".claude/.gitignore").split("\n");
+    expect(ignored).toContain(".routing-watch/");
   });
 
   // Covers: R2
@@ -915,7 +900,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       })),
     };
     writeFileSync(join(root.path, `workplan_${FEATURE}.json`), JSON.stringify(plan));
-    writeAcceptanceIndex(root);
+    writeAcceptanceIndex(root, FEATURE);
     return dir;
   }
 
@@ -959,14 +944,13 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
         sessionId: SESSION,
         dirty: true,
       });
-      expect(line.worktreeTree).toBe(computeWorktreeTree(dir));
-      expect(line.head).toBe(readHead(dir));
+      expect(line.worktreeTree).toMatch(/^[0-9a-f]{40,64}$/);
+      expect(line.head).toBe(
+        execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+      );
       // End to end: the CLI accepts what the hook recorded.
       const root = resolveStateRoot({ cwd: dir, feature: FEATURE });
-      expect(
-        validateEvidence({ root, feature: FEATURE, id: "A1", command: COMMAND, expected: "exit 0" })
-          .ok,
-      ).toBe(true);
+      expect(evidenceAccepted(root, FEATURE, "A1")).toBe(true);
       return lines.length;
     });
   });
@@ -1053,7 +1037,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       })),
     };
     writeFileSync(join(root.path, `workplan_${FEATURE}.json`), JSON.stringify(plan));
-    writeAcceptanceIndex(root);
+    writeAcceptanceIndex(root, FEATURE);
     return wt;
   }
 
@@ -1069,10 +1053,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ id: "A1", tree: wt, cwd: wt });
       const root = resolveStateRoot({ cwd: wt, feature: FEATURE });
-      expect(
-        validateEvidence({ root, feature: FEATURE, id: "A1", command: COMMAND, expected: "exit 0" })
-          .ok,
-      ).toBe(true);
+      expect(evidenceAccepted(root, FEATURE, "A1")).toBe(true);
       return lines.length;
     });
   });

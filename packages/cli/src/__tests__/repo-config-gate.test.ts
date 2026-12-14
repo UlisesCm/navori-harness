@@ -12,9 +12,6 @@ import { dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import { readConfig } from "../lib/config/config.ts";
-import { DEFAULT_LANG } from "../lib/i18n.ts";
-import { placeholderFallback } from "../lib/render/placeholders.ts";
 import { emptyRepo, type RepoTemplate } from "./helpers/repo-template.ts";
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
@@ -46,6 +43,16 @@ afterAll(() => {
  * until the gate covers it.
  */
 
+/** The repo's own `navori.config.json`, parsed as the fields these checks read. */
+interface RepoConfig {
+  qualityGate?: { full?: string; fast?: string };
+  project?: { criticalAreas?: string[] };
+  models?: Record<string, string | undefined>;
+  effort?: Record<string, string | undefined>;
+}
+const readConfig = (path: string): RepoConfig =>
+  JSON.parse(readFileSync(path, "utf-8")) as RepoConfig;
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..", "..", "..");
 const CI_WORKFLOW = resolve(REPO_ROOT, ".github", "workflows", "ci.yml");
@@ -71,7 +78,6 @@ interface RootPackageJson {
  */
 const EXEMPT_FROM_LOCAL_GATE = new Map<string, string>([
   ["install", "dependency install, not a check"],
-  ["ensure-dist", "`check:render` ensures dist/ through the same seal, so the gate builds anyway"],
   [
     "check:assets:ci",
     // The gate runs `check:assets`, the SAME check: `:ci` only adds `--strict`,
@@ -609,21 +615,13 @@ describe("project.criticalAreas describes THIS product (#508.2)", () => {
   const config = readConfig(CONFIG_PATH);
   const declared = config.project?.criticalAreas ?? [];
 
-  it("the generic placeholder is still what an undeclared config renders (anti-false-green)", () => {
-    // The comparison below is only meaningful while this is the fallback. If
-    // the fallback text changes, this fails first and says so, instead of
-    // letting the real assertion pass against a value nothing produces.
-    expect(placeholderFallback("project.criticalAreas", DEFAULT_LANG)).toBe(
-      "auth, permissions, payments, data integrity",
-    );
-  });
-
   it("is declared, so no asset renders the placeholder", () => {
     expect(declared.length).toBeGreaterThan(0);
   });
 
   it("is not the placeholder list restated", () => {
-    const placeholder = placeholderFallback("project.criticalAreas", DEFAULT_LANG);
+    // What an undeclared config renders (placeholder_fallback in crates/navori-core/src/i18n.rs).
+    const placeholder = "auth, permissions, payments, data integrity";
     expect(declared.join(", ")).not.toBe(placeholder);
     const generic = new Set(placeholder.split(", "));
     const restated = declared.filter((area) => generic.has(area.trim().toLowerCase()));

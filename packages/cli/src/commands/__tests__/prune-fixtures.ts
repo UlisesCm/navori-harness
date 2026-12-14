@@ -1,8 +1,7 @@
 import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { injectManagedSection } from "../../lib/render/marker.ts";
-import { readCliVersion } from "../../lib/render/bundled-assets.ts";
+import { cliVersion, managedSection } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Fixtures shared by the `render --prune` suites. A file exactly as an engine
@@ -14,14 +13,7 @@ export const navoriAuthored = (
   id: string,
   body: string,
   style: "html" | "shell" = "html",
-): string =>
-  injectManagedSection(
-    "",
-    id,
-    `${body}\n`,
-    { version: readCliVersion(), source: "@navori/core" },
-    style,
-  ).output;
+): string => managedSection(id, `${body}\n`, cliVersion(), style);
 
 /** Throwaway home (for the backup store) and repo directories of one prune test. */
 export function makeSandboxDirs(label: string): { home: string; cwd: string } {

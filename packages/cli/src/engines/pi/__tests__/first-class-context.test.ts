@@ -16,21 +16,26 @@ import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { renderWithRust, type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { renderPiEngine } from "../index.ts";
+import {
+  renderWithRust,
+  type RenderEngineJson,
+  type RenderRun,
+} from "../../../__tests__/helpers/rust-bin.ts";
+import { minimalConfig } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
 
 const dirs: string[] = [];
 function freshDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-context-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-context-")));
   dirs.push(dir);
   return dir;
 }
 function cfg(engines: string[]) {
-  return NavoriConfigSchema.parse({
+  return minimalConfig({
     name: "pi-context",
-    preset: "custom",
     engines,
     branchBase: "main",
     qualityGate: { fast: "bun test", full: "bun test" },
@@ -49,6 +54,22 @@ function renderEngines(
   expect(run.json.ok, run.stdout + run.stderr).toBe(true);
   return run.json.extraEngines ?? [];
 }
+/**
+ * The Pi pass of a render of `config` into `dir` (`--apply` by default; none for a preview): what
+ * it wrote and skipped, the summary the retired TS `renderPiEngine` returned.
+ */
+function renderPi(
+  dir: string,
+  config: ReturnType<typeof cfg>,
+  flags: readonly string[] = ["--apply"],
+): RenderEngineJson {
+  writeFileSync(join(dir, "navori.config.json"), JSON.stringify(config, null, 2));
+  const run = renderWithRust(dir, flags);
+  expect(run.json.ok, run.stdout + run.stderr).toBe(true);
+  const pi = run.json.extraEngines?.find((s) => s.engine === "pi");
+  if (pi === undefined) throw new Error("the render has no Pi pass");
+  return pi;
+}
 const BLOCK_OPEN = /<!-- navori:managed id="navori-agents"/g;
 const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), "utf-8");
 const blockCount = (text: string): number => text.match(BLOCK_OPEN)?.length ?? 0;
@@ -61,7 +82,7 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   // Covers: R16
   it("emits natively discovered AGENTS.md and skills for a Pi-only project, without Claude files", () => {
     const dir = freshDir();
-    const result = renderPiEngine(dir, cfg(["pi"]));
+    const result = renderPi(dir, cfg(["pi"]));
     expect(result.written.map((w) => w.path)).toContain("AGENTS.md");
     const agents = read(dir, "AGENTS.md");
     expect(blockCount(agents)).toBe(1);
@@ -124,10 +145,10 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
   // Covers: R11
   it("does not overwrite an edited managed block and reports the collision", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["pi"]));
+    renderPi(dir, cfg(["pi"]));
     const edited = read(dir, "AGENTS.md").replace("## Workflow", "## Workflow (my edit)");
     writeFileSync(join(dir, "AGENTS.md"), edited);
-    const result = renderPiEngine(dir, cfg(["pi"]));
+    const result = renderPi(dir, cfg(["pi"]));
     expect(read(dir, "AGENTS.md")).toBe(edited);
     expect(result.skipped.map((s) => s.path)).toContain("AGENTS.md");
   });
@@ -139,7 +160,7 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
     expect(result).toEqual([]);
     expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
     // Disabling Pi after a render leaves the shared file and its content untouched.
-    renderPiEngine(dir, cfg(["pi"]));
+    renderPi(dir, cfg(["pi"]));
     const before = read(dir, "AGENTS.md");
     renderEngines(dir, cfg(["claude"]));
     expect(read(dir, "AGENTS.md")).toBe(before);
@@ -151,8 +172,8 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
     const both = cfg(["pi", "codex"]);
     renderEngines(dir, both);
     const owned = read(dir, "AGENTS.md");
-    // Only Pi is requested, but Codex is still configured and owns the file.
-    const partial = [renderPiEngine(dir, both)];
+    // Codex is configured and owns the file: a re-render leaves the Pi pass out of it.
+    const partial = [renderPi(dir, both)];
     expect(partial.flatMap((s) => s.written).map((w) => w.path)).not.toContain("AGENTS.md");
     expect(read(dir, "AGENTS.md")).toBe(owned);
     expect(blockCount(owned)).toBe(1);
@@ -164,7 +185,7 @@ describe("Pi-only bootstrap and multiengine ownership", () => {
     renderEngines(dir, cfg(["pi", "agents-md"]));
     expect(blockCount(read(dir, "AGENTS.md"))).toBe(1);
     const clean = freshDir();
-    const dry = renderPiEngine(clean, cfg(["pi"]), { dryRun: true });
+    const dry = renderPi(clean, cfg(["pi"]), []);
     expect(dry.written.map((w) => w.path)).toContain("AGENTS.md");
     expect(existsSync(join(clean, "AGENTS.md"))).toBe(false);
   });

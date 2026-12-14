@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { renderWithRust, type RenderJson } from "../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust, type RenderJson } from "../../__tests__/helpers/rust-bin.ts";
+import { cliVersion, managedSection, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { listFiles, makeSandboxDirs, navoriAuthored } from "./prune-fixtures.ts";
 
 /**
@@ -21,11 +22,28 @@ import { listFiles, makeSandboxDirs, navoriAuthored } from "./prune-fixtures.ts"
 
 const home = { dir: "" };
 
-const { writeConfig, readConfig, effectiveConfig } = await import("../../lib/config/config.ts");
-const { parseAsset } = await import("../../engines/claude/parse-asset.ts");
-const { interpolate } = await import("../../lib/render/interpolate.ts");
-const { injectManagedSection } = await import("../../lib/render/marker.ts");
-const { readCliVersion, getCoreRoot } = await import("../../lib/render/bundled-assets.ts");
+/** The bundled core assets, as the binary under test reads them. */
+const CORE_ASSETS = join(import.meta.dirname, "../../../../core/core-assets");
+
+/**
+ * Writes `input` as `navori.config.json`, with the defaults a fresh `navori init` writes, in
+ * the order it writes them.
+ */
+function writeConfig(path: string, input: Record<string, unknown>): void {
+  const config = {
+    name: "demo",
+    version: "1.0.0",
+    engines: ["claude"],
+    preset: "custom",
+    language: "es",
+    branchBase: "main",
+    gitignoreHarness: "off",
+    commits: "conventional-es",
+    audit: { mode: "opt-in" },
+    ...input,
+  };
+  writeFileSync(path, `${JSON.stringify(config, null, 2)}\n`);
+}
 
 let cwd: string;
 
@@ -305,7 +323,7 @@ describe("runRender --prune — deletes navori's files, never the user's (#496)"
       join(cwd, ".mcp.json"),
       `${JSON.stringify(
         {
-          $navori: { managed: true, version: readCliVersion() },
+          $navori: { managed: true, version: cliVersion() },
           mcpServers: { engram: { command: "engram", args: ["mcp"] } },
         },
         null,
@@ -345,10 +363,7 @@ describe("runRender --prune — deletes navori's files, never the user's (#496)"
   it("does not delete a managed file a NEWER navori wrote (anti-rollback)", () => {
     writeFileSync(
       join(cwd, "AGENTS.md"),
-      injectManagedSection("", "agentes-disponibles", "del futuro\n", {
-        version: "99.0.0",
-        source: "@navori/core",
-      }).output,
+      managedSection("agentes-disponibles", "del futuro\n", "99.0.0"),
     );
 
     const result = runRender(cwd, { dryRun: false, prune: true });
@@ -521,7 +536,7 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
   describe("extension zones are matched EXACTLY against the bundled assets", () => {
     /** The zone a bundled asset seeds after its user-section marker, as render writes it. */
     const seededZone = (asset: string, marker: string): string => {
-      const text = readFileSync(join(getCoreRoot(), "core-assets", asset), "utf-8");
+      const text = readFileSync(join(CORE_ASSETS, asset), "utf-8");
       return `\n${text.slice(text.indexOf(marker) + marker.length).replace(/^\n/, "")}`;
     };
     const HOOK_ZONE = (): string =>
@@ -622,20 +637,31 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
         ...(project ? { project } : {}),
       });
     };
-    /** The zone template an asset seeds, rendered as the engines do with `project`. */
-    const zoneOf = (asset: string, project?: Partial<typeof FILLED>): string => {
-      const { userTemplate } = parseAsset(
-        readFileSync(join(getCoreRoot(), "core-assets", asset), "utf-8"),
-        "html",
+    /**
+     * The zone an asset seeds, as `navori-rust render` writes it with `project`: the tail of the
+     * rendered file after its last managed block (`FILLED` when `project` is omitted).
+     */
+    const zoneOf = (asset: string, project: Partial<typeof FILLED> = FILLED): string => {
+      const rendered = renderHarness({
+        name: "demo",
+        engines: ["claude"],
+        preset: "custom",
+        project,
+      }).read(
+        asset.startsWith("skills/")
+          ? `.claude/${asset.replace(/\.md$/, "/SKILL.md")}`
+          : `.claude/${asset}`,
       );
-      const cfg = effectiveConfig(readConfig(join(cwd, "navori.config.json")));
-      return interpolate(
-        userTemplate as string,
-        {
-          ...cfg,
-          project: { ...cfg.project, ...project },
-        } as typeof cfg,
-      );
+      const ends = [...rendered.matchAll(/<!-- \/navori:managed id="[^"]*" -->\n/g)];
+      const last = ends.at(-1);
+      const from = last === undefined ? 0 : (last.index ?? 0) + last[0].length;
+      return rendered.slice(from).replace(/^\n/, "");
+    };
+    /** An asset's zone template: what follows its user-section marker. */
+    const templateOf = (asset: string): string => {
+      const raw = readFileSync(join(CORE_ASSETS, asset), "utf-8");
+      const marker = "<!-- navori:user-section -->";
+      return raw.slice(raw.indexOf(marker) + marker.length).replace(/^\n/, "");
     };
     const place = (rel: string, zone: string): void => {
       mkdirSync(join(cwd, rel, ".."), { recursive: true });
@@ -644,11 +670,9 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
 
     it.each(WITH_VARS)("%s: text appended to a var line keeps the file", (asset, rel) => {
       configure(FILLED);
-      const template = parseAsset(
-        readFileSync(join(getCoreRoot(), "core-assets", asset), "utf-8"),
-        "html",
-      ).userTemplate as string;
-      const at = template.split("\n").findIndex((line) => line.includes("{{"));
+      const at = templateOf(asset)
+        .split("\n")
+        .findIndex((line) => line.includes("{{"));
       const lines = zoneOf(asset).split("\n");
       lines[at] = `${lines[at]} MINE`;
       place(rel, lines.join("\n"));
@@ -670,7 +694,7 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
         expect(existsSync(join(cwd, rel))).toBe(false);
 
         // 2. Rendered at init (nothing declared), the user filled the values in later.
-        place(rel, zoneOf(asset, { criticalAreas: undefined, legacyPaths: undefined }));
+        place(rel, zoneOf(asset, {}));
         expect(runRender(cwd, { dryRun: false, prune: true }).prunedEngineOutputs).toContain(rel);
         expect(existsSync(join(cwd, rel))).toBe(false);
       },
@@ -684,7 +708,7 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
         engines,
         preset: "custom",
         ...(project ? { project } : {}),
-      } as Parameters<typeof writeConfig>[1]);
+      });
 
     it.each([
       ["current config", undefined],
@@ -777,7 +801,7 @@ describe("runRender --prune — user text outside the blocks survives (#1604)", 
   });
 
   it("a marker that does not pair cleanly keeps the whole file, reported as modified", () => {
-    const unclosed = `<!-- navori:managed id="x" hash="abc" version="${readCliVersion()}" -->\nmio\n`;
+    const unclosed = `<!-- navori:managed id="x" hash="abc" version="${cliVersion()}" -->\nmio\n`;
     writeFileSync(join(cwd, "AGENTS.md"), `${AGENTS_MD}${unclosed}`);
     const original = readFileSync(join(cwd, "AGENTS.md"), "utf-8");
 

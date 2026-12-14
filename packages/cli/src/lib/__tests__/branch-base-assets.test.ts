@@ -4,8 +4,7 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { interpolate } from "../render/interpolate.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import { shellSingleQuote } from "../primitives/shell-escape.ts";
 
 const core = resolve(
   dirname(fileURLToPath(import.meta.url)),
@@ -24,18 +23,16 @@ const SCOPED_GATE = "skills/scoped-gate.md";
 const TURBO_WORKSPACES = "presets/monorepo-turbopnpm/skills/turbo-workspaces.md";
 
 // #197/#901 pattern: `{{branchBase}}` in prose, `{{shq:branchBase}}` in shell.
-// This CONFIG only needs the fields `interpolate` actually reads for these
-// four assets (see lib/render/__tests__/interpolate.test.ts for the pattern).
-const CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "develop",
-  commits: "conventional-es",
-  qualityGate: { fast: "pnpm typecheck", full: "pnpm test" },
-} as unknown as NavoriConfig;
+// The only placeholders these assertions read; how the render resolves them in
+// general is pinned by the Rust oracle (`interpolate_parity.rs`).
+const BRANCH_BASE = "develop";
+
+/** Resolves the two `branchBase` placeholders as the render does. */
+function interpolate(text: string): string {
+  return text
+    .replaceAll("{{shq:branchBase}}", shellSingleQuote(BRANCH_BASE))
+    .replaceAll("{{branchBase}}", BRANCH_BASE);
+}
 
 // Covers: R18
 describe("no origin/main literal in base-contrasting assets", () => {
@@ -50,25 +47,25 @@ describe("no origin/main literal in base-contrasting assets", () => {
 // Covers: R18
 describe("branchBase: develop renders origin/develop where the base is contrasted", () => {
   it("architect's Method bullet uses the declared base", () => {
-    const rendered = interpolate(read(ARCHITECT), CONFIG);
+    const rendered = interpolate(read(ARCHITECT));
     expect(rendered).toContain("origin/develop");
     expect(rendered).not.toContain("{{branchBase}}");
   });
 
   it("solution-design's step 1 uses the declared base", () => {
-    const rendered = interpolate(read(SOLUTION_DESIGN), CONFIG);
+    const rendered = interpolate(read(SOLUTION_DESIGN));
     expect(rendered).toContain("origin/develop");
     expect(rendered).not.toContain("{{branchBase}}");
   });
 
   it("turbo-workspaces' turbo filter example uses the declared base", () => {
-    const rendered = interpolate(read(TURBO_WORKSPACES), CONFIG);
+    const rendered = interpolate(read(TURBO_WORKSPACES));
     expect(rendered).toContain("origin/develop");
     expect(rendered).not.toContain("{{branchBase}}");
   });
 
   it("scoped-gate's snippet resolves origin/$base with a shell-quoted branchBase", () => {
-    const rendered = interpolate(read(SCOPED_GATE), CONFIG);
+    const rendered = interpolate(read(SCOPED_GATE));
     expect(rendered).toContain("origin/$base");
     expect(rendered).toContain("base='develop'");
     expect(rendered).not.toContain("{{branchBase}}");
@@ -130,7 +127,7 @@ describe("scoped-gate rendered snippet, executed in a temp repo without a remote
   // unrendered/pre-lote-B asset fails each assertion individually instead of
   // crashing the whole suite before any test registers.
   function renderedSnippet(): string {
-    return extractBaseResolution(interpolate(read(SCOPED_GATE), CONFIG));
+    return extractBaseResolution(interpolate(read(SCOPED_GATE)));
   }
 
   it("never runs git fetch (a pre-commit hook must not touch the network)", () => {

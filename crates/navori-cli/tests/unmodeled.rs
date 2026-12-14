@@ -396,6 +396,44 @@ fn help_of_the_older_native_commands_is_citty_usage() -> TestResult {
     Ok(())
 }
 
+/// `remove` of a retired plugin that left files behind is not modeled: it stops with exit 69 and
+/// writes nothing. Pins the two TS cases (plain, and with `nativeHook`) that used to clean up the
+/// seeded script and drop the config key.
+#[test]
+fn remove_of_a_retired_plugin_with_seeded_leftovers_is_unmodeled() -> TestResult {
+    let configs = [
+        r#"{"name":"demo","engines":["claude"],"preset":"custom","qualityGate":{"fast":"true","full":"true"},"plugins":{"cognitive":{"enabled":true}}}"#,
+        r#"{"name":"demo","engines":["claude"],"preset":"custom","qualityGate":{"fast":"true","full":"true"},"plugins":{"cognitive":{"enabled":true,"nativeHook":true}}}"#,
+    ];
+    for (i, config) in configs.iter().enumerate() {
+        let dir = repo(&format!("remove-retired-{i}"))?;
+        fs::write(dir.join("navori.config.json"), config)?;
+        fs::create_dir_all(dir.join(".claude/scripts"))?;
+        fs::write(
+            dir.join(".claude/scripts/check-cognitive.sh"),
+            "#!/usr/bin/env bash\necho cognitive\n",
+        )?;
+        let before = snapshot(&dir)?;
+        let mut args = words(&["remove", "cognitive", "--yes", "--cwd"]);
+        args.push(dir.clone().into_os_string());
+        let out = run(&dir, &args, b"")?;
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(69), "case {i}: {stderr}");
+        assert!(
+            stderr.starts_with("navori: remove: this case is not supported by navori "),
+            "case {i}: {stderr}"
+        );
+        assert!(
+            stderr.contains("(remove). Nothing was written."),
+            "case {i}: {stderr}"
+        );
+        assert!(out.stdout.is_empty(), "case {i}: stdout {:?}", out.stdout);
+        assert_eq!(snapshot(&dir)?, before, "case {i}: the tree changed");
+        fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn removing_engram_cancels_on_stdout_like_the_ts() -> TestResult {
     let dir = repo("remove-engram")?;
@@ -781,6 +819,21 @@ fn gate_probe_and_foreign_ignore_undeclared_flags() -> TestResult {
         assert_ne!(out.status.code(), Some(69), "{kind}: {out:?}");
         assert_ne!(out.status.code(), Some(72), "{kind}: {out:?}");
     }
+    Ok(())
+}
+
+/// `gate probe --full` (spec 0075) answers natively: with no green `full` recorded it misses with
+/// exit 1 and its line, never the `gate` node's unmodeled stop (#2058).
+#[test]
+fn gate_probe_full_answers_natively() -> TestResult {
+    let dir = repo("gate-probe-full")?;
+    let home = dominio_home(&dir, true)?;
+    let out = run_with_home(&dir, &home, &["gate", "probe", "--full"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout)?,
+        "navori gate probe --full: no green full gate for the current tree\n"
+    );
     Ok(())
 }
 

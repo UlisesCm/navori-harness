@@ -1211,16 +1211,29 @@ fn plan_write(root: &StateRoot, name: &str) -> Option<StateWrite> {
         .ok()
 }
 
+/// What the writer produces once it holds the lock: the JSON (`plan update` only) and the
+/// Markdown. `Err` is a refusal the command reports as a usage error, before any write.
+type PlanContent = Result<(Option<String>, String), String>;
+
+/// How [`write_plan`] ended.
+enum Written {
+    Done,
+    /// The content was refused under the lock; nothing was written.
+    Refused(String),
+    /// A write failed after the planned checks (the TS throws uncaught there).
+    Failed(String),
+}
+
 /// Writes a workplan's files under `withPlanStateLock` as `writeWorkplanAndRender` does: the
-/// JSON (`plan update` only), the Markdown and the acceptance index. Every throw is planned
-/// before the first write: `None` hands the call to the TS, `Some(Err)` is a write that failed
-/// after them (the TS throws uncaught there).
+/// JSON (`plan update` only), the Markdown and the acceptance index. `content` runs holding the
+/// lock, so what it reads is what no other writer can change before the write. Every throw is
+/// planned before the first write: `None` is a case this port does not model.
 fn write_plan(
     root: &StateRoot,
     feature: &str,
-    json: Option<&str>,
-    markdown: &str,
-) -> Option<Result<(), String>> {
+    with_json: bool,
+    content: &dyn Fn() -> Option<PlanContent>,
+) -> Option<Written> {
     // `writeAcceptanceIndex`: the neutral directory, both legacy ones and the root's own.
     let mut dirs: Vec<String> = std::iter::once(NEUTRAL_DIR)
         .chain(LEGACY_DIRS)
@@ -1229,7 +1242,6 @@ fn write_plan(
     dirs.push(root.path.clone());
     let json_name = format!("workplan_{feature}.json");
     let json_path = state_files::artifact_path(root, &json_name).ok()?;
-    let index = acceptance_index::build(&dirs, json.map(|text| (json_path.as_str(), text)))?;
     let neutral = StateRoot {
         cwd: root.cwd.clone(),
         dir: NEUTRAL_DIR.to_owned(),
@@ -1242,9 +1254,10 @@ fn write_plan(
     if std::fs::symlink_metadata(&lock).is_ok() {
         return None;
     }
-    let json_write = match json {
-        Some(_) => Some(plan_write(root, &json_name)?),
-        None => None,
+    let json_write = if with_json {
+        Some(plan_write(root, &json_name)?)
+    } else {
+        None
     };
     let md = plan_write(root, &format!("workplan_{feature}.md"))?;
     state_files::artifact_path(&neutral, "acceptance-index").ok()?;
@@ -1252,16 +1265,27 @@ fn write_plan(
     let index_write = plan_write(&neutral, "acceptance-index")?;
     let mut fs = RealFs::default();
     let _lock = PlanStateLock::acquire(lock).ok()?;
+    let (json, markdown) = match content()? {
+        Ok(content) => content,
+        Err(message) => return Some(Written::Refused(message)),
+    };
+    let index = acceptance_index::build(
+        &dirs,
+        json.as_deref().map(|text| (json_path.as_str(), text)),
+    )?;
     let fs: &mut dyn Fs = &mut fs;
-    let written = match (&json_write, json) {
+    let written = match (&json_write, &json) {
         (Some(write), Some(text)) => state_files::write_state_file(fs, write, text),
         _ => Ok(()),
     }
-    .and_then(|()| state_files::write_state_file(fs, &md, markdown))
+    .and_then(|()| state_files::write_state_file(fs, &md, &markdown))
     .and_then(|()| state_files::write_state_file(fs, &expected, &index.expected))
     // `expected` created the neutral directory if it was missing.
     .and_then(|()| state_files::write_state_file(fs, &index_write, &index.index));
-    Some(written)
+    Some(match written {
+        Ok(()) => Written::Done,
+        Err(message) => Written::Failed(message),
+    })
 }
 
 fn render_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
@@ -1274,10 +1298,13 @@ fn render_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
         return Some(out);
     }
     let markdown = report::render_workplan(&raw)?;
-    if let Err(message) = write_plan(root, feature, None, &markdown)? {
+    match write_plan(root, feature, false, &|| Some(Ok((None, markdown.clone()))))? {
+        Written::Done => {}
         // The TS throws uncaught here, after the checks above: only stderr reports it.
-        fail(&mut out, &format!("navori-rust: {message}"));
-        return Some(out);
+        Written::Refused(message) | Written::Failed(message) => {
+            fail(&mut out, &format!("navori-rust: {message}"));
+            return Some(out);
+        }
     }
     if options.json {
         json_line(&mut out, &object(vec![("rendered", JsValue::Bool(true))]));
@@ -1515,13 +1542,61 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
             "WARNING: {id} marked cumplido without evidence — this engine/session exposes no verifiable Bash success signal\n"
         ));
     }
-    let next = update::apply_mutations(&raw, &mutations)?;
-    // An update that zod would reject prints zod's message: the TS's.
-    let markdown = report::render_workplan(&next)?;
-    let json = format!("{}\n", next.stringify(Some(2))?);
-    if let Err(message) = write_plan(root, feature, Some(&json), &markdown)? {
-        fail(&mut out, &format!("navori-rust: {message}"));
-        return Some(out);
+    // Phase 2 (R11): the JSON is read again under the state lock and the mutations go over that
+    // copy, so a concurrent update stacks instead of being overwritten by what was read above.
+    let path = state_files::artifact_path(root, &format!("workplan_{feature}.json")).ok()?;
+    let content = || -> Option<PlanContent> {
+        let reread = |why: &str| Some(Err(format!("cannot re-read {path}: {why}")));
+        let Some(text) = read_artifact(&path)? else {
+            return reread("no such file");
+        };
+        let Some(fresh) = js_json::parse(&text) else {
+            return reread("it is not valid JSON");
+        };
+        let current = report::criteria(&fresh).unwrap_or_default();
+        let same = |id: &str, known: Option<(&str, &str)>| {
+            current.iter().any(|(now, command, expected)| {
+                now == id && known.is_none_or(|k| k == (command.as_str(), expected.as_str()))
+            })
+        };
+        // What was validated above must still be what the file says: the id for every status,
+        // and the command and expected value a `cumplido` was judged against.
+        let unchanged = mutations.iter().all(|mutation| match mutation {
+            Mutation::Progress { id, status } if status == "cumplido" => criteria
+                .iter()
+                .find(|(known, _, _)| known == id)
+                .is_some_and(|(_, command, expected)| same(id, Some((command, expected)))),
+            Mutation::Progress { id, .. } => same(id, None),
+            _ => true,
+        });
+        if !unchanged {
+            return Some(Err("criterion changed concurrently; rerun".to_owned()));
+        }
+        let next = update::apply_mutations(&fresh, &mutations)?;
+        if let Some(issues) = navori_core::plan::check::schema_issues(&next) {
+            let reasons: Vec<String> = issues
+                .into_iter()
+                .map(|(at, reason)| format!("{at}: {reason}"))
+                .collect();
+            return Some(Err(format!(
+                "update would write an invalid workplan: {}",
+                reasons.join("; ")
+            )));
+        }
+        let markdown = report::render_workplan(&next)?;
+        let json = format!("{}\n", next.stringify(Some(2))?);
+        Some(Ok((Some(json), markdown)))
+    };
+    match write_plan(root, feature, true, &content)? {
+        Written::Done => {}
+        Written::Refused(message) => {
+            usage_error(&mut out, &message);
+            return Some(out);
+        }
+        Written::Failed(message) => {
+            fail(&mut out, &format!("navori-rust: {message}"));
+            return Some(out);
+        }
     }
     if options.json {
         json_line(&mut out, &object(vec![("updated", JsValue::Bool(true))]));

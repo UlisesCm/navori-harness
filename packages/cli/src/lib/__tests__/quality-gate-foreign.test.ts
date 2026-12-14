@@ -6,6 +6,7 @@ import { cleanupTempDirs, git, mkTemp } from "./helpers/tmp-git.ts";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { shellSingleQuote } from "../primitives/shell-escape.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
+import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
 
 /**
  * #1097 — the quality-gate hook for a commit that lands in ANOTHER repository.
@@ -20,7 +21,7 @@ const runsBash = process.platform !== "win32";
 const BASE_PATH = "/usr/bin:/bin";
 const hasJq = spawnSync("jq", ["--version"], { env: { PATH: BASE_PATH } }).status === 0;
 const HOOK_SRC = resolve(getCoreRoot(), "core-assets/hooks/quality-gate-pre-commit.sh");
-const CLI = resolve("dist/index.js");
+const CLI = RUST_BIN;
 
 afterEach(cleanupTempDirs);
 
@@ -122,7 +123,7 @@ function runHook(fx: Fixture, opts: RunOptions): Run {
   if (opts.shim !== null) {
     writeFileSync(
       join(fx.binDir, "navori"),
-      `#!/bin/sh\n${opts.shim ?? ""}\nexec '${process.execPath}' '${CLI}' "$@"\n`,
+      `#!/bin/sh\n${opts.shim ?? ""}\nexec '${CLI}' "$@"\n`,
       { mode: 0o755 },
     );
   }
@@ -292,7 +293,7 @@ describe.runIf(runsBash && hasJq)("quality-gate hook, foreign landing (#1097)", 
 
   // Covers: #1097
   it("the real CLI's unknown-kind message is the one the hook matches", () => {
-    const r = spawnSync(process.execPath, [CLI, "gate", "bogus"], { encoding: "utf-8" });
+    const r = spawnSync(CLI, ["gate", "bogus"], { encoding: "utf-8" });
     expect(r.status).toBe(2);
     expect(r.stderr.split("\n")[0]).toMatch(/^navori gate: unknown kind "bogus"/);
   });

@@ -1,47 +1,56 @@
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it, vi } from "vitest";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { ENGINE_CAPABILITIES } from "../../shared/engine-capabilities.ts";
-import {
-  assertSupportedPiRuntime,
-  renderPiRuntimeVersionSource,
-  serializeAnonymousFunction,
-  unverifiedPiCapabilities,
-} from "../runtime-version.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
+
+type RuntimeChecks = {
+  assert: (piVersion: string, nodeVersion?: string) => void;
+  verified: (piVersion: string) => boolean;
+  unverified: (piVersion: string) => string[];
+};
+
+/**
+ * The runtime checks as the rendered extension embeds them: its self-contained `piRuntimeChecks`
+ * statement, evaluated on its own. They are not exported, so this is the only way to reach them.
+ */
+function runtimeChecks(): RuntimeChecks {
+  const statement = /^const piRuntimeChecks = .*;$/m.exec(PI_EXTENSION_SOURCE)?.[0];
+  if (statement === undefined) throw new Error("Missing standalone runtime check");
+  return runInNewContext(`${stripTypeScriptTypes(statement)}\npiRuntimeChecks;`, {
+    process,
+  }) as RuntimeChecks;
+}
+
+const assertSupportedPiRuntime = (piVersion: string, nodeVersion?: string): void =>
+  runtimeChecks().assert(piVersion, nodeVersion);
+const unverifiedPiCapabilities = (piVersion: string): string[] =>
+  runtimeChecks().unverified(piVersion);
 
 describe("Pi runtime version floor", () => {
   it("embeds a self-contained check with a stable binding and version diagnostics", () => {
-    const check: unknown = runInNewContext(
-      stripTypeScriptTypes(renderPiRuntimeVersionSource()) + "\nassertSupportedPiRuntime;",
+    expect(PI_EXTENSION_SOURCE).toContain(
+      "const assertSupportedPiRuntime = piRuntimeChecks.assert;",
     );
-    if (typeof check !== "function") throw new Error("Missing standalone runtime check");
+    const check = runtimeChecks().assert;
     expect(() => check("1.4.0", "22.19.0")).not.toThrow();
     expect(() => check("1.3.9", "22.19.0")).toThrow(/requires.*1\.4\.0/);
     expect(() => check("1.4.0", "22.18.9")).toThrow(/requires Node\.js 22\.19\.0/);
   });
 
-  it("serializes independently of the function identifier", () => {
-    expect(renderPiRuntimeVersionSource()).not.toMatch(/function\s+[\w$]+\s*\(\s*minPiVersion/);
-    const renamed = (name: string): string =>
-      `function ${name}(a,b){return function(c){return a+b+c}}`;
-    const strip = (name: string): string =>
-      serializeAnonymousFunction(
-        runInNewContext(`(${renamed(name)})`) as (...args: never[]) => unknown,
-      );
-    expect(strip("JT")).toBe(strip("YT"));
-    expect(strip("$a_1")).toBe(strip("JT"));
-    const check: unknown = runInNewContext(`(${strip("JT")})(1,2)(3)`);
-    expect(check).toBe(6);
-    expect(() => serializeAnonymousFunction(() => 1)).toThrow(/plain function/);
-  });
-
   // Covers: R4
   it("admitted capabilities are unverified below 1.4.0 and verified from 1.4.0", () => {
-    const admitted = (ENGINE_CAPABILITIES.pi.runtimeAdmissions ?? [])
-      .filter((row) => row.decision === "admitted")
-      .map((row) => row.capability);
-    expect(admitted).toHaveLength(6);
+    // The admitted runtime capabilities `docs/pi.md` lists; the rendered check carries the same six.
+    const admitted = [
+      "child-mcp-off",
+      "child-model-selection",
+      "child-tool-allowlist",
+      "child-ipc-relay",
+      "session-end-event",
+      "settle-boundary-entries",
+    ];
     expect(unverifiedPiCapabilities("1.3.9").map((entry) => entry.split(" ")[0])).toEqual(admitted);
     expect(unverifiedPiCapabilities("1.4.0")).toEqual([]);
     expect(unverifiedPiCapabilities("1.5.0")).toEqual([]);

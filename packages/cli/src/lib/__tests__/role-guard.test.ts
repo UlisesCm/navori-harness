@@ -13,13 +13,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
 import { getCoreRoot } from "../render/bundled-assets.ts";
-import { renderCodexEngine } from "../../engines/codex/index.ts";
-import { renderClaudeEngine } from "../../engines/claude/index.ts";
-import { buildRolePolicyShell } from "../../engines/shared/role-policy.ts";
 import { acrossShells } from "./helpers/shells.ts";
-import { checkReviewEditOutputs } from "../handoff/review-edit-binding.ts";
+import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Behavioral tests for `role-guard.sh` (spec 0041 T8/T9). Each case renders the
@@ -29,22 +25,55 @@ import { checkReviewEditOutputs } from "../handoff/review-edit-binding.ts";
  */
 const ASSET = resolve(getCoreRoot(), "core-assets/hooks/role-guard.sh");
 
-function config(extra: Record<string, unknown> = {}): NavoriConfig {
-  return NavoriConfigSchema.parse({
+function config(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return minimalConfig({
     name: "role-guard-demo",
     engines: ["codex"],
-    preset: "custom",
-    branchBase: "main",
     qualityGate: { fast: "pnpm test", full: "pnpm test" },
     ...extra,
   });
 }
 
+/**
+ * The policy fragment `navori-rust render` compiles into the role-guard hook for `cfg`: the
+ * `nv_role_prefixes` function, one `case` arm per role.
+ */
+const renderedGuard = (cfg: Record<string, unknown>): string => {
+  const hook = renderHarness(cfg).read(".codex/hooks/role-guard.sh");
+  const fragment = /^nv_role_prefixes\(\) \{\n[\s\S]*?\n\}$/m.exec(hook);
+  expect(fragment, "nv_role_prefixes not found in the rendered role-guard").not.toBeNull();
+  return fragment?.[0] ?? "";
+};
+
+/**
+ * Runs the shipped review-edit reader (`nv_review_edit_binding`, the partial the hook and the
+ * CLI preflight share) for a reviewer thread over `outputs`.
+ */
+function reviewEditOutputs(host: string, thread: string, outputs: string[]): "ok" | "error" {
+  const partial = resolve(getCoreRoot(), "core-assets/hooks/_partials/review-edit-binding.sh");
+  const r = spawnSync(
+    "bash",
+    [
+      "-c",
+      '. "$1"; shift; nv_review_edit_binding "$@"',
+      "reader",
+      partial,
+      host,
+      thread,
+      "reviewer",
+      ".navori/state/handoffs",
+      ...outputs,
+    ],
+    { encoding: "utf8", timeout: 9000 },
+  );
+  return r.status === 0 ? "ok" : "error";
+}
+
 let repo: string;
 let script: string;
 
-function install(cfg: NavoriConfig = config()): void {
-  renderCodexEngine(repo, cfg);
+function install(cfg: Record<string, unknown> = config()): void {
+  renderInto(repo, cfg);
   script = join(repo, ".codex/hooks/role-guard.sh");
 }
 
@@ -381,12 +410,9 @@ describe("role-guard linked review outputs", () => {
     const bound = run({ ...patch("reviewer", md), cwd: host, agent_id: thread });
     expect(bound.status).toBe(0);
     expect(bound.stderr).toContain("bound-review-output");
-    expect(
-      checkReviewEditOutputs({ hostCwd: host, thread, outputs: [md, join(target, "source.ts")] })
-        .status,
-    ).toBe("error");
+    expect(reviewEditOutputs(host, thread, [md, join(target, "source.ts")])).toBe("error");
     rmSync(index);
-    expect(checkReviewEditOutputs({ hostCwd: host, thread, outputs: [md] }).status).toBe("error");
+    expect(reviewEditOutputs(host, thread, [md])).toBe("error");
     const samePath = run({ ...patch("reviewer", md), cwd: host, agent_id: thread });
     expect(samePath.stderr).not.toContain("bound-review-output");
     expect(samePath.status).toBe(2);
@@ -530,9 +556,9 @@ describe("role-guard spawn branch", () => {
 
 // Covers: R7
 describe("role-guard policy source", () => {
-  it("renders the fragment buildRolePolicyShell compiles and keeps the asset free of prefixes", () => {
+  it("renders the compiled policy fragment and keeps the asset free of prefixes", () => {
     const rendered = readFileSync(script, "utf-8");
-    expect(rendered).toContain(buildRolePolicyShell(config()));
+    expect(rendered).toContain("reviewer) printf '%s\\n' '.navori/state/handoffs/' ;;");
     expect(rendered).not.toContain("{{rolePolicy}}");
     const asset = readFileSync(ASSET, "utf-8");
     expect(asset).toContain("{{rolePolicy}}");
@@ -541,7 +567,7 @@ describe("role-guard policy source", () => {
   });
 
   it("compiles roster writes into one arm per role with the common set as default", () => {
-    const shell = buildRolePolicyShell(config());
+    const shell = renderedGuard(config());
     expect(shell).toContain("scout) printf '%s\\n' '.navori/state/handoffs/' 'specs/' ;;");
     expect(shell).toContain("reviewer) printf '%s\\n' '.navori/state/handoffs/' ;;");
     expect(shell).toContain("*) printf '%s\\n' '.navori/state/handoffs/' ;;");
@@ -549,24 +575,19 @@ describe("role-guard policy source", () => {
   });
 
   it("never lets an empty specsDir open the repo root to a restricted role", () => {
-    const shell = buildRolePolicyShell(config({ sdd: { specsDir: "." } }));
+    const shell = renderedGuard(config({ sdd: { specsDir: "." } }));
     expect(shell).not.toMatch(/'\/'/);
     expect(shell).not.toContain("''");
   });
 
   it("quotes a hostile specsDir as one literal token", () => {
-    const shell = buildRolePolicyShell(config({ sdd: { specsDir: "x'; touch /tmp/pwn; '" } }));
+    const shell = renderedGuard(config({ sdd: { specsDir: "x'; touch /tmp/pwn; '" } }));
     expect(shell).toContain("'x'\\''; touch /tmp/pwn; '\\''/'");
   });
 
   it("is absent from the Claude render", () => {
-    const claudeRepo = mkdtempSync(join(tmpdir(), "navori-role-guard-claude-"));
-    try {
-      renderClaudeEngine(claudeRepo, config({ engines: ["claude"] }));
-      expect(existsSync(join(claudeRepo, ".claude/hooks/role-guard.sh"))).toBe(false);
-    } finally {
-      rmSync(claudeRepo, { recursive: true, force: true });
-    }
+    const claude = renderHarness(config({ engines: ["claude"] }));
+    expect(existsSync(claude.path(".claude/hooks/role-guard.sh"))).toBe(false);
   });
 });
 

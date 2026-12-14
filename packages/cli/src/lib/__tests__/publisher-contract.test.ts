@@ -1,8 +1,15 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
-import { loadPlugin } from "../config/plugins.ts";
+import { pluginManifest } from "../../__tests__/helpers/rust-render.ts";
+
+/** The `skills[]` entry of plugin `id` that injects into `target`, with its absolute path. */
+function injectingSkill(id: string, target: string): { id: string; absPath: string } | undefined {
+  const { dir, manifest } = pluginManifest(id);
+  const skill = (manifest.skills ?? []).find((s) => s.injectInto === target);
+  return skill === undefined ? undefined : { id: skill.id, absPath: join(dir, skill.file) };
+}
 
 /**
  * Spec 0026 T18 (R45, R46) — `publisher.md` gains the comment contract
@@ -50,8 +57,7 @@ describe("comment contract and channel sub-blocks", () => {
   // Spec 0075: the publisher agent left the render; the channel sub-blocks inject into the
   // `publish` skill instead.
   it("gh plugin injects a channel sub-block into the publish skill", () => {
-    const gh = loadPlugin("gh");
-    const skill = gh.skillAssets.find((s) => s.injectInto === PUBLISH_SKILL_TARGET);
+    const skill = injectingSkill("gh", PUBLISH_SKILL_TARGET);
     expect(skill, "gh plugin has no skills[] entry injecting into the publish skill").toBeDefined();
     expect(skill!.id).toContain("publisher");
     const content = readFileSync(skill!.absPath, "utf-8");
@@ -60,8 +66,7 @@ describe("comment contract and channel sub-blocks", () => {
   });
 
   it("acli plugin injects a channel sub-block into the publish skill requiring ADF for mentions and forbidding Jira writes via the Atlassian MCP", () => {
-    const acli = loadPlugin("acli");
-    const skill = acli.skillAssets.find((s) => s.injectInto === PUBLISH_SKILL_TARGET);
+    const skill = injectingSkill("acli", PUBLISH_SKILL_TARGET);
     expect(
       skill,
       "acli plugin has no skills[] entry injecting into the publish skill",

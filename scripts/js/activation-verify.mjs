@@ -28,7 +28,7 @@
  * Calls run in a scratch copy of the hook trees (bench-hooks sandbox), never in `<root>`.
  *
  * Registrations: Claude from `<root>/.claude/settings.json`; Pi from the rendered
- * `<root>/.pi/navori.json`, else from `packages/cli/src/engines/pi/hook-bindings.ts` (this repo).
+ * `<root>/.pi/navori.json`.
  * A registration whose script is missing is kept, so the hook fails on it instead of skipping
  * that engine. `--engine` (repeatable) makes a hook without a registration in that engine fail;
  * without it, a hook missing from an engine is reported as a note.
@@ -47,7 +47,7 @@ import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSyn
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, resolve, join } from "node:path";
-import { createSandbox, parseClaudeRegistrations, parsePiRegistrations, writePayload } from "./bench-hooks.mjs";
+import { createSandbox, parseClaudeRegistrations, piRuntimeRegistrations, writePayload } from "./bench-hooks.mjs";
 import { isMain } from "./is-main.mjs";
 
 /** R17 p95 cap for a short command (decisiones-ulises/2026-11-19); informative here. */
@@ -128,24 +128,7 @@ export function wrapperProblems(text, label) {
   return problems;
 }
 
-/** Pi events of the rendered bindings (`.pi/navori.json`), as bench-hooks names them. */
-const PI_EVENTS = { tool_call: "PreToolUse", tool_result: "PostToolUse", session_shutdown: "SessionEnd" };
-const PI_TOOLS = { bash: "Bash", edit: "Edit", write: "Write" };
-
-/**
- * Pi registrations of a rendered `.pi/navori.json`.
- *
- * @param {{ hooks?: Array<{ script?: string, path?: string, on?: string, tools?: string[] }> }} runtime
- * @returns {import("./bench-hooks.mjs").Registration[]}
- */
-export function piRuntimeRegistrations(runtime) {
-  return (runtime.hooks ?? []).flatMap((row) => {
-    const event = PI_EVENTS[/** @type {keyof typeof PI_EVENTS} */ (row.on ?? "")];
-    if (event === undefined || typeof row.path !== "string") return [];
-    const tools = (row.tools ?? []).map((t) => PI_TOOLS[/** @type {keyof typeof PI_TOOLS} */ (t)] ?? t);
-    return [{ engine: "pi", event, matcher: tools.length > 0 ? tools.join("|") : null, command: `bash "${row.path}"` }];
-  });
-}
+export { piRuntimeRegistrations };
 
 /**
  * Claude and Pi registrations of a checkout or an installed project.
@@ -155,14 +138,9 @@ export function piRuntimeRegistrations(runtime) {
 export function registrationsOf(root) {
   const settings = join(root, ".claude", "settings.json");
   const runtime = join(root, ".pi", "navori.json");
-  const bindings = join(root, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts");
   return [
     ...(existsSync(settings) ? parseClaudeRegistrations(JSON.parse(readFileSync(settings, "utf8"))) : []),
-    ...(existsSync(runtime)
-      ? piRuntimeRegistrations(JSON.parse(readFileSync(runtime, "utf8")))
-      : existsSync(bindings)
-        ? parsePiRegistrations(readFileSync(bindings, "utf8"))
-        : []),
+    ...(existsSync(runtime) ? piRuntimeRegistrations(JSON.parse(readFileSync(runtime, "utf8"))) : []),
   ];
 }
 

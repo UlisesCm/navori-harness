@@ -282,7 +282,7 @@ name: implementer
 description: Implements ONE scoped task with its tests, respects CLAUDE.md conventions and leaves the quality gate green. Use when a change touches a critical area, is level >= 2, or is level 1 at scale (4+ files, parallel work); the main session implements level 0/1 itself.
 tools: Read, Write, Edit, Glob, Grep, Bash, mcp__engram__mem_search, mcp__engram__mem_get_observation
 maxTurns: 160
-maxWords: 2205
+maxWords: 2204
 ---
 
 <!-- navori:managed id="implementer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxTurns,maxWords" -->
@@ -641,7 +641,7 @@ Use for `criticalAreas`, high-blast-radius changes, or user-requested cross-chec
 name: reviewer
 description: Strict reviewer — approves or rejects a diff against CLAUDE.md and the spec (APPROVED / CHANGES_REQUESTED). Does not edit code. Use when a change touches a critical area or is level >= 2 (routing table in `orquestacion`), after the implementer and before integrating.
 tools: Read, Glob, Grep, Bash, Write, mcp__engram__mem_search, mcp__engram__mem_get_observation
-maxWords: 3066
+maxWords: 3053
 ---
 
 <!-- navori:managed id="reviewer-base" hash="<HASH>" version="<VERSION>" source="@navori/core" fmkeys="name,description,tools,maxWords" -->
@@ -7030,7 +7030,11 @@ for component in .navori .navori/state .navori/state/hooks; do
   if [ -e "$component" ]; then
     [ -d "$component" ] || exit 0
   else
-    mkdir "$component" 2>/dev/null || exit 0
+    # A sibling hook (routing-watch runs concurrently) may create the
+    # directory between the test above and this mkdir: a lost race is fine
+    # when the component is a directory afterwards, but a symlink is not.
+    mkdir "$component" 2>/dev/null || [ -d "$component" ] || exit 0
+    [ ! -L "$component" ] || exit 0
   fi
 done
 # Spec 0048 D8: a Pi copy keeps its own stamp, so it never consumes the report a concurrent Claude

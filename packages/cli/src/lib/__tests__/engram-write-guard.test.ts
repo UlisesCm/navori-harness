@@ -1,14 +1,9 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, it, expect, beforeEach } from "vitest";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
-import { renderCodexEngine } from "../../engines/codex/index.ts";
-import { renderClaudeEngine } from "../../engines/claude/index.ts";
-import { engramGrantsByRole } from "../../engines/shared/engram-grant-policy.ts";
-import { ROSTER_AGENTS } from "../../engines/shared/roster.ts";
 import { getFrontmatterField, splitFrontmatter, splitToolList } from "../render/frontmatter.ts";
+import { minimalConfig, renderFresh, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells } from "./helpers/shells.ts";
 
 /**
@@ -17,12 +12,10 @@ import { acrossShells } from "./helpers/shells.ts";
  * into a temp repo and drives it with a PreToolUse payload on stdin, under every
  * available shell (#391).
  */
-function config(extra: Record<string, unknown> = {}): NavoriConfig {
-  return NavoriConfigSchema.parse({
+function config(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return minimalConfig({
     name: "engram-guard-demo",
     engines: ["codex"],
-    preset: "custom",
-    branchBase: "main",
     qualityGate: { fast: "pnpm test", full: "pnpm test" },
     plugins: { engram: { enabled: true } },
     ...extra,
@@ -33,11 +26,9 @@ let repo: string;
 let script: string;
 
 beforeEach(() => {
-  repo = realpathSync(mkdtempSync(join(tmpdir(), "navori-engram-guard-")));
-  renderCodexEngine(repo, config());
+  repo = renderFresh(config()).cwd;
   script = join(repo, ".codex/hooks/engram-write-guard.sh");
 });
-afterEach(() => rmSync(repo, { recursive: true, force: true }));
 
 interface Outcome {
   status: number;
@@ -152,27 +143,30 @@ describe("engram-write-guard — deny message", () => {
 // Covers: A1
 describe("engram grant parity with Claude", () => {
   it("compiled Codex grants equal the mcp__engram__ entries Claude renders per role", () => {
-    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-engram-parity-")));
-    try {
-      renderClaudeEngine(
-        cwd,
-        config({ engines: ["claude"], harness: { scribeOwnsMarkdown: true } }),
+    // One render with both engines: the Codex policy and the Claude agents it is compiled from.
+    const harness = renderHarness(
+      config({ engines: ["claude", "codex"], harness: { scribeOwnsMarkdown: true } }),
+    );
+    const hook = harness.read(".codex/hooks/engram-write-guard.sh");
+    /** The tools the policy's `case` arm for `role` prints; `undefined` when it has no arm. */
+    const codexGrants = (role: string): string[] | undefined => {
+      const arm = new RegExp(`^\\s*${role}\\) (.*) ;;$`, "m").exec(hook);
+      if (!arm) return undefined;
+      return Array.from(arm[1]!.matchAll(/'(mem_\w+)'/g), (m) => m[1]!).sort();
+    };
+    const agents = readdirSync(harness.path(".claude/agents")).filter((f) => f.endsWith(".md"));
+    expect(agents.length).toBeGreaterThan(0);
+    for (const file of agents) {
+      const role = file.replace(/\.md$/, "");
+      const declared = getFrontmatterField(
+        splitFrontmatter(harness.read(`.claude/agents/${file}`)).frontmatter,
+        "tools",
       );
-      const grants = engramGrantsByRole();
-      for (const agent of ROSTER_AGENTS) {
-        const file = join(cwd, ".claude/agents", `${agent.id}.md`);
-        const declared = getFrontmatterField(
-          splitFrontmatter(readFileSync(file, "utf-8")).frontmatter,
-          "tools",
-        );
-        const claude = splitToolList(declared ?? "")
-          .filter((t) => t.startsWith("mcp__engram__"))
-          .map((t) => t.slice("mcp__engram__".length))
-          .sort();
-        expect(grants[agent.id], agent.id).toEqual(claude);
-      }
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
+      const claude = splitToolList(declared ?? "")
+        .filter((t) => t.startsWith("mcp__engram__"))
+        .map((t) => t.slice("mcp__engram__".length))
+        .sort();
+      expect(codexGrants(role), role).toEqual(claude);
     }
   });
 });
