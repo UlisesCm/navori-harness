@@ -35,8 +35,17 @@ fn awk_program() -> Result<String, Box<dyn Error>> {
 /// command travel in the environment and on stdin, never in argv, which a Windows C runtime would
 /// re-parse and mangle.
 fn shell_segments(program: &str, cmd: &str) -> Result<String, Box<dyn Error>> {
+    // The pipeline is a script FILE (written once), so no Windows argv re-parsing can touch its
+    // backslashes.
+    static SCRIPT: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    let script = SCRIPT.get_or_init(|| {
+        let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("segments-pipeline-{}.sh", std::process::id()));
+        let _ = std::fs::write(&path, PIPELINE);
+        path
+    });
     let mut child = Command::new(bash())
-        .args(["-c", PIPELINE])
+        .arg(navori_core::platform::paths::to_key(script))
         .env("NV_AWK", program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
