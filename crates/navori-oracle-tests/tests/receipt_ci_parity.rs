@@ -822,12 +822,16 @@ fn a_neutral_base_advance_keeps_the_ci_verdict() {
         theirs.text
     );
     let ours = rust(&neutral, &plain_ci(), &happy(&neutral), 0.0, 30_000.0).expect("native");
-    assert_eq!(
-        (status_of(&ours).as_str(), ours.exit),
-        ("ok", 0),
-        "{}",
-        ours.text
-    );
+    if support::declared("base-advance-neutral") {
+        assert_eq!(
+            (status_of(&ours).as_str(), ours.exit),
+            ("ok", 0),
+            "{}",
+            ours.text
+        );
+    } else {
+        assert_eq!(ours, theirs);
+    }
 
     // An advance that touched a file of the branch, or a lockfile, is not neutral.
     for files in [&[("a.txt", "dev edit\n")][..], &[("bun.lock", "lock2\n")]] {
