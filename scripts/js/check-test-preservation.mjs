@@ -303,9 +303,41 @@ function surfaceCaseIds() {
   return new Set(golden.cases.map((c) => `surface:${c.args.join("_")}`));
 }
 
+/** A Rust attribute line that makes the fn below it a test: `#[test]`, `#[tokio::test]`, `#[rstest]`... */
+const TEST_ATTRIBUTE = /^#\[(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|test_case)\b/;
+const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const COMMENT_LINE = /^(?:\/\/|\/\*|\*)/;
+
 /**
- * Whether a `rust` coverage entry of a `retired[]` declaration exists: a `.rs` file of the repo,
- * or `<file>.rs::<name>` where the file declares `fn <name>`.
+ * The names of the test fns of a Rust source: each `fn` line that is code (not a comment) and has
+ * a test attribute among the attribute and doc lines directly above it.
+ *
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+export function rustTestFns(text) {
+  const names = new Set();
+  const lines = text.split("\n").map((line) => line.trim());
+  lines.forEach((line, index) => {
+    const found = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(line);
+    if (!found || COMMENT_LINE.test(line)) return;
+    for (let up = index - 1; up >= 0; up -= 1) {
+      const above = lines[up] ?? "";
+      if (above.startsWith("///") || above === "") continue;
+      if (!above.startsWith("#[")) return;
+      if (TEST_ATTRIBUTE.test(above)) {
+        names.add(found[1] ?? "");
+        return;
+      }
+    }
+  });
+  return names;
+}
+
+/**
+ * Whether a `rust` coverage entry of a `retired[]` declaration exists: `<file>.rs` (a repo file
+ * that holds at least one test fn) or `<file>.rs::<name>` where `<name>` is a Rust identifier of
+ * a test fn of that file (a `fn` under a test attribute: a comment or a helper does not count).
  *
  * @param {string} spec
  * @returns {boolean}
@@ -314,10 +346,11 @@ export function rustTestExists(spec) {
   const [file, name, ...extra] = spec.split("::");
   if (!file || extra.length > 0 || !file.endsWith(".rs") || file.startsWith("/") || file.split("/").includes(".."))
     return false;
+  if (name !== undefined && !RUST_IDENTIFIER.test(name)) return false;
   const path = resolve(REPO_ROOT, file);
   if (!existsSync(path)) return false;
-  if (name === undefined) return true;
-  return new RegExp(`\\bfn ${name}\\b`).test(readFileSync(path, "utf8"));
+  const tests = rustTestFns(readFileSync(path, "utf8"));
+  return name === undefined ? tests.size > 0 : tests.has(name);
 }
 
 /**

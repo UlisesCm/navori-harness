@@ -2084,8 +2084,6 @@
         "packages/cli/src/__tests__/cli-lazy-load.test.ts",
         "packages/cli/src/__tests__/cli-surface.test.ts",
         "packages/cli/src/__tests__/command-tree.test.ts",
-        "packages/cli/src/__tests__/ensure-dist.test.ts",
-        "packages/cli/src/__tests__/vitest-dist-lock.test.ts",
         "packages/cli/src/lib/__tests__/bundle-comments.test.ts"
       ],
       "rust": [
@@ -2096,7 +2094,18 @@
       "uncovered": [
         "R14",
         "R15",
-        "R4",
+        "R4"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: ensure-dist (dist freshness seal) and the vitest dist lock existed only to build and guard packages/cli/dist; the TS build is deleted, so the behavior is retired, not ported.",
+      "paths": [
+        "packages/cli/src/__tests__/ensure-dist.test.ts",
+        "packages/cli/src/__tests__/vitest-dist-lock.test.ts"
+      ],
+      "noRust": "behavior retired with dist/ (14 Dec 2026): there is no TS build to seal or lock",
+      "uncovered": [
         "R5",
         "#1159",
         "1159:A2",
@@ -2108,15 +2117,14 @@
       ]
     },
     {
-      "reason": "Final TS cut: the TS `navori gate` command and its dead suite; `navori gate` is native. Foreign gate, signal exits and the quality-gate hook run over the binary.",
+      "reason": "Final TS cut: the TS `navori gate` command and its dead suite; `navori gate` is native. Its three cases (sentinel first, unknown kind exits 2, missing qualityGate exits 2) are pinned by gate_contract.rs.",
       "paths": [
         "packages/cli/src/commands/__tests__/gate.test.ts"
       ],
       "rust": [
-        "crates/navori-cli/tests/gate_foreign.rs::a_step_killed_by_sigkill_exits_129_and_says_so_in_stdout_and_log",
-        "crates/navori-cli/tests/gate_foreign.rs::a_missing_binary_exits_127",
-        "crates/navori-cli/tests/quality_gate_git.rs",
-        "crates/navori-core/src/gate/cache.rs::steps_follow_cd_and_reject_unsafe_chains"
+        "crates/navori-cli/tests/gate_contract.rs::the_sentinel_is_the_first_stdout_line_and_carries_the_exit_code",
+        "crates/navori-cli/tests/gate_contract.rs::an_unknown_kind_exits_2_with_the_one_line_usage",
+        "crates/navori-cli/tests/gate_contract.rs::a_missing_quality_gate_is_a_refusal_with_exit_2"
       ],
       "uncovered": [
         "A1"
@@ -2175,10 +2183,6 @@
       "paths": [
         "packages/cli/src/__tests__/hook-shadow-report.test.ts"
       ],
-      "rust": [
-        "crates/navori-cli/tests/shadow.rs::exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once",
-        "crates/navori-cli/tests/shadow.rs::native_errors_and_panics_never_replace_a_valid_shell_verdict"
-      ],
       "uncovered": [
         "R81",
         "R82",
@@ -2189,7 +2193,8 @@
       ],
       "wasInCi": [
         "packages/cli/src/__tests__/hook-shadow-report.test.ts"
-      ]
+      ],
+      "noRust": "the report (scripts/js/hook-shadow-report.mjs: journal aggregation, windows, verdict table) is oracle-only tooling deleted with its suite; the native shadow runner keeps its own tests in shadow.rs"
     },
     {
       "reason": "Final TS cut: receipt sign/check, the handoff check, review gate and parallel handoff libraries have native twins; the TS modules that only the TS CLI reached (handoff/check) are deleted and their dead suites retire. receipt.ts, review-evidence, review-schema, parallel and gate/run stay for scripts/js/check-scribe-parallel-live.mjs (second batch).",

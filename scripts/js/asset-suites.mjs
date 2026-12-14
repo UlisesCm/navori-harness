@@ -140,8 +140,8 @@ export const ASSET_SUITES = [
   "src/lib/diagnose/__tests__/source-classify.test.ts",
   // Left out at the cutover although they test something live: scripts/js, the Vitest setup and
   // the test helpers every run above goes through, a shipped shell partial and plugin assets, and
-  // the TS modules a CI script imports as its reference (plan-tables and tools-tables `--check` in
-  // rust.yml, hook-shadow-report).
+  // the TS modules the tools-table generators import (plan-tables and tools-tables `--check` in
+  // rust.yml).
   "src/__tests__/check-test-preservation.test.ts",
   "src/__tests__/helpers/__tests__/hook-batch.test.ts",
   "src/__tests__/helpers/__tests__/repo-template.test.ts",

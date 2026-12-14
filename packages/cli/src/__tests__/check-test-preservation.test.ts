@@ -29,6 +29,8 @@ interface Preservation {
     notes?: string[];
   }) => string[];
   parseNameStatus: (output: string) => { modified: string[]; deleted: string[] };
+  rustTestExists: (spec: string) => boolean;
+  rustTestFns: (text: string) => Set<string>;
   retiredOracleViolations: (
     entries: unknown[],
     liveIds: Set<string> | null,
@@ -59,6 +61,8 @@ const {
   compareLiteralBaseline,
   checkPreservation,
   parseNameStatus,
+  rustTestExists,
+  rustTestFns,
   baseSuiteLists,
   retiredOracleViolations,
 } = (await import(pathToFileURL(SCRIPT).href)) as Preservation;
@@ -298,6 +302,33 @@ describe("check-test-preservation", () => {
       expect(missing.join("\n")).toContain("is not an existing .rs file or test fn");
       const escaping = run([{ ...entry, rust: ["../outside.rs"] }]);
       expect(escaping.join("\n")).toContain("is not an existing .rs file or test fn");
+    });
+
+    // Covers: R21
+    it("a Rust coverage name is an exact test fn: never a pattern, a comment or a helper", () => {
+      const file = "crates/navori-cli/tests/gate_contract.rs";
+      expect(rustTestExists(`${file}::an_unknown_kind_exits_2_with_the_one_line_usage`)).toBe(true);
+      expect(rustTestExists(file)).toBe(true);
+      // Regex metacharacters and prefixes of a real name are not names.
+      expect(rustTestExists(`${file}::foo|.*`)).toBe(false);
+      expect(rustTestExists(`${file}::.*`)).toBe(false);
+      expect(rustTestExists(`${file}::an_unknown_kind`)).toBe(false);
+      // Non-test fns (here the fixture helper) and missing files do not count.
+      expect(rustTestExists(`${file}::repo`)).toBe(false);
+      expect(rustTestExists("crates/navori-cli/tests/no_such_file.rs")).toBe(false);
+      const source = [
+        "// fn commented() {}",
+        "/// fn doc_comment() {}",
+        "fn helper() {}",
+        "#[test]",
+        "fn real() {}",
+        "#[tokio::test]",
+        "/// doc between",
+        "async fn async_real() {}",
+        "#[derive(Debug)]",
+        "fn derived() {}",
+      ].join("\n");
+      expect([...rustTestFns(source)].sort()).toEqual(["async_real", "real"]);
     });
 
     // Covers: R21
