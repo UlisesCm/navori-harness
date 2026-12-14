@@ -1698,6 +1698,19 @@
           "reason": "Only the removed plan-gate payload case carried it; the Rust gate verdicts for both payload shapes are in plan_gate_ts_parity.rs."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/session-start-hook.test.ts",
+      "removedCases": [
+        {
+          "title": "uses exact UTF-8 reservation for %j",
+          "reason": "Final TS cut: sessionContextOutput left the TS; renamed \"uses exact UTF-8 reservation for the notice body\" and driven through navori-rust tools session-context with the real Spanish notice (non-ASCII bytes)."
+        },
+        {
+          "title": "rejects malformed notice %j without consuming it",
+          "reason": "Final TS cut: the notice was injected into the TS function; the binary always frames its own notice, so a malformed one cannot be fed to it (the frame check is an internal invariant of session_context in crates/navori-core/src/tools/mod.rs)."
+        }
+      ]
     }
   ],
   "merges": [
@@ -3061,6 +3074,28 @@
         "R30",
         "R21",
         "R16"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS tools command (notice, session-context) and the tool-version notice, probe, cache and which libraries are deleted; navori tools runs from the Rust binary, and session-start-hook.test.ts now drives that binary for the reserved delivery.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/tools-notice.test.ts",
+        "packages/cli/src/commands/__tests__/tools-session-context.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/tool-version-notice.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/which.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/tools.rs",
+        "crates/navori-cli/tests/session_start_git.rs",
+        "crates/navori-hooks/tests/session_start.rs",
+        "crates/navori-core/src/tools/update_notice.rs",
+        "crates/navori-oracle-tests/tests/notices_parity.rs"
+      ],
+      "uncovered": [
+        "#1244",
+        "R25",
+        "R11"
       ],
       "wasInCi": []
     }
