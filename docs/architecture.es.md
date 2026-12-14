@@ -360,7 +360,7 @@ Un marcador íntegro con contenido fuera del bloque se conserva como `modified`.
 
 El resto de razones de conservación (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) está en `KeepReason` de [render/removable.rs](../crates/navori-core/src/render/removable.rs). La mención se busca por subcadena del nombre base: es conservadora, así que un comentario que nombra el script también lo conserva.
 
-**Fuentes de hooks leídas.** `readHookSources`, en [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts), se ejecuta de forma perezosa y una vez por render:
+**Fuentes de hooks leídas.** `read_hook_sources`, en [render/hook_sources.rs](../crates/navori-core/src/render/hook_sources.rs), se ejecuta de forma perezosa y una vez por render:
 
 - el directorio de hooks que git resuelve (respeta `core.hooksPath`, sin archivos `.sample`) y `.husky/**`;
 - configs de lefthook (`lefthook*` y `.lefthook/`, en la raíz y en `.config/`), `.pre-commit-config.yaml`, `.overcommit.yml`, `package.json`, `Makefile` y `.github/workflows/*.yml|yaml`;

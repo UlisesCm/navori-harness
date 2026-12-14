@@ -289,7 +289,7 @@ An intact marker with content outside the block is preserved as `modified`.
 
 Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) are in `KeepReason` in [render/removable.rs](../crates/navori-core/src/render/removable.rs). The search is a basename substring match and is conservative: a comment naming the script also preserves it.
 
-**Hook sources read.** `readHookSources`, in [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts), runs lazily once per render:
+**Hook sources read.** `read_hook_sources`, in [render/hook_sources.rs](../crates/navori-core/src/render/hook_sources.rs), runs lazily once per render:
 
 - the hook directory resolved by git (respects `core.hooksPath`, excludes `.sample` files) and `.husky/**`;
 - lefthook configs (`lefthook*` and `.lefthook/`, at the root and in `.config/`), `.pre-commit-config.yaml`, `.overcommit.yml`, `package.json`, `Makefile`, and `.github/workflows/*.yml|yaml`;

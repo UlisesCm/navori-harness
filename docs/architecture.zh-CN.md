@@ -258,7 +258,7 @@ PII 外泄（#1445）。“绝不向外部服务发送用户个人数据”这�
 
 其他保留原因（`foreign`、`newer`、`modified`、`ephemeral`、`symlink`）位于 [render/removable.rs](../crates/navori-core/src/render/removable.rs) 的 `KeepReason` 中。查找方式是匹配基础文件名的子字符串，因此比较保守：注释中提到 script 也会使其保留。
 
-**读取的 hook sources。** [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts) 中的 `readHookSources` 会在每次 render 中惰性运行一次：
+**读取的 hook sources。** [render/hook_sources.rs](../crates/navori-core/src/render/hook_sources.rs) 中的 `read_hook_sources` 会在每次 render 中惰性运行一次：
 
 - git 解析出的 hooks 目录（遵守 `core.hooksPath`，不包含 `.sample` 文件）和 `.husky/**`；
 - lefthook configs（根目录和 `.config/` 下的 `lefthook*` 与 `.lefthook/`）、`.pre-commit-config.yaml`、`.overcommit.yml`、`package.json`、`Makefile` 和 `.github/workflows/*.yml|yaml`；
