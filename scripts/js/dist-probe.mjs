@@ -248,6 +248,16 @@ export function resolvedBinary(project, platformPackage) {
 }
 
 /**
+ * How to start an npm bin shim: on Windows npm writes `<name>.cmd` beside the sh shim, and only a
+ * shell starts a `.cmd`; elsewhere the file itself runs.
+ * @param {string} file the `node_modules/.bin/<name>` path
+ * @returns {{ file: string, shell: boolean }}
+ */
+export function shim(file) {
+  return process.platform === "win32" ? { file: `${file}.cmd`, shell: true } : { file, shell: false };
+}
+
+/**
  * Checks one installed project. Returns the failures (empty when it answers as expected).
  * @param {{ project: string, version: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
  */
@@ -261,7 +271,8 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
   }
   const bins = join(project, "node_modules", ".bin");
   const env = { ...process.env };
-  const own = spawnSync(join(bins, "navori"), ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000 });
+  const ownShim = shim(join(bins, "navori"));
+  const own = spawnSync(ownShim.file, ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000, shell: ownShim.shell });
   if (native) {
     if (own.status !== 0 || own.stdout.trim().split(/\s+/).at(-1) !== version) {
       failures.push(`navori --version answered ${JSON.stringify(own.stdout.trim())} (exit ${own.status}), expected ${version}`);
@@ -312,7 +323,8 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
     timings.push(`${prologue.ms.toFixed(1)} ms per rendered hook`);
   } else {
     for (const name of ["navori-native-hook", "navori-rust"]) {
-      const result = spawnSync(join(bins, name), ["hook"], { cwd: project, input: "", encoding: "utf8" });
+      const bin = shim(join(bins, name));
+      const result = spawnSync(bin.file, ["hook"], { cwd: project, input: "", encoding: "utf8", shell: bin.shell });
       if (result.status !== 127) failures.push(`${name} without a binary exited ${result.status}, expected 127`);
     }
   }
