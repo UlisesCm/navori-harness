@@ -15,7 +15,7 @@ use std::process::{Command, Stdio};
 
 use regex::Regex;
 
-use super::receipt::{CheckOptions, check_receipt_writing};
+use super::receipt::{CheckOptions, LOCKFILES, check_receipt_writing};
 use super::receipt_sign::{Rendered, read_facts};
 use crate::js_json::{self, JsObject, JsValue, number_to_js};
 use crate::js_re::DOT;
@@ -430,6 +430,37 @@ fn quality_gate_at(
     }))
 }
 
+/// The fork point of `HEAD` and `base` when `base` advanced past it neutrally (#2025, #2060): the
+/// commits `base` gained touched none of the paths `HEAD` changed since the fork, and no lockfile.
+/// `Ok(None)` is "not neutral" (or git could not tell), which keeps the ancestor refusal.
+fn neutral_fork_point(
+    git: &dyn Fn(&[&str]) -> Result<ExecResult, Unmodeled>,
+    base: &str,
+) -> Result<Option<String>, Unmodeled> {
+    let fork = git(&["merge-base", "HEAD", base])?;
+    if fork.status != Some(0) {
+        return Ok(None);
+    }
+    let fork = js_trim(&fork.stdout).to_owned();
+    let names = |from: &str, to: &str| -> Result<Option<Vec<String>>, Unmodeled> {
+        let out = git(&["diff", "--name-only", "--no-renames", "-z", from, to])?;
+        Ok((out.status == Some(0)).then(|| {
+            out.stdout
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect()
+        }))
+    };
+    let (Some(own), Some(advanced)) = (names(&fork, "HEAD")?, names(&fork, base)?) else {
+        return Ok(None);
+    };
+    let neutral = !advanced
+        .iter()
+        .any(|path| own.contains(path) || LOCKFILES.contains(&path.as_str()));
+    Ok(neutral.then_some(fork))
+}
+
 /// A workflow run, with the fields the verdict reads.
 struct Run {
     id: f64,
@@ -771,17 +802,32 @@ fn verify(
     }
     let base = format!("origin/{target}");
     let ancestor = git(&["merge-base", "--is-ancestor", &base, "HEAD"])?;
-    if ancestor.status == Some(1) {
-        return done(
-            "no-evidence",
-            format!("{base} is not an ancestor of HEAD: update the branch"),
-        );
-    }
-    if ancestor.status != Some(0) {
-        return done("no-evidence", format!("cannot compare with {base}"));
-    }
+    // Divergence: base-advance-neutral (#2060). Behind the target, the branch is still judged when
+    // the advance is neutral (#2025): the target's new commits touched no path of the branch's own
+    // change and no lockfile. Then that change is measured from the fork point, so the target's
+    // new files are neither untrusted nor hook paths of this PR.
+    let compare = match ancestor.status {
+        Some(0) => base.clone(),
+        Some(1) => match neutral_fork_point(&git, &base)? {
+            Some(fork) => fork,
+            None => {
+                return done(
+                    "no-evidence",
+                    format!("{base} is not an ancestor of HEAD: update the branch"),
+                );
+            }
+        },
+        _ => return done("no-evidence", format!("cannot compare with {base}")),
+    };
 
-    let changed = git(&["diff", "--name-only", "--no-renames", "-z", &base, "HEAD"])?;
+    let changed = git(&[
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "-z",
+        &compare,
+        "HEAD",
+    ])?;
     if changed.status != Some(0) {
         return done("error", "git diff failed");
     }
@@ -792,6 +838,8 @@ fn verify(
         .map(str::to_owned)
         .collect();
     result.untrusted = matching(&paths, &ci.untrusted_paths)?;
+    // Against the target tip, not the fork point: a gate the target changed since the fork is a
+    // gate this CI evidence may not have run, so it stays untrusted.
     let before = canonical(quality_gate_at(exec, cwd, &base)?.as_ref());
     let after = canonical(quality_gate_at(exec, cwd, "HEAD")?.as_ref());
     if before.is_none() || before != after {

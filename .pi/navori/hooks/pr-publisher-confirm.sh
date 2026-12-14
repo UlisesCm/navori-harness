@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:43bf59560062cb55c76b099fd7b35bf68812fb009a4d26af724e812caf602345 impl=sha256:a2fa49c1dc9d40fb8427deb71e099c887147b71f94ef1dc263b3b178ca630909
-# navori:managed start id="pr-publisher-confirm-base" hash="2a730bca" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f2f539ad2ab162fce50a0cb69fba508d78323bd4bff3cfdc0ee300e097f21fd8 impl=sha256:d262a96d0bef41fd0f8212142fbe4c8a7529249f9824e2269acba73ff91e23bc
+# navori:managed start id="pr-publisher-confirm-base" hash="c886bc55" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -903,9 +903,9 @@ navori_pr_fast_green() {
   navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
-# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
-# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
-navori_pr_delivery='<not configured: autonomy.delivery>'
+# (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
+navori_pr_delivery='pr'
 navori_pr_target='dev'
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
 # `-d`), names no repo or head, and whose EXPLICIT `--base`/`-B` equals the PR target (no base would open
@@ -916,7 +916,7 @@ navori_pr_target='dev'
 # skip a prompt. Same reading as the native `draft_form`.
 navori_pr_draft_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
@@ -993,7 +993,7 @@ EOF
 # and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
 navori_pr_edit_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   nv_s=${cmd//$'\n'/$'\x01'}

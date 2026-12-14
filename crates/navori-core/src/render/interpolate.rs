@@ -200,6 +200,12 @@ fn built_in_vars(
             _ => None,
         })
         .unwrap_or(DEFAULT_COMPACT_ADVICE_TOKENS);
+    // Absent or null means `pr`; a declared primitive renders as itself (`5` -> "5", so the hook
+    // asks); an object or array is left out so it takes the normal unresolved path.
+    let delivery = match get(config, "autonomy").and_then(|autonomy| get(autonomy, "delivery")) {
+        None | Some(JsValue::Undefined | JsValue::Null) => Some("pr".to_owned()),
+        Some(value) => primitive_string(value),
+    };
     let fast = text_at(config, &["qualityGate", "fast"]);
     let scoped = text_at(config, &["qualityGate", "scoped"])
         .or_else(|| fast.clone())
@@ -254,6 +260,11 @@ fn built_in_vars(
     .into_iter()
     .map(|(key, value)| (key.to_owned(), value))
     .collect();
+    // Absent means `pr` (managed/autonomia.md); without it the hook renders
+    // `<not configured: ...>` and doctor flags it as residue (#2045).
+    if let Some(delivery) = delivery {
+        vars.insert("autonomy.delivery".to_owned(), delivery);
+    }
     vars.extend(extra_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
     vars
 }
@@ -320,4 +331,40 @@ fn interpolate_raw(
             }
         })
         .into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js_json::parse;
+
+    fn render(config: &str) -> String {
+        let config = parse(config).unwrap_or(JsValue::Undefined);
+        interpolate(
+            "d={{shq:autonomy.delivery}}",
+            &config,
+            &InterpolateOptions::default(),
+        )
+    }
+
+    #[test]
+    fn absent_autonomy_delivery_renders_the_pr_default() {
+        assert_eq!(render("{}"), "d='pr'");
+        assert_eq!(render(r#"{"autonomy":{}}"#), "d='pr'");
+    }
+
+    #[test]
+    fn null_autonomy_delivery_renders_the_pr_default() {
+        assert_eq!(render(r#"{"autonomy":{"delivery":null}}"#), "d='pr'");
+    }
+
+    #[test]
+    fn a_declared_number_renders_as_itself_not_the_default() {
+        assert_eq!(render(r#"{"autonomy":{"delivery":5}}"#), "d='5'");
+    }
+
+    #[test]
+    fn declared_autonomy_delivery_wins_over_the_default() {
+        assert_eq!(render(r#"{"autonomy":{"delivery":"merge"}}"#), "d='merge'");
+    }
 }
