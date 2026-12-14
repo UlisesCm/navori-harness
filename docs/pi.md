@@ -9,6 +9,8 @@ provider authentication, and its user-level agent resources.
 This guide documents the verified state only. The machine-checked contract (versions, support matrix,
 runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
 
+The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`, edited by hand; there is no generator. Its syntax is checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
+
 ## Requirements and setup
 
 - Minimum supported Pi version: **1.4.0**
@@ -507,7 +509,7 @@ M6 adds `navori audit --by-engine --published-from <bare>`: unavailable Git or t
 unavailable, and missing minimum observations produce `inconclusive`. Correlation is descriptive;
 it does not grant actor authority or establish an independent reviewer.
 
-The repository's developer-only driver is [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
+The developer-only driver `scripts/bench/run-live.ts` is retired and is not in the repository.
 It prepares two real Git checkouts from the same fixture, 60 search files, one local bare remote,
 and a local `gh` test double. Its `auth status` preflight explains that local publication requires no
 GitHub authentication; it neither reads credentials nor authenticates against GitHub. Unsupported

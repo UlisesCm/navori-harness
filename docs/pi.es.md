@@ -6,6 +6,8 @@ Pi es un motor opcional de Navori. Renderiza recursos del proyecto que pertenece
 
 Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
 
+La fuente única de la extensión es `crates/navori-core/assets/pi/extension.ts.in`, editada a mano; no hay generador. Su sintaxis la comprueba `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
+
 ## Requisitos y configuración
 
 - Versión mínima de Pi compatible: **1.4.0**
@@ -344,7 +346,7 @@ Límites, dichos sin rodeos:
 El lector de M5 vincula los hijos de Pi confirmados con sus ID de invocación y conserva los fallos posteriores al arranque.
 M6 añade `navori audit --by-engine --published-from <bare>`: la evidencia de Git o de la transcripción que no esté disponible sigue sin estarlo, y las observaciones mínimas que falten producen `inconclusive`. La correlación es descriptiva; no otorga autoridad a ningún actor ni establece un revisor independiente.
 
-El driver de solo desarrollo del repositorio es [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
+El driver de solo desarrollo `scripts/bench/run-live.ts` está retirado y no se encuentra en el repositorio.
 Prepara dos checkouts reales de Git a partir del mismo fixture, 60 archivos de búsqueda, un remoto bare local
 y un doble local de `gh`. Su preflight `auth status` explica que la publicación local no requiere autenticación de GitHub;
 no lee credenciales ni se autentica contra GitHub. Los comandos no soportados siguen saliendo con estado 64. El fixture usa `npm test` como comando de gate seguro; el script de pruebas del paquete

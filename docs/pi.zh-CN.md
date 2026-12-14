@@ -6,6 +6,8 @@ Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资
 
 本指南只记录已经验证的状态。机器检查的契约（版本、支持矩阵和运行时准入项）由 `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts` 解析。
 
+扩展的唯一源文件是 `crates/navori-core/assets/pi/extension.ts.in`，由人工编辑；没有生成器。其语法由 `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
+
 ## 要求与设置
 
 - 最低支持的 Pi 版本：**1.4.0**
@@ -341,7 +343,7 @@ scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他�
 M5 读取器会把已确认的 Pi 子进程与其调用 ID 关联，并在派生之后保留失败记录。
 M6 新增 `navori audit --by-engine --published-from <bare>`：不可用的 Git 或转录证据保持不可用，缺少最低观测数量时输出 `inconclusive`。关联是描述性的；它不授予行为者权限，也不构成独立审查者。
 
-仓库中仅供开发者使用的驱动是 [scripts/bench/run-live.ts](../scripts/bench/run-live.ts)。
+仓库中仅供开发者使用的驱动 `scripts/bench/run-live.ts` 已退役，不在仓库中。
 它从同一个 fixture 准备两个真实的 Git 检出副本、60 个搜索文件、一个本地裸远程仓库，以及一个本地 `gh` 测试替身。
 其 `auth status` 预检说明本地发布不需要 GitHub 认证；它既不读取凭据，也不对 GitHub 进行认证。
 不受支持的命令仍以状态码 64 退出。fixture 使用 `npm test` 作为安全的 gate 命令；包的测试脚本
