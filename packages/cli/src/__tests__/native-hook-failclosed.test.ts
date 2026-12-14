@@ -8,10 +8,9 @@ import {
   openSync,
   rmSync,
   writeFileSync,
-  readFileSync,
 } from "node:fs";
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
   nativeRunnerShell,
