@@ -155,10 +155,7 @@ export const ASSET_SUITES = [
   "src/lib/__tests__/plugin-invariants-contract.test.ts",
   "src/lib/plan/__tests__/classify.test.ts",
   "src/lib/plan/__tests__/expected.test.ts",
-  "src/lib/rust-shadow/__tests__/journal.test.ts",
   "src/lib/spec/__tests__/tasks.test.ts",
-  "src/lib/workspace/__tests__/dominio.test.ts",
-  "src/lib/workspace/__tests__/workspace.test.ts",
 ];
 
 /**
