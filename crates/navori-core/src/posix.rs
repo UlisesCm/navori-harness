@@ -100,6 +100,13 @@ fn drive_rooted(text: &str) -> bool {
         && text.as_bytes()[0].is_ascii_alphabetic()
 }
 
+/// Whether `text` is an absolute path on this host: rooted at `/`, or (Windows) at a drive, in
+/// either separator.
+#[must_use]
+pub fn is_absolute(text: &str) -> bool {
+    text.starts_with('/') || drive_rooted(&windows_form(text))
+}
+
 /// `path.posix.resolve(base, path)` for an absolute `base`: no trailing `/`, `/` at most. On
 /// Windows a drive path stays rooted at its drive (`C:/a/b`) instead of gaining a leading `/`.
 #[must_use]

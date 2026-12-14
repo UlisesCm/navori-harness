@@ -306,22 +306,7 @@ fn script_of<'a>(words: &[&'a str]) -> Option<&'a str> {
 
 /// `path.resolve(base, target)` for an absolute `base`.
 fn js_resolve(base: &str, target: &str) -> String {
-    let joined = if target.starts_with('/') {
-        target.to_owned()
-    } else {
-        format!("{base}/{target}")
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    for part in joined.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            other => parts.push(other),
-        }
-    }
-    format!("/{}", parts.join("/"))
+    crate::posix::resolve(base, target)
 }
 
 /// `relativeTo(cwd, dir)`.
@@ -396,8 +381,9 @@ pub fn scan_quality_gate_readiness(
     config: &Config,
     has_binary: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<GateReadinessIssue>, Unmodeled> {
-    let cwd_text = path_text(cwd)?;
-    if !cwd_text.starts_with('/') {
+    let cwd_owned = crate::platform::paths::to_key_strict(cwd).ok_or(Unmodeled)?;
+    let cwd_text = cwd_owned.as_str();
+    if !crate::posix::is_absolute(cwd_text) {
         return Err(Unmodeled);
     }
     let mut out: Vec<GateReadinessIssue> = Vec::new();

@@ -121,7 +121,7 @@ pub(crate) fn codex_home(env: &Env) -> Result<Result<String, String>, Unmodeled>
         .map(|(_, value)| value.to_str().ok_or(Unmodeled))
         .transpose()?;
     if let Some(dir) = value.filter(|dir| !dir.is_empty()) {
-        return Ok(if dir.starts_with('/') {
+        return Ok(if crate::posix::is_absolute(dir) {
             Ok(dir.to_owned())
         } else {
             Err(format!(

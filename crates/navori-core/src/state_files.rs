@@ -116,8 +116,14 @@ fn lstat_message(error: &io::Error, path: &str) -> Refused<String> {
 /// The message the TS throws, or [`Refusal::Unmodeled`].
 pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
     let requested = resolve(process_cwd, cwd);
+    // A Windows drive path starts at its drive (`C:`), not at `/C:`.
+    let drive = requested.as_bytes().get(1) == Some(&b':');
     let mut current = String::new();
-    for part in requested.split('/').filter(|p| !p.is_empty()) {
+    for (index, part) in requested.split('/').filter(|p| !p.is_empty()).enumerate() {
+        if drive && index == 0 {
+            current = part.to_owned();
+            continue;
+        }
         current = format!("{current}/{part}");
         match fs::symlink_metadata(&current) {
             Ok(meta) if meta.file_type().is_symlink() => {
@@ -148,7 +154,7 @@ pub fn checkout_root(cwd: &str, process_cwd: &str) -> Result<String, Refusal> {
 
 /// `containedDir(root, value)`: `(path, dir)`.
 fn contained_dir(root: &str, value: &str) -> Refused<(String, String)> {
-    let absolute = value.starts_with('/');
+    let absolute = crate::posix::is_absolute(value);
     if !absolute && value.split(['/', '\\']).any(|part| part == "..") {
         return message(format!("state directory contains traversal: {value}"));
     }

@@ -18,11 +18,11 @@ copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands # (a)
 diagnose::doctor_assets::tests::foreign_skill_index_reports_only_fully_dead_paths # (a) fixture: foreign skill index uses a symlink the test cannot create without Developer Mode
 diagnose::doctor_assets::tests::gate_readiness_reports_binaries_deps_and_scripts # (a) fixture: marks a script executable by mode; Windows has no execute bit (D1)
 diagnose::doctor_local::tests::hook_scripts_report_missing_and_non_executable # (a) fixture: expects a non-executable script; Windows has no execute bit (D1)
-diagnose::doctor_user_scope::pi_health_tests::foreign_extensions_skip_navori_and_builtins_and_come_out_sorted # (b) product: pi extension scan answers None on Windows (pi settings path form); not pinpointed
-diagnose::doctor_user_scope::pi_health_tests::only_the_pi_engine_runs_the_scan # (b) product: pi health scan answers Unmodeled on Windows; not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::foreign_extensions_skip_navori_and_builtins_and_come_out_sorted # (a) fixture: the fake pi is a shell script found by its execute bit; Windows cannot run it by name
+diagnose::doctor_user_scope::pi_health_tests::only_the_pi_engine_runs_the_scan # (a) fixture: the fake pi is a shell script found by its execute bit; Windows cannot run it by name
 diagnose::doctor_user_scope::pi_health_tests::powershell_follows_the_project_over_the_user_settings # (b) product: powershell setting read fails on Windows (pi settings path form); not pinpointed
-diagnose::doctor_user_scope::pi_health_tests::the_codex_map_migration_is_reported_until_pi_map_is_defined # (b) product: pi migration check fails on Windows (pi settings path form); not pinpointed
-diagnose::doctor_user_scope::pi_health_tests::the_version_floor_and_prereleases_are_judged_like_the_ts # (b) product: pi version read fails on Windows (pi settings path form); not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::the_codex_map_migration_is_reported_until_pi_map_is_defined # (a) fixture: the fake pi is a shell script found by its execute bit; Windows cannot run it by name
+diagnose::doctor_user_scope::pi_health_tests::the_version_floor_and_prereleases_are_judged_like_the_ts # (a) fixture: the fake pi is a shell script found by its execute bit; Windows cannot run it by name
 diagnose::engine_evidence::tests::a_file_is_observed_as_verified_missing_or_not_a_file # (a) fixture: expects errno ENOTDIR, Windows reports another code for a file used as a directory
 diagnose::receipt::tests::receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
 diagnose::receipt::tests::receipt_check_is_ok_on_a_branch_not_behind # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
@@ -55,14 +55,13 @@ intentional_early_stdin_close_preserves_every_valid_shell_verdict # (a) fixture:
 large_binary_input_and_both_large_output_pipes_make_progress_concurrently # (a) fixture: shadow lane runs a shell script by Unix path
 more_than_fifteen_commits_are_capped_at_fifteen # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
-only_a_real_change_raises_the_wrote_flag # (b) product: registering the same repo twice adds a second entry on Windows (path key differs between calls)
 only_pi_gates_a_push # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 outside_a_work_tree_has_no_git_section # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
-refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
-refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
-refresh::tests::an_accepted_question_writes_the_config_and_renders # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
-refresh::tests::an_up_to_date_repo_says_so # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
-refresh::tests::yes_applies_without_asking # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
+refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
+refresh::tests::an_accepted_question_writes_the_config_and_renders # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
+refresh::tests::an_up_to_date_repo_says_so # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
+refresh::tests::yes_applies_without_asking # (a) fixture: the apply is refused with 69 on a Windows host whose config lacks project.platforms win32 (Q6); needs win32 and a fake claude
 the_base_branch_carries_the_warning # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_codex_variant_of_the_session_file_is_ratcheted # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
 the_gate_enters_the_tree_being_committed # (a) fixture: runs the hook through the shell lane; Windows defers (D6)
