@@ -119,7 +119,9 @@ fn failed(out: &Output, needle: &str) {
         "stdout:\n{}\nstderr:\n{}",
         out.stdout, out.stderr
     );
-    assert!(out.stderr.contains(needle), "stderr: {}", out.stderr);
+    // Messages print paths in their `/` form.
+    let needle = navori_core::platform::paths::to_key(std::path::Path::new(needle));
+    assert!(out.stderr.contains(&needle), "stderr: {}", out.stderr);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -217,7 +219,7 @@ fn init_yes_writes_the_manifest_and_the_tickets_directory() {
         out.stdout,
         format!(
             "┌  navori workspace init bonum\n│\n◆  Escribí {}\n│\n└  Agrégalo a un repo con 'navori init --workspace bonum'.\n\n",
-            path.display()
+            navori_core::platform::paths::to_key(&path)
         )
     );
     assert_eq!(
