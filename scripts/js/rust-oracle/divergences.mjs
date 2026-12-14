@@ -22,7 +22,7 @@ import { exitOnHelp } from "../script-help.mjs";
  * - `kind: "cli"`: exact oracle case ids, each with the sha256 of its normalised diff. The case
  *   must still differ (else it is STALE) with exactly that diff (else it is CHANGED).
  * - `kind: "module"`: the parity tests call `support::declared("<id>")` and leave out the inputs
- *   the pinned TS answers differently; `tests` lists those files (checked by the oracle crate).
+ *   the pinned TS answers differently; `tests` lists those files (checked here and by the oracle crate).
  *
  * Every violation exits non-zero. There is no command that rewrites the registry: an entry is
  * written by hand in the PR that introduces the change, together with its Rust test.
@@ -113,6 +113,22 @@ export function rustMarkers(cratesDir) {
 }
 
 /**
+ * `(file stem, id)` of every `support::declared("<id>")` call in the oracle parity tests.
+ * @param {string} testsDir
+ * @returns {Array<{ file: string, id: string }>}
+ */
+function declaredCalls(testsDir) {
+  if (!existsSync(testsDir)) return [];
+  const found = [];
+  for (const name of readdirSync(testsDir)) {
+    if (!name.endsWith(".rs") || name === "divergences_registry.rs") continue;
+    const text = readFileSync(join(testsDir, name), "utf8");
+    for (const m of text.matchAll(/support::declared\("([^"]*)"/g)) found.push({ file: name.slice(0, -3), id: m[1] });
+  }
+  return found;
+}
+
+/**
  * Static rules of the registry. Returns every violation; empty means valid.
  * @param {Divergence[]} entries
  * @param {{ repo?: string, pin: string, cratesDir?: string, testsDir?: string }} ctx
@@ -170,6 +186,22 @@ export function validate(entries, ctx) {
       }
       if (!markers.some((m) => m.id === e.id && m.file === abs && m.fn === fn)) {
         errors.push(`${at}: ${ref} lacks the "// Divergence: ${e.id}" comment above fn ${fn}`);
+      }
+    }
+  }
+  // Same cross-check as the oracle crate's `divergences_registry` test, without a cargo build, so
+  // `check:fast` catches it before the push (#2014).
+  const calls = declaredCalls(testsDir);
+  for (const { file, id } of calls) {
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) errors.push(`${file}.rs calls declared("${id}"): no such registry entry`);
+    else if (entry.kind !== "module") errors.push(`${file}.rs calls declared("${id}"): declared() is for module entries`);
+    else if (!(entry.tests ?? []).includes(file)) errors.push(`${file}.rs calls declared("${id}") but the entry does not list it in \`tests\``);
+  }
+  for (const e of entries.filter((x) => x.kind === "module")) {
+    for (const t of e.tests ?? []) {
+      if (existsSync(join(testsDir, `${t}.rs`)) && !calls.some((c) => c.file === t && c.id === e.id)) {
+        errors.push(`divergence ${JSON.stringify(e.id)}: lists ${t}.rs, which never calls declared("${e.id}")`);
       }
     }
   }
