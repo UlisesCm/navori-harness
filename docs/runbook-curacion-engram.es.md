@@ -375,7 +375,7 @@ instrumento que ya lee esta misma DB bajo estas mismas reglas, y sirve de planti
 - Declara **una sola tabla y cinco columnas** en constantes de las que se construye el `SELECT`:
   `observations` × (`topic_key`, `type`, `revision_count`, `project`, `created_at`). Ninguna es
   texto del usuario.
-- Su test (`packages/cli/src/lib/__tests__/mine-topic-keys.test.ts`) lo prueba en vez de afirmarlo:
+- Su test (retirado con el corte TS) lo probaba en vez de afirmarlo:
   *"no lee el cuerpo de la observación ni la tabla de prompts"* asserta que el fuente **no contiene**
   `user_prompts` ni `content`, y *"abre la DB read-only de verdad: un INSERT rebota"* lo verifica
   contra una DB real.
@@ -444,7 +444,7 @@ writer**. Verificado en el árbol al 2026-09-13:
 |---|---|
 | Los 4 assets, `tools:` con las dos lecturas y cero writers | `.claude/agents/researcher.md:4` · `.claude/agents/explorer.md:4` · `packages/core/core-assets/agents/researcher.md:4` · `packages/core/core-assets/agents/explorer.md:4` |
 | La cláusula de toolset de solo lectura en el bloque always-on | `packages/plugins/engram/managed/engram-protocol.md:3` — *"If your `tools:` lists a reader (`mem_search`, `mem_get_observation`) and no writer, the pre-flight below is the whole block"* |
-| Anti-regresión | `packages/cli/src/lib/__tests__/mcp-capability-wiring.test.ts:298` — `describe("researcher and explorer read memory, and only read it (#761)")`, con `WRITE_TOOLS` en `:302` y el mensaje de falla *"reverses a deliberate decision — take it to the issue, not to this line"* en `:341` |
+| Anti-regresión | test TS (retirado con el corte TS) — `describe("researcher and explorer read memory, and only read it (#761)")`, con `WRITE_TOOLS` en `:302` y el mensaje de falla *"reverses a deliberate decision — take it to the issue, not to this line"* en `:341` |
 
 Los dos assets de `.claude/` llevan además `mcp__codegraph__codegraph_explore` (tool exacta,
 no family wildcard, desde #838), que no es parte de esta decisión.

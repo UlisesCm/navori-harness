@@ -7,14 +7,16 @@ Pi is an opt-in Navori engine. It renders Navori-owned project resources for Pi 
 provider authentication, and its user-level agent resources.
 
 This guide documents the verified state only. The machine-checked contract (versions, support matrix,
-runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
+runtime admissions) is parsed by the Pi first-class e2e test (retired with the TS cut).
+
+The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`, edited by hand; there is no generator. Its syntax is checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 
 ## Requirements and setup
 
 - Minimum supported Pi version: **1.4.0**
 - Tested Pi version: **1.8.0**
 
-The floor is `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). The tested version is
+The floor is `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). The tested version is
 the pinned `@earendil-works/pi-coding-agent` devDependency of `packages/cli`. The floor also covers
 acceptance evidence, which reads Pi's built-in bash `structuredContent.exit_code`, and the admitted child
 runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified from 1.4.0.
@@ -159,13 +161,13 @@ removes it from the active tools at `session_start` with `setActiveTools`, and b
 
 ## Latency
 
-Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`.
+Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by the Pi latency test (retired with the TS cut).
 
 ## Plugins
 
 `claudePlugins` is Claude Code only: Pi ignores it.
 
-An enabled plugin reaches Pi through `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) and
+An enabled plugin reaches Pi through `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) and
 `plugin-projection.ts`. A plugin the overlap matrix marks native on Pi is skipped. What an enabled plugin
 projects:
 
@@ -292,7 +294,7 @@ call in the parent and in a child. A gate whose runner is missing blocks in a ch
 parent with UI it asks instead. The script exists only when `qualityGate.fast` is set. The progress-file
 size ratchet (`progress/current.md`) also applies on push, not only on commit. Role deadlines must outlive
 the gate: every role with `bash` has a deadline of at least gate + 10 min (20 min). The per-role deadlines
-are `PI_ROLE_TIMEOUT_MS` in `packages/cli/src/engines/pi/role-tools.ts`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
+are `PI_ROLE_TIMEOUT_MS`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
 
 **Publishing confirmations.** These scripts ask before any publishing operation, and the ask shows the body:
 
@@ -360,7 +362,7 @@ nothing to check, not an error.
 ## Navori subagents
 
 Once the trusted project extension is loaded, Pi exposes the `navori_subagent` tool. Admitted roles and
-their Pi tool lists (from `packages/cli/src/engines/pi/role-tools.ts`):
+their Pi tool lists (from `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`
@@ -448,9 +450,9 @@ gate cache, and a branch switch in one moves the other. Rule: **one session, one
   evidence.
 - `worktree-reclaim` removes a worktree only when it is clean, pushed and its PR is merged (see
   [Session lifecycle](#session-lifecycle)); the next task starts in a new one.
-- A global `navori` linked to a checkout's `packages/cli/dist` (as in navori's own repo) runs that build
-  from every worktree. Rebuild it after each pull of `<base>` in that checkout:
-  `bun run --filter navori build`.
+- The global `navori` is `navori-rust`, installed with `cargo install --path crates/navori-cli --locked`.
+  A `navori` on `PATH` can be a symlink to that installed binary, so it runs the build from the last install.
+  After changing the Rust sources, reinstall it from the checkout.
 
 ## Limits and headless runs
 
@@ -500,75 +502,9 @@ Limits, stated plainly:
 - A user-installed `gentle-engram` package still loads in children. Its native `mem_*` tools are filtered out by
   `--tools`, but its hooks still run. Navori does not pass `--no-extensions`; that is the user's choice.
 
-## Live comparison with Claude
-
-The M5 reader links confirmed Pi children to their invocation IDs and preserves failures after spawn.
-M6 adds `navori audit --by-engine --published-from <bare>`: unavailable Git or transcript evidence stays
-unavailable, and missing minimum observations produce `inconclusive`. Correlation is descriptive;
-it does not grant actor authority or establish an independent reviewer.
-
-The repository's developer-only driver is [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
-It prepares two real Git checkouts from the same fixture, 60 search files, one local bare remote,
-and a local `gh` test double. Its `auth status` preflight explains that local publication requires no
-GitHub authentication; it neither reads credentials nor authenticates against GitHub. Unsupported
-commands still exit with status 64. The fixture uses `npm test` as the safe gate command; the package's test
-script runs `node --test` without dependencies. Published refs are `claude/benchmark` and `pi/benchmark`.
-The Git configuration and templates are local to the fixture. Native engines still retain their normal
-filesystem/network access and native permissions; this driver is not an OS sandbox.
-
-Preparation does not start a model:
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-Copy the returned physical `root` into `NAVORI_BENCH_ROOT`. After obtaining separate authorization for
-the accounts, models and spending budget, launch one engine from the operator's own POSIX terminal:
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-Run them sequentially. The driver requires native `--session-id` support (observed in Claude Code
-2.1.309 and Pi 1.3.0); this observation does not expand the runtime admissions verified by the pinned
-SDK tests. Claude's fixture roles use Sonnet; Pi inherits the explicit selected provider/model.
-The execution flag is not a monetary cap. The operator controls native approvals and the authorized
-spending limit. MCP tools are disabled for this comparison; native security settings remain active.
-
-While the parent is open, use another terminal to obtain the next exact prompt:
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-Repeat for tasks 3–5 and for Pi, pasting each returned prompt into that engine. Task 2 activates the
-existing failing pagination test in **tracked bytes**, invalidating task 1's cached gate. During task 5,
-run `/compact` when the parent pauses, then send another turn. Exit each parent after its five tasks.
-The driver never supplies approval responses and never uses a permission-bypass flag.
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-Collection runs `navori audit --by-engine --published-from` against this run's private audits directory
-(`NAVORI_AUDITS_ROOT`), without `--all-repos`, because the audit reader rejects that flag together with
-`--by-engine`. The scoped cohort admits only the session headers allocated to this run. Native source
-verification remains with the audit reader.
-Partial observations retain their metrics and failures; missing stage labels cannot earn `pass`.
-Labels do not prove task execution. `comparisonVerification: unverified` keeps operator verification
-of the five real tasks and actual models separate from the K1 metric result.
-No launched models or missing sources yield `inconclusive`.
-Record the real result, native versions, actual resolved models and scripted parity results in
-`specs/0053-pi-igualar-claude/evals.md`. The comparison has n = 1, permits different models, and does
-not equate correlated approval with independent review. Local preparation is not the live acceptance.
-
-The partial live result (Claude Code only, Pi not run, `inconclusive`, no parity claim) is recorded in
-[evals.md](../specs/0053-pi-igualar-claude/evals.md).
-
 ## Parity inventory
 
-`PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`) lists every unit Navori emits for other
+`PI_PARITY` lists every unit Navori emits for other
 engines (core hooks, shared permission rules, plugin manifest pieces) and what Pi gives for it today.
 Each row has one state:
 
@@ -582,7 +518,7 @@ A unit without a row fails the inventory test (`pi-parity.test.ts`), which names
 `unsupported` until the change that implements it flips it together with its code and tests.
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandbox):
 
@@ -751,7 +687,7 @@ The verified cycle, in order:
 
 ## Credential-free e2e result
 
-Executed by automation with `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`
+Executed by automation with `bun run test:assets`
 on the pinned Pi 1.8.0 runtime. The test runs the compiled CLI (render, approved plan, `plan update`), the
 real Pi SDK agent loop and tool pipeline in process, real `pi` child processes spawned by the rendered
 extension, Pi's built-in bash and write tools, git, and the filesystem. It covers install, approval

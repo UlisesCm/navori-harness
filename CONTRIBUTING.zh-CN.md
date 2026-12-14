@@ -40,7 +40,7 @@
 
    **重复代码基线。** 当前有 22 个指纹，测试通过 `DUP_BASELINE_CEILING = 22` 限制其数量。只有在格式变更或升级 jscpd 导致已有重复代码片段发生位移时，才运行 `bun run check:dup:baseline` 重新生成，并在 PR 中说明理由。删除某个重复片段后，也要重新生成基线并降低上限（ratchet）。测试文件同样会被扫描。
 
-   **抑制规则。** 只允许 `// ast-grep-ignore: <rule-id>`（忽略注释缺少 ID 会触发 `no-bare-ast-grep-ignore`），以及紧挨语句上方的 `// any justified: <razón>`；后者只抑制 `no-unjustified-double-cast`（`as unknown as`），**不会**抑制 oxlint 的 `no-explicit-any`。如果同一行同时需要抑制这两种工具（目前位于 `packages/cli/src/lib/gate/run.ts`），在调用上方加 `// ast-grep-ignore: no-shell-exec`，在该行末尾加 `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true`，并加上 `// prettier-ignore`，防止 oxfmt 移动该注释。两个注释都要保留：`main` 上的 `semgrep` job 仍会读取 `nosemgrep`。ast-grep 规则包括：no-shell-exec、no-unjustified-double-cast、no-explicit-any（oxlint 不检查的目录：`apps/website/src`、`scripts`、`packages/core`、`packages/plugins`、`.pi/extensions`）、no-bare-ast-grep-ignore、no-bash-eval。已知覆盖缺口：ast-grep 不检查 `.astro`、`.mjs`、`.py` 和几乎所有 `.sh`（no-bash-eval 除外）；这些文件只有在 `main` 上才由 semgrep 覆盖。
+   **抑制规则。** 只允许 `// ast-grep-ignore: <rule-id>`（忽略注释缺少 ID 会触发 `no-bare-ast-grep-ignore`），以及紧挨语句上方的 `// any justified: <razón>`；后者只抑制 `no-unjustified-double-cast`（`as unknown as`），**不会**抑制 oxlint 的 `no-explicit-any`。如果同一行同时需要抑制这两种工具（目前位于 `crates/navori-core/src/gate/run.rs`），在调用上方加 `// ast-grep-ignore: no-shell-exec`，在该行末尾加 `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true`，并加上 `// prettier-ignore`，防止 oxfmt 移动该注释。两个注释都要保留：`main` 上的 `semgrep` job 仍会读取 `nosemgrep`。ast-grep 规则包括：no-shell-exec、no-unjustified-double-cast、no-explicit-any（oxlint 不检查的目录：`apps/website/src`、`scripts`、`packages/core`、`packages/plugins`、`.pi/extensions`）、no-bare-ast-grep-ignore、no-bash-eval。已知覆盖缺口：ast-grep 不检查 `.astro`、`.mjs`、`.py` 和几乎所有 `.sh`（no-bash-eval 除外）；这些文件只有在 `main` 上才由 semgrep 覆盖。
 
    **CI 与 semgrep。** `quality`（`main`）和 `fast`（`dev`）job 都运行 `check:dup` 和 `check:ast`。`semgrep` job 只在 `main` 上运行（推送和面向 `main` 的 PR）：使用按 digest 固定版本的官方 Docker 镜像、`p/default`、带 `--baseline-commit` 和 `--error` 的 diff-scan（只会阻止新增发现），并将 SARIF 上传到 code scanning。所有 workflow actions 都固定到 SHA，这是测试的要求。此仓库不再使用 navori 的 jscpd/semgrep 插件，但产品仍会分发这些插件。
 
@@ -50,14 +50,14 @@
    - **`packages/cli/package.json` 版本升级**：每个 managed 区块的 marker 都会记录 `readCliVersion()`，所以升级版本会使**整个**镜像过期。实测从 0.6.0 升到 0.6.1 时，`updated` 了 **30 个文件**，其中包括 `CLAUDE.md` 的 16 个区块。`chore(release)` 提交也不例外；参见 `README.md` 中的 "Releases"。
    - **此仓库的 `navori.config.json`**，它定义了哪些内容会被渲染。
 
-   检查会先重新构建再渲染，这是有意为之：`dist/assets/` 是 build 时复制的 core 和 plugin assets。使用旧 `dist` 渲染时，比较的是旧 assets，可能会静默通过。
+   渲染读取嵌入 Rust 二进制程序的 core 与 plugin assets：`crates/navori-core/build.rs` 嵌入 `packages/core/core-assets/` 和 `packages/plugins/*/`。旧二进制程序会渲染旧 assets，并可能静默通过，因此需先重新构建（`bun run render:apply` 会构建并渲染）。
 
    有两条规则通常要等踩过坑才会记住（#435）：
 
    - **基线移动后，原来的渲染结果就会过期。** 每次 rebase 或 merge `dev` 后，都要再次运行 `bun run render:apply`。当前镜像基于之前的 assets；如果期间合入了另一个修改 assets 的 PR，你的镜像就已经过期。#421 开发期间，这种情况连续发生了三次。
    - **不要手动解决 managed 区块内的冲突。** 采用基线版本，再运行 `bun run render:apply` 重新生成。每个区块都带有对应内容的 `hash`；手动编辑会把它标记为*用户已修改*，于是 `render --apply` **不再覆盖它**，并将其报告为 `user-modified-skipped`。这种 drift 之后只能通过 `navori sync` 修复。这很容易踩坑：Git 冲突出现时，人们通常会直接编辑；但这里这样做会把一个命令能解决的问题，变成需要理解 marker 模型的问题。
 
-3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。五个 fixture 分别对应一个 engine，位于 `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
+3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。八个 fixture 位于 `packages/cli/src/engines/__tests__/__golden__/`（`agents-md`、`claude-agents-md`、`claude-pi-agents-md`、`claude`、`codex`、`copilot`、`cursor`、`pi`；各为 `<name>.snap`）。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
 
    第 2 步中有一类触发因素**不会**影响 golden snapshot：版本升级。snapshot 会规范化 marker 中的 `version=` 和 `hash=`，因此升级版本会改动镜像中的 30 个文件，但 golden 中**零行变化**。这是有意设计的；如果不做规范化，每次发布都会让 snapshot 失效，最终失去参考价值。
 
@@ -143,14 +143,17 @@ node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target
 - **原生 hook：** `ported.json` 中的 hook 仅在 `PATH` 中有 `navori-rust` 时以原生方式运行；否则运行
   渲染出的 shell。`NAVORI_HOOK_IMPL=shell` 强制使用 shell，`NAVORI_HOOK_IMPL=rust` 强制原生评估，
   无法评估时直接失败而不是回退。shadow 日志已不存在：`tools rust-shadow` 与 `.navori/state/rust-shadow/` 均已移除。只有 `autonomy-guard` 仍在 shadow 中运行：由 shell 主体裁决，且不记录任何内容。钩子采用失败关闭：未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问，其他情况以退出码 2 阻止（建议性钩子为 1）。
-- **重新生成 Pi 扩展资源：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
-  写出 `.pi/extensions/navori.ts`，该资源派生自编译后的 TS CLI。当 TS 的 Pi 扩展变化时
-  （`packages/cli/src/engines/pi/`，合并 `dev` 时也一样），运行
-  `bun run build && node scripts/js/gen-pi-extension-asset.mjs`，并将资源与该变更一起提交。
-  `oracle` job 会运行 `--check`，资源过期时失败。
+- **Pi 扩展的源文件：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
+  写出 `.pi/extensions/navori.ts`；该源文件由人工编辑，没有生成器。其语法由
+  `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
 - **检查：** `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、
-  `cargo test --workspace`、`bun run oracle:rust`、`node scripts/js/gen-pi-extension-asset.mjs
-  --check` 以及 `node scripts/js/rust-manifest-check.mjs`。
+  `cargo test --workspace`、`bun run oracle:rust` 以及 `node scripts/js/rust-manifest-check.mjs`。
+- **发布守卫：** `node scripts/js/dist-assemble.mjs check-release` 运行于 `.github/workflows/rust.yml` 的 `manifest` job，
+  以及 `.github/workflows/rust-release.yml` 中。
+- **`scripts/js/test-preservation.config.json` 中的 `retired[]`：** 每个条目指定一个 `rust` 测试（由
+  `scripts/js/check-test-preservation.mjs` 中的 `rustTestExists` 验证其存在），或在没有 Rust 替代时设置 `noRust`。
+  `crates/navori-core/examples/hook_assets.rs` 支撑 `scripts/js/hook-assets.mjs`；可用
+  `cargo run -p navori-core --example hook_assets` 运行，或将 `NAVORI_HOOK_ASSETS_BIN` 指向已编译的二进制。
 
 ## 并行会话
 
@@ -164,8 +167,6 @@ cd .claude/worktrees/<name> && bun install && claude   # 或：pi
 ```
 
 - 主检出用于审查和合并，而不是工作会话。
-- 全局 `navori` 链接到主检出的 `packages/cli/dist`，因此每个 worktree 都运行该构建。每次在那里 pull `dev`
-  之后都要重新构建：`bun run --filter navori build`。
 - 在 worktree 中渲染时，要用该 worktree 自己编译的 CLI，绝不要用全局 `navori`：全局的会把主检出的 assets 渲染到分支之上。
   在 worktree 根目录运行 `bun run render:apply`，它会构建该 worktree 的 Rust 二进制并用它渲染；构建之后，其他命令都以
   `target/debug/navori-rust <命令>` 运行。
@@ -217,5 +218,5 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 ## 提交与 PR
 
 - 提交信息：使用 Conventional 格式，以墨西哥西班牙语编写，并保持原子性（`feat|fix|chore|docs(scope): mensaje`）。
-- 每个 ticket 都要从 `dev` 创建新分支，并向 `dev` 提交 PR（CI 会运行必需的 `checks` job，其中包括 Rust 质量门和低成本检查，另外还有 `asset-suites` 和 `node-floor` job）。通过 PR 将 `dev` 合入 `main` 时要使用 merge commit，不要 squash；该 PR 必须通过完整质量门。
+- 每个 ticket 都要从 `dev` 创建新分支，并向 `dev` 提交 PR（CI 会运行必需的 `checks` job，其中包括 Rust 质量门和低成本检查，另外还有 `asset-suites` job）。通过 PR 将 `dev` 合入 `main` 时要使用 merge commit，不要 squash；该 PR 必须通过完整质量门。
 - 在 `/bonum` 仓库中，不要提交本地 harness（`CLAUDE.md`、`.claude/`）。

@@ -11,16 +11,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { sessionContextOutput } from "../commands/tools.ts";
 import { expandHookIncludes } from "../lib/render/hook-includes.ts";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
 import { shellSingleQuote } from "../lib/primitives/shell-escape.ts";
 import { PROGRESS_SOFT_CAP_BYTES } from "../lib/assets/doc-budgets.ts";
 import { sessionStartVars } from "../lib/__tests__/helpers/session-start-vars.ts";
 import { shellSensitive } from "../lib/__tests__/helpers/shells.ts";
+import { RUST_BIN } from "./helpers/rust-bin.ts";
 
 const ROOT = resolve(import.meta.dirname, "../../../..");
-const DIST = join(ROOT, "packages/cli/dist/index.js");
+const NAVORI = RUST_BIN;
 let root: string;
 let home: string;
 let state: string;
@@ -38,104 +38,95 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
+/** A project and cached release that make `tools notice` offer engram 3.0.0 -> 3.2.1. */
+function seeded(warnings = false): NodeJS.ProcessEnv {
+  const bin = join(root, "bin");
+  mkdirSync(bin);
+  const config = JSON.parse(readFileSync(join(ROOT, "navori.config.json"), "utf8")) as Record<
+    string,
+    unknown
+  >;
+  writeFileSync(
+    join(root, "navori.config.json"),
+    JSON.stringify({
+      ...config,
+      qualityGate: { fast: "true", full: "true", ...(warnings ? { fulll: "true" } : {}) },
+      language: "es",
+      plugins: { engram: { enabled: true } },
+    }),
+  );
+  const now = Date.now();
+  writeFileSync(
+    join(dirname(state), "latest.json"),
+    JSON.stringify({
+      tools: {
+        engram: {
+          at: now,
+          source: "github",
+          id: "Gentleman-Programming/engram",
+          status: "ok",
+          version: "3.2.1",
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(dirname(state), "attempts.json"),
+    JSON.stringify({ engram: { at: now, token: null } }),
+  );
+  writeFileSync(join(bin, "engram"), "#!/bin/sh\nprintf 'engram 3.0.0\\n'\n", { mode: 0o755 });
+  return {
+    ...process.env,
+    HOME: home,
+    CI: "",
+    NAVORI_NO_UPDATE_NOTIFIER: "",
+    PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
+    NAVORI_AUDITS_ROOT: join(root, "audits"),
+  };
+}
 /** Real ACK state, without networking or a fake ACK implementation. */
 function acknowledged(): boolean {
   return existsSync(state) && readFileSync(state, "utf8").includes('"version":"3.2.1"');
 }
 
 describe("reserved session-context delivery", () => {
+  const sessionContext = (env: NodeJS.ProcessEnv, ...args: string[]): string =>
+    spawnSync(NAVORI, ["tools", "session-context", ...args], { cwd: root, env, encoding: "utf8" })
+      .stdout;
+
   // Covers: R11
-  it.each(["ñ€", "first\nsecond", "last\n\n"])("uses exact UTF-8 reservation for %j", (body) => {
-    const notice = `#navori-tool-notice v1 ack=engram@3.2.1\n${body}\n`;
-    const bytes = Buffer.byteLength(body) + 1;
-    expect(
-      sessionContextOutput(
-        () => notice,
-        () => "",
-        bytes - 1,
-      ),
-    ).toContain(" notice-reserve\n");
+  it("uses exact UTF-8 reservation for the notice body", () => {
+    const env = seeded();
+    const notice = spawnSync(NAVORI, ["tools", "notice"], { cwd: root, env, encoding: "utf8" });
+    expect(notice.stdout).toContain("ack=engram@3.2.1");
     expect(acknowledged()).toBe(false);
-    expect(
-      sessionContextOutput(
-        () => notice,
-        () => "",
-        bytes,
-      ),
-    ).toContain(notice);
+    const body = notice.stdout.slice(notice.stdout.indexOf("\n") + 1, -1);
+    // The Spanish notice carries non-ASCII text: the reservation counts bytes, not characters.
+    expect(Buffer.byteLength(body)).toBeGreaterThan(body.length);
+    const bytes = Buffer.byteLength(body) + 1;
+    expect(sessionContext(env, "--notice-reserve", String(bytes - 1))).toContain(
+      " notice-reserve\n",
+    );
+    expect(acknowledged()).toBe(false);
+    expect(sessionContext(env, "--notice-reserve", String(bytes))).toContain(notice.stdout);
     expect(acknowledged()).toBe(true);
   });
 
   // Covers: R11
-  it.each(["bad notice\n", "#navori-tool-notice v1 ack=bad;command\nx\n", "#section notice\n"])(
-    "rejects malformed notice %j without consuming it",
-    (notice) => {
-      expect(
-        sessionContextOutput(
-          () => notice,
-          () => "",
-          300,
-        ),
-      ).toBeNull();
-      expect(acknowledged()).toBe(false);
-    },
-  );
-
-  // Covers: R11
   it("validates Dominio and reservation before ACK, preserving legacy default", () => {
-    const notice = "#navori-tool-notice v1 ack=engram@3.2.1\nhello\n";
-    expect(
-      sessionContextOutput(
-        () => notice,
-        () => "#end navori-session-context\n",
-        300,
-      ),
-    ).toBeNull();
-    expect(
-      sessionContextOutput(
-        () => notice,
-        () => {
-          throw new Error("failed");
-        },
-        300,
-      ),
-    ).toBeNull();
-    for (const reserve of [-1, NaN, Infinity, 1.5])
-      expect(
-        sessionContextOutput(
-          () => notice,
-          () => "",
-          reserve,
-        ),
-      ).toBeNull();
-    expect(
-      sessionContextOutput(
-        () => notice,
-        () => "",
-      ),
-    ).toMatch(/^#navori-session-context v1\n/);
+    const env = seeded();
+    for (const reserve of ["-1", "NaN", "Infinity", "1.5"])
+      expect(sessionContext(env, "--notice-reserve", reserve), reserve).toBe("");
+    expect(sessionContext(env)).toMatch(/^#navori-session-context v1\n/);
     expect(acknowledged()).toBe(false);
   });
 
   // Covers: R11
   it("does not consume absent or opted-out notices", () => {
+    const env = seeded();
     expect(
-      sessionContextOutput(
-        () => "",
-        () => "",
-        300,
-      ),
-    ).not.toBeNull();
-    vi.stubEnv("NAVORI_NO_UPDATE_NOTIFIER", "1");
-    expect(
-      sessionContextOutput(
-        () => {
-          throw new Error("must not run");
-        },
-        () => "",
-        300,
-      ),
-    ).not.toBeNull();
+      sessionContext({ ...env, NAVORI_NO_UPDATE_NOTIFIER: "1" }, "--notice-reserve", "300"),
+    ).toMatch(/^#navori-session-context v1 notice-reserve\n/);
     expect(acknowledged()).toBe(false);
   });
 });
@@ -150,56 +141,15 @@ describe.each(shellSensitive("SessionStart frame parsing and UTF-8 byte accounti
       body: string;
       env: NodeJS.ProcessEnv;
     } {
-      const bin = join(root, "bin");
       const log = join(root, "calls");
-      mkdirSync(bin);
-      const config = JSON.parse(readFileSync(join(ROOT, "navori.config.json"), "utf8")) as Record<
-        string,
-        unknown
-      >;
-      writeFileSync(
-        join(root, "navori.config.json"),
-        JSON.stringify({
-          ...config,
-          qualityGate: { fast: "true", full: "true", ...(warnings ? { fulll: "true" } : {}) },
-          language: "es",
-          plugins: { engram: { enabled: true } },
-        }),
-      );
-      const now = Date.now();
-      writeFileSync(
-        join(dirname(state), "latest.json"),
-        JSON.stringify({
-          tools: {
-            engram: {
-              at: now,
-              source: "github",
-              id: "Gentleman-Programming/engram",
-              status: "ok",
-              version: "3.2.1",
-            },
-          },
-        }),
-      );
-      writeFileSync(
-        join(dirname(state), "attempts.json"),
-        JSON.stringify({ engram: { at: now, token: null } }),
-      );
-      writeFileSync(join(bin, "engram"), "#!/bin/sh\nprintf 'engram 3.0.0\\n'\n", { mode: 0o755 });
+      const env = seeded(warnings);
+      const bin = join(root, "bin");
       writeFileSync(
         join(bin, "navori"),
-        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellSingleQuote(log)}\nexec ${shellSingleQuote(process.execPath)} ${shellSingleQuote(DIST)} "$@"\n`,
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> ${shellSingleQuote(log)}\nexec ${shellSingleQuote(NAVORI)} "$@"\n`,
         { mode: 0o755 },
       );
-      const env = {
-        ...process.env,
-        HOME: home,
-        CI: "",
-        NAVORI_NO_UPDATE_NOTIFIER: "",
-        PATH: `${bin}:${dirname(process.execPath)}:/usr/bin:/bin`,
-        NAVORI_AUDITS_ROOT: join(root, "audits"),
-      };
-      const notice = spawnSync(process.execPath, [DIST, "tools", "notice"], {
+      const notice = spawnSync(NAVORI, ["tools", "notice"], {
         cwd: root,
         env,
         encoding: "utf8",

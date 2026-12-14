@@ -179,7 +179,7 @@ navori-harness/
 │  ├─ npm/            # bins JS, lanzador y postinstall del paquete `navori`
 │  └─ legacy.json     # commit de referencia del oráculo: { commit, purpose }
 ├─ packages/
-│  ├─ cli/            # el CLI de TypeScript congelado (referencia del oráculo y suites de artefactos; no se publica)
+│  ├─ cli/            # paquete privado: fuente de la versión, READMEs y suites de tests de assets (sin CLI ni build de dist)
 │  ├─ core/           # @navori/core — managed assets (agentes, skills, presets, hooks)
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -200,9 +200,6 @@ bun run build                 # build de todos los paquetes
 bun check                     # quality gate completo (lo que corre el job checks de CI)
 bun check:fast                # pasada rápida: deps, format, jscpd, ast-grep
 bun hooks:install             # instala el pre-commit: check:fast (sin tests)
-
-# probar el binario local sin publicar:
-node packages/cli/dist/index.js init --cwd /ruta/a/un/repo
 
 # CLI en Rust (toolchain fijado en rust-toolchain.toml)
 cargo build --release -p navori-cli   # target/release/navori-rust

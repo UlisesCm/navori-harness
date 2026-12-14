@@ -7,7 +7,7 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { renderWithRust } from "../../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { renderedPiExtension } from "./helpers/pi-extension.ts";
 import { piSkipped, piWritten } from "./helpers/pi-run.ts";

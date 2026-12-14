@@ -145,6 +145,9 @@ const replay = (await import(
 const { corpusAsset } = (await import(
   pathToFileURL(resolve(here, "..", "..", "..", "..", "scripts", "js", "corpus-asset.mjs")).href
 )) as { corpusAsset: (hooksDir: string, name: string) => string };
+const { rolePolicyShell } = (await import(
+  pathToFileURL(resolve(here, "..", "..", "..", "..", "scripts", "js", "hook-assets.mjs")).href
+)) as { rolePolicyShell: () => string };
 const rustAdapter = (await import(
   pathToFileURL(resolve(here, "..", "..", "..", "..", "scripts", "js", "rust-hook-adapter.mjs"))
     .href
@@ -166,6 +169,9 @@ let repoTemplate: RepoTemplate;
 beforeAll(() => {
   repoTemplate = emptyRepo({ prefix: "navori-replay-repo-" });
 });
+// The first hook-assets call builds the hook_assets example (cold in a fresh worktree); pay that
+// once here, outside any test's own timeout. CI prebuilds it, so there this is a cache hit.
+beforeAll(() => void rolePolicyShell(), 600_000);
 afterAll(() => repoTemplate.dispose());
 
 const tmp = (): string => {

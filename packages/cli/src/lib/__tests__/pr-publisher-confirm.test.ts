@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
-import { writeFrozenShim } from "../../__tests__/helpers/frozen-cli.ts";
+import { writeRustShim } from "../../__tests__/helpers/rust-bin.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
 import { hookRegistration, minimalConfig } from "../../__tests__/helpers/rust-render.ts";
 
@@ -227,7 +227,7 @@ function codexRouteFixture(): {
   git("commit", "-qm", "fixture");
   const bin = join(cwd, ".navori/state/bin");
   mkdirSync(bin, { recursive: true });
-  writeFrozenShim(bin);
+  writeRustShim(bin);
   writeFileSync(join(bin, "gh"), "#!/bin/sh\ntouch effect\nexit 99\n", { mode: 0o755 });
   const command =
     "gh pr create --repo owner/repository --base main --head feat/request --title 'feat: concrete title' --body-file body.txt --draft";

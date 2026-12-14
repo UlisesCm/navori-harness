@@ -140,9 +140,6 @@ describe("planAffected", () => {
     expect(mergeBaseRefs("feature", { NAVORI_AFFECTED_BASE: "env" })).toEqual(["feature"]);
     expect(mergeBaseRefs(undefined, { NAVORI_AFFECTED_BASE: "env" })).toEqual(["env"]);
     expect(mergeBaseRefs(undefined, {})).toEqual(["origin/dev", "dev"]);
-    for (const path of ["lib/config/config.ts", "engines/shared/permission-rules.ts"]) {
-      expect(plan([{ path: `packages/cli/src/${path}` }]).full).toBe(true);
-    }
     const source = "packages/cli/src/lib/shared.ts";
     const tests = Array.from({ length: 10 }, (_, i) => T(`graph-${i}`));
     const graph = new Map(tests.slice(0, 3).map((t) => [t, [source]]));
@@ -206,19 +203,9 @@ describe("planAffected", () => {
     const doc = plan([{ path: "docs/x.md" }], { "docs/x.md": [T("b")] });
     expect(doc).toMatchObject({ full: false, tests: [T("b")] });
 
-    // core-assets add render and golden tests by directory rule, plus dist/index.js specs.
-    const core = plan([{ path: "packages/core/core-assets/agents/x.md" }], {
-      "dist/index.js": [E2E],
-    });
-    expect(core.tests).toEqual([E2E, GOLDEN, RENDER].sort());
-
-    // A dist input (non-test source) also selects the specs that spawn dist/index.js.
-    const dist = plan([{ path: "packages/cli/src/index.ts" }], { "dist/index.js": [E2E] });
-    expect(dist.related).toEqual(["packages/cli/src/index.ts"]);
-    expect(dist.tests).toEqual([E2E]);
-
-    // Test-only change does not select dist specs.
-    expect(plan([{ path: T("a") }], { "dist/index.js": [E2E] }).tests).toEqual([T("a")]);
+    // core-assets add render and golden tests by directory rule.
+    const core = plan([{ path: "packages/core/core-assets/agents/x.md" }], {});
+    expect(core.tests).toEqual([GOLDEN, RENDER].sort());
 
     // Config, TS config, manifests and lockfiles run everything.
     for (const path of [

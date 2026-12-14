@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { getPluginAssetsRoot } from "../../lib/render/bundled-assets.ts";
-import { renderWithRust, type RenderRun } from "./frozen-cli.ts";
+import { renderWithRust, type RenderRun } from "./rust-bin.ts";
 
 /**
  * A harness rendered by the Rust binary, the render the product ships. Asset suites read the

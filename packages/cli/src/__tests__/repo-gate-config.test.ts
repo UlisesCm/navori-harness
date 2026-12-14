@@ -2,10 +2,13 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { readConfig } from "../lib/config/config.ts";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
-const gate = readConfig(resolve(REPO_ROOT, "navori.config.json")).qualityGate;
+const gate = (
+  JSON.parse(readFileSync(resolve(REPO_ROOT, "navori.config.json"), "utf-8")) as {
+    qualityGate?: Record<string, any>; // any justified: the repo gate carries free-form keys (scoped, nativeHooks) these checks probe
+  }
+).qualityGate;
 
 /** Ordered `bun run <script>` / `bun <script>` names of an `&&` chain. */
 function steps(command: string | undefined): string[] {
