@@ -4210,6 +4210,21 @@ impl Doctor {
         )
     }
 
+    /// Title of the note for `codex` together with `win32` (born after the TS).
+    #[must_use]
+    pub fn codex_win32_title(self) -> &'static str {
+        self.pick("Codex en Windows", "Codex on Windows")
+    }
+
+    /// The warning for `codex` among the engines while `project.platforms` lists `win32`.
+    #[must_use]
+    pub fn codex_win32_warning(self) -> &'static str {
+        self.pick(
+            "project.platforms incluye win32 y el engine codex esta activo: navori renderiza el harness de Claude Code para Windows, pero los hooks y reglas de Codex no se adaptaron a Windows. Usa Codex bajo WSL2 o quita codex de engines.",
+            "project.platforms lists win32 and the codex engine is on: navori renders the Claude Code harness for Windows, but Codex hooks and rules are not adapted to Windows. Run Codex under WSL2 or remove codex from engines.",
+        )
+    }
+
     /// `doctor.permissionModeTitle`.
     #[must_use]
     pub fn permission_mode_title(self) -> &'static str {

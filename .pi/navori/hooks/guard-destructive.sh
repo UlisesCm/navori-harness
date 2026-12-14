@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:9b8cf5cb75afb4095404bc46930763485aa2e5aa14889d881f9958a5558af341 impl=sha256:0e5a14864102c6925c1edb82f3499155247a1a2ae3feb4673293294c34208055
-# navori:managed start id="guard-destructive-base" hash="c07768ce" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:82fc677b154c6706f8401a157e830d856891e7f8c734fa0bb528fd941755c0ad impl=sha256:2ac1cd04f827f19ab1f15fe3a5615811d17409d7f906c05c5f1cd84ca8f462f5
+# navori:managed start id="guard-destructive-base" hash="4759e151" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2718,6 +2718,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -2738,7 +2740,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \

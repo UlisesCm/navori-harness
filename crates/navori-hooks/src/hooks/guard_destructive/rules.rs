@@ -260,10 +260,11 @@ impl Patterns {
         self.re(&self.cells.rm_root, || {
             let rm_home = r"~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?";
             let rm_root = r"/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?";
+            let rm_drive = r"[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?";
             let rm_tmp = r"/private(/tmp)?|/tmp";
             let rm_end = format!(r"/?{RM_QUOTE}([[:space:]]|$)");
             format!(
-                r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_tmp}){rm_end})",
+                r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_drive}|{rm_tmp}){rm_end})",
                 rm_run()
             )
         })
@@ -696,9 +697,9 @@ pub(super) fn evaluate(
             Ok(s)
         })
         .collect::<Result<_, String>>()?;
-    // `rm_root` needs `/` or `~` (every alternative starts with one); `rm_var` and
+    // `rm_root` needs `/`, `~` or a drive colon (every alternative holds one); `rm_var` and
     // `rm_var_post` need `$`.
-    if any_contains_any(&rm_segments, &['/', '~']) && any(&rm_segments, patterns.rm_root()?) {
+    if any_contains_any(&rm_segments, &['/', '~', ':']) && any(&rm_segments, patterns.rm_root()?) {
         return Ok(block(
             "recursive rm over root / home / system / scratch root",
             "rm-root",
@@ -880,6 +881,69 @@ mod tests {
                 assert!(forms.iter().any(|f| f == expected), "{root}: {forms:?}");
             }
             assert_eq!(forms[0], root);
+        }
+    }
+
+    /// A10: the `rm` root pattern of the shell hook and its Rust twin decide alike on drive roots
+    /// (`C:`, `C:/`, `C:\\`, `/c`, `/c/Windows`), on Unix roots and on harmless targets.
+    #[test]
+    fn deny_parity_rm_root_matches_the_shell_pattern_on_drive_forms() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let assignments: Vec<&str> = source
+            .lines()
+            .filter(|l| {
+                [
+                    "rm_arg=",
+                    "rm_kill=",
+                    "rm_run=",
+                    "rm_quote=",
+                    "rm_home=",
+                    "rm_root=",
+                    "rm_drive=",
+                    "rm_tmp=",
+                    "rm_end=",
+                ]
+                .iter()
+                .any(|name| l.starts_with(name))
+            })
+            .collect();
+        assert_eq!(assignments.len(), 9, "{assignments:?}");
+        let cases = [
+            ("rm -rf /", true),
+            ("rm -rf /usr", true),
+            ("rm -rf C:", true),
+            ("rm -rf C:/", true),
+            ("rm -rf 'C:\\'", true),
+            ("rm -rf /c", true),
+            ("rm -rf /c/", true),
+            ("rm -rf /c/*", true),
+            ("rm -rf C:/Windows", true),
+            ("rm -rf /c/Windows/System32", true),
+            ("rm -rf /d/Users/me", true),
+            ("rm -rf C:/proj/build", false),
+            ("rm -rf /c/proj/build", false),
+            ("rm -rf node_modules", false),
+            ("rm -rf ./dist", false),
+            ("rm -f C:/proj/a.txt", false),
+        ];
+        let patterns = Patterns::get(Locale::Utf8);
+        let Ok(rust) = patterns.rm_root() else {
+            panic!("rm_root compiles");
+        };
+        for (command, expected) in cases {
+            let script = format!(
+                "{}\nprintf '%s' \"$1\" | grep -qE \"${{rm_run}}${{rm_quote}}((${{rm_home}}|${{rm_root}}|${{rm_drive}}|${{rm_tmp}})${{rm_end}})\"",
+                assignments.join("\n")
+            );
+            let shell = std::process::Command::new("bash")
+                .args(["-c", &script, "bash", command])
+                .status()
+                .is_ok_and(|s| s.success());
+            let ours = any(&[command.to_owned()], rust);
+            assert_eq!(shell, expected, "shell: {command}");
+            assert_eq!(ours, expected, "rust: {command}");
         }
     }
 

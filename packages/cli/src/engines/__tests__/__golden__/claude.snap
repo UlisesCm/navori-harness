@@ -5702,6 +5702,8 @@ rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
 rm_root='/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?'
+# Windows (Git Bash): a drive root `C:` `C:/` `C:\` `/c` `/c/*`, and the system trees below it.
+rm_drive='[a-zA-Z]:[/\\]?\*?|/[a-zA-Z]/?\*?|([a-zA-Z]:|/[a-zA-Z])[/\\](Windows|Users|ProgramData)([/\\][^[:space:]/\\]*)?'
 rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a child
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
@@ -5722,7 +5724,7 @@ rm_run_post="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_quote}${rm_var}[^<>&[
 # Split in two (#1117) so each block carries the message it deserves: a root /
 # home / system / scratch-root target has NO safe route; a variable target does.
 if printf '%s' "$segments_rm" \
-  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_tmp})${rm_end})"; then
+  | grep -qE "${rm_run}${rm_quote}((${rm_home}|${rm_root}|${rm_drive}|${rm_tmp})${rm_end})"; then
   block "recursive rm over root / home / system / scratch root" rm-root
 fi
 if printf '%s' "$segments_rm" \

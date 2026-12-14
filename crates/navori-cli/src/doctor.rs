@@ -1458,6 +1458,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         rows.push(format!("  {bullet} {}", td.foreign_skill_index_hint()));
         note(&mut clack, &lines(rows), td.foreign_skill_index_title())?;
     }
+    if config.win32()
+        && report
+            .configured_engines
+            .iter()
+            .any(|engine| engine == "codex")
+    {
+        note(
+            &mut clack,
+            &format!("  {update} {}", td.codex_win32_warning()),
+            td.codex_win32_title(),
+        )?;
+    }
     for conflict in &report.permission_modes {
         note(
             &mut clack,

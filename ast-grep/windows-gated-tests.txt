@@ -4,6 +4,7 @@ crates/navori-cli/tests/autonomy.rs
 crates/navori-cli/tests/configure.rs
 crates/navori-cli/tests/delegation.rs
 crates/navori-cli/tests/director.rs
+crates/navori-cli/tests/doctor_win32.rs
 crates/navori-cli/tests/facts_cache.rs
 crates/navori-cli/tests/gate_foreign.rs
 crates/navori-cli/tests/guard_registry.rs
