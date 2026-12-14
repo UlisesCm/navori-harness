@@ -3,7 +3,7 @@
 ## Qué es este proyecto
 Paquete npm (CLI) para replicar harness multi-agente + SDD en múltiples proyectos con soporte multi-engine (Claude Code, AGENTS.md universal, Cursor, Copilot).
 
-**Estado actual**: MVP funcional. Monorepo bun con `packages/cli` (paquete privado: versión, READMEs y suites de tests de assets) + `@navori/core` (managed assets) + `apps/website` (landing/docs). El CLI vive en Rust (`crates/`); los subcomandos registrados viven en [`crates/navori-cli/src/commands.rs`](crates/navori-cli/src/commands.rs) — fuente de verdad, no se listan aquí. El inventario de paridad está en [`crates/ported.json`](crates/ported.json).
+**Estado actual**: MVP funcional. Monorepo bun con `packages/cli` (privado: versión y suites de assets) + `@navori/core` (managed assets) + `apps/website` (landing/docs). El CLI es Rust (`crates/`); los subcomandos viven en [`crates/navori-cli/src/commands.rs`](crates/navori-cli/src/commands.rs) — fuente de verdad, no se listan aquí.
 
 > **Fuente de verdad de objetivo y dirección: [`docs/DIRECTION.md`](docs/DIRECTION.md).** Léela ANTES de proponer cambios de dirección o tocar navori — define metas, no-metas e invariantes que no se re-litigan sin una spec. Colaboradores humanos: `CONTRIBUTING.md`.
 
@@ -21,7 +21,7 @@ mano. Corre desde la raíz con `bun check`.
 Dos trampas reales dentro de ese comando:
 - **`bun run format:check`** (oxfmt) corre en la raíz, no bajo `packages/cli` — es el paso que más se
   olvida. Se arregla con `bun run format`.
-- **Los tests del gate son `bun run test:assets`** (las suites de assets de `scripts/js/asset-suites.mjs`). Ni `bun test` ni `bun run test:coverage` los sustituyen.
+- **Los tests del gate son `bun run test:assets`**, no `bun test`.
 
 Por qué `check:dup`/`check:ast` están en el gate y `semgrep` corre solo en `main`:
 [why](CONTRIBUTING.md).
