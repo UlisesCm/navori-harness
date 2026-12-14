@@ -770,6 +770,16 @@ fn verdict(
     agent: bool,
     greens: &Greens,
 ) -> Result<&'static str, Box<dyn Error>> {
+    verdict_rendered(rendered_for(delivery, "dev")?, command, agent, greens)
+}
+
+/// `verdict` over an already rendered script.
+fn verdict_rendered(
+    rendered: pr_publisher_confirm::Rendered,
+    command: &str,
+    agent: bool,
+    greens: &Greens,
+) -> Result<&'static str, Box<dyn Error>> {
     let script = repo().join("packages/core/core-assets/hooks/pr-publisher-confirm.sh");
     let context = pr_publisher_confirm::Context {
         engine: Engine::Claude,
@@ -779,7 +789,7 @@ fn verdict(
             script: &script,
             input_line: 0,
         },
-        rendered: rendered_for(delivery, "dev")?,
+        rendered,
     };
     let agent = if agent { r#""agent_id":"a1","# } else { "" };
     let command = command
@@ -804,11 +814,11 @@ const FAST: Greens = Greens {
     fast: true,
 };
 
-// Covers: spec 0076 R3. At delivery pr or merge (or unset, which is pr) a main-session draft into
+// Covers: spec 0076 R3. At delivery pr or merge a main-session draft into
 // the PR target passes on the fast green; the base is explicit and may be spelled `dev`, `"dev"`, `-B dev`.
 #[test]
 fn a_draft_into_the_pr_target_passes_on_the_fast_green() -> TestResult {
-    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+    for delivery in ["pr", "merge"] {
         for command in [
             "gh pr create --draft --base dev --title x",
             "gh pr create --draft --base dev --title \"fix: x\" --body \"y\"",
@@ -952,7 +962,7 @@ fn the_pr_target_comes_from_the_rendered_script() -> TestResult {
 // merge, without a repo, a retarget or a repo/cwd-changing segment; `edit` only with title/body file.
 #[test]
 fn ready_and_edit_pass_only_when_they_retarget_nothing() -> TestResult {
-    for delivery in ["pr", "merge", "<not configured: autonomy.delivery>"] {
+    for delivery in ["pr", "merge"] {
         for command in [
             "gh pr ready",
             "gh pr ready 12",
@@ -1025,4 +1035,75 @@ fn no_greens() -> Greens {
         full: false,
         fast: false,
     }
+}
+
+/// The hook as the real `navori render` interpolation leaves it for this config.
+fn rendered_source(config: &str) -> Result<String, Box<dyn Error>> {
+    let config = navori_core::js_json::parse(config).ok_or("invalid config json")?;
+    Ok(navori_core::render::interpolate::interpolate(
+        &expanded("pr-publisher-confirm.sh")?,
+        &config,
+        &navori_core::render::interpolate::InterpolateOptions::default(),
+    ))
+}
+
+// Covers: #2045. A project without `autonomy.delivery` renders the hook with delivery `pr`: the file
+// is byte-identical to the one rendered from a declared `pr`, so every verdict is too.
+#[test]
+fn an_absent_delivery_renders_exactly_like_a_declared_pr() -> TestResult {
+    let absent = rendered_source(r#"{"prTarget":"dev"}"#)?;
+    let declared = rendered_source(r#"{"prTarget":"dev","autonomy":{"delivery":"pr"}}"#)?;
+    assert_eq!(absent, declared);
+    assert!(absent.contains("navori_pr_delivery='pr'"));
+    assert!(!absent.contains("<not configured: autonomy.delivery>"));
+    let commands = [
+        ("gh pr create --draft --base dev --title x", "allow"),
+        ("gh pr create --base dev --title x", "ask"),
+        ("gh pr create --draft", "ask"),
+        ("gh pr ready 12", "allow"),
+        ("gh pr edit 12 --body-file /tmp/b", "allow"),
+        ("gh pr edit 12 --base main", "ask"),
+        ("gh pr ready --repo o/r", "ask"),
+    ];
+    for (command, want) in commands {
+        for source in [&absent, &declared] {
+            let rendered = pr_publisher_confirm::Rendered::from_script(source)?;
+            assert_eq!(
+                verdict_rendered(rendered, command, false, &FAST)?,
+                want,
+                "{command}"
+            );
+        }
+    }
+    Ok(())
+}
+
+// A hook rendered by an older version still carries the sentinel; the native accepts it (the new
+// template asks there, so the shell/native loops above no longer iterate it).
+#[test]
+fn a_hook_rendered_by_an_older_version_still_passes_at_the_unset_delivery() -> TestResult {
+    let delivery = "<not configured: autonomy.delivery>";
+    let create = "gh pr create --draft --base dev --title x";
+    assert_eq!(verdict(delivery, create, false, &FAST)?, "allow");
+    assert_eq!(
+        verdict(delivery, "gh pr ready 12", false, &no_greens())?,
+        "allow"
+    );
+    assert_eq!(
+        verdict(delivery, "gh pr create --base dev --title x", false, &FAST)?,
+        "ask"
+    );
+    Ok(())
+}
+
+// A non-string `autonomy.delivery` renders as its primitive text, never as the `pr` default, so the
+// hook asks even for a draft.
+#[test]
+fn a_numeric_delivery_makes_a_draft_create_ask() -> TestResult {
+    let source = rendered_source(r#"{"prTarget":"dev","autonomy":{"delivery":5}}"#)?;
+    assert!(source.contains("navori_pr_delivery='5'"));
+    let rendered = pr_publisher_confirm::Rendered::from_script(&source)?;
+    let create = "gh pr create --draft --base dev --title x";
+    assert_eq!(verdict_rendered(rendered, create, false, &FAST)?, "ask");
+    Ok(())
 }

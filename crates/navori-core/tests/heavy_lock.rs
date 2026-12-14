@@ -12,8 +12,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
-use navori_core::heavy_lock::{Acquired, HOLDER_VAR, Holder, acquire, waiting_message};
+use navori_core::heavy_lock::{
+    Acquired, HOLDER_VAR, Holder, REPORT_EVERY, acquire, acquire_timed, waiting_message,
+};
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
 
@@ -133,6 +136,42 @@ fn a_live_holder_is_named_to_the_wait_hook_and_the_lock_is_taken_once_freed() {
             std::process::id()
         )
     );
+}
+
+#[test]
+fn the_wait_for_the_same_holder_is_reported_every_five_minutes() {
+    let repo = Repo::new();
+    plant(&repo, &body(std::process::id()));
+    let lock = repo.lock();
+    let clock = std::cell::Cell::new(Duration::ZERO);
+    let mut polls = 0;
+    let mut lines: Vec<String> = Vec::new();
+    let acquired = acquire_timed(
+        &repo.0,
+        "oracle:rust",
+        &env(&[]),
+        &mut |_| {
+            polls += 1;
+            clock.set(clock.get() + Duration::from_secs(120));
+            if polls == 6 {
+                fs::remove_file(&lock).expect("free");
+            }
+        },
+        &mut || clock.get(),
+        &mut |line| lines.push(line.to_owned()),
+    );
+    assert!(matches!(acquired, Acquired::Held(_)));
+    // Waited 0, 2, 4 (no report), 6 (report), 8, 10 (no report), then free at 12.
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert!(lines[0].contains("waiting for"));
+    assert_eq!(
+        lines[1],
+        format!(
+            "navori heavy-lock: still waiting for \"oracle:rust\" (pid {}) after 6 min",
+            std::process::id()
+        )
+    );
+    assert_eq!(REPORT_EVERY, Duration::from_secs(300));
 }
 
 #[test]

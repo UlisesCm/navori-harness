@@ -214,8 +214,8 @@ navori_pr_fast_green() {
   navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
-# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
-# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
+# (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
 navori_pr_delivery={{shq:autonomy.delivery}}
 navori_pr_target={{shq:prTarget}}
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
@@ -227,7 +227,7 @@ navori_pr_target={{shq:prTarget}}
 # skip a prompt. Same reading as the native `draft_form`.
 navori_pr_draft_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
@@ -304,7 +304,7 @@ EOF
 # and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
 navori_pr_edit_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   nv_s=${cmd//$'\n'/$'\x01'}
