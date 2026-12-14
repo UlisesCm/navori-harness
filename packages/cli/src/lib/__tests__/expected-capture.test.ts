@@ -129,7 +129,8 @@ describe("Claude expected capture", () => {
     f.run({ tool_response: { stdout: "ready", stderr: "" } });
     expect(JSON.parse(f.log())).toMatchObject({ deliveryBinding: binding, outcome: "pass" });
     // The CLI does not model delivery bindings (plan update stops unmodeled on them); whether
-    // lifecycle files stay out of the fingerprint is held by plan_validate_evidence_parity.rs.
+    // lifecycle files stay out of the fingerprint is held by
+    // crates/navori-oracle-tests/tests/plan_evidence_parity.rs::delivery_stage_binding_matches_evidence_ts.
     const retained = JSON.parse(f.log()) as Record<string, unknown>;
     expect(retained).toMatchObject({ deliveryBinding: binding });
   });
