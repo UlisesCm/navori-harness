@@ -1,21 +1,26 @@
 // Covers: R13, R17
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { adaptHarnessTextForCodex } from "../../engines/codex/compat.ts";
 import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
 import { REQUIRED_IMPL_KEYS } from "../handoff/schema.ts";
+import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
+import { emptyRepo } from "../../__tests__/helpers/repo-template.ts";
 
 /**
  * Spec 0033 D3/T8 — the render-side half of `navori handoff check`: the
  * prose that orders the command, its Codex retargeting, the pre-approval and
  * the parity between the advisory hook's hardcoded key list and the single
- * schema (`REQUIRED_IMPL_KEYS`). `lib/handoff/__tests__/check.test.ts` covers
- * the command itself; this file only covers that every engine's render
- * ORDERS it the same way (R17) — invocation stays advisory in both, per
- * design.md's explicit limit on R17.
+ * schema (`REQUIRED_IMPL_KEYS`). The command itself runs natively
+ * (`crates/navori-cli/tests/handoff_check_findings.rs`); this file covers that
+ * every engine's render ORDERS it the same way (R17) — invocation stays
+ * advisory in both, per the design's explicit limit on R17 — and that the
+ * binary answers an invalid handoff with `"status":"findings"`, which the
+ * ordered rule ("continue only on `"status":"ok"`") reads as a stop.
  */
 
 const CORE_ASSETS = resolve(getCoreRoot(), "core-assets");
@@ -49,6 +54,39 @@ describe("orquestacion.md orders the preflight before dispatch (R14, R17)", () =
 
   it('only continues on "status":"ok"', () => {
     expect(block).toContain('"status":"ok"');
+  });
+
+  it('an invalid producer handoff is answered "status":"findings", never "ok"', () => {
+    const template = emptyRepo({ prefix: "navori-handoff-wiring-" });
+    const repo = template.copy();
+    try {
+      mkdirSync(join(repo, ".navori/state/handoffs"), { recursive: true });
+      writeFileSync(
+        join(repo, "navori.config.json"),
+        JSON.stringify({
+          name: "demo",
+          engines: ["claude"],
+          preset: "custom",
+          harness: { scribeOwnsMarkdown: true },
+        }),
+      );
+      writeFileSync(
+        join(repo, ".navori/state/handoffs/impl_demo.json"),
+        JSON.stringify({ feature: "demo", status: "DONE" }),
+      );
+      const run = spawnSync(
+        RUST_BIN,
+        ["handoff", "check", "demo", "--dir", ".navori/state/handoffs/", "--json"],
+        { cwd: repo, encoding: "utf8" },
+      );
+      expect(run.status).toBe(2);
+      const report = JSON.parse(run.stdout) as { status: string; failures: { check: string }[] };
+      expect(report.status).toBe("findings");
+      expect(report.failures.map((failure) => failure.check)).toEqual(["parse"]);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+      template.dispose();
+    }
   });
 
   it("retains the neutral handoff root in the Codex render (R17)", () => {
