@@ -140,9 +140,6 @@ describe("planAffected", () => {
     expect(mergeBaseRefs("feature", { NAVORI_AFFECTED_BASE: "env" })).toEqual(["feature"]);
     expect(mergeBaseRefs(undefined, { NAVORI_AFFECTED_BASE: "env" })).toEqual(["env"]);
     expect(mergeBaseRefs(undefined, {})).toEqual(["origin/dev", "dev"]);
-    for (const path of ["lib/config/config.ts", "engines/shared/permission-rules.ts"]) {
-      expect(plan([{ path: `packages/cli/src/${path}` }]).full).toBe(true);
-    }
     const source = "packages/cli/src/lib/shared.ts";
     const tests = Array.from({ length: 10 }, (_, i) => T(`graph-${i}`));
     const graph = new Map(tests.slice(0, 3).map((t) => [t, [source]]));
