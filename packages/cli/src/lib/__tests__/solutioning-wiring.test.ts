@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CORE_SKILLS, WORKFLOW_SKILLS } from "../../engines/shared/harness-assets.ts";
+import { CORE_SKILLS, WORKFLOW_SKILLS } from "./helpers/roster-skills.ts";
 
 /**
  * Spec 0012 — the solutioning layer is prose, so what a test CAN protect is its

@@ -32,8 +32,7 @@ const REPO_ROOT = resolve(HERE, "..", "..", "..", "..", "..");
 const RENDERED_BYTE_CEILINGS: Readonly<Record<string, number>> = {
   // Prompt trim: measured 19,299 B × 1.05.
   reviewer: 20_264,
-  // Prompt trim: measured 17,128 B × 1.05.
-  publisher: 17_985,
+  // The publisher is no longer rendered in this repo (8ea37a6ae), so only the reviewer is measured.
 };
 
 describe("rendered reviewer/publisher prompts stay within their byte ceilings (#1264)", () => {

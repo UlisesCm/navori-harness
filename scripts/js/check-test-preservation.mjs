@@ -661,5 +661,7 @@ function main(argv) {
 }
 
 if (isMain(import.meta.url)) {
-  process.exit(main(process.argv.slice(2)));
+  // exitCode, not exit(): stdout to a pipe is asynchronous, and exit() would cut the notes (and
+  // the closing "preserved" line) once they outgrow the pipe buffer.
+  process.exitCode = main(process.argv.slice(2));
 }

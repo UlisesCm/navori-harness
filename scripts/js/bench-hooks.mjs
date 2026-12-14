@@ -26,7 +26,7 @@ import { isMain } from "./is-main.mjs";
  *
  * Measures every hook registered in `.claude/settings.json`, `.codex/config.toml` (Codex has
  * no `hooks.json`; its registrations are `[[hooks.<Event>]]` tables) and the Pi bridge table
- * (`hook-bindings.ts` rows installed under `.pi/navori/hooks/`), per audit scenario:
+ * (`.pi/navori.json` rows installed under `.pi/navori/hooks/`), per audit scenario:
  *   absent  NAVORI_AUDITS_ROOT does not exist (no audit root at all);
  *   root    the audit root exists but holds no log for the session.
  * No hook writes to the audit root any more; the `audit` field of the report is kept as is.
@@ -438,31 +438,22 @@ const PI_EVENTS = {
 const PI_TOOL_NAMES = { bash: "Bash", edit: "Edit", write: "Write" };
 
 /**
- * Pi registrations from the text of `hook-bindings.ts` (`script`, `on`, optional `tools` per
- * row). Pi has no settings file: the bridge table is its registration. Session shutdown uses
- * the bridge's SessionEnd payload; agent_before_settle has no installed script in this checkout.
- * Read as text because the module pulls the whole config graph.
+ * Pi registrations of a rendered `.pi/navori.json`. Pi has no settings file: the runtime table
+ * is its registration. Session shutdown uses the bridge's SessionEnd payload; events without a
+ * bench name (agent_before_settle) are skipped.
  *
- * @param {string} source
+ * @param {{ hooks?: Array<{ script?: string, path?: string, on?: string, tools?: string[] }> }} runtime
  * @param {(script: string) => boolean} [exists] keeps rows whose installed script exists
  * @returns {Registration[]}
  */
-export function parsePiRegistrations(source, exists = () => true) {
-  /** @type {Registration[]} */
-  const out = [];
-  const row = /script:\s*"([\w-]+)",\s*on:\s*"(\w+)",\s*(?:tools:\s*\[([^\]]*)\],)?/g;
-  for (const [, script, on, tools] of source.matchAll(row)) {
-    const event = PI_EVENTS[on];
-    if (event === undefined || !exists(script)) continue;
-    const names = [...(tools ?? "").matchAll(/"(\w+)"/g)].map((m) => PI_TOOL_NAMES[m[1]] ?? m[1]);
-    out.push({
-      engine: "pi",
-      event,
-      matcher: names.length > 0 ? names.join("|") : null,
-      command: `bash ".pi/navori/hooks/${script}.sh"`,
-    });
-  }
-  return out;
+export function piRuntimeRegistrations(runtime, exists = () => true) {
+  return (runtime.hooks ?? []).flatMap((row) => {
+    const event = PI_EVENTS[/** @type {keyof typeof PI_EVENTS} */ (row.on ?? "")];
+    if (event === undefined || typeof row.path !== "string") return [];
+    if (typeof row.script === "string" && !exists(row.script)) return [];
+    const tools = (row.tools ?? []).map((t) => PI_TOOL_NAMES[/** @type {keyof typeof PI_TOOL_NAMES} */ (t)] ?? t);
+    return [{ engine: "pi", event, matcher: tools.length > 0 ? tools.join("|") : null, command: `bash "${row.path}"` }];
+  });
 }
 
 /** Programs whose execs are counted (spec 0055 D10). */
@@ -698,15 +689,17 @@ export function isComparable(loadavgBefore, cpus) {
  * @returns {Registration[]}
  */
 export function readRegistrations(sourceRoot = REPO_ROOT) {
-  const piBindings = join(sourceRoot, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts");
+  const piRuntime = join(sourceRoot, ".pi", "navori.json");
   // A checkout without Codex in `engines` has no `.codex/` tree: it registers no Codex hooks.
   const codexConfig = join(sourceRoot, ".codex", "config.toml");
   return [
     ...parseClaudeRegistrations(JSON.parse(readFileSync(join(sourceRoot, ".claude", "settings.json"), "utf8"))),
     ...(existsSync(codexConfig) ? parseCodexRegistrations(readFileSync(codexConfig, "utf8")) : []),
-    ...parsePiRegistrations(readFileSync(piBindings, "utf8"), (script) =>
-      existsSync(join(sourceRoot, ".pi", "navori", "hooks", `${script}.sh`)),
-    ),
+    ...(existsSync(piRuntime)
+      ? piRuntimeRegistrations(JSON.parse(readFileSync(piRuntime, "utf8")), (script) =>
+          existsSync(join(sourceRoot, ".pi", "navori", "hooks", `${script}.sh`)),
+        )
+      : []),
   ];
 }
 

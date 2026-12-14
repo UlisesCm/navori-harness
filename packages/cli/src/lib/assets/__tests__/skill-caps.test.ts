@@ -11,7 +11,7 @@ import {
   SKILL_TYPE_CAPS,
   SKILL_LISTING_CHAR_CAP,
 } from "../skill-meta.ts";
-import { parseAsset } from "../../../engines/claude/parse-asset.ts";
+import { splitFrontmatter } from "../../render/frontmatter.ts";
 
 /**
  * Spec 0003 §3.2.1 — every bundled SKILL.md must declare a recognized `type`
@@ -60,6 +60,13 @@ function collectSkillFiles(): string[] {
 
 const files = collectSkillFiles();
 
+/** The text before the first html user-section sentinel, after the frontmatter: what the render keeps as managed. */
+function managedBodyOf(raw: string): string {
+  const { body } = splitFrontmatter(raw);
+  const at = body.indexOf("<!-- navori:user-section -->");
+  return (at < 0 ? body : body.slice(0, at)).trim();
+}
+
 describe("skill output discipline (spec 0003 §3.2.1)", () => {
   it("finds the bundled skills", () => {
     expect(files.length).toBeGreaterThan(0);
@@ -78,7 +85,7 @@ describe("skill output discipline (spec 0003 §3.2.1)", () => {
       const cap = skillWordCap(meta)!;
       // Same split the render applies, so the cap measures exactly what navori
       // materializes as managed — the user-section scaffold isn't navori's spend.
-      const words = countWords(parseAsset(raw, "html").managedBody);
+      const words = countWords(managedBodyOf(raw));
       expect(
         words <= cap,
         `${file}: ${words} words exceeds cap ${cap} (type=${meta.type}${

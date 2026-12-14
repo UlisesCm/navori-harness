@@ -40,7 +40,7 @@
 
    **重复代码基线。** 当前有 22 个指纹，测试通过 `DUP_BASELINE_CEILING = 22` 限制其数量。只有在格式变更或升级 jscpd 导致已有重复代码片段发生位移时，才运行 `bun run check:dup:baseline` 重新生成，并在 PR 中说明理由。删除某个重复片段后，也要重新生成基线并降低上限（ratchet）。测试文件同样会被扫描。
 
-   **抑制规则。** 只允许 `// ast-grep-ignore: <rule-id>`（忽略注释缺少 ID 会触发 `no-bare-ast-grep-ignore`），以及紧挨语句上方的 `// any justified: <razón>`；后者只抑制 `no-unjustified-double-cast`（`as unknown as`），**不会**抑制 oxlint 的 `no-explicit-any`。如果同一行同时需要抑制这两种工具（目前位于 `packages/cli/src/lib/gate/run.ts`），在调用上方加 `// ast-grep-ignore: no-shell-exec`，在该行末尾加 `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true`，并加上 `// prettier-ignore`，防止 oxfmt 移动该注释。两个注释都要保留：`main` 上的 `semgrep` job 仍会读取 `nosemgrep`。ast-grep 规则包括：no-shell-exec、no-unjustified-double-cast、no-explicit-any（oxlint 不检查的目录：`apps/website/src`、`scripts`、`packages/core`、`packages/plugins`、`.pi/extensions`）、no-bare-ast-grep-ignore、no-bash-eval。已知覆盖缺口：ast-grep 不检查 `.astro`、`.mjs`、`.py` 和几乎所有 `.sh`（no-bash-eval 除外）；这些文件只有在 `main` 上才由 semgrep 覆盖。
+   **抑制规则。** 只允许 `// ast-grep-ignore: <rule-id>`（忽略注释缺少 ID 会触发 `no-bare-ast-grep-ignore`），以及紧挨语句上方的 `// any justified: <razón>`；后者只抑制 `no-unjustified-double-cast`（`as unknown as`），**不会**抑制 oxlint 的 `no-explicit-any`。如果同一行同时需要抑制这两种工具（目前位于 `crates/navori-core/src/gate/run.rs`），在调用上方加 `// ast-grep-ignore: no-shell-exec`，在该行末尾加 `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true`，并加上 `// prettier-ignore`，防止 oxfmt 移动该注释。两个注释都要保留：`main` 上的 `semgrep` job 仍会读取 `nosemgrep`。ast-grep 规则包括：no-shell-exec、no-unjustified-double-cast、no-explicit-any（oxlint 不检查的目录：`apps/website/src`、`scripts`、`packages/core`、`packages/plugins`、`.pi/extensions`）、no-bare-ast-grep-ignore、no-bash-eval。已知覆盖缺口：ast-grep 不检查 `.astro`、`.mjs`、`.py` 和几乎所有 `.sh`（no-bash-eval 除外）；这些文件只有在 `main` 上才由 semgrep 覆盖。
 
    **CI 与 semgrep。** `quality`（`main`）和 `fast`（`dev`）job 都运行 `check:dup` 和 `check:ast`。`semgrep` job 只在 `main` 上运行（推送和面向 `main` 的 PR）：使用按 digest 固定版本的官方 Docker 镜像、`p/default`、带 `--baseline-commit` 和 `--error` 的 diff-scan（只会阻止新增发现），并将 SARIF 上传到 code scanning。所有 workflow actions 都固定到 SHA，这是测试的要求。此仓库不再使用 navori 的 jscpd/semgrep 插件，但产品仍会分发这些插件。
 
@@ -57,7 +57,7 @@
    - **基线移动后，原来的渲染结果就会过期。** 每次 rebase 或 merge `dev` 后，都要再次运行 `bun run render:apply`。当前镜像基于之前的 assets；如果期间合入了另一个修改 assets 的 PR，你的镜像就已经过期。#421 开发期间，这种情况连续发生了三次。
    - **不要手动解决 managed 区块内的冲突。** 采用基线版本，再运行 `bun run render:apply` 重新生成。每个区块都带有对应内容的 `hash`；手动编辑会把它标记为*用户已修改*，于是 `render --apply` **不再覆盖它**，并将其报告为 `user-modified-skipped`。这种 drift 之后只能通过 `navori sync` 修复。这很容易踩坑：Git 冲突出现时，人们通常会直接编辑；但这里这样做会把一个命令能解决的问题，变成需要理解 marker 模型的问题。
 
-3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。五个 fixture 分别对应一个 engine，位于 `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
+3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。八个 fixture 位于 `packages/cli/src/engines/__tests__/__golden__/`（`agents-md`、`claude-agents-md`、`claude-pi-agents-md`、`claude`、`codex`、`copilot`、`cursor`、`pi`；各为 `<name>.snap`）。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
 
    第 2 步中有一类触发因素**不会**影响 golden snapshot：版本升级。snapshot 会规范化 marker 中的 `version=` 和 `hash=`，因此升级版本会改动镜像中的 30 个文件，但 golden 中**零行变化**。这是有意设计的；如果不做规范化，每次发布都会让 snapshot 失效，最终失去参考价值。
 

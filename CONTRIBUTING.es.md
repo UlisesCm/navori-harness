@@ -18,7 +18,7 @@ código; no la metas en un PR suelto.
    real en un minuto; y lo que sigue pendiente de decidir lo dice sin ambigüedad
    (`planning only — NO implementar hasta aprobación`).
 2. **Ubica en qué capa rinde más tu cambio antes de escribirlo** —
-   [`docs/EXTENDING.md`](./docs/EXTENDING.es.md). Hay cinco destinos ordenados de más barato a más
+   [`docs/EXTENDING.md`](./docs/EXTENDING.es.md). Hay ocho destinos ordenados de más barato a más
    caro, y el más barato suele ser el más efectivo: si el tema ya lo cubre una skill, sumar ahí
    (user-section o `injectInto`) llega más rápido y con la autoridad ya establecida. Ese doc trae
    además las cuatro preguntas que hacen fuerte a una propuesta — respóndelas y tu PR entra con
@@ -127,7 +127,7 @@ Hay dos niveles:
    `no-bare-ast-grep-ignore`) y `// any justified: <razón>` justo encima de la sentencia, que
    silencia únicamente `no-unjustified-double-cast` (`as unknown as`); **no** silencia
    `no-explicit-any` de oxlint. Cuando una línea se suprime para ambas herramientas (hoy
-   `packages/cli/src/lib/gate/run.ts`), lleva
+   `crates/navori-core/src/gate/run.rs`), lleva
    `// ast-grep-ignore: no-shell-exec` encima de la llamada y
    `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true` al final de su
    primera línea, más `// prettier-ignore` para que oxfmt no mueva ese comentario. Conserva ambos
@@ -182,8 +182,8 @@ Hay dos niveles:
      el modelo de marcadores.
 3. **Si el paso 2 aplicó, el golden snapshot del árbol renderizado también se mueve**:
    regenéralo con `cd packages/cli && bun run test:golden` (~1 s) y **lee el diff** antes de
-   commitearlo. Son cinco fixtures, uno por engine, en
-   `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`; existen porque los ~11 tests de
+   commitearlo. Son ocho fixtures en
+   `packages/cli/src/engines/__tests__/__golden__/` (`agents-md`, `claude-agents-md`, `claude-pi-agents-md`, `claude`, `codex`, `copilot`, `cursor`, `pi`; cada uno `<name>.snap`); existen porque los ~11 tests de
    wiring apuntan a tokens sueltos y nadie ve el output completo (#394). Un cambio que no sepas
    explicar en ese diff es el hallazgo, no ruido a aplanar con `-u`.
 
