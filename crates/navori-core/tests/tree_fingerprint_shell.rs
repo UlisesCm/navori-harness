@@ -360,7 +360,10 @@ fn shell_fingerprint_ignores_a_foreign_scratch_index_and_lock() -> TestResult {
 
         // Another process's leftovers under the old shared name must neither fail nor leak in.
         let git_dir = dir.join(".git");
-        write(&git_dir.join("navori-fp-index.lock"), "held by someone else")?;
+        write(
+            &git_dir.join("navori-fp-index.lock"),
+            "held by someone else",
+        )?;
         write(&git_dir.join("navori-fp-index"), "foreign, not an index")?;
         let out = shell_fingerprint(shell, dir, &[])?;
         assert!(
