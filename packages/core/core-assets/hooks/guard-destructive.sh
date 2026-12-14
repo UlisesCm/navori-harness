@@ -886,6 +886,12 @@ fi
 if [ "$nv_owned_paths" != "-" ]; then
   nv_cd_rc=0
   navori_copy_dest_safe || nv_cd_rc=$?
+  # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
+  # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
+  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
+    nv_cd_rc=0
+    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.
     # The route differs too: agents follow the route line, and render is only right for managed files.

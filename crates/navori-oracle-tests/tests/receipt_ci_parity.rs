@@ -776,6 +776,82 @@ fn untrusted_paths_and_a_changed_quality_gate_are_refused() {
     assert_eq!(out.exit, 0, "{}", out.text);
 }
 
+/// Moves `origin/main` one commit ahead of the branch's fork point, writing `files` there.
+fn advance_origin(t: &Tree, files: &[(&str, &str)]) {
+    let other = t.base.join("other");
+    let origin = t.base.join("origin.git");
+    git_in(
+        &t.base,
+        &[
+            "clone",
+            "-q",
+            &origin.to_string_lossy(),
+            &other.to_string_lossy(),
+        ],
+    );
+    for (name, content) in files {
+        fs::write(other.join(name), content).expect("write");
+    }
+    git_in(&other, &["add", "-A"]);
+    git_in(&other, &["commit", "-q", "-m", "advance"]);
+    git_in(&other, &["push", "-q", "origin", "main"]);
+    t.git(&["fetch", "-q", "origin"]);
+}
+
+// Divergence: base-advance-neutral
+#[test]
+fn a_neutral_base_advance_keeps_the_ci_verdict() {
+    // The target gained files the branch never touched, one of them an untrusted path: the branch
+    // is judged from its fork point, so neither is blamed on it.
+    let neutral = signed_branch(&plain_ci(), &[]);
+    advance_origin(
+        &neutral,
+        &[("d.txt", "dev\n"), ("package.json", "{\"dev\":1}\n")],
+    );
+    let theirs = ts(&neutral, &plain_ci(), &happy(&neutral), 0.0, 30_000.0).expect("TS verifies");
+    // The pinned TS refuses a branch behind its target already in its receipt check.
+    assert_eq!(
+        (status_of(&theirs).as_str(), theirs.exit),
+        ("no-evidence", 2),
+        "{}",
+        theirs.text
+    );
+    assert!(
+        theirs.text.contains("branch is behind origin/main"),
+        "{}",
+        theirs.text
+    );
+    let ours = rust(&neutral, &plain_ci(), &happy(&neutral), 0.0, 30_000.0).expect("native");
+    if support::declared("base-advance-neutral") {
+        assert_eq!(
+            (status_of(&ours).as_str(), ours.exit),
+            ("ok", 0),
+            "{}",
+            ours.text
+        );
+    } else {
+        assert_eq!(ours, theirs);
+    }
+
+    // An advance that touched a file of the branch, or a lockfile, is not neutral.
+    for files in [&[("a.txt", "dev edit\n")][..], &[("bun.lock", "lock2\n")]] {
+        let t = signed_branch(&plain_ci(), &[]);
+        advance_origin(&t, files);
+        let ours = rust(&t, &plain_ci(), &happy(&t), 0.0, 30_000.0).expect("native");
+        assert_eq!(
+            (status_of(&ours).as_str(), ours.exit),
+            ("no-evidence", 2),
+            "{files:?}: {}",
+            ours.text
+        );
+        assert!(
+            ours.text.contains("behind origin/main") || ours.text.contains("not an ancestor"),
+            "{files:?}: {}",
+            ours.text
+        );
+    }
+}
+
 #[test]
 fn changed_hook_paths_run_the_hooks_command() {
     let passing = signed_branch(&plain_ci(), &[("hooks/a.sh", "x")]);

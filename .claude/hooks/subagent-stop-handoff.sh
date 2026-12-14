@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:0a16b130b38e60cb5fbc78e038b34e3b7650a6375505f111a889e3d17e91eefa impl=sha256:5d37bc5b0bf162c7e583090772b14b30f7c14925f0047cdeab46238ca4968624
+# navori:native-hook v=1 file=sha256:2881a5afa3b57918ff9e8722d32630977c8ebd7d1f7ecccd17f9fd0985e1d24a impl=sha256:b37ef4277e6b28d6704800d6e17e31219d20de459ff2305f560c97871b942616
 # navori:managed start id="subagent-stop-handoff-base" hash="c44dcf4a" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start

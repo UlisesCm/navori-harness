@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:5f2e0391fe3b4709bb5ddfbf730052bfba8363918030a1ad8f3a45e0be99c16c impl=sha256:1c3ed4ea25d81f2962eaf6e8b2d801f1a5b0c5ec45ab92f72fe9ae935a9972ac
-# navori:managed start id="subagent-no-background-base" hash="053cbece" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:59f76083950725b6eab7c7b109fc1149155ebb5f64ee31d197f32920768503ba impl=sha256:7b3def0067078ebd4a342e7ba241bb1cad135f632e56ce1964bc74b5bec8e976
+# navori:managed start id="subagent-no-background-base" hash="a9ba82fd" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -398,9 +398,8 @@ navori_inert_skeleton() {
 #     command is scanned WHOLE, exactly as before #462.
 #     ANY OTHER RUNNER ESCAPES, and that is the accepted trade, not an oversight:
 #     `npx tsx f`, `lua f`, `make -f f`, `find … -exec bash {} \;`, a runner
-#     reached through a shell function or an alias, and one named by a BRACED
-#     variable (`${SH} f` — the wrapper normalization collapses `{` to a space,
-#     so it reaches the tell as `$ SH`; the plain `$SHELL f` IS caught). A word
+#     reached through a shell function or an alias (a variable or a substitution
+#     in command position, braced or not, IS caught). A word
 #     split by escapes (`b\ash f`) escapes too, as it already does the rules in
 #     the pre-#462 guard. A denylist is never complete;
 #     widening it is cheap per entry, but each entry ALSO drags a legitimate
@@ -578,6 +577,7 @@ fi
 # of the invocation (`git commit -m "" --no-verify` is still a skip-flag), and
 # `--body-file` is untouched: `([[:space:]]+|=)` can't match its `-`.
 _hd_flags='-m|--message|--body|--title|--description|--notes'
+_hd_raw="$skeleton"
 skeleton=$(printf '%s' "$skeleton" | sed -E \
   -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
   -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
@@ -594,15 +594,13 @@ _hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
 _hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
 _hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
 _hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
-_hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript"
-_hd_exec='(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*'
+_hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
+# Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
+_hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
+_hd_exec="${_hd_exec}([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
 _hd_exec="${_hd_exec}(${_hd_pre})*"
-# `\$[A-Za-z_]` covers a runner named by a plain VARIABLE (`$SHELL x`). The
-# BRACED form (`${SH} x`) is NOT covered and is one of the declared escapes: the
-# same wrapper normalization that puts `{ bash x; }` back in command position
-# collapses `{` to a space, so `${SH}` reaches the tell as `$ SH`. Catching it
-# would mean teaching that normalization about `$`-prefixed braces — a change to
-# a security-sensitive transform, worth its own unit.
+# `\$[A-Za-z_]` covers a runner named by a plain VARIABLE (`$SHELL x`); the BRACED
+# form (`${SH} x`) is caught by the substitution marker the tell prepends.
 # Why catching the plain form is safe: a variable in command position is never a
 # legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
 # stays complete — which is what the denylist trade-off rests on (#462).
@@ -614,16 +612,34 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # command position. Unquoting is safe HERE and not below: its only effect is
 # deciding whether to fall back to the whole command, i.e. to the pre-#462
 # behaviour — it never reaches the rules, so a quoted skip-flag is untouched.
-if [ "$_hd_whole" = 1 ] || printf '%s' "$skeleton" | sed -E \
+# A substitution where the command goes runs whatever it prints (`$(echo bash) <<EOF`,
+# `${SH} x`). `$(`, `${` and a backtick become a marker WORD plus a space, and the marker is an
+# interpreter of `_hd_run`, so it gets the same prefix coverage as a literal `bash`. The space is
+# load-bearing: glued to the next word the marker is one word and never matches. One in
+# ARGUMENT position (`cat >> "$(pwd)/f"`) matches nothing, as `cat` is the command word. Known
+# over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
+# the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
+_hd_tell=0
+if printf '%s' "$skeleton" | sed -E \
+  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
   -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
   -e "s/\\\\([A-Za-z])/ \1/g" \
   -e "s/[(){}]/ /g" \
   -e "s/'([^']*)'/\1/g" \
   -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+  _hd_tell=1
+fi
+if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
   live="$cmd"
 else
   live="$skeleton"
 fi
+# Rule 6d reads `live` exactly as before #2009. Only when its quoting walk cannot parse it (an
+# apostrophe in an inert heredoc body that `live` holds because of a `$(`) AND nothing runs (the
+# tell: no body is what an interpreter executes) does it retry once on the raw skeleton, bodies
+# elided. `_hd_copy_retry` says whether that retry may happen at all.
+live_copy="$_hd_raw"
+_hd_copy_retry=$((1 - _hd_tell))
 }
 
 navori_inert_segments() {
