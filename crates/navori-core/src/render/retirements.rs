@@ -1626,6 +1626,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
     fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {

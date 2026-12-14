@@ -895,6 +895,7 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]
 
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
     use std::path::PathBuf;
     use std::process::Command;
@@ -1120,6 +1121,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_request_file_has_the_ts_shape() {
         let dir = repo();
@@ -1233,6 +1235,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlinks_in_the_checkout_state_or_body_are_refused() {
         // A symlinked checkout path.
@@ -1298,6 +1301,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_claim_is_never_followed() {
         let dir = repo();
@@ -1519,6 +1523,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hung_git_is_killed_at_the_deadline() {
         let dir = repo();

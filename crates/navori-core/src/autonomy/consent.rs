@@ -705,6 +705,7 @@ mod tests {
         assert!(matches!(prepare(&w.repo), Err(PrepareError::NoOrigin)));
     }
 
+    #[cfg(unix)]
     #[test]
     fn autonomy_consent_reconcile_deletes_and_a_failed_delete_stays_stale_with_an_error() {
         let w = world("delete");

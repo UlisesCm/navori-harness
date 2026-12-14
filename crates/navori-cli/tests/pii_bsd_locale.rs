@@ -1,6 +1,6 @@
 //! pii-egress-guard under the BSD locale: the lane was not measured there, so the hook yields to
 //! the shell before it reads a byte of stdin.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

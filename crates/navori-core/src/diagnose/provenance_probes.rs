@@ -237,8 +237,18 @@ pub fn describe_entrypoint(invoked: Option<&Path>) -> Entrypoint {
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::path::Path;
     use std::process::ExitStatus;
@@ -253,7 +263,9 @@ mod tests {
     /// Keeps `program args` of every call; every call succeeds.
     struct Calls(Mutex<Vec<String>>);
 
+    #[cfg(unix)]
     impl ProcessRunner for Calls {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             if let Ok(mut calls) = self.0.lock() {
                 calls.push(format!("{} {}", request.program, request.args.join(" ")));
@@ -273,6 +285,7 @@ mod tests {
         dir
     }
 
+    #[cfg(unix)]
     fn tool(dir: &Path, name: &str, mode: u32) {
         let path = dir.join(name);
         let _ = std::fs::write(&path, "#!/bin/sh\n");
@@ -280,6 +293,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_native_run_repeats_the_git_head_and_the_cli_probes_in_order() {
         let (first, second) = (dir("first"), dir("second"));
@@ -323,6 +337,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn a_cli_absent_from_path_is_missing() {
         let empty = dir("empty");
@@ -376,6 +391,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_entrypoint_is_hashed_from_the_file_it_resolved() {
         let root = dir("entry");

@@ -5,6 +5,7 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -400,6 +401,7 @@ fn ls_migrates_the_old_layout_before_listing() {
     assert!(w.root().join("Not_Kebab.json").exists());
 }
 
+#[cfg(unix)]
 #[test]
 fn ls_follows_a_symlinked_workspace_directory() {
     let w = World::new("ls-symlink");
@@ -412,6 +414,7 @@ fn ls_follows_a_symlinked_workspace_directory() {
 // ---------------------------------------------------------------------------------------------
 // add-repo
 
+#[cfg(unix)]
 #[test]
 fn add_repo_registers_the_canonical_path_in_the_pins_key_order() {
     let w = World::new("add-repo");
@@ -699,6 +702,7 @@ fn link_creates_the_workspace_and_registers_the_repo_then_is_idempotent() {
     assert_eq!(entries.len(), 1, "the lock is released");
 }
 
+#[cfg(unix)]
 #[test]
 fn link_updates_a_stale_path_and_follows_symlinks() {
     let w = World::new("link-path");
@@ -1284,6 +1288,7 @@ fn render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest() 
     assert_eq!(bad_before, bad_after, "an unplannable repo was written");
 }
 
+#[cfg(unix)]
 #[test]
 fn render_a_failed_write_is_that_repos_error_row_and_the_batch_continues() {
     use std::os::unix::fs::PermissionsExt;

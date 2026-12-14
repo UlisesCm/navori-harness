@@ -2,7 +2,7 @@
 //! refresh, the worker is this native binary (not the `navori` of `PATH`), launched with the private
 //! flag and the token written to `attempts.json`. It opens no sockets: its only network path is the
 //! `curl` of `PATH`, here a fake that records its argv and fails, so `latest.json` stays absent.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -86,7 +86,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo check --workspace --all-targets --locked 2> check.log
+          cargo check --workspace --all-targets --exclude navori-oracle-tests --locked 2> check.log
           status=$?
           errors=$(grep -c '^error' check.log)
           echo "windows cargo check: exit ${status}, ${errors} error lines"
@@ -96,7 +96,7 @@ jobs:
           # a regression on every PR. Then this becomes `exit "$status"` and `continue-on-error`
           # goes (solution_windows §5.6, last W-main step).
           exit 0
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --exclude navori-oracle-tests --locked -- -D warnings
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
           tool: cargo-nextest

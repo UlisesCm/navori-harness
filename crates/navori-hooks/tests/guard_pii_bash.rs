@@ -4,6 +4,7 @@
 //!
 //! The identifier never reaches the output of these tests: assertions name only the index of a
 //! case, and every identifier is the fictitious `dev.fixture@example.test` or a variation of it.
+#![cfg(unix)]
 
 use std::cell::Cell;
 use std::collections::BTreeMap;

@@ -405,6 +405,7 @@ mod tests {
         assert_eq!(count, 7, "{:?}", scan(&root, &all));
     }
 
+    #[cfg(unix)]
     #[test]
     fn conflict_markers_symlinks_are_not_followed() {
         let root = scratch("symlink");

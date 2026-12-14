@@ -950,6 +950,7 @@ mod tests {
             std::fs::read_to_string(self.repo.join("navori.config.json")).expect("config")
         }
 
+        #[cfg(unix)]
         /// Puts an executable `name` on the host's `PATH`.
         fn install(&self, name: &str) {
             let path = self.base.join("bin").join(name);
@@ -1006,6 +1007,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn the_post_install_of_an_installed_tool_needs_a_terminal() {
         let world = world("postinstall");
@@ -1037,6 +1039,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn skip_install_never_offers_the_post_install() {
         let mut world = world("skip-post");

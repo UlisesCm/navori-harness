@@ -2,6 +2,7 @@
 //! directory each. Verdicts are recorded and published with real git, two clones race for the
 //! branch, and the refusals (flag off, tokens between `master` and the leaf, no `--approved-by`,
 //! a refspec in `PLAN.md`) leave no `navori/acceptance` ref behind.
+#![cfg(unix)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 #![allow(
     clippy::disallowed_methods,

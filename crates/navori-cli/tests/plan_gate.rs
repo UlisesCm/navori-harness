@@ -2,7 +2,7 @@
 //! environment and a session log left in the repo's audit directory change nothing. Each case
 //! runs twice, with and without them, and must leave the same exit code, stdout, stderr and
 //! dispatch-marker state, without ever reaching the TS CLI (a stub that records its call).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

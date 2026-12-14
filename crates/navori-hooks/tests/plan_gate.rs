@@ -5,6 +5,7 @@
 //! output and state. The other-version `navori` is a shell script whose `plan gate` execs
 //! this test binary (`navori_helper`), which answers with the same core decision a TS CLI of
 //! that version would compute; `--version` prints the other version.
+#![cfg(unix)]
 
 use std::error::Error;
 use std::ffi::OsString;

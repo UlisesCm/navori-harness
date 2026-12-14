@@ -46,7 +46,7 @@
     "cutover:check": "node scripts/js/frozen-ts.mjs > /dev/null && bun scripts/js/cutover-check.mjs",
     "check:dup": "./node_modules/.bin/jscpd -r silent || (./node_modules/.bin/jscpd; exit 1)",
     "check:dup:baseline": "./node_modules/.bin/jscpd --update-baseline",
-    "check:ast": "./node_modules/.bin/ast-grep test --skip-snapshot-tests && ./node_modules/.bin/ast-grep scan",
+    "check:ast": "./node_modules/.bin/ast-grep test --skip-snapshot-tests && ./node_modules/.bin/ast-grep scan && node scripts/js/check-windows-gated.mjs",
     "prepare": "bun run hooks:install",
     "hooks:install": "node scripts/js/install-git-hooks.mjs",
     "render:apply": "cargo build -p navori-cli --locked && target/debug/navori-rust render --apply",

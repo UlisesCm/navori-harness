@@ -2311,8 +2311,17 @@ pub fn scan_git_hygiene(
 
 #[cfg(test)]
 mod tests {
+    #![cfg_attr(
+        not(unix),
+        allow(
+            unused_imports,
+            dead_code,
+            reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+        )
+    )]
     use super::*;
     use std::ffi::OsString;
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt as _;
     use std::process::ExitStatus;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2950,7 +2959,9 @@ mod tests {
     /// Answers `git -C <cwd> <args…>` from a table; anything else fails to start.
     struct FakeGit(Vec<(Vec<&'static str>, i32, &'static str)>);
 
+    #[cfg(unix)]
     impl ProcessRunner for FakeGit {
+        #[cfg(unix)]
         fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
             let args = request.args.get(2..).unwrap_or_default();
             self.0
@@ -2965,6 +2976,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn git_hygiene_reads_ignore_rules_and_the_index() -> Result<(), Unmodeled> {
         let t = Temp::new("hygiene");

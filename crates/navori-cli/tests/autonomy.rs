@@ -1,7 +1,7 @@
 //! `navori autonomy init|consent|status` (spec 0073, E1) on the built binary, with a local bare
 //! origin, a `gh` stub on `PATH` and, where a terminal is needed, a pseudo-terminal from
 //! `script(1)`.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

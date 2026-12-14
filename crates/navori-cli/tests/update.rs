@@ -6,7 +6,7 @@
 //! record their argv, directory and `NAVORI_UPDATE_REEXEC`. `refresh`
 //! without an install runs natively in this process (spec 0068), so those tests assert its output
 //! and what it left on disk.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

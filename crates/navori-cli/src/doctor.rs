@@ -2582,6 +2582,7 @@ mod tests {
     }
 
     // Covers: R73
+    #[cfg(unix)]
     #[test]
     fn the_hooks_section_prints_only_when_they_would_not_run_natively() {
         use std::os::unix::fs::PermissionsExt as _;

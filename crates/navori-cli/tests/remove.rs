@@ -1,6 +1,6 @@
 //! Native `remove` (spec 0058 T30, R48; spec 0067 M2): native with or without `--yes`; without
 //! it the run asks natively.
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

@@ -1,7 +1,7 @@
 //! Legacy-cut P4: the former delegation sites of gate, plan, handoff, doctor and receipt end in a
 //! native stop that names its cause. Each case checks the exit code, the message shape and that the
 //! working tree is byte-identical afterwards (an unmodeled stop writes nothing).
-
+#![cfg(unix)]
 #![allow(
     clippy::disallowed_methods,
     reason = "test fixtures mutate the filesystem directly"

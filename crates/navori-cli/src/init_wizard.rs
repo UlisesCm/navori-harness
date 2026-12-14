@@ -1709,6 +1709,7 @@ mod tests {
     }
 
     // Covers: R7. A link in the repo is unlinked, never followed: its target survives.
+    #[cfg(unix)]
     #[test]
     fn replace_unlinks_a_symlink_and_leaves_its_target() {
         let w = World::new();

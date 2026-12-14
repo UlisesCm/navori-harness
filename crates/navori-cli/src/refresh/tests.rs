@@ -1,11 +1,20 @@
 //! `refresh`'s flow over the injected `Ask` and `Sink`: report, question, writes and outcomes,
 //! and the guarantee that a delegation prints and writes nothing.
+#![cfg_attr(
+    not(unix),
+    allow(
+        unused_imports,
+        dead_code,
+        reason = "Unix-only tests are gated, so their helpers are unused on Windows"
+    )
+)]
 #![allow(clippy::expect_used, reason = "test assertions")]
 
 use super::*;
 use crate::prompt::Scripted;
 use navori_core::backup::local_now;
 use navori_core::render::command::{Apply, run_render};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 
 #[derive(Default)]
@@ -368,13 +377,16 @@ fn a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it
 struct ReadOnly(PathBuf);
 
 impl ReadOnly {
+    #[cfg(unix)]
     fn new(dir: PathBuf) -> Self {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("chmod");
         Self(dir)
     }
 }
 
+#[cfg(unix)]
 impl Drop for ReadOnly {
+    #[cfg(unix)]
     fn drop(&mut self) {
         let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
     }
@@ -396,6 +408,7 @@ fn registry_text(world: &World) -> String {
     std::fs::read_to_string(world.dir.join("home/.navori/registry.json")).expect("registry")
 }
 
+#[cfg(unix)]
 #[test]
 fn a_render_that_fails_after_the_config_write_keeps_the_config_and_exits_one() {
     let world = World::new("renderfail", CONFIG);

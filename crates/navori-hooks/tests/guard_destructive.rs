@@ -1,4 +1,5 @@
 //! Spec 0057 T28 (R11): the ported guard-destructive rules against the shell's recorded verdicts.
+#![cfg(unix)]
 
 use std::collections::BTreeMap;
 use std::error::Error;

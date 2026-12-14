@@ -382,6 +382,7 @@ mod tests {
         )
     }
 
+    #[cfg(unix)]
     #[test]
     fn foreign_files_ephemerals_and_symlinks_are_kept_byte_sorted() {
         let dir = fixture("keep");
@@ -419,6 +420,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_root_is_never_walked() {
         let dir = fixture("root-link");
@@ -465,6 +467,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_pi_symlink_keeps_its_generic_verdict_and_a_pi_script_is_judged_by_authorship() {
         let dir = fixture("pi-links");
@@ -537,6 +540,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symlinked_dir_is_not_swept() {
         let dir = fixture("sweep-link");
