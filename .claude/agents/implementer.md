@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash, mcp__codegraph__*, mcp__engram__mem_
 model: sonnet
 effort: medium
 maxTurns: 160
-maxWords: 2205
+maxWords: 2204
 ---
 
 <!-- navori:managed id="implementer-base" hash="817d613b" version="0.13.1" source="@navori/core" fmkeys="name,description,tools,model,effort,maxTurns,maxWords" -->
