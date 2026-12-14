@@ -5,6 +5,11 @@
 //! compare the line it appended to the evidence log with what the Rust side computes. Precedent:
 //! `tree_fingerprint_shell.rs`, which pins the hooks' shell function the same way.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

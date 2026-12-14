@@ -2,6 +2,11 @@
 //! [`fingerprint_tree`] (#1794): `bash-outcome-watch` records evidence with the shell function,
 //! and `plan update` validates it with this one, so both must name the same tree.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};

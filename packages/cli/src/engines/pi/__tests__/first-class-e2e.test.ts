@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
-import { FROZEN_CLI, RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
@@ -411,9 +411,8 @@ describe("Pi credential-free first-class cycle", () => {
       PI_CODING_AGENT_SESSION_DIR: join(agentDir, "sessions"),
       NAVORI_FAUX_SCRIPT: join(root, "script.json"),
       NAVORI_AUDITS_ROOT: join(root, "audits"),
-      // CUT ITEM: `navori-rust plan update` delegates an identified session (PI_SESSION_ID: the receipt
-      // and a child's plan update) to the TS (plan.rs `evidence_session`), so those calls reach the frozen CLI.
-      NAVORI_TS_CLI: FROZEN_CLI,
+      // Nothing delegates to the TS: a call that tried would reach this decoy and fail loudly.
+      NAVORI_TS_CLI: decoy,
     };
     const sh = (program: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
       spawnSync(program, args, {
@@ -985,7 +984,6 @@ describe("Pi credential-free first-class cycle", () => {
         join(cwd, "navori.config.json"),
         JSON.stringify({ ...config, engines: ["cursor"] }, null, 2),
       );
-      // CUT ITEM: the disable prune is not admitted natively; the binary delegates it to the frozen CLI.
       const pruned = navori(["render", "--apply", "--prune"]);
       expect(pruned.status, pruned.stderr + pruned.stdout).toBe(0);
       for (const owned of [".pi/navori.json", ".pi/extensions/navori.ts", ".pi/agents/scribe.md"]) {
