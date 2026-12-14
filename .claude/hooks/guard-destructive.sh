@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:122aebb1a5b09192efe15063b0edf1368c4aedb81380ab1c21106acc27186f4f impl=sha256:b318aeec0100f0a5a3f69f59b110d26de1379c6c677dd236c03d1ddf9c3d240c
-# navori:managed start id="guard-destructive-base" hash="07901599" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:7f6a4fdddc494a276a66517fc3eeaca8bee3d4f793c590330102dbfd1344d963 impl=sha256:216ad578a91b4cdde09f1858d2728208a2bf503140112b2d7f9d796ea353eee5
+# navori:managed start id="guard-destructive-base" hash="4cf3870c" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2795,8 +2795,17 @@ $cpd_form" ;;
     unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}([[:space:]]|\$)" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}([[:space:]]|\$)"; then
+  # A Windows project: the same file is also written C:\\proj\\x, //?/C:/proj/x, /c/proj//x or
+  # /c/proj/./x. Fold those spellings (\ to /, the //?/ prefix, // runs and /./) in the text matched
+  # here, like `fold_windows_spellings` in the Rust twin. A Unix project is matched as it is.
+  scan_6b=$scan
+  segments_6b=$segments
+  if [ -n "$cpd_drive" ]; then
+    scan_6b=$(printf '%s' "$scan" | sed -E -e 's#\\ ?#/#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    segments_6b=$(printf '%s' "$segments" | sed -E -e 's#\\ ?#/#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+  fi
+  if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}([[:space:]]|\$)" \
+    || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}([[:space:]]|\$)"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi

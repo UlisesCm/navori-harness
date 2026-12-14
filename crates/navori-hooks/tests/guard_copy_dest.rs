@@ -19,27 +19,33 @@ fn shell_verdicts(
     pwd: &str,
     lives: &[String],
 ) -> Result<Vec<CopyDest>, Box<dyn Error>> {
-    let partial = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packages/core/core-assets/hooks/_partials/copy-dest.sh");
+    // The partial, the root and the owned paths travel in the environment, never in argv: a Windows
+    // process would re-parse argv, and MSYS rewrites any argument that looks like a POSIX path.
+    let partial = navori_core::platform::paths::to_key(
+        &Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/_partials/copy-dest.sh"),
+    );
     let script = r#"
 payload_field() { printf '%s' "$NV_TEST_CWD"; }
-source "$1"
-nv_project_dir=$2
-nv_owned_paths=$3
+source "$NV_TEST_PARTIAL"
+nv_project_dir=$NV_TEST_ROOT
+nv_owned_paths=$NV_TEST_OWNED
 while IFS= read -r -d '' live; do
   navori_copy_dest_safe; echo $?
 done
 "#;
     let mut child = Command::new("bash")
-        .args(["-c", script, "copy-dest"])
-        .arg(&partial)
-        .args([root, OWNED])
+        .args(["-c", script])
+        .env("NV_TEST_PARTIAL", partial)
+        .env("NV_TEST_ROOT", root)
+        .env("NV_TEST_OWNED", OWNED)
         .env("NV_TEST_CWD", cwd)
         .env("PWD", pwd)
         // bash resets an inherited PWD that does not name its working directory.
         .current_dir(pwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
     let mut input = Vec::new();
     for live in lives {
@@ -48,6 +54,13 @@ done
     }
     child.stdin.take().ok_or("stdin")?.write_all(&input)?;
     let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "shell failed (root {root:?}, cwd {cwd:?}, pwd {pwd:?}): {}",
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
     let text = String::from_utf8(output.stdout)?;
     text.lines()
         .map(|line| match line {
@@ -258,7 +271,12 @@ fn copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands() 
             .iter()
             .zip(&expected)
             .filter(|(live, shell)| verdict(live, &inputs) != **shell)
-            .map(|(live, shell)| format!("{root}|{cwd}: shell {shell:?}: {live:?}"))
+            .map(|(live, shell)| {
+                format!(
+                    "{root}|{cwd}: shell {shell:?} rust {:?}: {live:?}",
+                    verdict(live, &inputs)
+                )
+            })
             .collect();
         assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
         for each in [CopyDest::Safe, CopyDest::ManagedRewrite, CopyDest::Unparsed] {

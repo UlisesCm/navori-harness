@@ -10,7 +10,8 @@ use navori_hooks::hooks::guard_destructive::search::segments;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
-const SED: [&str; 8] = ["-e", ":a", "-e", "$!N", "-e", r"s/\\\n/ /", "-e", "ta"];
+/// The sed script of the hook, in the shell text that runs it (single quotes keep its backslashes).
+const PIPELINE: &str = r#"sed -e :a -e '$!N' -e 's/\\\n/ /' -e ta -e P -e D | awk "$NV_AWK""#;
 
 /// The awk program text between `| awk '` and the closing `')` of the real script.
 fn awk_program() -> Result<String, Box<dyn Error>> {
@@ -22,24 +23,30 @@ fn awk_program() -> Result<String, Box<dyn Error>> {
     Ok(text[start..end].to_owned())
 }
 
-/// `printf '%s' cmd | sed ... | awk prog`, exactly as the script runs it.
+/// `printf '%s' cmd | sed ... | awk prog`, run by bash as the hook runs it: the awk program and the
+/// command travel in the environment and on stdin, never in argv, which a Windows C runtime would
+/// re-parse and mangle.
 fn shell_segments(program: &str, cmd: &str) -> Result<String, Box<dyn Error>> {
-    let mut sed = Command::new("sed")
-        .args(SED)
-        .args(["-e", "P", "-e", "D"])
+    let mut child = Command::new("bash")
+        .args(["-c", PIPELINE])
+        .env("NV_AWK", program)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
         .spawn()?;
-    let mut feed = sed.stdin.take().ok_or("sed stdin")?;
+    let mut feed = child.stdin.take().ok_or("bash stdin")?;
     let bytes = cmd.as_bytes().to_vec();
     let writer = std::thread::spawn(move || feed.write_all(&bytes));
-    let awk = Command::new("awk")
-        .arg(program)
-        .stdin(sed.stdout.take().ok_or("sed stdout")?)
-        .output()?;
+    let out = child.wait_with_output()?;
     writer.join().map_err(|_| "writer panicked")??;
-    sed.wait()?;
-    Ok(String::from_utf8(awk.stdout)?)
+    if !out.status.success() {
+        return Err(format!(
+            "shell pipeline failed for {cmd:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+        .into());
+    }
+    Ok(String::from_utf8(out.stdout)?)
 }
 
 fn assert_same(program: &str, cmd: &str) -> TestResult {

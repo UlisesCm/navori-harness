@@ -773,11 +773,26 @@ pub(super) fn evaluate(
                 .ere(&pattern)
                 .map_err(|e| format!("guard-destructive pattern: {e}"))
         };
+        // A Windows project: fold the backslash, the `//?/` prefix, `//` runs and `/./` in the text
+        // matched, as the shell does (`scan_6b`). A Unix project is matched as it is.
+        let windows_project = project_spellings(project).len() > 1;
+        let folded_scan;
+        let folded_segments;
+        let (scan_6b, segments_6b): (&str, &[String]) = if windows_project {
+            folded_scan = fold_windows_spellings(&scan);
+            folded_segments = segments
+                .iter()
+                .map(|segment| fold_windows_spellings(segment))
+                .collect::<Vec<_>>();
+            (&folded_scan, &folded_segments)
+        } else {
+            (&scan, &segments)
+        };
         if scan_has_redirect {
             let redirect = compile(format!(
                 r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}([[:space:]]|$)"
             ))?;
-            if any_line(&scan, &redirect) {
+            if any_line(scan_6b, &redirect) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
             }
         }
@@ -785,7 +800,7 @@ pub(super) fn evaluate(
             let tee = compile(format!(
                 r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}([[:space:]]|$)"
             ))?;
-            if any(&segments, &tee) {
+            if any(segments_6b, &tee) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
             }
         }
@@ -848,6 +863,31 @@ pub(super) fn evaluate(
         }
     }
     Ok(Outcome::Allow { copy_only, ask })
+}
+
+/// The text of a Windows project's rule 6b with its path spellings folded: the backslash to `/`, the
+/// `//?/` verbatim prefix dropped, runs of `/` collapsed and `/./` removed (the sed of `scan_6b`).
+fn fold_windows_spellings(text: &str) -> String {
+    let mut out = text
+        .replace("\\ ", "/")
+        .replace('\\', "/")
+        .replace("//?/", "");
+    loop {
+        let mut next = String::with_capacity(out.len());
+        let mut previous_slash = false;
+        for c in out.chars() {
+            if c == '/' && previous_slash {
+                continue;
+            }
+            previous_slash = c == '/';
+            next.push(c);
+        }
+        let next = next.replace("/./", "/");
+        if next == out {
+            return out;
+        }
+        out = next;
+    }
 }
 
 /// The ways a shell can spell the project directory (A10). A Unix path has one. A Windows drive
@@ -956,6 +996,47 @@ mod tests {
             shell.sort();
             rust.sort();
             assert_eq!(shell, rust, "{root}");
+        }
+    }
+
+    /// A10 (rule 6b): the sed that folds Windows spellings in the shell gives the same text as
+    /// `fold_windows_spellings`, by running the real `scan_6b=` line of the hook.
+    #[cfg(unix)]
+    #[test]
+    fn deny_parity_6b_fold_matches_the_shell_sed() {
+        let asset = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/core/core-assets/hooks/guard-destructive.sh");
+        let source = std::fs::read_to_string(asset).unwrap_or_default();
+        let Some(line) = source
+            .lines()
+            .find(|l| l.trim_start().starts_with("scan_6b=$(printf"))
+        else {
+            panic!("scan_6b line not found in the hook");
+        };
+        let script = format!(
+            "scan=\"$NV_IN\"\n{}\nprintf '%s' \"$scan_6b\"",
+            line.trim_start()
+        );
+        for input in [
+            r"echo x > C:\ proj\ CLAUDE.md",
+            "echo x > //?/C:/proj/CLAUDE.md",
+            "echo x > /c/proj//CLAUDE.md",
+            "echo x > /c/proj/./CLAUDE.md",
+            "echo x > /c/proj/././a//b/./CLAUDE.md",
+            "echo x > /plain/path/CLAUDE.md",
+        ] {
+            let Ok(output) = std::process::Command::new("bash")
+                .args(["-c", &script])
+                .env("NV_IN", input)
+                .output()
+            else {
+                panic!("bash runs");
+            };
+            assert_eq!(
+                String::from_utf8_lossy(&output.stdout),
+                fold_windows_spellings(input),
+                "{input}"
+            );
         }
     }
 

@@ -60,22 +60,20 @@ const FORMS: [Form; 5] = [
 fn cases() -> Vec<(String, bool, String)> {
     let mut out = Vec::new();
     for form in &FORMS {
-        // Quoted: an unquoted backslash is bash's own escape, never a path separator.
-        out.push((
-            form.root.to_owned(),
-            form.windows_host,
-            format!("cp /tmp/x '{}'", form.target),
-        ));
-        out.push((
-            form.root.to_owned(),
-            form.windows_host,
-            "cp /tmp/x .claude/hooks/guard.sh".to_owned(),
-        ));
-        out.push((
-            form.root.to_owned(),
-            form.windows_host,
-            "cp /tmp/x notes.txt".to_owned(),
-        ));
+        // Each root also runs on a Windows host (a fake `uname` printing MINGW64 on the shell's PATH).
+        for host in [form.windows_host, true] {
+            // Quoted: an unquoted backslash is bash's own escape, never a path separator.
+            for live in [
+                format!("cp /tmp/x '{}'", form.target),
+                "cp /tmp/x .claude/hooks/guard.sh".to_owned(),
+                "cp /tmp/x notes.txt".to_owned(),
+            ] {
+                let row = (form.root.to_owned(), host, live);
+                if !out.contains(&row) {
+                    out.push(row);
+                }
+            }
+        }
     }
     // A destination spelled differently from the root.
     for (root, host, target) in [
@@ -285,5 +283,67 @@ navori_copy_dest_safe; echo $?
                 "{root}: {live}"
             );
         }
+    }
+}
+
+/// Rule 6b of the real hook, run by bash: every spelling of a managed file under a Windows project
+/// is blocked (exit 2), and a path outside it is not.
+#[cfg(unix)]
+mod hook {
+    use std::io::Write;
+    use std::path::Path;
+    use std::process::{Command, Stdio};
+
+    fn exit_code(project: &str, command: &str) -> Option<i32> {
+        let hook =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/hooks/guard-destructive.sh");
+        // Whether jq exists is the host's business: without it the hook cannot read a payload.
+        let jq = Command::new("jq").arg("--version").output().ok()?;
+        if !jq.status.success() {
+            return None;
+        }
+        let payload = serde_json::json!({
+            "tool_name": "Bash",
+            "cwd": "/tmp",
+            "hook_event_name": "PreToolUse",
+            "tool_input": { "command": command },
+        });
+        let mut child = Command::new("bash")
+            .arg(&hook)
+            .env("CLAUDE_PROJECT_DIR", project)
+            .env("NAVORI_HOOK_IMPL", "shell")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .ok()?;
+        child
+            .stdin
+            .take()?
+            .write_all(payload.to_string().as_bytes())
+            .ok()?;
+        child.wait().ok()?.code()
+    }
+
+    #[test]
+    fn deny_parity_6b_blocks_every_spelling_of_a_managed_file_under_a_windows_project() {
+        for command in [
+            r"echo x > C:\\proj\\CLAUDE.md",
+            "echo x > //?/C:/proj/CLAUDE.md",
+            "echo x > /c/proj//CLAUDE.md",
+            "echo x > /c/proj/./CLAUDE.md",
+            "echo x > C:/proj/CLAUDE.md",
+            r"tee C:\\proj\\CLAUDE.md",
+            "echo x | tee /c/proj//CLAUDE.md",
+        ] {
+            let Some(code) = exit_code("C:/proj", command) else {
+                return;
+            };
+            assert_eq!(code, 2, "{command}");
+        }
+        let Some(code) = exit_code("C:/proj", "echo x > /c/other/CLAUDE.md") else {
+            return;
+        };
+        assert_eq!(code, 0, "a path outside the project is allowed");
     }
 }

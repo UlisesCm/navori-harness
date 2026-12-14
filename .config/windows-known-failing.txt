@@ -13,7 +13,6 @@ an_unborn_head_counts_as_zero_bytes # (a) fixture: expects the native hook verdi
 an_unobserved_native_lane_is_not_a_divergence_and_the_shell_still_answers # (a) fixture: shadow lane runs a shell script by Unix path
 autonomy::consent::tests::autonomy_consent_prepare_refuses_a_linked_worktree_and_bad_inputs # (a) fixture: expected path is Unix-joined, the result keeps the verbatim prefix
 codex::tests::codex_trust_monorepo_approves_every_workspace_hook # (a) fixture: codex trust test expects a Unix-style config path
-copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands # (a) fixture: runs the awk partial under Git for Windows awk, whose output differs from the Rust twin on generated cases
 diagnose::doctor_assets::tests::foreign_skill_index_reports_only_fully_dead_paths # (a) fixture: foreign skill index uses a symlink the test cannot create without Developer Mode
 diagnose::doctor_local::tests::hook_scripts_report_missing_and_non_executable # (a) fixture: expects a non-executable script; Windows has no execute bit (D1)
 diagnose::engine_evidence::tests::a_file_is_observed_as_verified_missing_or_not_a_file # (a) fixture: expects errno ENOTDIR, Windows reports another code for a file used as a directory
@@ -21,8 +20,6 @@ diagnose::verdict::tests::native_hooks_count_and_codex_health_flips_the_verdict 
 divergence_reports_code_stdout_and_stderr_independently # (a) fixture: shadow lane runs a shell script by Unix path
 doctor::json::tests::a_missing_directory_or_config_is_a_compact_body_with_exit_1 # (a) fixture: expected JSON holds a backslash path, the body prints the / key
 exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once # (a) fixture: shadow lane runs a shell script by Unix path
-generated_cases_match_the_shell_pipeline # (a) fixture: compares with Git for Windows sed/awk, whose backslash-newline output differs
-handwritten_cases_match_the_shell_pipeline # (a) fixture: compares with Git for Windows sed/awk, whose backslash-newline output differs
 hooks_de_sesion_en_su_modo # (a) fixture: golden of the session hooks runs the shell lane, which Windows defers to (D6)
 init_link_ls_and_render_work_end_to_end_on_a_scratch_home # (a) fixture: end-to-end workspace test builds Unix-joined paths
 intentional_early_stdin_close_preserves_every_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
