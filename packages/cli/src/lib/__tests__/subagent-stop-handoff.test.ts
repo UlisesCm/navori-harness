@@ -9,14 +9,11 @@ import {
   chmodSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import { interpolate } from "../render/interpolate.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import type { NavoriConfig } from "../config/schema.ts";
-import { renderHandoff } from "../handoff/render.ts";
 import { acrossShells } from "./helpers/shells.ts";
+import { RUST_BIN } from "../../__tests__/helpers/frozen-cli.ts";
+import { minimalConfig, renderedHook } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Compaction lane of `subagent-stop-handoff.sh` (spec 0039 R44, R70). The
@@ -24,7 +21,6 @@ import { acrossShells } from "./helpers/shells.ts";
  * interpolated with a config) and driven with a PostToolUse(Agent) payload plus
  * a fixture transcript.
  */
-const HOOKS_DIR = resolve(getCoreRoot(), "core-assets/hooks");
 const THRESHOLD = 1000;
 
 let dir: string;
@@ -57,13 +53,10 @@ function run(opts: {
   runs?: number;
   payload?: Record<string, unknown>;
 }): { text: string | undefined; context: string | undefined; second: string | undefined } {
-  const config = {
-    harness: opts.threshold === undefined ? undefined : { compactAdviceTokens: opts.threshold },
-  } as unknown as NavoriConfig;
-  const rendered = interpolate(
-    expandHookIncludes(readFileSync(join(HOOKS_DIR, "subagent-stop-handoff.sh"), "utf-8")),
-    config,
+  const config = minimalConfig(
+    opts.threshold === undefined ? {} : { harness: { compactAdviceTokens: opts.threshold } },
   );
+  const rendered = renderedHook(config, "subagent-stop-handoff.sh");
   const script = join(dir, "hook.sh");
   writeFileSync(script, rendered);
   chmodSync(script, 0o755);
@@ -87,6 +80,8 @@ function run(opts: {
         encoding: "utf-8",
         env: {
           ...process.env,
+          // Pins the hook's shell body (the form without the binary); see navori-hooks for native.
+          NAVORI_HOOK_IMPL: "shell",
           TMPDIR: tmp,
           PATH: `${nodeDir}:/usr/bin:/bin:${process.env.PATH ?? ""}`,
         },
@@ -168,8 +163,8 @@ describe("subagent-stop-handoff partial lane", () => {
   const fixture = JSON.parse(
     readFileSync(
       join(
-        getCoreRoot(),
-        "../cli/src/lib/__tests__/fixtures/claude-live-2.1.287/probe2-agent-posttooluse-foreground-partial.json",
+        import.meta.dirname,
+        "fixtures/claude-live-2.1.287/probe2-agent-posttooluse-foreground-partial.json",
       ),
       "utf-8",
     ),
@@ -235,12 +230,7 @@ describe("subagent-stop-handoff scribe status line", () => {
     mkdirSync(handoffs, { recursive: true });
     writeFileSync(
       join(dir, "navori.config.json"),
-      JSON.stringify({
-        name: "demo",
-        engines: ["claude"],
-        preset: "custom",
-        harness: { scribeOwnsMarkdown: true },
-      }),
+      JSON.stringify(minimalConfig({ name: "demo", harness: { scribeOwnsMarkdown: true } })),
     );
     writeFileSync(join(handoffs, "impl_demo.json"), JSON.stringify(implJson));
     return handoffs;
@@ -249,7 +239,10 @@ describe("subagent-stop-handoff scribe status line", () => {
   // Covers: #1554
   it("does not flag the handoff written by the real `handoff render`", () => {
     const handoffs = seed();
-    expect(renderHandoff({ cwd: dir, feature: "demo" }).status).toBe("ok");
+    const rendered = spawnSync(RUST_BIN, ["handoff", "render", "demo", "--cwd", dir], {
+      encoding: "utf-8",
+    });
+    expect(rendered.status, rendered.stderr).toBe(0);
     expect(readFileSync(join(handoffs, "impl_demo.md"), "utf-8")).toContain("- Status: DONE");
     const result = run({ transcript: "", subagentType: "scribe" });
     expect(result.text ?? "").not.toContain("incompletos");

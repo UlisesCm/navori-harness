@@ -16,8 +16,7 @@ import {
 /** Backslash continuation and quote-stripping of `sh -c`/`eval` payloads are parsed by the shell (#391). */
 const CONTINUATION_SENSITIVE =
   "backslash-newline continuation and nested quote handling are shell-specific";
-import { buildClaudeSettings, claudeHookCommand } from "../build-settings.ts";
-import type { NavoriConfig } from "../../../lib/config/config.ts";
+import { hookRegistration, minimalConfig } from "../../../__tests__/helpers/rust-render.ts";
 
 const runsBash = process.platform !== "win32";
 const hookPath = (() => {
@@ -442,40 +441,17 @@ describe.runIf(runsBash)("master-accept-confirm.sh", () => {
   });
 });
 
-const base = {
-  name: "master-accept-demo",
-  engines: ["claude"],
-  preset: "custom",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-} as unknown as NavoriConfig;
-
 describe("master-accept-confirm wiring", () => {
   // Covers: R62
   it("registers the hook only with masterPlan enabled", () => {
-    const hookCommands = (settings: Record<string, unknown>): string[] => {
-      const hooks = settings.hooks as {
-        PreToolUse?: Array<{ hooks: Array<{ command: string }> }>;
-      };
-      return (hooks.PreToolUse ?? []).flatMap((entry) => entry.hooks.map((hook) => hook.command));
-    };
-
-    const enabled = buildClaudeSettings(
-      { ...base, harness: { masterPlan: true } } as NavoriConfig,
-      [],
-    );
-    const disabled = buildClaudeSettings(
-      { ...base, harness: { masterPlan: false } } as NavoriConfig,
-      [],
-    );
-
-    expect(hookCommands(enabled)).toContain(
-      claudeHookCommand("PreToolUse", ".claude/hooks/master-accept-confirm.sh"),
-    );
-    expect(hookCommands(disabled)).not.toContain(
-      claudeHookCommand("PreToolUse", ".claude/hooks/master-accept-confirm.sh"),
-    );
+    const registered = (masterPlan: boolean) =>
+      hookRegistration(
+        minimalConfig({ harness: { masterPlan } }),
+        "PreToolUse",
+        "master-accept-confirm.sh",
+      );
+    expect(registered(true)?.installed).toBe(true);
+    expect(registered(false)).toBeUndefined();
   });
 });
 

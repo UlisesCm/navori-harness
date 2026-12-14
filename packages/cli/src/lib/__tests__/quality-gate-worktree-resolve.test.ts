@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { chmodSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
 import { cleanupTempDirs, git, mkTemp } from "./helpers/tmp-git.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { interpolate } from "../render/interpolate.ts";
-import { expandHookIncludes } from "../render/hook-includes.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import { minimalConfig, renderedHook } from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
 
 /** Real `git worktree` state the verdict corpus cannot reproduce; the hook resolves the tree from shell path expansion. */
@@ -30,7 +27,11 @@ const WORKTREE_SENSITIVE = {
 
 const runsBash = process.platform !== "win32";
 const BASE_PATH = "/usr/bin:/bin";
-const HOOK_SRC = resolve(getCoreRoot(), "core-assets/hooks/quality-gate-pre-commit.sh");
+/** The pre-commit gate `navori-rust render` installs, with a gate that prints the tree it ran in. */
+const HOOK_BODY = renderedHook(
+  minimalConfig({ qualityGate: { fast: "cat tree.txt", full: "cat tree.txt" } }),
+  "quality-gate-pre-commit.sh",
+);
 
 afterEach(cleanupTempDirs);
 
@@ -59,16 +60,8 @@ function setup(): Fixture {
   git(main, "worktree", "add", "-q", "-b", "feature", worktree, "main");
   writeFileSync(join(worktree, "tree.txt"), "worktree\n");
 
-  const config = {
-    branchBase: "main",
-    preset: "custom",
-    qualityGate: { fast: "cat tree.txt" },
-  } as unknown as NavoriConfig;
-  const raw = interpolate(expandHookIncludes(readFileSync(HOOK_SRC, "utf-8")), config, {
-    extraVars: {},
-  });
   const hook = join(mkTemp("navori-qgwt-hook-"), "hook.sh");
-  writeFileSync(hook, raw);
+  writeFileSync(hook, HOOK_BODY);
   chmodSync(hook, 0o755);
   return { main, worktree, foreign, hook };
 }

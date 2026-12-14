@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -18,15 +19,11 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { ENGINE_CAPABILITIES } from "../../shared/engine-capabilities.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_PARITY, piParityKey } from "../../shared/pi-parity.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { load as loadExtension } from "./fixtures/load-extension.ts";
-import { extendWithOrchestratorBlocks, rolePluginProse } from "../plugin-projection.ts";
-import { loadEnabledPlugins, type LoadedPlugin } from "../../../lib/config/plugins.ts";
-import { PI_EXTENSION_SOURCE, renderPiExtensionSource } from "../extension-source.ts";
-import { piKnowledgeGrants } from "../knowledge-tools.ts";
+import { piDocsRuntimeAdmissions } from "./helpers/pi-docs.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+import { piWritten } from "./helpers/pi-run.ts";
 
 interface Tool {
   execute: (
@@ -47,6 +44,38 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** A fresh scratch directory, removed after the case. */
+function scratchDir(label: string): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), `navori-pi-${label}-`)));
+  dirs.push(dir);
+  return dir;
+}
+
+/** The Pi-only config the cases render, with `plugins` and any other top-level field on top. */
+const piConfig = (
+  plugins: Record<string, { enabled: boolean }>,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> =>
+  minimalConfig({
+    name: "pi-plugins",
+    engines: ["pi"],
+    qualityGate: { fast: "bun test", full: "bun test" },
+    plugins,
+    ...extra,
+  });
+
+/** Runs `render` with Pi's agent directory (where its global MCP config lives) pointed at `agentDir`. */
+function withAgentDir<T>(agentDir: string, render: () => T): T {
+  const previous = process.env.PI_CODING_AGENT_DIR;
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    return render();
+  } finally {
+    if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = previous;
+  }
+}
+
 /** A child process stand-in that only exposes what the extension touches. */
 class FakeChild extends EventEmitter {
   readonly pid = 1;
@@ -57,7 +86,7 @@ class FakeChild extends EventEmitter {
 }
 
 /** Loads the rendered extension against stubs: no Pi, no MCP server, no credentials. */
-function load(source: string = PI_EXTENSION_SOURCE): {
+function load(source: string): {
   tool: Tool;
   children: Spawned[];
 } {
@@ -121,42 +150,38 @@ function run(tool: Tool, dir: string, role: string): ReturnType<Tool["execute"]>
   );
 }
 
+/** The warning Pi's render gives for an MCP server of a plugin that Pi's MCP config does not hold. */
+const NOT_CONFIGURED =
+  "Pi MCP server engram (plugin engram) is not configured in Pi's MCP config. Register it with: pi mcp add engram [-l] -- <command> <args...> (add --env KEY=<value> if it needs credentials). Navori does not write Pi MCP config.";
+
 describe("Pi MCP in children", () => {
   // Covers: R10
   it("native MCP role grants include indirect access", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-plugins-"));
-    dirs.push(dir);
-    const agentDir = mkdtempSync(join(tmpdir(), "navori-pi-plugins-home-"));
-    dirs.push(agentDir);
-    mkdirSync(join(dir, ".pi"));
+    const dir = scratchDir("plugins");
+    const agentDir = scratchDir("plugins-home");
     const fixtures = new Map<string, string>([
       [join(dir, ".pi/mcp.json"), '{"mcpServers":{"project":{"command":"fixture"}}}\n'],
       [join(dir, ".pi/auth.json"), '{"fake":"project-auth-sentinel"}\n'],
       [join(agentDir, "mcp.json"), '{"mcpServers":{"parent":{"command":"personal"}}}\n'],
       [join(agentDir, "auth.json"), '{"fake":"global-auth-sentinel"}\n'],
     ]);
-    for (const [path, content] of fixtures) writeFileSync(path, content);
+    for (const [path, content] of fixtures) {
+      if (path.startsWith(agentDir)) writeFileSync(path, content);
+    }
 
     // An enabled MCP plugin injecting prose into Pi roles is diagnosed at render time unless knowledge tools cover it.
-    const config = NavoriConfigSchema.parse({
-      name: "pi-plugins",
-      preset: "custom",
-      engines: ["pi"],
-      branchBase: "main",
-      qualityGate: { fast: "bun test", full: "bun test" },
-      plugins: { engram: { enabled: true } },
-    });
-    const { warnings } = renderPiEngine(dir, config);
-    // The roles engram reaches are covered by the navori read-only knowledge tools: no diagnostic.
-    for (const role of ["implementer", "reviewer", "auditor"]) {
-      expect(warnings.some((w) => w.includes(`Pi role ${role} needs MCP tools`))).toBe(false);
-    }
-    const knowledge = piKnowledgeGrants(loadEnabledPlugins(config.plugins).loaded);
-    // The orchestrator is not a Pi child role: no false diagnostic for it.
-    expect(warnings.some((w) => w.includes("Pi role orchestrator"))).toBe(false);
+    const harness = withAgentDir(agentDir, () =>
+      renderInto(dir, piConfig({ engram: { enabled: true } }), {
+        ".pi/mcp.json": fixtures.get(join(dir, ".pi/mcp.json"))!,
+        ".pi/auth.json": fixtures.get(join(dir, ".pi/auth.json"))!,
+      }),
+    );
+    // The roles engram reaches are covered by the navori read-only knowledge tools: no diagnostic
+    // for them, and the orchestrator is not a Pi child role: no false diagnostic for it either.
+    expect(harness.warnings).toEqual([NOT_CONFIGURED]);
 
     // Every child carries --no-mcp, allowlisted or not: --tools alone does not remove MCP.
-    const { tool, children } = load(renderPiExtensionSource(["engram"], knowledge));
+    const { tool, children } = load(harness.read(".pi/extensions/navori.ts"));
     for (const role of ["scout", "implementer", "reviewer"]) {
       const pending = run(tool, dir, role);
       await vi.waitFor(() => expect(children.length).toBeGreaterThan(0));
@@ -193,11 +218,9 @@ describe("Pi MCP in children", () => {
 
     // User MCP config and credentials stay byte-for-byte; the grant stays deferred with a reason.
     for (const [file, content] of fixtures) expect(readFileSync(file, "utf8")).toBe(content);
-    const grants = ENGINE_CAPABILITIES.pi.runtimeAdmissions?.find(
-      (row) => row.capability === "child-mcp-grants",
-    );
+    const grants = piDocsRuntimeAdmissions().find((row) => row.id === "child-mcp-grants");
     expect(grants).toMatchObject({ decision: "deferred" });
-    expect(grants?.probe).toMatch(/connects every enabled MCP server/);
+    expect(grants?.text).toMatch(/connects every enabled MCP server/);
   });
 });
 
@@ -208,43 +231,26 @@ describe("Pi MCP server diagnosis", () => {
   function diagnose(
     globalJson?: string,
     projectJson?: string,
-  ): { warnings: string[]; files: string[] } {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-mcp-"));
-    const agentDir = mkdtempSync(join(tmpdir(), "navori-pi-mcp-home-"));
-    dirs.push(dir, agentDir);
-    mkdirSync(join(dir, ".pi"));
-    const files: string[] = [];
+  ): { warnings: string[]; agentDir: string } {
+    const dir = scratchDir("mcp");
+    const agentDir = scratchDir("mcp-home");
     if (globalJson !== undefined) writeFileSync(join(agentDir, "mcp.json"), globalJson);
-    if (projectJson !== undefined) writeFileSync(join(dir, ".pi/mcp.json"), projectJson);
-    for (const f of [join(agentDir, "mcp.json"), join(dir, ".pi/mcp.json")]) {
-      try {
-        files.push(readFileSync(f, "utf8"));
-      } catch {
-        files.push("");
-      }
-    }
-    const previous = process.env.PI_CODING_AGENT_DIR;
-    process.env.PI_CODING_AGENT_DIR = agentDir;
-    try {
-      const { warnings } = renderPiEngine(
+    const harness = withAgentDir(agentDir, () =>
+      renderInto(
         dir,
-        NavoriConfigSchema.parse({
-          name: "pi-mcp",
-          preset: "custom",
-          engines: ["pi"],
-          branchBase: "main",
-          qualityGate: { fast: "bun test", full: "bun test" },
-          plugins: { engram: { enabled: true } },
-        }),
-      );
-      const mcp = warnings.filter((w) => /Pi MCP server|Could not read/.test(w));
-      // The files are never rewritten.
-      expect(files).toEqual([globalJson ?? "", projectJson ?? ""]);
-      return { warnings: mcp, files };
-    } finally {
-      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
-      else process.env.PI_CODING_AGENT_DIR = previous;
-    }
+        piConfig({ engram: { enabled: true } }),
+        projectJson === undefined ? {} : { ".pi/mcp.json": projectJson },
+      ),
+    );
+    const files = [join(agentDir, "mcp.json"), join(dir, ".pi/mcp.json")].map((f) =>
+      existsSync(f) ? readFileSync(f, "utf8") : "",
+    );
+    // The files are never rewritten.
+    expect(files).toEqual([globalJson ?? "", projectJson ?? ""]);
+    return {
+      warnings: harness.warnings.filter((w) => /Pi MCP server|Could not read/.test(w)),
+      agentDir,
+    };
   }
 
   // Covers: R13
@@ -252,10 +258,7 @@ describe("Pi MCP server diagnosis", () => {
     const { warnings } = diagnose(
       `{"mcpServers":{"other":{"command":"x","env":{"TOKEN":"${SECRET}"}}}}`,
     );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/engram.*not configured.*pi mcp add engram \[-l\] -- <command>/);
-    expect(warnings[0]).not.toContain(SECRET);
-    expect(warnings[0]).not.toContain("other");
+    expect(warnings).toEqual([NOT_CONFIGURED]);
   });
 
   // Covers: R13
@@ -271,24 +274,26 @@ describe("Pi MCP server diagnosis", () => {
     const { warnings } = diagnose(
       `{"mcpServers":{"engram":{"command":"x","enabled":false,"env":{"T":"${SECRET}"}}}}`,
     );
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/is disabled.*pi mcp add engram/);
-    expect(warnings[0]).not.toContain(SECRET);
+    expect(warnings).toEqual([
+      "Pi MCP server engram (plugin engram) is disabled in Pi's MCP config. Register it with: pi mcp add engram [-l] -- <command> <args...> (add --env KEY=<value> if it needs credentials). Navori does not write Pi MCP config.",
+    ]);
   });
 
   // Covers: R13
   it("a server only in the project file is effective only if trusted", () => {
     const { warnings } = diagnose(undefined, '{"mcpServers":{"engram":{"command":"x"}}}');
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toMatch(/only in \.pi\/mcp\.json.*\/trust/);
+    expect(warnings).toEqual([
+      "Pi MCP server engram (plugin engram) is configured only in .pi/mcp.json: it takes effect only if you trust the project (/trust).",
+    ]);
   });
 
   // Covers: R13
   it("malformed json is handled without a crash or echo", () => {
-    const { warnings } = diagnose(`{"mcpServers": {"engram": ${SECRET} oops`);
-    expect(warnings.some((w) => /Could not read .*mcp\.json; check its JSON\./.test(w))).toBe(true);
-    expect(warnings.join("\n")).not.toContain(SECRET);
-    expect(warnings.some((w) => w.includes("pi mcp add engram"))).toBe(true);
+    const { warnings, agentDir } = diagnose(`{"mcpServers": {"engram": ${SECRET} oops`);
+    expect(warnings).toEqual([
+      `Could not read ${join(agentDir, "mcp.json")}; check its JSON.`,
+      NOT_CONFIGURED,
+    ]);
   });
 });
 
@@ -302,9 +307,8 @@ describe("Pi MCP check at session start", () => {
     throwOnTrust?: boolean;
     child?: boolean;
   }): Promise<string[]> {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-mcp-rt-"));
-    const agentDir = mkdtempSync(join(tmpdir(), "navori-pi-mcp-rt-home-"));
-    dirs.push(dir, agentDir);
+    const dir = scratchDir("mcp-rt");
+    const agentDir = scratchDir("mcp-rt-home");
     mkdirSync(join(dir, ".pi"));
     if (opts.projectJson !== undefined) writeFileSync(join(dir, ".pi/mcp.json"), opts.projectJson);
     const handlers: Array<(event: unknown, ctx: unknown) => Promise<void> | void> = [];
@@ -345,7 +349,7 @@ describe("Pi MCP check at session start", () => {
       clearTimeout,
     };
     runInNewContext(
-      stripTypeScriptTypes(renderPiExtensionSource(["engram"]))
+      stripTypeScriptTypes(renderedPiExtension({ plugins: { engram: { enabled: true } } }))
         .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
         .replace("export default function", "exports.default = function"),
       sandbox,
@@ -373,9 +377,9 @@ describe("Pi MCP check at session start", () => {
     const project = '{"mcpServers":{"engram":{"command":"x","env":{"T":"' + SECRET + '"}}}}';
     const notices = await sessionStart({ projectJson: project, trusted: false });
     const mcp = notices.filter((n) => /Pi MCP server/.test(n));
-    expect(mcp).toHaveLength(1);
-    expect(mcp[0]).toMatch(/engram.*only in \.pi\/mcp\.json.*not effective.*\/trust/);
-    expect(mcp[0]).not.toContain(SECRET);
+    expect(mcp).toEqual([
+      "Pi MCP server engram is configured only in .pi/mcp.json and is not effective: the project is not trusted (/trust).",
+    ]);
     // Trusted projects and children stay silent.
     expect(await sessionStart({ projectJson: project, trusted: true })).toEqual([]);
     expect(await sessionStart({ projectJson: project, trusted: false, child: true })).toEqual([]);
@@ -394,108 +398,93 @@ describe("Pi MCP check at session start", () => {
 });
 
 describe("Pi plugin projection", () => {
-  const GUARD = {
-    script: "guard-destructive",
-    on: "tool_call",
-    tools: ["bash"],
-    scope: "all",
-    class: "enforced",
-    interactive: true,
-    timeoutMs: 30_000,
-  } as const;
-
-  /** A project directory plus the config for the given engines and plugin switches. */
-  function project(engines: string[], plugins: Record<string, { enabled: boolean }>) {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-plugins-"));
-    dirs.push(dir);
-    const config = NavoriConfigSchema.parse({
-      name: "pi-plugins",
-      preset: "custom",
-      engines,
-      branchBase: "main",
-      qualityGate: { fast: "bun test", full: "bun test" },
-      plugins,
-    });
-    return { dir, config };
+  /** A project directory rendered for the given engines and plugin switches. */
+  function render(engines: string[], plugins: Record<string, { enabled: boolean }>) {
+    const dir = scratchDir("plugins");
+    const harness = renderInto(dir, piConfig(plugins, { engines }));
+    return { dir, harness };
   }
   const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), "utf8");
-  /** Stands in for the harness render, which owns the `publish` skill file the plugin sub-blocks extend. */
-  const seedPublishSkill = (dir: string): void => {
-    mkdirSync(join(dir, ".agents/skills/publish"), { recursive: true });
-    writeFileSync(join(dir, ".agents/skills/publish/SKILL.md"), "# Publish\n");
-  };
-  const hookPaths = (dir: string): string[] =>
-    (JSON.parse(read(dir, ".pi/navori.json")) as { hooks: Array<{ path: string }> }).hooks.map(
-      (hook) => hook.path,
-    );
+  interface ManifestHook {
+    script: string;
+    path: string;
+    on: string;
+    tools?: string[];
+    scope: string;
+    class: string;
+    interactive: boolean;
+    timeoutMs: number;
+  }
+  const hooks = (dir: string): ManifestHook[] =>
+    (JSON.parse(read(dir, ".pi/navori.json")) as { hooks: ManifestHook[] }).hooks;
+  /** The role file's `tools:` entries. */
+  const roleTools = (dir: string, role: string): string[] =>
+    JSON.parse(/^tools: (\[.*\])$/m.exec(read(dir, `.pi/agents/${role}.md`))![1]!) as string[];
+  const GH_COMMENTS = "GitHub comments and reviews (`gh`)";
 
   // Covers: R12
   it("plugin skills and prose projected since codex absent", () => {
-    const { dir, config } = project(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
-    seedPublishSkill(dir);
-    renderPiEngine(dir, config, { hookBindings: [GUARD] });
+    const { dir } = render(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
     // The comment contract extends the `publish` skill (the publisher role is retired, spec 0075 R9).
-    expect(read(dir, ".agents/skills/publish/SKILL.md")).toContain(
-      "GitHub comments and reviews (`gh`)",
-    );
+    expect(read(dir, ".agents/skills/publish/SKILL.md")).toContain(GH_COMMENTS);
     // Plugin protocol blocks ride in the context file Pi writes.
     expect(read(dir, "AGENTS.md")).toContain("Textual provider: tgrep");
   });
 
   // Covers: R12
   it("with codex active nothing the codex owns is duplicated", () => {
-    const { dir, config } = project(["pi", "codex"], {
+    const { dir, harness } = render(["pi", "codex"], {
       gh: { enabled: true },
       tgrep: { enabled: true },
     });
-    renderPiEngine(dir, config, { hookBindings: [GUARD] });
-    expect(existsSync(join(dir, ".agents"))).toBe(false);
-    expect(existsSync(join(dir, "AGENTS.md"))).toBe(false);
+    // Codex owns the shared skill root and AGENTS.md: the Pi pass writes neither.
+    const piPaths = piWritten(harness.run).map((entry) => entry.path);
+    expect(piPaths.filter((path) => path.startsWith(".agents/") || path === "AGENTS.md")).toEqual(
+      [],
+    );
     // Pi's own executable copies remain Pi's.
     expect(existsSync(join(dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(true);
   });
 
   // Covers: R12
   it("plugin hook placed under .pi/navori and declared in the manifest", () => {
-    const { dir, config } = project(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
-    renderPiEngine(dir, config, { hookBindings: [GUARD] });
-    expect(hookPaths(dir)).toEqual([".pi/navori/hooks/guard-destructive.sh"]);
+    const { dir } = render(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
+    expect(hooks(dir).find((hook) => hook.script === "guard-destructive")).toEqual({
+      script: "guard-destructive",
+      path: ".pi/navori/hooks/guard-destructive.sh",
+      on: "tool_call",
+      tools: ["bash"],
+      scope: "all",
+      class: "enforced",
+      interactive: true,
+      timeoutMs: 15000,
+    });
     // The tgrep lane rides inside Pi's guard copy and the script it sources is installed beside it.
     expect(read(dir, ".pi/navori/hooks/guard-destructive.sh")).toContain("tgrep-search-lane");
     expect(existsSync(join(dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(true);
     expect(statSync(join(dir, ".pi/navori/scripts/guard-search-routing.sh")).mode & 0o111).not.toBe(
       0,
     );
+    // The plugin script is sourced by the guard, never a bridge row of its own.
+    expect(hooks(dir).map((hook) => hook.path)).not.toContain(
+      ".pi/navori/scripts/guard-search-routing.sh",
+    );
   });
 
   // Covers: R12
   it("disabling a plugin prunes its Pi outputs", () => {
-    const on = project(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
-    seedPublishSkill(on.dir);
-    renderPiEngine(on.dir, on.config, { hookBindings: [GUARD] });
-    expect(read(on.dir, ".agents/skills/publish/SKILL.md")).toContain(
-      "GitHub comments and reviews (`gh`)",
-    );
-    const off = NavoriConfigSchema.parse({
-      ...on.config,
-      plugins: { gh: { enabled: false }, tgrep: { enabled: false } },
-    });
-    renderPiEngine(on.dir, off, { hookBindings: [GUARD] });
-    expect(existsSync(join(on.dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(false);
-    expect(existsSync(join(on.dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(false);
-    expect(read(on.dir, ".agents/skills/publish/SKILL.md")).not.toContain(
-      "GitHub comments and reviews (`gh`)",
-    );
-    expect(read(on.dir, ".pi/navori/hooks/guard-destructive.sh")).not.toContain(
-      "tgrep-search-lane",
-    );
-    expect(hookPaths(on.dir)).toEqual([".pi/navori/hooks/guard-destructive.sh"]);
+    const { dir } = render(["pi"], { gh: { enabled: true }, tgrep: { enabled: true } });
+    expect(read(dir, ".agents/skills/publish/SKILL.md")).toContain(GH_COMMENTS);
+    renderInto(dir, piConfig({ gh: { enabled: false }, tgrep: { enabled: false } }));
+    expect(existsSync(join(dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(false);
+    expect(read(dir, ".agents/skills/publish/SKILL.md")).not.toContain(GH_COMMENTS);
+    expect(read(dir, ".pi/navori/hooks/guard-destructive.sh")).not.toContain("tgrep-search-lane");
+    expect(hooks(dir).map((hook) => hook.path)).toContain(".pi/navori/hooks/guard-destructive.sh");
   });
 
   // Covers: R12
-  it("the tgrep lane is projected, executed by the bridge, and its parity rows match", async () => {
-    const { dir, config } = project(["pi"], { tgrep: { enabled: true } });
-    renderPiEngine(dir, config);
+  it("the tgrep lane is projected and executed by the bridge", async () => {
+    const { dir } = render(["pi"], { tgrep: { enabled: true } });
     expect(existsSync(join(dir, ".pi/navori/scripts/guard-search-routing.sh"))).toBe(true);
     expect(read(dir, ".pi/navori/hooks/guard-destructive.sh")).toContain("tgrep-search-lane");
     const bin = join(dir, "bin");
@@ -515,18 +504,11 @@ describe("Pi plugin projection", () => {
     expect(blocked.block).toBe(true);
     expect(blocked.reason).toContain("tgrep search");
     expect(await tools.get("tool_call")!(event("git status"), ctx)).toBeUndefined();
-    for (const key of [
-      piParityKey("plugin-script", "tgrep/guard-search-routing.sh"),
-      piParityKey("plugin-hook-extension", "tgrep/tgrep-search-lane"),
-    ]) {
-      expect(PI_PARITY[key]).toMatchObject({ state: "enforced", seatbelt: true });
-    }
   });
 
   // Covers: R12
   it("an MCP plugin's prose reaches a child role naming the navori tools it really holds", () => {
-    const { dir, config } = project(["pi"], { engram: { enabled: true } });
-    renderPiEngine(dir, config);
+    const { dir } = render(["pi"], { engram: { enabled: true } });
     const reviewer = read(dir, ".pi/agents/reviewer.md");
     expect(reviewer).toContain("`navori_mem_search`");
     expect(reviewer).toContain("`navori_mem_get_observation`");
@@ -540,93 +522,79 @@ describe("Pi plugin projection", () => {
 
   // Covers: R12
   it("grants derive from the same sources as Claude, intersected with the read-only table", () => {
-    const both = loadEnabledPlugins({
-      codegraph: { enabled: true },
-      engram: { enabled: true },
-    }).loaded;
-    const all = ["navori_codegraph_explore", "navori_mem_search", "navori_mem_get_observation"];
-    expect(piKnowledgeGrants(both)).toEqual({
+    /** The knowledge tools each role's rendered tool list holds, sorted. */
+    const grants = (dir: string): Record<string, string[]> =>
+      Object.fromEntries(
+        ["scout", "implementer", "reviewer", "auditor", "architect"].map((role) => [
+          role,
+          roleTools(dir, role)
+            .filter((name) => name.startsWith("navori_"))
+            .sort(),
+        ]),
+      );
+    const all = ["navori_codegraph_explore", "navori_mem_get_observation", "navori_mem_search"];
+    const both = render(["pi"], { codegraph: { enabled: true }, engram: { enabled: true } });
+    expect(grants(both.dir)).toEqual({
       scout: all,
       implementer: all,
       reviewer: all,
       auditor: all,
       architect: ["navori_codegraph_explore"],
     });
+    // The rendered extension grants the same tools per role.
+    const extension = read(both.dir, ".pi/extensions/navori.ts");
+    const granted = (role: string): string[] => {
+      const set = new RegExp(`^  ${role}: new Set\\((\\[.*\\])\\),$`, "m").exec(extension)![1]!;
+      return (JSON.parse(set) as string[]).filter((name) => name.startsWith("navori_")).sort();
+    };
+    expect(["scout", "implementer", "reviewer", "auditor", "architect"].map(granted)).toEqual([
+      all,
+      all,
+      all,
+      all,
+      ["navori_codegraph_explore"],
+    ]);
+    // A role outside the grant has no knowledge tool: scribe is a child role of the extension only.
+    expect(granted("scribe")).toEqual([]);
+    // No write tool exists anywhere in the grants, whatever the Claude grant says (auditor holds mem_save there).
+    expect(JSON.stringify(grants(both.dir))).not.toContain("mem_save");
+    for (const role of ["scout", "implementer", "reviewer", "auditor", "architect", "scribe"]) {
+      expect(granted(role).join(",")).not.toContain("mem_save");
+    }
+    // Publisher is retired (spec 0075 R9): no grant and no role file.
+    expect(extension).not.toMatch(/^  publisher: new Set/m);
+    expect(existsSync(join(both.dir, ".pi/agents/publisher.md"))).toBe(false);
     // A disabled plugin grants nothing, even when a core role's own frontmatter names its tools (scout does).
-    const onlyCodegraph = piKnowledgeGrants(
-      loadEnabledPlugins({ codegraph: { enabled: true } }).loaded,
-    );
+    const onlyCodegraph = grants(render(["pi"], { codegraph: { enabled: true } }).dir);
     expect(onlyCodegraph.scout).toEqual(["navori_codegraph_explore"]);
     expect(onlyCodegraph.reviewer).toEqual(["navori_codegraph_explore"]);
-    expect(piKnowledgeGrants([])).toEqual({});
-    // No write tool exists anywhere in the grants, whatever the Claude grant says (auditor holds mem_save there).
-    expect(JSON.stringify(piKnowledgeGrants(both))).not.toContain("mem_save");
-    // A role outside the grant has no knowledge tool in its Pi tool list.
-    expect(piKnowledgeGrants(both).scribe).toBeUndefined();
-    // Publisher is retired (spec 0075 R9): no grant.
-    expect(piKnowledgeGrants(both)).not.toHaveProperty("publisher");
-  });
-
-  // Covers: R12
-  it("acli and gh comment contracts land in the rendered publish skill, as their rows say", () => {
-    const { dir, config } = project(["pi"], { acli: { enabled: true }, gh: { enabled: true } });
-    seedPublishSkill(dir);
-    renderPiEngine(dir, config);
-    const publish = read(dir, ".agents/skills/publish/SKILL.md");
-    expect(publish).toContain("GitHub comments and reviews (`gh`)");
-    expect(publish).toContain("acli");
-    for (const key of [
-      piParityKey("plugin-skill", "acli/acli-comment-channel-publisher"),
-      piParityKey("plugin-skill", "gh/gh-comment-channel-publisher"),
-    ]) {
-      expect(PI_PARITY[key]).toMatchObject({
-        state: "advisory",
-        mechanism: expect.stringContaining(".agents/skills/publish/SKILL.md"),
-      });
-    }
-  });
-
-  // Covers: R12
-  it("prose of a plugin without an MCP server is appended to the role file", () => {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-prose-"));
-    dirs.push(dir);
-    writeFileSync(join(dir, "ext.txt"), "Extra reviewer guidance.\n");
-    const config = NavoriConfigSchema.parse({
-      name: "pi-prose",
-      preset: "custom",
-      engines: ["pi"],
-      branchBase: "main",
+    expect(grants(render(["pi"], {}).dir)).toEqual({
+      scout: [],
+      implementer: [],
+      reviewer: [],
+      auditor: [],
+      architect: [],
     });
-    const target = [".claude", "agents", "reviewer.md"].join("/");
-    const plugin = (mcp: boolean): LoadedPlugin =>
-      ({
-        manifest: { id: "x", ...(mcp ? { mcpServer: { name: "x" } } : {}) },
-        skillAssets: [{ id: "x-ext", absPath: join(dir, "ext.txt"), injectInto: target }],
-      }) as unknown as LoadedPlugin;
-    expect(rolePluginProse("reviewer", [plugin(false)], config)).toContain(
-      "Extra reviewer guidance.",
-    );
-    expect(rolePluginProse("implementer", [plugin(false)], config)).toBe("");
-    expect(rolePluginProse("reviewer", [plugin(true)], config)).toBe("");
+  });
+
+  // Covers: R12
+  it("acli and gh comment contracts land in the rendered publish skill", () => {
+    const { dir } = render(["pi"], { acli: { enabled: true }, gh: { enabled: true } });
+    const publish = read(dir, ".agents/skills/publish/SKILL.md");
+    expect(publish).toContain(GH_COMMENTS);
+    expect(publish).toContain("acli");
   });
 
   it("conditions orchestrator plugin sub-blocks on harness.sessionState (#1579)", () => {
-    const render = (harness: Record<string, unknown>): string => {
-      const config = NavoriConfigSchema.parse({
-        name: "pi-session-state",
-        preset: "custom",
-        engines: ["pi"],
-        branchBase: "main",
-        qualityGate: { fast: "bun test", full: "bun test" },
-        plugins: { engram: { enabled: true } },
-        harness,
-      });
-      return extendWithOrchestratorBlocks("", loadEnabledPlugins(config.plugins).loaded, config);
+    const orchestrator = (harness: Record<string, unknown>): string => {
+      const dir = scratchDir("session-state");
+      renderInto(dir, piConfig({ engram: { enabled: true } }, { harness }));
+      return read(dir, ".pi/navori/orchestrator.md");
     };
-    const absent = render({});
-    expect(absent).toBe(render({ sessionState: true }));
+    const absent = orchestrator({});
+    expect(absent).toBe(orchestrator({ sessionState: true }));
     expect(absent).toContain("history.md");
-    const off = render({ sessionState: false });
+    const off = orchestrator({ sessionState: false });
     expect(off).toContain("mem_session_summary");
     expect(off).not.toContain("history.md");
     for (const out of [absent, off]) expect(out).not.toContain("navori:if");

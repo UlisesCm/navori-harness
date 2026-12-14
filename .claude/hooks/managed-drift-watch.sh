@@ -1,4 +1,4 @@
-# navori:managed start id="managed-drift-watch-base" hash="dec7a2c6" version="0.13.1" source="@navori/core"
+# navori:managed start id="managed-drift-watch-base" hash="ba080c69" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PostToolUse watcher for managed-block drift (#530), on every tool that can
@@ -539,7 +539,11 @@ for component in .navori .navori/state .navori/state/hooks; do
   if [ -e "$component" ]; then
     [ -d "$component" ] || exit 0
   else
-    mkdir "$component" 2>/dev/null || exit 0
+    # A sibling hook (routing-watch runs concurrently) may create the
+    # directory between the test above and this mkdir: a lost race is fine
+    # when the component is a directory afterwards, but a symlink is not.
+    mkdir "$component" 2>/dev/null || [ -d "$component" ] || exit 0
+    [ ! -L "$component" ] || exit 0
   fi
 done
 # Spec 0048 D8: a Pi copy keeps its own stamp, so it never consumes the report a concurrent Claude

@@ -1,7 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
   appendFileSync,
-  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -22,14 +21,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import {
-  fingerprintTree,
-  readEvidenceLog,
-  validateEvidence,
-  type DeliveryEvidenceBinding,
-} from "../../../lib/plan/evidence.ts";
-import { resolveStateRoot } from "../../../lib/primitives/state-root.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+import { planUpdateCloses, readEvidenceRows, shellTreeFingerprint } from "./helpers/pi-evidence.ts";
 
 // The pinned devDependency, not a user install: the probe must never skip silently.
 const PI_DIST = resolve(
@@ -51,25 +44,13 @@ interface ResultEvent {
 }
 type ResultHandler = (event: ResultEvent, ctx: unknown) => Promise<unknown>;
 
-/** Every `--git-path` name the loaded extensions asked git for (the scratch index names). */
-const scratchNames: string[] = [];
-
 /** Loads the rendered extension with real fs/git/spawn and a stubbed Pi API. */
 function load(
   tools: unknown[],
   env: Record<string, string> = {},
 ): { result: ResultHandler | undefined } {
   const modules = new Map<string, unknown>([
-    [
-      "node:child_process",
-      {
-        spawn: ((cmd: string, args: string[], ...rest: unknown[]) => {
-          const at = args?.indexOf("--git-path") ?? -1;
-          if (at >= 0) scratchNames.push(String(args[at + 1]));
-          return (spawn as (...a: unknown[]) => unknown)(cmd, args, ...rest);
-        }) as typeof spawn,
-      },
-    ],
+    ["node:child_process", { spawn }],
     [
       "node:fs",
       {
@@ -92,7 +73,7 @@ function load(
     ],
   ]);
   const exports: Record<string, unknown> = {};
-  const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
+  const compiled = stripTypeScriptTypes(renderedPiExtension())
     .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
     .replace("export default function", "exports.default = function");
   runInNewContext(compiled, {
@@ -134,6 +115,44 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+/** The config and workplan `plan update` needs to close A1 of `demo` in `dir`. */
+function seedPlan(dir: string): void {
+  writeFileSync(
+    join(dir, "navori.config.json"),
+    JSON.stringify({ name: "pi", engines: ["pi"], preset: "custom" }),
+  );
+  mkdirSync(join(dir, DIR), { recursive: true });
+  writeFileSync(
+    join(dir, DIR, "workplan_demo.json"),
+    JSON.stringify({
+      feature: "demo",
+      level: 1,
+      classification: { score: 2, level: 1, signals: [] },
+      objective: "Close from Pi.",
+      acceptance: [{ id: "A1", description: "d", command: COMMAND, expected: "exit0" }],
+      outOfScope: [],
+      files: [],
+      progress: { A1: "pendiente" },
+      decisions: [],
+    }),
+  );
+}
+
+/**
+ * Closes A1 of `demo` in `dir` with `navori-rust plan update`, as an identified Pi session: the
+ * verdict the product gives the recorded evidence.
+ */
+function closure(dir: string): { status: number; kind: string | undefined } {
+  const env: NodeJS.ProcessEnv = { ...process.env, PI_SESSION_ID: "sess-1" };
+  // A Claude child session would not be held to Pi evidence, whatever PI_SESSION_ID says.
+  delete env.CLAUDE_CODE_CHILD_SESSION;
+  const run = planUpdateCloses(dir, "demo", env);
+  const plan = JSON.parse(readFileSync(join(dir, DIR, "workplan_demo.json"), "utf8")) as {
+    evidence?: Record<string, { kind?: string }>;
+  };
+  return { status: run.status, kind: plan.evidence?.A1?.kind };
+}
+
 /** A git repo with one commit, one pending criterion and its acceptance-index. */
 function project(): string {
   const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-evidence-")));
@@ -145,7 +164,7 @@ function project(): string {
     { cwd },
   );
   writeFileSync(join(cwd, "a.txt"), "a\n");
-  mkdirSync(join(cwd, DIR), { recursive: true });
+  seedPlan(cwd);
   const escaped = JSON.stringify(COMMAND).slice(1, -1);
   writeFileSync(join(cwd, DIR, "acceptance-index"), `${escaped}\tdemo\tA1\t${join(cwd, DIR)}\n`);
   return cwd;
@@ -161,7 +180,7 @@ const ok = (over: Partial<ResultEvent> = {}): ResultEvent => ({
   structuredContent: { output: "", truncated: false, exit_code: 0, wall_time_seconds: 0.1 },
   ...over,
 });
-const lines = (cwd: string) => readEvidenceLog(join(cwd, DIR, "workplan_demo.evidence.jsonl"));
+const lines = (cwd: string) => readEvidenceRows(join(cwd, DIR, "workplan_demo.evidence.jsonl"));
 
 // Covers: R7
 describe("Pi 1.1.0 terminal success contract (probe)", () => {
@@ -237,62 +256,6 @@ describe("Pi 1.1.0 terminal success contract (probe)", () => {
 });
 
 // Covers: R7
-describe("fingerprint parity with lib/plan/evidence.ts", () => {
-  // Covers: R7
-  it("the extension port yields the same tree as fingerprintTree on a mixed fixture repo", async () => {
-    const cwd = project();
-    const git = (...args: string[]): void => {
-      execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
-    };
-    writeFileSync(join(cwd, "tracked.txt"), "one\n");
-    writeFileSync(join(cwd, "gone.txt"), "bye\n");
-    writeFileSync(join(cwd, "run.sh"), "#!/bin/sh\n");
-    chmodSync(join(cwd, "run.sh"), 0o755);
-    symlinkSync("tracked.txt", join(cwd, "link"));
-    git("add", "-A");
-    git("commit", "-m", "base");
-    writeFileSync(join(cwd, "tracked.txt"), "two\n");
-    rmSync(join(cwd, "gone.txt"));
-    writeFileSync(join(cwd, "untracked.txt"), "new\n");
-    mkdirSync(join(cwd, "sub"));
-    writeFileSync(join(cwd, "sub/deep file.txt"), "d\n");
-    symlinkSync("untracked.txt", join(cwd, "link2"));
-    chmodSync(join(cwd, "untracked.txt"), 0o755);
-
-    await load(BUILTIN).result?.(ok(), ctx(cwd));
-    const recorded = lines(cwd)[0] as { worktreeTree?: string } | undefined;
-    const expected = fingerprintTree(cwd);
-    expect(expected.ok).toBe(true);
-    expect(recorded?.worktreeTree).toBeTruthy();
-    expect(recorded?.worktreeTree).toBe(expected.ok ? expected.tree : undefined);
-  });
-
-  // Divergence: pi-extension-hardening (unique scratch index per call)
-  it("concurrent fingerprints agree and leave no navori-fp-index* behind", async () => {
-    const cwd = project();
-    scratchNames.length = 0;
-    const first = load(BUILTIN);
-    const second = load(BUILTIN);
-    await Promise.all([
-      first.result?.(ok({ toolCallId: "c1" }), ctx(cwd)),
-      second.result?.(ok({ toolCallId: "c2" }), ctx(cwd)),
-    ]);
-    // Two loads in one process (fresh module counters) must never pick the same scratch index.
-    expect(scratchNames.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(scratchNames).size).toBe(scratchNames.length);
-    const trees = (lines(cwd) as Array<{ worktreeTree?: string }>).map((l) => l.worktreeTree);
-    expect(trees.length).toBeGreaterThan(0);
-    expect(new Set(trees).size).toBe(1);
-    expect(trees[0]).toBeTruthy();
-    const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-dir"], {
-      cwd,
-      encoding: "utf8",
-    }).trim();
-    expect(readdirSync(gitDir).filter((n) => n.startsWith("navori-fp-index"))).toEqual([]);
-  });
-});
-
-// Covers: R7
 describe("parent and child evidence", () => {
   // Covers: R7
   it("records a verified exact run in the parent, accepted by the shared validateEvidence", async () => {
@@ -309,12 +272,8 @@ describe("parent and child evidence", () => {
       sessionId: "sess-1",
     });
     expect(lines(cwd)[0]?.agentId).toBeUndefined();
-    const root = resolveStateRoot({ cwd, feature: "demo" });
-    expect(
-      validateEvidence({ root, feature: "demo", id: "A1", command: COMMAND, expected: "passes" }),
-    ).toMatchObject({
-      ok: true,
-    });
+    // The shipped validator accepts the line: the criterion closes with recorded evidence.
+    expect(closure(cwd)).toEqual({ status: 0, kind: "recorded" });
   });
 
   // Covers: R7
@@ -330,12 +289,7 @@ describe("parent and child evidence", () => {
     const recorded = lines(cwd);
     expect(recorded).toHaveLength(2);
     expect(recorded.every((line) => line.agentId === "pi-implementer")).toBe(true);
-    const root = resolveStateRoot({ cwd, feature: "demo" });
-    expect(
-      validateEvidence({ root, feature: "demo", id: "A1", command: COMMAND, expected: "passes" }),
-    ).toMatchObject({
-      ok: true,
-    });
+    expect(closure(cwd)).toEqual({ status: 0, kind: "recorded" });
   });
 
   // Covers: R7
@@ -352,6 +306,8 @@ describe("parent and child evidence", () => {
     const cwd = project();
     execFileSync("git", ["worktree", "add", "-q", "-b", "wt", ".claude/worktrees/wt"], { cwd });
     const worktree = join(cwd, ".claude/worktrees/wt");
+    // Before the run: the plan files are part of the fingerprinted tree.
+    seedPlan(worktree);
     mkdirSync(join(worktree, DIR), { recursive: true });
     const escaped = JSON.stringify(COMMAND).slice(1, -1);
     writeFileSync(
@@ -364,10 +320,7 @@ describe("parent and child evidence", () => {
     expect(lines(worktree)).toHaveLength(1);
     expect(lines(worktree)[0]).toMatchObject({ command: COMMAND, tree: worktree, cwd: worktree });
     expect(existsSync(join(cwd, DIR, "workplan_demo.evidence.jsonl"))).toBe(false);
-    const root = resolveStateRoot({ cwd: worktree, feature: "demo" });
-    expect(
-      validateEvidence({ root, feature: "demo", id: "A1", command: COMMAND, expected: "passes" }),
-    ).toMatchObject({ ok: true });
+    expect(closure(worktree)).toEqual({ status: 0, kind: "recorded" });
   });
 
   it("records nothing for a cd into a directory that is not a linked worktree of this repo", async () => {
@@ -425,7 +378,18 @@ describe("parent and child evidence", () => {
 const STAGE = "specs/_master/02-demo";
 const OTHER = "specs/_master/03-other";
 const HASH = "a".repeat(64);
-const binding = (over: Partial<DeliveryEvidenceBinding> = {}): DeliveryEvidenceBinding => ({
+/** The producer's delivery binding, as the index row and the recorded line carry it. */
+interface DeliveryBinding {
+  policy: string;
+  authorityGeneration: number;
+  stagePath: string;
+  sourceIdentity: string;
+  baselineIdentity: string;
+  queueIdentity: string;
+  qualifiedId: string;
+  criterionIdentity: string;
+}
+const binding = (over: Partial<DeliveryBinding> = {}): DeliveryBinding => ({
   policy: "deliveries-content-v1",
   authorityGeneration: 1,
   stagePath: STAGE,
@@ -468,7 +432,7 @@ describe("delivery-bound evidence", () => {
   // Covers: R7
   it("records a delivery row with its binding and fp 2, accepted by validateEvidence under that binding", async () => {
     const cwd = deliveryProject();
-    // progress/ is excluded only by fingerprint v2: its presence makes v2 and legacy differ.
+    // progress/ is excluded only by fingerprint v2: its content must not move the recorded tree.
     mkdirSync(join(cwd, "progress"));
     writeFileSync(join(cwd, "progress/current.md"), "state\n");
     await load(BUILTIN).result?.(ok(), ctx(cwd));
@@ -476,36 +440,27 @@ describe("delivery-bound evidence", () => {
     expect(recorded).toHaveLength(1);
     const line = JSON.parse(recorded[0]!) as Record<string, unknown>;
     expect(line).toMatchObject({ fp: 2, deliveryBinding: binding(), feature: "demo", id: "A1" });
-    const v2 = fingerprintTree(cwd, binding());
-    const legacy = fingerprintTree(cwd, binding(), { legacy: true });
-    expect(v2.ok && legacy.ok && v2.tree !== legacy.tree).toBe(true);
-    expect(line.worktreeTree).toBe(v2.ok ? v2.tree : undefined);
+    // The recorded tree is the one the hooks' bound fingerprint names, which plan update re-computes
+    // (tree_fingerprint_shell.rs pins it to the Rust fingerprint); unbound, the lifecycle files count.
+    expect(line.worktreeTree).toBe(shellTreeFingerprint(cwd, STAGE));
+    expect(line.worktreeTree).not.toBe(shellTreeFingerprint(cwd));
     // Lifecycle and progress writes after the run (delivery-criterion itself) must not stale the proof.
     writeFileSync(join(cwd, STAGE, "state.json"), '{"criteria":[]}\n');
     writeFileSync(join(cwd, STAGE, "STATUS.md"), "# changed\n");
     writeFileSync(join(cwd, "progress/current.md"), "next\n");
-    const root = resolveStateRoot({ cwd, feature: "demo" });
-    const verdict = (deliveryBinding?: DeliveryEvidenceBinding) =>
-      validateEvidence({
-        root,
-        feature: "demo",
-        id: "A1",
-        command: COMMAND,
-        expected: "passes",
-        deliveryBinding,
-      });
-    expect(verdict(binding())).toMatchObject({ ok: true });
-    expect(verdict(binding({ authorityGeneration: 2 }))).toMatchObject({ ok: false });
-    expect(verdict()).toMatchObject({ ok: false });
+    expect(shellTreeFingerprint(cwd, STAGE)).toBe(line.worktreeTree);
+    // A closure without the producer's binding never accepts a bound line. The verdicts under the
+    // binding (accepted) and under another authority generation (rejected) are asserted by
+    // crates/navori-core/tests/pi_extension_fingerprint.rs::
+    // a_delivery_row_the_extension_records_validates_only_under_its_binding, over the line the
+    // rendered extension records: `plan update` carries no delivery binding.
+    expect(closure(cwd).status).toBe(1);
   });
 
   // Covers: R7
   it("writes nothing to disk for a malformed or uncontained delivery row", async () => {
     const cases: Array<[string, () => string]> = [
-      [
-        "unknown policy",
-        () => deliveryProject({ binding: binding({ policy: "other" as "deliveries-content-v1" }) }),
-      ],
+      ["unknown policy", () => deliveryProject({ binding: binding({ policy: "other" }) })],
       ["binding not an object", () => deliveryProject({ binding: "x" })],
       // OTHER exists and is valid: only the stage == binding.stagePath rule rejects it.
       ["existing stage that differs from the binding", () => deliveryProject({ stage: OTHER })],

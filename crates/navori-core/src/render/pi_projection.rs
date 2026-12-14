@@ -775,3 +775,64 @@ pub fn pi_map_migration_pending(config: &JsValue) -> bool {
         && matches!(pi_map, None | Some(JsValue::Undefined))
         && matches!(codex_map, Some(JsValue::Object(map)) if map.entries().iter().any(|(_, v)| !matches!(v, JsValue::Undefined)))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    use super::*;
+    use crate::render::plugins::PluginSkill;
+
+    /// A user local plugin: the bundled `codegraph` skill body (the only text this crate can embed),
+    /// injected into the reviewer role file, with or without an MCP server in its manifest.
+    fn plugin(mcp: bool) -> LoadedPlugin {
+        let manifest = if mcp {
+            r#"{"id":"x","mcpServer":{"name":"x"}}"#
+        } else {
+            r#"{"id":"x"}"#
+        };
+        LoadedPlugin {
+            dir: "codegraph".to_owned(),
+            manifest: js_json::parse(manifest).expect("manifest parses"),
+            native_hook_omitted: false,
+            managed_assets: Vec::new(),
+            script_assets: Vec::new(),
+            hook_extension_assets: Vec::new(),
+            skill_assets: vec![PluginSkill {
+                id: "x-ext".to_owned(),
+                path: "skills/codegraph-access-v2.md".to_owned(),
+                recommended_agent: None,
+                inject_into: Some(".claude/agents/reviewer.md".to_owned()),
+                mcp_tools: None,
+            }],
+        }
+    }
+
+    fn config() -> JsValue {
+        js_json::parse(
+            r#"{"name":"pi-prose","preset":"custom","engines":["pi"],"branchBase":"main"}"#,
+        )
+        .expect("config parses")
+    }
+
+    // Covers: R12 (ported from the skipped TS case "prose of a plugin without an MCP server is
+    // appended to the role file"; director decision 13 Dec: a user local plugin reaches this branch).
+    #[test]
+    fn prose_of_a_plugin_without_an_mcp_server_is_appended_to_the_role_file() {
+        let grants = PiKnowledgeGrants::new();
+        let reviewer = role_plugin_prose("reviewer", &[plugin(false)], &config(), &grants)
+            .expect("prose renders");
+        assert!(
+            reviewer.starts_with("\n\n"),
+            "prose is appended after a blank line"
+        );
+        assert!(reviewer.contains("Use the available `codegraph_explore` capability"));
+        // Only the targeted role receives it.
+        let implementer = role_plugin_prose("implementer", &[plugin(false)], &config(), &grants)
+            .expect("prose renders");
+        assert_eq!(implementer, "");
+        // The same plugin with an MCP server and no knowledge grant contributes nothing.
+        let mcp = role_plugin_prose("reviewer", &[plugin(true)], &config(), &grants)
+            .expect("prose renders");
+        assert_eq!(mcp, "");
+    }
+}

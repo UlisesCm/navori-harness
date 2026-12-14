@@ -1,11 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, beforeAll, afterAll } from "vitest";
-import { FROZEN_CLI } from "../../../__tests__/helpers/frozen-cli.ts";
-import { computeWorktreeTree, readHead } from "../../../lib/plan/evidence.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
+import { planUpdateCloses, shellTreeFingerprint } from "./helpers/pi-evidence.ts";
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
 let repoTpl: RepoTemplate;
@@ -57,6 +56,19 @@ afterEach(() => {
   rmSync(cwd, { recursive: true, force: true });
 });
 
+/** `git rev-parse HEAD`, empty when the repo has no commit (what the recorder stamps). */
+function readHead(dir: string): string {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], {
+      cwd: dir,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
 /** The exact line the Pi extension appends after a verified exit-0 run. */
 function recordRun(overrides: Record<string, unknown> = {}): void {
   const line = {
@@ -67,7 +79,7 @@ function recordRun(overrides: Record<string, unknown> = {}): void {
     tree: cwd,
     cwd,
     head: readHead(cwd),
-    worktreeTree: computeWorktreeTree(cwd),
+    worktreeTree: shellTreeFingerprint(cwd),
     dirty: true,
     sessionId: "pi-session-1",
     ...overrides,
@@ -75,14 +87,10 @@ function recordRun(overrides: Record<string, unknown> = {}): void {
   writeFileSync(join(cwd, DIR, "workplan_demo.evidence.jsonl"), `${JSON.stringify(line)}\n`);
 }
 
-/** `plan update` left this package: it runs from the frozen CLI, which reads the same evidence log. */
+/** `navori-rust plan update` closing A1: the validator the product ships. */
 function update(): { stderr: string; status: number } {
-  const run = spawnSync(
-    process.execPath,
-    [FROZEN_CLI, "plan", "update", "demo", "--progress", "A1=cumplido", "--json", "--cwd", cwd],
-    { encoding: "utf8", env: process.env },
-  );
-  return { stderr: run.stderr, status: run.status ?? 1 };
+  const run = planUpdateCloses(cwd);
+  return { stderr: run.stderr, status: run.status };
 }
 
 const planBytes = (): string => readFileSync(join(cwd, DIR, "workplan_demo.json"), "utf8");

@@ -1,16 +1,21 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { minimalConfig, renderHarness } from "../../../__tests__/helpers/rust-render.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_TRUST_SOURCE } from "../trust-source.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+
+const PI_CONFIG = minimalConfig({
+  name: "pi-trust",
+  engines: ["pi"],
+  qualityGate: { fast: "bun test", full: "bun test" },
+});
+/** The extension navori-rust renders for the suite's Pi project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension(PI_CONFIG);
 
 interface StubChild extends EventEmitter {
   pid: number;
@@ -29,23 +34,9 @@ interface PiTool {
   ) => Promise<{ content: Array<{ type: string; text: string }> }>;
 }
 
-const dirs: string[] = [];
-afterEach(() => {
-  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
-});
-
+/** The rendered Pi project (cached: the trust guard never writes into it). */
 function project(): string {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-trust-"));
-  dirs.push(cwd);
-  const config = NavoriConfigSchema.parse({
-    name: "pi-trust",
-    preset: "custom",
-    engines: ["pi"],
-    branchBase: "main",
-    qualityGate: { fast: "bun test", full: "bun test" },
-  });
-  renderPiEngine(cwd, config);
-  return cwd;
+  return renderHarness(PI_CONFIG).cwd;
 }
 
 function runtime(depth?: string): {
@@ -135,7 +126,7 @@ function execute(
 describe("Pi trusted-parent handoff", () => {
   // Covers: R7
   it("embeds the fail-closed guard in the extension before resource reads", () => {
-    expect(PI_TRUST_SOURCE).toContain("ctx.isProjectTrusted?.() === true");
+    expect(PI_EXTENSION_SOURCE).toContain("ctx.isProjectTrusted?.() === true");
     expect(PI_EXTENSION_SOURCE).toContain("function assertTrustedPiParent");
     const executeStart = PI_EXTENSION_SOURCE.indexOf("async execute(");
     const guard = PI_EXTENSION_SOURCE.indexOf("assertTrustedPiParent(ctx)", executeStart);

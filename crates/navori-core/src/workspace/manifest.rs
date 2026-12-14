@@ -26,6 +26,38 @@ pub const MANIFEST_NAME: &str = "workspace.json";
 pub const SCHEMA_URL: &str =
     "https://ulisescm.github.io/navori-harness/schema/navori.workspace.v1.json";
 
+/// Keys of the manifest root; `apps/website/public/schema/navori.workspace.v1.json` declares the
+/// same set (`tests/schema_json_parity.rs`).
+pub const ROOT_KEYS: [&str; 6] = [
+    "$schema",
+    "name",
+    "description",
+    "ticketsDir",
+    "defaults",
+    "repos",
+];
+/// Keys of `defaults`.
+pub const DEFAULTS_KEYS: [&str; 6] = [
+    "branchBase",
+    "prTarget",
+    "commits",
+    "language",
+    "engines",
+    "plugins",
+];
+/// Keys of a `defaults.plugins` entry.
+pub const PLUGIN_KEYS: [&str; 1] = ["enabled"];
+/// Keys of a `repos` entry.
+pub const REPO_KEYS: [&str; 5] = ["name", "path", "stack", "description", "branchBase"];
+/// Values `defaults.commits` accepts.
+pub const COMMITS: [&str; 3] = ["conventional", "conventional-es", "free"];
+/// Values `defaults.language` accepts.
+pub const LANGUAGES: [&str; 2] = ["es", "en"];
+/// `ticketsDir` when the manifest omits it.
+pub const DEFAULT_TICKETS_DIR: &str = "tickets";
+/// The `ticketsDir` pattern (the `..`-segment rule is applied on top).
+pub const TICKETS_DIR_PATTERN: &str = r"^[a-zA-Z0-9][a-zA-Z0-9_\-./]*$";
+
 /// Why a manifest could not be read or written. The text is one line without the file path: the
 /// caller names the file.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -149,7 +181,7 @@ pub struct Manifest {
 }
 
 static TICKETS_DIR: std::sync::LazyLock<Option<Regex>> =
-    std::sync::LazyLock::new(|| Regex::new(r"^[a-zA-Z0-9][a-zA-Z0-9_\-./]*$").ok());
+    std::sync::LazyLock::new(|| Regex::new(TICKETS_DIR_PATTERN).ok());
 
 /// The `ticketsDir` rule: a relative segment of `[A-Za-z0-9_-./]` without `..`.
 fn valid_tickets_dir(dir: &str) -> bool {
@@ -240,7 +272,7 @@ impl Defaults {
                         key,
                         Plugin {
                             enabled: *enabled,
-                            extra: extras(body, &["enabled"]),
+                            extra: extras(body, &PLUGIN_KEYS),
                         },
                     ));
                 }
@@ -250,26 +282,11 @@ impl Defaults {
         Ok(Self {
             branch_base: optional(object, "branchBase", p)?,
             pr_target: optional(object, "prTarget", p)?,
-            commits: choice(
-                object,
-                "commits",
-                p,
-                &["conventional", "conventional-es", "free"],
-            )?,
-            language: choice(object, "language", p, &["es", "en"])?,
+            commits: choice(object, "commits", p, &COMMITS)?,
+            language: choice(object, "language", p, &LANGUAGES)?,
             engines,
             plugins,
-            extra: extras(
-                object,
-                &[
-                    "branchBase",
-                    "prTarget",
-                    "commits",
-                    "language",
-                    "engines",
-                    "plugins",
-                ],
-            ),
+            extra: extras(object, &DEFAULTS_KEYS),
         })
     }
 
@@ -336,10 +353,7 @@ impl Repo {
             stack: optional(object, "stack", &p)?,
             description: optional(object, "description", &p)?,
             branch_base: optional(object, "branchBase", &p)?,
-            extra: extras(
-                object,
-                &["name", "path", "stack", "description", "branchBase"],
-            ),
+            extra: extras(object, &REPO_KEYS),
         })
     }
 
@@ -369,7 +383,7 @@ impl Manifest {
             schema: None,
             name: name.to_owned(),
             description: None,
-            tickets_dir: "tickets".to_owned(),
+            tickets_dir: DEFAULT_TICKETS_DIR.to_owned(),
             defaults: Defaults::default(),
             repos: Vec::new(),
             extra: JsObject::new(),
@@ -417,20 +431,10 @@ impl Manifest {
             schema,
             name,
             description,
-            tickets_dir: tickets_dir.unwrap_or_else(|| "tickets".to_owned()),
+            tickets_dir: tickets_dir.unwrap_or_else(|| DEFAULT_TICKETS_DIR.to_owned()),
             defaults,
             repos,
-            extra: extras(
-                object,
-                &[
-                    "$schema",
-                    "name",
-                    "description",
-                    "ticketsDir",
-                    "defaults",
-                    "repos",
-                ],
-            ),
+            extra: extras(object, &ROOT_KEYS),
         })
     }
 

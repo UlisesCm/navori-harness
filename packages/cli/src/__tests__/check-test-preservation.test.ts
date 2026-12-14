@@ -369,7 +369,7 @@ describe("check-test-preservation", () => {
       const lists = baseSuiteLists((path) => readFileSync(resolve(root, "..", "..", path), "utf8"));
       expect(lists).toContain("src/__tests__/check-test-preservation.test.ts");
       expect(lists).toContain("src/lib/assets/__tests__/retired-names.test.ts");
-      expect(lists).toContain("src/engines/pi/__tests__/first-class-");
+      expect(lists).toContain("src/engines/pi/__tests__/first-class-e2e.test.ts");
       expect(baseSuiteLists(() => null)).toBeNull();
       expect(baseSuiteLists(() => "export const ASSET_SUITES = [];")).toBeNull();
     });
