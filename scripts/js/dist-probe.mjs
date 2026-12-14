@@ -438,7 +438,7 @@ function main(argv) {
       writeFileSync(join(project, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
       for (const [file, text] of Object.entries(files)) writeFileSync(join(project, file), text);
       const [cmd, ...args] = managerCommand(argv);
-      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv } });
+      const install = spawnSync(cmd, args, { cwd: project, encoding: "utf8", timeout: 300_000, env: { ...process.env, ...extraEnv }, shell: process.platform === "win32" });
       const failures = install.status === 0 ? check(project, `${install.stdout}${install.stderr}`) : [`${argv.slice(0, 2).join(" ")} failed (exit ${install.status}): ${(install.stderr || install.stdout || String(install.error ?? "")).trim().slice(-400)}`];
       results.push({ name, failures });
     };
@@ -456,7 +456,9 @@ function main(argv) {
         );
       }
     }
-    for (const name of blockedScenarios(options.managers)) {
+    // The global-prefix layout these scenarios read (`lib/node_modules`, `bin/`) is Unix-only: npm on
+    // Windows keeps both at the prefix root, so the scenario is skipped there, not faked.
+    for (const name of process.platform === "win32" ? [] : blockedScenarios(options.managers)) {
       const prefix = join(root, `${name}-prefix`);
       // The user's own npm config (an `allow-scripts` for navori, say) would defeat the scenario: install under npm's defaults.
       const noConfig = join(root, `${name}.npmrc`);

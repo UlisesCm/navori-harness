@@ -154,7 +154,8 @@ export function assemble({ out, binaries, version = workspaceVersion(), platform
 
 /** `npm pack` of a package directory into `dest`; returns the tarball's path. */
 export function pack(dir, dest) {
-  const run = spawnSync("npm", ["pack", "--pack-destination", dest, "--json"], { cwd: dir, encoding: "utf8" });
+  // npm is `npm.cmd` on Windows, which only a shell can start.
+  const run = spawnSync("npm", ["pack", "--pack-destination", dest, "--json"], { cwd: dir, encoding: "utf8", shell: process.platform === "win32" });
   if (run.status !== 0) throw new Error(`npm pack ${dir} failed: ${run.stderr}`);
   return join(dest, packedFilename(run.stdout));
 }
