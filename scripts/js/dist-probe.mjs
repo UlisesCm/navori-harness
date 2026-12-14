@@ -206,7 +206,7 @@ export function hookPrologue({ bins, script, input }) {
         cwd,
         input,
         encoding: "utf8",
-        env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "rust", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
+        env: { PATH: [bins, hookPath()].join(delimiter), ...(process.platform === "win32" ? {} : { NAVORI_HOOK_IMPL: "rust" }), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         timeout: 60_000,
       });
       return { result, ms: performance.now() - started };
@@ -318,7 +318,10 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
           env: { PATH: hookPath(), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         }),
       );
-      if (!result.available || result.status !== 2) {
+      // Windows (divergence D6): the facts probe is off, so the native hook defers to the shell body;
+      // reaching it (a deferral, not a spawn error) is what the package must deliver there.
+      const deferredOnWindows = process.platform === "win32" && result.toolDeferred === true;
+      if (!deferredOnWindows && (!result.available || result.status !== 2)) {
         // The adapter keeps a deferral's stderr to itself; one direct run says why.
         const again = spawnSync(hook, ["hook", "--via-script", join(hooks, ".claude", "hooks", c.hook)], {
           cwd,
