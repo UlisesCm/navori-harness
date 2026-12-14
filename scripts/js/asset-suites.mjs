@@ -156,9 +156,9 @@ export const ASSET_SUITES = [
 /**
  * Suites that seed files inside the real `packages/core/core-assets` roots (on purpose: they test
  * the production sweep). They run after ASSET_SUITES, alone, so no suite scanning those roots in
- * parallel reads a half-seeded fixture.
+ * parallel reads a half-seeded fixture. Empty today: the only one, retired-names, moved to Rust.
  */
-export const SERIAL_ASSET_SUITES = ["src/lib/assets/__tests__/retired-names.test.ts"];
+export const SERIAL_ASSET_SUITES = [];
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -179,6 +179,7 @@ if (isMain(import.meta.url)) {
   const env = { ...process.env, ...frozenEnv };
   const run = (suites) => spawnSync("bun", ["run", "vitest", "run", ...suites], { cwd, env, stdio: "inherit" }).status ?? 1;
   const parallel = run(ASSET_SUITES);
-  const serial = run(SERIAL_ASSET_SUITES);
+  // `vitest run` with no filter would run every suite, so an empty list runs nothing.
+  const serial = SERIAL_ASSET_SUITES.length === 0 ? 0 : run(SERIAL_ASSET_SUITES);
   process.exitCode = parallel !== 0 ? parallel : serial;
 }

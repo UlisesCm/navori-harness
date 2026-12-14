@@ -3334,6 +3334,120 @@
         "A3"
       ],
       "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS sweep of every shipped asset for retired ids (R43/R44) and its roster/retired-name tables are deleted; the same sweep runs in Rust over core-assets and the plugins.",
+      "paths": [
+        "packages/cli/src/lib/assets/__tests__/retired-names.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/retirements.rs::retired_names_appear_in_no_shipped_asset"
+      ],
+      "uncovered": [
+        "R43",
+        "R44"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/assets/__tests__/retired-names.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS config reader, zod schema, schema URL, plugin loader and the schema-publish drift test are deleted; the published JSON schemas are versioned files and schema_json_parity.rs holds them against the Rust config model. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/codex/__tests__/codex-root-scope.test.ts",
+        "packages/cli/src/lib/__tests__/schema-publish.test.ts",
+        "packages/cli/src/lib/config/__tests__/config-key-rule.test.ts",
+        "packages/cli/src/lib/config/__tests__/config.test.ts",
+        "packages/cli/src/lib/config/__tests__/deliveries.test.ts",
+        "packages/cli/src/lib/config/__tests__/schema-url.test.ts",
+        "packages/cli/src/lib/config/__tests__/schema.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/schema_json_parity.rs",
+        "crates/navori-core/tests/config.rs",
+        "crates/navori-oracle-tests/tests/config_parity.rs",
+        "crates/navori-oracle-tests/tests/effective_config_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs"
+      ],
+      "uncovered": [
+        "R8",
+        "R5",
+        "R9",
+        "R4",
+        "R25",
+        "R1",
+        "R40",
+        "R42",
+        "R33",
+        "A2",
+        "R2",
+        "R3",
+        "R44",
+        "R70",
+        "R13",
+        "R21",
+        "R11",
+        "R12",
+        "R16",
+        "R6"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS i18n catalog, interpolate, placeholders, marker, removable and scaffold modules are deleted; Rust owns them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/i18n.test.ts",
+        "packages/cli/src/lib/render/__tests__/interpolate.test.ts",
+        "packages/cli/src/lib/render/__tests__/marker.test.ts",
+        "packages/cli/src/lib/render/__tests__/placeholders.test.ts",
+        "packages/cli/src/lib/render/__tests__/removable-native-signature.test.ts",
+        "packages/cli/src/lib/render/__tests__/retire-decision.test.ts",
+        "packages/cli/src/lib/render/__tests__/scaffold.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/markers.rs",
+        "crates/navori-oracle-tests/tests/marker_parity.rs",
+        "crates/navori-oracle-tests/tests/interpolate_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs",
+        "crates/navori-core/src/render/removable.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs"
+      ],
+      "uncovered": [
+        "R8",
+        "R25",
+        "R24",
+        "0045:R16",
+        "0045:R24",
+        "R9",
+        "#1544",
+        "#1590",
+        "A1",
+        "R34"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS asset parser, deep merge and the atomic-write, error, JSON-ownership and semver primitives are deleted; Rust owns them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/deep-merge.test.ts",
+        "packages/cli/src/engines/claude/__tests__/parse-asset.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/atomic.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/errors.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/json-ownership.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/semver.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/semver.rs",
+        "crates/navori-oracle-tests/tests/semver_parity.rs",
+        "crates/navori-oracle-tests/tests/ownership_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_files_parity.rs",
+        "crates/navori-oracle-tests/tests/settings_file_parity.rs",
+        "crates/navori-core/tests/fs.rs"
+      ],
+      "uncovered": [
+        "A2"
+      ],
+      "wasInCi": []
     }
   ],
   "retiredOracleCases": [
