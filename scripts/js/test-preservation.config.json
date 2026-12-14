@@ -1712,7 +1712,7 @@
         },
         {
           "title": "rejects malformed notice %j without consuming it",
-          "reason": "Final TS cut: the notice was injected into the TS function; the binary always frames its own notice, so a malformed one cannot be fed to it (the frame check is an internal invariant of session_context in crates/navori-core/src/tools/mod.rs)."
+          "reason": "Final TS cut: the notice was injected into the TS function; the binary frames its own notice, so a malformed one cannot be fed to it end to end. The same three malformed notices are rejected before any ACK by crates/navori-core/src/tools/mod.rs::tests::a_malformed_notice_has_no_frame_and_is_never_acked (parse_notice_frame, which session_context calls before notice::ack)."
         }
       ]
     }
