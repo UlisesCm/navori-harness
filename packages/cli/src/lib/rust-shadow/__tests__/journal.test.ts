@@ -84,23 +84,9 @@ function history(rows: unknown[]): void {
   writeFileSync(file(), bytes(rows), { mode: 0o600 });
 }
 
-/** Compile the real library for child Node24/26 processes, without experimental TS loaders. */
+/** The real library for child Node processes: Node strips the types of the `.ts` source itself. */
 async function childModule(): Promise<string> {
-  const { build } = await import("tsdown");
-  const directory = join(root, "fixture-bundle");
-  await build({
-    config: false,
-    tsconfig: false,
-    entry: { journal: fileURLToPath(new URL("../journal.ts", import.meta.url)) },
-    outDir: directory,
-    platform: "node",
-    format: "esm",
-    dts: false,
-    sourcemap: false,
-    deps: { alwaysBundle: [/^zod(?:\/|$)/] },
-    logLevel: "silent",
-  });
-  return pathToFileURL(join(directory, "journal.mjs")).href;
+  return pathToFileURL(fileURLToPath(new URL("../journal.ts", import.meta.url))).href;
 }
 
 /** Run an actual child writer against the real library and capture only fixture diagnostics. */

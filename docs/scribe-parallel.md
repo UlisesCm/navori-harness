@@ -9,14 +9,14 @@ El plan de trabajo aprobado enumera rutas exactas para implementer, cada `markdo
 Desde la raíz del checkout, crea el JSON de autorización aprobado y ejecuta:
 
 ```sh
-bun packages/cli/src/index.ts handoff prepare-parallel <feature> --request <archivo.json> --target <rama-base> --json
-bun packages/cli/src/index.ts handoff check <feature> --for scribe --parallel --target <rama-base> --json
+navori handoff prepare-parallel <feature> --request <archivo.json> --target <rama-base> --json
+navori handoff check <feature> --for scribe --parallel --target <rama-base> --json
 ```
 
 La preparación entrega un UUID `runId` nuevo, que ambos productores usan sin modificarlo. Para iniciar una corrección o un siguiente milestone aceptado, espera hasta que ambos productores del run activo hayan terminado —con registro terminal `DONE` o `BLOCKED`— y prepara una sucesión explícita:
 
 ```sh
-bun packages/cli/src/index.ts handoff prepare-parallel <feature> --request <archivo.json> --target <rama-base> --supersede <active-runId> --json
+navori handoff prepare-parallel <feature> --request <archivo.json> --target <rama-base> --supersede <active-runId> --json
 ```
 
 Cada autorización y sus registros son inmutables: la sucesora recibe UUID nuevo, referencia al run previo y archivo de sucesión archivado. Las claims nuevas quedan ligadas al run, actor nativo y contexto actual. Las claims previas no sirven para el run sucesor. Se retienen todas las rutas derivadas previas y los bytes heredados no asignados permanecen intactos. Una autoridad activa parcial, inválida o malformada detiene el flujo; no reactiva ownership serial anterior. No hay reset automático ni replay de claims.
@@ -26,14 +26,14 @@ Cada autorización y sus registros son inmutables: la sucesora recibe UUID nuevo
 Cada rol inicia antes de escribir y sella sólo sus rutas autorizadas:
 
 ```sh
-bun packages/cli/src/index.ts handoff begin-parallel <feature> --run <runId> --target <rama-base> --json
-bun packages/cli/src/index.ts handoff complete-parallel <feature> --run <runId> --status DONE --target <rama-base> --json
+navori handoff begin-parallel <feature> --run <runId> --target <rama-base> --json
+navori handoff complete-parallel <feature> --run <runId> --status DONE --target <rama-base> --json
 ```
 
 Si no puede completar, sella `--status BLOCKED --reason "<causa>"`. Tras `DONE`, cada productor conserva inmutables sus propios bytes. Durante la producción no hace stage, commit, checkout, render ni checks compartidos; no se promete Git concurrente. Tras ambos `DONE`, se serializan el render oficial, los checks compartidos, el handoff JSON final genuino del implementer y su handoff Markdown. El implementer nativo designado finaliza entonces:
 
 ```sh
-bun packages/cli/src/index.ts handoff finalize-parallel <feature> --target <rama-base> --json
+navori handoff finalize-parallel <feature> --target <rama-base> --json
 ```
 
 La revisión independiente del estado nuevo precede a commits seriales. Cada corrección se revisa por separado, aunque la ronda previa aún no tenga commit. No se confía en una afirmación de consentimiento humano como evidencia del protocolo.

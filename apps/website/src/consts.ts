@@ -27,11 +27,11 @@ export const NPM_URL = "https://www.npmjs.com/package/navori";
 /**
  * What the repo actually ships, as of the version in `packages/cli/package.json`.
  * Every number is asserted against its real source by the inventory test:
- * commands against `index.ts`, presets/agents/skills/plugins against the
+ * commands against `crates/ported.json`, presets/agents/skills/plugins against the
  * directories under `core-assets/`, engines against `src/engines/`.
  */
 export const INVENTORY = {
-  /** Subcommands registered in `packages/cli/src/index.ts`. */
+  /** Native subcommands: the command roots of `crates/ported.json`. */
   commands: 28,
   /** Stack presets under `packages/core/core-assets/presets/`. */
   presets: 13,

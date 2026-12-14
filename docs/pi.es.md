@@ -6,6 +6,8 @@ Pi es un motor opcional de Navori. Renderiza recursos del proyecto que pertenece
 
 Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
 
+La fuente única de la extensión es `crates/navori-core/assets/pi/extension.ts.in`, editada a mano; no hay generador. Su sintaxis la comprueba `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
+
 ## Requisitos y configuración
 
 - Versión mínima de Pi compatible: **1.4.0**
@@ -304,9 +306,9 @@ de gates, y un cambio de rama en una mueve a la otra. Regla: **una sesión, un w
   cualquier otra forma no se registra evidencia.
 - `worktree-reclaim` borra un worktree solo cuando está limpio, empujado y con su PR mergeada (ver
   [Ciclo de vida de la sesión](#ciclo-de-vida-de-la-sesión)); la siguiente tarea empieza en uno nuevo.
-- Un `navori` global enlazado al `packages/cli/dist` de un checkout (como en el repo de navori) corre ese
-  build desde todos los worktrees. Reconstrúyelo después de cada pull de `<base>` en ese checkout:
-  `bun run --filter navori build`.
+- El `navori` global es `navori-rust`, instalado con `cargo install --path crates/navori-cli --locked`.
+  Un `navori` en `PATH` puede ser un enlace simbólico a ese binario instalado, así que corre el build de la última instalación.
+  Después de cambiar las fuentes de Rust, reinstálalo desde el checkout.
 
 ## Límites y ejecuciones sin interfaz
 
@@ -338,67 +340,6 @@ Límites, dichos sin rodeos:
 - codegraph se ejecuta con `--no-watch`, así que hasta tres hijos nunca sincronizan a la vez el mismo índice SQLite. Por eso el índice puede estar desactualizado respecto a las ediciones del propio hijo; vuelve a leer directamente los archivos editados.
 - Sin un `.codegraph/` propio en un worktree, el servidor resuelve el índice desde un directorio superior.
 - Un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos. Sus herramientas `mem_*` nativas quedan filtradas por `--tools`, pero sus hooks siguen ejecutándose. Navori no pasa `--no-extensions`; eso lo decide el usuario.
-
-## Comparación en vivo con Claude
-
-El lector de M5 vincula los hijos de Pi confirmados con sus ID de invocación y conserva los fallos posteriores al arranque.
-M6 añade `navori audit --by-engine --published-from <bare>`: la evidencia de Git o de la transcripción que no esté disponible sigue sin estarlo, y las observaciones mínimas que falten producen `inconclusive`. La correlación es descriptiva; no otorga autoridad a ningún actor ni establece un revisor independiente.
-
-El driver de solo desarrollo del repositorio es [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
-Prepara dos checkouts reales de Git a partir del mismo fixture, 60 archivos de búsqueda, un remoto bare local
-y un doble local de `gh`. Su preflight `auth status` explica que la publicación local no requiere autenticación de GitHub;
-no lee credenciales ni se autentica contra GitHub. Los comandos no soportados siguen saliendo con estado 64. El fixture usa `npm test` como comando de gate seguro; el script de pruebas del paquete
-ejecuta `node --test` sin dependencias. Las referencias publicadas son `claude/benchmark` y `pi/benchmark`.
-La configuración de Git y las plantillas son locales al fixture. Los engines nativos conservan su acceso normal
-al sistema de archivos y a la red, y sus permisos nativos; este driver no es un sandbox del sistema operativo.
-
-La preparación no inicia ningún modelo:
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-Copia la `root` física devuelta en `NAVORI_BENCH_ROOT`. Tras obtener una autorización separada para las cuentas, los modelos y el presupuesto de gasto, inicia un engine desde la terminal POSIX del operador:
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-Ejecútalos en secuencia. El driver requiere soporte nativo de `--session-id` (observado en Claude Code
-2.1.309 y Pi 1.3.0); esta observación no amplía las admisiones de tiempo de ejecución verificadas por las pruebas del SDK fijado.
-Los roles del fixture de Claude usan Sonnet; Pi hereda el provider/modelo explícito seleccionado.
-El flag de ejecución no es un tope monetario. El operador controla las aprobaciones nativas y el límite de gasto autorizado.
-Las herramientas MCP están deshabilitadas para esta comparación; las configuraciones de seguridad nativas siguen activas.
-
-Mientras el padre está abierto, usa otra terminal para obtener el siguiente prompt exacto:
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-Repite para las tareas 3–5 y para Pi, pegando cada prompt devuelto en ese engine. La tarea 2 activa la
-prueba de paginación que ya falla en **bytes rastreados**, lo que invalida el gate en caché de la tarea 1. Durante la tarea 5,
-ejecuta `/compact` cuando el padre se pause y envía otro turno. Cierra cada padre al terminar sus cinco tareas.
-El driver nunca proporciona respuestas de aprobación ni usa un flag de omisión de permisos.
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-La recolección ejecuta `navori audit --by-engine --published-from` contra el directorio privado de auditorías de esta corrida
-(`NAVORI_AUDITS_ROOT`), sin `--all-repos`, porque el lector de auditoría rechaza ese flag junto con
-`--by-engine`. La cohorte acotada admite solo los encabezados de sesión asignados a esta corrida. La verificación
-de fuentes nativas sigue a cargo del lector de auditoría.
-Las observaciones parciales conservan sus métricas y fallos; las etiquetas de etapa faltantes no pueden obtener `pass`.
-Las etiquetas no demuestran la ejecución de la tarea. `comparisonVerification: unverified` mantiene separada la verificación del operador de las cinco tareas reales y de los modelos reales del resultado métrico K1.
-Si no se lanzó ningún modelo o falta alguna fuente, el resultado es `inconclusive`.
-Registra el resultado real, las versiones nativas, los modelos resueltos reales y los resultados de paridad scripted en
-`specs/0053-pi-igualar-claude/evals.md`. La comparación tiene n = 1, admite modelos distintos y no equivale a una aprobación correlacionada
-ni a una revisión independiente. La preparación local no es la aceptación en vivo.
-
-El resultado parcial en vivo (solo Claude Code, Pi no ejecutado, `inconclusive`, sin afirmación de paridad) se registra en
-[evals.md](../specs/0053-pi-igualar-claude/evals.md).
 
 ## Inventario de paridad
 

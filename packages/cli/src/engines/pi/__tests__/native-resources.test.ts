@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { renderWithRust } from "../../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 
 const dirs: string[] = [];

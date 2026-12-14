@@ -303,6 +303,56 @@ function surfaceCaseIds() {
   return new Set(golden.cases.map((c) => `surface:${c.args.join("_")}`));
 }
 
+/** A Rust attribute line that makes the fn below it a test: `#[test]`, `#[tokio::test]`, `#[rstest]`... */
+const TEST_ATTRIBUTE = /^#\[(?:[A-Za-z_][A-Za-z0-9_]*::)*(?:test|rstest|test_case)\b/;
+const RUST_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const COMMENT_LINE = /^(?:\/\/|\/\*|\*)/;
+
+/**
+ * The names of the test fns of a Rust source: each `fn` line that is code (not a comment) and has
+ * a test attribute among the attribute and doc lines directly above it.
+ *
+ * @param {string} text
+ * @returns {Set<string>}
+ */
+export function rustTestFns(text) {
+  const names = new Set();
+  const lines = text.split("\n").map((line) => line.trim());
+  lines.forEach((line, index) => {
+    const found = /^(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\b/.exec(line);
+    if (!found || COMMENT_LINE.test(line)) return;
+    for (let up = index - 1; up >= 0; up -= 1) {
+      const above = lines[up] ?? "";
+      if (above.startsWith("///") || above === "") continue;
+      if (!above.startsWith("#[")) return;
+      if (TEST_ATTRIBUTE.test(above)) {
+        names.add(found[1] ?? "");
+        return;
+      }
+    }
+  });
+  return names;
+}
+
+/**
+ * Whether a `rust` coverage entry of a `retired[]` declaration exists: `<file>.rs` (a repo file
+ * that holds at least one test fn) or `<file>.rs::<name>` where `<name>` is a Rust identifier of
+ * a test fn of that file (a `fn` under a test attribute: a comment or a helper does not count).
+ *
+ * @param {string} spec
+ * @returns {boolean}
+ */
+export function rustTestExists(spec) {
+  const [file, name, ...extra] = spec.split("::");
+  if (!file || extra.length > 0 || !file.endsWith(".rs") || file.startsWith("/") || file.split("/").includes(".."))
+    return false;
+  if (name !== undefined && !RUST_IDENTIFIER.test(name)) return false;
+  const path = resolve(REPO_ROOT, file);
+  if (!existsSync(path)) return false;
+  const tests = rustTestFns(readFileSync(path, "utf8"));
+  return name === undefined ? tests.size > 0 : tests.has(name);
+}
+
 /**
  * Validates the `retired[]` declarations (a whole area deleted with its TypeScript). A path ending
  * in `/` is a prefix, any other is one exact file; globs are not accepted. Every entry needs a
@@ -312,7 +362,10 @@ function surfaceCaseIds() {
  * deletes files, its `uncovered` list must name exactly the `Covers:` keys of those files that no
  * surviving test CI runs carries (see {@link coverKeys}: a bare token is always uncovered), and its
  * `wasInCi` list must name exactly the deleted files the base's suite lists ran, so a suite
- * dropped from `asset-suites.mjs` in the same diff is explicit.
+ * dropped from `asset-suites.mjs` in the same diff is explicit. An entry that deletes files also
+ * names the Rust coverage that replaces them in `rust`: non-empty `"<repo path>.rs"` or
+ * `"<repo path>.rs::<test fn>"` strings, each checked to exist (see {@link rustTestExists}); a
+ * feature retired by decision instead of ported says so in `noRust` (a reason, never both).
  *
  * @param {{
  *   retired: unknown[],
@@ -327,7 +380,7 @@ function surfaceCaseIds() {
  * merge-base; `notes` receives one line per retired file, per file that ran in CI and per uncovered key
  * @returns {{ violations: string[], retiredPaths: Set<string> }} the deleted files a declaration accounts for
  */
-export function retiredViolations({ retired, deleted, survivors, suites, baseSuites = null, readBase, readNow, notes = [] }) {
+export function retiredViolations({ retired, deleted, survivors, suites, baseSuites = null, readBase, readNow, notes = [], rustExists = rustTestExists }) {
   const violations = [];
   const retiredPaths = new Set();
   // Only suites CI runs count as coverage: a test nobody runs proves nothing.
@@ -368,6 +421,14 @@ export function retiredViolations({ retired, deleted, survivors, suites, baseSui
       notes.push(`retired ${file}`);
     }
     if (mine.length === 0) return;
+    const rust = Array.isArray(record.rust) ? record.rust : [];
+    const noRust = typeof record.noRust === "string" && record.noRust.trim() !== "";
+    if (rust.length === 0 && !noRust)
+      violations.push(`${label}: deletes files but names no Rust test in "rust" (or a "noRust" reason for a feature retired, not ported)`);
+    if (rust.length > 0 && noRust) violations.push(`${label}: "rust" and "noRust" are alternatives`);
+    for (const spec of rust)
+      if (typeof spec !== "string" || !rustExists(spec))
+        violations.push(`${label}: rust "${String(spec)}" is not an existing .rs file or test fn`);
     if (baseSuites === null) violations.push(`${label}: cannot read the CI suite lists at the merge-base`);
     const ran = baseSuites === null ? [] : mine.filter((file) => listedIn(baseSuites, file));
     for (const file of ran) notes.push(`was in CI: ${file}`);

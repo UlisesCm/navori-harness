@@ -7,7 +7,11 @@
  * Everything streams to one log file and the result is a compact verdict whose
  * first line is a stable sentinel.
  */
-import { acquireHeavyLock, heavyChildEnv, type HeavyAcquired } from "../primitives/heavy-lock.ts";
+import {
+  acquireHeavyLock,
+  heavyChildEnv,
+  type HeavyAcquired,
+} from "../../../../../scripts/js/heavy-lock.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import {
   appendFileSync,

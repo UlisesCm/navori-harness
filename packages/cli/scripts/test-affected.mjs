@@ -30,20 +30,6 @@ const DECLARED_HUBS = new Set([
 /** Config, toolchain and lockfile changes can alter any test: run everything. */
 const FULL_SUITE_NAME = /^(vitest\..*|tsconfig.*\.json|package\.json|bun\.lockb?|bunfig\.toml)$/;
 
-/** Files whose content feeds `dist/` (mirrors ensure-dist.ts D2). */
-function isDistInput(path) {
-  if (path.startsWith(TESTS_ROOT)) return !path.split("/").includes("__tests__");
-  return (
-    path.startsWith("packages/core/") ||
-    path.startsWith("packages/plugins/") ||
-    [
-      `${CLI}/tsdown.config.ts`,
-      `${CLI}/scripts/copy-assets.mjs`,
-      `${CLI}/scripts/bundle-comments.ts`,
-    ].includes(path)
-  );
-}
-
 /**
  * Mirrors globToRegExp in src/lib/diagnose/receipt-ci.ts: `*` stays inside a segment, `**` crosses.
  * @param {string} glob
@@ -177,7 +163,6 @@ export function planAffected({
       if (!deleted && known.has(path)) tests.add(path);
       continue;
     }
-    if (isDistInput(path)) addAll(grep("dist/index.js"));
     if (path.startsWith("packages/core/core-assets/")) addAll(testFiles.filter(isRenderOrGolden));
     if (path.startsWith(TESTS_ROOT) && path.endsWith(".ts")) {
       if (deleted) {

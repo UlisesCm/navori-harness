@@ -1,9 +1,8 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
-import { runCliWithFrozenInit } from "../../__tests__/helpers/frozen-cli.ts";
+import { runRust } from "../../__tests__/helpers/rust-bin.ts";
 import { measureDocBudgetFile } from "../../lib/diagnose/health.ts";
 
 /**
@@ -15,8 +14,6 @@ import { measureDocBudgetFile } from "../../lib/diagnose/health.ts";
  * `render` owns — `doctor` is where a user goes to ASK it.
  */
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLI = resolve(__dirname, "..", "..", "..", "dist", "index.js");
 const E2E_HOME = mkdtempSync(join(tmpdir(), "navori-budget-home-"));
 const dirs: string[] = [E2E_HOME];
 afterAll(() => {
@@ -27,8 +24,7 @@ afterAll(() => {
 const CROSSED = /cruzó el presupuesto de arranque|crossed the startup budget/;
 
 function runCli(args: string[]): { status: number; combined: string } {
-  // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
-  return runCliWithFrozenInit(CLI, args, { ...process.env, HOME: E2E_HOME, NO_COLOR: "1" });
+  return runRust(args, { ...process.env, HOME: E2E_HOME, NO_COLOR: "1" });
 }
 
 describe("render startup-budget notice (#917)", () => {

@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
-import { RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {

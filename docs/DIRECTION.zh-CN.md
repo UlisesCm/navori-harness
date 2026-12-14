@@ -54,7 +54,7 @@ navori **首先服务自己的团队**：每项功能都应回答“它能否帮
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)）。此前的非目标"Rust 控制平面"不再适用。
 切换之后适用以下规则：
 
-- **`packages/cli/src` 中的 TS 已冻结。** 它不再以 `navori-legacy` 发布，也不再在委托或无二进制的平台上运行；它是 oracle 的参考源，并支撑产物测试套件。它只为修复该参考而修改，并经人工审查。删除它以及差异 oracle 推迟到后续 PR（spec 0062 T10，方案 C）。
+- **`packages/cli/src` 中的 TS 已冻结。** 已删除 TypeScript CLI 入口、dist 构建和 Pi 生成器。仍被仅用于测试的资产套件导入的产品模块保留在 `packages/cli/src` 中，直至第二批 PR 将其移除。它们只为修复 oracle 的参考源而修改，并经人工审查。Pi 扩展的唯一源文件是 `crates/navori-core/assets/pi/extension.ts.in`。
 - **npm 只发布 `scripts/js/dist-assemble.mjs` 组装的内容：** `navori` 和四个平台包 `navori-<os>-<cpu>`，不含 TypeScript。无二进制的平台会由启动器报错：Windows 请使用 WSL2，或精确固定 `navori@0.13.1`。`packaging/legacy.json` 为 `{ commit, purpose }`，仅供 oracle 使用；所有者在该提交上保留标签 `oracle-ref/0.13.1`。`packages/cli` 是私有的：它是版本号的来源（`STAMP_VERSION`、发布 tag），而不是一个包。
 - **`crates/ported.json` 决定哪些部分原生运行，** `crates/ported-history.jsonl` 记录每一次移植和激活。
   该历史只能追加（`scripts/js/rust-manifest-check.mjs`）。

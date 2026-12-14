@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type RenderRun } from "../../../__tests__/helpers/frozen-cli.ts";
+import { type RenderRun } from "../../../__tests__/helpers/rust-bin.ts";
 import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 
 /**
