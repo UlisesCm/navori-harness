@@ -49,7 +49,8 @@ impl Home {
 
     /// A repo directory under the home, with or without its `navori.config.json`.
     fn repo(&self, name: &str, configured: bool) -> String {
-        let dir = self.0.join(name);
+        // `/` joins keep every path in the one form the registry stores.
+        let dir = PathBuf::from(format!("{}/{name}", self.0.display()));
         fs::create_dir_all(&dir).expect("repo dir");
         if configured {
             fs::write(dir.join("navori.config.json"), "{}").expect("config");

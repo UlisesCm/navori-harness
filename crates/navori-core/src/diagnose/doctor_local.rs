@@ -1193,14 +1193,10 @@ pub(crate) fn collect_hook_script_refs(
 }
 
 /// `(statSync(abs).mode & 0o111) === 0`; `None` when `stat` fails.
-fn lacks_exec_bit(abs: &Path) -> Result<Option<bool>, Unmodeled> {
-    // Windows modes are synthesized by libuv; not modelled.
-    let Ok(meta) = std::fs::metadata(abs) else {
-        return Ok(None);
-    };
-    fsmeta::is_executable(&meta)
-        .map(|exec| Some(!exec))
-        .ok_or(Unmodeled)
+fn lacks_exec_bit(abs: &Path) -> Option<bool> {
+    let meta = std::fs::metadata(abs).ok()?;
+    // Windows has no execute bit (libuv synthesizes modes): "not applicable", never "unmodeled".
+    fsmeta::is_executable(&meta).map(|exec| !exec)
 }
 
 /// `scanClaudeHookScripts(cwd, config)`: `None` without the Claude engine or a settings file.
@@ -1230,7 +1226,7 @@ pub fn scan_claude_hook_scripts(
             report.missing.push(rel);
             continue;
         }
-        if lacks_exec_bit(&abs)? == Some(true) {
+        if lacks_exec_bit(&abs) == Some(true) {
             report.not_executable.push(rel);
         }
     }

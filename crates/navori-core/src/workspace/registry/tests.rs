@@ -28,7 +28,8 @@ impl Temp {
     }
 
     fn path(&self, rel: &str) -> PathBuf {
-        self.0.join(rel)
+        // `/` joins keep every path in the one form the registry stores.
+        PathBuf::from(format!("{}/{rel}", self.0.display()))
     }
 
     fn text(&self, rel: &str) -> String {

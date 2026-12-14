@@ -5,38 +5,14 @@ a_detached_head_names_head # (a) hook script run through /usr/bin/bash with a ma
 a_gitignored_session_file_is_skipped # (a) hook script run through /usr/bin/bash with a mangled Windows path
 a_healthy_repo_prints_the_whole_report_and_exits_0 # (a/b?) fixture or product, cause not triaged: doctor_json.rs
 a_log_that_overflows_the_budget_becomes_the_pointer # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_master_plan_registry_is_unmodeled_with_exit_69_and_a_cause # (a/b?) fixture or product, cause not triaged: doctor_json.rs
 a_missing_config_is_a_compact_body_with_exit_1 # (a/b?) fixture or product, cause not triaged: doctor_json.rs
 a_pii_block_both_lanes_agree_on_is_no_divergence # (a) shadow lane runs shell scripts by Unix path
 a_repository_without_commits_prints_the_branch_only # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_subagent_still_asks_even_with_a_grant # (a) fixture pushes to a bare remote by Windows path
-a_valid_orchestrated_consent_silences_issue_and_comment_in_the_own_repo # (a) fixture pushes to a bare remote by Windows path
 a_work_branch_lists_its_commits # (a) hook script run through /usr/bin/bash with a mangled Windows path
 add::tests::a_platform_without_a_command_warns_names_the_docs_and_exits_one # (a/b?) fixture or product, cause not triaged: add.rs
-add::tests::the_shell_step_reports_exit_signal_stderr_tail_and_timeout # (a/b?) fixture or product, cause not triaged: add.rs
-an_invalid_config_is_a_refusal_not_a_delegation # (a/b?) fixture or product, cause not triaged: doctor_json.rs
 an_unborn_head_counts_as_zero_bytes # (a) hook script run through /usr/bin/bash with a mangled Windows path
 an_unobserved_native_lane_is_not_a_divergence_and_the_shell_still_answers # (a) shadow lane runs shell scripts by Unix path
-autonomy::consent::tests::autonomy_consent_another_checkout_is_stale # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_another_remote_stays_stale_after_a_revert # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_default_branch_is_rejected # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_each_changed_hash_is_stale_and_effective_writes_nothing # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_lower_level_or_missing_key_is_stale # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_no_origin_is_missing_and_refuses # (a) fixture pushes to a bare remote by Windows path
 autonomy::consent::tests::autonomy_consent_prepare_refuses_a_linked_worktree_and_bad_inputs # (a) fixture pushes to a bare remote by Windows path
-autonomy::consent::tests::autonomy_consent_valid_after_consent_and_missing_before # (a) fixture pushes to a bare remote by Windows path
-autonomy::live::tests::autonomy_live_changed_paths_catch_flight_rules_renamed_away # (a) fixture pushes to a bare remote by Windows path
-autonomy::live::tests::autonomy_live_changed_paths_refuse_when_the_head_cannot_be_fetched_or_differs # (a) fixture pushes to a bare remote by Windows path
-autonomy::live::tests::autonomy_live_changed_paths_see_a_flight_rules_change_beyond_100_files # (a) fixture pushes to a bare remote by Windows path
-backup::tests::restore_asks_in_spanish_with_no_as_the_default_and_a_yes_restores # (a/b?) fixture or product, cause not triaged: migrations.rs
-backup::tests::restore_with_yes_does_not_ask # (a/b?) fixture or product, cause not triaged: migrations.rs
-codex_approval::tests::an_elapsed_deadline_is_pending_and_writes_nothing # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::concurrent_relays_have_exactly_one_claimer # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::relay_rejects_a_tampered_request # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::relay_rejects_changed_content_head_or_body # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::relay_rejects_old_and_future_requests # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::request_answers_a_deny_with_a_pending_request_and_relay_a_pending_summary # (b?) relay source unavailable on Windows: to investigate
-codex_approval::tests::request_then_relay_claims_once_and_never_allows # (b?) relay source unavailable on Windows: to investigate
 codex::tests::codex_trust_monorepo_approves_every_workspace_hook # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands # (a/b?) fixture or product, cause not triaged: no panic site
 diagnose::doctor_assets::tests::foreign_skill_index_reports_only_fully_dead_paths # (a/b?) fixture or product, cause not triaged: doctor_assets.rs
@@ -52,17 +28,13 @@ diagnose::receipt::tests::receipt_check_accepts_a_branch_behind_when_dev_touched
 diagnose::receipt::tests::receipt_check_is_ok_on_a_branch_not_behind # (a) fixture writes a file name Windows rejects (os error 123)
 diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_changed_a_lockfile # (a) fixture writes a file name Windows rejects (os error 123)
 diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr # (a) fixture writes a file name Windows rejects (os error 123)
-diagnose::verdict::tests::a_local_preset_names_its_missing_file_from_the_repo_root # (a/b?) fixture or product, cause not triaged: verdict.rs
 diagnose::verdict::tests::native_hooks_count_and_codex_health_flips_the_verdict # (a/b?) fixture or product, cause not triaged: verdict.rs
 divergence_reports_code_stdout_and_stderr_independently # (a) shadow lane runs shell scripts by Unix path
-doctor::json::tests::a_master_plan_registry_stops_the_run_before_any_output # (a/b?) fixture or product, cause not triaged: json.rs
 doctor::json::tests::a_missing_directory_or_config_is_a_compact_body_with_exit_1 # (a/b?) fixture or product, cause not triaged: json.rs
 doctor::json::tests::provenance_describes_the_binary_and_carries_no_node_or_bun # (a/b?) fixture or product, cause not triaged: json.rs
 doctor::json::tests::the_exit_code_is_2_when_unhealthy_1_when_strict_and_drifted_else_0 # (a/b?) fixture or product, cause not triaged: json.rs
 doctor::json::tests::the_report_has_the_70_keys_in_the_ts_order # (a/b?) fixture or product, cause not triaged: json.rs
 exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once # (a) shadow lane runs shell scripts by Unix path
-gate::run::tests::signal_exit_codes_and_names_follow_node # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-gate::run::tests::tmpdir_follows_os_tmpdir # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 generated_cases_match_the_shell_pipeline # (a) compares against the shell pipeline (grep/awk dialect on Windows)
 handoff::review_gate::tests::review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile # (a) fixture writes a file name Windows rejects (os error 123)
 handoff::review_gate::tests::review_gate_runs_after_a_neutral_base_advance # (a) fixture writes a file name Windows rejects (os error 123)
@@ -81,21 +53,8 @@ hooks_de_sesion_en_su_modo # (a/b?) fixture or product, cause not triaged: no pa
 init_link_ls_and_render_work_end_to_end_on_a_scratch_home # (a/b?) fixture or product, cause not triaged: workspace.rs
 intentional_early_stdin_close_preserves_every_valid_shell_verdict # (a) shadow lane runs shell scripts by Unix path
 large_binary_input_and_both_large_output_pipes_make_progress_concurrently # (a) shadow lane runs shell scripts by Unix path
-masterplan::tests::a_branch_name_that_is_a_refspec_is_refused_before_git_runs # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::a_missing_tracking_ref_names_the_fetch_to_run # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::a_rejection_holds_until_a_marked_commit_reaches_the_acceptance_branch # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::a_shallow_clone_fails_closed # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::an_accepted_slice_is_closed_and_leaves_the_count # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::an_orphan_mark_warns_and_counts # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::an_unmerged_mark_warns_after_three_days # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::marks_outside_the_local_and_origin_branches_do_not_count # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::the_plan_lives_in_the_specs_dir_of_the_config # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-masterplan::tests::the_state_follows_the_marks_and_the_branches # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-migrations::tests::restore_asks_in_spanish_with_no_as_the_default_and_a_yes_restores # (a/b?) fixture or product, cause not triaged: migrations.rs
-migrations::tests::restore_with_yes_does_not_ask # (a/b?) fixture or product, cause not triaged: migrations.rs
 more_than_fifteen_commits_are_capped_at_fifteen # (a) hook script run through /usr/bin/bash with a mangled Windows path
 native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) shadow lane runs shell scripts by Unix path
-no_consent_a_stale_one_or_a_lower_level_give_no_grant # (a) fixture pushes to a bare remote by Windows path
 only_a_real_change_raises_the_wrote_flag # (a/b?) fixture or product, cause not triaged: wrote_idempotent.rs
 only_pi_gates_a_push # (a) hook script run through /usr/bin/bash with a mangled Windows path
 outside_a_work_tree_has_no_git_section # (a) hook script run through /usr/bin/bash with a mangled Windows path
@@ -104,12 +63,10 @@ refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (b
 refresh::tests::an_accepted_question_writes_the_config_and_renders # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 refresh::tests::an_up_to_date_repo_says_so # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 refresh::tests::yes_applies_without_asking # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-render::prune::tests::non_utf8_names_delegate # (a/b?) fixture or product, cause not triaged: prune.rs
 the_base_branch_carries_the_warning # (a) hook script run through /usr/bin/bash with a mangled Windows path
 the_codex_variant_of_the_session_file_is_ratcheted # (a) hook script run through /usr/bin/bash with a mangled Windows path
 the_gate_enters_the_tree_being_committed # (a/b?) fixture or product, cause not triaged: no panic site
 the_ratchet_compares_the_file_with_head # (a) hook script run through /usr/bin/bash with a mangled Windows path
-update::tests::an_entry_inside_the_global_package_is_global # (a/b?) fixture or product, cause not triaged: update.rs
 workspace::registry::tests::a_worktree_with_a_back_link_is_trusted # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::registry::tests::registered_checkout_is_trusted # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::repo_registry::tests::register_adds_updates_and_leaves_an_unchanged_entry_alone # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
@@ -122,7 +79,6 @@ workspace::repo_registry::tests::repo_registry_refresh_name_reports_unchanged_an
 workspace::repo_registry::tests::repo_registry_refresh_sorts_an_unsorted_registry_and_drops_extra_keys # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::repo_registry::tests::repo_registry_uncovered_locale_delegates_before_writing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::tests::link_creates_the_workspace_and_registers_the_repo_then_is_idempotent # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::link_refuses_without_config_name_or_valid_names # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::tests::render_a_monorepo_repo_renders_its_root_and_workspaces # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::tests::render_apply_refreshes_the_cached_name_in_the_machine_registry # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
 workspace::tests::render_apply_writes_and_the_second_run_changes_nothing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
