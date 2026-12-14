@@ -71,13 +71,18 @@ jobs:
           out=$(ldd "target/${{ matrix.target }}/release/navori-rust" 2>&1 || true)
           echo "$out"
           echo "$out" | grep -Eq "not a dynamic executable|statically linked"
+      # The import table names every DLL the binary loads, so a dynamic CRT shows up as text.
+      # (dumpbin is not on the PATH of a plain bash step.)
       - name: No VCRUNTIME dependency on Windows (+crt-static)
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          out=$(dumpbin //dependents "target/${{ matrix.target }}/release/navori-rust.exe")
-          echo "$out"
-          if echo "$out" | grep -qi 'VCRUNTIME'; then echo "VCRUNTIME dependency found"; exit 1; fi
+          exe="target/${{ matrix.target }}/release/navori-rust.exe"
+          if grep -aqiE 'vcruntime[0-9a-z_]*\.dll' "$exe"; then
+            echo "dynamic CRT dependency found in $exe"
+            grep -aoiE 'vcruntime[0-9a-z_]*\.dll' "$exe" | sort -u
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: navori-${{ matrix.platform }}
