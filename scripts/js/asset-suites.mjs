@@ -151,6 +151,36 @@ export const ASSET_SUITES = [
   "src/__tests__/vitest-scheduling.test.ts",
   "src/__tests__/vitest-workers.test.ts",
   "src/lib/__tests__/plugin-invariants-contract.test.ts",
+  // Suites that ran in no CI list although they pass on the Rust binary and import only what
+  // survives: repo tooling, the Rust oracle gates, rendered-asset contracts and the residual
+  // asset readers (frontmatter, shell-escape, doc-budgets, skill-meta, bundled-assets).
+  "src/__tests__/agents-md-layers.e2e.test.ts",
+  "src/__tests__/citty-parse.test.ts",
+  "src/__tests__/compact-reporter.test.ts",
+  "src/__tests__/coverage-runner.test.ts",
+  "src/__tests__/dist-install-local.test.ts",
+  "src/__tests__/frozen-ts.test.ts",
+  "src/__tests__/legacy-cut-replay.test.ts",
+  "src/__tests__/oracle-divergences.test.ts",
+  "src/__tests__/run-test-coverage.test.ts",
+  "src/__tests__/test-affected.test.ts",
+  "src/lib/__tests__/agent-prompt-bytes.test.ts",
+  "src/lib/__tests__/cli-version.test.ts",
+  "src/lib/__tests__/color-env.test.ts",
+  "src/lib/__tests__/conditioned-asset-parity.test.ts",
+  "src/lib/__tests__/global-layer-removed.test.ts",
+  "src/lib/__tests__/handoff-contract.test.ts",
+  "src/lib/__tests__/mine-topic-keys.test.ts",
+  "src/lib/__tests__/no-nul-bytes.test.ts",
+  "src/lib/__tests__/pr-target-render.test.ts",
+  "src/lib/__tests__/shells.test.ts",
+  "src/lib/assets/__tests__/doc-budgets-context-delivery.test.ts",
+  "src/lib/assets/__tests__/local-skill-path.test.ts",
+  "src/lib/assets/__tests__/skill-trigger.test.ts",
+  "src/lib/diagnose/__tests__/host-contracts.test.ts",
+  "src/lib/gate/__tests__/summary.test.ts",
+  "src/lib/primitives/__tests__/shell-escape.test.ts",
+  "src/lib/render/__tests__/frontmatter.test.ts",
 ];
 
 /**
