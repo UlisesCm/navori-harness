@@ -3216,6 +3216,28 @@
         "packages/cli/src/lib/plan/__tests__/expected.test.ts",
         "packages/cli/src/lib/spec/__tests__/tasks.test.ts"
       ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS retired-plugin-asset tables, legacy plugin script fingerprints, native-hook doctor check, backup store and home resolution are deleted; the Rust twins hold them against the frozen TS. home-isolation and rust-oracle keep their cases with the env lookup and the managed hash inlined.",
+      "paths": [
+        "packages/cli/src/lib/diagnose/__tests__/native-hooks.test.ts",
+        "packages/cli/src/lib/render/__tests__/backup.test.ts",
+        "packages/cli/src/engines/shared/__tests__/retired-plugin-assets.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/diagnose/native_hooks.rs",
+        "crates/navori-core/src/render/removable.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs",
+        "crates/navori-oracle-tests/tests/native_hooks_parity.rs",
+        "crates/navori-core/src/backup.rs"
+      ],
+      "uncovered": [
+        "R5",
+        "R6"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/shared/__tests__/retired-plugin-assets.test.ts"
+      ]
     }
   ],
   "retiredOracleCases": [

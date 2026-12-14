@@ -106,7 +106,6 @@ export const ASSET_SUITES = [
   "src/__tests__/doctrine-contracts.test.ts",
   "src/__tests__/primary-document-locales.test.ts",
   "src/__tests__/website-i18n.test.ts",
-  "src/engines/shared/__tests__/retired-plugin-assets.test.ts",
   "src/lib/__tests__/agent-descriptions.test.ts",
   "src/lib/__tests__/agents-assets.test.ts",
   "src/lib/__tests__/branch-base-assets.test.ts",
