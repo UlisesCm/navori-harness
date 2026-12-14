@@ -1143,6 +1143,20 @@ fn read_workplan(out: &mut Output, root: &StateRoot, feature: &str) -> Option<Re
     Some(Ok(js_json::parse(&text)?))
 }
 
+/// `readWorkplanOrExit` for a workplan the schema rejects: `invalid workplan: <path>: <reason>`
+/// per problem on stderr, exit 1. The reasons are this port's own wording, not zod's.
+fn reject_invalid_workplan(out: &mut Output, raw: &JsValue) -> bool {
+    let Some(issues) = navori_core::plan::check::schema_issues(raw) else {
+        return false;
+    };
+    for (path, reason) in issues {
+        out.stderr
+            .push_str(&format!("invalid workplan: {path}: {reason}\n"));
+    }
+    out.code = 1;
+    true
+}
+
 fn check_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
     let mut out = Output::default();
     let raw = match read_workplan(&mut out, root, feature)? {
@@ -1256,6 +1270,9 @@ fn render_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
         Ok(raw) => raw,
         Err(()) => return Some(out),
     };
+    if reject_invalid_workplan(&mut out, &raw) {
+        return Some(out);
+    }
     let markdown = report::render_workplan(&raw)?;
     if let Err(message) = write_plan(root, feature, None, &markdown)? {
         // The TS throws uncaught here, after the checks above: only stderr reports it.
@@ -1276,26 +1293,73 @@ fn usage_error(out: &mut Output, message: &str) {
     fail(out, &format!("ERROR: {message}"));
 }
 
-/// An identified Claude child, Pi or Codex session: `evidenceRequired` may be true there.
-fn evidence_session() -> bool {
-    let var = |name: &str| std::env::var_os(name);
-    let pi = var("PI_SESSION_ID").is_some_and(|v| {
-        v.to_str().is_none_or(|v| {
+/// `evidenceRequired(cwd)`: whether an identified Claude child, Pi or Codex session must back a
+/// `cumplido` with host-recorded evidence. `None` where Rust cannot reproduce the read.
+fn evidence_required(out: &mut Output, cwd: &str) -> Option<bool> {
+    let claude_child = std::env::var_os("CLAUDE_CODE_CHILD_SESSION").is_some_and(|v| v == "1");
+    let pi_session = match std::env::var_os("PI_SESSION_ID") {
+        None => false,
+        Some(v) => {
+            let v = v.to_str()?;
             !v.is_empty()
                 && v.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        })
-    });
-    var("CLAUDE_CODE_CHILD_SESSION").is_some_and(|v| v == "1")
-        || pi
-        || var("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty())
+        }
+    };
+    let codex_session = std::env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty());
+    if !claude_child && !pi_session && !codex_session {
+        return Some(false);
+    }
+    let path = format!("{cwd}/navori.config.json");
+    // An absent config means no navori setup (R12).
+    if !std::path::Path::new(&path).exists() {
+        return Some(false);
+    }
+    match config::read(&std::fs::read(&path).ok()?) {
+        Ok(config) => {
+            print_warnings(out, &config);
+            let engine = if claude_child {
+                "claude"
+            } else if pi_session {
+                "pi"
+            } else {
+                "codex"
+            };
+            let JsValue::Array(engines) = member(Some(&config.data), "engines")? else {
+                return None;
+            };
+            Some(
+                engines.iter().any(
+                    |e| matches!(e, JsValue::String(s) if s.to_rust().as_deref() == Some(engine)),
+                ),
+            )
+        }
+        Err(config::Delegate::NotUtf8) => None,
+        // Inside an identified session a config that exists but does not read fails closed.
+        Err(_) => Some(true),
+    }
 }
 
-/// `rejectCumplido`.
-fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
+/// `readImplWorktree`: the `worktree` of the feature's `impl_<feature>.json`, if readable.
+fn impl_worktree(root: &StateRoot, feature: &str) -> Option<Option<String>> {
+    let path = state_files::artifact_path(root, &format!("impl_{feature}.json")).ok()?;
+    let Some(text) = read_artifact(&path)? else {
+        return Some(None);
+    };
+    // An unparsable file is `undefined` in the TS (its catch).
+    let Some(JsValue::Object(raw)) = js_json::parse(&text) else {
+        return Some(None);
+    };
+    Some(match raw.get("worktree") {
+        Some(JsValue::String(text)) => text.to_rust().filter(|t| !t.is_empty()),
+        _ => None,
+    })
+}
+
+/// `rejectCumplido`: ERROR / WHY / FIX, or the structured form with `--json`; exit 1.
+/// The TS audit event (`appendCliEvent`) is not ported: audit is retired in Rust.
+fn reject_cumplido(out: &mut Output, id: &str, command: &str, why: &str, fix: &str, json: bool) {
     let what = format!("{id} not marked cumplido — no valid evidence");
-    let why = "comparison not recorded for the current expected value";
-    let fix = "Structured expectations require host-recorded evidence; an unsupported-engine acknowledgement cannot verify them.";
     if json {
         let error = object(vec![
             ("what", string(&what)),
@@ -1318,19 +1382,14 @@ fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
 }
 
 fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // An identified session in a repo with a config needs git evidence (`evidenceRequired`); one
-    // without `navori.config.json` means no navori setup (R12) and records no evidence.
-    if evidence_session()
-        && std::path::Path::new(&format!("{}/navori.config.json", root.cwd)).exists()
-    {
-        return None;
-    }
     let mut out = Output::default();
     let raw = match read_workplan(&mut out, root, feature)? {
         Ok(raw) => raw,
         Err(()) => return Some(out),
     };
-    // A workplan zod rejects prints zod's issues: the TS's.
+    if reject_invalid_workplan(&mut out, &raw) {
+        return Some(out);
+    }
     let criteria = report::criteria(&raw)?;
     let progress: Vec<&str> = options
         .strings
@@ -1390,6 +1449,7 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
             return Some(out);
         }
     }
+    let required = evidence_required(&mut out, &root.cwd)?;
     let mut mutations = Vec::new();
     for update in updates {
         let Mutation::Progress { id, status } = &update else {
@@ -1406,8 +1466,45 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
         else {
             continue;
         };
+        if required {
+            let env = navori_core::plan::evidence::process_env();
+            let git = navori_core::plan::evidence::Git {
+                runner: &RealRunner,
+                env: &env,
+                deadline: None,
+            };
+            let worktree = impl_worktree(root, feature)?;
+            let verdict = navori_core::plan::evidence::validate_evidence(
+                &git,
+                &navori_core::plan::evidence::ValidateInput {
+                    root,
+                    feature,
+                    id: &id,
+                    command,
+                    expected,
+                    impl_worktree: worktree.as_deref().map(std::path::Path::new),
+                    delivery_binding: None,
+                    current: None,
+                },
+            )?;
+            match verdict {
+                navori_core::plan::evidence::EvidenceVerdict::Ok(evidence) => {
+                    mutations.push(Mutation::Evidence {
+                        id,
+                        value: Some(evidence),
+                    });
+                }
+                navori_core::plan::evidence::EvidenceVerdict::Failed { why, fix } => {
+                    reject_cumplido(&mut out, &id, command, &why, &fix, options.json);
+                    return Some(out);
+                }
+            }
+            continue;
+        }
         if parse_expected(expected)? != Expected::Free {
-            reject_cumplido(&mut out, &id, command, options.json);
+            let why = "comparison not recorded for the current expected value";
+            let fix = "Structured expectations require host-recorded evidence; an unsupported-engine acknowledgement cannot verify them.";
+            reject_cumplido(&mut out, &id, command, why, fix, options.json);
             return Some(out);
         }
         mutations.push(Mutation::Evidence {
