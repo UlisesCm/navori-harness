@@ -304,6 +304,23 @@ function surfaceCaseIds() {
 }
 
 /**
+ * Whether a `rust` coverage entry of a `retired[]` declaration exists: a `.rs` file of the repo,
+ * or `<file>.rs::<name>` where the file declares `fn <name>`.
+ *
+ * @param {string} spec
+ * @returns {boolean}
+ */
+export function rustTestExists(spec) {
+  const [file, name, ...extra] = spec.split("::");
+  if (!file || extra.length > 0 || !file.endsWith(".rs") || file.startsWith("/") || file.split("/").includes(".."))
+    return false;
+  const path = resolve(REPO_ROOT, file);
+  if (!existsSync(path)) return false;
+  if (name === undefined) return true;
+  return new RegExp(`\\bfn ${name}\\b`).test(readFileSync(path, "utf8"));
+}
+
+/**
  * Validates the `retired[]` declarations (a whole area deleted with its TypeScript). A path ending
  * in `/` is a prefix, any other is one exact file; globs are not accepted. Every entry needs a
  * reason and paths under `packages/cli/src/`; no `*.test.ts` may survive under a declared path (a
@@ -312,7 +329,10 @@ function surfaceCaseIds() {
  * deletes files, its `uncovered` list must name exactly the `Covers:` keys of those files that no
  * surviving test CI runs carries (see {@link coverKeys}: a bare token is always uncovered), and its
  * `wasInCi` list must name exactly the deleted files the base's suite lists ran, so a suite
- * dropped from `asset-suites.mjs` in the same diff is explicit.
+ * dropped from `asset-suites.mjs` in the same diff is explicit. An entry that deletes files also
+ * names the Rust coverage that replaces them in `rust`: non-empty `"<repo path>.rs"` or
+ * `"<repo path>.rs::<test fn>"` strings, each checked to exist (see {@link rustTestExists}); a
+ * feature retired by decision instead of ported says so in `noRust` (a reason, never both).
  *
  * @param {{
  *   retired: unknown[],
@@ -327,7 +347,7 @@ function surfaceCaseIds() {
  * merge-base; `notes` receives one line per retired file, per file that ran in CI and per uncovered key
  * @returns {{ violations: string[], retiredPaths: Set<string> }} the deleted files a declaration accounts for
  */
-export function retiredViolations({ retired, deleted, survivors, suites, baseSuites = null, readBase, readNow, notes = [] }) {
+export function retiredViolations({ retired, deleted, survivors, suites, baseSuites = null, readBase, readNow, notes = [], rustExists = rustTestExists }) {
   const violations = [];
   const retiredPaths = new Set();
   // Only suites CI runs count as coverage: a test nobody runs proves nothing.
@@ -368,6 +388,14 @@ export function retiredViolations({ retired, deleted, survivors, suites, baseSui
       notes.push(`retired ${file}`);
     }
     if (mine.length === 0) return;
+    const rust = Array.isArray(record.rust) ? record.rust : [];
+    const noRust = typeof record.noRust === "string" && record.noRust.trim() !== "";
+    if (rust.length === 0 && !noRust)
+      violations.push(`${label}: deletes files but names no Rust test in "rust" (or a "noRust" reason for a feature retired, not ported)`);
+    if (rust.length > 0 && noRust) violations.push(`${label}: "rust" and "noRust" are alternatives`);
+    for (const spec of rust)
+      if (typeof spec !== "string" || !rustExists(spec))
+        violations.push(`${label}: rust "${String(spec)}" is not an existing .rs file or test fn`);
     if (baseSuites === null) violations.push(`${label}: cannot read the CI suite lists at the merge-base`);
     const ran = baseSuites === null ? [] : mine.filter((file) => listedIn(baseSuites, file));
     for (const file of ran) notes.push(`was in CI: ${file}`);

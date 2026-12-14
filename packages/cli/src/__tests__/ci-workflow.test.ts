@@ -36,10 +36,10 @@ describe("ci workflow", () => {
     for (const name of ["gate", "rust-tests"]) expect(job(name)).not.toMatch(/^ {4}if:/m);
     const checks = job("gate");
     const runs = stepRuns(checks);
-    expect(runs.filter((r) => /ensure-dist|\bbuild\b/.test(r) && !r.includes("website"))).toEqual([
-      "bun run ensure-dist",
-    ]);
-    expect(runs.indexOf("bun run ensure-dist")).toBeLessThan(runs.indexOf("bun run check:render"));
+    // No TypeScript build any more: nothing builds a `dist/` the suites would need.
+    expect(runs.filter((r) => /ensure-dist|\bbuild\b/.test(r) && !r.includes("website"))).toEqual(
+      [],
+    );
     expect(checks).not.toContain("test:coverage");
     expect(checks).toContain("check:tests-preserved");
     // A PR to dev compares against the event's base SHA, not the live tip of origin/dev (#1566).
@@ -61,9 +61,6 @@ describe("ci workflow", () => {
     expect(checks).toContain("- run: rustup show active-toolchain");
     expect(checks).toContain("hashFiles('rust-toolchain.toml', 'Cargo.lock')");
     expect(runs).toContain("bun run check:post-cutover");
-    expect(runs.indexOf("bun run ensure-dist")).toBeLessThan(
-      runs.indexOf("bun run check:post-cutover"),
-    );
     const tests = job("rust-tests");
     expect(tests).toContain("partition: [1, 2, 3]");
     expect(tests).toContain("- run: rustup show active-toolchain");
@@ -74,8 +71,8 @@ describe("ci workflow", () => {
     // C3: neither the TS lint/typecheck nor the bundle size of the frozen TS gate `dev` any more.
     for (const body of [job("checks"), checks, tests])
       expect(body).not.toMatch(/\b(?:lint|typecheck|check:size)\b/);
-    // C2: the Node floor job stays.
-    expect(job("node-floor")).toContain("smoke-node-floor.mjs");
+    // C2: no Node floor job: the published package ships the Rust binary, not a TS bundle.
+    expect(workflow).not.toMatch(/^ {2}node-floor:$/m);
     const assets = job("asset-suites");
     expect(assets).toContain(LABEL_FILTER);
     expect(stepRuns(assets)).toContain("bun run test:assets");

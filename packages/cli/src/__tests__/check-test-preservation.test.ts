@@ -257,7 +257,12 @@ describe("check-test-preservation", () => {
     ].join("\n");
     const KEPT = "packages/cli/src/__tests__/kept.test.ts";
     const KEPT_TEXT = ["// Covers: R1 — spec 0054", 'it("k", () => {});'].join("\n");
-    const entry = { reason: "master moved to Rust", paths: [AREA], uncovered: ["R2"] };
+    const entry = {
+      reason: "master moved to Rust",
+      paths: [AREA],
+      uncovered: ["R2"],
+      rust: ["crates/navori-core/src/spec/gate.rs::scoped_only_with_pending_later_work"],
+    };
     const run = (
       retired: unknown[],
       over: {
@@ -278,6 +283,22 @@ describe("check-test-preservation", () => {
         baseSuites: over.baseSuites === undefined ? [] : over.baseSuites,
         notes,
       });
+
+    // Covers: R21
+    it("a deletion names the Rust test that replaces it, or says the feature was retired, not ported", () => {
+      const { rust: _rust, ...bare } = entry;
+      expect(run([bare]).join("\n")).toContain('names no Rust test in "rust"');
+      expect(run([{ ...bare, noRust: "retired by decision" }])).toEqual([]);
+      expect(run([{ ...entry, noRust: "retired by decision" }]).join("\n")).toContain(
+        "alternatives",
+      );
+      const missing = run([
+        { ...entry, rust: ["crates/navori-core/src/spec/gate.rs::no_such_test"] },
+      ]);
+      expect(missing.join("\n")).toContain("is not an existing .rs file or test fn");
+      const escaping = run([{ ...entry, rust: ["../outside.rs"] }]);
+      expect(escaping.join("\n")).toContain("is not an existing .rs file or test fn");
+    });
 
     // Covers: R21
     it("a declared retirement passes with a non-literal case and names the file and the uncovered token", () => {

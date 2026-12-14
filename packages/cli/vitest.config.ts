@@ -29,9 +29,7 @@ export default defineConfig({
     // Vitest 5 changes this default to true. Keep the Vitest 4 behavior so
     // existing specs retain control of mock lifecycle explicitly.
     clearMocks: false,
-    // Build the CLI before the suite only when its inputs changed (sealed by
-    // scripts/ensure-dist.ts): the e2e specs spawn dist/index.js, so a stale/missing
-    // dist would fail them for environmental reasons.
+    // One scratch root per run (vitest.globalSetup.ts); no suite needs a built CLI.
     globalSetup: ["./vitest.globalSetup.ts"],
     // Per-spec-file backup store, so no test writes to (or purges from) the
     // developer's real ~/.navori/backups (#404).
@@ -44,7 +42,7 @@ export default defineConfig({
     // reporter: one totals line when green, bounded evidence when red (spec 0055 D14).
     // An explicit --reporter on the CLI replaces this (bench:tests, CI json report).
     reporters: process.stdout.isTTY ? ["default"] : [new CompactReporter()],
-    // Cap worker forks: the e2e specs each `spawnSync(dist/index.js)`, so at full
+    // Cap worker forks: the e2e specs each spawn a child process, so at full
     // core count ~200 child processes run at once and exhaust file descriptors
     // (EMFILE/ENFILE), making the suite flaky (a manifest read then mis-reads as a
     // missing plugin → doctor exit 2). A bounded fork count keeps fd usage in

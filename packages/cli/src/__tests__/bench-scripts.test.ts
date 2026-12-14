@@ -1662,27 +1662,7 @@ describe("bench scripts", () => {
   });
 
   // Covers: R14, R24
-  it("probe de carga perezosa y grafo de imports sobre fixtures", async () => {
-    const probe = (await import(scriptUrl("probe-lazy-load.mjs"))) as {
-      belowThreshold: (
-        subs: { sub: string; savingMsMedian: number }[],
-        thresholdMs?: number,
-      ) => string[];
-      summarizeSub: (
-        sub: string,
-        bundleMs: number[],
-        isolatedMs: number[],
-      ) => { sub: string; savingMsMedian: number };
-      THRESHOLD_MS: number;
-    };
-    const tools = probe.summarizeSub("tools", [120, 100, 110], [80, 70, 75]);
-    expect(tools.savingMsMedian).toBe(35);
-    const plan = probe.summarizeSub("plan", [100, 100, 100], [90, 85, 95]);
-    expect(plan.savingMsMedian).toBe(10);
-    expect(probe.THRESHOLD_MS).toBe(20);
-    expect(probe.belowThreshold([tools, plan])).toEqual(["plan: 10 ms < 20 ms"]);
-    expect(probe.belowThreshold([tools])).toEqual([]);
-
+  it("grafo de imports sobre fixtures", async () => {
     const graph = (await import(scriptUrl("test-import-graph.mjs"))) as {
       buildGraph: (sources: Record<string, string>) => Map<string, string[]>;
       fanIn: (

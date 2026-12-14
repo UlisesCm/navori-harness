@@ -1517,6 +1517,37 @@
           "reason": "legacy-cut B: renamed to \"exige binario en el modo host\"; dist-e2e no longer takes --legacy-tarball or --legacy-pin."
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/scripts-help.test.ts",
+      "removedCases": [
+        {
+          "title": "hook-shadow-report -h keeps printing its usage",
+          "reason": "final TS cut: hook-shadow-report is oracle-only tooling and is retired (retired[] entry for its suite)"
+        },
+        {
+          "title": "%s exits 2, names the argument and writes nothing",
+          "reason": "final TS cut: gen-pi-extension-asset.mjs is deleted (D2: crates/navori-core/assets/pi/extension.ts.in is the single source; the Pi extension syntax is checked by crates/navori-oracle-tests/tests/pi_engine_parity.rs::rendered_pi_extension_parses_as_typescript)"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/toolchain-pins.test.ts",
+      "removedCases": [
+        {
+          "title": "smoke-tests the built CLI on the Node floor the published package declares",
+          "reason": "final TS cut: there is no built TS CLI to smoke-test; the published package ships the Rust binary (the node-floor job and smoke-node-floor.mjs are deleted)"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/bench-scripts.test.ts",
+      "removedCases": [
+        {
+          "title": "probe de carga perezosa y grafo de imports sobre fixtures",
+          "reason": "final TS cut: probe-lazy-load.mjs measured the lazy loading of the TS CLI bundle and is deleted with the bundle; the import-graph half stays under a new title"
+        }
+      ]
     }
   ],
   "merges": [
@@ -2046,6 +2077,237 @@
       "uncovered": [
         "R16"
       ]
+    },
+    {
+      "reason": "Final TS cut: the TS CLI entry (cli.ts, index.ts) and its dist build are deleted (tsdown, copy-assets, ensure-dist, the vitest dist lock, bundle-comments, the Node-floor smoke). Nothing spawns dist any more: the suites that did run the navori-rust binary. The CLI surface golden stays and is replayed by the Rust parser.",
+      "paths": [
+        "packages/cli/src/__tests__/cli-lazy-load.test.ts",
+        "packages/cli/src/__tests__/cli-surface.test.ts",
+        "packages/cli/src/__tests__/command-tree.test.ts",
+        "packages/cli/src/__tests__/ensure-dist.test.ts",
+        "packages/cli/src/__tests__/vitest-dist-lock.test.ts",
+        "packages/cli/src/lib/__tests__/bundle-comments.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/parser.rs::root_help_matches_cli_surface_golden",
+        "crates/navori-cli/tests/parser.rs::extracts_path_and_normalized_flags",
+        "crates/navori-cli/tests/version.rs"
+      ],
+      "uncovered": [
+        "R14",
+        "R15",
+        "R4",
+        "R5",
+        "#1159",
+        "1159:A2",
+        "1159:A1"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/ensure-dist.test.ts",
+        "packages/cli/src/__tests__/vitest-dist-lock.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut: the TS `navori gate` command and its dead suite; `navori gate` is native. Foreign gate, signal exits and the quality-gate hook run over the binary.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/gate_foreign.rs::a_step_killed_by_sigkill_exits_129_and_says_so_in_stdout_and_log",
+        "crates/navori-cli/tests/gate_foreign.rs::a_missing_binary_exits_127",
+        "crates/navori-cli/tests/quality_gate_git.rs",
+        "crates/navori-core/src/gate/cache.rs::steps_follow_cd_and_reject_unsafe_chains"
+      ],
+      "uncovered": [
+        "A1"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: dead TS render suite for the Claude engine (not in any CI list since the cutover); the Rust render owns it.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/render-engine.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/render.rs",
+        "crates/navori-oracle-tests/tests/render_claude.rs"
+      ],
+      "uncovered": [
+        "R10",
+        "R15",
+        "R23",
+        "R16",
+        "R17",
+        "R26",
+        "R1",
+        "R21",
+        "R11"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the audit analysis libraries (engine benchmark, publications) were retired with `audit` in #2029; their dead suites go with the modules. The retired audit stub keeps its Rust test.",
+      "paths": [
+        "packages/cli/src/lib/audit/__tests__/engine-benchmark.test.ts",
+        "packages/cli/src/lib/audit/__tests__/publications.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/retired_audit.rs::any_argv_exits_one_with_one_stderr_line_and_touches_nothing"
+      ],
+      "uncovered": [
+        "0053:R2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the live benchmark harness (scripts/bench/run-live.ts, lib/bench/live*) is oracle-only tooling and is retired with the TS, not ported.",
+      "paths": [
+        "packages/cli/src/lib/bench/__tests__/live.test.ts"
+      ],
+      "noRust": "feature retired by decision (14 Dec 2026): the live bench ran the TS CLI; nothing ships it",
+      "uncovered": [
+        "0053:R2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: hook-shadow-report read the shadow journal the TS `tools rust-shadow` wrote; the report is oracle-only and retired (the native shadow runner keeps its Rust tests).",
+      "paths": [
+        "packages/cli/src/__tests__/hook-shadow-report.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/shadow.rs::exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once",
+        "crates/navori-cli/tests/shadow.rs::native_errors_and_panics_never_replace_a_valid_shell_verdict"
+      ],
+      "uncovered": [
+        "R81",
+        "R82",
+        "1763:R82",
+        "#1763",
+        "1774:R81",
+        "#1774"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/hook-shadow-report.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut: receipt sign/check, the handoff check, review gate and parallel handoff libraries have native twins; the TS modules that only the TS CLI reached (handoff/check) are deleted and their dead suites retire. receipt.ts, review-evidence, review-schema, parallel and gate/run stay for scripts/js/check-scribe-parallel-live.mjs (second batch).",
+      "paths": [
+        "packages/cli/src/lib/diagnose/__tests__/receipt.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/check.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/parallel.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/diagnose/receipt.rs::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr",
+        "crates/navori-core/src/diagnose/receipt_sign.rs::scope_flags_follow_sign_spec_flags",
+        "crates/navori-core/src/handoff/implementation.rs::parse_accepts_what_zod_accepts_and_render_fills_the_template",
+        "crates/navori-core/src/handoff/implementation.rs::request_paths_follow_the_r16_rules",
+        "crates/navori-core/src/handoff/review_check.rs::the_verdict_needs_word_boundaries",
+        "crates/navori-core/src/handoff/parallel.rs::checkboxes_reset_at_every_line_start",
+        "crates/navori-core/src/handoff/review_gate.rs::review_gate_runs_after_a_neutral_base_advance",
+        "crates/navori-core/src/handoff/review_gate.rs::review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile"
+      ],
+      "uncovered": [
+        "R1",
+        "R3",
+        "R4",
+        "R6",
+        "#1038",
+        "#1292",
+        "R2",
+        "R5",
+        "R7",
+        "R16",
+        "R25",
+        "R17",
+        "R15",
+        "R21",
+        "R13",
+        "R14",
+        "R18",
+        "R24"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: master plan v1 libraries (markers, schema, stages, templates, ux) were reached only by the retired TS `master` command; `navori master` is native.",
+      "paths": [
+        "packages/cli/src/lib/master/__tests__/markers.test.ts",
+        "packages/cli/src/lib/master/__tests__/schema.test.ts",
+        "packages/cli/src/lib/master/__tests__/stages.test.ts",
+        "packages/cli/src/lib/master/__tests__/templates.test.ts",
+        "packages/cli/src/lib/master/__tests__/ux.test.ts",
+        "packages/cli/src/lib/master/__tests__/test-utils.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/master.rs::status_and_check_report_the_plan",
+        "crates/navori-cli/tests/master.rs::accept_records_publishes_and_closes_the_slice",
+        "crates/navori-core/src/masterplan/v1.rs::slugs_are_kebab"
+      ],
+      "uncovered": [
+        "R31",
+        "R6",
+        "R16",
+        "R48",
+        "R54",
+        "R59",
+        "R20",
+        "R3",
+        "R5",
+        "R50",
+        "R52",
+        "R53",
+        "R34",
+        "R12",
+        "R18",
+        "R21",
+        "R29",
+        "R30",
+        "R42",
+        "R55",
+        "R1",
+        "A1",
+        "A2",
+        "A3"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the update notice, its remote-version cache and the eol helper were reached only by the deleted TS entry; the notice is native.",
+      "paths": [
+        "packages/cli/src/lib/primitives/__tests__/eol.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/remote-version-cache.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/update-notice.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/tools/update_notice.rs::the_default_fetch_asks_the_public_registry",
+        "crates/navori-core/src/tools/update_notice.rs::a_given_url_is_the_one_asked_and_a_bad_version_is_none",
+        "crates/navori-cli/tests/notices.rs",
+        "crates/navori-cli/tests/update.rs::a_current_cli_says_so_and_refreshes_in_this_process"
+      ],
+      "uncovered": [
+        "R1"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: spec classify (split/merge thresholds, warnings) and its dead suite; spec/gate.ts is deleted, classification is native (decideGateFromDisk).",
+      "paths": [
+        "packages/cli/src/lib/spec/__tests__/classify.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/spec/gate.rs::scoped_only_with_pending_later_work",
+        "crates/navori-core/src/spec/gate.rs::a_missing_spec_is_unreadable"
+      ],
+      "uncovered": [
+        "R5",
+        "R6",
+        "R7",
+        "R25"
+      ],
+      "wasInCi": []
     }
   ],
   "retiredOracleCases": [
