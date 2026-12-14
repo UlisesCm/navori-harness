@@ -13,7 +13,7 @@ Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资
 - 最低支持的 Pi 版本：**1.4.0**
 - 已测试的 Pi 版本：**1.8.0**
 
-最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
+最低版本由 `MIN_PI_VERSION`（`crates/navori-core/src/diagnose/doctor_user_scope.rs`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
 
 以下情况会将 Pi 视为**未经验证**：版本低于最低版本、属于预发布版本（例如 `1.2.0-rc.1`），或报告的版本无法解析。未经验证的 Pi 只会以写入阻止模式加载扩展：`bash`、`edit`、`write` 和 `powershell` 会被阻止；`read`、`grep`、`find` 和 `ls` 保持可用；每个进程首次遇到被阻止的调用时会显示一条提示；并且不会注册 `navori_subagent`。高于最低版本的稳定版仍获准使用；目前没有声明最高版本，因此若后续版本出现不兼容，会通过发布新版本处理。
 
@@ -136,7 +136,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 `claudePlugins` 仅适用于 Claude Code：Pi 会忽略它。
 
-启用的插件通过 `renderPiEngine`（`packages/cli/src/engines/pi/index.ts`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
+启用的插件通过 `renderPiEngine`（`crates/navori-core/src/render/pi_engine.rs`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
 
 - **技能写入技能目录。** 插件技能的 `injectInto: .claude/skills/<id>/SKILL.md` 会成为 `.agents/skills/<id>/SKILL.md` 中由 Navori 管理的子区块。仅当 `engines` 中没有 Codex 时，Pi 才会写入它；启用 Codex 后，由 Codex 写入该技能，Pi 不会重复写入。
 - **角色说明。** 插件技能的 `injectInto: .claude/agents/<role>.md` 会插入变量并按 Pi 的条件处理后，附加到 `.pi/agents/<role>.md`。声明了 `mcpServer` 的插件只会为持有其 `navori_*` 知识工具的角色提供角色说明（见 [子进程中的知识工具](#子进程中的知识工具)），说明中使用这些工具名，而不是无前缀的 MCP 名称。Pi 子进程仍以 `--no-mcp` 运行。
@@ -196,7 +196,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 **检查顺序（`tool_call`）。** 对每次调用，扩展依次执行：(1) 阻止 `powershell` 调用；(2) 读取 manifest；若无法读取或版本不是 v2，则阻止 `bash`、`edit` 和 `write`；(3) `edit` 或 `write` 进入受管理文件通道；(4) 运行桥接脚本，若 `enforced` 脚本阻止操作，则停止调用；(5) 针对 `--approved-by` 声明以及每个 `ask` 判定结果，一并请求一次确认。确认绑定到用户看到的确切输入；输入发生变化时会拒绝操作。
 
-**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `packages/cli/src/engines/pi/role-tools.ts` 中的 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
+**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `crates/navori-core/src/render/pi_roles.rs` 中的 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
 
 **发布确认。** 在任何发布操作前，这些脚本都会询问，并在询问中显示正文：
 
@@ -234,7 +234,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 ## Navori 子代理
 
-加载受信任的项目扩展后，Pi 会提供 `navori_subagent` 工具。获准角色及其 Pi 工具列表（来源：`packages/cli/src/engines/pi/role-tools.ts`）如下：
+加载受信任的项目扩展后，Pi 会提供 `navori_subagent` 工具。获准角色及其 Pi 工具列表（来源：`crates/navori-core/src/render/pi_roles.rs`）如下：
 
 - `scout`：`read, grep, find, ls, write`
 - `implementer`：`read, grep, find, ls, bash, edit, write`

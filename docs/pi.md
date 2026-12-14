@@ -16,7 +16,7 @@ The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`,
 - Minimum supported Pi version: **1.4.0**
 - Tested Pi version: **1.8.0**
 
-The floor is `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). The tested version is
+The floor is `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). The tested version is
 the pinned `@earendil-works/pi-coding-agent` devDependency of `packages/cli`. The floor also covers
 acceptance evidence, which reads Pi's built-in bash `structuredContent.exit_code`, and the admitted child
 runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified from 1.4.0.
@@ -167,7 +167,7 @@ Per bash call through the bridge, with all bound scripts running concurrently: p
 
 `claudePlugins` is Claude Code only: Pi ignores it.
 
-An enabled plugin reaches Pi through `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) and
+An enabled plugin reaches Pi through `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) and
 `plugin-projection.ts`. A plugin the overlap matrix marks native on Pi is skipped. What an enabled plugin
 projects:
 
@@ -294,7 +294,7 @@ call in the parent and in a child. A gate whose runner is missing blocks in a ch
 parent with UI it asks instead. The script exists only when `qualityGate.fast` is set. The progress-file
 size ratchet (`progress/current.md`) also applies on push, not only on commit. Role deadlines must outlive
 the gate: every role with `bash` has a deadline of at least gate + 10 min (20 min). The per-role deadlines
-are `PI_ROLE_TIMEOUT_MS` in `packages/cli/src/engines/pi/role-tools.ts`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
+are `PI_ROLE_TIMEOUT_MS` in `crates/navori-core/src/render/pi_roles.rs`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
 
 **Publishing confirmations.** These scripts ask before any publishing operation, and the ask shows the body:
 
@@ -362,7 +362,7 @@ nothing to check, not an error.
 ## Navori subagents
 
 Once the trusted project extension is loaded, Pi exposes the `navori_subagent` tool. Admitted roles and
-their Pi tool lists (from `packages/cli/src/engines/pi/role-tools.ts`):
+their Pi tool lists (from `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`

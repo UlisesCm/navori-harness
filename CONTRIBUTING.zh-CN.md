@@ -57,7 +57,7 @@
    - **基线移动后，原来的渲染结果就会过期。** 每次 rebase 或 merge `dev` 后，都要再次运行 `bun run render:apply`。当前镜像基于之前的 assets；如果期间合入了另一个修改 assets 的 PR，你的镜像就已经过期。#421 开发期间，这种情况连续发生了三次。
    - **不要手动解决 managed 区块内的冲突。** 采用基线版本，再运行 `bun run render:apply` 重新生成。每个区块都带有对应内容的 `hash`；手动编辑会把它标记为*用户已修改*，于是 `render --apply` **不再覆盖它**，并将其报告为 `user-modified-skipped`。这种 drift 之后只能通过 `navori sync` 修复。这很容易踩坑：Git 冲突出现时，人们通常会直接编辑；但这里这样做会把一个命令能解决的问题，变成需要理解 marker 模型的问题。
 
-3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。五个 fixture 分别对应一个 engine，位于 `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
+3. **如果第 2 步应用了改动，渲染树的 golden snapshot 也会改变。** 使用 `cd packages/cli && bun run test:golden`（约 1 秒）重新生成，并在提交前**阅读 diff**。八个 fixture 位于 `packages/cli/src/engines/__tests__/__golden__/`（`agents-md`、`claude-agents-md`、`claude-pi-agents-md`、`claude`、`codex`、`copilot`、`cursor`、`pi`；各为 `<name>.snap`）。它们之所以存在，是因为约 11 个 wiring 测试只检查零散 token，无法展示完整输出（#394）。如果无法解释 diff 中的变化，就应调查；不要用 `-u` 把它当作噪声压平。
 
    第 2 步中有一类触发因素**不会**影响 golden snapshot：版本升级。snapshot 会规范化 marker 中的 `version=` 和 `hash=`，因此升级版本会改动镜像中的 30 个文件，但 golden 中**零行变化**。这是有意设计的；如果不做规范化，每次发布都会让 snapshot 失效，最终失去参考价值。
 
