@@ -16,9 +16,12 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { ENGINE_CAPABILITIES } from "../../shared/engine-capabilities.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { serializePiAgent, serializePiManifest } from "../owned-file.ts";
+import { piDocsControl } from "./helpers/pi-docs.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+import { serializePiAgent, serializePiManifest } from "./helpers/pi-owned.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
 
 type Role = "implementer" | "reviewer";
 interface NavoriReply {
@@ -381,9 +384,10 @@ describe("Pi child handoff validation (spec 0048 R7, R15)", () => {
 
   // Covers: R7
   it("declares handoff-shape as enforced on the extension tool", () => {
-    expect(ENGINE_CAPABILITIES.pi.controls["handoff-shape"]).toMatchObject({
-      state: "enforced",
-      evidence: { kind: "extension-tool", tool: "navori_subagent" },
+    // `docs/pi.md` is the surviving source of the control table: enforced, on the extension tool.
+    expect(piDocsControl("handoff-shape")).toMatchObject({
+      decision: "enforced",
+      text: expect.stringContaining("`navori_subagent`"),
     });
   });
 

@@ -1,4 +1,4 @@
-# navori:managed start id="routing-watch-base" hash="7d7844c2" version="0.13.1" source="@navori/core"
+# navori:managed start id="routing-watch-base" hash="f468fae7" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 #
 # PostToolUse routing watcher (spec 0020).
@@ -1144,7 +1144,11 @@ for component in .navori .navori/state .navori/state/hooks .navori/state/hooks/r
   if [ -e "$component" ]; then
     [ -d "$component" ] || exit 0
   else
-    mkdir "$component" 2>/dev/null || exit 0
+    # A sibling hook (managed-drift-watch runs concurrently) may create the
+    # directory between the test above and this mkdir: a lost race is fine
+    # when the component is a directory afterwards, but a symlink is not.
+    mkdir "$component" 2>/dev/null || [ -d "$component" ] || exit 0
+    [ ! -L "$component" ] || exit 0
   fi
 done
 stamp_dir="$PWD/.navori/state/hooks/routing-watch"

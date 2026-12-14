@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,9 +18,11 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
 
 interface Child extends EventEmitter {
   pid: number | undefined;
@@ -125,13 +128,12 @@ function dirCwd(): string {
   return cwdForRun;
 }
 function freshProject(): void {
-  cwdForRun = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-"));
+  cwdForRun = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-")));
   dirs.push(cwdForRun);
-  renderPiEngine(
+  renderInto(
     cwdForRun,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-lifecycle",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },
@@ -340,16 +342,15 @@ const git = (cwd: string, ...args: string[]): string =>
 
 /** A rendered Pi project that is also a committed git repo with an origin, so worktrees can have upstreams. */
 function gitProject(verifyOnStop = false): { cwd: string; origin: string } {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-git-"));
-  const origin = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-origin-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-git-")));
+  const origin = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-origin-")));
   dirs.push(cwd, origin);
   git(origin, "init", "--bare", "-b", "main");
   git(cwd, "init", "-b", "main");
-  renderPiEngine(
+  renderInto(
     cwd,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-lifecycle",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },

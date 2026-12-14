@@ -13,8 +13,6 @@ import {
 import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
-import { interpolate } from "../render/interpolate.ts";
-import type { NavoriConfig } from "../config/config.ts";
 import { shellSingleQuote } from "../primitives/shell-escape.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
 import { acrossShells, HOOK_SHELLS } from "./helpers/shells.ts";
@@ -213,13 +211,14 @@ describe.runIf(runsBash)("guard-destructive.sh", () => {
       ".codex/hooks/guard.sh",
       ".pi/navori/hooks/guard.sh",
     ].join("\n");
-    const config = { branchBase: "main", qualityGate: { fast: "true" } } as NavoriConfig;
+    // A fixed inventory, substituted the way the render fills the placeholder, so the cases
+    // below do not depend on which files a given config happens to own.
     const ownedGuard = join(mkdtempSync(join(tmpdir(), "navori-owned-")), "guard.sh");
     writeFileSync(
       ownedGuard,
-      interpolate(expandHookIncludes(readFileSync(guardSource, "utf-8")), config, {
-        extraVars: { navoriOwnedPaths: inventory },
-      }),
+      expandHookIncludes(readFileSync(guardSource, "utf-8"))
+        .replace("{{shq:navoriOwnedPaths}}", shellSingleQuote(inventory))
+        .replace("{{shq:branchBase}}", shellSingleQuote("main")),
     );
     const env = { ...process.env, CLAUDE_PROJECT_DIR: "/tmp/root" };
     const denied = [

@@ -38,13 +38,44 @@ const BUILT_BINARY = join(REPO_ROOT, "target", "debug", "navori-rust");
 
 /**
  * The suites that test the rendered artifact on its real host and stay after the cutover (D11 of
- * 0057, D39 of 0059): the first-class Pi suites, the syntax of the generated Pi resources, the Rust
+ * 0057, D39 of 0059): the first-class Pi suites and the other Pi suites that assert against the
+ * navori-rust render (TS wave 5), the syntax of the generated Pi resources, the Rust
  * tree loaded by Pi's real loader (mandatory here) and the fail-closed matrix of native hooks (R83).
  * Paths relative to `packages/cli`.
  */
 export const ARTIFACT_SUITES = [
-  "src/engines/pi/__tests__/first-class-",
-  "src/engines/pi/__tests__/render-syntax.test.ts",
+  "src/engines/pi/__tests__/first-class-approvals.test.ts",
+  "src/engines/pi/__tests__/first-class-context.test.ts",
+  "src/engines/pi/__tests__/first-class-e2e.test.ts",
+  "src/engines/pi/__tests__/first-class-evidence.test.ts",
+  "src/engines/pi/__tests__/first-class-gate.test.ts",
+  "src/engines/pi/__tests__/first-class-guards.test.ts",
+  "src/engines/pi/__tests__/first-class-handoff.test.ts",
+  "src/engines/pi/__tests__/first-class-latency.test.ts",
+  "src/engines/pi/__tests__/first-class-lifecycle.test.ts",
+  "src/engines/pi/__tests__/first-class-migration.test.ts",
+  "src/engines/pi/__tests__/first-class-plugins.test.ts",
+  "src/engines/pi/__tests__/first-class-receipts.test.ts",
+  "src/engines/pi/__tests__/first-class-resources.test.ts",
+  "src/engines/pi/__tests__/first-class-roles.test.ts",
+  "src/engines/pi/__tests__/agents-md-codex-parity.test.ts",
+  "src/engines/pi/__tests__/controls.test.ts",
+  "src/engines/pi/__tests__/denials.test.ts",
+  "src/engines/pi/__tests__/extension-load.test.ts",
+  "src/engines/pi/__tests__/gated-units.test.ts",
+  "src/engines/pi/__tests__/hook-bridge.test.ts",
+  "src/engines/pi/__tests__/hook-placement.test.ts",
+  "src/engines/pi/__tests__/knowledge-tools.test.ts",
+  "src/engines/pi/__tests__/native-resources.test.ts",
+  "src/engines/pi/__tests__/orchestrator-injection.test.ts",
+  "src/engines/pi/__tests__/orphan-strip.test.ts",
+  "src/engines/pi/__tests__/pi-owned-pin.test.ts",
+  "src/engines/pi/__tests__/render.test.ts",
+  "src/engines/pi/__tests__/runtime-version.test.ts",
+  "src/engines/pi/__tests__/runtime.test.ts",
+  "src/engines/pi/__tests__/session-state-manifest.test.ts",
+  "src/engines/pi/__tests__/subagent.test.ts",
+  "src/engines/pi/__tests__/trust.test.ts",
   "src/engines/pi/__tests__/rust-tree.test.ts",
   "src/__tests__/native-hook-failclosed.test.ts",
 ];

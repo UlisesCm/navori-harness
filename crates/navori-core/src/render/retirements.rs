@@ -1628,6 +1628,25 @@ mod tests {
 
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
+    fn retired_script_naming_another_retired_asset_is_not_a_caller() {
+        let dir = keep_fixture("not-a-caller");
+        let jscpd = ".claude/scripts/check-jscpd.sh";
+        let cognitive = ".claude/scripts/cognitive-tool";
+        std::fs::write(dir.join(cognitive), "echo hi").expect("w");
+        // The hook calls only jscpd; jscpd's text (one hop) names cognitive-tool.
+        std::fs::create_dir_all(dir.join(".husky")).expect("mkdir");
+        std::fs::write(dir.join(".husky/pre-commit"), format!("sh {jscpd}\n")).expect("w");
+        std::fs::write(dir.join(jscpd), "echo cognitive-tool").expect("w");
+        assert_eq!(
+            reason(&dir, cognitive, "{}", &[]),
+            None,
+            "a retired script is judged, not a caller"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
     fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {
         let dir = keep_fixture("symlink");
         let tool = dir.join(".claude/scripts/cognitive-tool");

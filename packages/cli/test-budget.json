@@ -32,11 +32,6 @@
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 26293, 29529, 30681 ms; max × 1.25 rounded up to 5 s"
     },
     {
-      "file": "src/engines/shared/__tests__/guard-catalog-parity.test.ts",
-      "ms": 30000,
-      "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 15968, 22302, 17796 ms; max × 1.25 rounded up to 5 s"
-    },
-    {
       "file": "src/lib/__tests__/guard-destructive.test.ts",
       "ms": 45000,
       "reason": "Idle bench observations 2026-10-26T17:36:16.660Z, 2026-10-26T17:44:49.609Z, 2026-10-26T17:53:59.397Z: 31352, 31223, 34492 ms; max × 1.25 rounded up to 5 s"

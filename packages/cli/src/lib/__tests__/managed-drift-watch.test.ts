@@ -15,19 +15,14 @@ import { tmpdir } from "node:os";
 import { resolve, join } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
-import { computeManagedHash } from "../render/marker.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import {
+  managedHash,
+  minimalConfig,
+  renderedClaudeHooks,
+  renderHarness,
+} from "../../__tests__/helpers/rust-render.ts";
 
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-} as unknown as NavoriConfig;
+const MINIMAL_CONFIG = minimalConfig();
 
 /**
  * Behavioral tests for core-assets/hooks/managed-drift-watch.sh (#530).
@@ -38,9 +33,10 @@ const MINIMAL_CONFIG = {
  * drive it the way Claude Code does — spawn it with the project dir in the
  * environment — and check the verdict, never the script's shape.
  *
- * The load-bearing one is `agrees with computeManagedHash`: the hook reimplements
- * that algorithm in shell, so if the TS side ever changes its normalization the
- * hook starts crying wolf on healthy files. That test fails the moment they part.
+ * The load-bearing one is `agrees with the hashes navori-rust render writes`: the
+ * hook reimplements the marker hash in shell, so if the render ever changes its
+ * normalization the hook starts crying wolf on healthy files. That test fails the
+ * moment they part.
  */
 
 const runsBash = process.platform !== "win32";
@@ -115,7 +111,7 @@ function nativeWrite(filePath: string, tool = "Edit"): Record<string, unknown> {
 }
 
 /** A CLAUDE.md whose managed block carries the hash navori would write. */
-function writeManagedClaudeMd(body: string, hash = computeManagedHash(body)): void {
+function writeManagedClaudeMd(body: string, hash = managedHash(body)): void {
   writeFileSync(
     join(cwd, "CLAUDE.md"),
     `# Project\n\nMy own notes.\n\n<!-- navori:managed id="demo" hash="${hash}" version="9.9.9" source="@navori/core" -->\n${body}\n<!-- /navori:managed id="demo" -->\n\nMore of my notes.\n`,
@@ -148,7 +144,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh (#530)", () => {
   it("reports the block, the declared hash and the real one when a body is rewritten", () => {
     writeManagedClaudeMd("Managed body.");
     runHook();
-    const declared = computeManagedHash("Managed body.");
+    const declared = managedHash("Managed body.");
     writeFileSync(
       join(cwd, "CLAUDE.md"),
       readFileSync(join(cwd, "CLAUDE.md"), "utf-8").replace(
@@ -163,7 +159,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh (#530)", () => {
     expect(stderr).toContain("CLAUDE.md");
     expect(stderr).toContain("demo");
     expect(stderr).toContain(declared);
-    expect(stderr).toContain(computeManagedHash("Rewritten by a script."));
+    expect(stderr).toContain(managedHash("Rewritten by a script."));
     // The message has to name the way out, or it is just an alarm.
     expect(stderr).toContain("navori sync");
   });
@@ -181,13 +177,9 @@ describe.runIf(runsBash)("managed-drift-watch.sh (#530)", () => {
    * the half that never failed.
    */
   it("un Edit sobre un bloque roto dispara el aviso en la misma llamada", () => {
-    const post = (
-      buildClaudeSettings(MINIMAL_CONFIG, []).hooks as {
-        PostToolUse?: Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
-      }
-    ).PostToolUse;
+    const post = renderedClaudeHooks(MINIMAL_CONFIG).PostToolUse;
     const bucket = post?.find((b) =>
-      b.hooks.some((h) => h.command.includes("managed-drift-watch.sh")),
+      b.hooks.some((h) => h.command?.includes("managed-drift-watch.sh")),
     );
     expect(bucket?.matcher?.split("|")).toContain("Edit");
 
@@ -208,22 +200,31 @@ describe.runIf(runsBash)("managed-drift-watch.sh (#530)", () => {
     expect(code).toBe(2);
     expect(stderr).toContain("CLAUDE.md");
     expect(stderr).toContain("demo");
-    expect(stderr).toContain(computeManagedHash("Rewritten through Edit."));
+    expect(stderr).toContain(managedHash("Rewritten through Edit."));
   });
 
-  it("agrees with computeManagedHash — the shell and TS algorithms must not part", () => {
-    // A body with the things normalization touches: CRLF and trailing blank
-    // space. If the hook's `$(…)`/sha1 pipeline ever diverges from
-    // `hashContent`, this fires on a HEALTHY file and the hook becomes noise.
-    const body = "Line one.\n\nLine two with detail.";
-    writeManagedClaudeMd(body);
+  it("agrees with the hashes navori-rust render writes — the shell and Rust algorithms must not part", () => {
+    // The CLAUDE.md the Rust render writes carries real marker hashes. If the
+    // hook's `$(…)`/sha1 pipeline ever diverges from them, this fires on a
+    // HEALTHY file and the hook becomes noise.
+    const rendered = renderHarness(MINIMAL_CONFIG).read("CLAUDE.md");
+    const markers = [
+      ...rendered.matchAll(
+        /<!-- navori:managed id="([^"]+)" hash="([0-9a-f]{8})"[^>]*-->\n([\s\S]*?)\n<!-- \/navori:managed id="\1" -->/g,
+      ),
+    ];
+    expect(markers.length).toBeGreaterThan(0);
+    // The test helper used across this file computes what the render writes.
+    for (const [, , hash, body] of markers) expect(managedHash(body ?? "")).toBe(hash);
+
+    writeFileSync(join(cwd, "CLAUDE.md"), rendered, "utf-8");
     runHook();
     expect(runHook().code).toBe(0);
   });
 
   it("reports a rewritten hook (shell-syntax markers), not just markdown", () => {
     const body = 'echo "hello"';
-    const hash = computeManagedHash(body);
+    const hash = managedHash(body);
     const hook = join(cwd, ".claude", "agents", "sample.md");
     writeFileSync(
       hook,
@@ -272,7 +273,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh (#530)", () => {
     writeFileSync(md, readFileSync(md, "utf-8").replace("First rewrite.", "Second rewrite."));
     const second = runHook();
     expect(second.code).toBe(2);
-    expect(second.stderr).toContain(computeManagedHash("Second rewrite."));
+    expect(second.stderr).toContain(managedHash("Second rewrite."));
   });
 
   it("reports one write once, not on every command that follows", () => {
@@ -326,7 +327,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh — where the stamp lives (#102
     });
     writeFileSync(
       join(wtDir, "CLAUDE.md"),
-      `<!-- navori:managed id="demo" hash="${computeManagedHash("Managed body.")}" version="9.9.9" source="@navori/core" -->\nManaged body.\n<!-- /navori:managed id="demo" -->\n`,
+      `<!-- navori:managed id="demo" hash="${managedHash("Managed body.")}" version="9.9.9" source="@navori/core" -->\nManaged body.\n<!-- /navori:managed id="demo" -->\n`,
       "utf-8",
     );
     writeFileSync(join(otherDir, "CLAUDE.md"), readFileSync(join(wtDir, "CLAUDE.md"), "utf-8"));
@@ -354,7 +355,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh — where the stamp lives (#102
     mkdirSync(join(noGitDir, ".claude"), { recursive: true });
     writeFileSync(
       join(noGitDir, "CLAUDE.md"),
-      `<!-- navori:managed id="demo" hash="${computeManagedHash("Managed body.")}" version="9.9.9" source="@navori/core" -->\nManaged body.\n<!-- /navori:managed id="demo" -->\n`,
+      `<!-- navori:managed id="demo" hash="${managedHash("Managed body.")}" version="9.9.9" source="@navori/core" -->\nManaged body.\n<!-- /navori:managed id="demo" -->\n`,
       "utf-8",
     );
 
@@ -458,7 +459,7 @@ describe.runIf(runsBash)("managed-drift-watch.sh mtime seal (spec 0054 R23, D7)"
     expect(passes()).toBe(2);
 
     // An EDITED managed block is hashed AND reported against the stored baseline.
-    writeManagedClaudeMd("Managed body.", computeManagedHash("Other body."));
+    writeManagedClaudeMd("Managed body.", managedHash("Other body."));
     backdate();
     const drifted = run(bin);
     expect(drifted.code).toBe(2);

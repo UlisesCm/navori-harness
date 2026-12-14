@@ -8,17 +8,14 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { ENGINE_OUTPUTS } from "../../../lib/diagnose/health.ts";
-import { PI_PARITY, piParityKey, type PiDirectParity } from "../../shared/pi-parity.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
-import { renderPiEngine } from "../index.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { load } from "./fixtures/load-extension.ts";
 
 interface Ctx {
@@ -43,14 +40,13 @@ afterEach(() => {
 
 /** A git repo rendered for Pi with every shipped hook binding and the real shared guard copy. */
 function piProject(scribeOwnsMarkdown = false): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-guards-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-guards-")));
   dirs.push(dir);
   execFileSync("git", ["init", "-q", dir]);
-  renderPiEngine(
+  renderInto(
     dir,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-guards",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       ...(scribeOwnsMarkdown ? { harness: { scribe: true, scribeOwnsMarkdown: true } } : {}),
@@ -664,22 +660,24 @@ function runHook(
   return { status: run.status ?? -1, stderr: run.stderr };
 }
 
-/** Marker-bearing files a Pi project holds for one `ENGINE_OUTPUTS.pi` source, relative to the root. */
-function markerFiles(
-  dir: string,
-  source: (typeof ENGINE_OUTPUTS)[number]["markers"][number],
-): string[] {
-  if (source.kind === "file") return existsSync(join(dir, source.path)) ? [source.path] : [];
+/** The top-level paths a Pi render owns: the shared AGENTS.md, the shared skill root and `.pi/`. */
+const PI_ROOTS = ["AGENTS.md", ".agents", ".pi"];
+
+/** A managed block's opening marker, html or shell style (the `managed-file` headers do not match). */
+const BLOCK_MARKER = /^(<!-- navori:managed|# navori:managed start) /m;
+
+/** Marker-bearing files of the rendered Pi project, relative to the root: the outputs the drift watch must cover. */
+function markerFiles(dir: string): string[] {
   const found: string[] = [];
   const walk = (rel: string): void => {
     if (!existsSync(join(dir, rel))) return;
-    for (const entry of readdirSync(join(dir, rel), { withFileTypes: true })) {
-      const child = rel + "/" + entry.name;
-      if (entry.isDirectory()) walk(child);
-      else if (entry.name.endsWith(source.ext)) found.push(child);
+    if (!statSync(join(dir, rel)).isDirectory()) {
+      if (BLOCK_MARKER.test(readFileSync(join(dir, rel), "utf8"))) found.push(rel);
+      return;
     }
+    for (const entry of readdirSync(join(dir, rel))) walk(`${rel}/${entry}`);
   };
-  walk(source.dir);
+  for (const root of PI_ROOTS) walk(root);
   return found;
 }
 
@@ -707,19 +705,16 @@ describe("Pi guards: the managed-path sources agree", () => {
     for (const path of ownedPaths) expect(guard(`echo x > ${path}`), path).toBe(2);
     expect(guard("echo x > .pi/agents/helper.md")).toBe(0);
     // Every marker-bearing output of the Pi engine is a drift root: tamper each one, see it reported.
-    const pi = ENGINE_OUTPUTS.find((outputs) => outputs.engine === "pi")!;
     const watch = (): { status: number; stderr: string } =>
       runHook(dir, "managed-drift-watch", { tool_name: "Bash", hook_event_name: "PostToolUse" });
     expect(watch().status).toBe(0); // baseline
     const tampered: string[] = [];
-    for (const source of pi.markers) {
-      for (const file of markerFiles(dir, source)) {
-        tamperFirstBlock(join(dir, file));
-        const report = watch();
-        expect(report.status, file).toBe(2);
-        expect(report.stderr, file).toContain(file);
-        tampered.push(file);
-      }
+    for (const file of markerFiles(dir)) {
+      tamperFirstBlock(join(dir, file));
+      const report = watch();
+      expect(report.status, file).toBe(2);
+      expect(report.stderr, file).toContain(file);
+      tampered.push(file);
     }
     expect(tampered).toEqual(
       expect.arrayContaining(["AGENTS.md", ".pi/navori/hooks/guard-destructive.sh"]),
@@ -731,27 +726,17 @@ describe("Pi guards: the managed-path sources agree", () => {
   });
 });
 
-describe("Pi guards: the parity inventory follows the bindings", () => {
+describe("Pi guards: the rendered manifest binds the guard scripts", () => {
   // Covers: R2, R8, R9
-  it("a script with a binding is never declared unsupported, and an unbound one is", () => {
-    const bound = new Set(PI_HOOK_BINDINGS.map((binding) => binding.script));
+  it("the guard, background and drift scripts are bound in the manifest and copied to the project", () => {
+    const dir = piProject();
+    const { hooks } = JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as {
+      hooks: Array<{ script: string; path: string }>;
+    };
     for (const script of ["guard-destructive", "subagent-no-background", "managed-drift-watch"]) {
-      expect(bound.has(script), script).toBe(true);
-    }
-    for (const [key, row] of Object.entries(PI_PARITY)) {
-      if (!key.startsWith("hook:") || "control" in row) continue;
-      const script = key.slice("hook:".length);
-      const declared = (row as PiDirectParity).state;
-      if (bound.has(script)) expect(declared, key).toMatch(/^(enforced|advisory)$/);
-      else if (declared === "enforced" || declared === "advisory") {
-        // Only a row backed by the extension itself (not by a script binding) may be proven without one.
-        expect((row as PiDirectParity).evidence, key).toMatch(/^pi-extension:/);
-      }
-    }
-    for (const id of ["class:bash-deny"]) {
-      expect((PI_PARITY[piParityKey("permission-rule", id)] as PiDirectParity).state).toBe(
-        "enforced",
-      );
+      const binding = hooks.find((hook) => hook.script === script);
+      expect(binding, script).toBeDefined();
+      expect(existsSync(join(dir, binding!.path)), binding?.path).toBe(true);
     }
   });
 });

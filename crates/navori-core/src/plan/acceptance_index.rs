@@ -44,9 +44,6 @@ fn spec_json(spec: &Expected, expected: &str) -> Option<JsValue> {
             o.insert("reason", string(reason));
         }
         Expected::NeedsJs => {
-            if crate::plan::expected::matches_compiles(expected) != Some(true) {
-                return None;
-            }
             let rest = expected.strip_prefix("matches: /")?;
             let end = rest.rfind('/')?;
             o.insert("kind", string("matches"));
@@ -123,11 +120,6 @@ fn lines_for_dir(
             out.index
                 .push_str(&format!("{escaped}\t{}\t{}\t{dir}\n", plan.feature, c.id));
             let spec = parse_expected(&c.expected)?;
-            if spec == Expected::NeedsJs
-                && crate::plan::expected::matches_compiles(&c.expected) != Some(true)
-            {
-                return None;
-            }
             if let Some(spec) = spec_json(&spec, &c.expected) {
                 let mut o = JsObject::new();
                 o.insert("command", string(&c.command));
@@ -181,6 +173,14 @@ mod tests {
             spec_json(&Expected::NeedsJs, "matches: /ok \\d/i").and_then(|v| v.stringify(None)),
             Some(r#"{"kind":"matches","source":"ok \\d","flags":"i"}"#.to_owned())
         );
-        assert_eq!(spec_json(&Expected::NeedsJs, "matches: /(?<n>a)/"), None);
+        // A pattern the validator cannot prove valid is indexed as invalid, like the gate denies it.
+        let uncertain = parse_expected("matches: /(?<n>a)/").and_then(|s| spec_json(&s, ""));
+        assert_eq!(
+            uncertain.and_then(|v| v.stringify(None)),
+            Some(format!(
+                r#"{{"kind":"invalid","reason":"{}"}}"#,
+                crate::plan::expected::MATCHES_UNCERTAIN.replace('\\', "\\\\")
+            ))
+        );
     }
 }

@@ -3,22 +3,20 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { getCoreRoot } from "../render/bundled-assets.ts";
-import { adaptHarnessTextForCodex } from "../../engines/codex/compat.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
-import { REQUIRED_IMPL_KEYS } from "../handoff/schema.ts";
 import { RUST_BIN } from "../../__tests__/helpers/rust-bin.ts";
-import { emptyRepo } from "../../__tests__/helpers/repo-template.ts";
+import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
+import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
 
 /**
  * Spec 0033 D3/T8 — the render-side half of `navori handoff check`: the
  * prose that orders the command, its Codex retargeting, the pre-approval and
- * the parity between the advisory hook's hardcoded key list and the single
- * schema (`REQUIRED_IMPL_KEYS`). The command itself runs natively
+ * the parity between the advisory hook's hardcoded key list and the keys
+ * `navori-rust handoff check` requires. The command itself runs natively
  * (`crates/navori-cli/tests/handoff_check_findings.rs`); this file covers that
  * every engine's render ORDERS it the same way (R17) — invocation stays
- * advisory in both, per the design's explicit limit on R17 — and that the
+ * advisory in both, per design.md's explicit limit on R17 — and that the
  * binary answers an invalid handoff with `"status":"findings"`, which the
  * ordered rule ("continue only on `"status":"ok"`") reads as a stop.
  */
@@ -28,9 +26,9 @@ const read = (rel: string): string => readFileSync(resolve(CORE_ASSETS, rel), "u
 const DOCS = fileURLToPath(new URL("../../../../../docs/", import.meta.url));
 const readDoc = (name: string): string => readFileSync(resolve(DOCS, name), "utf-8");
 
-function codexConfig(): NavoriConfig {
-  return NavoriConfigSchema.parse({ name: "handoff-demo", engines: ["codex"], preset: "custom" });
-}
+/** `AGENTS.md` as `navori-rust render` writes it for a Codex-only repo. */
+const codexAgentsMd = (): string =>
+  renderHarness(minimalConfig({ name: "handoff-demo", engines: ["codex"] })).read("AGENTS.md");
 
 describe("orquestacion.md orders the preflight before dispatch (R14, R17)", () => {
   const block = read("managed/orquestacion.md");
@@ -90,10 +88,11 @@ describe("orquestacion.md orders the preflight before dispatch (R14, R17)", () =
   });
 
   it("retains the neutral handoff root in the Codex render (R17)", () => {
-    const adapted = adaptHarnessTextForCodex(block, codexConfig());
-    expect(adapted).toContain("navori handoff check");
-    expect(adapted).toContain("--dir .navori/state/handoffs");
-    expect(adapted).not.toContain(".claude/progress");
+    const rendered = codexAgentsMd();
+    const check = rendered.split("\n").find((line) => line.includes("navori handoff check"));
+    expect(check).toBeDefined();
+    expect(check).toContain("--dir .navori/state/handoffs");
+    expect(rendered).not.toContain(".claude/progress");
   });
 });
 
@@ -131,8 +130,14 @@ describe("settings-base.json pre-approves the command (R17)", () => {
   });
 });
 
-describe("subagent-stop-handoff.sh stays advisory and in parity with REQUIRED_IMPL_KEYS (R17)", () => {
+describe("subagent-stop-handoff.sh stays advisory and in parity with the handoff check (R17)", () => {
   const hook = read("hooks/subagent-stop-handoff.sh");
+  // A checkout, as `handoff check` always runs in one.
+  let checkout: RepoTemplate;
+  beforeAll(() => {
+    checkout = emptyRepo({ prefix: "navori-handoff-wiring-" });
+  });
+  afterAll(() => checkout.dispose());
 
   it("never emits a blocking decision (stays advisory)", () => {
     // The doc comment SAYS "NEVER returns `decision: block`" in prose — that
@@ -142,14 +147,45 @@ describe("subagent-stop-handoff.sh stays advisory and in parity with REQUIRED_IM
     expect(hook).not.toMatch(/"permissionDecision"\s*:\s*"deny"/);
   });
 
-  it("its hardcoded required-key list matches REQUIRED_IMPL_KEYS exactly", () => {
+  it("its hardcoded required-key list is exactly what `handoff check` requires", () => {
     const match = /const required = \[([^\]]*)\];/.exec(hook);
     expect(match, "subagent-stop-handoff.sh's `required` array not found").not.toBeNull();
     const keys = (match?.[1] ?? "")
       .split(",")
       .map((k) => k.trim().replace(/^"|"$/g, ""))
       .filter(Boolean);
-    expect(keys.sort()).toEqual([...REQUIRED_IMPL_KEYS].sort());
+
+    // A valid handoff with every required key plus two optional ones. Dropping a key the
+    // check requires must stop it short of `ok`; dropping an optional one must not.
+    const full: Record<string, unknown> = {
+      feature: "demo",
+      status: "DONE",
+      worktree: "/tmp/wt",
+      branch: "fix/demo",
+      commits: [],
+      filesTouched: ["a.ts"],
+      verification: { command: "bun check", exitCode: 0, summary: "ok" },
+      markdownRequests: [],
+      rootCause: "x",
+      blockers: [],
+    };
+    const repo = renderInto(
+      checkout.copy(),
+      minimalConfig({ harness: { scribeOwnsMarkdown: true } }),
+    );
+    const dir = join(repo.cwd, "handoffs");
+    mkdirSync(dir, { recursive: true });
+    const passesWithout = (key: string): boolean => {
+      const { [key]: _dropped, ...rest } = full;
+      writeFileSync(join(dir, "impl_demo.json"), JSON.stringify(rest));
+      const run = spawnSync(RUST_BIN, ["handoff", "check", "demo", "--dir", dir, "--json"], {
+        cwd: repo.cwd,
+        encoding: "utf-8",
+      });
+      return run.status === 0 && run.stdout.includes('"status":"ok"');
+    };
+    const required = Object.keys(full).filter((key) => !passesWithout(key));
+    expect(required.sort()).toEqual(keys.sort());
   });
 });
 
