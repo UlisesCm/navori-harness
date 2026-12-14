@@ -5,13 +5,12 @@ import { join, resolve } from "node:path";
 import { emptyRepo, type RepoTemplate } from "../../__tests__/helpers/repo-template.ts";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
-import { resolveStateRoot } from "../primitives/state-root.ts";
-import { writeAcceptanceIndex } from "../plan/acceptance-index.ts";
 import {
+  evidenceAccepted,
   readEvidenceLog,
-  validateEvidence,
-  type DeliveryEvidenceBinding,
-} from "../plan/evidence.ts";
+  resolveStateRoot,
+  writeAcceptanceIndex,
+} from "../../__tests__/helpers/plan-state.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
 
 let template: RepoTemplate;
@@ -48,7 +47,7 @@ function fixture(expected: string): {
       acceptance: [{ id: "A1", description: "test", command, expected }],
     }),
   );
-  writeAcceptanceIndex(root);
+  writeAcceptanceIndex(root, "demo");
   for (const name of ["routing-watch", "bash-outcome-watch"]) {
     const source = resolve(getCoreRoot(), `core-assets/hooks/${name}.sh`);
     writeFileSync(join(cwd, `${name}.sh`), expandHookIncludes(readFileSync(source, "utf8")));
@@ -101,7 +100,7 @@ describe("Claude expected capture", () => {
   it("retains the exact delivery binding and excludes only its lifecycle files", (): void => {
     const f = fixture("contains: ready");
     const dir = join(f.cwd, ".navori/state/handoffs");
-    const binding: DeliveryEvidenceBinding = {
+    const binding = {
       policy: "deliveries-content-v1",
       authorityGeneration: 1,
       stagePath: "stage",
@@ -129,21 +128,10 @@ describe("Claude expected capture", () => {
     );
     f.run({ tool_response: { stdout: "ready", stderr: "" } });
     expect(JSON.parse(f.log())).toMatchObject({ deliveryBinding: binding, outcome: "pass" });
-    const check = (): boolean =>
-      validateEvidence({
-        root: resolveStateRoot({ cwd: f.cwd, feature: "demo" }),
-        feature: "demo",
-        id: "A1",
-        command,
-        expected: "contains: ready",
-        deliveryBinding: binding,
-      }).ok;
-    expect(check()).toBe(true);
-    writeFileSync(join(f.cwd, "stage/state.json"), "new lifecycle");
-    writeFileSync(join(f.cwd, "stage/STATUS.md"), "new view");
-    expect(check()).toBe(true);
-    writeFileSync(join(f.cwd, "stage/parts.json"), "changed contract");
-    expect(check()).toBe(false);
+    // The CLI does not model delivery bindings (plan update stops unmodeled on them); whether
+    // lifecycle files stay out of the fingerprint is held by plan_validate_evidence_parity.rs.
+    const retained = JSON.parse(f.log()) as Record<string, unknown>;
+    expect(retained).toMatchObject({ deliveryBinding: binding });
   });
 
   // Covers: R18 (0045)
@@ -170,13 +158,7 @@ describe("Claude expected capture", () => {
       f.run({ tool_response: { stdout: "ready", stderr: "" } });
       expect(JSON.parse(f.log())).not.toHaveProperty("outcome");
       expect(
-        validateEvidence({
-          root: resolveStateRoot({ cwd: f.cwd, feature: "demo" }),
-          feature: "demo",
-          id: "A1",
-          command,
-          expected: "contains: ready",
-        }).ok,
+        evidenceAccepted(resolveStateRoot({ cwd: f.cwd, feature: "demo" }), "demo", "A1"),
       ).toBe(false);
     },
   );
@@ -206,15 +188,9 @@ describe("Claude expected capture", () => {
       PATH: bin + ":" + process.env.PATH,
     });
     expect(JSON.parse(f.log())).not.toHaveProperty("outcome");
-    expect(
-      validateEvidence({
-        root: resolveStateRoot({ cwd: f.cwd, feature: "demo" }),
-        feature: "demo",
-        id: "A1",
-        command,
-        expected: "contains: ready",
-      }).ok,
-    ).toBe(false);
+    expect(evidenceAccepted(resolveStateRoot({ cwd: f.cwd, feature: "demo" }), "demo", "A1")).toBe(
+      false,
+    );
   });
   // Covers: R18, R19 (0045)
   it.each<{
@@ -272,15 +248,11 @@ describe("Claude expected capture", () => {
         expect(rows[0]).toMatchObject({ exit, expected, outcome });
         for (const field of ["stdout", "stderr", "output", "outputHash"])
           expect(JSON.parse(raw)).not.toHaveProperty(field);
-        expect(
-          validateEvidence({
-            root: resolveStateRoot({ cwd: f.cwd, feature: "demo" }),
-            feature: "demo",
-            id: "A1",
-            command,
-            expected,
-          }).ok,
-        ).toBe(outcome === "pass");
+        // Flagged regexes need JS to compare: the Rust CLI stops on them, so only the scalar ones are checked.
+        if (!/^matches: \/.*\/[a-z]+$/.test(expected))
+          expect(
+            evidenceAccepted(resolveStateRoot({ cwd: f.cwd, feature: "demo" }), "demo", "A1"),
+          ).toBe(outcome === "pass");
       });
     },
   );
@@ -324,14 +296,8 @@ describe("Claude expected capture", () => {
     f.run({ tool_response: { stdout: "ready", stderr: "" } });
     f.run({ error: `Exit code 2\n${secret}` }, true);
     expect(f.log().trim().split("\n")).toHaveLength(2);
-    expect(
-      validateEvidence({
-        root: resolveStateRoot({ cwd: f.cwd, feature: "demo" }),
-        feature: "demo",
-        id: "A1",
-        command,
-        expected: "contains: ready",
-      }).ok,
-    ).toBe(false);
+    expect(evidenceAccepted(resolveStateRoot({ cwd: f.cwd, feature: "demo" }), "demo", "A1")).toBe(
+      false,
+    );
   });
 });
