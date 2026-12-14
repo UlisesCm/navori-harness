@@ -21,11 +21,6 @@ const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(PACKAGE_ROOT, "..", "..");
 const CLI = "packages/cli";
 const TESTS_ROOT = `${CLI}/src/`;
-// Spec 0045 measured these dynamic hubs beyond the useful selector crossover.
-const DECLARED_HUBS = new Set([
-  `${TESTS_ROOT}lib/config/config.ts`,
-  `${TESTS_ROOT}engines/shared/permission-rules.ts`,
-]);
 
 /** Config, toolchain and lockfile changes can alter any test: run everything. */
 const FULL_SUITE_NAME = /^(vitest\..*|tsconfig.*\.json|package\.json|bun\.lockb?|bunfig\.toml)$/;
@@ -141,14 +136,6 @@ export function planAffected({
     return {
       full: true,
       reason: `${partial.path} feeds shared rendered hooks`,
-      related: [],
-      tests: [],
-    };
-  const hub = changes.find((c) => DECLARED_HUBS.has(c.path));
-  if (hub)
-    return {
-      full: true,
-      reason: `${hub.path} is a declared hub (spec 0045)`,
       related: [],
       tests: [],
     };

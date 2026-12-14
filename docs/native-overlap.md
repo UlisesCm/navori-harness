@@ -1,10 +1,10 @@
 # Solapamiento con capacidades nativas
 
-<!-- Generado desde `OVERLAP_ROWS` (`packages/cli/src/engines/shared/native-overlap.ts`). No editar a mano: lo fija `native-overlap.test.ts`. -->
+<!-- Tabla estática, mantenida a mano (el generador TS se retiró con el corte TS). -->
 
 Una fila por unidad que navori distribuye. `complementa` significa que ninguna capacidad nativa verificada la reemplaza; solo una fila con URL y fecha puede salir de ahí (`OverlapRowSchema`).
 
-Las columnas de paridad Codex salen de `CODEX_PARITY` (`packages/cli/src/engines/shared/codex-parity.ts`): `igual` (misma garantía y mecanismo), `equivalente` (misma garantía, mecanismo distinto) o `limite-codex` (Codex no la ofrece, con su fuente oficial, versión y fecha).
+Las columnas de paridad Codex salen de `CODEX_PARITY`: `igual` (misma garantía y mecanismo), `equivalente` (misma garantía, mecanismo distinto) o `limite-codex` (Codex no la ofrece, con su fuente oficial, versión y fecha).
 
 | Tipo | Unidad | Veredicto | Claude | Codex | URL | Verificada | Paridad Codex | Mecanismo | Fuente | Versión Codex | Verificada Codex |
 |---|---|---|---|---|---|---|---|---|---|---|---|

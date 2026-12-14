@@ -4,7 +4,7 @@
 
 Pi es un motor opcional de Navori. Renderiza recursos del proyecto que pertenecen a Navori para Pi y agrega la herramienta de extensión `navori_subagent` para los roles admitidos. Pi conserva la propiedad de la confianza del proyecto, MCP, la autenticación del proveedor y sus recursos de agente a nivel de usuario.
 
-Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
+Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde la prueba e2e de primera clase de Pi (retirada con el corte TS).
 
 La fuente única de la extensión es `crates/navori-core/assets/pi/extension.ts.in`, editada a mano; no hay generador. Su sintaxis la comprueba `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 
@@ -13,7 +13,7 @@ La fuente única de la extensión es `crates/navori-core/assets/pi/extension.ts.
 - Versión mínima de Pi compatible: **1.4.0**
 - Versión de Pi probada: **1.8.0**
 
-El mínimo está definido en `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas a partir de la versión 1.4.0.
+El mínimo está definido en `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas a partir de la versión 1.4.0.
 
 Pi se considera **no verificado** si está por debajo del mínimo, es una versión preliminar (por ejemplo, `1.2.0-rc.1`) o reporta una versión que no se puede analizar. Un Pi no verificado carga la extensión únicamente en modo de bloqueo de escritura: se bloquean `bash`, `edit`, `write` y `powershell`; `read`, `grep`, `find` y `ls` siguen disponibles; la primera llamada bloqueada muestra un aviso por proceso, y `navori_subagent` no se registra. Las versiones estables superiores al mínimo siguen admitidas; todavía no hay un límite superior declarado, así que una incompatibilidad futura se resolverá publicando uno.
 
@@ -124,13 +124,13 @@ Las fallas de los scripts `advisory` y `lifecycle` son silenciosas. El cierre an
 
 ### Latencia
 
-Por llamada de bash a través del puente, con todos los scripts vinculados ejecutándose en paralelo: p50 26.7 ms, p95 31.1 ms, máximo 34.6 ms (macOS, n=60). Medido por `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`.
+Por llamada de bash a través del puente, con todos los scripts vinculados ejecutándose en paralelo: p50 26.7 ms, p95 31.1 ms, máximo 34.6 ms (macOS, n=60). Medido por la prueba de latencia de Pi (retirada con el corte TS).
 
 ## Plugins
 
 `claudePlugins` es solo de Claude Code: Pi lo ignora.
 
-Un plugin habilitado llega a Pi mediante `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
+Un plugin habilitado llega a Pi mediante `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
 
 - **Skills sobre skills.** Una skill de plugin con `injectInto: .claude/skills/<id>/SKILL.md` se convierte en un subbloque administrado de `.agents/skills/<id>/SKILL.md`. Pi solo lo escribe cuando Codex no está en `engines`; con Codex activo, Codex escribe esa skill y Pi nunca la duplica.
 - **Texto de roles.** Una skill de plugin con `injectInto: .claude/agents/<role>.md` se agrega a `.pi/agents/<role>.md`, interpolada y adaptada para Pi. Un plugin que declara `mcpServer` aporta texto de rol solo a los roles que tienen sus herramientas de conocimiento `navori_*` (ver [Herramientas de conocimiento en hijos](#herramientas-de-conocimiento-en-hijos)); ahí el texto nombra esas herramientas en lugar de los nombres MCP sin prefijo. Los hijos de Pi siguen ejecutándose con `--no-mcp`.
@@ -191,7 +191,7 @@ Las reglas destructivas tienen sus propias brechas: entrar al plano de control c
 
 **Orden de las verificaciones (`tool_call`).** En cada llamada, la extensión sigue este orden: (1) bloquea una llamada a `powershell`; (2) lee el manifiesto y, si no se puede leer o no es v2, bloquea `bash`, `edit` y `write`; (3) pasa `edit` o `write` por la ruta de archivos administrados; (4) ejecuta los scripts del puente y detiene la llamada si hay un bloqueo `enforced`; (5) solicita una confirmación combinada para la declaración `--approved-by` y cada veredicto `ask`. La confirmación queda vinculada a la entrada exacta que vio el usuario; si cambia, se rechaza.
 
-**Control de commit y push (`quality-gate-pre-commit`).** Pi no tiene hooks nativos de git, así que la copia de Pi controla tanto `git commit` como `git push`. Ejecuta `qualityGate.fast` con un límite de 600 s. Si el control falla, se bloquea la llamada en el padre y en un hijo. Si falta el ejecutor del control, se bloquea en un hijo o sin interfaz; en el padre con interfaz se pregunta. El script solo existe cuando está definido `qualityGate.fast`. El límite de tamaño del archivo de progreso (`progress/current.md`) también se aplica al hacer push, no solo al hacer commit. Los límites de los roles deben superar al del control: cada rol con `bash` tiene un límite de al menos el del control + 10 min (20 min). Los límites por rol están en `PI_ROLE_TIMEOUT_MS`, en `packages/cli/src/engines/pi/role-tools.ts`: `implementer` y `reviewer` 30 min cada uno (el reviewer corre el gate completo en la ronda que aprueba), `scribe`, `auditor` y `architect` 20 min cada uno. `scout` no tiene `bash` y conserva 10 min.
+**Control de commit y push (`quality-gate-pre-commit`).** Pi no tiene hooks nativos de git, así que la copia de Pi controla tanto `git commit` como `git push`. Ejecuta `qualityGate.fast` con un límite de 600 s. Si el control falla, se bloquea la llamada en el padre y en un hijo. Si falta el ejecutor del control, se bloquea en un hijo o sin interfaz; en el padre con interfaz se pregunta. El script solo existe cuando está definido `qualityGate.fast`. El límite de tamaño del archivo de progreso (`progress/current.md`) también se aplica al hacer push, no solo al hacer commit. Los límites de los roles deben superar al del control: cada rol con `bash` tiene un límite de al menos el del control + 10 min (20 min). Los límites por rol son los de `PI_ROLE_TIMEOUT_MS`: `implementer` y `reviewer` 30 min cada uno (el reviewer corre el gate completo en la ronda que aprueba), `scribe`, `auditor` y `architect` 20 min cada uno. `scout` no tiene `bash` y conserva 10 min.
 
 **Confirmaciones de publicación.** Estos scripts preguntan antes de cualquier operación de publicación y muestran el contenido:
 
@@ -229,7 +229,7 @@ Cuando el motor está habilitado, `navori doctor` reporta estos hallazgos de Pi.
 
 ## Subagentes de Navori
 
-Una vez cargada la extensión de confianza del proyecto, Pi expone la herramienta `navori_subagent`. Roles admitidos y sus listas de herramientas de Pi (de `packages/cli/src/engines/pi/role-tools.ts`):
+Una vez cargada la extensión de confianza del proyecto, Pi expone la herramienta `navori_subagent`. Roles admitidos y sus listas de herramientas de Pi (de `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`
@@ -343,7 +343,7 @@ Límites, dichos sin rodeos:
 
 ## Inventario de paridad
 
-`PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`) enumera cada unidad que Navori emite para otros motores (hooks centrales, reglas de permisos compartidas y componentes del manifiesto de plugins) y lo que Pi ofrece actualmente para cada una. Cada fila tiene un estado:
+`PI_PARITY` enumera cada unidad que Navori emite para otros motores (hooks centrales, reglas de permisos compartidas y componentes del manifiesto de plugins) y lo que Pi ofrece actualmente para cada una. Cada fila tiene un estado:
 
 - `enforced`: bloquea o requiere algo que Pi no puede omitir por sí solo. Una fila de política textual que bloquea es una protección, no un entorno aislado (Pi no tiene un sistema de permisos), y debe enumerar sus clases de evasión.
 - `advisory`: informa sin bloquear o cubre solo parte de la forma.
@@ -353,7 +353,7 @@ Límites, dichos sin rodeos:
 Una unidad sin fila hace fallar la prueba de inventario (`pi-parity.test.ts`), que indica cuál falta. Una fila sigue como `unsupported` hasta que el cambio que la implementa la actualiza junto con su código y sus pruebas.
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 Clases de evasión de cada fila de protección (una protección es una verificación textual, no un entorno aislado):
 
@@ -515,7 +515,7 @@ El ciclo verificado, en orden:
 
 ## Resultado de e2e sin credenciales
 
-La automatización lo ejecutó con `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts` en el entorno de ejecución Pi 1.8.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
+La automatización lo ejecutó con `bun run test:assets` en el entorno de ejecución Pi 1.8.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
 
 Límites, expresados claramente:
 

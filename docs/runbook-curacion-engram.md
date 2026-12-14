@@ -260,7 +260,7 @@ This is **the same kind of exposure that open decision B6 identifies for `~/.nav
 
 - It opens the database with URI **`mode=ro`**, not a promise in a comment: *"that this script emits no INSERT is a property of the code, not the channel. The URI makes it a property of the channel"*.
 - It declares **one table and five columns** as constants used to construct the `SELECT`: `observations` × (`topic_key`, `type`, `revision_count`, `project`, `created_at`). None is user text.
-- Its test (`packages/cli/src/lib/__tests__/mine-topic-keys.test.ts`) verifies this instead of merely claiming it: *"does not read observation bodies or the prompts table"* asserts the source **does not contain** `user_prompts` or `content`, and *"really opens the DB read-only: an INSERT is rejected"* checks against a real database.
+- Its test (retired with the TS cut) verified this instead of merely claiming it: *"does not read observation bodies or the prompts table"* asserts the source **does not contain** `user_prompts` or `content`, and *"really opens the DB read-only: an INSERT is rejected"* checks against a real database.
 
 Any new diagnostic query must meet this bar.
 
@@ -300,7 +300,7 @@ The only thing a script could contribute — a candidate list for missing titles
 |---|---|
 | All 4 assets, `tools:` with the two readers and zero writers | `.claude/agents/researcher.md:4` · `.claude/agents/explorer.md:4` · `packages/core/core-assets/agents/researcher.md:4` · `packages/core/core-assets/agents/explorer.md:4` |
 | Read-only toolset clause in the always-on block | `packages/plugins/engram/managed/engram-protocol.md:3` — *"If your `tools:` lists a reader (`mem_search`, `mem_get_observation`) and no writer, the pre-flight below is the whole block"* |
-| Regression protection | `packages/cli/src/lib/__tests__/mcp-capability-wiring.test.ts:298` — `describe("researcher and explorer read memory, and only read it (#761)")`, with `WRITE_TOOLS` at `:302` and failure text *"reverses a deliberate decision — take it to the issue, not to this line"* at `:341` |
+| Regression protection | TS test (retired with the TS cut) — `describe("researcher and explorer read memory, and only read it (#761)")`, with `WRITE_TOOLS` at `:302` and failure text *"reverses a deliberate decision — take it to the issue, not to this line"* at `:341` |
 
 The two `.claude/` assets also include `mcp__codegraph__codegraph_explore` (exact tool, not a family wildcard, since #838), which is not part of this decision.
 

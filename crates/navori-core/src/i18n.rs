@@ -7386,3 +7386,65 @@ impl CodexTrust {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::config;
+    use crate::js_json::JsValue;
+    use crate::render::context::Lang;
+    use crate::render::interpolate::placeholder_fallback;
+
+    /// Rust twin of the three `placeholderFallback("project.criticalAreas", DEFAULT_LANG)` cases
+    /// of `repo-config-gate.test.ts` (#508.2): an undeclared `project.criticalAreas` renders the
+    /// generic placeholder (the same identifiers in every locale), this repo's own config
+    /// declares real areas instead, and those are not the placeholder's list restated.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn placeholder_fallback_fills_missing_keys_from_english() {
+        const PLACEHOLDER: &str = "auth, permissions, payments, data integrity";
+        // Anti-false-green: the comparison below only means something while this is the fallback.
+        for lang in [Lang::Es, Lang::En] {
+            assert_eq!(
+                placeholder_fallback("project.criticalAreas", lang),
+                PLACEHOLDER
+            );
+        }
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../navori.config.json");
+        let bytes = std::fs::read(path).expect("this repo's navori.config.json");
+        let parsed = config::read(&bytes).expect("this repo's config reads");
+        let JsValue::Object(root) = &parsed.data else {
+            panic!("config data is not an object");
+        };
+        let Some(JsValue::Object(project)) = root.get("project") else {
+            panic!("this repo's config has no `project`");
+        };
+        let Some(JsValue::Array(areas)) = project.get("criticalAreas") else {
+            panic!("this repo's config has no `project.criticalAreas`");
+        };
+        let declared: Vec<String> = areas
+            .iter()
+            .filter_map(|area| match area {
+                JsValue::String(text) => text.to_rust(),
+                _ => None,
+            })
+            .collect();
+
+        // Declared, so no asset renders the placeholder.
+        assert!(
+            !declared.is_empty(),
+            "project.criticalAreas must be declared"
+        );
+        // Not the placeholder list restated.
+        assert_ne!(declared.join(", "), PLACEHOLDER);
+        let generic: Vec<&str> = PLACEHOLDER.split(", ").collect();
+        let restated: Vec<&String> = declared
+            .iter()
+            .filter(|area| generic.contains(&area.trim().to_lowercase().as_str()))
+            .collect();
+        assert!(
+            restated.is_empty(),
+            "these are the generic placeholder's areas, not this repo's: {restated:?}"
+        );
+    }
+}
