@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildEngramPolicyShell } from "../../packages/cli/src/engines/shared/engram-grant-policy.ts";
 import { buildRolePolicyShell } from "../../packages/cli/src/engines/shared/role-policy.ts";
-import { expandHookIncludes } from "../../packages/cli/src/lib/render/hook-includes.ts";
+import { expandHookIncludes } from "./hook-includes.mjs";
 
 /**
  * Spec 0060 T13 — the bytes the hook verdict corpus records and replays for a core hook asset:
