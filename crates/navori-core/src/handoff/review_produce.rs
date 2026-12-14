@@ -970,7 +970,8 @@ pub(crate) mod test_repo {
             ));
             std::fs::create_dir_all(root.join("home")).expect("temp dir");
             std::fs::create_dir_all(root.join("work")).expect("work dir");
-            let work = root.join("work").canonicalize().expect("canonical");
+            let work =
+                crate::platform::paths::canonical_path(&root.join("work")).expect("canonical");
             let path = std::env::var("PATH").unwrap_or_default();
             let env = vec![
                 ("PATH".into(), path.into()),

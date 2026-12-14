@@ -533,7 +533,7 @@ mod tests {
     const CONFIG: &str = r#"{"autonomy":{"mode":"orchestrated","integrationBranches":["dev"]}}"#;
 
     fn world(name: &str) -> World {
-        let root = std::fs::canonicalize(std::env::temp_dir())
+        let root = crate::platform::paths::canonical_path(&std::env::temp_dir())
             .expect("tmp")
             .join(format!("navori-consent-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

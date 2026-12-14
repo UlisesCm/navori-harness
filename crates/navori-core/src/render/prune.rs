@@ -514,6 +514,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn non_utf8_names_delegate() {
         let dir = fixture("delegate");

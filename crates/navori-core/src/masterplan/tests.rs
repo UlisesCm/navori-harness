@@ -59,7 +59,7 @@ impl Repo {
         let root = std::env::temp_dir().join(format!("navori-mp-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).expect("root");
-        let root = fs::canonicalize(root).expect("canonical");
+        let root = crate::platform::paths::canonical_path(&root).expect("canonical");
         git(&root, &["init", "--bare", "-q", "origin.git"]);
         let work = root.join("work");
         git(&root, &["clone", "-q", "origin.git", "work"]);

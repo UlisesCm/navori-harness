@@ -34,7 +34,7 @@ impl World {
         let base =
             std::env::temp_dir().join(format!("navori-ws-{label}-{}-{n}", std::process::id()));
         fs::create_dir_all(base.join("home")).expect("create world");
-        let base = fs::canonicalize(base).expect("canonical base");
+        let base = navori_core::platform::paths::canonical_path(&base).expect("canonical base");
         let shipped = Manifest::embedded().expect("embedded manifest");
         let render = shipped
             .select(&["render".to_owned()], &BTreeSet::new())

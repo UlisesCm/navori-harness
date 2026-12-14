@@ -217,6 +217,7 @@ fn run_foreign_reports_the_signal_in_stdout_and_in_the_log() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn signal_exit_codes_and_names_follow_node() {
     let exit = |signal| ChainResult { code: 1, signal }.exit_code();
@@ -271,6 +272,7 @@ fn steps_see_the_whole_environment_they_are_given() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn tmpdir_follows_os_tmpdir() {
     let tmp = |vars: &[(&str, &str)]| {

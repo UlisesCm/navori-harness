@@ -258,7 +258,7 @@ pub fn install_plan(
     }
     let entry = real_or_resolved(exe);
     // Only an entry inside some `node_modules/navori` can be global: skip spawning npm otherwise.
-    let inside = entry.to_string_lossy().contains("/node_modules/navori/");
+    let inside = navori_core::platform::paths::to_key(&entry).contains("/node_modules/navori/");
     if let Some(global) = inside.then(prefix).flatten()
         && is_global_entry(&entry, &global)
     {

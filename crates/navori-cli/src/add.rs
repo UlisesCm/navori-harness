@@ -1100,6 +1100,7 @@ mod tests {
     }
 
     // Covers: R3
+    #[cfg(unix)]
     #[test]
     fn the_shell_step_reports_exit_signal_stderr_tail_and_timeout() {
         let ta = Add(Lang::En);

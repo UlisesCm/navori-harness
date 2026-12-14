@@ -931,7 +931,7 @@ mod tests {
 
     /// A checkout on `feat/x` with `body.md`, under a canonical (symlink-free) temp directory.
     fn repo() -> PathBuf {
-        let base = std::env::temp_dir().canonicalize().unwrap();
+        let base = crate::platform::paths::canonical_path(&std::env::temp_dir()).unwrap();
         let dir = base.join(format!(
             "navori-approval-{}-{}",
             std::process::id(),

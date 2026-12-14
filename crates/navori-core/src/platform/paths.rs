@@ -49,6 +49,23 @@ pub fn canonical_key(path: &Path) -> std::io::Result<String> {
     Ok(key)
 }
 
+/// `canonicalize` that stays usable as a path text: on Windows the verbatim `\\?\` prefix is dropped
+/// (a verbatim path accepts no `/`, so every `format!("{root}/x")` would break); elsewhere it is
+/// `std::fs::canonicalize`.
+///
+/// # Errors
+///
+/// Any error of `canonicalize`.
+pub fn canonical_path(path: &Path) -> std::io::Result<std::path::PathBuf> {
+    std::fs::canonicalize(path).map(|real| {
+        if cfg!(windows) {
+            std::path::PathBuf::from(to_key(&real))
+        } else {
+            real
+        }
+    })
+}
+
 /// The Windows rule of [`to_key`] as a pure function, so every OS can test it.
 #[must_use]
 pub fn windows_key(text: &str) -> String {
