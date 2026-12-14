@@ -773,17 +773,14 @@ pub(super) fn evaluate(
                 .ere(&pattern)
                 .map_err(|e| format!("guard-destructive pattern: {e}"))
         };
-        // A Windows project: fold the backslash, the `//?/` prefix, `//` runs and `/./` in the text
-        // matched, as the shell does (`scan_6b`). A Unix project is matched as it is.
+        // A Windows project: fold its path spellings in the ORIGINAL text and rebuild the scan and
+        // the segments from it, as the shell does (`live_6b`). A Unix project is matched as it is.
         let windows_project = project_spellings(project).len() > 1;
         let folded_scan;
         let folded_segments;
         let (scan_6b, segments_6b): (&str, &[String]) = if windows_project {
-            folded_scan = fold_windows_spellings(&scan);
-            folded_segments = segments
-                .iter()
-                .map(|segment| fold_windows_spellings(segment))
-                .collect::<Vec<_>>();
+            folded_scan = inert::scan(&fold_windows_spellings(&live), rules)?;
+            folded_segments = inert::segments(&folded_scan, rules)?;
             (&folded_scan, &folded_segments)
         } else {
             (&scan, &segments)
@@ -865,13 +862,31 @@ pub(super) fn evaluate(
     Ok(Outcome::Allow { copy_only, ask })
 }
 
-/// The text of a Windows project's rule 6b with its path spellings folded: the backslash to `/`, the
-/// `//?/` verbatim prefix dropped, runs of `/` collapsed and `/./` removed (the sed of `scan_6b`).
+/// The text of a Windows project's rule 6b with its path spellings folded: a run of backslashes
+/// before another character becomes `/`, the `//?/` verbatim prefix is dropped, runs of `/` collapse
+/// and `/./` is removed (the sed of `live_6b`). A trailing backslash (a line continuation) stays.
 fn fold_windows_spellings(text: &str) -> String {
-    let mut out = text
-        .replace("\\ ", "/")
-        .replace('\\', "/")
-        .replace("//?/", "");
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let mut run = 1;
+            while chars.peek() == Some(&'\\') {
+                chars.next();
+                run += 1;
+            }
+            // A run before another character is a separator; at the end of a line (sed works
+            // line by line) it stays as it is.
+            match chars.peek() {
+                Some(next) if *next != '\n' => out.push('/'),
+                _ => out.push_str(&"\\".repeat(run)),
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    let out = out.replace("//?/", "");
+    let mut out = out;
     loop {
         let mut next = String::with_capacity(out.len());
         let mut previous_slash = false;
@@ -1009,16 +1024,19 @@ mod tests {
         let source = std::fs::read_to_string(asset).unwrap_or_default();
         let Some(line) = source
             .lines()
-            .find(|l| l.trim_start().starts_with("scan_6b=$(printf"))
+            .find(|l| l.trim_start().starts_with("live_6b=$(printf"))
         else {
-            panic!("scan_6b line not found in the hook");
+            panic!("live_6b line not found in the hook");
         };
         let script = format!(
-            "scan=\"$NV_IN\"\n{}\nprintf '%s' \"$scan_6b\"",
+            "live=\"$NV_IN\"\n{}\nprintf '%s' \"$live_6b\"",
             line.trim_start()
         );
         for input in [
-            r"echo x > C:\ proj\ CLAUDE.md",
+            r"echo x > 'C:\proj\CLAUDE.md'",
+            r"echo x > C:\\proj\\CLAUDE.md",
+            "echo x \\\necho y > C:/proj/CLAUDE.md",
+            "echo x \\\\\ngrep a b",
             "echo x > //?/C:/proj/CLAUDE.md",
             "echo x > /c/proj//CLAUDE.md",
             "echo x > /c/proj/./CLAUDE.md",

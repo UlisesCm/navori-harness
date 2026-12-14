@@ -329,6 +329,9 @@ mod hook {
     fn deny_parity_6b_blocks_every_spelling_of_a_managed_file_under_a_windows_project() {
         for command in [
             r"echo x > C:\\proj\\CLAUDE.md",
+            r"echo x > 'C:\proj\CLAUDE.md'",
+            r#"echo x > "C:\proj\CLAUDE.md""#,
+            r"echo x | tee 'C:\proj\CLAUDE.md'",
             "echo x > //?/C:/proj/CLAUDE.md",
             "echo x > /c/proj//CLAUDE.md",
             "echo x > /c/proj/./CLAUDE.md",

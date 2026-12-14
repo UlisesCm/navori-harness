@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:2f4baeb3c635a600741fc07afa755e12ba226366cdc7883cc1fe6facd47684b6 impl=sha256:216ad578a91b4cdde09f1858d2728208a2bf503140112b2d7f9d796ea353eee5
-# navori:managed start id="guard-destructive-base" hash="1f40b653" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:8f90ff5f3c906d560a4b59accd0907b01086b2d27ee86a2fb2f122c1f98ac167 impl=sha256:5b0f4b8df59be685e9fef5421fc2af653c08fd2c31f1998c3ec74a7353b37b59
+# navori:managed start id="guard-destructive-base" hash="8b1ffba3" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2798,14 +2798,17 @@ $cpd_form" ;;
     unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  # A Windows project: the same file is also written C:\\proj\\x, //?/C:/proj/x, /c/proj//x or
-  # /c/proj/./x. Fold those spellings (\ to /, the //?/ prefix, // runs and /./) in the text matched
-  # here, like `fold_windows_spellings` in the Rust twin. A Unix project is matched as it is.
+  # A Windows project: the same file is also written 'C:\proj\x', C:\\proj\\x, //?/C:/proj/x,
+  # /c/proj//x or /c/proj/./x. Fold those spellings in the ORIGINAL text (a backslash run to /, the
+  # //?/ prefix, // runs and /./) and rebuild the scan and the segments from it: `scan` has already
+  # turned each backslash into a space. Like `fold_windows_spellings` in the Rust twin. A Unix
+  # project is matched as it is.
   scan_6b=$scan
   segments_6b=$segments
   if [ -n "$cpd_drive" ]; then
-    scan_6b=$(printf '%s' "$scan" | sed -E -e 's#\\ ?#/#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
-    segments_6b=$(printf '%s' "$segments" | sed -E -e 's#\\ ?#/#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    live_6b=$(printf '%s' "$live" | sed -E -e 's#\\+([^\\])#/\1#g' -e 's#//\?/##g' -e ':f' -e 's#//+#/#g' -e 's#/\./#/#g' -e 'tf')
+    scan_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$scan")
+    segments_6b=$(live=$live_6b; navori_inert_segments; printf '%s' "$segments")
   fi
   if printf '%s' "$scan_6b" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}([[:space:]]|\$)" \
     || printf '%s' "$segments_6b" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}([[:space:]]|\$)"; then

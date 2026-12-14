@@ -318,9 +318,23 @@ export function checkInstall({ project, version, native, linked, hooks, binary, 
           env: { PATH: hookPath(), NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
         }),
       );
-      // Windows (divergence D6): the facts probe is off, so the native hook defers to the shell body;
-      // reaching it (a deferral, not a spawn error) is what the package must deliver there.
-      const deferredOnWindows = process.platform === "win32" && result.toolDeferred === true;
+      // Windows (divergence D6): the facts probe is off, so the native hook defers and the SHELL lane
+      // (the guard .sh through Git Bash) is what blocks. The native process must defer cleanly (no
+      // spawn error, no verdict of its own), and the shell lane must then block the same command.
+      const deferredOnWindows =
+        process.platform === "win32" && result.available === false && /deferred/.test(result.reason ?? "");
+      if (deferredOnWindows) {
+        const shell = spawnSync("bash", [join(hooks, ".claude", "hooks", c.hook)], {
+          cwd,
+          input: c.input,
+          encoding: "utf8",
+          env: { PATH: [bins, hookPath()].join(delimiter), NAVORI_HOOK_IMPL: "shell", NAVORI_AUDITS_ROOT: join(cwd, "no-audits"), ...PROBE_BUDGET_ENV },
+          timeout: 60_000,
+        });
+        if (shell.status !== 2) {
+          failures.push(`the shell lane did not block a destructive command on Windows (exit ${shell.status}): ${(shell.stderr ?? "").trim().slice(0, 300)}`);
+        }
+      }
       if (!deferredOnWindows && (!result.available || result.status !== 2)) {
         // The adapter keeps a deferral's stderr to itself; one direct run says why.
         const again = spawnSync(hook, ["hook", "--via-script", join(hooks, ".claude", "hooks", c.hook)], {
