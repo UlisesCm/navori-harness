@@ -162,7 +162,10 @@ export function hookPath(node = process.execPath, platform = process.platform) {
     platform === "win32"
       ? ["C:\\Program Files\\Git\\bin", "C:\\Program Files\\Git\\usr\\bin"]
       : ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
-  return [dirname(node), ...system].join(delimiter);
+  // Windows has no fixed system directories: the host tools the hooks need (jq, say) live wherever
+  // the runner put them, so the rest of PATH follows Git's directories.
+  const rest = platform === "win32" ? [process.env.PATH ?? ""] : [];
+  return [dirname(node), ...system, ...rest].join(delimiter);
 }
 
 /**
