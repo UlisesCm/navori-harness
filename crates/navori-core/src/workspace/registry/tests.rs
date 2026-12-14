@@ -22,7 +22,9 @@ impl Temp {
         let dir =
             std::env::temp_dir().join(format!("navori-reg-{label}-{}-{n}", std::process::id()));
         fs::create_dir_all(&dir).expect("create temp dir");
-        Self(fs::canonicalize(dir).expect("canonical temp dir"))
+        Self(PathBuf::from(crate::platform::paths::to_key(
+            &fs::canonicalize(dir).expect("canonical temp dir"),
+        )))
     }
 
     fn path(&self, rel: &str) -> PathBuf {

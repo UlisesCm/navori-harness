@@ -100,6 +100,11 @@ jobs:
       - name: tests
         shell: bash
         run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast -E "$(node scripts/js/windows-skip-filter.mjs)"
+      # Informational: runs only the listed tests, so the list can shrink as they start to pass.
+      - name: known failing tests (informational)
+        continue-on-error: true
+        shell: bash
+        run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast -E "$(node scripts/js/windows-skip-filter.mjs --only)" 2>&1 | tee known.log | tail -n 400; grep -E "^\s+(PASS|FAIL) " known.log | sed -E 's/\[[^]]*\] +\([^)]*\) //' | sort > known-results.txt; echo "listed tests passing now:"; grep -c "^ *PASS" known-results.txt || true
       - name: test floor and must-run set
         shell: bash
         run: |

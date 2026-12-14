@@ -29,7 +29,9 @@ impl Home {
         let dir = std::env::temp_dir().join(format!("navori-repo-reg-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("home");
-        let home = Self(fs::canonicalize(dir).expect("canonical home"));
+        let home = Self(PathBuf::from(crate::platform::paths::to_key(
+            &fs::canonicalize(dir).expect("canonical home"),
+        )));
         if let Some(text) = registry {
             fs::create_dir_all(home.0.join(".navori")).expect("navori dir");
             fs::write(home.registry(), text).expect("seed registry");

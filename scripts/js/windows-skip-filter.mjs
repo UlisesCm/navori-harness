@@ -11,11 +11,34 @@ import { isMain } from "./is-main.mjs";
  * @returns {string} the filterset, or "all()" when nothing is skipped
  */
 export function skipFilter(text) {
-  const names = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const names = listedNames(text);
   if (names.length === 0) return "all()";
   return `not (${names.map((n) => `test(=${n})`).join(" | ")})`;
 }
 
+/**
+ * The test names of the list: one per line, an optional `# cause` after it.
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function listedNames(text) {
+  return text
+    .split("\n")
+    .map((l) => l.replace(/#.*/, "").trim())
+    .filter(Boolean);
+}
+
+/**
+ * The filterset that selects only the listed tests, to see which ones pass now.
+ * @param {string} text
+ * @returns {string}
+ */
+export function onlyFilter(text) {
+  const names = listedNames(text);
+  return names.length === 0 ? "none()" : names.map((n) => `test(=${n})`).join(" | ");
+}
+
 if (isMain(import.meta.url)) {
-  process.stdout.write(skipFilter(readFileSync(".config/windows-known-failing.txt", "utf8")));
+  const text = readFileSync(".config/windows-known-failing.txt", "utf8");
+  process.stdout.write(process.argv[2] === "--only" ? onlyFilter(text) : skipFilter(text));
 }
