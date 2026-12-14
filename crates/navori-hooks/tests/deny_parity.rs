@@ -56,6 +56,7 @@ const FORMS: [Form; 5] = [
 ];
 
 /// Every (root, windows host, command) the parity checks run, shell and Rust alike.
+#[cfg(unix)]
 fn cases() -> Vec<(String, bool, String)> {
     let mut out = Vec::new();
     for form in &FORMS {
