@@ -677,6 +677,30 @@ describe("hook bridge: routing-watch", () => {
     expect(fourth.content[1]!.text).toContain("routing check");
   });
 
+  it("counts a write when a sibling hook wins the state mkdir race", () => {
+    // Deterministic at script level: a `mkdir` shim creates the directory and then reports
+    // failure, which is exactly what a concurrent managed-drift-watch causes between the
+    // script's `-e` test and its own mkdir. The write must still be stamped.
+    const dir = routingProject();
+    const shims = mkdtempSync(join(tmpdir(), "navori-mkdir-shim-"));
+    dirs.push(shims);
+    const shim = join(shims, "mkdir");
+    writeFileSync(shim, '#!/bin/sh\n/bin/mkdir "$@"\n[ "$1" = "-p" ] && exit 0\nexit 1\n');
+    chmodSync(shim, 0o755);
+    const script = join(dir, binding[0]!.path);
+    const payload = JSON.stringify({
+      session_id: "race",
+      tool_name: "Edit",
+      tool_input: { file_path: join(dir, "src/a.ts") },
+    });
+    execFileSync("bash", [script], {
+      cwd: dir,
+      input: payload,
+      env: { ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}` },
+    });
+    expect(existsSync(join(dir, ".navori/state/hooks/routing-watch/race"))).toBe(true);
+  });
+
   it("is suppressed once a navori_subagent result delegated the work", async () => {
     const dir = routingProject();
     const tool_result = load().get("tool_result")!;
