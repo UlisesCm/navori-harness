@@ -784,6 +784,21 @@ fn gate_probe_and_foreign_ignore_undeclared_flags() -> TestResult {
     Ok(())
 }
 
+/// `gate probe --full` (spec 0075) answers natively: with no green `full` recorded it misses with
+/// exit 1 and its line, never the `gate` node's unmodeled stop (#2058).
+#[test]
+fn gate_probe_full_answers_natively() -> TestResult {
+    let dir = repo("gate-probe-full")?;
+    let home = dominio_home(&dir, true)?;
+    let out = run_with_home(&dir, &home, &["gate", "probe", "--full"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout)?,
+        "navori gate probe --full: no green full gate for the current tree\n"
+    );
+    Ok(())
+}
+
 /// A stop decided while planning leaves the tree byte-identical: the legacy layout is moved only
 /// after everything that can stop has been read.
 #[test]
