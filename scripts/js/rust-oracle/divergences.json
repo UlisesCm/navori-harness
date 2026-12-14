@@ -607,13 +607,15 @@
     "kind": "module",
     "tests": [
       "review_produce_parity",
-      "receipt_sign_parity"
+      "receipt_sign_parity",
+      "receipt_ci_parity"
     ],
     "rustTests": [
       "crates/navori-core/src/handoff/review_produce.rs::review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr",
       "crates/navori-core/src/handoff/review_gate.rs::review_gate_runs_after_a_neutral_base_advance",
       "crates/navori-core/src/diagnose/receipt.rs::receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr",
-      "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt"
+      "crates/navori-oracle-tests/tests/receipt_sign_parity.rs::a_base_advance_that_touches_nothing_of_the_branch_keeps_the_receipt",
+      "crates/navori-oracle-tests/tests/receipt_ci_parity.rs::a_neutral_base_advance_keeps_the_ci_verdict"
     ],
     "rustOnly": true
   },
