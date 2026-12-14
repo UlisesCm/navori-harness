@@ -35,16 +35,13 @@ navori_git() {
 # Content hash of the whole working tree — the SAME procedure as
 # `fingerprintTree` in `lib/plan/evidence.ts`, which `plan update` re-runs to
 # compare (change one, change both): no `git add` (filters/fsmonitor), blobs by
-# `hash-object --no-filters`, a scratch index, `write-tree`. Prints the tree hash
+# `hash-object --no-filters`, a per-call scratch index (deleted on exit), `write-tree`. Prints the tree hash
 # or returns 1. Exec bit is `[ -x ]` where the TypeScript side tests
 # `mode & 0o111`; they differ only for a file executable by group/other but not
 # by its owner, which then fails safe (plan update asks for a rerun).
 navori_tree_fingerprint() {
   (
     cd "$1" 2>/dev/null || exit 1
-    scratch=$(navori_git rev-parse --path-format=absolute --git-path navori-fp-index 2>/dev/null) || exit 1
-    [ -n "$scratch" ] || exit 1
-    [ ! -e "$scratch.lock" ] || exit 1
     local stage=${2:-}
     if [ -n "$stage" ]; then
       case "$stage" in /* | *[[:cntrl:]]* | *\\* | */../* | ../* | */.. | */./* | ./*) exit 1 ;; esac
@@ -55,7 +52,12 @@ navori_tree_fingerprint() {
       [ ! -L "$stage/STATUS.md" ] || exit 1
     fi
     work=$(mktemp -d "${TMPDIR:-/tmp}/navori-fp.XXXXXX" 2>/dev/null) || exit 1
-    trap 'rm -f "$work"/list "$work"/files "$work"/links "$work"/paths "$work"/shas; rmdir "$work" 2>/dev/null' EXIT
+    scratch=
+    trap 'rm -f "$work"/list "$work"/files "$work"/links "$work"/paths "$work"/shas; rmdir "$work" 2>/dev/null; [ -z "$scratch" ] || rm -f "$scratch"' EXIT
+    # One scratch index per call, named after the work dir's unique mktemp suffix
+    # and removed by the trap (never `<scratch>.lock`, which is git's own).
+    scratch=$(navori_git rev-parse --path-format=absolute --git-path "navori-fp-index-${work##*.}" 2>/dev/null) || exit 1
+    [ -n "$scratch" ] || exit 1
     local exclusions=()
     [ -z "$stage" ] || exclusions=(":(exclude,literal)$stage/state.json" ":(exclude,literal)$stage/STATUS.md")
     # Same set as `IDENTITY_EXCLUDES` (`PROGRESS_DIRS` + `.claude/worktrees`) in
