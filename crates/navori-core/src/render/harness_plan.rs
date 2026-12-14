@@ -501,6 +501,27 @@ mod tests {
     use crate::js_json::{JsValue, parse};
     use crate::render::assets;
 
+    /// The TS test helper `roster-skills.ts` lists the same skills as `CORE_SKILLS` and
+    /// `WORKFLOW_SKILLS`, in the same order: the asset suites read it instead of the retired
+    /// `roster.ts`.
+    #[test]
+    fn skill_lists_match_the_test_helper() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/cli/src/lib/__tests__/helpers/roster-skills.ts");
+        let text = std::fs::read_to_string(&path).expect("the roster helper is readable");
+        let list = |name: &str| -> Vec<String> {
+            let after = text.split(name).nth(1).expect("the list is declared");
+            let body = after.split("= [").nth(1).and_then(|b| b.split("];").next());
+            body.unwrap_or_default()
+                .lines()
+                .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert_eq!(list("export const CORE_SKILLS"), super::CORE_SKILLS);
+        assert_eq!(list("export const WORKFLOW_SKILLS"), super::WORKFLOW_SKILLS);
+    }
+
     /// A malformed config parses to `null`, which fails the "on" assertions below.
     fn config(text: &str) -> JsValue {
         parse(text).unwrap_or(JsValue::Null)

@@ -73,6 +73,10 @@
         {
           "title": "does not count %s as equivalent aggregate coverage",
           "reason": "Spec 0062 T10: hasAggregateCoverage and the shard/merge jobs it policed were removed with the TS suite."
+        },
+        {
+          "title": "the generic placeholder is still what an undeclared config renders (anti-false-green)",
+          "reason": "Final TS cut: placeholderFallback left the TS; the fallback text is pinned in Rust by crates/navori-core/src/i18n.rs::placeholder_fallback_fills_missing_keys_from_english."
         }
       ]
     },
@@ -3238,6 +3242,37 @@
       "wasInCi": [
         "packages/cli/src/engines/shared/__tests__/retired-plugin-assets.test.ts"
       ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS skill index, preset catalog, project detection and the roster/harness-assets lists are deleted; the Rust render owns them (skill lists pinned to the asset suites by harness_plan.rs::skill_lists_match_the_test_helper, presets and detection held by the oracle). These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/shared/__tests__/roster-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/skills-index.test.ts",
+        "packages/cli/src/lib/__tests__/search-v2-manifests.test.ts",
+        "packages/cli/src/lib/config/__tests__/presets.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/detect.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/tests-policy.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/harness_plan.rs::skill_lists_match_the_test_helper",
+        "crates/navori-oracle-tests/tests/harness_plan_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-core/src/diagnose/detect.rs"
+      ],
+      "uncovered": [
+        "R38",
+        "R42",
+        "R29",
+        "R1",
+        "R2",
+        "R3",
+        "A4",
+        "A1",
+        "A2"
+      ],
+      "wasInCi": []
     }
   ],
   "retiredOracleCases": [
