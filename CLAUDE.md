@@ -21,8 +21,7 @@ mano. Corre desde la raíz con `bun check`.
 Dos trampas reales dentro de ese comando:
 - **`bun run format:check`** (oxfmt) corre en la raíz, no bajo `packages/cli` — es el paso que más se
   olvida. Se arregla con `bun run format`.
-- **`bun run test:coverage`, no `bun test`.** Solo la primera corre `check-coverage-floor.mjs`, que
-  caza además una entrada obsoleta en `KNOWN_ZERO`.
+- **Los tests del gate son `bun run test:assets`** (las suites de assets de `scripts/js/asset-suites.mjs`). Ni `bun test` ni `bun run test:coverage` los sustituyen.
 
 Por qué `check:dup`/`check:ast` están en el gate y `semgrep` corre solo en `main`:
 [why](CONTRIBUTING.md).
