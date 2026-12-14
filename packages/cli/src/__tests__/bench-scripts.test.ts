@@ -128,7 +128,10 @@ interface BenchHooks {
   countExecs: (log: string) => Record<string, number>;
   createSandbox: (sourceRoot?: string, options?: { requireDist?: boolean }) => Sandbox;
   isComparable: (loadavgBefore: number[], cpus: number) => boolean;
-  parsePiRegistrations: (source: string, exists?: (script: string) => boolean) => Registration[];
+  piRuntimeRegistrations: (
+    runtime: { hooks?: Array<{ script?: string; path?: string; on?: string; tools?: string[] }> },
+    exists?: (script: string) => boolean,
+  ) => Registration[];
   shapeOf: (measurements: ShapeMeasurement[]) => Shape;
   evaluateShape: (
     shape: Shape,
@@ -162,7 +165,7 @@ const {
   shapeOf,
   isComparable: hooksComparable,
   median,
-  parsePiRegistrations,
+  piRuntimeRegistrations,
   parseClaudeRegistrations,
   parseCodexRegistrations,
   selectHooks,
@@ -185,7 +188,6 @@ function nativeBenchFixture(event = "SessionStart"): {
     hooks,
     join(root, ".codex"),
     join(root, "crates"),
-    join(root, "packages/cli/src/engines/pi"),
     join(root, "packages/cli/dist"),
   ]) {
     mkdirSync(dir, { recursive: true });
@@ -215,7 +217,6 @@ function nativeBenchFixture(event = "SessionStart"): {
     }),
   );
   writeFileSync(join(root, ".codex/config.toml"), "");
-  writeFileSync(join(root, "packages/cli/src/engines/pi/hook-bindings.ts"), "");
   writeFileSync(join(hooks, "probe.sh"), "exit 0\n");
   const manifest = join(root, "crates/ported.json");
   writeFileSync(manifest, JSON.stringify({ schema: 2, hooks: { probe: { mode: "active" } } }));
@@ -596,9 +597,19 @@ describe("bench scripts", () => {
           "",
         ].join("\n"),
       );
+      mkdirSync(join(root, ".pi"), { recursive: true });
       writeFileSync(
-        join(root, "packages/cli/src/engines/pi/hook-bindings.ts"),
-        `{ script: "quality-gate-pre-commit", on: "tool_call", tools: ["bash"], scope: "all" },\n`,
+        join(root, ".pi/navori.json"),
+        JSON.stringify({
+          hooks: [
+            {
+              script: "quality-gate-pre-commit",
+              path: ".pi/navori/hooks/quality-gate-pre-commit.sh",
+              on: "tool_call",
+              tools: ["bash"],
+            },
+          ],
+        }),
       );
       // The shell copy logs the payload it reads; the native fixture logs its own.
       for (const dir of [".claude/hooks", ".codex/hooks", ".pi/navori/hooks"]) {
@@ -1550,15 +1561,24 @@ describe("bench scripts", () => {
 
   // Covers: R3
   it("bench:hooks reporta execs por programa y escenario de auditoria", () => {
-    const pi = parsePiRegistrations(
-      [
-        '{ script: "guard-destructive", on: "tool_call", tools: ["bash"], scope: "all" },',
-        '{ script: "role-guard", on: "tool_call", scope: "all" },',
-        '{ script: "post-watch", on: "tool_result", tools: ["edit", "write"], scope: "all" },',
-        '{ script: "stop-hook", on: "agent_before_settle", scope: "all" },',
-        '{ script: "audit-mode-close", on: "session_shutdown", scope: "parent" },',
-        '{ script: "gone", on: "tool_call", tools: ["bash"], scope: "all" },',
-      ].join("\n"),
+    const row = (script: string, on: string, tools?: string[]) => ({
+      script,
+      path: `.pi/navori/hooks/${script}.sh`,
+      on,
+      ...(tools ? { tools } : {}),
+      scope: "all",
+    });
+    const pi = piRuntimeRegistrations(
+      {
+        hooks: [
+          row("guard-destructive", "tool_call", ["bash"]),
+          row("role-guard", "tool_call"),
+          row("post-watch", "tool_result", ["edit", "write"]),
+          row("stop-hook", "agent_before_settle"),
+          row("audit-mode-close", "session_shutdown"),
+          row("gone", "tool_call", ["bash"]),
+        ],
+      },
       (script) => script !== "gone",
     );
     expect(pi).toEqual([
@@ -1789,7 +1809,6 @@ describe("bench scripts", () => {
       try {
         mkdirSync(join(root, ".claude", "hooks"), { recursive: true });
         mkdirSync(join(root, ".codex"), { recursive: true });
-        mkdirSync(join(root, "packages", "cli", "src", "engines", "pi"), { recursive: true });
         writeFileSync(join(root, ".claude", "hooks", "only-here.sh"), "#!/bin/sh\n");
         writeFileSync(
           join(root, ".claude", "settings.json"),
@@ -1800,10 +1819,6 @@ describe("bench scripts", () => {
           }),
         );
         writeFileSync(join(root, ".codex", "config.toml"), "");
-        writeFileSync(
-          join(root, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts"),
-          "",
-        );
 
         expect(hooksModule.readRegistrations(root)).toEqual([
           {
