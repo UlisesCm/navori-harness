@@ -201,7 +201,7 @@ fn decision(value: &JsValue) -> Option<String> {
 
 /// `z.string().datetime({ offset: true })`: a real calendar date-time with seconds, `Z` or
 /// `+HH:MM`; anything this rejects goes to the TS, so it may be stricter than zod.
-fn datetime_offset(text: &str) -> bool {
+pub(crate) fn datetime_offset(text: &str) -> bool {
     let b = text.as_bytes();
     if b.len() < 20 {
         return false;
@@ -943,6 +943,42 @@ pub fn acknowledge(
         }),
         Err(Stop::Unmodeled) => Err(Stop::Unmodeled),
     }
+}
+
+/// Whether the rejection log of `feature` under `state` holds a line zod rejects (neither a
+/// rejection nor a reset record). The TS prints zod's raw issue dump for it; the gate asks this
+/// after an [`Stop::Unmodeled`] to deny with its own text (declared divergence
+/// `plan-gate-history-zod-text`) instead of stopping unmodeled. `false` where the log cannot be
+/// read exactly, or its lines fail for another reason.
+#[must_use]
+pub fn history_is_malformed(state: &str, feature: &str) -> bool {
+    let path = format!("{state}/workplan_{feature}.gate.jsonl");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_LOG_BYTES {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    if !content.is_empty() && !content.ends_with('\n') {
+        return false;
+    }
+    for line in content.split('\n') {
+        if js_trim(line).is_empty() {
+            continue;
+        }
+        if line.len() > 8192 {
+            return false;
+        }
+        match parse_json(line) {
+            Ok(value) if history_entry(&value).is_none() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
 }
 
 fn status(feature: &str, status: &str, reference: Option<&str>) -> JsValue {

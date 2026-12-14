@@ -713,5 +713,76 @@
     "cases": {
       "empty:configure-migrate-proto-key": "sha256:7db07ba514d51a2809f6a5afef8ff497be1d08f835ebde88c9a0ab2934d470b3"
     }
+  },
+  {
+    "id": "plan-gate-matches-uncertain",
+    "ref": "spec 0059",
+    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
+    "reason": "A `matches: /pattern/flags` is accepted only when a narrow validator of the JS pattern grammar proves it compiles (literals, classes with ranges, groups, alternation, quantifiers, \\d \\w \\s \\b and simple escapes, with the u rules). Lookarounds, named groups, back-references, \\p{..}, \\c, \\u{..} and non-ASCII sources are `Uncertain` and denied with their own message (`matches: this pattern uses regex syntax the native gate cannot prove valid`) in the plan gate, `plan check` and the acceptance index; the pinned TS compiles them with `new RegExp`. A search of real workplans, specs and nivel-0 dispatches found only /ok/i and /ok/im. A pattern the old Rust-regex judge accepted but JS rejects (/a**/, /]/u, /\\-/u, ^*, [a--b], ...) is now denied like the TS.",
+    "kind": "module",
+    "tests": [
+      "plan_gate_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/plan/expected.rs::parse_expected_routes_the_verdict",
+      "crates/navori-core/tests/plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "plan-gate-history-zod-text",
+    "ref": "spec 0059",
+    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
+    "reason": "A rejection-history line (workplan_<feature>.gate.jsonl) that is neither a rejection nor a reset record is denied by both gates, but the TS prints zod's raw issue dump as the reason; Rust denies with its own sentence naming the feature and the file. The decision and the tree are the same.",
+    "kind": "module",
+    "tests": [
+      "plan_gate_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/tests/plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "plan-gate-dispatch-outcome-retired",
+    "ref": "spec 0042 R17",
+    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
+    "reason": "The plan gate no longer logs a `dispatch-outcome` audit event after an allow (spec 0042 T10a, R17/R18, amended): the Rust route that emitted it was removed with the audit route (c5e92799a), so the active hook has emitted nothing since. The decision, the reason and the tree are unchanged; the audit reader reports the dispatch outcomes as unavailable instead of counting orphans.",
+    "kind": "module",
+    "tests": [
+      "plan_gate_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/plan_gate.rs::an_allowed_dispatch_logs_no_audit_event"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "plan-gate-codex-escalation-consume",
+    "ref": "spec 0059",
+    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
+    "reason": "A Codex dispatch of a level-2 or level-3 feature whose escalation was acknowledged (`navori plan acknowledge`) is allowed by the TS, which burns the acknowledgement between the dispatch claim and its removal. The port does not interleave the two writes, so Rust stops before any write and denies (exit 2, cause plan-gate-unevaluable). The path-bound escalation cases of the recorded oracle cannot verify that interleaving, so the stop stays instead of an unverified allow.",
+    "kind": "module",
+    "tests": [
+      "plan_gate_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/plan_gate.rs::an_acknowledged_escalation_on_a_codex_dispatch_stops_unmodeled"
+    ],
+    "rustOnly": true
+  },
+  {
+    "id": "plan-gate-js-json-unmodeled",
+    "ref": "spec 0059",
+    "introducedBy": "153550de899f36b1757cd64ba1ddac4bbdabbb58",
+    "reason": "A hook payload, workplan or dispatch file that is valid JSON but holds a lone surrogate escape (a truncated emoji), a number that overflows to Infinity, nesting past 128 levels or a `__proto__` key is not modelled by the shared JSON reader: the plan gate stops before any write and denies (exit 2, cause plan-gate-unevaluable). The pinned TS reads them. No recorded or real input has one.",
+    "kind": "module",
+    "tests": [
+      "plan_gate_parity"
+    ],
+    "rustTests": [
+      "crates/navori-cli/tests/plan_gate.rs::a_payload_json_the_reader_does_not_model_stops_unmodeled"
+    ],
+    "rustOnly": true
   }
 ]
