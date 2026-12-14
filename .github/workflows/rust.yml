@@ -47,13 +47,11 @@ jobs:
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
 
-  # Windows port, report-only (solution_windows, W-pre P1): NOT a required check
-  # (`continue-on-error`; never add it to a branch-protection list until W-main makes it blocking).
-  # It prints how many errors `cargo check` finds so the count can only go down while the call
-  # sites move into `platform/`, and the eol state of the index and the working tree.
+  # Windows port (solution_windows §5.6): blocking since W-main. It checks, lints and tests the
+  # workspace without navori-oracle-tests, skips `.config/windows-known-failing.txt` (debt that only
+  # shrinks) and holds the test floor and the eol state of the index and the working tree.
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     timeout-minutes: 60
     steps:
       # autocrlf off first: the eol report must see the bytes git stores, not a converted checkout.
@@ -92,10 +90,7 @@ jobs:
           echo "windows cargo check: exit ${status}, ${errors} error lines"
           echo "### windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
           tail -n 40 check.log
-          # Report-only until the first green run on windows-latest: a red check here would read as
-          # a regression on every PR. Then this becomes `exit "$status"` and `continue-on-error`
-          # goes (solution_windows §5.6, last W-main step).
-          exit 0
+          exit "$status"
       - run: cargo clippy --workspace --all-targets --exclude navori-oracle-tests --locked -- -D warnings
       - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
         with:
