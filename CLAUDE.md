@@ -3,7 +3,7 @@
 ## Qué es este proyecto
 Paquete npm (CLI) para replicar harness multi-agente + SDD en múltiples proyectos con soporte multi-engine (Claude Code, AGENTS.md universal, Cursor, Copilot).
 
-**Estado actual**: MVP funcional. Monorepo bun con `packages/cli` (publicado a npm como `navori`, binario `navori`) + `@navori/core` (managed assets) + `apps/website` (landing/docs). Los subcomandos registrados viven en [`packages/cli/src/index.ts`](packages/cli/src/index.ts) (`subCommands`) — fuente de verdad, no se listan aquí.
+**Estado actual**: MVP funcional. Monorepo bun con `packages/cli` (paquete privado: versión, READMEs y suites de tests de assets) + `@navori/core` (managed assets) + `apps/website` (landing/docs). El CLI vive en Rust (`crates/`); los subcomandos registrados viven en [`crates/navori-cli/src/lib.rs`](crates/navori-cli/src/lib.rs) — fuente de verdad, no se listan aquí. El inventario de paridad está en [`crates/ported.json`](crates/ported.json).
 
 > **Fuente de verdad de objetivo y dirección: [`docs/DIRECTION.md`](docs/DIRECTION.md).** Léela ANTES de proponer cambios de dirección o tocar navori — define metas, no-metas e invariantes que no se re-litigan sin una spec. Colaboradores humanos: `CONTRIBUTING.md`.
 
