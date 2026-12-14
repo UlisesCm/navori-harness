@@ -7,11 +7,12 @@
 //! changes. The ratchet is exact: a divergence not listed in [`DECLARED`] fails, and a listed one
 //! that now matches fails too.
 //!
-//! Declared fallback (R2): the 38 escalation cases (0-37) carry file names and references hashed
-//! over the absolute root the TS recorded them at, which is not stored. Re-homing them would
-//! recompute the digest with the Rust formula and hide a formula drift, so they are excluded from
-//! tree parity ([`PATH_BOUND`]); the digest and the state machine are pinned by the unit tests of
-//! `plan::escalation` and the live oracle (`navori-oracle-tests`).
+//! The 38 escalation cases (0-37) carry file names and references the TS hashed over the absolute
+//! root it ran at. They were re-recorded at a fixed root per case (`root`, `/tmp/navori-plan-gate-
+//! root-<n>`), and the tree is rebuilt at that exact path, so the TS digest stays the oracle and
+//! nothing is recomputed with the Rust formula. The root must be its own canonical path (the gate
+//! hashes the real path): that holds on Linux; where `/tmp` is a symlink (macOS) those cases are
+//! skipped and counted, and Linux CI is the host that replays them.
 #![allow(
     clippy::disallowed_methods,
     clippy::expect_used,
@@ -29,8 +30,11 @@ use std::time::{Duration, UNIX_EPOCH};
 use navori_core::plan::gate::{Context, Outcome, evaluate};
 use serde_json::Value;
 
-/// Cases 0-37: escalation state hashed over the TS's absolute recording root (declared fallback).
-const PATH_BOUND: std::ops::Range<usize> = 0..38;
+/// Cases whose TS test mocks `consumeEscalation` to rewrite the dispatch marker in the middle of
+/// the claim ("drift", "public replacement"): the fixture records the tree before and after, not
+/// the injected mutation, so a static replay cannot reproduce them. The burn's re-checks are
+/// pinned by `plan::escalation` instead.
+const INJECTED: &[usize] = &[29, 31, 33, 35, 37];
 
 /// Divergences from the TS that are declared on purpose: `(first case, last case, divergence id)`.
 /// Every id is an entry of `scripts/js/rust-oracle/divergences.json`, and each case must differ in
@@ -83,6 +87,27 @@ fn scratch(name: &str) -> PathBuf {
     }
     fs::create_dir_all(&dir).expect("create scratch");
     fs::canonicalize(&dir).expect("canonical scratch")
+}
+
+/// An empty directory at exactly `path`, or at its canonical form when that differs.
+fn at_root(path: &str) -> PathBuf {
+    let dir = PathBuf::from(path);
+    if dir.exists() {
+        fs::remove_dir_all(&dir).expect("clear recorded root");
+    }
+    fs::create_dir_all(&dir).expect("create recorded root");
+    fs::canonicalize(&dir).expect("canonical recorded root")
+}
+
+/// Whether the recorded root of `case` is its own canonical path on this host.
+fn root_replayable(case: &Value) -> bool {
+    let Some(path) = case["root"].as_str() else {
+        return true;
+    };
+    let root = at_root(path);
+    let replayable = root == Path::new(path);
+    let _ = fs::remove_dir_all(&root);
+    replayable
 }
 
 fn git_init(root: &Path) {
@@ -207,7 +232,10 @@ fn normalized(changes: BTreeMap<String, Option<Vec<u8>>>) -> BTreeMap<String, Op
 
 /// `None` when Rust matches the TS on decision, reason and tree changes, else what differs.
 fn compare(index: usize, case: &Value, blobs: &Value) -> Option<(String, Option<String>)> {
-    let root = scratch(&format!("c{index}"));
+    let root = match case["root"].as_str() {
+        Some(fixed) => at_root(fixed),
+        None => scratch(&format!("c{index}")),
+    };
     let rootless = case["rootless"].as_bool().unwrap_or(false);
     materialize(case, blobs, &root);
     let process_cwd = if rootless {
@@ -351,8 +379,15 @@ fn every_recorded_case_matches_the_ts_or_is_declared() {
     let mut stale = Vec::new();
     let mut matched = 0usize;
     let mut diverged = 0usize;
+    let mut skipped = 0usize;
+    let mut injected = 0usize;
     for (index, case) in cases.iter().enumerate() {
-        if PATH_BOUND.contains(&index) {
+        if INJECTED.contains(&index) {
+            injected += 1;
+            continue;
+        }
+        if !root_replayable(case) {
+            skipped += 1;
             continue;
         }
         let declared = declared_id(index);
@@ -381,16 +416,23 @@ fn every_recorded_case_matches_the_ts_or_is_declared() {
         stale.is_empty(),
         "declared divergences that now match: {stale:?}"
     );
-    // 367 recorded cases = matched + declared divergences + the path-bound exclusion.
+    // 367 recorded cases = matched + declared divergences + the ones whose root this host lacks.
     assert_eq!(
-        matched + diverged + PATH_BOUND.len(),
+        matched + diverged + skipped + injected,
         367,
         "{matched} match, {diverged} declared"
+    );
+    assert!(
+        skipped == 0 || !cfg!(target_os = "linux"),
+        "{skipped} recorded roots are not replayable on Linux"
+    );
+    eprintln!(
+        "{matched} match, {diverged} declared divergences, {skipped} skipped (root not canonical here), {injected} injected-mutation cases not replayable"
     );
 }
 
 #[test]
-fn the_path_bound_exclusion_is_exactly_the_escalation_cases() {
+fn the_escalation_cases_are_exactly_the_ones_recorded_at_a_fixed_root() {
     let fixture = fixture();
     let cases = fixture["cases"].as_array().expect("cases");
     let named: Vec<usize> = cases
@@ -405,5 +447,12 @@ fn the_path_bound_exclusion_is_exactly_the_escalation_cases() {
         })
         .map(|(i, _)| i)
         .collect();
-    assert_eq!(named, PATH_BOUND.collect::<Vec<_>>());
+    let rooted: Vec<usize> = cases
+        .iter()
+        .enumerate()
+        .filter(|(_, case)| case["root"].is_string())
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(named, (0..38).collect::<Vec<_>>());
+    assert_eq!(rooted, named);
 }
