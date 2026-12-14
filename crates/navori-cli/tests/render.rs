@@ -671,6 +671,47 @@ fn disabling_pi_prunes_only_what_pi_ownership_says_is_navoris() -> TestResult {
     Ok(())
 }
 
+/// A Pi project whose `.pi/mcp.json` does not parse renders natively: the diagnostics warn with
+/// the path only (never the file's content, which a parser message could quote) and read it as
+/// absent, and the file itself is left untouched.
+#[test]
+fn a_malformed_pi_mcp_json_warns_without_echoing_it_and_stays_untouched() -> TestResult {
+    let world = LocalSkills::new("pi-mcp-malformed", r#"["pi"]"#, "[]")?;
+    fs::write(
+        world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["pi"],"language":"en","plugins":{"engram":{"enabled":true}}}"#,
+    )?;
+    let agent_dir = world.home.join("pi-agent");
+    fs::create_dir_all(&agent_dir)?;
+    fs::create_dir_all(world.repo.join(".pi"))?;
+    let mcp = world.repo.join(".pi/mcp.json");
+    let broken = r#"{"mcpServers": {"engram": SECRET-SENTINEL oops"#;
+    fs::write(&mcp, broken)?;
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply"])
+        .current_dir(&world.repo)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &world.home)
+        .env("PI_CODING_AGENT_DIR", &agent_dir)
+        .env("NAVORI_BACKUP_ROOT", &world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    let all = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    assert!(all.contains("Could not read"), "{all}");
+    assert!(all.contains("mcp.json; check its JSON."), "{all}");
+    assert!(all.contains("pi mcp add engram"), "{all}");
+    assert!(!all.contains("SECRET-SENTINEL"), "{all}");
+    assert_eq!(fs::read_to_string(&mcp)?, broken);
+    Ok(())
+}
+
 /// `runRenderCore` answers a directory without a config (`config-missing`) and a `--cwd` that is
 /// not there (`directory-missing`) itself: exit 1, the intro first in text, and a JSON line with
 /// the stable `reason`. Never the unmodeled stop.

@@ -378,6 +378,163 @@ pub(crate) fn parse_workplan(raw: &JsValue) -> Parsed {
     Parsed::Rejected
 }
 
+/// One schema problem of a rejected workplan: `(path, reason)`, the path dotted like zod's
+/// (`acceptance.0`, `classification.level`) or `(root)`.
+pub type SchemaIssue = (String, String);
+
+/// Records `path` when `value` is absent while `required`, or present and not `ok`.
+fn note(
+    issues: &mut Vec<SchemaIssue>,
+    path: &str,
+    value: Option<&JsValue>,
+    required: bool,
+    ok: impl Fn(&JsValue) -> bool,
+) {
+    match value {
+        None | Some(JsValue::Undefined) if required => {
+            issues.push((path.to_owned(), "is required".to_owned()));
+        }
+        None | Some(JsValue::Undefined) => {}
+        Some(value) if !ok(value) => {
+            issues.push((path.to_owned(), "has an invalid value".to_owned()));
+        }
+        Some(_) => {}
+    }
+}
+
+/// Like [`note`] for an array: names each invalid element as `path.<index>`.
+fn note_items(
+    issues: &mut Vec<SchemaIssue>,
+    path: &str,
+    value: Option<&JsValue>,
+    required: bool,
+    non_empty_array: bool,
+    ok: impl Fn(&JsValue) -> bool,
+) {
+    note(issues, path, value, required, |v| array(v).is_some());
+    let Some(items) = value.and_then(|v| array(v)) else {
+        return;
+    };
+    if non_empty_array && items.is_empty() {
+        issues.push((path.to_owned(), "must not be empty".to_owned()));
+    }
+    for (index, item) in items.iter().enumerate() {
+        if !ok(item) {
+            issues.push((format!("{path}.{index}"), "has an invalid value".to_owned()));
+        }
+    }
+}
+
+/// Names what is wrong with a workplan [`schema`] rejects, in this port's own wording.
+fn diagnose(raw: &JsValue) -> Vec<SchemaIssue> {
+    let Some(o) = object(raw) else {
+        return vec![("(root)".to_owned(), "must be an object".to_owned())];
+    };
+    let mut issues = Vec::new();
+    let i = &mut issues;
+    note(i, "feature", o.get("feature"), true, |v| {
+        non_empty(v).is_some()
+    });
+    note(i, "level", o.get("level"), true, |v| level(v).is_some());
+    match o.get("classification").map(object) {
+        Some(Some(c)) => {
+            note(i, "classification.score", c.get("score"), true, |v| {
+                int_in(v, 0.0, 10.0).is_some()
+            });
+            note(i, "classification.level", c.get("level"), true, |v| {
+                level(v).is_some()
+            });
+            note(i, "classification.signals", c.get("signals"), true, |v| {
+                string_array(v).is_some()
+            });
+        }
+        _ => note(i, "classification", o.get("classification"), true, |_| {
+            false
+        }),
+    }
+    note(i, "objective", o.get("objective"), true, |v| {
+        non_empty(v).is_some()
+    });
+    note(
+        i,
+        "request",
+        o.get("request"),
+        false,
+        |v| matches!(v, JsValue::String(s) if !s.units().is_empty() && s.units().len() <= 20_000),
+    );
+    note_items(i, "acceptance", o.get("acceptance"), true, true, |v| {
+        criterion(v).is_some()
+    });
+    note(i, "outOfScope", o.get("outOfScope"), false, |v| {
+        string_array(v).is_some()
+    });
+    note_items(i, "files", o.get("files"), false, false, |f| {
+        object(f).is_some_and(|f| {
+            f.get("path").and_then(non_empty).is_some()
+                && matches!(f.get("new"), Some(JsValue::Bool(_)))
+        })
+    });
+    note(i, "progress", o.get("progress"), false, |v| {
+        record(v).is_some_and(|r| r.iter().all(|(_, v)| progress_status(v).is_some()))
+    });
+    note(i, "evidence", o.get("evidence"), false, |v| {
+        record(v).is_some_and(|r| r.iter().all(|(_, v)| evidence(v).is_some()))
+    });
+    note_items(i, "decisions", o.get("decisions"), false, false, |d| {
+        pair(d, "text", "date").is_some()
+    });
+    note(i, "solution", o.get("solution"), false, |v| {
+        object(v).is_some_and(|s| {
+            s.get("path").and_then(non_empty).is_some()
+                && s.get("verdict").and_then(text).is_some_and(|verdict| {
+                    matches!(verdict.as_str(), "READY" | "CONCERNS" | "BLOCKED")
+                })
+        })
+    });
+    note_items(i, "phases", o.get("phases"), false, false, |p| {
+        object(p).is_some_and(|p| {
+            p.get("name").and_then(non_empty).is_some()
+                && p.get("acceptance")
+                    .and_then(string_array)
+                    .is_some_and(|ids| ids.iter().all(|id| acceptance_id(id)))
+        })
+    });
+    note_items(i, "risks", o.get("risks"), false, false, |r| {
+        pair(r, "risk", "rollback").is_some()
+    });
+    if issues.is_empty()
+        && o.get("source")
+            .is_some_and(|s| !matches!(s, JsValue::Undefined))
+    {
+        issues.push((
+            "source".to_owned(),
+            "is not a valid delivery source".to_owned(),
+        ));
+    }
+    issues
+}
+
+/// The problems of a workplan the schema rejects, or `None` when the workplan is accepted or
+/// Rust cannot tell (a `source` projection, a lone surrogate: see [`Parsed::Unmodeled`]). Never
+/// `Some` of an empty list: what cannot be named is `(root): does not match the workplan schema`.
+///
+/// Deviation from the TS, on purpose: `checkWorkplan` prints one finding per zod issue with
+/// zod's own message; the paths here follow zod's, the reasons are this port's own wording.
+#[must_use]
+pub fn schema_issues(raw: &JsValue) -> Option<Vec<SchemaIssue>> {
+    if !matches!(parse_workplan(raw), Parsed::Rejected) {
+        return None;
+    }
+    let mut issues = diagnose(raw);
+    if issues.is_empty() {
+        issues.push((
+            "(root)".to_owned(),
+            "does not match the workplan schema".to_owned(),
+        ));
+    }
+    Some(issues)
+}
+
 /// `DeliveryPlanSourceSchema.safeParse(value).success`: a strict object of fixed keys.
 fn source_is_well_formed(value: &JsValue) -> bool {
     const KEYS: [&str; 12] = [
