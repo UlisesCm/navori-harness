@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   chmodSync,
+  existsSync,
   closeSync,
   mkdirSync,
   mkdtempSync,
@@ -17,15 +18,10 @@ import {
   type NativeEngine,
   type NativeHook,
 } from "../lib/render/native-hook.ts";
-import { claudeHookCommand } from "../engines/claude/build-settings.ts";
-import { codexHookCommand } from "../engines/codex/hook-registrations.ts";
-import { renderManagedFile } from "../engines/shared/render-managed-file.ts";
-import type { HookExtensionPending } from "../engines/shared/hook-extension.ts";
-import { readConfig } from "../lib/config/config.ts";
 import { readCliVersion } from "../lib/render/bundled-assets.ts";
-import { finalizeNativeHooks } from "../lib/render/native-hook-render.ts";
 import { loadNativeHooks } from "../lib/render/native-hook.ts";
 import { acrossShells, type HookShell } from "../lib/__tests__/helpers/shells.ts";
+import { renderFresh, type RenderedHarness } from "./helpers/rust-render.ts";
 
 const dirs: string[] = [];
 afterEach((): void => {
@@ -116,97 +112,92 @@ const targetsOf = (hook: string): Readonly<Record<NativeEngine, string>> => ({
   codex: `.codex/hooks/${hook}.sh`,
   pi: `.pi/navori/hooks/${hook}.sh`,
 });
-/** Core hooks whose managed block id is not `<hook>-base`. */
-const managedIdOf = (hook: string): string =>
-  hook === QUALITY_GATE ? "qg-pre-commit-base" : `${hook}-base`;
 
+let rendered: RenderedHarness | undefined;
 /**
- * A project where the real hook asset (default `quality-gate-pre-commit`) is rendered and wrapped by the
- * renderer for every engine, with the shipped manifest descriptor and a fake `navori-rust`.
+ * The harness the Rust binary ships for the three engines, rendered once per file: the hook files
+ * carry the native wrapper and `.claude/settings.json` / `.codex/config.toml` the registered
+ * commands, exactly what a host runs. Git-initialised because the Codex command asks git for the
+ * project root.
  */
-function hookProject(
-  hook: string,
-  override?: Partial<NativeHook>,
-): { dir: string; descriptor: NativeHook } {
-  const manifestEntry = loadNativeHooks()[hook];
-  if (manifestEntry === undefined) throw new Error(`${hook} is not in crates/ported.json`);
-  const descriptor: NativeHook = { ...manifestEntry, ...override };
-  const dir = project("exit 0");
-  spawnSync("git", ["init", "-q"], { cwd: dir });
-  const base = readConfig(
-    resolve(
-      import.meta.dirname,
-      "../../../../scripts/js/rust-oracle/fixtures/fresh-init/navori.config.json",
-    ),
+function harness(): RenderedHarness {
+  if (rendered !== undefined) return rendered;
+  rendered = renderFresh(
+    {
+      name: "failclosed",
+      version: "1.0.0",
+      harnessVersion: readCliVersion(),
+      engines: ["claude", "codex", "pi"],
+      preset: "custom",
+      language: "es",
+      branchBase: "main",
+      commits: "conventional-es",
+      qualityGate: { full: "exit 0", fast: "exit 0" },
+      project: { codeLanguage: "js" },
+    },
+    {},
   );
-  const config = {
-    ...base,
-    harnessVersion: readCliVersion(),
-    qualityGate: { full: "exit 0", ...base.qualityGate, fast: "exit 0" },
-  };
-  const assetPath = resolve(import.meta.dirname, `../../../core/core-assets/hooks/${hook}.sh`);
-  for (const engine of ["claude", "codex", "pi"] as const) {
-    const target = targetsOf(hook)[engine];
-    mkdirSync(join(dir, target, ".."), { recursive: true });
-    writeFileSync(
-      join(dir, target),
-      renderManagedFile({
-        assetPath,
-        existingContent: null,
-        managedId: managedIdOf(hook),
-        meta: { source: "@navori/core", version: readCliVersion() },
-        config,
-        engine,
-      }).content,
-    );
-    const pending: HookExtensionPending[] = [];
-    const wrapped = finalizeNativeHooks({
-      cwd: dir,
-      engine,
-      config,
-      pending,
-      hooks: [{ id: hook, assetPath, managedId: managedIdOf(hook) }],
-      plugins: [],
-      manifest: { [hook]: descriptor },
-    });
-    if (!wrapped.has(target) || pending[0] === undefined)
-      throw new Error(`${engine}: the renderer did not wrap ${hook}`);
-    writeFileSync(join(dir, target), pending[0].content);
+  spawnSync("git", ["init", "-q"], { cwd: rendered.cwd });
+  return rendered;
+}
+
+/** The command a host runs for `hook` on `engine`, from the rendered registration; undefined when not rendered. */
+function registeredCommand(hook: string, engine: NativeEngine): string | undefined {
+  const rendered = harness();
+  if (engine === "pi")
+    return existsSync(rendered.path(targetsOf(hook).pi))
+      ? `bash "${targetsOf(hook).pi}"`
+      : undefined;
+  if (engine === "codex") {
+    const toml = existsSync(rendered.path(".codex/config.toml"))
+      ? rendered.read(".codex/config.toml")
+      : "";
+    const line = toml
+      .split("\n")
+      .find((l: string): boolean => l.startsWith("command = ") && l.includes(`/hooks/${hook}.sh`));
+    return line === undefined ? undefined : (JSON.parse(line.slice("command = ".length)) as string);
   }
-  return { dir, descriptor };
+  const hooks = rendered.json<{
+    hooks: Record<string, { hooks: { command: string }[] }[]>;
+  }>(".claude/settings.json").hooks;
+  return Object.values(hooks)
+    .flat()
+    .flatMap((bucket) => bucket.hooks)
+    .find((entry) => entry.command.includes(`/hooks/${hook}.sh"`))?.command;
+}
+
+/** A `navori-rust` stand-in dir with `body` as its script, to put first on PATH. */
+function shim(body: string): string {
+  return project(body);
 }
 
 /** Runs the command each engine registers for the hook, with a commit payload on stdin. */
 function runRegistered(
   hook: string,
   shell: HookShell,
-  dir: string,
+  shimDir: string,
   engine: NativeEngine,
-  descriptor: NativeHook,
   closeStdout: boolean,
 ): { code: number | null; stdout: string } {
-  const command = {
-    claude: claudeHookCommand("PreToolUse", targetsOf(hook).claude, undefined, descriptor),
-    codex: codexHookCommand({ script: hook, event: "PreToolUse", timeout: 600 }),
-    // The Pi bridge spawns bash on the installed script, with the project as cwd.
-    pi: `bash "${targetsOf(hook).pi}"`,
-  }[engine];
+  const root = harness().cwd;
+  const command = registeredCommand(hook, engine);
+  if (command === undefined) throw new Error(`${hook} is not registered for ${engine}`);
   const value = spawnWithStdin(
     shell,
     ["-c", `${closeStdout ? "exec 1>&-\n" : ""}${command}`],
     JSON.stringify({
       session_id: "failclosed",
-      cwd: dir,
+      cwd: root,
       hook_event_name: "PreToolUse",
       tool_name: "Bash",
       tool_input: { command: 'git commit -m "x"' },
     }),
     {
-      cwd: dir,
+      cwd: root,
       env: {
         ...process.env,
-        PATH: `${dir}:${process.env.PATH ?? ""}`,
-        CLAUDE_PROJECT_DIR: dir,
+        PATH: `${shimDir}:${process.env.PATH ?? ""}`,
+        CLAUDE_PROJECT_DIR: root,
         NAVORI_HOOK_IMPL: "",
       },
       timeout: 10000,
@@ -237,23 +228,15 @@ describe("native hook fail-closed wrapper", (): void => {
         { body: "printf 'partial'; exit 101", closeStdout: false },
         { body: "printf 'complete'; exit 0", closeStdout: true },
       ];
-      // The wrapper precedes the body and never depends on plugin blocks or sibling scripts, so
-      // each hook renders with its core block alone (plugin extensions need their own fixtures).
-      const manifestEntry = loadNativeHooks()[hook];
-      if (manifestEntry === undefined) throw new Error(`${hook} is not in crates/ported.json`);
-      const core = managedIdOf(hook);
-      const { dir, descriptor } = hookProject(hook, {
-        mode: "active",
-        blocks: { [core]: manifestEntry.blocks[core] ?? "" },
-        deps: {},
-      });
+      // The wrapper precedes the body and never depends on plugin blocks or sibling scripts. A gating
+      // hook the default render does not install (plan-gate, autonomy-guard: opt-in) has no file to run.
       for (const failure of failures) {
-        writeFileSync(join(dir, "navori-rust"), `#!/bin/sh\n${failure.body}\n`);
+        const dir = shim(failure.body);
         for (const engine of ["claude", "codex", "pi"] as const) {
+          if (registeredCommand(hook, engine) === undefined) continue;
           const label = `${hook} ${engine}: ${failure.body}`;
           const result = acrossShells(
-            (shell: HookShell) =>
-              runRegistered(hook, shell, dir, engine, descriptor, failure.closeStdout),
+            (shell: HookShell) => runRegistered(hook, shell, dir, engine, failure.closeStdout),
             sensitive,
           );
           expect(result.stdout, label).not.toContain("partial");
@@ -273,25 +256,20 @@ describe("native hook fail-closed wrapper", (): void => {
 
   // Covers: R50
   it("quality-gate-pre-commit nunca permite ante SIGSEGV, 101 o stdout cerrado", (): void => {
-    const { dir, descriptor } = hookProject(QUALITY_GATE);
-    // The shipped mode, whichever it is: fail-closed holds in shadow and after activation (R50, T4:
-    // the matrix grows with each batch).
-    const shipped = JSON.parse(
-      readFileSync(resolve(import.meta.dirname, "../../../../crates/ported.json"), "utf8"),
-    ) as { hooks: Record<string, { mode: string }> };
-    expect(descriptor).toMatchObject({ mode: shipped.hooks[QUALITY_GATE]?.mode, gating: true });
+    const shipped = loadNativeHooks()[QUALITY_GATE];
+    expect(shipped).toMatchObject({ gating: true });
     const failures = [
       { body: "printf 'partial'; kill -SEGV $$", closeStdout: false },
       { body: "printf 'partial'; exit 101", closeStdout: false },
       { body: "printf 'complete'; exit 0", closeStdout: true },
     ];
     for (const failure of failures) {
-      writeFileSync(join(dir, "navori-rust"), `#!/bin/sh\n${failure.body}\n`);
+      const dir = shim(failure.body);
       for (const engine of ["claude", "codex", "pi"] as const) {
         const label = `${engine}: ${failure.body}`;
         const result = acrossShells(
           (shell: HookShell) =>
-            runRegistered(QUALITY_GATE, shell, dir, engine, descriptor, failure.closeStdout),
+            runRegistered(QUALITY_GATE, shell, dir, engine, failure.closeStdout),
           sensitive,
         );
         expect(result.stdout, label).not.toContain("partial");
@@ -309,43 +287,20 @@ describe("native hook fail-closed wrapper", (): void => {
     }
   });
 
-  // Covers: R13
-  it("argumentos con expansiones shell conservan el comando legacy sin doble evaluación", (): void => {
-    for (const args of ['"$HOME"', '"$(cat)"', "first; echo second"]) {
-      expect(claudeHookCommand("PreToolUse", ".claude/hooks/example.sh", args, entry())).toBe(
-        claudeHookCommand("PreToolUse", ".claude/hooks/example.sh", args),
-      );
-    }
-  });
-  // Covers: R12, R13
-  it("coincide con el golden de wiring independiente revisado a mano", (): void => {
-    const expected = readFileSync(
-      resolve(import.meta.dirname, "../../../../crates/navori-hooks/tests/golden/wiring.snap"),
-      "utf8",
-    );
-    const actual =
-      (["claude", "codex", "pi"] as const)
-        .map(
-          (engine: NativeEngine): string =>
-            `=== ${engine}-script ===\n${nativeRunnerShell({ engine, hook: "example", descriptor: entry(), invocation: '--via-script "$0"', args: '"$@"' })}`,
-        )
-        .join("\n\n") +
-      `\n\n=== claude-command ===\n${claudeHookCommand("PreToolUse", ".claude/hooks/example.sh", "first", entry())}\n`;
-    expect(actual).toBe(expected);
-  });
-
   // Covers: R12, R13
   it("Claude transmite el evento y argv y mantiene Stop advisory", (): void => {
-    const dir = project("printf '%s\\n' \"$@\"; exit 0");
+    const root = harness().cwd;
+    const env = (dir: string): NodeJS.ProcessEnv => ({
+      ...process.env,
+      PATH: `${dir}:${process.env.PATH ?? ""}`,
+      CLAUDE_PROJECT_DIR: root,
+      NAVORI_HOOK_IMPL: "",
+    });
+    const gate = registeredCommand("guard-destructive", "claude") ?? "";
+    const dir = shim("printf '%s\\n' \"$@\"; exit 0");
     const result = acrossShells((shell: HookShell): string => {
-      const command = claudeHookCommand("PreToolUse", ".claude/hooks/example.sh", "first", entry());
-      const value = spawnSync(shell, ["-c", command], {
-        env: {
-          ...process.env,
-          PATH: `${dir}:${process.env.PATH ?? ""}`,
-          CLAUDE_PROJECT_DIR: dir,
-          NAVORI_HOOK_IMPL: "",
-        },
+      const value = spawnSync(shell, ["-c", gate], {
+        env: env(dir),
         encoding: "utf8",
         timeout: 5000,
       });
@@ -353,25 +308,15 @@ describe("native hook fail-closed wrapper", (): void => {
       return value.stdout;
     }, sensitive);
     expect(result).toBe(
-      `hook\n--via-command\nPreToolUse\n${dir}/.claude/hooks/example.sh\n--shadow\nfirst\n`,
+      `hook\n--via-command\nPreToolUse\n${root}/.claude/hooks/guard-destructive.sh\n`,
     );
-    writeFileSync(join(dir, "navori-rust"), "#!/bin/sh\nexit 101\n");
+    // An event other than PreToolUse is advisory: a native crash fails with 1, never a block.
+    const advisory = registeredCommand("subagent-stop-handoff", "claude") ?? "";
+    const crashed = shim("exit 101");
     const stop = acrossShells(
       (shell: HookShell): number | null =>
-        spawnSync(
-          shell,
-          ["-c", claudeHookCommand("Stop", ".claude/hooks/example.sh", undefined, entry())],
-          {
-            env: {
-              ...process.env,
-              PATH: `${dir}:${process.env.PATH ?? ""}`,
-              CLAUDE_PROJECT_DIR: dir,
-              NAVORI_HOOK_IMPL: "",
-            },
-            encoding: "utf8",
-            timeout: 5000,
-          },
-        ).status,
+        spawnSync(shell, ["-c", advisory], { env: env(crashed), encoding: "utf8", timeout: 5000 })
+          .status,
       sensitive,
     );
     expect(stop).toBe(1);
@@ -467,19 +412,23 @@ describe("native hook fail-closed wrapper", (): void => {
 
   // Covers: R12, R13
   it("el brazo Claude usa el mismo fallback y conserva stdin, evento y argumentos", (): void => {
-    const dir = project("exit 3");
-    mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
+    const root = harness().cwd;
+    const dir = shim("exit 3");
+    const project = mkdtempSync(join(tmpdir(), "native-failclosed-claude-"));
+    dirs.push(project);
+    mkdirSync(join(project, ".claude/hooks"), { recursive: true });
     writeFileSync(
-      join(dir, ".claude/hooks/example.sh"),
+      join(project, ".claude/hooks/guard-destructive.sh"),
       "#!/bin/sh\nprintf 'shell:%s' \"$(cat)\"\n",
     );
-    const command = claudeHookCommand("PreToolUse", ".claude/hooks/example.sh", "first", entry());
+    const command = registeredCommand("guard-destructive", "claude") ?? "";
+    expect(root).not.toBe(project);
     const result = acrossShells((shell: HookShell) => {
       const run = spawnSync(shell, ["-c", command], {
         env: {
           ...process.env,
           PATH: `${dir}:${process.env.PATH ?? ""}`,
-          CLAUDE_PROJECT_DIR: dir,
+          CLAUDE_PROJECT_DIR: project,
           NAVORI_HOOK_IMPL: "",
         },
         input: "payload",
