@@ -26,6 +26,10 @@ fault-injection = []
 name = "fs"
 required-features = ["fault-injection"]
 
+[[example]]
+name = "hook_assets"
+test = true
+
 [build-dependencies]
 serde_json.workspace = true
 

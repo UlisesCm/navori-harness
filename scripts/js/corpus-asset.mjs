@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildEngramPolicyShell } from "../../packages/cli/src/engines/shared/engram-grant-policy.ts";
-import { buildRolePolicyShell } from "../../packages/cli/src/engines/shared/role-policy.ts";
+import { engramPolicyShell, rolePolicyShell } from "./hook-assets.mjs";
 import { expandHookIncludes } from "./hook-includes.mjs";
 
 /**
@@ -18,7 +17,7 @@ import { expandHookIncludes } from "./hook-includes.mjs";
  */
 export function corpusAsset(hooksDir, name) {
   const expanded = expandHookIncludes(readFileSync(join(hooksDir, name), "utf8"));
-  if (name === "role-guard.sh") return expanded.replace("{{rolePolicy}}", () => buildRolePolicyShell({}));
-  if (name === "engram-write-guard.sh") return expanded.replace("{{engramPolicy}}", () => buildEngramPolicyShell());
+  if (name === "role-guard.sh") return expanded.replace("{{rolePolicy}}", () => rolePolicyShell());
+  if (name === "engram-write-guard.sh") return expanded.replace("{{engramPolicy}}", () => engramPolicyShell());
   return expanded;
 }
