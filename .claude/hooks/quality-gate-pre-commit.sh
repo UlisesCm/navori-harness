@@ -1,4 +1,4 @@
-# navori:native-hook v=1 file=sha256:a4fe324a165ace89eee652b90f8c01f0914e0a74af8013407ca7a2057eb21451 impl=sha256:e51eda57cdaebd07891bf02f17aa933057db5db4717555e8d5010661e905dd71
+# navori:native-hook v=1 file=sha256:d0b341afd52b9571fee37355f923cb235f9b1c08bea8b2a97fa459eb9ce09da6 impl=sha256:6a47ec5baf14eb9b4bfa181d8af357393fa0f55ea43f592da190151be074d130
 # navori:managed start id="qg-pre-commit-base" hash="8c354f9b" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
