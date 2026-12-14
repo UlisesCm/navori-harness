@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Glob, Grep, Bash
 model: {{models.implementer}}
 effort: {{effort.implementer}}
 maxTurns: 160
-maxWords: 2205
+maxWords: 2204
 ---
 
 # Implementer Agent
@@ -43,7 +43,7 @@ You execute **a single** task from start to verification. You don't orchestrate,
 6. **No commits** on the reviewed route (critical area or level >= 2) without the `reviewer`'s approval. When you finish, <!-- navori:if-not scribeOwnsMarkdown -->write the report<!-- /navori:if-not --><!-- navori:if scribeOwnsMarkdown -->write your JSON evidence<!-- /navori:if --> and return the reference.
 <!-- navori:if onCodex -->
 
-7. **Native producer attestation:** after the final structured handoff is written, run `bun packages/cli/src/index.ts handoff attest <feature> --target {{prTarget}} --json` from the actual target checkout. This records the designated producer through the supported native runtime. If the native role or ownership is missing, leave it pending and report the blocker; never accept caller-supplied actor IDs or claim forensic authorship of every write.
+7. **Native producer attestation:** after the final structured handoff is written, run `navori handoff attest <feature> --target {{prTarget}} --json` from the actual target checkout. This records the designated producer through the supported native runtime. If the native role or ownership is missing, leave it pending and report the blocker; never accept caller-supplied actor IDs or claim forensic authorship of every write.
 <!-- /navori:if -->
 <!-- navori:if planTiers -->
 When the encargo opens with `workplan: <feature>`, read `.navori/state/handoffs/workplan_<feature>.json`, run each assigned `A<n>` `command` exactly as written (same string, foreground, no rewrites), then mark progress and report it in `impl_<feature>.json` under `acceptance` (`id`, `command`, `exitCode`, `excerpt`). The routing-watch hook records acceptance evidence only when the host itself ran that exact command; `navori plan update <feature> --progress A<n>=cumplido` is rejected without it and never runs the command for you. A file outside the workplan's files is a blocker to report, not a change to make.

@@ -50,7 +50,7 @@
    - **`packages/cli/package.json` 版本升级**：每个 managed 区块的 marker 都会记录 `readCliVersion()`，所以升级版本会使**整个**镜像过期。实测从 0.6.0 升到 0.6.1 时，`updated` 了 **30 个文件**，其中包括 `CLAUDE.md` 的 16 个区块。`chore(release)` 提交也不例外；参见 `README.md` 中的 "Releases"。
    - **此仓库的 `navori.config.json`**，它定义了哪些内容会被渲染。
 
-   检查会先重新构建再渲染，这是有意为之：`dist/assets/` 是 build 时复制的 core 和 plugin assets。使用旧 `dist` 渲染时，比较的是旧 assets，可能会静默通过。
+   渲染读取嵌入 Rust 二进制程序的 core 与 plugin assets：`crates/navori-core/build.rs` 嵌入 `packages/core/core-assets/` 和 `packages/plugins/*/`。旧二进制程序会渲染旧 assets，并可能静默通过，因此需先重新构建（`bun run render:apply` 会构建并渲染）。
 
    有两条规则通常要等踩过坑才会记住（#435）：
 
@@ -143,14 +143,17 @@ node scripts/js/dist-install-local.mjs --packs <pack output dir> --binary target
 - **原生 hook：** `ported.json` 中的 hook 仅在 `PATH` 中有 `navori-rust` 时以原生方式运行；否则运行
   渲染出的 shell。`NAVORI_HOOK_IMPL=shell` 强制使用 shell，`NAVORI_HOOK_IMPL=rust` 强制原生评估，
   无法评估时直接失败而不是回退。shadow 日志已不存在：`tools rust-shadow` 与 `.navori/state/rust-shadow/` 均已移除。只有 `autonomy-guard` 仍在 shadow 中运行：由 shell 主体裁决，且不记录任何内容。钩子采用失败关闭：未建模的情形或钩子失败时，仅在 Claude Code 的 `default`、`acceptEdits` 和 `auto` 权限模式下询问，其他情况以退出码 2 阻止（建议性钩子为 1）。
-- **重新生成 Pi 扩展资源：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
-  写出 `.pi/extensions/navori.ts`，该资源派生自编译后的 TS CLI。当 TS 的 Pi 扩展变化时
-  （`packages/cli/src/engines/pi/`，合并 `dev` 时也一样），运行
-  `bun run build && node scripts/js/gen-pi-extension-asset.mjs`，并将资源与该变更一起提交。
-  `oracle` job 会运行 `--check`，资源过期时失败。
+- **Pi 扩展的源文件：** `navori-rust` 依据 `crates/navori-core/assets/pi/extension.ts.in`
+  写出 `.pi/extensions/navori.ts`；该源文件由人工编辑，没有生成器。其语法由
+  `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
 - **检查：** `cargo fmt --check`、`cargo clippy --workspace --all-targets -- -D warnings`、
-  `cargo test --workspace`、`bun run oracle:rust`、`node scripts/js/gen-pi-extension-asset.mjs
-  --check` 以及 `node scripts/js/rust-manifest-check.mjs`。
+  `cargo test --workspace`、`bun run oracle:rust` 以及 `node scripts/js/rust-manifest-check.mjs`。
+- **发布守卫：** `node scripts/js/dist-assemble.mjs check-release` 运行于 `.github/workflows/rust.yml` 的 `manifest` job，
+  以及 `.github/workflows/rust-release.yml` 中。
+- **`scripts/js/test-preservation.config.json` 中的 `retired[]`：** 每个条目指定一个 `rust` 测试（由
+  `scripts/js/check-test-preservation.mjs` 中的 `rustTestExists` 验证其存在），或在没有 Rust 替代时设置 `noRust`。
+  `crates/navori-core/examples/hook_assets.rs` 支撑 `scripts/js/hook-assets.mjs`；可用
+  `cargo run -p navori-core --example hook_assets` 运行，或将 `NAVORI_HOOK_ASSETS_BIN` 指向已编译的二进制。
 
 ## 并行会话
 
@@ -164,8 +167,6 @@ cd .claude/worktrees/<name> && bun install && claude   # 或：pi
 ```
 
 - 主检出用于审查和合并，而不是工作会话。
-- 全局 `navori` 链接到主检出的 `packages/cli/dist`，因此每个 worktree 都运行该构建。每次在那里 pull `dev`
-  之后都要重新构建：`bun run --filter navori build`。
 - 在 worktree 中渲染时，要用该 worktree 自己编译的 CLI，绝不要用全局 `navori`：全局的会把主检出的 assets 渲染到分支之上。
   在 worktree 根目录运行 `bun run render:apply`，它会构建该 worktree 的 Rust 二进制并用它渲染；构建之后，其他命令都以
   `target/debug/navori-rust <命令>` 运行。
@@ -217,5 +218,5 @@ navori 注入的所有文案都留在每个会话的常驻上下文中，因此�
 ## 提交与 PR
 
 - 提交信息：使用 Conventional 格式，以墨西哥西班牙语编写，并保持原子性（`feat|fix|chore|docs(scope): mensaje`）。
-- 每个 ticket 都要从 `dev` 创建新分支，并向 `dev` 提交 PR（CI 会运行必需的 `checks` job，其中包括 Rust 质量门和低成本检查，另外还有 `asset-suites` 和 `node-floor` job）。通过 PR 将 `dev` 合入 `main` 时要使用 merge commit，不要 squash；该 PR 必须通过完整质量门。
+- 每个 ticket 都要从 `dev` 创建新分支，并向 `dev` 提交 PR（CI 会运行必需的 `checks` job，其中包括 Rust 质量门和低成本检查，另外还有 `asset-suites` job）。通过 PR 将 `dev` 合入 `main` 时要使用 merge commit，不要 squash；该 PR 必须通过完整质量门。
 - 在 `/bonum` 仓库中，不要提交本地 harness（`CLAUDE.md`、`.claude/`）。

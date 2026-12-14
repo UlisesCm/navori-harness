@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { initWithFrozenCli, RUST_BIN } from "./helpers/frozen-cli.ts";
+import { RUST_BIN, runRust } from "./helpers/rust-bin.ts";
 
 /**
  * Spec 0064 (4a) happy path against the Rust binary (`render` is retired from the TS): the layered `AGENTS.md`, the
@@ -82,8 +82,7 @@ function makeRepo(engines: string[], seed: Record<string, string> = {}): string 
   const repo = mkdtempSync(join(tmpdir(), "navori-layers-"));
   dirs.push(repo);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "layers-fixture" }), "utf-8");
-  // `init` left this package's TS: it only prepares the repo here, so it runs from the frozen CLI.
-  const init = initWithFrozenCli(["--yes", "--no-render", "--cwd", repo], {
+  const init = runRust(["init", "--yes", "--no-render", "--cwd", repo], {
     ...process.env,
     HOME: E2E_HOME,
     NO_COLOR: "1",

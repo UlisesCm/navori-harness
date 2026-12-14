@@ -23,6 +23,7 @@ export const ASSET_SUITES = [
   "src/__tests__/command-docs-inventory.test.ts",
   "src/__tests__/direction-claude-first.test.ts",
   "src/__tests__/doc-budgets-check.test.ts",
+  "src/__tests__/heavy-lock.test.ts",
   "src/__tests__/hook-payload-fields.test.ts",
   "src/__tests__/hook-verdict-replay.test.ts",
   "src/__tests__/landing-inventory.test.ts",
@@ -122,9 +123,7 @@ export const ASSET_SUITES = [
   "src/__tests__/dist-e2e.test.ts",
   "src/__tests__/dist-launcher.test.ts",
   "src/__tests__/dist-probe.test.ts",
-  "src/__tests__/ensure-dist.test.ts",
   "src/__tests__/hook-fuzz.test.ts",
-  "src/__tests__/hook-shadow-report.test.ts",
   "src/__tests__/hooks-zsh-parity.test.ts",
   "src/__tests__/pre-commit-probe.test.ts",
   "src/__tests__/render-drift-check.test.ts",
@@ -141,8 +140,8 @@ export const ASSET_SUITES = [
   "src/lib/diagnose/__tests__/source-classify.test.ts",
   // Left out at the cutover although they test something live: scripts/js, the Vitest setup and
   // the test helpers every run above goes through, a shipped shell partial and plugin assets, and
-  // the TS modules a CI script imports as its reference (plan-tables and tools-tables `--check` in
-  // rust.yml, hook-shadow-report).
+  // the TS modules the tools-table generators import (plan-tables and tools-tables `--check` in
+  // rust.yml).
   "src/__tests__/check-test-preservation.test.ts",
   "src/__tests__/helpers/__tests__/hook-batch.test.ts",
   "src/__tests__/helpers/__tests__/repo-template.test.ts",
@@ -151,7 +150,6 @@ export const ASSET_SUITES = [
   "src/__tests__/hook-verdict-corpus-homes.test.ts",
   "src/__tests__/temp-lifecycle.integration.test.ts",
   "src/__tests__/temp-lifecycle.test.ts",
-  "src/__tests__/vitest-dist-lock.test.ts",
   "src/__tests__/vitest-scheduling.test.ts",
   "src/__tests__/vitest-workers.test.ts",
   "src/lib/__tests__/plugin-invariants-contract.test.ts",

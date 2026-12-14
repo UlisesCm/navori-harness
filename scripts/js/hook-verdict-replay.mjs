@@ -20,7 +20,7 @@ import { prepareRustReplay, runRustHook } from "./rust-hook-adapter.mjs";
 import { frozenRoot } from "./frozen-ts.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
-import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+import { withHeavyLock } from "./heavy-lock.mjs";
 
 /**
  * Spec 0055 R13 / D2 — hook verdict corpus: generation, replay and coverage.

@@ -159,7 +159,7 @@ navori-harness/
 │  ├─ npm/            # `navori` 包的 JS bins、启动器与 postinstall
 │  └─ legacy.json     # oracle 参考提交：{ commit, purpose }
 ├─ packages/
-│  ├─ cli/            # 冻结的 TypeScript CLI（oracle 参考源与产物测试套件；不发布）
+│  ├─ cli/            # 私有包：版本来源、README 与仅用于测试的资产套件（无 CLI，无 dist 构建）
 │  ├─ core/           # @navori/core — managed assets（agents、skills、presets、hooks）
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -180,9 +180,6 @@ bun run build                 # build de todos los paquetes
 bun check                     # quality gate completo (lo que corre el job checks de CI)
 bun check:fast                # pasada rápida: deps, format, jscpd, ast-grep
 bun hooks:install             # instala el pre-commit: check:fast (sin tests)
-
-# probar el binario local sin publicar:
-node packages/cli/dist/index.js init --cwd /ruta/a/un/repo
 
 # CLI en Rust (toolchain fijado en rust-toolchain.toml)
 cargo build --release -p navori-cli   # target/release/navori-rust

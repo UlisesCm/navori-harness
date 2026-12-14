@@ -17,7 +17,7 @@ import {
   heavyChildEnv,
   heavyWaitingMessage,
   type HeavyHolder,
-} from "../lib/primitives/heavy-lock.ts";
+} from "../../../../scripts/js/heavy-lock.mjs";
 
 // Same cases as crates/navori-core/tests/heavy_lock.rs. Nothing sleeps: the wait hook frees the
 // lock, so a waiter's timing never decides a result.

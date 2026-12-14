@@ -9,7 +9,7 @@ import { renderCursorEngine } from "../cursor/index.ts";
 import { renderCopilotEngine } from "../copilot/index.ts";
 import { renderAgentsMdEngine } from "../agents-md/index.ts";
 import { writeConfig } from "../../lib/config/config.ts";
-import { renderWithRust } from "../../__tests__/helpers/frozen-cli.ts";
+import { renderWithRust } from "../../__tests__/helpers/rust-bin.ts";
 import { extractManagedContent } from "../../lib/render/marker.ts";
 import { splitFrontmatter, getFrontmatterField } from "../../lib/render/frontmatter.ts";
 

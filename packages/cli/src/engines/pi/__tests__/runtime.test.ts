@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../../__tests__/helpers/rust-bin.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
   createAgentSession,

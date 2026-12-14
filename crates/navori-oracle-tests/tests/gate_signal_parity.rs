@@ -4,8 +4,15 @@
 //! would have finished on its own.
 //!
 //! The Rust side runs in a re-executed copy of this test binary (`NAVORI_SIGNAL_RUNNER`), so a
-//! real process receives a real signal without needing the manifest flip of M5b.
+//! real process receives a real signal without needing the manifest flip of M5b. The TS side is
+//! the frozen TS of the pin (the checkout has no TS CLI of its own).
 #![allow(clippy::expect_used, reason = "test assertions")]
+
+#[allow(
+    dead_code,
+    reason = "shared module: this binary uses only the frozen root"
+)]
+mod support;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -170,7 +177,7 @@ fn log_text(repo: &Path) -> String {
 }
 
 fn compare(signal: &str, code: i32, name: &str) {
-    let index = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/cli/src/index.ts");
+    let index = support::frozen_root().join("packages/cli/src/index.ts");
     let ts_repo = checkout(&format!("ts-{signal}"));
     let mut ts = Command::new("node");
     ts.args(["--no-warnings"])
