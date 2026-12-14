@@ -31,6 +31,7 @@ El único tablero de avance es este archivo. Cada lote pasa por implementer y re
 
 - [x] **T9** (R16) — Persistir outcomes mínimos de revisión/findings/receipt y unir feature/diff exacto con procedencia y dedup. Tests nuevos de outcomes y tests handoff/receipt: revisión cero findings, diff distinto, receipt stale, ausencia de fuentes y episodios ambiguos. No fetch/check adicional desde reportes.
 - [x] **T10a** (R17, R18) — Emisor dispatch-outcome en `plan gate`, parse/vínculo spawn↔run, availability `outcomes.dispatch` y conteos de huérfanos; fuente de datos de R17/R18. Tests nuevos de plan-gate, cli-event, parse, outcomes y report.
+  - Enmienda (2026-12-14): el emisor se retiró del gate (`c5e92799a`, divergencia `plan-gate-dispatch-outcome-retired`); `outcomes.dispatch` queda `unavailable`. Ver el addendum D5 de `design.md`.
 - [x] **T10b** (R17, R18) — Calcular eficiencia por tarea aceptada y lifecycle/esperas con N/cobertura; censurar abiertas y no repartir usage ambiguo. Tests nuevos de outcomes y `range-metrics.test.ts`: aceptación local mismo diff, rondas incompletas, tareas abiertas, múltiples features y ausencia de ownership.
 
 ## Lote 5 — Comparación y cierre
