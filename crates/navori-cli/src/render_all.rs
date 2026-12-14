@@ -741,7 +741,7 @@ fn apply_one(
             print_stderr(&record);
             row_of(&target.name, &plan, false)
         }
-        Err(message) => Row::failed(&target.name, "error", message),
+        Err(error) => Row::failed(&target.name, "error", error.message()),
     }
 }
 

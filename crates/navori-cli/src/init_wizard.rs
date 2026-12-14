@@ -668,7 +668,8 @@ fn render_now(
         let _ = writeln!(io::stderr(), "{warning}");
     }
     let mut backups = BackupStore::new(backup_root(), std::process::id());
-    let applied = apply_render(cwd, &config, &render_options(), &mut backups);
+    let applied = apply_render(cwd, &config, &render_options(), &mut backups)
+        .map_err(crate::render::ApplyError::message);
     report_render(out, applied, &g.cwd_text);
     let mut fs = RealFs::default();
     if let Some(say) = prettier_ignore_step(&mut fs, &mut backups, cwd, &state.engines, lang) {

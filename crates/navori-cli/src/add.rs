@@ -790,10 +790,15 @@ fn execute(
                 o.stderr.push_str(&record);
                 o.stdout.push_str(&render_summary(clack, cwd_text, &plan));
             }
-            Err(message) => {
-                o.stdout.push_str(&clack.error(&message));
+            Err(error) => {
+                let refused = error.refused();
+                o.stdout.push_str(&clack.error(&error.message()));
                 o.stdout.push_str(&clack.outro(ta.render_crashed()));
-                o.code = 1;
+                o.code = if refused {
+                    crate::cause::EXIT_UNMODELED
+                } else {
+                    1
+                };
                 return Ok(o);
             }
         }
