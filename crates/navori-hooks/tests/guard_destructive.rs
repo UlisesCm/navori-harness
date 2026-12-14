@@ -2074,3 +2074,48 @@ fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> T
     }
     Ok(())
 }
+
+/// #2064: an operator glued to a managed target (`> CLAUDE.md; x`, `tee CLAUDE.md>/dev/null`,
+/// `(echo x > CLAUDE.md)`) or a bare target in balanced quotes is still a write onto it, in the
+/// Rust port and in the shell asset alike; the near misses (unbalanced quotes, `>>`, a longer
+/// name) stay permitted.
+#[test]
+fn glued_operators_after_a_managed_target_still_block() -> TestResult {
+    let root = workspace().canonicalize()?;
+    let root = root.to_str().ok_or("workspace path")?.to_owned();
+    let mut blocked: Vec<String> = Vec::new();
+    for target in ["CLAUDE.md", "./CLAUDE.md", &format!("{root}/CLAUDE.md")] {
+        for glue in [";", "&", "|", ")", "<", ">", "`"] {
+            blocked.push(format!("echo x > {target}{glue} echo"));
+            blocked.push(format!("echo x > {target}{glue}"));
+        }
+    }
+    blocked.extend([
+        r#"echo " > CLAUDE.md; echo ""#.to_owned(),
+        format!(r#"echo \" > {root}/CLAUDE.md; echo \""#),
+        "(echo x > CLAUDE.md)".to_owned(),
+        "echo x | tee CLAUDE.md>/dev/null".to_owned(),
+        format!("echo x | tee {root}/CLAUDE.md;ls"),
+        r#"echo x > "CLAUDE.md""#.to_owned(),
+        r#"echo x > './CLAUDE.md'"#.to_owned(),
+    ]);
+    for command in &blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    for command in [
+        r#"grep -rn "> CLAUDE.md" docs"#,
+        "echo '>CLAUDE.md'",
+        "rg 'x>AGENTS.md' .",
+        "echo x >> CLAUDE.md",
+        "echo x | tee -a CLAUDE.md",
+        "echo x > CLAUDE.md.bak",
+        "make 2>&1 | tee /tmp/x",
+    ] {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    Ok(())
+}
