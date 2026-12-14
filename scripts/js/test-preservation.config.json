@@ -3273,6 +3273,67 @@
         "A2"
       ],
       "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS activation-alias table is deleted with gen-schemas; scripts/py/activation-aliases.json stays as a versioned file.",
+      "paths": [
+        "packages/cli/src/lib/assets/__tests__/activation-aliases.test.ts"
+      ],
+      "noRust": "the retired-to-successor mapping is compared with the Rust retirements by schema_json_parity.rs; the side, reasons and role aliases are data read only by scripts/py/mine-activation.py and have no Rust source",
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS bench primitives are deleted; the live bench ran the TS CLI and nothing ships it.",
+      "paths": [
+        "packages/cli/src/lib/primitives/__tests__/bench.test.ts"
+      ],
+      "noRust": "feature retired by decision (14 Dec 2026): the live bench ran the TS CLI; nothing ships it",
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS agent MCP tool grants, settings coexistence, prompt loader, Claude infra and legacy agent tables and the dependency-usage probe are deleted; the Rust render and doctor own them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/agent-mcp-tools.test.ts",
+        "packages/cli/src/engines/claude/__tests__/coexist-settings.test.ts",
+        "packages/cli/src/engines/claude/__tests__/prompts-loader.test.ts",
+        "packages/cli/src/lib/assets/__tests__/claude-infra.test.ts",
+        "packages/cli/src/lib/assets/__tests__/legacy-agents.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/dep-usage.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/settings_file_parity.rs",
+        "crates/navori-oracle-tests/tests/plugins_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_settings_parity.rs"
+      ],
+      "uncovered": [
+        "R36",
+        "R37",
+        "R42"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS Codex local-skill pointer and workspace monorepo discovery are deleted; the Rust twins are held by the oracle. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/codex/__tests__/local-skill-pointer.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/monorepo.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/local_skill_pointer.rs",
+        "crates/navori-core/src/render/monorepo.rs"
+      ],
+      "uncovered": [
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "A3"
+      ],
+      "wasInCi": []
     }
   ],
   "retiredOracleCases": [
