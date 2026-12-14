@@ -327,8 +327,12 @@ jobs:
           key: ${{ runner.os }}-cargo-assets-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-assets-
+      # The hook_assets example serves scripts/js/hook-assets.mjs (hook-verdict-replay signs the
+      # corpus assets with it); built here so no suite compiles it inside a test timeout.
       - name: Rust binary
-        run: cargo build -p navori-cli --locked
+        run: |
+          cargo build -p navori-cli --locked
+          cargo build -p navori-core --locked --example hook_assets
       - if: always() && steps.cargo-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

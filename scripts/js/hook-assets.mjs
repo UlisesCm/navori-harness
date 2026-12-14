@@ -9,10 +9,49 @@ import { fileURLToPath } from "node:url";
  * the role and engram policy `case` bodies, the manifest dependencies that apply to a script and
  * the native signature. They run the same Rust code the render runs, through the
  * `hook_assets` example of `navori-core` (`crates/navori-core/examples/hook_assets.rs`); nothing
- * here reimplements them. `NAVORI_HOOK_ASSETS_BIN` names a prebuilt example binary and skips
- * `cargo run`.
+ * here reimplements them. `NAVORI_HOOK_ASSETS_BIN` names a prebuilt example binary; otherwise the
+ * example is built once per process and its binary reused, because one `cargo run` per call costs
+ * a cargo freshness check each time and a replay makes dozens of calls.
  */
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** @type {string | undefined} */
+let builtBin;
+
+/**
+ * The example binary: `NAVORI_HOOK_ASSETS_BIN`, or the one `cargo build` reports, built once.
+ * @returns {string}
+ */
+function exampleBin() {
+  if (process.env.NAVORI_HOOK_ASSETS_BIN) return process.env.NAVORI_HOOK_ASSETS_BIN;
+  if (builtBin) return builtBin;
+  const build = spawnSync(
+    "cargo",
+    [
+      "build",
+      "-q",
+      "-p",
+      "navori-core",
+      "--locked",
+      "--example",
+      "hook_assets",
+      "--message-format=json",
+    ],
+    { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
+  );
+  if (build.status !== 0) {
+    throw new Error(`hook_assets build failed: ${build.stderr || build.error?.message}`);
+  }
+  for (const line of build.stdout.split("\n")) {
+    if (!line.startsWith("{")) continue;
+    const message = JSON.parse(line);
+    if (message.reason === "compiler-artifact" && message.target?.name === "hook_assets") {
+      builtBin = message.executable ?? undefined;
+    }
+  }
+  if (!builtBin) throw new Error("hook_assets build reported no executable");
+  return builtBin;
+}
 
 /**
  * Runs the example with `args` and returns its stdout.
@@ -20,14 +59,11 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
  * @returns {string}
  */
 function run(args) {
-  const bin = process.env.NAVORI_HOOK_ASSETS_BIN;
-  const result = bin
-    ? spawnSync(bin, args, { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-    : spawnSync(
-        "cargo",
-        ["run", "-q", "-p", "navori-core", "--locked", "--example", "hook_assets", "--", ...args],
-        { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-      );
+  const result = spawnSync(exampleBin(), args, {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
   if (result.status !== 0) {
     throw new Error(`hook_assets ${args[0]} failed: ${result.stderr || result.error?.message}`);
   }
