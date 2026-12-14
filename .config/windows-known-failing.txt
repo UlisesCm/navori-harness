@@ -1,88 +1,77 @@
-a_command_that_is_not_a_commit_is_silent # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_commit_outside_any_work_tree_skips_the_gate # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_commit_that_lands_in_another_repository_is_foreign # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_detached_head_names_head # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_gitignored_session_file_is_skipped # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_healthy_repo_prints_the_whole_report_and_exits_0 # (a/b?) fixture or product, cause not triaged: doctor_json.rs
-a_log_that_overflows_the_budget_becomes_the_pointer # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_missing_config_is_a_compact_body_with_exit_1 # (a/b?) fixture or product, cause not triaged: doctor_json.rs
-a_pii_block_both_lanes_agree_on_is_no_divergence # (a) shadow lane runs shell scripts by Unix path
-a_repository_without_commits_prints_the_branch_only # (a) hook script run through /usr/bin/bash with a mangled Windows path
-a_work_branch_lists_its_commits # (a) hook script run through /usr/bin/bash with a mangled Windows path
-add::tests::a_platform_without_a_command_warns_names_the_docs_and_exits_one # (a/b?) fixture or product, cause not triaged: add.rs
-an_unborn_head_counts_as_zero_bytes # (a) hook script run through /usr/bin/bash with a mangled Windows path
-an_unobserved_native_lane_is_not_a_divergence_and_the_shell_still_answers # (a) shadow lane runs shell scripts by Unix path
-autonomy::consent::tests::autonomy_consent_prepare_refuses_a_linked_worktree_and_bad_inputs # (a) fixture pushes to a bare remote by Windows path
-codex::tests::codex_trust_monorepo_approves_every_workspace_hook # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands # (a/b?) fixture or product, cause not triaged: no panic site
-diagnose::doctor_assets::tests::foreign_skill_index_reports_only_fully_dead_paths # (a/b?) fixture or product, cause not triaged: doctor_assets.rs
-diagnose::doctor_assets::tests::gate_readiness_reports_binaries_deps_and_scripts # (a/b?) fixture or product, cause not triaged: no panic site
-diagnose::doctor_local::tests::hook_scripts_report_missing_and_non_executable # (a/b?) fixture or product, cause not triaged: no panic site
-diagnose::doctor_user_scope::pi_health_tests::foreign_extensions_skip_navori_and_builtins_and_come_out_sorted # (a/b?) fixture or product, cause not triaged: doctor_user_scope.rs
-diagnose::doctor_user_scope::pi_health_tests::only_the_pi_engine_runs_the_scan # (a/b?) fixture or product, cause not triaged: doctor_user_scope.rs
-diagnose::doctor_user_scope::pi_health_tests::powershell_follows_the_project_over_the_user_settings # (a/b?) fixture or product, cause not triaged: doctor_user_scope.rs
-diagnose::doctor_user_scope::pi_health_tests::the_codex_map_migration_is_reported_until_pi_map_is_defined # (a/b?) fixture or product, cause not triaged: doctor_user_scope.rs
-diagnose::doctor_user_scope::pi_health_tests::the_version_floor_and_prereleases_are_judged_like_the_ts # (a/b?) fixture or product, cause not triaged: doctor_user_scope.rs
-diagnose::engine_evidence::tests::a_file_is_observed_as_verified_missing_or_not_a_file # (a/b?) fixture or product, cause not triaged: engine_evidence.rs
-diagnose::receipt::tests::receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr # (a) fixture writes a file name Windows rejects (os error 123)
-diagnose::receipt::tests::receipt_check_is_ok_on_a_branch_not_behind # (a) fixture writes a file name Windows rejects (os error 123)
-diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_changed_a_lockfile # (a) fixture writes a file name Windows rejects (os error 123)
-diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr # (a) fixture writes a file name Windows rejects (os error 123)
-diagnose::verdict::tests::native_hooks_count_and_codex_health_flips_the_verdict # (a/b?) fixture or product, cause not triaged: verdict.rs
-divergence_reports_code_stdout_and_stderr_independently # (a) shadow lane runs shell scripts by Unix path
-doctor::json::tests::a_missing_directory_or_config_is_a_compact_body_with_exit_1 # (a/b?) fixture or product, cause not triaged: json.rs
-doctor::json::tests::provenance_describes_the_binary_and_carries_no_node_or_bun # (a/b?) fixture or product, cause not triaged: json.rs
-doctor::json::tests::the_exit_code_is_2_when_unhealthy_1_when_strict_and_drifted_else_0 # (a/b?) fixture or product, cause not triaged: json.rs
-doctor::json::tests::the_report_has_the_70_keys_in_the_ts_order # (a/b?) fixture or product, cause not triaged: json.rs
-exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once # (a) shadow lane runs shell scripts by Unix path
-generated_cases_match_the_shell_pipeline # (a) compares against the shell pipeline (grep/awk dialect on Windows)
-handoff::review_gate::tests::review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_gate::tests::review_gate_runs_after_a_neutral_base_advance # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_gate_run_of_another_fingerprint_does_not_follow_the_stamp # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_compares_an_old_stamp_without_a_publish_set_exactly # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_a_base_that_was_rewritten # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_a_file_that_joined_the_pr_after_begin # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_a_pr_file_changed_after_begin # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_a_rewritten_publish_set_after_the_pr_changed # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_an_advance_that_changes_a_lockfile # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_refuses_an_advance_that_touches_a_file_of_the_pr # (a) fixture writes a file name Windows rejects (os error 123)
-handoff::review_produce::tests::review_seal_without_an_advance_is_exact_as_before # (a) fixture writes a file name Windows rejects (os error 123)
-handwritten_cases_match_the_shell_pipeline # (a) compares against the shell pipeline (grep/awk dialect on Windows)
-hooks_de_sesion_en_su_modo # (a/b?) fixture or product, cause not triaged: no panic site
-init_link_ls_and_render_work_end_to_end_on_a_scratch_home # (a/b?) fixture or product, cause not triaged: workspace.rs
-intentional_early_stdin_close_preserves_every_valid_shell_verdict # (a) shadow lane runs shell scripts by Unix path
-large_binary_input_and_both_large_output_pipes_make_progress_concurrently # (a) shadow lane runs shell scripts by Unix path
-more_than_fifteen_commits_are_capped_at_fifteen # (a) hook script run through /usr/bin/bash with a mangled Windows path
-native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) shadow lane runs shell scripts by Unix path
-only_a_real_change_raises_the_wrote_flag # (a/b?) fixture or product, cause not triaged: wrote_idempotent.rs
-only_pi_gates_a_push # (a) hook script run through /usr/bin/bash with a mangled Windows path
-outside_a_work_tree_has_no_git_section # (a) hook script run through /usr/bin/bash with a mangled Windows path
-refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-refresh::tests::an_accepted_question_writes_the_config_and_renders # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-refresh::tests::an_up_to_date_repo_says_so # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-refresh::tests::yes_applies_without_asking # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-the_base_branch_carries_the_warning # (a) hook script run through /usr/bin/bash with a mangled Windows path
-the_codex_variant_of_the_session_file_is_ratcheted # (a) hook script run through /usr/bin/bash with a mangled Windows path
-the_gate_enters_the_tree_being_committed # (a/b?) fixture or product, cause not triaged: no panic site
-the_ratchet_compares_the_file_with_head # (a) hook script run through /usr/bin/bash with a mangled Windows path
-workspace::registry::tests::a_worktree_with_a_back_link_is_trusted # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::registry::tests::registered_checkout_is_trusted # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::register_adds_updates_and_leaves_an_unchanged_entry_alone # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_lock_timeout_delegates_and_leaves_the_lock_alone # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_non_ascii_path_delegates_before_writing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_prune_emptying_the_registry_writes_an_empty_array # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_prune_removes_repos_without_a_config_and_rewrites_sorted # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_prune_without_removals_takes_the_lock_and_does_not_write # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_refresh_name_reports_unchanged_and_not_registered_without_writing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_refresh_sorts_an_unsorted_registry_and_drops_extra_keys # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::repo_registry::tests::repo_registry_uncovered_locale_delegates_before_writing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::link_creates_the_workspace_and_registers_the_repo_then_is_idempotent # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_a_monorepo_repo_renders_its_root_and_workspaces # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_apply_refreshes_the_cached_name_in_the_machine_registry # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_apply_writes_and_the_second_run_changes_nothing # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_reads_only_apply_force_and_verbose # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_reports_a_missing_path_as_a_row_and_keeps_going # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
-workspace::tests::render_two_repos_with_the_same_directory_name_share_one_backup_store # (b/a) HOME or registry path form; registry and HOME fixed in product, recheck
+a_command_that_is_not_a_commit_is_silent # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_commit_outside_any_work_tree_skips_the_gate # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_commit_that_lands_in_another_repository_is_foreign # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_detached_head_names_head # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_gitignored_session_file_is_skipped # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_healthy_repo_prints_the_whole_report_and_exits_0 # (b) product: doctor asset scans answer Unmodeled on Windows (cause doctor-asset-scans); scan not pinpointed
+a_log_that_overflows_the_budget_becomes_the_pointer # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_missing_config_is_a_compact_body_with_exit_1 # (a) fixture: expected JSON holds a backslash path, the body prints the / key
+a_pii_block_both_lanes_agree_on_is_no_divergence # (a) fixture: shadow lane runs a shell script by Unix path
+a_repository_without_commits_prints_the_branch_only # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+a_work_branch_lists_its_commits # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+add::tests::a_platform_without_a_command_warns_names_the_docs_and_exits_one # (a) fixture: tgrep plugin text differs on Windows (tool listing)
+an_unborn_head_counts_as_zero_bytes # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+an_unobserved_native_lane_is_not_a_divergence_and_the_shell_still_answers # (a) fixture: shadow lane runs a shell script by Unix path
+autonomy::consent::tests::autonomy_consent_prepare_refuses_a_linked_worktree_and_bad_inputs # (a) fixture: expected path is Unix-joined, the result keeps the verbatim prefix
+codex::tests::codex_trust_monorepo_approves_every_workspace_hook # (a) fixture: codex trust test expects a Unix-style config path
+copy_dest_matches_the_shell_partial_for_handwritten_and_generated_commands # (a) fixture: runs the awk partial under Git for Windows awk, whose output differs from the Rust twin on generated cases
+diagnose::doctor_assets::tests::foreign_skill_index_reports_only_fully_dead_paths # (a) fixture: foreign skill index uses a symlink the test cannot create without Developer Mode
+diagnose::doctor_assets::tests::gate_readiness_reports_binaries_deps_and_scripts # (a) fixture: marks a script executable by mode; Windows has no execute bit (D1)
+diagnose::doctor_local::tests::hook_scripts_report_missing_and_non_executable # (a) fixture: expects a non-executable script; Windows has no execute bit (D1)
+diagnose::doctor_user_scope::pi_health_tests::foreign_extensions_skip_navori_and_builtins_and_come_out_sorted # (b) product: pi extension scan answers None on Windows (pi settings path form); not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::only_the_pi_engine_runs_the_scan # (b) product: pi health scan answers Unmodeled on Windows; not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::powershell_follows_the_project_over_the_user_settings # (b) product: powershell setting read fails on Windows (pi settings path form); not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::the_codex_map_migration_is_reported_until_pi_map_is_defined # (b) product: pi migration check fails on Windows (pi settings path form); not pinpointed
+diagnose::doctor_user_scope::pi_health_tests::the_version_floor_and_prereleases_are_judged_like_the_ts # (b) product: pi version read fails on Windows (pi settings path form); not pinpointed
+diagnose::engine_evidence::tests::a_file_is_observed_as_verified_missing_or_not_a_file # (a) fixture: expects errno ENOTDIR, Windows reports another code for a file used as a directory
+diagnose::receipt::tests::receipt_check_accepts_a_branch_behind_when_dev_touched_nothing_of_the_pr # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+diagnose::receipt::tests::receipt_check_is_ok_on_a_branch_not_behind # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_changed_a_lockfile # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+diagnose::receipt::tests::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr # (b) product: receipt check answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+diagnose::verdict::tests::native_hooks_count_and_codex_health_flips_the_verdict # (a) fixture: the fake codex is an executable by mode; Windows has no execute bit (D1)
+divergence_reports_code_stdout_and_stderr_independently # (a) fixture: shadow lane runs a shell script by Unix path
+doctor::json::tests::a_missing_directory_or_config_is_a_compact_body_with_exit_1 # (a) fixture: expected JSON holds a backslash path, the body prints the / key
+doctor::json::tests::provenance_describes_the_binary_and_carries_no_node_or_bun # (b) product: doctor asset scans answer Unmodeled on Windows (cause doctor-asset-scans); scan not pinpointed
+doctor::json::tests::the_exit_code_is_2_when_unhealthy_1_when_strict_and_drifted_else_0 # (b) product: doctor asset scans answer Unmodeled on Windows (cause doctor-asset-scans); scan not pinpointed
+doctor::json::tests::the_report_has_the_70_keys_in_the_ts_order # (b) product: doctor asset scans answer Unmodeled on Windows (cause doctor-asset-scans); scan not pinpointed
+exact_bytes_argv_event_env_cwd_and_all_valid_shell_codes_are_authoritative_once # (a) fixture: shadow lane runs a shell script by Unix path
+generated_cases_match_the_shell_pipeline # (a) fixture: compares with Git for Windows sed/awk, whose backslash-newline output differs
+handoff::review_gate::tests::review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile # (b) product: review gate answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+handoff::review_gate::tests::review_gate_runs_after_a_neutral_base_advance # (b) product: review gate answers Unmodeled on Windows (same git base-advance path as review seal); not pinpointed
+handoff::review_produce::tests::review_gate_run_of_another_fingerprint_does_not_follow_the_stamp # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_accepts_a_base_advance_that_touches_nothing_of_the_pr # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_compares_an_old_stamp_without_a_publish_set_exactly # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_a_base_that_was_rewritten # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_a_file_that_joined_the_pr_after_begin # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_a_pr_file_changed_after_begin # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_a_rewritten_publish_set_after_the_pr_changed # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_an_advance_that_changes_a_lockfile # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_refuses_an_advance_that_touches_a_file_of_the_pr # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handoff::review_produce::tests::review_seal_without_an_advance_is_exact_as_before # (b) product: review seal/gate commands answer Unmodeled on Windows (git base advance path); not pinpointed
+handwritten_cases_match_the_shell_pipeline # (a) fixture: compares with Git for Windows sed/awk, whose backslash-newline output differs
+hooks_de_sesion_en_su_modo # (a) fixture: golden of the session hooks runs the shell lane, which Windows defers to (D6)
+init_link_ls_and_render_work_end_to_end_on_a_scratch_home # (a) fixture: end-to-end workspace test builds Unix-joined paths
+intentional_early_stdin_close_preserves_every_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
+large_binary_input_and_both_large_output_pipes_make_progress_concurrently # (a) fixture: shadow lane runs a shell script by Unix path
+more_than_fifteen_commits_are_capped_at_fifteen # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+native_errors_and_panics_never_replace_a_valid_shell_verdict # (a) fixture: shadow lane runs a shell script by Unix path
+only_a_real_change_raises_the_wrote_flag # (b) product: registering the same repo twice adds a second entry on Windows (path key differs between calls)
+only_pi_gates_a_push # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+outside_a_work_tree_has_no_git_section # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+refresh::tests::a_corrupt_registry_is_empty_so_an_apply_overwrites_it_and_a_dry_run_leaves_it # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+refresh::tests::a_monorepo_rehomes_its_workspaces_and_renders_them_natively # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+refresh::tests::an_accepted_question_writes_the_config_and_renders # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+refresh::tests::an_up_to_date_repo_says_so # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+refresh::tests::yes_applies_without_asking # (b) product: refresh answers Unmodeled (69) on Windows; not pinpointed
+the_base_branch_carries_the_warning # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+the_codex_variant_of_the_session_file_is_ratcheted # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+the_gate_enters_the_tree_being_committed # (a) fixture: runs the hook through the shell lane; Windows defers (D6)
+the_ratchet_compares_the_file_with_head # (a) fixture: expects the native hook verdict; Windows defers to the shell by D6 (facts probe off)
+workspace::tests::link_creates_the_workspace_and_registers_the_repo_then_is_idempotent # (a) fixture: expected workspace manifest text holds a backslash path
+workspace::tests::render_a_monorepo_repo_renders_its_root_and_workspaces # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
+workspace::tests::render_apply_refreshes_the_cached_name_in_the_machine_registry # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
+workspace::tests::render_apply_writes_and_the_second_run_changes_nothing # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
+workspace::tests::render_reads_only_apply_force_and_verbose # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
+workspace::tests::render_reports_a_missing_path_as_a_row_and_keeps_going # (a) fixture: expected row text holds a backslash path
+workspace::tests::render_turns_every_unplannable_repo_into_an_error_row_and_renders_the_rest # (a) fixture: expected row text holds a backslash path
+workspace::tests::render_two_repos_with_the_same_directory_name_share_one_backup_store # (a) fixture: workspace render output compares Windows path spellings (base joined with backslashes)
