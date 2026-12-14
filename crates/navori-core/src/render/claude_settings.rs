@@ -605,6 +605,9 @@ fn plugin_hooks_to_claude_shape(entries: &[JsValue]) -> Result<JsValue, Settings
     Ok(JsValue::Object(out))
 }
 
+/// The Windows shells a Bash command can start besides PowerShell's own tool.
+const WINDOWS_SHELLS: [&str; 5] = ["cmd", "cmd.exe", "pwsh", "powershell", "powershell.exe"];
+
 /// Whether `project.platforms` lists `win32` (the opt-in of the Windows harness).
 fn win32_enabled(config: &JsValue) -> bool {
     matches!(
@@ -1045,6 +1048,21 @@ pub fn build_claude_settings(
         if !ask.contains(&rule) {
             ask.push(rule);
         }
+        // `cmd` and `pwsh` through the Bash tool skip the PowerShell rule above. Where an `allow`
+        // rule would run them unasked (a bare `Bash`), they are denied; otherwise they ask.
+        let broad = rules.allow.iter().any(|item| {
+            matches!(
+                text(Some(item)).as_deref(),
+                Some("Bash" | "Bash(*)" | "Bash(*:*)")
+            )
+        });
+        for shell in WINDOWS_SHELLS {
+            let rule = JsValue::string(&format!("Bash({shell}:*)"));
+            let target = if broad { &mut deny } else { &mut ask };
+            if !target.contains(&rule) {
+                target.push(rule);
+            }
+        }
     }
     if flag(config, "permissions", "denySecretReads") {
         deny.extend(SECRET_READ_DENY_RULES.iter().map(|r| JsValue::string(r)));
@@ -1108,6 +1126,21 @@ mod tests {
         let allow_end = win.find("\"ask\"").unwrap_or(0);
         assert!(win[allow_end..].contains("PowerShell"));
         assert!(!win[..allow_end].contains("PowerShell"), "never in allow");
+    }
+
+    #[test]
+    fn render_win32_cmd_and_pwsh_through_bash_ask_and_are_never_allowed() {
+        let win = settings_text(r#"{"name":"demo","project":{"platforms":["win32"]}}"#);
+        let ask_at = win.find("\"ask\"").unwrap_or(0);
+        let deny_at = win.find("\"deny\"").unwrap_or(win.len());
+        for shell in ["cmd", "cmd.exe", "pwsh", "powershell", "powershell.exe"] {
+            let rule = format!("Bash({shell}:*)");
+            assert!(win[ask_at..].contains(&rule), "{rule} asks");
+            assert!(!win[..ask_at].contains(&rule), "{rule} is never allowed");
+        }
+        assert!(deny_at > 0);
+        let plain = settings_text(r#"{"name":"demo"}"#);
+        assert!(!plain.contains("Bash(cmd:*)"));
     }
 
     #[test]
