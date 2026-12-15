@@ -12,6 +12,7 @@ pub mod engine_evidence;
 pub mod engine_inventory;
 pub mod health;
 pub(crate) mod jsv;
+pub mod master_plan;
 pub mod model_profile_provenance;
 pub mod native_hooks;
 pub mod operational_tools;

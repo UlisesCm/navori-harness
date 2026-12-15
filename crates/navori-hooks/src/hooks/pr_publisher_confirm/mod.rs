@@ -166,19 +166,22 @@ fn names_head(cmd: &str) -> bool {
 
 const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
 
-/// Whether a segment starts with a word that can change the target repo or the cwd for what follows
-/// (`cd`, `export`, `env`, a `VAR=` assignment, …). Any doubt asks.
-fn changes_context(segment: &str) -> bool {
-    let first = segment
+/// Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+/// `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter
+/// (`tail`, `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
+/// branch asks. An allowlist: a new way to change the cwd or the repo is denied by default. Same as
+/// the script's `navori_pr_companion_ok`.
+fn companion_ok(segment: &str) -> bool {
+    let words: Vec<&str> = segment
         .split([' ', '\t'])
-        .find(|t| !t.is_empty())
-        .unwrap_or("");
+        .filter(|t| !t.is_empty())
+        .collect();
     matches!(
-        first,
-        "cd" | "pushd" | "popd" | "export" | "env" | "set" | "source" | "." | "eval" | "exec" | "{"
-    ) || first.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
+        words.as_slice(),
+        [] | ["git", "add" | "commit" | "status", ..]
+            | ["git", "push", "-u", "origin", "HEAD"]
+            | ["tail" | "head" | "cat", ..]
+    )
 }
 
 /// Whether the one `gh pr ready`/`gh pr edit` in `cmd` passes without asking (spec 0076 R3 ready
@@ -206,6 +209,8 @@ fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
     if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
         return false;
     }
+    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
+    let flat = flat.replace("2>&1", " ");
     let mut found: Option<&str> = None;
     for segment in flat.split([';', '&', '|', '\u{1}']) {
         if hit.is_match(segment) {
@@ -213,7 +218,7 @@ fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             found = Some(segment);
-        } else if changes_context(segment) {
+        } else if !companion_ok(segment) {
             return false;
         }
     }
@@ -292,6 +297,8 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
     if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
         return false;
     }
+    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
+    let flat = flat.replace("2>&1", " ");
     let mut hit: Option<&str> = None;
     for segment in flat.split([';', '&', '|', '\u{1}']) {
         if anywhere.is_match(segment) {
@@ -299,7 +306,7 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             hit = Some(segment);
-        } else if changes_context(segment) {
+        } else if !companion_ok(segment) {
             return false;
         }
     }
