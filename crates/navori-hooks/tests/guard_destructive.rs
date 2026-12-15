@@ -2209,10 +2209,7 @@ fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_reads_pass() -> TestResult 
         assert_eq!(rust, Verdict::Block, "rust: {command}");
         assert_eq!(shell, 2, "shell: {command}");
     }
-    let permitted = [
-        "bash -c 'cat AGENTS.md'",
-        "echo `date`",
-    ];
+    let permitted = ["bash -c 'cat AGENTS.md'", "echo `date`"];
     for command in permitted {
         let (rust, shell) = heredoc_quoting_verdicts(command)?;
         assert_eq!(rust, Verdict::Permit, "rust: {command}");
