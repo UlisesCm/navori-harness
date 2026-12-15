@@ -3,6 +3,7 @@ name: engram-orchestrator-extension
 description: Use when the orchestrator is decomposing and coordinating work — the Engram protocol: search context before decomposing, save decisions proactively, close the session with a summary.
 metadata:
   type: behavior
+  # Spec 0081: the memory-write line, 289 measured → ceil(289 × 1.10).
   maxWords: 318
 ---
 
