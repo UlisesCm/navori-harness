@@ -1585,6 +1585,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_symlinked_state_directory_is_the_ts_denial() {
         let root = repo("symlinked-dir");
         let elsewhere = repo("symlinked-dir-target");
@@ -1596,6 +1597,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_symlinked_artifact_is_the_ts_denial() {
         let root = repo("symlinked-artifact");
         let handoffs = root.join(".navori/state/handoffs");
@@ -1654,6 +1656,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_checkout_refusal_carries_the_ts_text() {
         let root = repo("checkout");
         let alias = std::env::temp_dir().join(format!("navori-gate-alias-{}", std::process::id()));
