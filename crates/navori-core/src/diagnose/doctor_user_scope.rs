@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::config::Config;
 use crate::diagnose::doctor_machine::{Host, claude_user_dir, get, join_text, js_sort, texts};
 use crate::diagnose::health::{configured_engines, list_markers};
@@ -653,12 +653,7 @@ pub fn scan_foreign_harness(
     all.extend(personal_collisions(&claude_dir, &navori)?);
     all.extend(plugin_collisions(&claude_dir, &navori.agents)?);
     if all.len() > 1 {
-        if !default_locale_modeled(host.env)
-            || all.iter().any(|c| compare_ascii(&c.id, "").is_none())
-        {
-            return Err(Unmodeled);
-        }
-        all.sort_by(|a, b| compare_ascii(&a.id, &b.id).unwrap_or(std::cmp::Ordering::Equal));
+        sort_by_locale(&mut all, |c| c.id.as_str(), host.env);
     }
 
     let project = get(&config.data, "project").and_then(|p| get(p, "foreignHarness"));

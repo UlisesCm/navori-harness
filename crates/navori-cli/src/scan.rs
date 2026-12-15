@@ -17,7 +17,7 @@ use std::io::{IsTerminal as _, Read as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::collate::{compare_approximate, compare_ascii, default_locale_modeled};
+use navori_core::collate::sort_by_locale;
 use navori_core::config::{Config, write_config};
 use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -209,13 +209,7 @@ pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
         // `localeCompare` of the paths: exact for ASCII under a root-like locale, otherwise
         // the Unicode approximation of ICU root (locale tailorings are not reproduced; the
         // oracle declares the cases where that differs).
-        let exact = default_locale_modeled(&env);
-        results.sort_by(|a, b| {
-            if exact && let Some(order) = compare_ascii(&a.path, &b.path) {
-                return order;
-            }
-            compare_approximate(&a.path, &b.path)
-        });
+        sort_by_locale(&mut results, |d| d.path.as_str(), &env);
     }
     Some(results)
 }
