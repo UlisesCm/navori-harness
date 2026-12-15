@@ -932,6 +932,10 @@ pub fn plan_codex_engine_scoped<'a>(
                 root_fresh: fresh.as_ref(),
                 local: &local_desired,
                 local_manual: &local_manual,
+                config_toml_skipped: plan
+                    .skipped
+                    .iter()
+                    .any(|s| s.rel_path == ".codex/config.toml"),
             },
         )?
     } else {

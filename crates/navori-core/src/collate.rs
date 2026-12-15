@@ -345,11 +345,42 @@ pub fn compare_approximate(a: &str, b: &str) -> Ordering {
         .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
 }
 
+/// `a.localeCompare(b)` for any text: exact [`compare_ascii`] when the default locale is modeled
+/// (`modeled`, from [`default_locale_modeled`]) and both texts are printable ASCII, otherwise
+/// [`compare_approximate`] (no locale tailoring; deterministic and total).
+#[must_use]
+pub fn compare_for_locale(modeled: bool, a: &str, b: &str) -> Ordering {
+    if modeled && let Some(order) = compare_ascii(a, b) {
+        return order;
+    }
+    compare_approximate(a, b)
+}
+
+/// `items.sort((a, b) => key(a).localeCompare(key(b)))` with [`compare_for_locale`]; stable like
+/// `Array.prototype.sort`.
+pub fn sort_by_locale<T>(items: &mut [T], key: impl Fn(&T) -> &str, env: &Env) {
+    let modeled = default_locale_modeled(env);
+    items.sort_by(|a, b| compare_for_locale(modeled, key(a), key(b)));
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
 
-    use super::default_locale_modeled;
+    use super::{compare_for_locale, default_locale_modeled, sort_by_locale};
+
+    // Divergence: scan-locale-collation
+    #[test]
+    fn locale_sort_is_exact_for_ascii_and_total_otherwise() {
+        let danish = vec![("LANG".into(), "da_DK.UTF-8".into())];
+        let mut items = vec!["b", "ñ", "A", "a"];
+        sort_by_locale(&mut items, |s| s, &[]);
+        assert_eq!(items, ["a", "A", "b", "ñ"]);
+        let mut items = vec!["b", "ñ", "a"];
+        sort_by_locale(&mut items, |s| s, &danish);
+        assert_eq!(items, ["a", "b", "ñ"]);
+        assert!(compare_for_locale(false, "a", "B").is_lt());
+    }
 
     // Covers: R56
     #[test]

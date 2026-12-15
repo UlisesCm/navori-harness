@@ -364,13 +364,18 @@
     "id": "scan-locale-collation",
     "ref": "#2036",
     "introducedBy": "b368e512e2a49322ad24ba145a0af1493e003acc",
-    "reason": "navori scan orders the monorepo workspaces by path with an approximation of ICU root (base letters, then accent, then case, lower case first, then UTF-16 code units; Latin-1 and Latin Extended-A letters, no locale tailoring). Under a default locale with its own tailoring (Danish treats aa as after z) the pinned TS orders by that locale and Rust does not; the rest of the tool does not reproduce the tailorings either.",
+    "reason": "navori orders text by path or id with an approximation of ICU root (base letters, then accent, then case, lower case first, then UTF-16 code units; Latin-1 and Latin Extended-A letters, no locale tailoring) wherever the pinned TS used localeCompare: the scan of monorepo workspaces, the repo registry write (init, refresh, render --all, prune), and the doctor scans of monorepo drift, asset ids and foreign-harness conflicts. Under a default locale with its own tailoring (Danish treats aa as after z) or with non-ASCII text, the pinned TS orders by that locale and Rust does not; the pinned TS never stopped there and Rust no longer stops (exit 69) either.",
     "kind": "cli",
     "cases": {
       "scan:unmodeled-locale": "sha256:9db5f1be682dfcbe659ebd5fb4fbb6288ff648e7f355d0776409859dce5287db"
     },
     "rustTests": [
-      "crates/navori-core/tests/collate_approximate.rs::the_locale_tailoring_is_not_reproduced"
+      "crates/navori-core/tests/collate_approximate.rs::the_locale_tailoring_is_not_reproduced",
+      "crates/navori-core/src/collate.rs::locale_sort_is_exact_for_ascii_and_total_otherwise",
+      "crates/navori-core/src/workspace/repo_registry/tests.rs::repo_registry_non_ascii_path_is_ordered_not_delegated",
+      "crates/navori-core/src/workspace/repo_registry/tests.rs::repo_registry_uncovered_locale_orders_like_the_approximation",
+      "crates/navori-core/src/diagnose/doctor_local.rs::monorepo_drift_orders_under_an_unmodeled_locale_or_non_ascii_paths",
+      "crates/navori-core/src/diagnose/doctor_assets.rs::locale_sort_orders_non_ascii_keys_and_unmodeled_locales"
     ],
     "rustOnly": true
   },
