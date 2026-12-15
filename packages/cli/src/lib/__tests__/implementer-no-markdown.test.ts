@@ -245,7 +245,7 @@ describe("implementer-no-markdown hook — closed Python Path rewrite", () => {
       name: "extra import",
       source: PATH_SOURCE.replace(
         "from pathlib import Path",
-        "from pathlib import Path\nimport os",
+        "from pathlib import Path\nimport shutil",
       ),
     },
     {
@@ -529,7 +529,7 @@ describe.each(["claude", "codex"] as const)("closed Python JSON handoff — %s",
     PYTHON_PROGRAM.replace("'impl.json'", "f'impl.json'"),
     PYTHON_PROGRAM.replace("report =", "root = Path('notes.md')\nreport ="),
     PYTHON_PROGRAM.replace("report =", "alias = Path\nreport ="),
-    PYTHON_PROGRAM.replace("report =", "import os\nreport ="),
+    PYTHON_PROGRAM.replace("report =", "import shutil\nreport ="),
     PYTHON_PROGRAM.replace("report =", "open('notes.md', 'w').write('x')\nreport ="),
     PYTHON_PROGRAM.replace(
       "print('handoff written')",
@@ -1228,6 +1228,93 @@ describe("implementer-no-markdown hook — destination-based interpreter rule (#
       expect(result.stderr).toContain("markdownRequests");
     },
   );
+});
+
+// #2087: the hook decides by the write DESTINATION, not by a `.md` mention. Rules 1-4 read the
+// live command per segment (heredoc bodies and -m/--body values are data); the Python analyzer
+// accepts a few more harmless constructs and still resolves every write sink to a non-md literal.
+// Payload text only: nothing here is executed.
+describe("implementer-no-markdown hook — mentions vs writes (#2087)", () => {
+  // `<<'PY'` without `-`, as agents write it.
+  const py = (source: string, opener = "python3 <<'PY'"): string => `${opener}\n${source}\nPY`;
+  const MENTION = 'assert "CLAUDE.md" in s';
+  const READ_WRITE = `from pathlib import Path\np = Path("crates/x/render.rs")\ns = p.read_text()\n`;
+  // The md literal plus a write API keep the text gate firing, so the analyzer decides.
+  const risky = (source: string): string =>
+    py(`NOTE = "docs/a.md"\nopen("keep.json", "w")\n${source}`);
+
+  const PERMITTED = [
+    py(`${READ_WRITE}${MENTION}\np.write_text(s.replace("a", "CLAUDE.md"))`),
+    py(`${READ_WRITE}${MENTION}\np.write_text(s)`, "python3 - <<'PY'"),
+    py(`import sys\n${READ_WRITE}${MENTION}\nif not s:\n    sys.exit(1)\np.write_text(s)`),
+    py(
+      `import os\n${READ_WRITE}if os.path.exists("CLAUDE.md"):\n    p.write_text(s + "CLAUDE.md")`,
+    ),
+    py(
+      `def patch(text):\n    return text.replace("a", "CLAUDE.md")\n${READ_WRITE}p.write_text(patch(s))`,
+    ),
+    py(
+      `${READ_WRITE}try:\n    p.write_text(s.replace("a", "CLAUDE.md"))\nexcept OSError:\n    pass`,
+    ),
+    'git commit -m "feat: a -> notes.md updated"',
+    'gh pr create --title t --body "see a > docs/x.md here"',
+    "cat > a.rs <<'EOF'\nsed -i s/a/b/ CLAUDE.md\nEOF",
+    "git commit -F - <<'EOF'\nedit via sed -i on a.md\nEOF",
+    'cp a.rs b.rs && echo "updated README.md now"',
+    "sed -i s/a/b/ a.rs; cat CLAUDE.md",
+  ];
+  beforeAll(() => primeHook(PERMITTED.map((command) => bash(command))), PRIME_TIMEOUT_MS);
+  it.each(PERMITTED)(
+    "allows a command that only mentions Markdown: %#",
+    (command: string): void => {
+      expect(runHook(bash(command)).status).toBe(0);
+    },
+  );
+
+  const BLOCKED = [
+    "echo hi > notes.md",
+    "echo hi >> notes.md",
+    "cat a.rs > README.md",
+    "cat <<'EOF' > a.md\nx\nEOF",
+    "echo hi | tee notes.md",
+    "sed -i s/a/b/ notes.md",
+    "perl -pi -e s/a/b/ a.md",
+    "cp a.txt notes.md",
+    "mv a.txt notes.MD",
+    'git commit -m "x" && echo hi >> notes.md',
+    "cp a.rs b.rs && cp a.txt notes.md",
+    "bash <<'EOF'\ncp a b.md\nEOF",
+    "cat > run.sh <<'EOF'\ncp a b.md\nEOF",
+    py(`open("x.md", "w").write("x")`),
+    py(`open("x.md", "w").write("x")`, "python3 - <<'PY'"),
+    risky(`from pathlib import Path\nPath("a.md").write_text("x")`),
+    risky(`import os\nos.rename("x.json", "y.md")`),
+    risky(`import os\nos.replace("x.json", "y.md")`),
+    risky(`import os\nos.system("touch notes.md")`),
+    risky(`import os\nos.popen("cp a b.md")`),
+    risky(`import os\nos.remove("a.json")`),
+    risky(`import os\nx = os.path`),
+    risky(`import os\nos.path.join("a", "b.md")\nopen(os.path.join("a", "b.md"), "w")`),
+    risky(`import sys\nopen(sys.argv[1], "w")`),
+    risky(`import subprocess\nsubprocess.run(["cp", "x.json", "y.md"])`),
+    risky(`import subprocess\nsubprocess.run(["cargo", "fmt"])`),
+    risky(`exec("open('notes.md','w')")`),
+    risky(`eval("1")`),
+    risky(`__import__("os").system("touch notes.md")`),
+    risky(`def w(p):\n    open(p, "w").write("x")\nw("notes.md")`),
+    risky(`from pathlib import Path\ndef w(p):\n    Path(p).write_text("x")\nw("notes.md")`),
+    risky(`try:\n    open("notes.md", "w").write("x")\nexcept OSError:\n    pass`),
+    risky(`p = "x.json"\ndef w(p):\n    open(p, "w").write("x")\nw("notes.md")`),
+    risky(`def w():\n    return 1\nw = open("notes.md", "w")`),
+    risky(`async def w():\n    open("notes.md", "w")`),
+    risky(`try:\n    pass\nexcept Exception as e:\n    open("notes.md", "w")`),
+  ];
+  beforeAll(() => primeHook(BLOCKED.map((command) => bash(command))), PRIME_TIMEOUT_MS);
+  it.each(BLOCKED)("denies a real Markdown write: %#", (command: string): void => {
+    const result = runHook(bash(command));
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("markdownRequests");
+  });
 });
 
 // Mutation smoke (spec 0054 D4): a batch that cannot see a verdict change would
