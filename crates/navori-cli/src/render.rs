@@ -363,9 +363,21 @@ pub(crate) fn config_name(config: &Config) -> Option<String> {
     }
 }
 
-/// `HOME` as `safeHomedir()` accepts it: set and absolute.
+/// `safeHomedir()`: `HOME` when set, else the passwd entry (what Node's `os.homedir()` asks);
+/// either way it must be absolute.
 pub(crate) fn home() -> Option<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME")?);
+    resolve_home(std::env::var_os("HOME"), std::env::home_dir)
+}
+
+/// [`home`] with its two sources injected: a non-empty `var` wins, `passwd` answers otherwise.
+fn resolve_home(
+    var: Option<OsString>,
+    passwd: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    let home = match var.filter(|value| !value.is_empty()) {
+        Some(value) => PathBuf::from(value),
+        None => passwd()?,
+    };
     home.is_absolute().then_some(home)
 }
 
@@ -707,4 +719,28 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
     let _ = std::io::stderr().write_all(stderr.as_bytes());
     let _ = std::io::stdout().write_all(stdout.as_bytes());
     Outcome::Exit(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::resolve_home;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn passwd() -> Option<PathBuf> {
+        Some(PathBuf::from("/passwd/home"))
+    }
+
+    #[test]
+    fn home_falls_back_to_the_passwd_entry_like_os_homedir() {
+        let var = |v: &str| Some(OsString::from(v));
+        assert_eq!(resolve_home(var("/h"), passwd), Some("/h".into()));
+        assert_eq!(resolve_home(None, passwd), Some("/passwd/home".into()));
+        assert_eq!(resolve_home(var(""), passwd), Some("/passwd/home".into()));
+        // a relative HOME is refused, not replaced by the passwd entry
+        assert_eq!(resolve_home(var("rel"), passwd), None);
+        // no HOME and no passwd entry, or a relative passwd entry
+        assert_eq!(resolve_home(None, || None), None);
+        assert_eq!(resolve_home(None, || Some("rel".into())), None);
+    }
 }
