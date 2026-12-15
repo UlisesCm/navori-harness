@@ -770,5 +770,29 @@
       "crates/navori-cli/tests/plan_gate.rs::a_payload_json_the_reader_does_not_model_stops_unmodeled"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "classify-approval",
+    "ref": "#2091",
+    "introducedBy": "38aa059e14a98c78f5bce8704cd30f64eb4c2626",
+    "reason": "Deliberate: plan classify names who approves and which floors fired (#2091). The text output adds an Approval line at level 2 only, and --json adds approval and floors to every result. The pinned TS prints neither.",
+    "kind": "cli",
+    "cases": {
+      "plan-cmd:classify-files-json": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
+      "plan-cmd:classify-declared-camel": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
+      "plan-cmd:classify-declared-kebab": "sha256:a72379871ea11d9dd4f90efc9afc7e1f5669fbcbee0229f59a0b482be7a47b38",
+      "plan-cmd:classify-floors-camel": "sha256:5cb2be8c9b4f2273d04e23cb6a7766b2ec91b1bef148bf8970efbed120cad802",
+      "plan-cmd:classify-critical-path-config": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
+      "plan-cmd:classify-cwd": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
+      "plan-cmd:classify-draft": "sha256:c455a22417ac0ca7f9480e7f5ce07ffd9f7bc80d0d180dd08084c523e9f6c102",
+      "plan-cmd:classify-draft-plus-flag": "sha256:2d2ded80f309abfbaa6f38ed4e68ddc19dfc8323b4047bf4c161fca01ac55807",
+      "plan-cmd:classify-draft-neutral": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
+      "plan-cmd:classify-config-warnings": "sha256:b39ac7eca212f73504432263f076a4e5fd3544f94881213e58dbab21c4e31203"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/plan_classify_approval.rs::score_only_level_two_is_approved_by_the_coordinator",
+      "crates/navori-cli/tests/plan_classify_approval.rs::floor_level_two_is_approved_by_the_user_and_names_the_floors"
+    ],
+    "rustOnly": true
   }
 ]

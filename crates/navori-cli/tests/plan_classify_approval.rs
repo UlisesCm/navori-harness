@@ -84,6 +84,7 @@ impl Drop for World {
 }
 
 #[test]
+// Divergence: classify-approval
 fn score_only_level_two_is_approved_by_the_coordinator() -> TestResult {
     let world = World::new("score")?;
     let args = ["--files", MANY_FILES, "--critical-area"];
@@ -104,6 +105,7 @@ fn score_only_level_two_is_approved_by_the_coordinator() -> TestResult {
 }
 
 #[test]
+// Divergence: classify-approval
 fn floor_level_two_is_approved_by_the_user_and_names_the_floors() -> TestResult {
     let world = World::new("floor")?;
     let args = ["--files", "src/a.ts", "--shared-contract", "--multi-repo"];
