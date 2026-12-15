@@ -1236,10 +1236,10 @@ pub fn containment_refused(
 pub const fn containment_hint(lang: Lang) -> &'static str {
     match lang {
         Lang::En => {
-            "Replace the link with a regular file or directory inside the repository and run the command again."
+            "Replace the link with a regular file or directory inside the repository (a linked .git/hooks directory is refused too) and run the command again."
         }
         Lang::Es => {
-            "Reemplaza el enlace por un archivo o directorio regular dentro del repositorio y vuelve a ejecutar el comando."
+            "Reemplaza el enlace por un archivo o directorio regular dentro del repositorio (un directorio .git/hooks enlazado tambi\u{e9}n se rechaza) y vuelve a ejecutar el comando."
         }
     }
 }
