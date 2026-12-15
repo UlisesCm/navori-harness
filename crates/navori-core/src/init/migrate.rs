@@ -6,8 +6,8 @@
 //! more:
 //! - a path counts when it exists, following links (`existsSync`); a dangling top-level link is
 //!   skipped, never listed and never removed;
-//! - the copy follows links (`statSync`) and copies only files and directories; a link that
-//!   dangles INSIDE a tree aborts the snapshot with an error, before anything is removed;
+//! - the copy never follows a link: it copies only files and directories, and a link at any depth
+//!   is skipped (its pointer is not preserved; its target is not the repo's data);
 //! - the removal acts on the entry itself (`rmSync(recursive, force)`): a link is unlinked, its
 //!   target is never touched, and no path is ever canonicalized.
 
@@ -16,6 +16,9 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 use jiff::Zoned;
+
+use crate::contain::{RepoRoot, Scope, StoreRoot};
+use crate::fs_write;
 
 /// What `createMigrationBackup` copies, in this order.
 pub const REPLACE_PATHS: [&str; 7] = [
@@ -70,25 +73,26 @@ pub fn snapshot_supported(repo: &Path, label: &str) -> bool {
             .all(|rel| fs::metadata(repo.join(rel)).map_or(true, |m| m.is_file() || m.is_dir()))
 }
 
-/// `copyRecursive`: follows links, copies files and directories, silently skips anything else.
+/// `copyRecursive` onto `store`: copies files and directories, silently skips anything else, a
+/// link included.
 ///
 /// `skip` names top-level children of `src` left out (only used for `.claude/worktrees`).
-fn copy_recursive(src: &Path, dest: &Path, skip: &[&str]) -> io::Result<()> {
-    let meta = fs::metadata(src)?;
+fn copy_recursive(store: &Scope, src: &Path, dest: &Path, skip: &[&str]) -> io::Result<()> {
+    let meta = fs::symlink_metadata(src)?;
     if meta.is_dir() {
-        crate::fs_write::create_dir_all(dest)?;
+        fs_write::scoped(store).create_dir_all(dest)?;
         for entry in fs::read_dir(src)? {
             let name = entry?.file_name();
             if skip.iter().any(|s| name == *s) {
                 continue;
             }
-            copy_recursive(&src.join(&name), &dest.join(&name), &[])?;
+            copy_recursive(store, &src.join(&name), &dest.join(&name), &[])?;
         }
     } else if meta.is_file() {
         if let Some(parent) = dest.parent() {
-            crate::fs_write::create_dir_all(parent)?;
+            fs_write::scoped(store).create_dir_all(parent)?;
         }
-        crate::fs_write::copy(src, dest)?;
+        fs_write::scoped(store).copy(src, dest)?;
     }
     Ok(())
 }
@@ -100,12 +104,11 @@ fn copy_recursive(src: &Path, dest: &Path, skip: &[&str]) -> io::Result<()> {
 /// # Errors
 /// The first I/O error, which the TS lets escape: nothing has been removed by then.
 pub fn create_snapshot(home: &Path, repo: &Path, label: &str, stamp: &str) -> io::Result<Snapshot> {
-    let dir = home
-        .join(".navori")
-        .join("migrations")
-        .join(stamp)
-        .join(label);
-    crate::fs_write::create_dir_all(&dir)?;
+    let migrations = home.join(".navori").join("migrations");
+    let dir = migrations.join(stamp).join(label);
+    let repo_root = RepoRoot::new(repo)?;
+    let store = Scope::Store(StoreRoot::new(&migrations, Some(&repo_root))?);
+    fs_write::scoped(&store).create_dir_all(&dir)?;
     let mut moved = Vec::new();
     for rel in REPLACE_PATHS {
         let src = repo.join(rel);
@@ -117,7 +120,7 @@ pub fn create_snapshot(home: &Path, repo: &Path, label: &str, stamp: &str) -> io
         } else {
             &[]
         };
-        copy_recursive(&src, &dir.join(rel), skip)?;
+        copy_recursive(&store, &src, &dir.join(rel), skip)?;
         moved.push(rel.to_owned());
     }
     Ok(Snapshot { path: dir, moved })
@@ -130,15 +133,17 @@ pub fn create_snapshot(home: &Path, repo: &Path, label: &str, stamp: &str) -> io
 /// # Errors
 /// The first removal that fails for any reason other than the entry being absent.
 pub fn remove_originals(repo: &Path, moved: &[String]) -> io::Result<()> {
+    let scope = Scope::Repo(RepoRoot::new(repo)?);
+    let scoped = fs_write::scoped(&scope);
     for rel in moved {
         let target = repo.join(rel);
         if !target.exists() {
             continue;
         }
         let result = match fs::symlink_metadata(&target) {
-            Ok(meta) if meta.is_dir() && rel == ".claude" => remove_claude(&target),
-            Ok(meta) if meta.is_dir() => crate::fs_write::remove_dir_all(&target),
-            Ok(_) => crate::fs_write::remove_file(&target),
+            Ok(meta) if meta.is_dir() && rel == ".claude" => remove_claude(&scoped, &target),
+            Ok(meta) if meta.is_dir() => scoped.remove_dir_all(&target),
+            Ok(_) => scoped.remove_file(&target),
             Err(error) => Err(error),
         };
         match result {
@@ -151,7 +156,7 @@ pub fn remove_originals(repo: &Path, moved: &[String]) -> io::Result<()> {
 
 /// Removes `.claude` entry by entry, keeping [`KEPT_IN_CLAUDE`]; the directory itself goes only
 /// when nothing is kept in it.
-fn remove_claude(dir: &Path) -> io::Result<()> {
+fn remove_claude(scoped: &fs_write::Scoped<'_>, dir: &Path) -> io::Result<()> {
     let mut kept = false;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -161,14 +166,10 @@ fn remove_claude(dir: &Path) -> io::Result<()> {
         }
         let path = entry.path();
         if fs::symlink_metadata(&path)?.is_dir() {
-            crate::fs_write::remove_dir_all(&path)?;
+            scoped.remove_dir_all(&path)?;
         } else {
-            crate::fs_write::remove_file(&path)?;
+            scoped.remove_file(&path)?;
         }
     }
-    if kept {
-        Ok(())
-    } else {
-        crate::fs_write::remove_dir(dir)
-    }
+    if kept { Ok(()) } else { scoped.remove_dir(dir) }
 }

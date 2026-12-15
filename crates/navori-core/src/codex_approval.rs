@@ -20,7 +20,6 @@ use sha2::{Digest, Sha256};
 
 use crate::atomic::random_uuid;
 use crate::content_identity::{self, CONTENT_MAX_BYTES, hex};
-use crate::fs::RealFs;
 use crate::fs_write::OpenWrite as _;
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{self, JsObject, JsValue};
@@ -792,8 +791,8 @@ fn request_inner(raw: &[u8], ctx: &Context<'_>) -> Result<Pending, Reason> {
         .ok()
         .and_then(Result::ok)
         .ok_or(unavailable)?;
-    state_files::write_state_file(&mut RealFs::default(), &write, &json)
-        .map_err(|_| unavailable)?;
+    let mut fs = state_files::state_fs(&root).map_err(|_| unavailable)?;
+    state_files::write_state_file(&mut fs, &write, &json).map_err(|_| unavailable)?;
     Ok(Pending {
         reason: Reason::SourceUnavailable,
         request_id: Some(id),

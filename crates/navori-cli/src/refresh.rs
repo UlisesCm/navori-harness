@@ -447,8 +447,14 @@ fn commit(ready: Ready, host: &Host, ask: &mut dyn Ask, sink: &mut dyn Sink) -> 
             }
         }
     };
-    let mut fs = RealFs::default();
     if let Some(text) = &new_text {
+        let mut fs = match RealFs::repo_at(&args.cwd) {
+            Ok(fs) => fs,
+            Err(error) => {
+                p.sink.err(&format!("{}: {error}\n", args.cwd.display()));
+                return 1;
+            }
+        };
         if let Err(error) = write_file_atomic(&mut fs, &args.cwd.join("navori.config.json"), text) {
             p.sink.err(&format!("{}\n", error.message));
             return 1;
