@@ -52,7 +52,15 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    let mut out = scan(&cwd, options.flag("yes"), &mut Terminal)?;
+    let mut out = scan(
+        &cwd,
+        options.flag("yes"),
+        &mut Terminal,
+        (
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ),
+    )?;
     out.stdout = paint_native(&out.stdout);
     Some(out.emit())
 }
@@ -366,7 +374,7 @@ fn push_warnings(out: &mut Output, config: &Config, times: usize) {
     clippy::too_many_lines,
     reason = "one function per `scanCommand.run`, branch for branch"
 )]
-fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask) -> Option<Output> {
+fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask, tty: (bool, bool)) -> Option<Output> {
     let config_path = navori_core::posix::resolve(cwd, "navori.config.json");
     let mut clack = Clack::default();
     clack.intro("navori scan");
@@ -458,8 +466,8 @@ fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask) -> Option<Output> {
         // with stdout piped, or bytes that answer, are not native. Without a terminal and with
         // nothing on stdin, clack draws the question and the input ends: it cancels, with exit 0
         // and no further output.
-        if std::io::stdin().is_terminal() {
-            if !std::io::stdout().is_terminal() {
+        if tty.0 {
+            if !tty.1 {
                 return None;
             }
             push_warnings(&mut clack.out, &config, 2);
@@ -543,4 +551,149 @@ fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask) -> Option<Output> {
     clack.log(Symbol::Success, &text.added(added.len(), &config_path));
     clack.outro(text.render_hint());
     Some(clack.out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    use super::*;
+    use crate::prompt::Scripted;
+
+    const CONFIG: &str = "{\"name\":\"mono\",\"engines\":[\"claude\"],\"preset\":\"minimal\",\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"pnpm\",\"workspaces\":[]}}\n";
+
+    /// A pnpm monorepo with the new workspaces `apps/a` and `apps/b` and an empty config.
+    fn repo(name: &str) -> (String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("navori-scan-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for app in ["a", "b"] {
+            std::fs::create_dir_all(dir.join("apps").join(app)).expect("dirs");
+            std::fs::write(
+                dir.join("apps").join(app).join("package.json"),
+                format!("{{\"name\":\"{app}\"}}\n"),
+            )
+            .expect("package");
+        }
+        std::fs::write(dir.join("pnpm-workspace.yaml"), "packages:\n  - 'apps/*'\n").expect("yaml");
+        let config = dir.join("navori.config.json");
+        std::fs::write(&config, CONFIG).expect("config");
+        (dir.to_str().expect("utf-8").to_owned(), config)
+    }
+
+    fn yes(answer: bool) -> Result<Answer<bool>, ()> {
+        Ok(Answer::Picked(answer))
+    }
+
+    fn typed(text: &str) -> Result<Answer<String>, ()> {
+        Ok(Answer::Picked(text.to_owned()))
+    }
+
+    /// Byte offsets of `needle` in the written config, for ordering checks.
+    fn at(config: &str, needle: &str) -> usize {
+        config.find(needle).expect(needle)
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_yes_with_one_preset_typed_writes_the_override() {
+        let (cwd, config_path) = repo("overrides");
+        // Every suggestion refused, then a preset for `apps/a` and an empty one for `apps/b`.
+        let mut ask =
+            Scripted::new(vec![yes(true), yes(false)]).with_texts(vec![typed("mine"), typed("  ")]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert!(
+            out.stdout.ends_with(
+                "Run 'navori render --apply' to generate engine files for each workspace\n\n"
+            ),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(ask.confirm_defaults, [true, true]);
+        assert_eq!(ask.asked[0], "Add 2 workspace(s) to navori.config.json?");
+        assert_eq!(
+            ask.asked[1],
+            "Use the suggested preset for every new workspace?"
+        );
+        assert_eq!(ask.asked[2], "Preset for apps/a");
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert_eq!(written.matches("\"mine\"").count(), 1, "{written}");
+        let mine = at(&written, "\"mine\"");
+        assert!(
+            at(&written, "apps/a") < mine && mine < at(&written, "apps/b"),
+            "{written}"
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_yes_to_the_suggestions_asks_no_preset() {
+        let (cwd, config_path) = repo("accept");
+        let mut ask = Scripted::new(vec![yes(true), yes(true)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert_eq!(ask.asked.len(), 2, "{:?}", ask.asked);
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert!(
+            written.contains("apps/a") && written.contains("apps/b"),
+            "{written}"
+        );
+        assert!(!written.contains("mine"), "{written}");
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_no_cancels_without_writing() {
+        let (cwd, config_path) = repo("no");
+        let mut ask = Scripted::new(vec![yes(false)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.ends_with("└  Cancelled\n\n"), "{}", out.stdout);
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+        // Esc is the same: the question is cancelled, nothing is written.
+        let (cwd, config_path) = repo("esc");
+        let mut ask = Scripted::new(vec![Ok(Answer::Cancelled)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.ends_with("└  Cancelled\n\n"), "{}", out.stdout);
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_cancel_in_the_preset_loop_keeps_what_was_typed() {
+        let (cwd, config_path) = repo("partial");
+        let mut ask = Scripted::new(vec![yes(true), yes(false)])
+            .with_texts(vec![typed("mine"), Ok(Answer::Cancelled)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert_eq!(written.matches("\"mine\"").count(), 1, "{written}");
+        assert!(
+            at(&written, "apps/a") < at(&written, "\"mine\""),
+            "{written}"
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_stdin_with_a_piped_stdout_is_not_native() {
+        let (cwd, config_path) = repo("piped");
+        let mut ask = Scripted::new(vec![]);
+        assert!(scan(&cwd, false, &mut ask, (true, false)).is_none());
+        assert!(ask.asked.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+    }
 }
