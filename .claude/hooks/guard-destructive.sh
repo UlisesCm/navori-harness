@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7fe5a4bd6ef22ff07530b3a95cc59e4e42e93f85082fd3481c1776c7a0a57ed9 impl=sha256:a41adcc4258a4cc6d182c2a5b3a0ea2a5a08259e9d1e8893aefb91cff07d4f42
-# navori:managed start id="guard-destructive-base" hash="dd9bbe77" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:f42fcfea5ea1288e56a8e694c84657e7b4aa3df67b5418641cf8e1a50129f461 impl=sha256:69e0bde269543309c1fab7db9284e2c157cc851fd9cd273111756e833ac991fa
+# navori:managed start id="guard-destructive-base" hash="4efeae42" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2691,6 +2691,12 @@ if [ "$nv_engine" = pi ]; then
   managed_pi='|\.pi/extensions/navori\.ts|\.pi/navori\.json|\.pi/navori/[^[:space:];&|]+|\.pi/agents/(scout|implementer|reviewer|scribe|auditor|architect|publisher)\.md'
 fi
 managed_path="(CLAUDE\.md|AGENTS\.md|\.claude/settings\.json|\.codex/config\.toml|(${managed_dir})/[^[:space:];&|]+${managed_pi})"
+# What may follow a managed target: a blank, end of input, or an operator glued to it
+# (`> CLAUDE.md; x`, `tee CLAUDE.md>/dev/null`, `(echo x > CLAUDE.md)`, #2064).
+managed_end='([[:space:];&|)<>`]|$)'
+# The bare target of a redirect, also inside BALANCED quotes (`> "CLAUDE.md"`). No optional
+# unbalanced quote: `grep -rn "> CLAUDE.md" docs` and `echo '>CLAUDE.md'` stay permitted.
+managed_bare="((\./)?${managed_path}|\"(\./)?${managed_path}\"|'(\./)?${managed_path}')"
 managed_rewrite_msg="shell rewrite of a navori-managed file — edit the source asset and run 'navori render --apply' (or 'navori sync'); a direct write invalidates the block hash and freezes it. If the target is outside this project (e.g. a scratchpad), write it with '>' or 'tee' and an absolute path instead"
 unparsed_quoting_msg="could not parse the quoting of this command, so it cannot rule out a write to a navori-managed file. To write a file (handoff, notes) use the Write/Edit tool; for a managed file, edit its source asset and run navori render --apply"
 # The redirect check reads `scan`, NOT `segments`: the split rewrites every `|`
@@ -2706,9 +2712,9 @@ unparsed_quoting_msg="could not parse the quoting of this command, so it cannot 
 # above (~line 319): APFS is case-insensitive by default, so `> .CLAUDE/AGENTS/a.md`
 # writes the same file as `.claude/agents/a.md` and must not slip past a
 # case-sensitive match.
-if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*(\./)?${managed_path}([[:space:]]|\$)" \
+if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${managed_bare}${managed_end}" \
   || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${managed_path}" \
-  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?${managed_path}([[:space:]]|\$)"; then
+  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?${managed_path}${managed_end}"; then
   block "$managed_rewrite_msg" managed-rewrite
 fi
 
@@ -2768,8 +2774,8 @@ if [ -n "${nv_project_dir:-}" ]; then
     unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}([[:space:]]|\$)" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}([[:space:]]|\$)"; then
+  if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
