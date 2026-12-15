@@ -13,7 +13,7 @@ use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue};
 
 use crate::backup::{Leaf, PROTOTYPE_KEYS, collect_files, int_flag, iso, mtime_ms, parse_leaf};
-use crate::clack::{Clack, Symbol, env_plain, plain_output};
+use crate::clack::{Clack, Symbol, paint_native, paint_output};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
 use crate::prompt::{self, Ask, Terminal};
@@ -140,10 +140,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         }
         // `default: "list"`: `list` reads the same flags.
         let options = parse_leaf(rest, &["limit"], &["json"])?;
-        if !plain_output() {
-            return None;
-        }
-        return Some(list(&migrations_root()?, &options)?.emit());
+        return Some(paint_output(list(&migrations_root()?, &options)?).emit());
     };
     if rest[..at].iter().any(|a| !is_help(a)) {
         return None;
@@ -182,22 +179,13 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         let error = format!("Missing required positional argument: {missing}");
         return Some(Output::usage(def, PARENT, Some(error)).emit());
     }
-    // `restore` asks natively in a terminal; `list` still hands a TTY to the TS.
-    let plain = if row == Row::Restore {
-        env_plain()
-    } else {
-        plain_output()
-    };
-    if !plain {
-        return None;
-    }
     let root = migrations_root()?;
     let out = match row {
         Row::List => list(&root, &options)?,
         Row::Restore => restore(&root, &options, ask)?,
         Row::Group => return None,
     };
-    Some(out.emit())
+    Some(paint_output(out).emit())
 }
 
 /// `migrationsRoot()`: `~/.navori/migrations` for an absolute home.
@@ -388,6 +376,8 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
             Some((rel, dest, parent))
         })
         .collect::<Option<_>>()?;
+    // The preamble is printed by the question: paint it first.
+    clack.out.stdout = paint_native(&clack.out.stdout);
     if !options.flag("yes")
         && !prompt::proceed(
             &mut clack,
