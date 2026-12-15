@@ -1989,6 +1989,7 @@ fn render_apply_containment_refuses_each_managed_dir_linked_outside() -> TestRes
 }
 
 /// A dangling link at a destination is refused, not replaced, and nothing is created behind it.
+// Divergence: path-containment
 #[test]
 fn render_apply_containment_refuses_a_dangling_leaf_link() -> TestResult {
     let case = Contained::new("contain-dangling")?;

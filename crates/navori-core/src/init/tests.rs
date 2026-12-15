@@ -737,6 +737,7 @@ mod wizard_parts {
     }
 
     // Covers: R7
+    // Divergence: path-containment
     #[test]
     fn migrate_containment_snapshot_skips_nested_links() {
         let repo = Temp::new();

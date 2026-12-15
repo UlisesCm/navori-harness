@@ -140,6 +140,7 @@ fn commit_containment_refuses_a_linked_dir_before_any_backup_or_write() {
     assert!(is_empty_dir(&f.store), "no backup was taken");
 }
 
+// Divergence: path-containment
 #[test]
 fn commit_containment_dangling_leaf_refuses_the_whole_batch() {
     let f = Fixture::new("commit-dangling");
