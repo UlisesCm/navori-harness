@@ -3,7 +3,7 @@
 //! [`Facts`] is the scan set of the report itself: what `commands/doctor.ts` computes whatever the
 //! output, and what a machine-readable report serializes. [`Extras`] holds what only the text
 //! presentation needs (the native-only warnings, the notes whose rows the TS prints but its JSON
-//! does not carry, the plain-ASCII checks that delegate). The split moves no scan and changes no
+//! does not carry, the measurability checks that delegate). The split moves no scan and changes no
 //! answer: both gather in the order the single pass used, facts first, so a probe's position
 //! among the stub tools stays the same.
 
@@ -66,6 +66,7 @@ use navori_core::tools::notice::Plugins;
 
 use super::{HooksInShell, current_uid, git_succeeds, hooks_in_shell, project_strings, text};
 use crate::cause::{Cause, CauseId, Stop};
+use crate::clack::width;
 use crate::native_io::{member, specs_dir};
 use crate::render::{home, pending_changes_or_unknown};
 
@@ -138,7 +139,7 @@ pub(super) struct Facts {
 }
 
 /// What only the text presentation needs: native-only warnings, notes the TS prints but its
-/// report does not carry, and the plain-ASCII checks that delegate.
+/// report does not carry, and the measurability checks that delegate.
 pub(super) struct Extras {
     pub(super) local_skills: LocalSkills,
     pub(super) stale_libraries: Vec<(String, bool, &'static [&'static str])>,
@@ -435,11 +436,12 @@ impl Extras {
         let heavy_fast = scan_heavy_fast_segments(config).ok()?;
         let obsolete_publisher_keys = scan_obsolete_publisher_keys(config);
         let critical_coverage = scan_critical_coverage(root, config, &RealRunner, env).ok()?;
-        if gate_repeated.iter().any(|g| !g.path.is_ascii())
-            || heavy_fast.iter().any(|s| !s.is_ascii())
+        let unmeasurable = |text: &str| width(text).is_none();
+        if gate_repeated.iter().any(|g| unmeasurable(&g.path))
+            || heavy_fast.iter().any(|s| unmeasurable(s))
             || critical_coverage
                 .as_ref()
-                .is_some_and(|c| c.top.iter().any(|(entry, _)| !entry.is_ascii()))
+                .is_some_and(|c| c.top.iter().any(|(entry, _)| unmeasurable(entry)))
         {
             return None;
         }

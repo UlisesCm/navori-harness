@@ -16,7 +16,7 @@
 //!   presets the loader declines) and plugins the loader declines;
 //! - a dry-run render the native render would delegate (`CLAUDE.md` present);
 //! - git answers or JSON the distribution port cannot classify;
-//! - config values that are not plain ASCII strings (clack normalizes and measures them), and a
+//! - config values [`width`] cannot measure (wide, combining or control characters), and a
 //!   word longer than a note line (clack's hard break is not ported).
 
 use crate::cause::CauseId;
@@ -183,10 +183,11 @@ fn distribution_summary(report: &DistributionReport, ts: Status) -> String {
     parts.join(" · ")
 }
 
-/// `config[key]` as plain ASCII text, which clack prints unchanged.
-fn ascii_text(config: &JsValue, key: &str) -> Option<String> {
+/// `config[key]` as text clack prints unchanged and [`width`] can measure (plain ASCII and the
+/// narrow non-ASCII blocks); `None` for anything else.
+fn measurable_text(config: &JsValue, key: &str) -> Option<String> {
     match member(Some(config), key) {
-        Some(JsValue::String(text)) => text.to_rust().filter(|t| t.is_ascii()),
+        Some(JsValue::String(text)) => text.to_rust().filter(|t| width(t).is_some()),
         _ => None,
     }
 }
@@ -364,20 +365,20 @@ fn status_report(
 
     let lang = config.lang();
     let ts = Status(lang);
-    let name = ascii_text(&config.data, "name")?;
-    let version = ascii_text(&config.data, "version")?;
-    let preset = ascii_text(&config.data, "preset")?;
+    let name = measurable_text(&config.data, "name")?;
+    let version = measurable_text(&config.data, "version")?;
+    let preset = measurable_text(&config.data, "preset")?;
     let engines = match member(Some(&config.data), "engines") {
         Some(JsValue::Array(items)) => items
             .iter()
             .map(|item| match item {
-                JsValue::String(text) => text.to_rust().filter(|t| t.is_ascii()),
+                JsValue::String(text) => text.to_rust().filter(|t| width(t).is_some()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?,
         _ => return None,
     };
-    if !enabled.iter().all(|id| id.is_ascii()) {
+    if !enabled.iter().all(|id| width(id).is_some()) {
         return None;
     }
     let mut rows: Vec<(&str, String)> = vec![
@@ -520,5 +521,37 @@ mod tests {
             kv(&[("a", "1".to_owned()), ("bbb", "2".to_owned())]),
             "  a   : 1\n  bbb : 2"
         );
+    }
+
+    // Covers: R73
+    #[test]
+    fn config_text_is_accepted_when_clack_can_measure_it() {
+        let mut object = JsObject::new();
+        object.insert("accented", JsValue::string("1.0.0-\u{f1}and\u{fa}"));
+        object.insert("emoji", JsValue::string("1.0.0-\u{1f680}"));
+        object.insert("cjk", JsValue::string("\u{4e2d}"));
+        let config = JsValue::Object(object);
+        assert_eq!(
+            measurable_text(&config, "accented").as_deref(),
+            Some("1.0.0-\u{f1}and\u{fa}")
+        );
+        assert_eq!(measurable_text(&config, "emoji"), None);
+        assert_eq!(measurable_text(&config, "cjk"), None);
+        assert_eq!(measurable_text(&config, "missing"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn wrap_counts_columns_not_bytes_for_non_ascii_text() {
+        // Five letters (ten bytes) fit a five-column row: a byte count would hard-break them.
+        assert_eq!(
+            wrap("\u{f1}\u{f1}\u{f1}\u{f1}\u{f1}", 5).as_deref(),
+            Some("\u{f1}\u{f1}\u{f1}\u{f1}\u{f1}")
+        );
+        assert_eq!(
+            wrap("\u{f1}\u{f1}\u{f1} \u{e9}\u{e9}\u{e9}", 5).as_deref(),
+            Some("\u{f1}\u{f1}\u{f1} \n\u{e9}\u{e9}\u{e9}")
+        );
+        assert_eq!(wrap("\u{4e2d}", 5), None);
     }
 }
