@@ -24,7 +24,9 @@ use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{self, JsValue};
 use navori_core::plan::acceptance_index;
 use navori_core::plan::check::ProjectContext;
-use navori_core::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
+use navori_core::plan::classify::{
+    Approver, ClassifyInput, ClassifyResult, classify, declared_flags_from_signals,
+};
 use navori_core::plan::draft::{DraftShape, parse_draft_shape, workplan_draft_signals};
 use navori_core::plan::escalation;
 use navori_core::plan::expected::{Expected, parse_expected};
@@ -1000,6 +1002,7 @@ fn classify_diff(
         if let Some(reason) = depth.1 {
             fields.push(("depthReason", string(reason)));
         }
+        fields.extend(approval_fields(&result));
         json_line(&mut out, &object(fields));
     } else {
         let signals = if result.signals.is_empty() {
@@ -1008,8 +1011,10 @@ fn classify_diff(
             result.signals.join(", ")
         };
         out.stdout.push_str(&format!(
-            "Diff vs {base}: Complexity: {}/10 · Level: {} (declared: {declared_level})\nSignals: {signals}\n",
-            result.score, result.level
+            "Diff vs {base}: Complexity: {}/10 · Level: {} (declared: {declared_level})\nSignals: {signals}\n{}",
+            result.score,
+            result.level,
+            approval_line(&result)
         ));
         out.stdout.push_str(&if exceeds {
             format!(
@@ -1027,6 +1032,28 @@ fn classify_diff(
     }
     out.code = u8::from(exceeds);
     Some(out)
+}
+
+/// The `Approval:` line, printed only at level 2 (levels 0 and 1 keep their output).
+fn approval_line(result: &ClassifyResult) -> String {
+    if result.level != 2 {
+        return String::new();
+    }
+    match result.approver {
+        Approver::Coordinator => "Approval: coordinator (level 2 by score)\n".to_owned(),
+        Approver::User => format!("Approval: user (floor: {})\n", result.floors.join(", ")),
+    }
+}
+
+/// The `approval` and `floors` JSON fields, present on every result.
+fn approval_fields(result: &ClassifyResult) -> Vec<(&'static str, JsValue)> {
+    vec![
+        ("approval", string(result.approver.as_str())),
+        (
+            "floors",
+            JsValue::Array(result.floors.iter().map(|f| string(f)).collect()),
+        ),
+    ]
 }
 
 fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
@@ -1084,15 +1111,14 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
     let result = classify(&input)?;
     if options.json {
         let signals = result.signals.iter().map(|s| string(s)).collect();
-        json_line(
-            &mut out,
-            &object(vec![
-                ("score", JsValue::Number(f64::from(result.score))),
-                ("level", JsValue::Number(f64::from(result.level))),
-                ("signals", JsValue::Array(signals)),
-                ("nonTrivialCeiling", number(result.non_trivial_ceiling)),
-            ]),
-        );
+        let mut fields = vec![
+            ("score", JsValue::Number(f64::from(result.score))),
+            ("level", JsValue::Number(f64::from(result.level))),
+            ("signals", JsValue::Array(signals)),
+            ("nonTrivialCeiling", number(result.non_trivial_ceiling)),
+        ];
+        fields.extend(approval_fields(&result));
+        json_line(&mut out, &object(fields));
     } else {
         let signals = if result.signals.is_empty() {
             "(none)".to_owned()
@@ -1100,8 +1126,10 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
             result.signals.join(", ")
         };
         out.stdout.push_str(&format!(
-            "Complexity: {}/10 · Level: {}\nSignals: {signals}\n",
-            result.score, result.level
+            "Complexity: {}/10 · Level: {}\nSignals: {signals}\n{}",
+            result.score,
+            result.level,
+            approval_line(&result)
         ));
     }
     Some(out)

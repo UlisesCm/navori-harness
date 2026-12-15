@@ -21,6 +21,10 @@ use navori_core::diagnose::doctor_user_scope::GlobalLeftoverKind;
 use navori_core::diagnose::engine_evidence::{EvidenceError, build_engine_evidence};
 use navori_core::diagnose::engine_inventory::build_engine_inventory;
 use navori_core::diagnose::health::{DriftKind, MarkerInfo};
+use navori_core::diagnose::master_plan::{
+    DesyncRepair, Diagnostic as MasterDiagnostic, GitignoreRepair, Scan as MasterScan,
+    scan as scan_master_plan,
+};
 use navori_core::diagnose::model_profile_provenance::scan_model_profile_provenance;
 use navori_core::diagnose::native_hooks::{
     FindingCode, FindingLevel, NativeHookState, NativeHooksDetection, NativeHooksReport,
@@ -103,6 +107,8 @@ pub(super) struct Pending {
     pub(super) provenance: JsValue,
     /// `engineEvidence`.
     pub(super) engine_evidence: JsValue,
+    /// `masterPlan`.
+    pub(super) master_plan: JsValue,
 }
 
 /// How the run ends once the report is built: the JSON text and the exit code
@@ -127,6 +133,7 @@ fn pending(
         engine_inventory: engine_inventory(config, cwd)?,
         provenance,
         engine_evidence: engine_evidence(config, cwd, env)?,
+        master_plan: master_plan(config, cwd)?,
     })
 }
 
@@ -137,6 +144,60 @@ fn model_profile_provenance(
 ) -> Result<JsValue, Stop> {
     scan_model_profile_provenance(Path::new(cwd), config, env)
         .cause(CauseId::DoctorModelProfileProvenance)
+}
+
+/// `masterPlan`: `scanMasterPlan` of a v1 registry. A deliveries stage that has a `parts.json` is
+/// a [`Stop`]: its delivery checks are not ported.
+fn master_plan(config: &Config, cwd: &str) -> Result<JsValue, Stop> {
+    let specs = specs_dir(Some(config)).cause(CauseId::DoctorConfigShape)?;
+    let enabled =
+        member(member(Some(&config.data), "harness"), "masterPlan") == Some(&JsValue::Bool(true));
+    match scan_master_plan(Path::new(cwd), &specs, enabled) {
+        MasterScan::DeliveriesPartsUnmodeled => {
+            Err(Stop::Unmodeled(CauseId::DoctorMasterDeliveries))
+        }
+        MasterScan::Report(issues) => Ok(JsValue::Array(
+            issues.iter().map(master_plan_diagnostic).collect(),
+        )),
+    }
+}
+
+fn master_plan_diagnostic(issue: &MasterDiagnostic) -> JsValue {
+    match issue {
+        MasterDiagnostic::InvalidIndex { detail } => Obj::new()
+            .put("kind", s("invalid-index"))
+            .put("detail", s(detail))
+            .done(),
+        MasterDiagnostic::MissingRawGitignore { path, repair } => Obj::new()
+            .put("kind", s("missing-raw-gitignore"))
+            .put("path", s(path))
+            .put(
+                "repair",
+                s(match repair {
+                    GitignoreRepair::Init => "init",
+                    GitignoreRepair::Checkout => "checkout",
+                }),
+            )
+            .done(),
+        MasterDiagnostic::FlagRegistryDesync { repair } => Obj::new()
+            .put("kind", s("flag-registry-desync"))
+            .put(
+                "repair",
+                s(match repair {
+                    DesyncRepair::Close => "close",
+                    DesyncRepair::Init => "init",
+                }),
+            )
+            .done(),
+        MasterDiagnostic::InvalidState { detail } => Obj::new()
+            .put("kind", s("invalid-state"))
+            .put("detail", s(detail))
+            .done(),
+        MasterDiagnostic::DeliveriesPending { detail } => Obj::new()
+            .put("kind", s("deliveries-pending"))
+            .put("detail", s(detail))
+            .done(),
+    }
 }
 
 fn engine_inventory(config: &Config, cwd: &str) -> Result<JsValue, Stop> {
@@ -524,9 +585,7 @@ pub(super) fn report(facts: &Facts, config: &Config, cwd: &str, pending: Pending
             "renderPending",
             facts.render_pending.map_or(JsValue::Null, n),
         )
-        // A repo with a master plan registry stops the run (`DoctorMasterRegistry`): without one
-        // `scanMasterPlan` answers an empty list.
-        .put("masterPlan", JsValue::Array(Vec::new()))
+        .put("masterPlan", pending.master_plan)
         .put(
             "codegraphWiring",
             opt(facts.codegraph_wiring.as_ref(), |w| {
@@ -1375,13 +1434,6 @@ pub(super) fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Result<Outp
         ]));
     }
     let config = read_config_or_stop(&config_path)?;
-    // The TS report carries `scanMasterPlan` of a v1 registry; this port does not (the text
-    // report notes it instead), so `--json` stops before any output.
-    let specs = specs_dir(Some(&config)).cause(CauseId::DoctorConfigShape)?;
-    let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
-    if Path::new(&master).exists() {
-        return Err(Stop::Unmodeled(CauseId::DoctorMasterRegistry));
-    }
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
     let facts = Facts::gather(cwd, &config, process_cwd, &env)
         .map_err(|stop| refuse_relative_env(stop, &config, &env))?;
@@ -1558,6 +1610,7 @@ mod tests {
             engine_inventory: JsValue::Null,
             provenance: JsValue::Null,
             engine_evidence: JsValue::Null,
+            master_plan: JsValue::Array(Vec::new()),
         }
     }
 
@@ -1665,17 +1718,28 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    // Divergence: doctor-json-master-registry-unmodeled
+    // Divergence: doctor-json-master-plan-detail
     #[test]
-    fn a_master_plan_registry_stops_the_run_before_any_output() {
+    fn a_master_plan_registry_is_reported_and_only_a_deliveries_parts_file_stops_the_run() {
         let process_cwd = std::env::current_dir().expect("cwd");
         let dir = repo("master", Some(CONFIG));
-        std::fs::create_dir_all(dir.join("specs/_master")).ok();
-        std::fs::write(dir.join("specs/_master/index.json"), "{}").ok();
-        let stopped = doctor(&cwd_of(&dir), false, &process_cwd).err();
+        let stage = dir.join("specs/_master/01-uno");
+        std::fs::create_dir_all(stage.join("context/raw")).ok();
+        std::fs::write(
+            dir.join("specs/_master/index.json"),
+            r#"{"version":1,"stages":[{"number":1,"slug":"uno","dir":"01-uno","state":"activa","workflow":"deliveries"}]}"#,
+        )
+        .ok();
+        let config =
+            read_config_or_stop(&format!("{}/navori.config.json", cwd_of(&dir))).expect("config");
+        let JsValue::Array(issues) = master_plan(&config, &cwd_of(&dir)).expect("a report") else {
+            panic!("an array");
+        };
+        assert_eq!(issues.len(), 4);
+        std::fs::write(stage.join("parts.json"), "{}").ok();
         assert_eq!(
-            stopped,
-            Some(Stop::Unmodeled(CauseId::DoctorMasterRegistry))
+            doctor(&cwd_of(&dir), false, &process_cwd).err(),
+            Some(Stop::Unmodeled(CauseId::DoctorMasterDeliveries))
         );
         std::fs::remove_dir_all(&dir).ok();
     }

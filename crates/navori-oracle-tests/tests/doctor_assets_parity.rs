@@ -711,8 +711,7 @@ fn gate_readiness() -> Result<(), String> {
         case("gate-dup-across-gates", gate("zzz a && zzz b", "zzz c")).hits(&["gate"]),
         case("gate-pkg-blank", gate("pnpm lint", ""))
             .bins(pm)
-            .file("package.json", "   ")
-            .delegates(&["prettier"]),
+            .file("package.json", "   "),
         case("gate-pkg-array", gate("pnpm lint", ""))
             .bins(pm)
             .file("package.json", "[]")
@@ -734,10 +733,9 @@ fn gate_readiness() -> Result<(), String> {
             .file("package.json", r#"{"scripts":["lint"]}"#)
             .dir("node_modules")
             .delegates(&["gate"]),
-        case("gate-pkg-invalid-json-delegates", gate("pnpm lint", ""))
+        case("gate-pkg-invalid-json", gate("pnpm lint", ""))
             .bins(pm)
-            .file("package.json", "{ nope")
-            .delegates(&["gate", "prettier"]),
+            .file("package.json", "{ nope"),
     ])
 }
 
@@ -1068,8 +1066,7 @@ fn nested_worktrees() -> Result<(), String> {
             .file("package.json", r#"{"name":"x"}"#),
         case("nw-package-json-blank", json!({}))
             .dir(".claude/worktrees/a/node_modules")
-            .file("package.json", "")
-            .delegates(&["prettier"]),
+            .file("package.json", ""),
         case("nw-package-json-array", json!({}))
             .dir(".claude/worktrees/a/node_modules")
             .file("package.json", "[1]"),
@@ -1086,10 +1083,9 @@ fn nested_worktrees() -> Result<(), String> {
             .raw(b".claude/worktrees/\xff/node_modules/x", b"")
             .file(".eslintrc.json", "{}")
             .delegates(&["nestedWorktrees"]),
-        case("nw-package-json-invalid-delegates", json!({}))
+        case("nw-package-json-invalid", json!({}))
             .dir(".claude/worktrees/a/node_modules")
-            .file("package.json", "{ nope")
-            .delegates(&["nestedWorktrees", "prettier"]),
+            .file("package.json", "{ nope"),
     ])
 }
 
@@ -1177,11 +1173,10 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
         .file("apps/a/.agents/skills/s/SKILL.md", "x")
         .hits(&["stale"]),
         case(
-            "st-unnormalized-workspace-path-delegates",
+            "st-unnormalized-workspace-path",
             json!({ "monorepo": { "enabled": true,
                 "workspaces": [{ "name": "a", "path": "./apps/a" }] } }),
-        )
-        .delegates(&["stale"]),
+        ),
         case("st-non-utf8-delegates", json!({}))
             .raw(b"\xff/.claude/x.md", b"x")
             .delegates(&["stale"]),
@@ -1444,9 +1439,8 @@ fn ignore_files() -> Result<(), String> {
         case("pi-prose-engine-only", json!({ "engines": ["agents-md"] }))
             .file(".prettierrc", "{}")
             .hits(&["prettier"]),
-        case("pi-package-json-invalid-delegates", json!({}))
-            .file("package.json", "{ nope")
-            .delegates(&["prettier"]),
+        case("pi-package-json-invalid", json!({}))
+            .file("package.json", "{ nope"),
     ];
     // A healthy block, written from the Rust body; the TS must agree it is healthy.
     let body = {

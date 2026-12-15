@@ -136,13 +136,36 @@ pub struct ClassifyInput {
     pub local_skill_ids: Option<BTreeSet<String>>,
 }
 
-/// `ClassifyResult`.
+/// Who approves a plan of the computed level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Approver {
+    /// Levels 0 and 1, and a level 2 reached by score alone (no hard floor).
+    Coordinator,
+    /// A level 2 forced by a hard floor (money, 2+ repos, dependency, contract, migration).
+    User,
+}
+
+impl Approver {
+    /// The wire name used in `--json` (`approval`).
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Coordinator => "coordinator",
+            Self::User => "user",
+        }
+    }
+}
+
+/// `ClassifyResult`, plus the floors that fired and who approves (#2091).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClassifyResult {
     pub score: u32,
     pub level: u8,
     pub signals: Vec<String>,
     pub non_trivial_ceiling: usize,
+    /// Names of the hard floors that fired (the `floor:<name>` signals), in signal order.
+    pub floors: Vec<String>,
+    pub approver: Approver,
 }
 
 /// `classify`. `None` only if a path rule failed to compile.
@@ -195,13 +218,14 @@ pub fn classify(input: &ClassifyInput) -> Option<ClassifyResult> {
         (input.shared_contract, "shared-contract"),
         (input.data_schema_migration, "data-schema-migration"),
     ];
-    let mut floored = false;
+    let mut fired = Vec::new();
     for (on, name) in floors {
         if on {
-            floored = true;
+            fired.push(name.to_owned());
             signals.push(format!("floor:{name}"));
         }
     }
+    let floored = !fired.is_empty();
 
     let score = score.min(MAX_SCORE);
     let level = if floored {
@@ -218,6 +242,12 @@ pub fn classify(input: &ClassifyInput) -> Option<ClassifyResult> {
         level,
         signals,
         non_trivial_ceiling: ceiling,
+        approver: if floored {
+            Approver::User
+        } else {
+            Approver::Coordinator
+        },
+        floors: fired,
     })
 }
 
@@ -234,5 +264,58 @@ pub fn declared_flags_from_signals(signals: &[String]) -> ClassifyInput {
         critical_area: has("critical-area:declared"),
         bug_without_root_cause: has("bug-without-root-cause"),
         ..ClassifyInput::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn input(files: &[&str]) -> ClassifyInput {
+        ClassifyInput {
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            ..ClassifyInput::default()
+        }
+    }
+
+    #[test]
+    fn a_floor_level_two_is_approved_by_the_user_and_names_the_floors() -> Result<(), String> {
+        let mut i = input(&["a.ts"]);
+        i.shared_contract = true;
+        i.multi_repo = true;
+        let r = classify(&i).ok_or("classify")?;
+        assert_eq!(r.level, 2);
+        assert_eq!(r.approver, Approver::User);
+        assert_eq!(r.floors, ["multi-repo", "shared-contract"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_score_only_level_two_is_approved_by_the_coordinator() -> Result<(), String> {
+        let mut i = input(&[
+            "src/a.ts",
+            "src/b.ts",
+            "lib/c.ts",
+            "lib/d.ts",
+            "pkg/e.ts",
+            "pkg/f.ts",
+            "pkg/g.ts",
+            "pkg/h.ts",
+            "docs/i.ts",
+        ]);
+        i.critical_area = true;
+        let r = classify(&i).ok_or("classify")?;
+        assert_eq!(r.level, 2);
+        assert!(r.floors.is_empty());
+        assert_eq!(r.approver, Approver::Coordinator);
+        Ok(())
+    }
+
+    #[test]
+    fn levels_zero_and_one_are_approved_by_the_coordinator() -> Result<(), String> {
+        let r = classify(&input(&["a.ts"])).ok_or("classify")?;
+        assert_eq!((r.level, r.approver), (0, Approver::Coordinator));
+        assert_eq!(Approver::User.as_str(), "user");
+        Ok(())
     }
 }

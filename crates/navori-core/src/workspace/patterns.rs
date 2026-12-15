@@ -2,12 +2,13 @@
 //! monorepo declares (`pnpm-workspace.yaml`, else `package.json#workspaces`) and their one
 //! segment at a time expansion.
 //!
-//! Input the TS would read differently from what Rust models (text that is not UTF-8, JSON
-//! [`js_json::parse`] declines, line terminators other than `\n`/`\r\n`, `.`/`..` segments that
-//! `path.join` normalizes lexically, entry names that are not UTF-8) is [`Unmodeled`]: the caller
-//! hands the invocation to the TS before any output.
+//! Input the TS would read differently from what Rust models (text that is not UTF-8, JSON that
+//! [`js_json::parse`] declines yet `JSON.parse` may accept, line terminators other than
+//! `\n`/`\r\n`, entry names that are not UTF-8) is [`Unmodeled`]: the caller hands the invocation
+//! to the TS before any output. JSON that `JSON.parse` rejects is what the TS catch sees: no
+//! manifest.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use crate::integrity::is_js_whitespace;
 use crate::js_json::{self, JsValue};
@@ -26,17 +27,21 @@ fn read_text(path: &Path) -> Result<Option<String>, Unmodeled> {
 }
 
 /// `JSON.parse(readFileSync(path, "utf-8").replace(/^\uFEFF/, ""))` for a path that exists:
-/// `Ok(None)` when the read throws.
+/// `Ok(None)` when the read throws or the text is not JSON (the TS callers catch both alike).
 ///
 /// # Errors
-/// [`Unmodeled`] for text that is not UTF-8 or that [`js_json::parse`] declines (including JSON
-/// the TS rejects: its catch would take a branch Rust does not tell apart).
+/// [`Unmodeled`] for text that is not UTF-8, or JSON that `JSON.parse` may accept but
+/// [`js_json::parse`] cannot model.
 pub fn read_json(path: &Path) -> Result<Option<JsValue>, Unmodeled> {
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    js_json::parse(text).map(Some).ok_or(Unmodeled)
+    match js_json::parse_checked(text) {
+        Ok(value) => Ok(Some(value)),
+        Err(js_json::ParseFailure::Invalid(_)) => Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
+    }
 }
 
 /// `collectWorkspacePatterns(cwd)`: `pnpm-workspace.yaml` wins over `package.json#workspaces`;
@@ -208,18 +213,40 @@ fn read_package_json_workspaces(raw: Option<&JsValue>) -> Result<Vec<String>, Un
 /// segment matches every non-dot directory and any other segment is literal.
 ///
 /// # Errors
-/// [`Unmodeled`] for a `.`/`..` segment or a matched entry name that is not UTF-8.
+/// [`Unmodeled`] for a matched entry name that is not UTF-8. A `.`/`..` segment is a literal that
+/// must exist and stays in the relative path (`./apps/*` gives `./apps/<dir>`), joined lexically
+/// like `path.join`; a `..` may leave `cwd`, as in the TS.
 pub fn expand_pattern(cwd: &Path, pattern: &str) -> Result<Vec<String>, Unmodeled> {
     let segments: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
     if segments.is_empty() {
         return Ok(Vec::new());
     }
-    if segments.iter().any(|s| *s == "." || *s == "..") {
-        return Err(Unmodeled);
-    }
     let mut out = Vec::new();
     walk(cwd, &mut Vec::new(), &segments, &mut out)?;
     Ok(out)
+}
+
+/// `path.join(base, ...segments)`: `.` is dropped and `..` removes the last normal component
+/// lexically (never through a symlink), as Node normalizes.
+fn join_lexical<'a>(base: &Path, segments: impl IntoIterator<Item = &'a str>) -> PathBuf {
+    let mut path = base.to_path_buf();
+    for segment in segments {
+        match segment {
+            "." => {}
+            ".." => {
+                if matches!(path.components().next_back(), Some(Component::Normal(_))) {
+                    path.pop();
+                } else if !path.has_root() {
+                    path.push("..");
+                }
+            }
+            other => path.push(other),
+        }
+    }
+    if path.as_os_str().is_empty() {
+        path.push(".");
+    }
+    path
 }
 
 fn walk(
@@ -232,7 +259,7 @@ fn walk(
         out.push(accum.join("/"));
         return Ok(());
     };
-    let current = accum.iter().fold(cwd.to_path_buf(), |path, s| path.join(s));
+    let current = join_lexical(cwd, accum.iter().map(String::as_str));
     if *head == "*" {
         if !current.exists() {
             return Ok(());
@@ -256,7 +283,7 @@ fn walk(
         }
         return Ok(());
     }
-    if !current.join(head).exists() {
+    if !join_lexical(&current, [*head]).exists() {
         return Ok(());
     }
     accum.push((*head).to_owned());
@@ -309,6 +336,17 @@ mod tests {
 
     // Covers: R73
     #[test]
+    fn invalid_package_json_declares_no_patterns() -> Result<(), Unmodeled> {
+        let root = temp("broken");
+        std::fs::write(root.join("package.json"), "{ not json").unwrap_or_default();
+        assert_eq!(collect_workspace_patterns(&root)?, Vec::<String>::new());
+        assert_eq!(read_json(&root.join("package.json")), Ok(None));
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
+    // Covers: R73
+    #[test]
     fn package_json_workspaces_and_expansion() -> Result<(), Unmodeled> {
         let root = temp("expand");
         let write = |rel: &str, text: &str| {
@@ -337,7 +375,21 @@ mod tests {
         );
         assert_eq!(expand_pattern(&root, "missing/*")?, Vec::<String>::new());
         assert_eq!(expand_pattern(&root, "apps/**")?, Vec::<String>::new());
-        assert_eq!(expand_pattern(&root, "./apps/*"), Err(Unmodeled));
+        assert_eq!(
+            expand_pattern(&root, "./apps/*")?,
+            vec!["./apps/a".to_owned()]
+        );
+        assert_eq!(
+            expand_pattern(&root, "apps/../tools/cli")?,
+            vec!["apps/../tools/cli".to_owned()]
+        );
+        assert_eq!(
+            expand_pattern(&root, "apps/a/../*")?,
+            vec!["apps/a/../a".to_owned()]
+        );
+        assert_eq!(expand_pattern(&root, "./nope/*")?, Vec::<String>::new());
+        assert_eq!(expand_pattern(&root, "..")?, vec!["..".to_owned()]);
+        assert_eq!(expand_pattern(&root, ".")?, vec![".".to_owned()]);
         write("pnpm-workspace.yaml", "packages: []\n");
         assert_eq!(collect_workspace_patterns(&root)?, Vec::<String>::new());
         let _ = std::fs::remove_dir_all(&root);

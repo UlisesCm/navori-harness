@@ -2,7 +2,9 @@
 //!
 //! Native inside the manifest entry: one positional plugin id, `--yes` and `--cwd`; a config
 //! `readConfig` accepts before and after the plugin is disabled, both within `when.engines` and
-//! without workspaces; and a render that plans natively over the disabled config. The `engram` refusal, a
+//! without workspaces or in a monorepo whose `workspaceHarness` is `full`, `minimal` or `root`
+//! (admitted as `render --apply` does, rendering the root and every workspace: #2078); and a render
+//! that plans natively over the disabled config. The `engram` refusal, a
 //! missing config and everything else are handed to the TS before any output, question or
 //! effect (B1). Without `--yes` the run asks natively, with default no (R8, an intended
 //! divergence from the TS's yes), and R4 refuses without a terminal.
@@ -16,6 +18,7 @@ use lexopt::Arg;
 use navori_core::backup::{BackupStore, backup_root, local_now};
 use navori_core::config::{self, Config, HarnessRecord};
 use navori_core::conflict_markers;
+use navori_core::diagnose::health::render_refuses_workspaces;
 use navori_core::fs::{RealFs, write_file_atomic};
 use navori_core::i18n;
 use navori_core::manifest::Command;
@@ -23,6 +26,7 @@ use navori_core::remove::{declared, disable, prune};
 use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{Apply, RenderOptions, plan_render, run_render};
+use navori_core::render::monorepo::{WorkspaceMode, workspace_harness};
 use navori_core::render::report::Clack;
 
 use crate::clack::{paint, stdout_colors};
@@ -101,7 +105,21 @@ fn within(config: &Config, entry: &Command) -> bool {
             return false;
         }
     }
+    // Same admission as `render --apply`: a monorepo whose `workspaceHarness` is `full`, `minimal`
+    // or `root` renders its root and workspaces together; any other shape stays delegated.
     !has_monorepo_workspaces(&config.data)
+        || matches!(
+            workspace_harness(&config.data).as_str(),
+            "full" | "minimal" | "root"
+        )
+}
+
+/// The options of `render --apply` without flags: the root and every declared workspace.
+fn render_options() -> RenderOptions {
+    RenderOptions {
+        workspaces: WorkspaceMode::Full,
+        ..RenderOptions::default()
+    }
 }
 
 fn warnings(config: &Config) -> String {
@@ -230,9 +248,12 @@ fn execute(
     if host.home.is_none() {
         return delegate();
     }
+    // A workspace path that is a regular file: the TS render refuses it (nothing written), the
+    // native plan does not, and the write would fail after the config was disabled.
     if !within(&disabled, entry)
+        || render_refuses_workspaces(&args.cwd, &disabled.data)
         || host.root.is_err()
-        || plan_render(&view, &disabled, &args.cwd, &RenderOptions::default()).is_err()
+        || plan_render(&view, &disabled, &args.cwd, &render_options()).is_err()
     {
         return delegate();
     }
@@ -286,7 +307,7 @@ fn execute(
         &view,
         &disabled,
         &args.cwd,
-        &RenderOptions::default(),
+        &render_options(),
         Some(&mut apply),
     ) {
         Ok(plan) => {
