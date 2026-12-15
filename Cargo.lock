@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "navori-cli"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "console",
  "lexopt",
@@ -384,7 +384,7 @@ dependencies = [
 
 [[package]]
 name = "navori-core"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "jiff",
  "regex",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "navori-hooks"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "navori-core",
  "regex",
@@ -409,7 +409,7 @@ dependencies = [
 
 [[package]]
 name = "navori-oracle-tests"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "expectrl",
  "navori-core",
