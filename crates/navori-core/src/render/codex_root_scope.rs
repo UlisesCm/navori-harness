@@ -270,6 +270,9 @@ pub struct CodexScanScope<'a> {
     pub local: &'a [String],
     /// The `emit` ids whose source is manual-only: their `agents/openai.yaml` is desired.
     pub local_manual: &'a [String],
+    /// This render left `.codex/config.toml` alone (a skip): the retired-asset policy reads it
+    /// for a call to a retired script.
+    pub config_toml_skipped: bool,
 }
 
 impl CodexScanScope<'_> {

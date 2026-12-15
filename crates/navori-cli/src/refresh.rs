@@ -152,7 +152,7 @@ impl Host {
         Self {
             colors: stdout_colors(),
             root: backup_root(),
-            env: std::env::vars_os().collect(),
+            env: crate::render::process_env(),
         }
     }
 }
