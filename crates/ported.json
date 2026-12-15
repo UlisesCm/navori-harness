@@ -177,7 +177,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:85b35d21134db250fede2186f616d45128b10181a047ea134e87b44571838ba1",
+        "guard-destructive-base": "sha256:4c6f0db87b89ca8d592b51c1a38a7fc91f866fb10495971d5cbf7800d5c50295",
         "tgrep-search-lane": "sha256:e51fd9e175e913ea598a6765c34fd45716f272ad0e631c8317f5365037bc00fe"
       },
       "deps": {
@@ -186,7 +186,7 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:7238971000d8df9043720ada59e53438352301139733a76a7055e070233b7bec"
+      "impl": "sha256:bffc383126c1f460d960f0c391510695b4201cc4da6fb86cf73aec8194d5328b"
     },
     "subagent-no-background": {
       "mode": "active",
