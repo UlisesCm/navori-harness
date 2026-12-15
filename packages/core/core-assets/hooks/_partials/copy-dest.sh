@@ -15,6 +15,13 @@
 # quoting could not be parsed (open quote, dangling escape, open "$(", unterminated
 # redirect operand), so a write cannot be ruled out; the verdict is the same block,
 # only the caller's message differs (#1557). Exit 2 wins when both hold.
+# The literal argument of a shell's -c (bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh, at any
+# token position, so env/xargs/find -exec need no table) is queued and re-read after the
+# main pass with the same tokenizer, from a clean reading state: it reads that text exactly
+# as if typed directly. At most 64 texts and 131072 bytes (= CMD_MAX, so the re-reads cost
+# at most one more full pass: ~1.3s user per 100KB with macOS awk 20200816) in total; over either
+# cap fails closed (exit 3). Backticks are NOT read, and neither are eval, a variable as
+# the script, or a here-string/pipe feeding a shell; those forms stay declared, not covered.
 # Paths are lexical against the tool cwd. Command-local directory changes,
 # dynamic operands and arbitrary filesystem aliases are outside this seatbelt.
 navori_copy_dest_safe() {
@@ -52,9 +59,38 @@ navori_copy_dest_safe() {
   function base(p,    a,n) {
     sub(/\/+$/, "", p); n = split(p, a, /\//); return a[n]
   }
+  # Queue the literal of `<shell> [options] -c <literal>` found at any token of the segment.
+  # Bounded by nt, so tokens left over from an earlier segment are never read.
+  function shell_lit(    j,m,x,cm,k,c,n) {
+    for (j = 1; j <= nt; j++) {
+      if (base(tok[j]) !~ /^(bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh)$/) continue
+      cm = 0
+      for (m = j + 1; m <= nt; m++) {
+        x = tok[m]
+        if (x == "--") { m++; break }
+        if (x ~ /^[-+][A-Za-z]+$/) {
+          n = length(x)
+          for (k = 2; k <= n; k++) {
+            c = substr(x,k,1)
+            if (c == "c" && substr(x,1,1) == "-") cm = 1
+            else if (c == "o" || c == "O") m++
+          }
+          continue
+        }
+        if (x == "--rcfile" || x == "--init-file") { m++; continue }
+        if (x ~ /^--/) continue
+        break
+      }
+      if (cm && m <= nt) {
+        if (nq >= 64 || qbytes + length(tok[m]) > 131072) qbad = 1
+        else { q[++nq] = tok[m]; qbytes += length(tok[m]) }
+      }
+    }
+  }
   # Literal wrapper/global options only; unsupported copy contexts fail closed.
   function check(    i,v,argc,target,dir,recursive,noopts,x,s,d,j,move,wrapper,context,uncertain,k,c) {
     if (!nt) return
+    shell_lit()
     i = 1; context = cwd
     while (i <= nt) {
       if (tok[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { i++; continue }
@@ -203,8 +239,7 @@ navori_copy_dest_safe() {
       }
     }
   }
-  {
-    line = $0
+  function scan(line,    pos,c,rq,rc) {
     for (pos = 1; pos <= length(line); pos++) {
       c = substr(line,pos,1)
       if (escape) { buf = buf c; have = 1; escape = 0; continue }
@@ -270,7 +305,20 @@ navori_copy_dest_safe() {
     else if (quote != "") { buf = buf "\n"; have = 1 }
     else segment()
   }
-  END { if (quote != "" || escape || sd > 0) qbad = 1; segment(); exit (bad ? 2 : qbad ? 3 : 0) }
+  { scan($0) }
+  function close_reading() { if (quote != "" || escape || sd > 0) qbad = 1; segment() }
+  END {
+    close_reading()
+    # Each queued literal is read from a clean state (tok[] included, so no token of an
+    # earlier text is visible); the queue can grow while it is drained.
+    for (qi = 1; qi <= nq; qi++) {
+      quote = ""; escape = 0; sd = 0; buf = ""; have = 0; nt = 0; delete tok
+      n = split(q[qi], recs, "\n")
+      for (ri = 1; ri <= n; ri++) scan(recs[ri])
+      close_reading()
+    }
+    exit (bad ? 2 : qbad ? 3 : 0)
+  }
   ' <<EOF
 $live
 EOF

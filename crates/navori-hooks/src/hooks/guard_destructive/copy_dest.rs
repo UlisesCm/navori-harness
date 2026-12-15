@@ -4,6 +4,12 @@
 //! including its quirks: tokens of an earlier segment stay readable past the current count, the
 //! substitution stack and quote state persist across input lines, and paths are normalized
 //! lexically with no filesystem access.
+//!
+//! The literal argument of a shell's `-c` (`bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh`, at any token
+//! of a segment) is queued and re-read after the main pass, from a fully reset reading state
+//! (quote, escape, frame stack and undo log, word buffer, token store), as if typed directly.
+//! The queue holds at most [`QUEUE_MAX`] texts and [`QUEUE_BYTES_MAX`] bytes in total (the
+//! partial's 64 and 131072); going over either is `qbad`. Backticks are not read.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -11,6 +17,11 @@ use std::rc::Rc;
 const PROJECT_BRACED: &[u8] = b"${CLAUDE_PROJECT_DIR}";
 const PROJECT_PLAIN: &[u8] = b"$CLAUDE_PROJECT_DIR";
 const TOPLEVEL: &[u8] = b"$(git rev-parse --show-toplevel)";
+/// Most `-c` literals re-read per command.
+pub const QUEUE_MAX: usize = 64;
+/// Most bytes re-read in total, equal to the guard's `CMD_MAX`: the re-reads cost at most one
+/// more full pass over a command.
+pub const QUEUE_BYTES_MAX: usize = 131_072;
 
 /// Inputs the partial reads from its environment.
 pub struct Inputs<'a> {
@@ -83,6 +94,9 @@ struct Program {
     escape: bool,
     // Lives across records, like the awk's `sd`/`subp`/`sbuf`/`snt`/`stok` globals.
     stack: Vec<Frame>,
+    // `-c` literals awaiting a re-read, and their total size (awk `q[]`, `qbytes`).
+    queue: Vec<Vec<u8>>,
+    queue_bytes: usize,
     // Copy-on-write undo log: `(slot, previous value)` for every slot overwritten while a frame is
     // open, so `enter` is O(1) and `leave` restores only what the interior clobbered.
     undo: Vec<(usize, Rc<[u8]>)>,
@@ -194,6 +208,90 @@ impl Program {
         self.have = false;
     }
 
+    /// Awk `shell_lit()`: queue the literal of `<shell> [options] -c <literal>` found at any
+    /// token of the segment. Bounded by `nt`, so stale tokens are never read.
+    fn shell_lit(&mut self) {
+        for j in 1..=self.nt {
+            let shell = base(self.token(j));
+            if !matches!(
+                shell.as_slice(),
+                b"bash" | b"sh" | b"zsh" | b"ksh" | b"dash" | b"ash" | b"fish" | b"tcsh" | b"csh"
+            ) {
+                continue;
+            }
+            let mut cm = false;
+            let mut m = j + 1;
+            while m <= self.nt {
+                let x = self.token(m);
+                if x == b"--" {
+                    m += 1;
+                    break;
+                }
+                if x.len() >= 2
+                    && matches!(x[0], b'-' | b'+')
+                    && x[1..].iter().all(u8::is_ascii_alphabetic)
+                {
+                    let minus = x[0] == b'-';
+                    let mut skip = 0;
+                    for c in &x[1..] {
+                        if *c == b'c' && minus {
+                            cm = true;
+                        } else if matches!(c, b'o' | b'O') {
+                            skip += 1;
+                        }
+                    }
+                    m += 1 + skip;
+                    continue;
+                }
+                if x == b"--rcfile" || x == b"--init-file" {
+                    m += 2;
+                    continue;
+                }
+                if x.starts_with(b"--") {
+                    m += 1;
+                    continue;
+                }
+                break;
+            }
+            if cm && m <= self.nt {
+                let text = self.token(m).to_vec();
+                if self.queue.len() >= QUEUE_MAX || self.queue_bytes + text.len() > QUEUE_BYTES_MAX
+                {
+                    self.qbad = true;
+                } else {
+                    self.queue_bytes += text.len();
+                    self.queue.push(text);
+                }
+            }
+        }
+    }
+
+    /// Awk `close_reading()`: what `END` does once a text is exhausted.
+    fn close_reading(&mut self) {
+        if self.quote.is_some() || self.escape || !self.stack.is_empty() {
+            self.qbad = true;
+        }
+        self.segment();
+    }
+
+    /// Reset every piece of reading state before a queued text: the token store and the undo log
+    /// included, so no token of an earlier text stays readable.
+    fn reset_reading(&mut self) {
+        self.quote = None;
+        self.escape = false;
+        self.stack.clear();
+        self.undo.clear();
+        self.buf.clear();
+        self.have = false;
+        self.nt = 0;
+        self.tok.clear();
+        #[cfg(test)]
+        {
+            self.ref_tok.clear();
+            self.ref_stack.clear();
+        }
+    }
+
     fn segment(&mut self) {
         self.word();
         self.check();
@@ -291,6 +389,7 @@ impl Program {
         if self.nt == 0 {
             return;
         }
+        self.shell_lit();
         let nt = self.nt;
         let mut i = 1;
         let mut context = self.cwd.clone();
@@ -769,6 +868,8 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
         quote: None,
         escape: false,
         stack: Vec::new(),
+        queue: Vec::new(),
+        queue_bytes: 0,
         undo: Vec::new(),
         stamp: Vec::new(),
         epoch: 0,
@@ -810,16 +911,24 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
     for line in body.split(|b| *b == b'\n') {
         program.line(line);
     }
-    if program.quote.is_some() || program.escape || !program.stack.is_empty() {
-        program.qbad = true;
+    program.close_reading();
+    // The queue can grow while it is drained (a shell literal that holds another shell call).
+    let mut next = 0;
+    while next < program.queue.len() {
+        let text = std::mem::take(&mut program.queue[next]);
+        next += 1;
+        program.reset_reading();
+        for record in text.split(|b| *b == b'\n') {
+            program.line(record);
+        }
+        program.close_reading();
     }
-    program.segment();
     program
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyDest, Inputs, verdict};
+    use super::{CopyDest, Inputs, QUEUE_BYTES_MAX, QUEUE_MAX, verdict};
 
     fn run(live: &str) -> CopyDest {
         verdict(
@@ -843,6 +952,28 @@ mod tests {
     fn the_substitution_stack_lives_across_lines() {
         assert_eq!(run("echo \"$(cp -Q a b\n)\""), CopyDest::ManagedRewrite);
         assert_eq!(run("echo \"$(echo hi\n"), CopyDest::Unparsed);
+    }
+
+    #[test]
+    fn a_shell_literal_is_re_read_from_a_clean_state() {
+        assert_eq!(run("bash -c 'cp x owned.txt'"), CopyDest::ManagedRewrite);
+        assert_eq!(run("bash -c 'cat owned.txt'"), CopyDest::Safe);
+        assert_eq!(run("bash -c \"echo 'x\""), CopyDest::Unparsed);
+        assert_eq!(
+            run("bash -c \"sh -c 'cp x owned.txt'\""),
+            CopyDest::ManagedRewrite
+        );
+    }
+
+    #[test]
+    fn the_queue_is_capped_in_texts_and_bytes() {
+        let many = "bash -c ':'; ".repeat(QUEUE_MAX);
+        assert_eq!(run(&many), CopyDest::Safe);
+        assert_eq!(run(&format!("{many}bash -c ':'")), CopyDest::Unparsed);
+        let fits = format!("bash -c '{}'", ":".repeat(QUEUE_BYTES_MAX));
+        assert_eq!(run(&fits), CopyDest::Safe);
+        let over = format!("bash -c '{}'", ":".repeat(QUEUE_BYTES_MAX + 1));
+        assert_eq!(run(&over), CopyDest::Unparsed);
     }
 
     #[test]
