@@ -422,12 +422,14 @@ fn any_contains_ci(lines: &[String], literal: &str) -> bool {
 /// `"` dropped. It reads quotes only as toggles unless the text has `\`, `$` (`"$(` frames),
 /// `<` or `>` (heredocs, redirect operands) or `#` (a comment skips the rest of its line):
 /// without those, and with every `'` and `"` closed, it can set neither `bad` nor `qbad`.
+/// It also re-reads the literal of a shell's `-c`, which can hold a verb or an open quote; `sh`
+/// is a substring of every shell name it queues, so it makes the rule possible.
 fn copy_dest_possible(live: &str) -> bool {
     if live.contains(['\\', '$', '<', '>', '#']) {
         return true;
     }
     let joined: String = live.chars().filter(|c| !matches!(c, '\'' | '"')).collect();
-    if ["cp", "mv", "install", "ln", "env", "sudo", "git"]
+    if ["cp", "mv", "install", "ln", "env", "sudo", "git", "sh"]
         .iter()
         .any(|word| joined.contains(word))
     {

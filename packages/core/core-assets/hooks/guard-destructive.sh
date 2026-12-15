@@ -16,8 +16,11 @@
 # `git commit` in one segment from being paired with a flag in another.
 # Multi-line continuations, git global options (`git -C … commit`), and simple
 # wrappers (`command`/`\git`/parens) ARE normalized before matching now, and a
-# quoted skip-flag (`git commit "--no-verify"`) is still caught. Still unhandled:
-# `sh -c`, `eval`, base64/printf obfuscation, and escaped-quote edge cases inside
+# quoted skip-flag (`git commit "--no-verify"`) is still caught. Only rule 6d (owned
+# copy/move destinations) re-reads the literal `-c` argument of a shell
+# (bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh) as if typed directly; it does NOT read
+# backticks. The other rules do not read `sh -c` or `eval`. Still unhandled: `eval`,
+# backticks, base64/printf obfuscation, and escaped-quote edge cases inside
 # quoted spans. This guard is a SEATBELT against accidental
 # destructive commands, NOT a sandbox against a deliberate adversary.
 #
@@ -880,6 +883,9 @@ fi
 # 6d. Copy/move/install/link protection uses exact render ownership, not the
 # directory-wide legacy redirect rules. Keep Pi 6c below: copy-out from its
 # control plane remains forbidden even when this destination-only lane allows.
+# This rule re-reads the literal `-c` argument of a shell (bash|sh|zsh|ksh|dash|ash|fish|
+# tcsh|csh) as if typed directly; it does NOT read backticks, and the other rules read
+# neither `sh -c` nor `eval`.
 # navori:include copy-dest
 if [ "$nv_owned_paths" != "-" ]; then
   nv_cd_rc=0

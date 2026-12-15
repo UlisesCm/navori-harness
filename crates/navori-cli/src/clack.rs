@@ -1,27 +1,10 @@
-//! `@clack/prompts` output without color, at its default 80 columns, for the native commands that
-//! print through it (spec 0060). The questions themselves are drawn by [`crate::prompt`].
+//! `@clack/prompts` output at its default 80 columns, for the native commands that print through
+//! it (spec 0060). The questions themselves are drawn by [`crate::prompt`]. The text is plain;
+//! [`paint`] and [`paint_native`] add the glyph colour and the ASCII guides of `TERM=linux`.
 
 use std::io::IsTerminal as _;
 
 use crate::native_io::Output;
-
-/// Whether picocolors and Node's `styleText` both print without color, and clack draws its
-/// Unicode symbols at its default 80 columns: stdout is not a TTY, no `FORCE_COLOR`, no `CI`
-/// without `NO_COLOR`, and `TERM` is not `linux`.
-#[must_use]
-pub(crate) fn plain_output() -> bool {
-    !std::io::stdout().is_terminal() && env_plain()
-}
-
-/// [`plain_output`] without the TTY condition: what `FORCE_COLOR`, `CI` and `TERM` decide. The
-/// commands that ask natively use it, since a terminal no longer sends them to the TS (spec 0067).
-#[must_use]
-pub(crate) fn env_plain() -> bool {
-    let set = |name: &str| std::env::var_os(name).is_some();
-    !set("FORCE_COLOR")
-        && (set("NO_COLOR") || !set("CI"))
-        && std::env::var_os("TERM").is_none_or(|t| t != "linux")
-}
 
 /// The SGR open and close codes picocolors gives a clack glyph: `gray` guides, `blue` info,
 /// `yellow` warn, `green` success and steps, `red` error.
@@ -42,21 +25,82 @@ const fn glyph_color(glyph: char) -> Option<(&'static str, &'static str)> {
 /// message, so a user line that starts with a glyph is never at column 0.
 #[must_use]
 pub(crate) fn paint(text: &str, on: bool) -> String {
-    if !on {
+    paint_with(text, on, true)
+}
+
+/// [`paint`] for what a native command prints: colour as [`stdout_colors`] decides and, under
+/// `TERM=linux`, the ASCII guides clack falls back to there (`isUnicodeSupported()`).
+#[must_use]
+pub(crate) fn paint_native(text: &str) -> String {
+    let unicode = std::env::var_os("TERM").is_none_or(|t| t != "linux");
+    paint_with(text, stdout_colors(), unicode)
+}
+
+/// `out` with its stdout through [`paint_native`].
+#[must_use]
+pub(crate) fn paint_output(mut out: Output) -> Output {
+    out.stdout = paint_native(&out.stdout);
+    out
+}
+
+/// clack's ASCII fallback of a Unicode glyph (`@clack/core` `symbols`).
+const fn ascii_glyph(glyph: char) -> &'static str {
+    match glyph {
+        '│' => "|",
+        '┌' => "T",
+        '└' => "—",
+        '├' => "+",
+        '●' => "•",
+        '▲' => "!",
+        '◆' => "*",
+        '◇' => "o",
+        '■' => "x",
+        _ => "",
+    }
+}
+
+/// The rest of a note's box row in ASCII: `─` to `-`, the corners to `+` and the closing `│` of a
+/// body row to `|`. Only called on a line that starts with a glyph.
+fn ascii_box(rest: &str) -> String {
+    let rest = rest.replace('─', "-").replace(['╮', '╯'], "+");
+    let (body, newline) = rest
+        .strip_suffix('\n')
+        .map_or((rest.as_str(), ""), |b| (b, "\n"));
+    match body.strip_suffix('│') {
+        Some(inner) => format!("{inner}|{newline}"),
+        None => rest,
+    }
+}
+
+/// [`paint`] that can also write the ASCII guides (`unicode` false).
+fn paint_with(text: &str, on: bool, unicode: bool) -> String {
+    if !on && unicode {
         return text.to_owned();
     }
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         let mut chars = line.chars();
-        match chars
+        let Some((glyph, (open, close))) = chars
             .next()
             .and_then(|c| glyph_color(c).map(|code| (c, code)))
-        {
-            Some((glyph, (open, close))) => {
-                out.push_str(&format!("\x1b[{open}m{glyph}\x1b[{close}m"));
-                out.push_str(chars.as_str());
-            }
-            None => out.push_str(line),
+        else {
+            out.push_str(line);
+            continue;
+        };
+        let shown = if unicode {
+            glyph.to_string()
+        } else {
+            ascii_glyph(glyph).to_owned()
+        };
+        if on {
+            out.push_str(&format!("\x1b[{open}m{shown}\x1b[{close}m"));
+        } else {
+            out.push_str(&shown);
+        }
+        if unicode {
+            out.push_str(chars.as_str());
+        } else {
+            out.push_str(&ascii_box(chars.as_str()));
         }
     }
     out
@@ -468,6 +512,16 @@ mod tests {
             "\x1b[90m│\x1b[39m  ● mine\n\x1b[90m│\x1b[39m  ■ x\n"
         );
         assert_eq!(paint("plain\nlast", true), "plain\nlast");
+    }
+
+    #[test]
+    fn paint_with_draws_clack_ascii_guides_for_term_linux() {
+        let note = "┌  t\n│\n◇  T ─────╮\n│  a  │\n├─────╯\n│\n●  i\n│  ● mine\n└  bye\n\n";
+        assert_eq!(
+            paint_with(note, false, false),
+            "T  t\n|\no  T -----+\n|  a  |\n+-----+\n|\n•  i\n|  ● mine\n—  bye\n\n"
+        );
+        assert_eq!(paint_with("└  x\n", true, false), "\x1b[90m—\x1b[39m  x\n");
     }
 
     // Expected rows come from `fast-wrap-ansi` (clack core 1.5.1) with `{ hard: true, trim: false }`.
