@@ -1045,3 +1045,19 @@ fn injected_failures_after_the_backup_keep_every_unwritten_original() -> TestRes
     }
     Ok(())
 }
+
+#[test]
+fn containment_fault_wrapper_forwards_admit() -> TestResult {
+    let dir = TempDir::new("containment-admit")?;
+    let repo = dir.0.join("repo");
+    fs::create_dir(&repo)?;
+    let root = navori_core::contain::RepoRoot::new(&repo)?;
+    let wrapped = FaultFs::new(RealFs::repo(&root), None);
+    assert!(wrapped.admit(&repo.join("a.md"), AdmitKind::Write).is_ok());
+    assert!(
+        wrapped
+            .admit(&dir.0.join("outside.md"), AdmitKind::Write)
+            .is_err()
+    );
+    Ok(())
+}
