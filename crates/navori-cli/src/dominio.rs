@@ -731,4 +731,37 @@ mod tests {
             assert_eq!(parse_leaf(argv), None, "{argv:?}");
         }
     }
+
+    /// The index of a workspace whose directory is a link leaving the store is refused: nothing
+    /// is created behind it.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::expect_used,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    fn containment_index_write_never_follows_a_linked_workspace_dir() {
+        let base = std::env::temp_dir().join(format!("navori-dom-contain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let outside = base.join("outside");
+        let store = home.join(".navori/workspaces");
+        std::fs::create_dir_all(&store).expect("store");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let home = std::fs::canonicalize(&home).expect("canonical");
+        let store = home.join(".navori/workspaces");
+        std::os::unix::fs::symlink(&outside, store.join("acme")).expect("link");
+        let env = vec![("HOME".into(), home.clone().into_os_string())];
+        let dir = store.join("acme/dominio");
+        let result = write_index(&env, &dir, &dir.join("index.json"), "{}");
+        assert!(result.is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .expect("outside")
+                .next()
+                .is_none(),
+            "nothing landed outside"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

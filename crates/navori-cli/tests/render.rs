@@ -2013,7 +2013,12 @@ fn render_apply_containment_refuses_a_dangling_leaf_link() -> TestResult {
 /// The prose files and the ignore files the sweep writes are held to the same rule.
 #[test]
 fn render_apply_containment_refuses_linked_prose_and_ignore_files() -> TestResult {
-    for rel in ["CLAUDE.md", "AGENTS.md", ".claude/.gitignore", ".navori/.gitignore"] {
+    for rel in [
+        "CLAUDE.md",
+        "AGENTS.md",
+        ".claude/.gitignore",
+        ".navori/.gitignore",
+    ] {
         let case = Contained::new(&format!("contain-prose-{}", rel.replace(['/', '.'], "-")))?;
         let target = case.outside.join("target.txt");
         fs::write(&target, "keep\n")?;
@@ -2102,5 +2107,18 @@ fn render_apply_containment_case_flipped_cwd_never_admits_outside() -> TestResul
         .output()?;
     assert_ne!(out.status.code(), Some(0), "{out:?}");
     assert_eq!(outside, snapshot(&case.outside)?);
+    Ok(())
+}
+
+/// `preset init` scaffolds inside the repo only: a `.navori` that is a link outside is refused
+/// and nothing is created behind it.
+#[test]
+fn preset_init_containment_refuses_a_linked_navori_dir() -> TestResult {
+    let case = Contained::new("contain-preset")?;
+    case.link(".navori")?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["preset", "init", "demo-kit"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?, "nothing landed outside");
     Ok(())
 }

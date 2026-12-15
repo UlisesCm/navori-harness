@@ -852,4 +852,35 @@ mod tests {
             assert!(out.stdout.contains(message), "{}", out.stdout);
         }
     }
+
+    #[test]
+    fn restore_containment_never_writes_through_a_linked_destination() {
+        let (base, root, cwd) = world("containment-dir");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir outside");
+        std::fs::create_dir_all(root.join(TS).join("sub")).expect("mkdir sub");
+        std::fs::write(root.join(TS).join("sub/b.txt"), "restored").expect("write");
+        std::os::unix::fs::symlink(&outside, cwd.join("sub")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!outside.join("b.txt").exists(), "nothing landed outside");
+        assert!(
+            std::fs::symlink_metadata(cwd.join("sub"))
+                .expect("lstat")
+                .is_symlink()
+        );
+    }
+
+    #[test]
+    fn restore_containment_refuses_a_dangling_destination_link() {
+        let (base, root, cwd) = world("containment-leaf");
+        let missing = base.join("missing.txt");
+        std::fs::remove_file(cwd.join("a.txt")).expect("rm");
+        std::os::unix::fs::symlink(&missing, cwd.join("a.txt")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!missing.exists(), "nothing was created behind the link");
+    }
 }

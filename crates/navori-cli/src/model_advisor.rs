@@ -180,3 +180,41 @@ pub fn prepare<'a>(
         },
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    #![allow(
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    use super::*;
+
+    /// A state directory that is a link outside the repo takes neither the state file nor the
+    /// sentinel, and the link is left alone.
+    #[test]
+    fn containment_state_writes_never_follow_a_linked_directory() {
+        let base = std::env::temp_dir().join(format!("navori-ma-contain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let repo = base.join("repo");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let repo = std::fs::canonicalize(&repo).expect("canonical");
+        std::os::unix::fs::symlink(&outside, repo.join("state")).expect("link");
+        let host = SystemHost {
+            cwd: &repo,
+            shadow: false,
+        };
+        assert!(host.write_state("state", "state/f.json", "{}").is_err());
+        assert!(host.sentinel("state", Some(SENTINELS[0])).is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .expect("outside")
+                .next()
+                .is_none(),
+            "nothing landed outside"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

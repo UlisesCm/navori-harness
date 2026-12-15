@@ -371,7 +371,11 @@ fn remove_containment_never_deletes_through_a_linked_dir() -> TestResult {
     let before = snapshot(&outside)?;
     assert!(!before.is_empty(), "the rendered scripts moved outside");
     let out = fixture.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
-    assert_eq!(before, snapshot(&outside)?, "nothing outside was removed: {out:?}");
+    assert_eq!(
+        before,
+        snapshot(&outside)?,
+        "nothing outside was removed: {out:?}"
+    );
     assert!(
         fs::symlink_metadata(fixture.repo.join(".claude/scripts"))?.is_symlink(),
         "the link stays"
@@ -397,6 +401,9 @@ fn remove_containment_refuses_a_dangling_leaf_link() -> TestResult {
     fs::remove_file(&hook)?;
     std::os::unix::fs::symlink(&missing, &hook)?;
     let out = fixture.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
-    assert!(!missing.exists(), "nothing was created behind the link: {out:?}");
+    assert!(
+        !missing.exists(),
+        "nothing was created behind the link: {out:?}"
+    );
     Ok(())
 }
