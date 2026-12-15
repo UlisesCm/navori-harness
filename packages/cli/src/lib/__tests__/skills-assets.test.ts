@@ -208,8 +208,11 @@ describe("plan-simple / plan-advanced — literal content contract (T9)", () => 
   it("plan-advanced carries the literal user-choice and knowledge-destination phrases (R23, R26)", () => {
     const body = readSkill("plan-advanced").replace(/\s+/g, " ");
     expect(body).toContain(
-      "Present the surviving options to the user with the recommended one first and the " +
-        "challenge findings beside each; the user picks.",
+      "Present the surviving options to the chooser with the recommended one first and the " +
+        "challenge findings beside each; the chooser picks.",
+    );
+    expect(body).toContain(
+      "the coordinator (you) for score-only level 2, the user when a floor applies.",
     );
     expect(body).toContain(
       "Knowledge destinations the architect proposes are proposals: write none without the " +
