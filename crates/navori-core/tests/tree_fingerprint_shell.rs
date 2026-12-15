@@ -316,3 +316,73 @@ fn shell_fingerprint_tolerates_inherited_git_env_and_keeps_the_index() -> TestRe
     }
     Ok(())
 }
+
+/// Names in the git dir that belong to a scratch index.
+fn scratch_leftovers(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
+    Ok(fs::read_dir(dir.join(".git"))?
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with("navori-fp-index"))
+        .collect())
+}
+
+// Covers: #1963
+#[test]
+fn shell_fingerprint_leaves_no_scratch_index_on_success_or_failure() -> TestResult {
+    for shell in shells() {
+        let tmp = TempDir::new("leftover")?;
+        let dir = &tmp.0;
+        init(dir)?;
+        write(&dir.join("a.txt"), "a\n")?;
+
+        let ok = shell_fingerprint(shell, dir, &[])?;
+        assert!(ok.status.success(), "{shell}");
+        let left = scratch_leftovers(dir)?;
+        assert!(left.is_empty(), "{shell}: left after success: {left:?}");
+
+        // A path with a newline makes the function fail closed after the work dir exists.
+        write(&dir.join("bad\nname"), "x\n")?;
+        let bad = shell_fingerprint(shell, dir, &[])?;
+        assert_eq!(bad.status.code(), Some(1), "{shell}");
+        let left = scratch_leftovers(dir)?;
+        assert!(left.is_empty(), "{shell}: left after failure: {left:?}");
+    }
+    Ok(())
+}
+
+// Covers: #1963
+#[test]
+fn shell_fingerprint_ignores_a_foreign_scratch_index_and_lock() -> TestResult {
+    for shell in shells() {
+        let tmp = TempDir::new("foreign")?;
+        let dir = &tmp.0;
+        init(dir)?;
+        write(&dir.join("a.txt"), "a\n")?;
+        let expected = rust_fingerprint(dir)?;
+
+        // Another process's leftovers under the old shared name must neither fail nor leak in.
+        let git_dir = dir.join(".git");
+        write(
+            &git_dir.join("navori-fp-index.lock"),
+            "held by someone else",
+        )?;
+        write(&git_dir.join("navori-fp-index"), "foreign, not an index")?;
+        let out = shell_fingerprint(shell, dir, &[])?;
+        assert!(
+            out.status.success(),
+            "{shell}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(stdout(&out), expected, "{shell}");
+        assert_eq!(
+            fs::read_to_string(git_dir.join("navori-fp-index.lock"))?,
+            "held by someone else",
+            "{shell}: foreign lock touched"
+        );
+        assert_eq!(
+            fs::read_to_string(git_dir.join("navori-fp-index"))?,
+            "foreign, not an index",
+            "{shell}: foreign index touched"
+        );
+    }
+    Ok(())
+}
