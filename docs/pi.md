@@ -7,7 +7,7 @@ Pi is an opt-in Navori engine. It renders Navori-owned project resources for Pi 
 provider authentication, and its user-level agent resources.
 
 This guide documents the verified state only. The machine-checked contract (versions, support matrix,
-runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
+runtime admissions) is parsed by the Pi first-class e2e test (retired with the TS cut).
 
 The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`, edited by hand; there is no generator. Its syntax is checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 
@@ -16,7 +16,7 @@ The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`,
 - Minimum supported Pi version: **1.4.0**
 - Tested Pi version: **1.8.0**
 
-The floor is `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). The tested version is
+The floor is `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). The tested version is
 the pinned `@earendil-works/pi-coding-agent` devDependency of `packages/cli`. The floor also covers
 acceptance evidence, which reads Pi's built-in bash `structuredContent.exit_code`, and the admitted child
 runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified from 1.4.0.
@@ -161,13 +161,13 @@ removes it from the active tools at `session_start` with `setActiveTools`, and b
 
 ## Latency
 
-Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`.
+Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by the Pi latency test (retired with the TS cut).
 
 ## Plugins
 
 `claudePlugins` is Claude Code only: Pi ignores it.
 
-An enabled plugin reaches Pi through `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) and
+An enabled plugin reaches Pi through `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) and
 `plugin-projection.ts`. A plugin the overlap matrix marks native on Pi is skipped. What an enabled plugin
 projects:
 
@@ -294,7 +294,7 @@ call in the parent and in a child. A gate whose runner is missing blocks in a ch
 parent with UI it asks instead. The script exists only when `qualityGate.fast` is set. The progress-file
 size ratchet (`progress/current.md`) also applies on push, not only on commit. Role deadlines must outlive
 the gate: every role with `bash` has a deadline of at least gate + 10 min (20 min). The per-role deadlines
-are `PI_ROLE_TIMEOUT_MS` in `packages/cli/src/engines/pi/role-tools.ts`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
+are `PI_ROLE_TIMEOUT_MS`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
 
 **Publishing confirmations.** These scripts ask before any publishing operation, and the ask shows the body:
 
@@ -362,7 +362,7 @@ nothing to check, not an error.
 ## Navori subagents
 
 Once the trusted project extension is loaded, Pi exposes the `navori_subagent` tool. Admitted roles and
-their Pi tool lists (from `packages/cli/src/engines/pi/role-tools.ts`):
+their Pi tool lists (from `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`
@@ -504,7 +504,7 @@ Limits, stated plainly:
 
 ## Parity inventory
 
-`PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`) lists every unit Navori emits for other
+`PI_PARITY` lists every unit Navori emits for other
 engines (core hooks, shared permission rules, plugin manifest pieces) and what Pi gives for it today.
 Each row has one state:
 
@@ -518,7 +518,7 @@ A unit without a row fails the inventory test (`pi-parity.test.ts`), which names
 `unsupported` until the change that implements it flips it together with its code and tests.
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandbox):
 
@@ -687,7 +687,7 @@ The verified cycle, in order:
 
 ## Credential-free e2e result
 
-Executed by automation with `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`
+Executed by automation with `bun run test:assets`
 on the pinned Pi 1.8.0 runtime. The test runs the compiled CLI (render, approved plan, `plan update`), the
 real Pi SDK agent loop and tool pipeline in process, real `pi` child processes spawned by the rendered
 extension, Pi's built-in bash and write tools, git, and the filesystem. It covers install, approval

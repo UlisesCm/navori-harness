@@ -17,7 +17,6 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash } from "node:crypto";
-import { computeManagedHash } from "../lib/render/marker.ts";
 
 /**
  * Spec 0057 R8-R10 / D5 - the differential oracle (`scripts/js/rust-oracle.mjs`). The real
@@ -158,6 +157,14 @@ function stub(dir: string, name: string, body: string): Runner {
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);
   return { cmd: path, args: [], version: "1.0.0" };
+}
+
+/** The 8-hex managed-block hash of a body: sha1 over CRLF-normalised text without trailing whitespace. */
+function computeManagedHash(body: string): string {
+  return createHash("sha1")
+    .update(body.replace(/\r\n?/g, "\n").replace(/\s+$/, ""), "utf-8")
+    .digest("hex")
+    .slice(0, 8);
 }
 
 describe("rust oracle: small runs skip the heavy lock (#2019)", () => {

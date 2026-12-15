@@ -163,5 +163,5 @@ core 的门槛很高，理由充分：其中的内容会渲染到安装了 Navor
 - [`DIRECTION.md`](./DIRECTION.zh-CN.md) — 项目目的、目标、非目标和不变量。
 - [`recipes/skill-authoring.md`](./recipes/skill-authoring.zh-CN.md) — `SKILL.md` 契约：frontmatter、类型、限制和触发条件。
 - [`architecture.md`](./architecture.zh-CN.md) — 渲染机制、五个层次和 managed 区块。
-- [`../packages/cli/src/engines/README.md`](../packages/cli/src/engines/README.zh-CN.md) — 第六层，也是最宏大的选择：**添加引擎**。其中介绍 `EngineAdapter` 契约和 spike 检查清单，旨在让新 provider 只需增加一张声明式表格。
+- [`../crates/navori-core/src/render/mod.rs`](../crates/navori-core/src/render/mod.rs) — 第六层，也是最宏大的选择：**添加引擎**。其中介绍 `EngineAdapter` 契约和 spike 检查清单，旨在让新 provider 只需增加一张声明式表格。
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.zh-CN.md) — 质量门禁、镜像重新渲染、提交和 pull request。

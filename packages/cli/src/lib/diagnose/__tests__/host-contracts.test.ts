@@ -75,26 +75,9 @@ interface FlatMentionException {
   readonly reason: string;
 }
 
-const FLAT_SHAPE_ALLOWED: readonly FlatMentionException[] = [
-  {
-    file: "packages/cli/src/engines/claude/index.ts",
-    reason:
-      "the one-time migration that PRUNES the flat twin — it must name the shape it deletes, " +
-      "and both comments state the directory form is the only one Claude Code discovers",
-  },
-  {
-    file: "packages/cli/src/engines/codex/index.ts",
-    reason:
-      "a plugin may still DECLARE `injectInto` against the legacy flat path; the comment " +
-      "names it as legacy, next to the directory form it prefers",
-  },
-  {
-    file: "packages/cli/src/lib/assets/claude-infra.ts",
-    reason:
-      "foreign-harness DETECTION inventories what sits on disk, and a flat file is on disk " +
-      "whether or not the host loads it — counting it is the point",
-  },
-];
+// The three former exceptions (the Claude flat-twin migration, Codex `injectInto`, foreign-harness
+// detection) left with the TS product code in the final cut; their Rust twins live in crates/.
+const FLAT_SHAPE_ALLOWED: readonly FlatMentionException[] = [];
 
 describe("the shape that fails silently: flat `.claude/skills/<x>.md` (#626, #647)", () => {
   /**

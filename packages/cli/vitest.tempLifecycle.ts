@@ -17,6 +17,8 @@ const environmentKeys = [
   "GIT_CONFIG_GLOBAL",
   "GIT_TEMPLATE_DIR",
   "XDG_CONFIG_HOME",
+  "CARGO_HOME",
+  "RUSTUP_HOME",
   "CLAUDE_PROJECT_DIR",
   "CLAUDE_CODE_SESSION_ID",
   "NAVORI_AUDIT_HOST",
@@ -111,6 +113,14 @@ export function createTempFile(runRoot?: string): TempFile {
   writeFileSync(gitConfig, "");
   mkdirSync(join(gitTemplate, "hooks"), { recursive: true });
   mkdirSync(join(gitTemplate, "info"));
+  // The Rust toolchain lives under the real home. Without these, the rustup proxy a child `cargo`
+  // resolves to reinstalls the pinned toolchain inside the isolated HOME and cargo rebuilds from an
+  // empty registry, which costs a test minutes instead of milliseconds.
+  const realHome = process.env.HOME ?? process.env.USERPROFILE;
+  if (realHome !== undefined && realHome !== "") {
+    process.env.CARGO_HOME ??= join(realHome, ".cargo");
+    process.env.RUSTUP_HOME ??= join(realHome, ".rustup");
+  }
   for (const key of inheritedGit) delete process.env[key];
   for (const key of sessionKeys) delete process.env[key];
   Object.assign(process.env, {
