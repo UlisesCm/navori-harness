@@ -278,6 +278,101 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `dir` as a git checkout, with `files` written under it.
+    fn checkout(name: &str, files: &[(&str, &str)]) -> PathBuf {
+        let dir = tmp(name);
+        let init = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .expect("git init");
+        assert!(init.success());
+        for (rel, text) in files {
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(path, text).expect("w");
+        }
+        dir
+    }
+
+    fn reads(dir: &Path, needle: &str) -> bool {
+        read_hook_sources(dir)
+            .iter()
+            .any(|s| s.text.contains(needle))
+    }
+
+    #[test]
+    fn reads_every_git_hook_event_but_no_sample() {
+        let dir = checkout(
+            "events",
+            &[
+                (".git/hooks/post-merge", "#!/bin/sh\nPOST_MERGE\n"),
+                (".git/hooks/pre-commit.sample", "SAMPLE\n"),
+            ],
+        );
+        assert!(
+            reads(&dir, "POST_MERGE"),
+            "any hook event, not only pre-commit"
+        );
+        assert!(!reads(&dir, "SAMPLE"), ".sample hooks are skipped");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn honours_core_hooks_path() {
+        let dir = checkout(
+            "hooks-path",
+            &[(".githooks/pre-push", "#!/bin/sh\nPRE_PUSH\n")],
+        );
+        let config = Command::new("git")
+            .args(["config", "core.hooksPath", ".githooks"])
+            .current_dir(&dir)
+            .status()
+            .expect("git config");
+        assert!(config.success());
+        assert!(reads(&dir, "PRE_PUSH"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn follows_one_hop_from_a_git_hook_and_never_two() {
+        let dir = checkout(
+            "hops",
+            &[
+                (
+                    ".git/hooks/pre-commit",
+                    "#!/bin/sh\nexec scripts/git-hooks/pre-commit\n",
+                ),
+                (
+                    "scripts/git-hooks/pre-commit",
+                    "#!/bin/sh\nONE_HOP\nexec scripts/git-hooks/gate.sh\n",
+                ),
+                ("scripts/git-hooks/gate.sh", "#!/bin/sh\nTWO_HOPS\n"),
+            ],
+        );
+        assert!(reads(&dir, "ONE_HOP"));
+        assert!(!reads(&dir, "TWO_HOPS"), "documented limit: one hop only");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_every_hook_manager_and_ci_source() {
+        let sources = [
+            (".husky/nested/helper.sh", "HUSKY_NESTED"),
+            ("lefthook.yml", "LEFTHOOK_ROOT"),
+            (".config/lefthook.yml", "LEFTHOOK_CONFIG"),
+            (".lefthook/pre-commit/gate.sh", "LEFTHOOK_DIR"),
+            (".pre-commit-config.yaml", "PRE_COMMIT"),
+            (".overcommit.yml", "OVERCOMMIT"),
+            ("Makefile", "MAKEFILE"),
+        ];
+        let dir = checkout("managers", &sources);
+        for (rel, needle) in sources {
+            assert!(reads(&dir, needle), "{rel}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn delegated_path_tokens_follow_the_ts_regex() {
         let found: Vec<&str> = DELEGATED_PATH

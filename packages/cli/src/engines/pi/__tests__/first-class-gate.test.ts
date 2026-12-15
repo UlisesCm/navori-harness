@@ -1,24 +1,43 @@
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createRequire, stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
-import { renderPiEngine } from "../index.ts";
-import {
-  PI_GATE_TIMEOUT_MS,
-  PI_ROLE_NAMES,
-  PI_ROLE_TIMEOUT_MS,
-  PI_ROLE_TOOLS,
-} from "../role-tools.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { load } from "./fixtures/load-extension.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
+import { PI_EXTENSION_PATH, renderedPiExtension } from "./helpers/pi-extension.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
+
+/** Gate timeout (600 s) every child role with bash must outlive; the manifest row pins it. */
+const GATE_TIMEOUT_MS = 600_000;
+
+/** One hook row of the rendered `.pi/navori.json`. */
+interface PiHook {
+  script: string;
+  on: string;
+  tools: string[];
+  scope: string;
+  class: string;
+  timeoutMs: number;
+}
+
+/** The tool allowlist per role, as the rendered extension declares its `ROLE_TOOLS` sets. */
+function renderedRoleTools(): Record<string, string[]> {
+  const block = /^const ROLE_TOOLS: .*? = \{\n(.*?)\n\};$/ms.exec(PI_EXTENSION_SOURCE)?.[1] ?? "";
+  return Object.fromEntries(
+    [...block.matchAll(/^\s*(\w+): new Set\((\[.*?\])\),?$/gm)].map((m) => [
+      m[1]!,
+      JSON.parse(m[2]!) as string[],
+    ]),
+  );
+}
 
 interface Ctx {
   cwd: string;
@@ -41,17 +60,16 @@ afterEach(() => {
 
 /** A git repo rendered for Pi whose `qualityGate.fast` is `fast` (none when undefined). */
 function piProject(fast: string | undefined): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-gate-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-gate-")));
   dirs.push(dir);
   execFileSync("git", ["init", "-q", dir]);
-  renderPiEngine(
+  renderInto(
     dir,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-gate",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
-      ...(fast === undefined ? {} : { qualityGate: { fast, full: fast } }),
+      qualityGate: fast === undefined ? undefined : { fast, full: fast },
     }),
   );
   return dir;
@@ -149,33 +167,33 @@ describe("Pi quality gate on commit and push", () => {
 
   // Covers: R4
   it("the gate is an enforced binding only when qualityGate.fast exists", () => {
-    const row = PI_HOOK_BINDINGS.find((binding) => binding.script === "quality-gate-pre-commit");
+    const withGate = piProject("true");
+    const without = piProject(undefined);
+    const hooks = (dir: string): PiHook[] =>
+      (JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as { hooks: PiHook[] }).hooks;
+    const row = hooks(withGate).find((hook) => hook.script === "quality-gate-pre-commit");
     expect(row).toMatchObject({
       on: "tool_call",
       tools: ["bash"],
       scope: "all",
       class: "enforced",
     });
-    expect(row?.timeoutMs).toBe(PI_GATE_TIMEOUT_MS);
-    const withGate = piProject("true");
-    const without = piProject(undefined);
-    const scripts = (dir: string): string[] =>
-      (
-        JSON.parse(readFileSync(join(dir, ".pi/navori.json"), "utf8")) as {
-          hooks: Array<{ script: string }>;
-        }
-      ).hooks.map((hook) => hook.script);
-    expect(scripts(withGate)).toContain("quality-gate-pre-commit");
-    expect(scripts(without)).not.toContain("quality-gate-pre-commit");
+    expect(row?.timeoutMs).toBe(GATE_TIMEOUT_MS);
+    expect(hooks(without).map((hook) => hook.script)).not.toContain("quality-gate-pre-commit");
     expect(existsSync(join(without, ".pi/navori/hooks/quality-gate-pre-commit.sh"))).toBe(false);
   });
 
   // Covers: R4
   it("the deadline of every role that may commit or push outlives the gate by ten minutes", () => {
-    const bashRoles = PI_ROLE_NAMES.filter((role) => PI_ROLE_TOOLS[role].includes("bash"));
+    const tools = renderedRoleTools();
+    const timeouts = JSON.parse(
+      /^const ROLE_TIMEOUT_MS: .*? = (\{.*\});$/m.exec(PI_EXTENSION_SOURCE)?.[1] ?? "null",
+    ) as Record<string, number> | null;
+    expect(timeouts).not.toBeNull();
+    const bashRoles = Object.keys(tools).filter((role) => tools[role]!.includes("bash"));
     expect(bashRoles.length).toBeGreaterThan(0);
     for (const role of bashRoles) {
-      expect(PI_ROLE_TIMEOUT_MS[role]).toBeGreaterThanOrEqual(PI_GATE_TIMEOUT_MS + 600_000);
+      expect(timeouts![role]).toBeGreaterThanOrEqual(GATE_TIMEOUT_MS + 600_000);
     }
   });
 });
@@ -183,18 +201,13 @@ describe("Pi quality gate on commit and push", () => {
 describe("Pi implementer dispatch plan gate payload", () => {
   /** Dispatches an implementer with `navori plan gate` scripted to deny; returns the stdin it received. */
   async function gatePayload(sessionId: string | undefined): Promise<Record<string, unknown>> {
-    const cwd = mkdtempSync(join(tmpdir(), "navori-pi-gate-payload-"));
+    const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-gate-payload-")));
     dirs.push(cwd);
     execFileSync("git", ["init", "-q", cwd]);
-    renderPiEngine(
+    const source = renderInto(
       cwd,
-      NavoriConfigSchema.parse({
-        name: "pi-gate-payload",
-        preset: "custom",
-        engines: ["pi"],
-        harness: { planTiers: true },
-      }),
-    );
+      minimalConfig({ name: "pi-gate-payload", engines: ["pi"], harness: { planTiers: true } }),
+    ).read(PI_EXTENSION_PATH);
     let stdin = "";
     const spawn = (program: string): EventEmitter => {
       const child = Object.assign(new EventEmitter(), {
@@ -239,7 +252,7 @@ describe("Pi implementer dispatch plan gate payload", () => {
       setTimeout,
       clearTimeout,
     };
-    const code = stripTypeScriptTypes(PI_EXTENSION_SOURCE);
+    const code = stripTypeScriptTypes(source);
     runInNewContext(
       code
         .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')

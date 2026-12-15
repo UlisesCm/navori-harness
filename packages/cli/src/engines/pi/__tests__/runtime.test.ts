@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { RUST_BIN } from "../../../__tests__/helpers/frozen-cli.ts";
+import { RUST_BIN } from "../../../__tests__/helpers/rust-bin.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
   createAgentSession,
@@ -19,8 +19,7 @@ import {
   SessionManager,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 
 const PI_PACKAGE_ROOT = resolve(
   import.meta.dirname,
@@ -28,9 +27,8 @@ const PI_PACKAGE_ROOT = resolve(
 );
 const PI_CLI = join(PI_PACKAGE_ROOT, "dist/bundle/cli.js");
 const dirs: string[] = [];
-const config = NavoriConfigSchema.parse({
+const config = minimalConfig({
   name: "pi-runtime-smoke",
-  preset: "custom",
   engines: ["pi"],
   branchBase: "main",
   qualityGate: { fast: "bun test", full: "bun test" },
@@ -56,7 +54,7 @@ function project(compiled: boolean = false): { cwd: string; agentDir: string; ho
     });
     expect(rendered.status, rendered.stderr + rendered.stdout).toBe(0);
   } else {
-    renderPiEngine(cwd, config);
+    renderInto(cwd, config);
   }
   return { cwd, agentDir, home };
 }

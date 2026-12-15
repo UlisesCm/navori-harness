@@ -258,7 +258,7 @@ engram export ~/engram-backup-2026-09-13.json
 
 - 它通过 URI **`mode=ro`** 打开数据库，不依赖注释中的承诺：*“脚本不发出 INSERT 是代码的属性，不是运行通道的属性。URI 让它变成运行通道的属性。”*
 - 它在常量中声明**一个表和五列**，并据此构造 `SELECT`：`observations` × (`topic_key`、`type`、`revision_count`、`project`、`created_at`)。其中没有任何用户文本。
-- 它的测试（`packages/cli/src/lib/__tests__/mine-topic-keys.test.ts`）会验证而不是只声称：*“不读取 observation 正文或 prompts 表”* 会断言源码**不包含** `user_prompts` 或 `content`；*“确实以只读方式打开 DB：INSERT 会被拒绝”* 则用真实数据库验证。
+- 它的测试（已随 TS 切换退役）曾验证而不是只声称：*“不读取 observation 正文或 prompts 表”* 会断言源码**不包含** `user_prompts` 或 `content`；*“确实以只读方式打开 DB：INSERT 会被拒绝”* 则用真实数据库验证。
 
 任何新增诊断查询都必须达到这一标准。
 
@@ -298,7 +298,7 @@ engram export ~/engram-backup-2026-09-13.json
 |---|---|
 | 全部 4 个资源的 `tools:` 都只有两个 reader，没有 writer | `.claude/agents/researcher.md:4` · `.claude/agents/explorer.md:4` · `packages/core/core-assets/agents/researcher.md:4` · `packages/core/core-assets/agents/explorer.md:4` |
 | always-on 区块中的只读 toolset 条款 | `packages/plugins/engram/managed/engram-protocol.md:3` — *“If your `tools:` lists a reader (`mem_search`, `mem_get_observation`) and no writer, the pre-flight below is the whole block”* |
-| 回归防护 | `packages/cli/src/lib/__tests__/mcp-capability-wiring.test.ts:298` — `describe("researcher and explorer read memory, and only read it (#761)")`；`WRITE_TOOLS` 在 `:302`，失败消息 *“reverses a deliberate decision — take it to the issue, not to this line”* 在 `:341` |
+| 回归防护 | TS 测试（已随 TS 切换退役）— `describe("researcher and explorer read memory, and only read it (#761)")`；`WRITE_TOOLS` 在 `:302`，失败消息 *“reverses a deliberate decision — take it to the issue, not to this line”* 在 `:341` |
 
 两个 `.claude/` resources 还配置了 `mcp__codegraph__codegraph_explore`（精确 tool，而不是 family wildcard，自 #838 起），但这不属于本项决策。
 

@@ -1,6 +1,13 @@
 import * as nodeFs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
 import { join } from "node:path";
@@ -10,16 +17,28 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi, beforeAll, afterAll } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { ENGINE_CAPABILITIES } from "../../shared/engine-capabilities.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_HOOK_BINDINGS, type PiHookBinding } from "../hook-bindings.ts";
-import { PI_GATE_TIMEOUT_MS, PI_ROLE_NAMES, PI_ROLE_TIMEOUT_MS } from "../role-tools.ts";
-import { conditionOrchestration } from "../../../lib/render/render-plan.ts";
-import { missingPiChildFlags } from "../runtime-version.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
+import { minimalConfig, renderFresh, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { piDocsRuntimeAdmissions } from "./helpers/pi-docs.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
 import { load as loadWithScripts } from "./fixtures/load-extension.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
+
+/** The dispatchable child roles, in the order the rendered `ROLE_SCHEMA` lists them. */
+const PI_ROLE_NAMES = JSON.parse(
+  /const ROLE_SCHEMA = .*enum: (\[.*\]) \}\)/.exec(PI_EXTENSION_SOURCE)?.[1] ?? "null",
+) as string[];
+
+/** The per-role child deadlines the rendered extension embeds. */
+const PI_ROLE_TIMEOUT_MS = JSON.parse(
+  /const ROLE_TIMEOUT_MS: Record<Role, number> = (\{.*\});/.exec(PI_EXTENSION_SOURCE)?.[1] ??
+    "null",
+) as Record<string, number>;
+
+/** The quality-gate deadline (600 s, `docs/pi.md`) every role with bash must outlive. */
+const PI_GATE_TIMEOUT_MS = 600_000;
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
 let repoTplMaster: RepoTemplate;
@@ -145,29 +164,21 @@ function load(
 }
 
 const dirs: string[] = [];
-function project(
-  harness: Record<string, unknown> = { scribeOwnsMarkdown: true },
-  hookBindings: readonly PiHookBinding[] = [],
-): {
+function project(harness: Record<string, unknown> = { scribeOwnsMarkdown: true }): {
   dir: string;
   warnings: string[];
 } {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-roles-"));
-  dirs.push(dir);
-  const { warnings } = renderPiEngine(
-    dir,
-    NavoriConfigSchema.parse({
+  const { cwd: dir, warnings } = renderFresh(
+    minimalConfig({
       name: "pi-roles",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },
       models: { scout: "haiku", piMap: { haiku: "openai-codex/gpt-5" } },
       harness,
     }),
-    // Dispatch-only fixtures need no scripts; ownership verdicts opt into the real hook bridge.
-    { hookBindings },
   );
+  dirs.push(dir);
   return { dir, warnings };
 }
 
@@ -212,19 +223,12 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-// Pi 1.1.0 `pi --help` excerpt, enough for the admitted child flags.
-const HELP_1_1_0 = [
-  '  --model <pattern>              Model pattern or ID (supports "provider/id")',
-  "  --tools, -t <tools>            Comma-separated allowlist of tool names",
-  "  --no-mcp                       Disable built-in MCP support",
-].join("\n");
-
 describe("Pi first-class roles", () => {
   // Covers: R1, R2
-  it("native admission and incompatible runtime", () => {
-    const rows = ENGINE_CAPABILITIES.pi.runtimeAdmissions ?? [];
+  it("native admission and incompatible runtime", async () => {
+    const rows = piDocsRuntimeAdmissions();
     const admitted = rows.filter((row) => row.decision === "admitted");
-    expect(admitted.map((row) => row.capability)).toEqual([
+    expect(admitted.map((row) => row.id)).toEqual([
       "child-mcp-off",
       "child-model-selection",
       "child-tool-allowlist",
@@ -232,18 +236,24 @@ describe("Pi first-class roles", () => {
       "session-end-event",
       "settle-boundary-entries",
     ]);
-    for (const row of rows) {
-      expect(row.source).toMatch(/Pi \d+\.\d+\.\d+/);
-      expect(row.verifiedFrom).toMatch(/^\d+\.\d+\.\d+$/);
-      expect(row.probe.length).toBeGreaterThan(0);
-      expect(row.boundary.length).toBeGreaterThan(0);
-    }
+    // The rendered runtime check carries the same admitted capabilities, each with the Pi version
+    // it was verified from. `source` and `probe` have no home in the docs table nor in the render.
+    const embedded = JSON.parse(
+      /\}\)\("[\d.]+", "[\d.]+", (\[.*\])\);/.exec(PI_EXTENSION_SOURCE)?.[1] ?? "null",
+    ) as Array<{ capability: string; verifiedFrom: string }>;
+    expect(embedded.map((row) => row.capability)).toEqual(admitted.map((row) => row.id));
+    for (const row of embedded) expect(row.verifiedFrom).toMatch(/^\d+\.\d+\.\d+$/);
+    for (const row of rows) expect(row.text.length).toBeGreaterThan(0);
     // MCP in children is documented as NOT admitted, never as enforced.
-    expect(rows.find((row) => row.capability === "child-mcp-grants")?.decision).toBe("deferred");
+    expect(rows.find((row) => row.id === "child-mcp-grants")?.decision).toBe("deferred");
 
-    expect(missingPiChildFlags(HELP_1_1_0)).toEqual([]);
-    expect(missingPiChildFlags(HELP_1_1_0.replace("--no-mcp", "--no-mpc"))).toEqual(["--no-mcp"]);
-    expect(missingPiChildFlags("")).toEqual(["--no-mcp", "--model", "--tools"]);
+    // Every child flag the admitted rows document is on the args a dispatched child spawns with.
+    const flags = admitted.flatMap((row) => /`(--[\w-]+)/.exec(row.text)?.[1] ?? []);
+    expect(flags).toEqual(["--no-mcp", "--model", "--tools"]);
+    const { dir } = project();
+    const rt = load();
+    await dispatch(rt, dir, "scout");
+    for (const flagName of flags) expect(rt.children.at(-1)!.args, flagName).toContain(flagName);
 
     // A runtime older than the probed version never gets navori_subagent, so it can never spawn a child
     // (spec 0048 D10: it only keeps the write block, covered in runtime-version.test.ts).
@@ -328,10 +338,7 @@ describe("Pi first-class roles", () => {
 
   // Covers: R18, R6
   it("code and documentation reviewed together", async () => {
-    const { dir } = project(
-      { scribeOwnsMarkdown: true },
-      PI_HOOK_BINDINGS.filter((binding) => binding.script === "implementer-no-markdown"),
-    );
+    const { dir } = project({ scribeOwnsMarkdown: true });
     const rt = load();
     await dispatch(rt, dir, "implementer");
     await dispatch(rt, dir, "scribe");
@@ -394,11 +401,12 @@ describe("Pi first-class roles", () => {
 
   // Covers: R14
   it("auditor architect dispatchable with explicit tools", async () => {
-    const { dir, warnings } = project({ scribeOwnsMarkdown: true, architect: true });
+    const { dir, warnings } = project({ scribeOwnsMarkdown: true });
     expect(warnings.join("\n")).not.toMatch(/unsupported and was not rendered/);
-    expect(ENGINE_CAPABILITIES.pi.unsupportedSurfaces.map((entry) => entry.surface)).not.toContain(
-      "additional-analytic-roles",
-    );
+    // The analytic roles are rendered, not declared unsupported.
+    for (const role of ["auditor", "architect"]) {
+      expect(existsSync(join(dir, `.pi/agents/${role}.md`))).toBe(true);
+    }
     const wanted: Record<AnalyticRole, string> = {
       auditor: "read,grep,find,ls,bash,write",
       architect: "read,grep,find,ls,bash,write",
@@ -426,7 +434,7 @@ describe("Pi first-class roles", () => {
 
   // Covers: R14
   it("publisher is a parent role: rendered without tools, never dispatched (#1496)", async () => {
-    const { dir } = project({ scribeOwnsMarkdown: true, architect: true });
+    const { dir } = project({ scribeOwnsMarkdown: true });
     const rt = load();
     await expect(run(rt, dir, "publisher")).rejects.toThrow(/Unsupported Navori Pi role/);
     expect(rt.children).toEqual([]);
@@ -456,14 +464,13 @@ describe("Pi first-class roles", () => {
 
   // Covers: R4, R5, R6, R14
   it("a child's gh pr create relays to the parent and never runs in the child", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "navori-pi-publisher-"));
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-publisher-")));
     dirs.push(dir);
     repoTplMaster.copyInto(dir);
-    renderPiEngine(
+    renderInto(
       dir,
-      NavoriConfigSchema.parse({
+      minimalConfig({
         name: "pi-publisher",
-        preset: "custom",
         engines: ["pi"],
         branchBase: "main",
         qualityGate: { fast: "true", full: "true" },
@@ -496,18 +503,14 @@ describe("Pi first-class roles", () => {
 
   // Covers: R14
   it("architect nested dispatch excluded on Pi", () => {
-    const config = NavoriConfigSchema.parse({
-      name: "x",
-      preset: "custom",
-      engines: ["pi"],
-      branchBase: "main",
-      qualityGate: { fast: "bun test", full: "bun test" },
-    });
-    const text =
-      "a\n<!-- navori:if-not onPi -->\nAgent(scout, scribe)\n<!-- /navori:if-not -->\nb\n";
-    expect(conditionOrchestration(text, config, "pi")).not.toContain("Agent(");
-    expect(conditionOrchestration(text, config, "claude")).toContain("Agent(");
-    const { dir } = project({ scribeOwnsMarkdown: true, architect: true });
+    // The architect role carries its nested-dispatch line under `navori:if-not onPi`: the Claude
+    // render keeps it, the Pi render drops it.
+    const both = renderFresh(
+      minimalConfig({ engines: ["claude", "pi"], harness: { scribeOwnsMarkdown: true } }),
+    );
+    expect(both.read(".claude/agents/architect.md")).toContain("you may dispatch");
+    expect(both.read(".pi/agents/architect.md")).not.toContain("you may dispatch");
+    const { dir } = project({ scribeOwnsMarkdown: true });
     expect(readFileSync(join(dir, ".pi/agents/architect.md"), "utf8")).not.toContain(
       "you may dispatch",
     );

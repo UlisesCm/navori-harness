@@ -1629,6 +1629,25 @@ mod tests {
     #[cfg(unix)]
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
+    fn retired_script_naming_another_retired_asset_is_not_a_caller() {
+        let dir = keep_fixture("not-a-caller");
+        let jscpd = ".claude/scripts/check-jscpd.sh";
+        let cognitive = ".claude/scripts/cognitive-tool";
+        std::fs::write(dir.join(cognitive), "echo hi").expect("w");
+        // The hook calls only jscpd; jscpd's text (one hop) names cognitive-tool.
+        std::fs::create_dir_all(dir.join(".husky")).expect("mkdir");
+        std::fs::write(dir.join(".husky/pre-commit"), format!("sh {jscpd}\n")).expect("w");
+        std::fs::write(dir.join(jscpd), "echo cognitive-tool").expect("w");
+        assert_eq!(
+            reason(&dir, cognitive, "{}", &[]),
+            None,
+            "a retired script is judged, not a caller"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
     fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {
         let dir = keep_fixture("symlink");
         let tool = dir.join(".claude/scripts/cognitive-tool");
@@ -1640,5 +1659,98 @@ mod tests {
             Some(KeepReason::Symlink)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Folds the fullwidth ASCII block (U+FF01..=U+FF5E) back to plain ASCII, the part of the TS
+    /// sweep's NFKC pass that can hide a look-alike of an ASCII id. A full NFKC needs a
+    /// normalization dependency; shipped assets are ASCII-first, so this is the shortcut.
+    /// TODO(coverage): swap in real NFKC if the crate ever gains a normalization dependency.
+    fn fold_compat(text: &str) -> String {
+        text.chars()
+            .map(|c| match c {
+                '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
+                other => other,
+            })
+            .collect()
+    }
+
+    /// `containsRetiredId`: `id` as a whole token, case-insensitive (`leader` is not `leadership`).
+    fn contains_retired_id(haystack: &str, id: &str) -> bool {
+        let hay = fold_compat(haystack).to_lowercase();
+        let needle = id.to_lowercase();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        hay.match_indices(&needle).any(|(at, _)| {
+            !word(hay[..at].chars().next_back()) && !word(hay[at + needle.len()..].chars().next())
+        })
+    }
+
+    /// Rust twin of `retired-names.test.ts` (spec 0026 T17, R43/R44): no distributed asset, by
+    /// content or by its own path, names an id of the retired registries. The swept areas are the
+    /// TS `sweepRoots()`; `core-assets/prompts.json` stays outside on purpose (never copied into
+    /// a repo, only read in-process to build the init wizard).
+    #[test]
+    fn retired_names_appear_in_no_shipped_asset() {
+        // Retired ids the sweep cannot ban (TS `SWEEP_EXEMPT_IDS`): `publisher` (spec 0075 R9)
+        // survives inside the live hook id `pr-publisher-confirm`, in prose naming the role's
+        // history, and in the kept `core-assets/agents/publisher` asset. It stays in the
+        // registry, so a stale `publisher` file is still retired; only this scan skips it.
+        const EXEMPT_IDS: [&str; 1] = ["publisher"];
+        let ids: Vec<&str> = RETIRED_AGENTS
+            .iter()
+            .chain(RETIRED_SKILLS)
+            .chain(RETIRED_HOOKS)
+            .map(|r| r.id)
+            .filter(|id| !EXEMPT_IDS.contains(id))
+            .collect();
+        assert!(ids.contains(&"leader") && ids.contains(&"ticket-audit"));
+
+        // The matcher, pinned: whole tokens only, fullwidth look-alikes folded, case ignored.
+        assert!(contains_retired_id(
+            "Delegates to the `ticket-audit` agent.",
+            "ticket-audit"
+        ));
+        assert!(contains_retired_id(
+            "The \u{ff2c}\u{ff45}\u{ff41}\u{ff44}\u{ff45}\u{ff52} decides.",
+            "leader"
+        ));
+        assert!(!contains_retired_id(
+            "Team leadership rotates every sprint.",
+            "leader"
+        ));
+
+        let roots = [
+            "packages/core/core-assets/agents/",
+            "packages/core/core-assets/skills/",
+            "packages/core/core-assets/managed/",
+            "packages/core/core-assets/hooks/",
+            "packages/core/core-assets/lib-skills/",
+            "packages/core/core-assets/settings/",
+            "packages/core/core-assets/progress/",
+            "packages/core/core-assets/presets/",
+            "packages/plugins/",
+        ];
+        let mut violations = Vec::new();
+        for root in roots {
+            let files: Vec<_> = assets::under(root).collect();
+            // A root that resolves to nothing would pass every id trivially.
+            assert!(!files.is_empty(), "the sweep did not traverse `{root}`");
+            for (path, bytes) in files {
+                let relative = &path[root.len()..];
+                let content = String::from_utf8_lossy(bytes);
+                for id in &ids {
+                    if contains_retired_id(relative, id) {
+                        violations.push(format!("{path}: `{id}` in its path"));
+                    }
+                    if contains_retired_id(&content, id) {
+                        violations.push(format!("{path}: `{id}` in its content"));
+                    }
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "shipped assets name retired ids:\n{}",
+            violations.join("\n")
+        );
     }
 }

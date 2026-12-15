@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # navori pre-commit gate — the fast local pass.
 #
-# Runs `check:fast` (format, check:dup, check:ast, lint, typecheck) and NO tests.
+# Runs `check:fast` (deps, format, check:dup, check:ast) and NO tests.
 # Tests run only in CI on `main` (`bun check`, coverage included); CI on `dev`
 # runs the same set as this hook. Semgrep runs only as a `main` CI job.
 set -euo pipefail
@@ -17,25 +17,19 @@ cd "$ROOT"
 
 # Session-state ceiling (#1266) for HUMAN commits: the agent-side lane lives in the
 # `guard-destructive` hook, which never sees a commit typed in a terminal. The check is
-# the shared partial itself, sourced as-is (no third copy); only the ceiling differs,
-# read from the one TS constant instead of the render-time placeholder.
+# the shared partial itself, sourced as-is (no third copy); only the ceiling differs: it is
+# the render-time `navori.progressHardCapBytes` value (`PROGRESS_HARD_CAP_BYTES` in
+# crates/navori-core/src/render/interpolate.rs), pinned to this line by pre-commit-probe.test.ts.
 # A checkout without the partial (a fixture, a sparse tree) skips only this check, never
 # the probe/gate that follows.
 navori_ratchet_partial="$ROOT/packages/core/core-assets/hooks/_partials/progress-ratchet.sh"
 if [[ -f "$navori_ratchet_partial" ]]; then
   # shellcheck source=packages/core/core-assets/hooks/_partials/progress-ratchet.sh
   source "$navori_ratchet_partial"
-  navori_progress_hard_cap=$(bun -e 'import { PROGRESS_HARD_CAP_BYTES as c } from "./packages/cli/src/lib/assets/doc-budgets.ts"; console.log(c)' 2>/dev/null || true)
-  case "$navori_progress_hard_cap" in
-    '' | *[!0-9]*)
-      echo "pre-commit: could not read the session-state ceiling; skipping that check." >&2
-      ;;
-    *)
-      for navori_pf in "progress/current.md" ".claude/progress/current.md" ".codex/progress/current.md"; do
-        navori_progress_ratchet "$navori_pf" || exit 2
-      done
-      ;;
-  esac
+  navori_progress_hard_cap=8000
+  for navori_pf in "progress/current.md" ".claude/progress/current.md" ".codex/progress/current.md"; do
+    navori_progress_ratchet "$navori_pf" || exit 2
+  done
 fi
 
 SCRUB_GIT=(
@@ -49,7 +43,9 @@ SCRUB_GIT=(
 # Spec 0054 D1: a green `navori gate fast` recorded for exactly the bytes in this
 # commit's index makes the run redundant. `GIT_INDEX_FILE` (git may point it at a
 # temporary index, e.g. `git commit <path>`) is the only GIT_* the probe keeps, made
-# absolute. Any exit but 0 (miss, crash, bun missing, an older CLI) runs the gate.
+# absolute. Exit 0 skips the gate; exit 1 is a plain miss and runs it. Any other exit
+# (navori missing from PATH, an older CLI, a crash) also runs the gate, but says so loudly:
+# a silent fallback would hide that the cache is off.
 probe_index=()
 if [[ -n "${GIT_INDEX_FILE:-}" ]]; then
   case "$GIT_INDEX_FILE" in
@@ -57,10 +53,16 @@ if [[ -n "${GIT_INDEX_FILE:-}" ]]; then
     *) probe_index=("GIT_INDEX_FILE=$ROOT/$GIT_INDEX_FILE") ;;
   esac
 fi
-if env "${SCRUB_GIT[@]}" ${probe_index[@]+"${probe_index[@]}"} \
-  bun packages/cli/src/index.ts gate probe --index >/dev/null 2>&1; then
+probe_status=0
+env "${SCRUB_GIT[@]}" ${probe_index[@]+"${probe_index[@]}"} \
+  navori gate probe --index >/dev/null 2>&1 || probe_status=$?
+if [[ "$probe_status" -eq 0 ]]; then
   echo "▶ pre-commit: check:fast already green for these exact bytes (navori gate cache); skipped."
   exit 0
+fi
+if [[ "$probe_status" -ne 1 ]]; then
+  echo "⚠ pre-commit: 'navori gate probe --index' failed (exit $probe_status), not a plain cache miss." >&2
+  echo "⚠ pre-commit: the gate cache is NOT in use; running check:fast. Is 'navori' on PATH and up to date?" >&2
 fi
 
 echo "▶ pre-commit: running check:fast (no tests)…"

@@ -156,6 +156,7 @@ Unidad tarea `{repo identity,feature}` con revisiones de diff; reuso del slug de
 - **Report**: `outcomes.dispatch` con availability y conteos de huérfanos (`dispatchWithoutRounds`, `roundsWithoutDispatch`, `unconfirmed`). Dedup por (sesión, spawn, featureKey); sin spawn no se deduplica y cuenta como unconfirmed.
 - **Decisiones adoptadas**: alcance de tokens solo `implementer`, con `reviewer` como follow-up; worktrees externos quedan como residual visible vía conteos de huérfanos; espera humana = idle entre turnos solo en Claude, estratificada por host.
 - **Orden de split**: se invierte; primero el emisor (T10a), luego las métricas R17/R18 (T10b).
+- **Enmienda (2026-12-14, retiro del emisor)**: `navori plan gate` ya no escribe `dispatch-outcome`. La ruta de audit del gate en Rust se quitó en `c5e92799a` y el hook activo no emite nada desde entonces; el port del gate (divergencia `plan-gate-dispatch-outcome-retired`) lo declara en vez de portar el escritor. El report mantiene `outcomes.dispatch`, pero su availability queda en `unavailable` y no cuenta huérfanos con datos que ya no se producen.
 
 #### Addendum D5 — decisiones de T10b
 

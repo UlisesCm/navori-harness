@@ -154,17 +154,7 @@ pub fn session_context(
     if let Some(reserve) = reserve
         && !notice.is_empty()
     {
-        // `/^#navori-tool-notice v1 ack=([A-Za-z0-9._@,-]+)\n([\s\S]+)\n$/`
-        let framed = notice.strip_prefix(notice::SENTINEL).and_then(|rest| {
-            let (ack, body) = rest.split_once('\n')?;
-            let body = body.strip_suffix('\n')?;
-            let ack_ok = !ack.is_empty()
-                && ack
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b"._@,-".contains(&b));
-            (ack_ok && !body.is_empty()).then_some((ack, body))
-        });
-        let Some((ack, body)) = framed else {
+        let Some((ack, body)) = parse_notice_frame(&notice) else {
             return Ok(failed(warnings));
         };
         // `Buffer.byteLength(body) + 1 <= reserve`: the body plus its emission newline fits.
@@ -179,4 +169,40 @@ pub fn session_context(
         stderr: warnings,
         failed: false,
     })
+}
+
+/// The `(ack, body)` of a framed tool notice, or `None` when the frame is malformed:
+/// `/^#navori-tool-notice v1 ack=([A-Za-z0-9._@,-]+)\n([\s\S]+)\n$/`. A malformed notice makes
+/// `session_context` fail before any ACK, so the notice is never consumed.
+fn parse_notice_frame(notice: &str) -> Option<(&str, &str)> {
+    let rest = notice.strip_prefix(notice::SENTINEL)?;
+    let (ack, body) = rest.split_once('\n')?;
+    let body = body.strip_suffix('\n')?;
+    let ack_ok = !ack.is_empty()
+        && ack
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._@,-".contains(&b));
+    (ack_ok && !body.is_empty()).then_some((ack, body))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_notice_frame;
+
+    /// The TS case "rejects malformed notice %j without consuming it": each of its notices has no
+    /// frame, so `session_context` returns before `notice::ack`.
+    #[test]
+    fn a_malformed_notice_has_no_frame_and_is_never_acked() {
+        for notice in [
+            "bad notice\n",
+            "#navori-tool-notice v1 ack=bad;command\nx\n",
+            "#section notice\n",
+        ] {
+            assert_eq!(parse_notice_frame(notice), None, "{notice:?}");
+        }
+        assert_eq!(
+            parse_notice_frame("#navori-tool-notice v1 ack=engram@3.2.1\nhello\n"),
+            Some(("engram@3.2.1", "hello"))
+        );
+    }
 }

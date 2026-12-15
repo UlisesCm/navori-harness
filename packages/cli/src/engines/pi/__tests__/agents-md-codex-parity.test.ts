@@ -1,11 +1,9 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderAgentsMdEngine } from "../../agents-md/index.ts";
-import { renderCodexEngine } from "../../codex/index.ts";
-import { renderPiEngine } from "../index.ts";
+import { type RenderRun } from "../../../__tests__/helpers/rust-bin.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 
 /**
  * #1512 + spec 0064: without Codex, Pi writes the AGENTS.md and `.agents/skills` doctrine Codex
@@ -15,14 +13,13 @@ import { renderPiEngine } from "../index.ts";
  */
 const dirs: string[] = [];
 function freshDir(): string {
-  const dir = mkdtempSync(join(tmpdir(), "navori-pi-agents-md-"));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-agents-md-")));
   dirs.push(dir);
   return dir;
 }
-function cfg(engines: string[], harness: Record<string, boolean> = {}) {
-  return NavoriConfigSchema.parse({
+function cfg(engines: string[], harness: Record<string, boolean> = {}): Record<string, unknown> {
+  return minimalConfig({
     name: "pi-agents-md",
-    preset: "custom",
     engines,
     branchBase: "main",
     qualityGate: { fast: "bun test", full: "bun test" },
@@ -32,6 +29,13 @@ function cfg(engines: string[], harness: Record<string, boolean> = {}) {
 }
 const read = (dir: string, rel: string): string => readFileSync(join(dir, rel), "utf-8");
 
+/** What Pi's own pass wrote in a render run, by path. */
+function piWritten(run: RenderRun): string[] {
+  return (run.json.extraEngines ?? [])
+    .filter((e) => e.engine === "pi")
+    .flatMap((e) => e.written.map((w) => w.path));
+}
+
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
@@ -39,7 +43,7 @@ afterEach(() => {
 describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () => {
   it("splits the orchestrator layer into the parent-only file and keeps the project context", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi"]));
+    renderInto(dir, cfg(["claude", "pi"]));
     const agents = read(dir, "AGENTS.md");
     const orchestrator = read(dir, ".pi/navori/orchestrator.md");
 
@@ -66,7 +70,7 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
 
   it("moves the master-plan block to the parent-only file when masterPlan is on", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi"], { masterPlan: true }));
+    renderInto(dir, cfg(["claude", "pi"], { masterPlan: true }));
 
     expect(read(dir, ".pi/navori/orchestrator.md")).toContain("## Master plan");
     expect(read(dir, "AGENTS.md")).not.toContain("## Master plan");
@@ -74,7 +78,7 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
 
   it("drops every Codex-only line and every Claude path Pi cannot read", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi"]));
+    renderInto(dir, cfg(["claude", "pi"]));
     const agents = `${read(dir, "AGENTS.md")}\n${read(dir, ".pi/navori/orchestrator.md")}`;
 
     for (const codexOnly of [
@@ -98,7 +102,7 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
 
   it("renders .agents/skills with Pi's skill command and no Claude-only tools", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi"]));
+    renderInto(dir, cfg(["claude", "pi"]));
 
     expect(read(dir, ".agents/skills/spec-bootstrap/SKILL.md")).toContain(
       "`/skill:spec-bootstrap`",
@@ -113,11 +117,12 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
   it("keeps Codex the only AGENTS.md writer when it is enabled", () => {
     const dir = freshDir();
     const config = cfg(["claude", "codex", "pi"]);
-    renderCodexEngine(dir, config);
+    const first = renderInto(dir, config);
     const before = read(dir, "AGENTS.md");
-    const result = renderPiEngine(dir, config);
+    const result = renderInto(dir, config);
 
-    expect(result.written.map((w) => w.path)).not.toContain("AGENTS.md");
+    expect(piWritten(first.run)).not.toContain("AGENTS.md");
+    expect(piWritten(result.run)).not.toContain("AGENTS.md");
     expect(read(dir, "AGENTS.md")).toBe(before);
     expect(before).toContain("spawn_agent");
     // Codex owns the layer: Pi writes no orchestrator file and does not list it as owned.
@@ -128,24 +133,20 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
 
   it("retires Pi's own orchestrator file when Codex takes over AGENTS.md, and keeps a foreign one", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi"]));
+    renderInto(dir, cfg(["claude", "pi"]));
     const file = join(dir, ".pi/navori/orchestrator.md");
     expect(existsSync(file)).toBe(true);
-    renderPiEngine(dir, cfg(["claude", "codex", "pi"]));
+    renderInto(dir, cfg(["claude", "codex", "pi"]));
     expect(existsSync(file)).toBe(false);
 
     const foreign = freshDir();
-    mkdirSync(join(foreign, ".pi/navori"), { recursive: true });
-    writeFileSync(join(foreign, ".pi/navori/orchestrator.md"), "mine\n");
-    renderPiEngine(foreign, cfg(["claude", "codex", "pi"]));
+    renderInto(foreign, cfg(["claude", "codex", "pi"]), { ".pi/navori/orchestrator.md": "mine\n" });
     expect(readFileSync(join(foreign, ".pi/navori/orchestrator.md"), "utf-8")).toBe("mine\n");
   });
 
   it("writes the parent-only orchestrator file with agents-md and no codex, never into AGENTS.md", () => {
     const dir = freshDir();
-    const config = cfg(["claude", "pi", "agents-md"]);
-    renderAgentsMdEngine(dir, config);
-    renderPiEngine(dir, config);
+    renderInto(dir, cfg(["claude", "pi", "agents-md"]));
 
     expect(read(dir, ".pi/navori/orchestrator.md")).toContain(
       "## Role: orchestrator (route by risk)",
@@ -157,16 +158,16 @@ describe("Pi writes the Codex AGENTS.md doctrine when Codex is off (#1512)", () 
 
   it("writes no orchestrator file when codex joins agents-md, retiring Pi's own, keeping a foreign one", () => {
     const dir = freshDir();
-    renderPiEngine(dir, cfg(["claude", "pi", "agents-md"]));
+    renderInto(dir, cfg(["claude", "pi", "agents-md"]));
     const file = join(dir, ".pi/navori/orchestrator.md");
     expect(existsSync(file)).toBe(true);
-    renderPiEngine(dir, cfg(["claude", "codex", "pi", "agents-md"]));
+    renderInto(dir, cfg(["claude", "codex", "pi", "agents-md"]));
     expect(existsSync(file)).toBe(false);
 
     const foreign = freshDir();
-    mkdirSync(join(foreign, ".pi/navori"), { recursive: true });
-    writeFileSync(join(foreign, ".pi/navori/orchestrator.md"), "mine\n");
-    renderPiEngine(foreign, cfg(["claude", "codex", "pi", "agents-md"]));
+    renderInto(foreign, cfg(["claude", "codex", "pi", "agents-md"]), {
+      ".pi/navori/orchestrator.md": "mine\n",
+    });
     expect(readFileSync(join(foreign, ".pi/navori/orchestrator.md"), "utf-8")).toBe("mine\n");
   });
 });

@@ -2,10 +2,11 @@ import { describe, it, expect } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { getCoreRoot, getPluginAssetsRoot } from "../render/bundled-assets.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import { CODEX_HOOK_REGISTRATIONS } from "../../engines/codex/hook-registrations.ts";
-import { ENGINE_CAPABILITIES } from "../../engines/shared/engine-capabilities.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import {
+  minimalConfig,
+  renderedClaudeHooks,
+  renderHarness,
+} from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Prose that describes a hook, cross-checked against the hook's own script.
@@ -76,33 +77,23 @@ const SCRIPTS = hookScripts();
 
 /**
  * Lifecycle event -> the hook ids registered for it, derived from the settings
- * builder rather than a hand-kept table: `buildClaudeSettings` IS what decides
+ * `navori-rust render` writes rather than a hand-kept table: the render IS what decides
  * which script runs on which event, so a rewiring moves this map with it. The
  * config turns on the two conditional hooks (quality gate, Stop reminder) so
  * every shipped hook is reachable by name.
  */
 function eventToHookIds(): Map<string, string[]> {
-  const config = {
-    name: "test",
-    engines: ["claude"],
-    preset: "custom",
-    version: "1.0.0",
-    language: "es",
-    branchBase: "main",
-    commits: "conventional-es",
+  const config = minimalConfig({
     qualityGate: { fast: "pnpm typecheck", full: "pnpm test" },
     hooks: { verifyOnStop: true },
-  } as unknown as NavoriConfig;
-  const hooks = buildClaudeSettings(config, []).hooks as Record<
-    string,
-    Array<{ hooks: Array<{ command: string }> }>
-  >;
+  });
   const out = new Map<string, string[]>();
-  for (const [event, matchers] of Object.entries(hooks ?? {})) {
+  for (const [event, matchers] of Object.entries(renderedClaudeHooks(config))) {
     const ids = new Set<string>();
-    for (const matcher of matchers) {
+    for (const matcher of matchers ?? []) {
       for (const entry of matcher.hooks) {
-        for (const id of SCRIPTS.keys()) if (entry.command.includes(`${id}.sh`)) ids.add(id);
+        const command = entry.command ?? "";
+        for (const id of SCRIPTS.keys()) if (command.includes(`${id}.sh`)) ids.add(id);
       }
     }
     if (ids.size > 0) out.set(event, [...ids]);
@@ -111,6 +102,22 @@ function eventToHookIds(): Map<string, string[]> {
 }
 
 const EVENT_HOOKS = eventToHookIds();
+
+/**
+ * The hook scripts `navori-rust render` registers in `.codex/config.toml`, with every
+ * conditional Codex hook turned on, by id (`plan-gate`, not `plan-gate.sh`).
+ */
+function codexRegisteredScripts(): string[] {
+  const toml = renderHarness(
+    minimalConfig({
+      engines: ["codex"],
+      hooks: { modelAdvisor: true, verifyOnStop: true },
+      harness: { planTiers: true, masterPlan: true, scribeOwnsMarkdown: true },
+    }),
+  ).read(".codex/config.toml");
+  const ids = new Set(Array.from(toml.matchAll(/\.codex\/hooks\/([\w-]+)\.sh/g), (m) => m[1]!));
+  return [...ids].sort();
+}
 
 interface Capability {
   readonly id: string;
@@ -272,12 +279,10 @@ it("the shared planning claim distinguishes Claude's hook from Codex's advisory 
   expect(planning).toMatch(/Claude Code[^\n]*plan-gate[^\n]*hook/i);
   expect(planning).toMatch(/Codex[^\n]*plan-gate[^\n]*denies/i);
   expect(planning).not.toContain("A hook denies dispatching");
-  expect(ENGINE_CAPABILITIES.claude.controls["plan-gate"].state).toBe("enforced");
-  expect(ENGINE_CAPABILITIES.codex.controls["plan-gate"].state).toBe("advisory");
+  // The per-engine state (Claude enforced, Codex advisory) is pinned in Rust by
+  // `control_gaps_skip_inactive_conditions` (navori-core diagnose/doctor_assets.rs).
   // Spec 0041 R9: registered in Codex, still advisory until the live smoke (T20).
-  expect(
-    CODEX_HOOK_REGISTRATIONS.some((row) => row.script === "plan-gate" && row.registration),
-  ).toBe(true);
+  expect(codexRegisteredScripts()).toContain("plan-gate");
 });
 
 /** Distinguish handoff absence checks from opt-in markers and dedup stamps. */
@@ -498,11 +503,7 @@ describe("no Codex-registered hook emits ask (spec 0035 D4)", () => {
   const ASK_LITERAL = /"ask"/;
   const CODEX_BRANCH = /nv_engine"?\s*=\s*"?codex\b|\.codex\/hooks\//;
 
-  const codexRegisteredScripts = CODEX_HOOK_REGISTRATIONS.filter((row) =>
-    Boolean(row.registration),
-  ).map((row) => row.script);
-
-  it.each(codexRegisteredScripts)("%s: never emits ask unconditionally under Codex", (script) => {
+  it.each(codexRegisteredScripts())("%s: never emits ask unconditionally under Codex", (script) => {
     // Covers: R5
     const body = SCRIPTS.get(script) ?? "";
     if (!ASK_LITERAL.test(body)) return; // never emits "ask" at all — nothing to guard

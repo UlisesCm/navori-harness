@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import * as nodeFs from "node:fs";
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import * as nodePath from "node:path";
@@ -11,12 +11,9 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { PI_TRUST_SOURCE } from "../trust-source.ts";
-import { serializePiAgent, serializePiManifest } from "../owned-file.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+import { serializePiAgent, serializePiManifest } from "./helpers/pi-owned.ts";
 import { load as loadWithScripts } from "./fixtures/load-extension.ts";
 
 type Role = "scout" | "implementer" | "reviewer";
@@ -49,6 +46,9 @@ type Launch = {
   options: SpawnOptions;
 };
 
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
+
 const dirs: string[] = [];
 afterEach(() => {
   vi.useRealTimers();
@@ -59,38 +59,27 @@ afterEach(() => {
 function fixture(
   flags: { planTiers?: boolean; masterPlan?: boolean; scribeOwnsMarkdown?: boolean } = {},
 ): string {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-controls-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-controls-")));
   dirs.push(cwd);
-  mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
-  writeFileSync(
-    join(cwd, ".pi/navori.json"),
-    serializePiManifest({
-      schemaVersion: 2,
-      agents: ["scout", "implementer", "reviewer"],
-      controls: {
-        planTiers: flags.planTiers ?? false,
-        masterPlan: flags.masterPlan ?? false,
-        scribeOwnsMarkdown: flags.scribeOwnsMarkdown ?? false,
-      },
-      hooks: [],
-      ownedPaths: [],
-      permissionRules: { ask: [], deny: [] },
-    }),
-  );
   if (flags.scribeOwnsMarkdown) {
-    renderPiEngine(
-      cwd,
-      NavoriConfigSchema.parse({
-        name: "pi-controls",
-        preset: "custom",
-        engines: ["pi"],
-        harness: flags,
+    // The ownership policy needs the rendered manifest and the real hook copy.
+    renderInto(cwd, minimalConfig({ name: "pi-controls", engines: ["pi"], harness: flags }));
+  } else {
+    mkdirSync(join(cwd, ".pi/agents"), { recursive: true });
+    writeFileSync(
+      join(cwd, ".pi/navori.json"),
+      serializePiManifest({
+        schemaVersion: 2,
+        agents: ["scout", "implementer", "reviewer"],
+        controls: {
+          planTiers: flags.planTiers ?? false,
+          masterPlan: flags.masterPlan ?? false,
+          scribeOwnsMarkdown: false,
+        },
+        hooks: [],
+        ownedPaths: [],
+        permissionRules: { ask: [], deny: [] },
       }),
-      {
-        hookBindings: PI_HOOK_BINDINGS.filter(
-          (binding) => binding.script === "implementer-no-markdown",
-        ),
-      },
     );
   }
   for (const role of ["scout", "implementer", "reviewer"] as const) {
@@ -151,7 +140,12 @@ function loadRuntime(
   const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
     .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
     .replace("export default function", "exports.default = function");
-  expect(PI_EXTENSION_SOURCE).toContain(PI_TRUST_SOURCE);
+  // The fail-closed trust precondition is embedded in the rendered extension.
+  expect(PI_EXTENSION_SOURCE).toContain("function assertTrustedPiParent");
+  expect(PI_EXTENSION_SOURCE).toContain("trusted = ctx.isProjectTrusted?.() === true;");
+  expect(PI_EXTENSION_SOURCE).toContain(
+    'throw new Error("Navori Pi subagent requires a trusted parent project");',
+  );
   runInNewContext(compiled, {
     exports,
     require: (id: string): unknown => {

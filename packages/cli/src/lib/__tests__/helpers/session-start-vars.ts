@@ -1,20 +1,26 @@
-import { interpolate } from "../../render/interpolate.ts";
-import type { NavoriConfig } from "../../config/config.ts";
-
 /**
- * Resolves the two `harness.sessionState`-driven placeholders of the SessionStart
- * hook exactly as the render does (#1579), so a test that installs the raw asset
- * by hand gets a parseable script. `sessionState` defaults to on (key absent).
+ * The two `harness.sessionState`-driven placeholders of the SessionStart hook, as the render
+ * resolves them (#1579), so a test that installs the raw asset by hand gets a parseable script.
+ * `sessionState` defaults to on (key absent). The values are the ones `render/interpolate.rs`
+ * substitutes (`navori.progressFiles`, `navori.compactSummaryTail`); the rendered hook is
+ * compared with the raw asset by the suites that use this.
+ *
+ * @param sessionState `harness.sessionState`; `false` turns the progress files off.
+ * @returns The resolved placeholder text.
  */
 export function sessionStartVars(sessionState?: boolean): {
   progressFiles: string;
   compactSummaryTail: string;
 } {
-  const config = (sessionState === undefined
-    ? {}
-    : { harness: { sessionState } }) as unknown as NavoriConfig;
-  return {
-    progressFiles: interpolate("{{navori.progressFiles}}", config),
-    compactSummaryTail: interpolate("{{navori.compactSummaryTail}}", config),
-  };
+  return sessionState === false
+    ? {
+        progressFiles: '""',
+        compactSummaryTail: ", con las decisiones y los bugs con causa raíz de esta sesión.",
+      }
+    : {
+        progressFiles:
+          '"progress/current.md" ".claude/progress/current.md" ".codex/progress/current.md"',
+        compactSummaryTail:
+          " y/o anota en progress/current.md las decisiones y los bugs con causa raíz de esta sesión.",
+      };
 }

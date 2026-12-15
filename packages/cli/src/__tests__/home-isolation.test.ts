@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { backupRoot } from "../lib/render/backup.ts";
 import {
   type HomeSnapshot,
   UNWATCHED_FINGERPRINT,
@@ -21,9 +20,8 @@ import {
  */
 describe("suite backup isolation (#404)", () => {
   it("resolves the backup store outside the real ~/.navori", () => {
-    const root = backupRoot();
-    expect(process.env.NAVORI_BACKUP_ROOT).toBeTruthy();
-    expect(root).toBe(process.env.NAVORI_BACKUP_ROOT);
+    const root = process.env.NAVORI_BACKUP_ROOT ?? "";
+    expect(root).toBeTruthy();
     expect(root.startsWith(join(homedir(), ".navori"))).toBe(false);
   });
 });

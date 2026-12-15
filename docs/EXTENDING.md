@@ -169,5 +169,5 @@ Ask four questions, in order and conversationally. There is usually a version of
 - [`DIRECTION.md`](./DIRECTION.md) — purpose, goals, non-goals, and invariants.
 - [`recipes/skill-authoring.md`](./recipes/skill-authoring.md) — the `SKILL.md` contract: frontmatter, types, limits, and triggers.
 - [`architecture.md`](./architecture.md) — how rendering works, the five layers, and managed blocks.
-- [`../packages/cli/src/engines/README.md`](../packages/cli/src/engines/README.md) — the sixth, most ambitious destination: **adding an engine**. It explains the `EngineAdapter` contract and spike checklist, designed to make a new provider cost one declarative table.
+- [`../crates/navori-core/src/render/mod.rs`](../crates/navori-core/src/render/mod.rs) — the sixth, most ambitious destination: **adding an engine**. It explains the `EngineAdapter` contract and spike checklist, designed to make a new provider cost one declarative table.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.md) — quality gate, mirror re-render, commits, and pull requests.

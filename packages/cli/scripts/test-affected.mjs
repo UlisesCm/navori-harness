@@ -21,28 +21,9 @@ const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO_ROOT = resolve(PACKAGE_ROOT, "..", "..");
 const CLI = "packages/cli";
 const TESTS_ROOT = `${CLI}/src/`;
-// Spec 0045 measured these dynamic hubs beyond the useful selector crossover.
-const DECLARED_HUBS = new Set([
-  `${TESTS_ROOT}lib/config/config.ts`,
-  `${TESTS_ROOT}engines/shared/permission-rules.ts`,
-]);
 
 /** Config, toolchain and lockfile changes can alter any test: run everything. */
 const FULL_SUITE_NAME = /^(vitest\..*|tsconfig.*\.json|package\.json|bun\.lockb?|bunfig\.toml)$/;
-
-/** Files whose content feeds `dist/` (mirrors ensure-dist.ts D2). */
-function isDistInput(path) {
-  if (path.startsWith(TESTS_ROOT)) return !path.split("/").includes("__tests__");
-  return (
-    path.startsWith("packages/core/") ||
-    path.startsWith("packages/plugins/") ||
-    [
-      `${CLI}/tsdown.config.ts`,
-      `${CLI}/scripts/copy-assets.mjs`,
-      `${CLI}/scripts/bundle-comments.ts`,
-    ].includes(path)
-  );
-}
 
 /**
  * Mirrors globToRegExp in src/lib/diagnose/receipt-ci.ts: `*` stays inside a segment, `**` crosses.
@@ -158,14 +139,6 @@ export function planAffected({
       related: [],
       tests: [],
     };
-  const hub = changes.find((c) => DECLARED_HUBS.has(c.path));
-  if (hub)
-    return {
-      full: true,
-      reason: `${hub.path} is a declared hub (spec 0045)`,
-      related: [],
-      tests: [],
-    };
 
   const related = new Set();
   const tests = new Set();
@@ -177,7 +150,6 @@ export function planAffected({
       if (!deleted && known.has(path)) tests.add(path);
       continue;
     }
-    if (isDistInput(path)) addAll(grep("dist/index.js"));
     if (path.startsWith("packages/core/core-assets/")) addAll(testFiles.filter(isRenderOrGolden));
     if (path.startsWith(TESTS_ROOT) && path.endsWith(".ts")) {
       if (deleted) {

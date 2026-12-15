@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
-import { buildClaudeSettings } from "../build-settings.ts";
-import { expandHookIncludes } from "../../../lib/render/hook-includes.ts";
-import { interpolate } from "../../../lib/render/interpolate.ts";
-import type { NavoriConfig } from "../../../lib/config/config.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
+import {
+  minimalConfig,
+  renderedHook,
+  renderHarness,
+} from "../../../__tests__/helpers/rust-render.ts";
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
 let repoTplMaster: RepoTemplate;
@@ -18,20 +19,8 @@ afterAll(() => {
   repoTplMaster.dispose();
 });
 
-const config = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-  sdd: { specsDir: "specs" },
-} as unknown as NavoriConfig;
-const asset = resolve(
-  import.meta.dirname,
-  "../../../../../core/core-assets/hooks/master-plan-context.sh",
-);
+const config = minimalConfig({ sdd: { specsDir: "specs" } });
+const withMasterPlan = { ...config, harness: { masterPlan: true } };
 const dirs: string[] = [];
 
 afterEach(() => {
@@ -44,7 +33,7 @@ function fixture(): { dir: string; script: string; bin: string } {
   const bin = join(dir, "bin");
   mkdirSync(bin);
   const script = join(dir, "hook.sh");
-  writeFileSync(script, interpolate(expandHookIncludes(readFileSync(asset, "utf8")), config));
+  writeFileSync(script, renderedHook(withMasterPlan, "master-plan-context.sh"));
   return { dir, script, bin };
 }
 
@@ -64,10 +53,8 @@ for (const shell of ["bash", "zsh"]) {
   describe(`master-plan SessionStart (${shell})`, () => {
     // Covers: R38, R39, R54
     it("registers only with the flag and emits a bounded status line", () => {
-      const off = JSON.stringify(buildClaudeSettings(config, []));
-      const on = JSON.stringify(
-        buildClaudeSettings({ ...config, harness: { masterPlan: true } } as NavoriConfig, []),
-      );
+      const off = renderHarness(config).read(".claude/settings.json");
+      const on = renderHarness(withMasterPlan).read(".claude/settings.json");
       expect(off).not.toContain("master-plan-context.sh");
       expect(on).toContain("master-plan-context.sh");
       const f = fixture();

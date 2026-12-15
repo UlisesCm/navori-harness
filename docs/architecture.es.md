@@ -76,9 +76,9 @@ flowchart TD
 
     click CORE "../packages/core/core-assets" "Core assets"
     click PRESET "../packages/core/core-assets/presets" "Presets"
-    click WS "../packages/cli/src/lib/workspace/workspace.ts" "Workspace defaults"
-    click PROJ "../packages/cli/src/lib/config/schema.ts" "Config schema (Zod)"
-    click ENGINE "../packages/cli/src/engines" "Engine adapters"
+    click WS "../crates/navori-cli/src/workspace.rs" "Workspace defaults"
+    click PROJ "../crates/navori-core/src/config.rs" "Config schema (serde)"
+    click ENGINE "../crates/navori-core/src/render" "Engine adapters"
 ```
 
 > Los **plugins** (engram / gh / acli / tgrep / codegraph / cognitive) se declaran
@@ -127,7 +127,7 @@ tiempos por step.
 ```mermaid
 flowchart TD
     CMD["navori render"]
-    READ["readConfig + Zod validate<br/>(single-pass)"]
+    READ["readConfig + serde validate<br/>(single-pass)"]
     ENG["renderClaudeEngine()"]
     P1["computeRenderPlan()<br/>CLAUDE.md (core+preset+plugins)"]
     P2["planSettings()<br/>.claude/settings.json"]
@@ -150,12 +150,12 @@ flowchart TD
     GATE -- "--apply" --> WRITE
 
     click CMD "../crates/navori-core/src/render/command.rs" "render command"
-    click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
-    click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
-    click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
-    click P2 "../packages/cli/src/engines/claude/build-settings.ts" "buildClaudeSettings"
-    click P3 "../packages/cli/src/engines/shared/render-managed-file.ts" "renderManagedFile"
-    click WRITE "../packages/cli/src/lib/primitives/atomic.ts" "writeFileAtomic"
+    click READ "../crates/navori-core/src/config.rs" "readConfig"
+    click ENG "../crates/navori-core/src/render/claude.rs" "Claude engine"
+    click P1 "../crates/navori-core/src/render/plan.rs" "computeRenderPlan"
+    click P2 "../crates/navori-core/src/render/claude_settings.rs" "buildClaudeSettings"
+    click P3 "../crates/navori-core/src/render/managed_file.rs" "renderManagedFile"
+    click WRITE "../crates/navori-core/src/atomic.rs" "writeFileAtomic"
 ```
 
 ## 3. Lifecycle de comandos — cómo lo usás
@@ -231,7 +231,7 @@ regeneración es idempotente y nunca pisa lo que está fuera de los markers.
   lo anula en `settings.json`/`.mcp.json`. No se rechaza el apply completo. Brecha aceptada: un
   asset que va A→B→A solo queda protegido si el CLI nuevo aplicó algún otro cambio real.
 - **Fuera de los markers** → tuyo, intocable. Ese es el moat: regeneración
-  idempotente sin destruir tu trabajo. Ver [marker.ts](../packages/cli/src/lib/render/marker.ts).
+  idempotente sin destruir tu trabajo. Ver [markers.rs](../crates/navori-core/src/markers.rs).
 
 ### Resolución de archivos completos en `sync`
 
@@ -271,7 +271,7 @@ contenido.
   comentario no lleva ninguna de las dos: salida manual, mover aparte y `navori render --apply`.
 
 Ver [sync.rs](../crates/navori-core/src/sync.rs) y
-[execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
+[commit.rs](../crates/navori-core/src/commit.rs).
 
 ## 6. Modos de permiso de Claude Code — tabla de referencia
 
@@ -342,12 +342,12 @@ Egreso de PII (#1445). La regla "nunca enviar datos personales del usuario a un 
 
 ## 7. Retiro de plugins
 
-Un plugin retirado (`RETIRED_PLUGINS`, en [lib/config/plugins.ts](../packages/cli/src/lib/config/plugins.ts)) ya no tiene manifiesto, así que nada puede re-renderizar sus scripts para comparar bytes. El veredicto sale del archivo mismo y de quién todavía puede llamarlo. La política vive en [engines/shared/retired-plugin-assets.ts](../packages/cli/src/engines/shared/retired-plugin-assets.ts) y la comparten tres sitios de borrado: el barrido de Claude, el de `.codex/scripts` y `render --prune`. Una ruta se borra solo si `retiredAssetKeepReason` devuelve `null`; si no, se conserva, el render avisa con la razón y `doctor` la reporta.
+Un plugin retirado (`RETIRED_PLUGINS`, en [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)) ya no tiene manifiesto, así que nada puede re-renderizar sus scripts para comparar bytes. El veredicto sale del archivo mismo y de quién todavía puede llamarlo. La política vive en [render/retirements.rs](../crates/navori-core/src/render/retirements.rs) y la comparten tres sitios de borrado: el barrido de Claude, el de `.codex/scripts` y `render --prune`. Una ruta se borra solo si `retiredAssetKeepReason` devuelve `null`; si no, se conserva, el render avisa con la razón y `doctor` la reporta.
 
 **Propiedad.** Se evalúa archivo por archivo (un directorio se recorre entero; un symlink en cualquier punto lo conserva). Un archivo es de navori si cumple una de tres:
 
 - marcador managed íntegro (hash verificado, no sellado por un navori más nuevo) y nada fuera del bloque managed;
-- sin marcador, pero contenido byte a byte igual al render previo a #637 (huella legacy, en [legacy-plugin-script-fingerprints.ts](../packages/cli/src/engines/shared/legacy-plugin-script-fingerprints.ts));
+- sin marcador, pero contenido byte a byte igual al render previo a #637 (huella legacy, en [render/plugin_scripts.rs](../crates/navori-core/src/render/plugin_scripts.rs));
 - sin marcador, y la entrada del registro declara `deleteForeign` (restos anteriores a los marcadores de script, que no están en la tabla de huellas).
 
 Un marcador íntegro con contenido fuera del bloque se conserva como `modified`.
@@ -358,9 +358,9 @@ Un marcador íntegro con contenido fuera del bloque se conserva como `modified`.
 - `settings-referenced`: un config con hooks que este render no reescribió (`settings.json` o `config.toml` omitido, o `.claude/settings.local.json`) nombra el script.
 - `hook-referenced`: una fuente de hooks nombra el script.
 
-El resto de razones de conservación (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) está en `KeepReason` de [lib/render/removable.ts](../packages/cli/src/lib/render/removable.ts). La mención se busca por subcadena del nombre base: es conservadora, así que un comentario que nombra el script también lo conserva.
+El resto de razones de conservación (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) está en `KeepReason` de [render/removable.rs](../crates/navori-core/src/render/removable.rs). La mención se busca por subcadena del nombre base: es conservadora, así que un comentario que nombra el script también lo conserva.
 
-**Fuentes de hooks leídas.** `readHookSources`, en [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts), se ejecuta de forma perezosa y una vez por render:
+**Fuentes de hooks leídas.** `read_hook_sources`, en [render/hook_sources.rs](../crates/navori-core/src/render/hook_sources.rs), se ejecuta de forma perezosa y una vez por render:
 
 - el directorio de hooks que git resuelve (respeta `core.hooksPath`, sin archivos `.sample`) y `.husky/**`;
 - configs de lefthook (`lefthook*` y `.lefthook/`, en la raíz y en `.config/`), `.pre-commit-config.yaml`, `.overcommit.yml`, `package.json`, `Makefile` y `.github/workflows/*.yml|yaml`;
@@ -370,22 +370,22 @@ El resto de razones de conservación (`foreign`, `newer`, `modified`, `ephemeral
 
 **Bloques retirados.** Los bloques y sub-bloques managed de plugins retirados se quitan de `CLAUDE.md` y de los archivos de skills, con guarda (#1273): un bloque editado a mano queda con estado `retired-kept`, y uno sellado por un navori más nuevo queda con `downgrade-skipped`. Ninguno cuenta como conflicto.
 
-**`doctor`.** `scanRetiredPluginLeftovers`, en [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts), reporta los ids retirados que el config aún declara, los scripts retirados en disco con su razón de conservación (o sin razón si el próximo `render --apply` los borra), los bloques retirados presentes y las referencias en fuentes de hooks, marcando `scriptMissing` cuando el script ya no existe. Son solo avisos: no entran en `computeHealthVerdict`, así que no cambian `ok`, el exit 2 ni `--strict`.
+**`doctor`.** `scanRetiredPluginLeftovers`, en [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs), reporta los ids retirados que el config aún declara, los scripts retirados en disco con su razón de conservación (o sin razón si el próximo `render --apply` los borra), los bloques retirados presentes y las referencias en fuentes de hooks, marcando `scriptMissing` cuando el script ya no existe. Son solo avisos: no entran en `computeHealthVerdict`, así que no cambian `ok`, el exit 2 ni `--strict`.
 
 ## Archivos clave
 
 | Pieza | Archivo |
 |---|---|
-| Config + schema (Zod) | [lib/config/schema.ts](../packages/cli/src/lib/config/schema.ts) · [lib/config/config.ts](../packages/cli/src/lib/config/config.ts) |
-| Plan de render (CLAUDE.md) | [lib/render-plan.ts](../packages/cli/src/lib/render/render-plan.ts) |
-| Markers managed (inject/diff/hash) | [lib/marker.ts](../packages/cli/src/lib/render/marker.ts) |
-| Engine Claude | [engines/claude/index.ts](../packages/cli/src/engines/claude/index.ts) |
-| Settings deep-merge | [engines/claude/build-settings.ts](../packages/cli/src/engines/claude/build-settings.ts) |
-| Render de agents/skills/hooks | [engines/shared/render-managed-file.ts](../packages/cli/src/engines/shared/render-managed-file.ts) |
-| Presets / Plugins | [lib/presets.ts](../packages/cli/src/lib/config/presets.ts) · [lib/plugins.ts](../packages/cli/src/lib/config/plugins.ts) |
-| Health-check (doctor/status) | [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts) |
-| Detección de stack | [lib/diagnose/detect.ts](../packages/cli/src/lib/diagnose/detect.ts) |
-| Comandos | [src/commands/](../packages/cli/src/commands) |
+| Config + schema (serde) | [config.rs](../crates/navori-core/src/config.rs) |
+| Plan de render (CLAUDE.md) | [render/plan.rs](../crates/navori-core/src/render/plan.rs) |
+| Markers managed (inject/diff/hash) | [markers.rs](../crates/navori-core/src/markers.rs) |
+| Engine Claude | [render/claude.rs](../crates/navori-core/src/render/claude.rs) |
+| Settings deep-merge | [render/claude_settings.rs](../crates/navori-core/src/render/claude_settings.rs) |
+| Render de agents/skills/hooks | [render/managed_file.rs](../crates/navori-core/src/render/managed_file.rs) |
+| Presets / Plugins | [render/presets.rs](../crates/navori-core/src/render/presets.rs) · [render/plugins.rs](../crates/navori-core/src/render/plugins.rs) |
+| Health-check (doctor/status) | [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs) |
+| Detección de stack | [diagnose/detect.rs](../crates/navori-core/src/diagnose/detect.rs) |
+| Comandos | [navori-cli/src/](../crates/navori-cli/src) |
 | Assets bundleados | [core-assets/](../packages/core/core-assets) · [plugins/](../packages/plugins) |
 
 > El plan de release que produjo v0.2 está en

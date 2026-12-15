@@ -9,14 +9,21 @@ exitOnHelp(
   "usage: node scripts/js/rust-oracle/plan-tables.mjs [--check]\n  (no flag)   rewrite crates/navori-core/tests/fixtures/plan_tables.json\n  --check     exit 1 when the committed table differs from a fresh one\n  -h, --help  print this text and exit",
 );
 
-const { classifyPath } = await import("../../../packages/cli/src/lib/diagnose/source-classify.ts");
-const { classify, declaredFlagsFromSignals, matchesCriticalPaths, normalizeRepoPath } = await import(
-  "../../../packages/cli/src/lib/plan/classify.ts"
+import { join as joinPath } from "node:path";
+import { pathToFileURL } from "node:url";
+import { prepare } from "../frozen-ts.mjs";
+
+// The TS answers come from the FROZEN TS of the pin (the checkout has no TS CLI of its own).
+const FROZEN_SRC = joinPath(prepare().root, "packages", "cli", "src");
+const frozen = (relative) => import(pathToFileURL(joinPath(FROZEN_SRC, relative)).href);
+const { classifyPath } = await frozen("lib/diagnose/source-classify.ts");
+const { classify, declaredFlagsFromSignals, matchesCriticalPaths, normalizeRepoPath } = await frozen(
+  "lib/plan/classify.ts",
 );
-const { parseExpected } = await import("../../../packages/cli/src/lib/plan/expected.ts");
-const { locateSpecDir } = await import("../../../packages/cli/src/lib/spec/locate.ts");
-const { parseTasks } = await import("../../../packages/cli/src/lib/spec/tasks.ts");
-const { NON_IMPLEMENTER_ROLES } = await import("../../../packages/cli/src/engines/shared/roster.ts");
+const { parseExpected } = await frozen("lib/plan/expected.ts");
+const { locateSpecDir } = await frozen("lib/spec/locate.ts");
+const { parseTasks } = await frozen("lib/spec/tasks.ts");
+const { NON_IMPLEMENTER_ROLES } = await frozen("engines/shared/roster.ts");
 
 /**
  * Spec 0059 T10: the TS answers for the pure plan helpers `plan gate` uses, written as a table the

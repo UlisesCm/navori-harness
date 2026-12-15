@@ -147,17 +147,14 @@ jobs:
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run oracle:rust
-      # A6 (spec 0059): the oracle left `navori-rust` built, and the working tree's `dist/` is built
-      # here for the Pi tree smoke; the Rust tree smoke is mandatory instead of skipped.
-      - run: bun run ensure-dist
+      # A6 (spec 0059): the oracle left `navori-rust` built; the Rust tree smoke is mandatory
+      # instead of skipped.
       - run: bun run vitest run src/__tests__/rust-oracle.test.ts src/engines/pi/__tests__/rust-tree.test.ts
         working-directory: packages/cli
         env:
           NAVORI_RUST_TREE: "1"
       - run: node scripts/js/rust-oracle/plan-tables.mjs --check
       - run: node scripts/js/rust-oracle/tools-tables.mjs --check
-      # The Pi asset derives from a bundle of the checkout's Pi adapter (scripts/pi-asset.tsdown.config.ts), not from the pin.
-      - run: NAVORI_TS_CLI= node scripts/js/gen-pi-extension-asset.mjs --check
 
   # R18 (spec 0062 T8): the post-cutover gate, timed on the CI runner, with its record kept.
   post-cutover:
@@ -183,7 +180,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-post-cutover-
       - run: bun install --frozen-lockfile
-      - run: bun run ensure-dist
       # The cargo tests import the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
       # prepared before check:post-cutover so its R18 timing does not include it. Cold: ~30 s.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -219,6 +215,9 @@ jobs:
           node-version-file: .nvmrc
       - run: rustup show active-toolchain
       - run: cargo test --locked -p navori-core --test manifest
+      # Release guards (spec 0062 D53): Cargo and packages/cli share one version, and packages/cli
+      # stays private so `npm publish` there cannot ship it as `navori`.
+      - run: node scripts/js/dist-assemble.mjs check-release
       # Declared divergences: post-pin commit, one Rust test each (a violation names the entry id).
       - run: node scripts/js/rust-oracle/divergences.mjs --check
       - name: Verify hashes and append-only unport history
