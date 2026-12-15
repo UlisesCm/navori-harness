@@ -892,9 +892,18 @@ if [ "$nv_owned_paths" != "-" ]; then
   navori_copy_dest_safe || nv_cd_rc=$?
   # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
   # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
-  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
-    nv_cd_rc=0
-    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  # Also when an interpreter heredoc is body-free (0081): extents confirmed, no shell, copy verb or `$`.
+  if [ "$nv_cd_rc" = 3 ] && [ "$live" != "$live_copy" ]; then
+    _hd_retry=""
+    if [ "$_hd_copy_retry" = 1 ]; then
+      _hd_retry="$live_copy"
+    elif _hd_body_free guard; then
+      _hd_retry="$_hd_bf_raw"
+    fi
+    if [ -n "$_hd_retry" ]; then
+      nv_cd_rc=0
+      live="$_hd_retry" navori_copy_dest_safe || nv_cd_rc=$?
+    fi
   fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.

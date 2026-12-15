@@ -75,6 +75,11 @@ navori_inert_skeleton() {
 #     `… && make build` sitting next to a prose heredoc back into a full scan —
 #     back into the exact false positive #462 exists to kill. Same class as the
 #     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
+#     ACCEPTED FRONTIER of the body-free retry (`_hd_body_free`, 0081): an interpreter
+#     (`perl`, `python`, `node`…) that spawns a shell through an OBFUSCATED name
+#     (`chr(115)+chr(104)`) on a file an inert body wrote, and backtick obfuscation
+#     inside such a file. A plain `sh`, `bash`, `eval`… anywhere in the command
+#     (quotes and backslashes dropped) keeps the body visible.
 #   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
 #     heredoc, so it can never be used to swallow the next real command. A line
 #     whose quotes do not pair up (`echo "a \" << EOF"`) counts as a NON-opener
@@ -211,6 +216,211 @@ else
 fi
 }
 
+# The normalized copy the tell reads (see the comment above its use in `navori_inert_live`).
+_hd_tell_text() {
+  printf '%s' "$1" | sed -E \
+    -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
+    -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+    -e "s/\\\\([A-Za-z])/ \1/g" \
+    -e "s/[(){}]/ /g" \
+    -e "s/'([^']*)'/\1/g" \
+    -e 's/"([^"]*)"/\1/g'
+}
+
+# BODY-FREE (0081). A narrower retry than the tell: `python3 - <<'EOF'` runs its body as PYTHON,
+# not shell, so an apostrophe in it must not make the whole command unreadable. Sets `_hd_bf` to
+# the elided skeleton and returns 0 only when ALL hold, else returns 1 and callers read `live`:
+#   1. the SHELL-only tell is false (`_hd_exec_shell`: shells, `source|eval|exec|xargs`, a
+#      substitution, a path or a variable in command position; no other interpreter);
+#   2. an independent left-to-right read of the raw command (`_hd_bf_scan`) finds every heredoc
+#      opener at top level with a QUOTED delimiter and agrees with the skeleton on what is kept;
+#   3. no token of the whole command (quotes and backslashes dropped) is a shell or loader, so
+#      `perl -e "system(qq(sh f))"` and `os.system("sh f")` keep their body visible;
+#   4. with `$1` = guard: the bodies hold no copy verb (or `git`) and no `$` indirection; a pure
+#      wrapper (`env`, `sudo`, `time`...) copies nothing without a verb or a `$`.
+# The scanner is a char loop, so it runs only on the retry paths that ask for it.
+_hd_body_free() {
+  _hd_bf=""
+  case "$cmd" in
+    *'<<'*) ;;
+    *) return 1 ;;
+  esac
+  _hd_bf_raw=""
+  _bf_out=$(LC_ALL=C; _hd_bf_scan "${1:-}")
+  if [ "${_bf_out%%"$_nl"*}" != 1 ]; then
+    return 1
+  fi
+  _bf_all="${_bf_out#*"$_nl"}${_nl}"
+  _bf_el=$(printf '%s' "$_bf_all" | sed -E \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
+    -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
+  if _hd_tell_text "$_bf_el" | grep -qE "$_hd_exec_shell"; then
+    return 1
+  fi
+  _hd_bf="$_bf_el"
+  _hd_bf_raw="$_bf_all"
+  return 0
+}
+
+# Prints 1 and then the kept-all text (every body elided) when conditions 2-4 of `_hd_body_free`
+# hold, 0 otherwise. Run in a subshell, C locale. The agreement check compares the kept lines plus
+# the bodies the skeleton keeps (an opener line naming a script file) with `_hd_raw`.
+_hd_bf_scan() {
+  _bf_tab=$'\t'
+  _bf_mode=t
+  _bf_inbody=0
+  _bf_delim=""
+  _bf_dash=0
+  _bf_open=0
+  _bf_total=0
+  _bf_k=""
+  _bf_ks=""
+  _bf_keep=0
+  _bf_bodies=""
+  while IFS= read -r _l; do
+    if [ "$_bf_inbody" = 1 ]; then
+      _bf_t="$_l"
+      if [ "$_bf_dash" = 1 ]; then
+        _bf_t="${_l#"${_l%%[!"$_bf_tab"]*}"}"
+      fi
+      if [ "$_bf_t" = "$_bf_delim" ]; then
+        _bf_inbody=0
+      else
+        _bf_bodies="${_bf_bodies}${_l}${_nl}"
+        if [ "$_bf_keep" = 1 ]; then _bf_ks="${_bf_ks}${_l}${_nl}"; fi
+      fi
+      continue
+    fi
+    _bf_total=$((_bf_total + ${#_l} + 1))
+    if [ "$_bf_total" -gt 8192 ]; then echo 0; return; fi
+    case "$_l" in
+      *'`'* | *'$('* | *'${'* | *'$['*) echo 0; return ;;
+    esac
+    _bf_k="${_bf_k}${_l}${_nl}"
+    _bf_ks="${_bf_ks}${_l}${_nl}"
+    _bf_pend=0
+    _i=0
+    _n=${#_l}
+    while [ "$_i" -lt "$_n" ]; do
+      _c="${_l:$_i:1}"
+      _d="${_l:$((_i + 1)):1}"
+      case "$_bf_mode" in
+        s | d | a)
+          if [ "$_c" = '<' ] && [ "$_d" = '<' ]; then echo 0; return; fi
+          if [ "$_c" = '\' ] && [ "$_bf_mode" != s ]; then
+            _i=$((_i + 2))
+            continue
+          fi
+          if { [ "$_bf_mode" = d ] && [ "$_c" = '"' ]; } || { [ "$_bf_mode" != d ] && [ "$_c" = "'" ]; }; then
+            _bf_mode=t
+          fi
+          ;;
+        *)
+          case "$_c" in
+            '\')
+              if [ $((_i + 1)) -ge "$_n" ] && [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+              _i=$((_i + 2))
+              continue
+              ;;
+            "'") _bf_mode=s ;;
+            '"') _bf_mode=d ;;
+            '$')
+              if [ "$_d" = "'" ]; then
+                _bf_mode=a
+                _i=$((_i + 1))
+              fi
+              ;;
+            '#')
+              _p=' '
+              if [ "$_i" -gt 0 ]; then _p="${_l:$((_i - 1)):1}"; fi
+              case "$_p" in
+                ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')')
+                  _i=$_n
+                  continue
+                  ;;
+              esac
+              ;;
+            '<')
+              if [ "$_d" = '<' ]; then
+                if [ "$_bf_pend" = 1 ]; then echo 0; return; fi
+                _j=$((_i + 2))
+                if [ "${_l:$_j:1}" = '<' ]; then echo 0; return; fi
+                _bf_dash=0
+                if [ "${_l:$_j:1}" = '-' ]; then
+                  _bf_dash=1
+                  _j=$((_j + 1))
+                fi
+                while [ "${_l:$_j:1}" = ' ' ] || [ "${_l:$_j:1}" = "$_bf_tab" ]; do
+                  _j=$((_j + 1))
+                done
+                _q="${_l:$_j:1}"
+                case "$_q" in
+                  "'" | '"' | '\') _j=$((_j + 1)) ;;
+                  *) echo 0; return ;;
+                esac
+                case "${_l:$_j:1}" in
+                  [A-Za-z_]) ;;
+                  *) echo 0; return ;;
+                esac
+                _w=""
+                while :; do
+                  _ch="${_l:$_j:1}"
+                  case "$_ch" in
+                    [A-Za-z0-9_]) _w="${_w}${_ch}"; _j=$((_j + 1)) ;;
+                    *) break ;;
+                  esac
+                done
+                if [ "$_q" != '\' ]; then
+                  if [ "${_l:$_j:1}" != "$_q" ]; then echo 0; return; fi
+                  _j=$((_j + 1))
+                fi
+                case "${_l:$_j:1}" in
+                  '' | ' ' | "$_bf_tab" | ';' | '&' | '|' | '(' | ')' | '<' | '>') ;;
+                  *) echo 0; return ;;
+                esac
+                _bf_pend=1
+                _bf_delim="$_w"
+                _bf_open=$((_bf_open + 1))
+                _i=$_j
+                continue
+              fi
+              ;;
+          esac
+          ;;
+      esac
+      _i=$((_i + 1))
+    done
+    if [ "$_bf_pend" = 1 ]; then
+      if [ "$_bf_mode" != t ]; then echo 0; return; fi
+      _bf_inbody=1
+      _bf_keep=0
+      if printf '%s' "$_l" \
+        | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+        _bf_keep=1
+      fi
+    fi
+  done <<< "$cmd"
+  if [ "$_bf_mode" != t ] || [ "$_bf_open" = 0 ]; then echo 0; return; fi
+  while [ "${_bf_k%"$_nl"}" != "$_bf_k" ]; do _bf_k="${_bf_k%"$_nl"}"; done
+  _bf_k="${_bf_k}${_nl}"
+  while [ "${_bf_ks%"$_nl"}" != "$_bf_ks" ]; do _bf_ks="${_bf_ks%"$_nl"}"; done
+  _bf_ks="${_bf_ks}${_nl}"
+  if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
+  if printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n' \
+    | grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs'; then
+    echo 0; return
+  fi
+  if [ "${1:-}" = guard ]; then
+    _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
+    if printf '%s' "$_bf_j" | grep -qE "\\\$[A-Za-z_{('\"]"; then echo 0; return; fi
+    if printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=' '\n' \
+      | grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs'; then
+      echo 0; return
+    fi
+  fi
+  printf '1\n%s' "$_bf_k"
+}
+
 navori_inert_live() {
 # A `$(…)`/backtick substitution outside single quotes RUNS: `git commit -m
 # "$(rm -rf ~)"` is an invocation wearing a message's clothes. This check must
@@ -263,6 +473,8 @@ _hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
 _hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
 _hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
 _hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
+# The runners that read TEXT as shell, for `_hd_body_free` (0081): no interpreter of another language.
+_hd_run_shell="${_hd_run}|__navori_subst__"
 _hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
 # Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
 _hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
@@ -273,6 +485,7 @@ _hd_exec="${_hd_exec}(${_hd_pre})*"
 # Why catching the plain form is safe: a variable in command position is never a
 # legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
 # stays complete — which is what the denylist trade-off rests on (#462).
+_hd_exec_shell="${_hd_exec}((${_hd_run_shell})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
 # The tell reads a NORMALIZED copy, never the raw skeleton: `_hd_exec` anchors on
 # `^`/`;&|`, so any wrapper between the boundary and the interpreter used to hide
@@ -289,13 +502,7 @@ _hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Z
 # over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
 # the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
 _hd_tell=0
-if printf '%s' "$skeleton" | sed -E \
-  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
-  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
-  -e "s/\\\\([A-Za-z])/ \1/g" \
-  -e "s/[(){}]/ /g" \
-  -e "s/'([^']*)'/\1/g" \
-  -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+if _hd_tell_text "$skeleton" | grep -qE "$_hd_exec"; then
   _hd_tell=1
 fi
 if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
