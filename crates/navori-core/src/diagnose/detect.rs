@@ -1715,6 +1715,18 @@ mod tests {
         Ok(())
     }
 
+    // Covers: R73
+    #[test]
+    fn invalid_package_json_reads_as_no_manifest() -> Result<(), Unmodeled> {
+        let root = temp("broken-manifest");
+        write(&root, "package.json", "{ not json");
+        assert_eq!(read_package_json(&root)?, None);
+        let project = detect_scan(&root, &no_git(), &[])?;
+        assert_eq!(project.framework, None);
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    }
+
     // Covers: R73, R76
     #[test]
     fn git_remote_names_an_unnamed_package() -> Result<(), Unmodeled> {
