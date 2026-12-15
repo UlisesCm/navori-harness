@@ -791,21 +791,21 @@ fn empty_user_sections() -> Result<(), String> {
             .hits(&["emptySections"]),
         case("es-codex-dir-ignored-without-codex", json!({}))
             .file(".agents/skills/b/SKILL.md", skill("b", "\n# H\n")),
-        // Delegations: a skills root that is a file (the TS crashes), non-UTF-8 names, and an id
-        // `localeCompare` is not modelled for.
+        // Delegations: a skills root that is a file (the TS crashes), non-UTF-8 names, and and a
+        // non-UTF-8 name (an id with non-ASCII text is ordered, not declined).
         case("es-root-is-a-file-delegates", json!({}))
             .file(".claude/skills", "not a dir")
             .delegates(&["emptySections"]),
         case("es-non-utf8-name-delegates", json!({}))
             .raw(b".claude/skills/\xff/SKILL.md", b"x")
             .delegates(&["emptySections", "artifacts", "flatSkills"]),
-        case("es-non-ascii-id-delegates", json!({}))
+        case("es-non-ascii-id", json!({}))
             .file(
                 ".claude/skills/\u{f1}and\u{fa}/SKILL.md",
                 skill("n", "\n# H\n"),
             )
             .file(".claude/skills/z/SKILL.md", skill("z", "\n# H\n"))
-            .delegates(&["emptySections"]),
+            .hits(&["emptySections"]),
     ])
 }
 
@@ -901,9 +901,9 @@ fn triggerless_local_skills() -> Result<(), String> {
                 b"---\ndescription: \xff\n---\n",
             )
             .delegates(&["triggerless", "emptySections", "artifacts"]),
-        case("tl-non-ascii-id-delegates", skills(&["\u{f1}and\u{fa}"]))
+        case("tl-non-ascii-id", skills(&["\u{f1}and\u{fa}"]))
             .file(".claude/skills/\u{f1}and\u{fa}/SKILL.md", local_skill("x"))
-            .delegates(&["triggerless"]),
+            .hits(&["triggerless"]),
     ])
 }
 
@@ -1180,10 +1180,10 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
         case("st-non-utf8-delegates", json!({}))
             .raw(b"\xff/.claude/x.md", b"x")
             .delegates(&["stale"]),
-        case("st-non-ascii-path-delegates", json!({}))
+        case("st-non-ascii-path", json!({}))
             .file("\u{f1}/.claude/x.md", "x")
             .file("z/.claude/x.md", "x")
-            .delegates(&["stale"]),
+            .hits(&["stale"]),
         case("wf-no-monorepo", json!({})),
         case(
             "wf-full-without-workspaces",
@@ -1246,10 +1246,10 @@ fn flat_skills() -> Result<(), String> {
         case("fs-non-utf8-delegates", json!({}))
             .raw(b".claude/skills/\xff.md", b"x")
             .delegates(&["flatSkills", "emptySections", "artifacts"]),
-        case("fs-non-ascii-name-delegates", json!({}))
+        case("fs-non-ascii-name", json!({}))
             .file(".claude/skills/\u{f1}.md", "x")
             .file(".claude/skills/z.md", "x")
-            .delegates(&["flatSkills"]),
+            .hits(&["flatSkills"]),
     ])
 }
 
