@@ -823,14 +823,14 @@ fn conflicts_sort_by_id() -> Result<(), String> {
             .home(".claude/skills/other/.claude-plugin/plugin.json", PLUGIN)
             .home(".claude/skills/other/agents/Beta.md", MINE)
             .hits(&["foreign"]),
-        // Ids outside printable ASCII are ordered by ICU: the port declines the comparison...
+        // Ids outside printable ASCII are ordered by the root-collation approximation...
         case("non-ascii-pair", json!({}))
             .repo(".claude/agents/ñandú.md", MANAGED)
             .repo(".claude/agents/b.md", MANAGED)
             .home(".claude/agents/ñandú.md", MINE)
             .home(".claude/agents/b.md", MINE)
-            .delegates(&["foreign"]),
-        // ...but never needs to compare a single conflict.
+            .hits(&["foreign"]),
+        // ...and a single conflict never needs a comparison.
         case("non-ascii-single", json!({}))
             .repo(".claude/agents/ñandú.md", MANAGED)
             .home(".claude/agents/ñandú.md", MINE)
