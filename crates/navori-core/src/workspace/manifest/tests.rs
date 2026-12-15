@@ -247,7 +247,7 @@ fn write_creates_the_tree_and_the_file_is_0644() {
     let mut manifest = Manifest::new("bonum");
     manifest.tickets_dir = "a/b".to_owned();
     manifest.repos.push(Repo::new("api", "/work/api"));
-    let path = write(&mut RealFs::default(), &root, &manifest).expect("written");
+    let path = write(&mut RealFs::unscoped("test"), &root, &manifest).expect("written");
     assert_eq!(path, root.join("bonum/workspace.json"));
     assert!(root.join("bonum/a/b").is_dir());
     let mode = fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
@@ -268,12 +268,12 @@ fn an_invalid_manifest_writes_and_creates_nothing() {
     let root = temp.0.join("ws");
     let mut manifest = Manifest::new("ok");
     manifest.repos.push(Repo::new("Bad", "/p"));
-    let result = write(&mut RealFs::default(), &root, &manifest);
+    let result = write(&mut RealFs::unscoped("test"), &root, &manifest);
     assert!(matches!(result, Err(ManifestError::Invalid { .. })));
     assert!(!root.exists());
     let mut manifest = Manifest::new("ok");
     manifest.tickets_dir = "../up".to_owned();
-    assert!(write(&mut RealFs::default(), &root, &manifest).is_err());
+    assert!(write(&mut RealFs::unscoped("test"), &root, &manifest).is_err());
     assert!(!root.exists());
 }
 
@@ -327,10 +327,10 @@ fn a_failed_write_keeps_the_previous_manifest_intact() {
     let temp = Temp::new("atomic");
     let root = temp.0.join("ws");
     let mut manifest = Manifest::new("w");
-    write(&mut RealFs::default(), &root, &manifest).expect("first write");
+    write(&mut RealFs::unscoped("test"), &root, &manifest).expect("first write");
     let before = fs::read(root.join("w/workspace.json")).expect("read");
     manifest.repos.push(Repo::new("api", "/p"));
-    let result = write(&mut FailRename(RealFs::default()), &root, &manifest);
+    let result = write(&mut FailRename(RealFs::unscoped("test")), &root, &manifest);
     assert!(matches!(result, Err(ManifestError::Io(_))), "{result:?}");
     assert_eq!(
         fs::read(root.join("w/workspace.json")).expect("read"),

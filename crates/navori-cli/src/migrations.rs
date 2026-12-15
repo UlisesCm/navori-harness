@@ -388,10 +388,23 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
     {
         return Some(clack.out);
     }
-    let mut fs = RealFs::default();
+    // The destination is the repository: a restore never writes through a link out of it.
+    let mut fs = match RealFs::repo_at(&cwd) {
+        Ok(fs) => fs,
+        Err(error) => {
+            clack.out.stderr = format!("navori-rust: cannot restore: {error}\n");
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
     for (rel, dest, parent) in &dests {
-        if fs.mkdir_all(parent).is_err() || fs.copy(&dir.join(rel), dest).is_err() {
-            clack.out.stderr = format!("navori-rust: cannot restore {rel}\n");
+        let restored = fs
+            .mkdir_all(parent)
+            .and_then(|()| fs.copy(&dir.join(rel), dest));
+        if let Err(error) = restored {
+            let why = navori_core::contain::refusal_of(&error)
+                .map_or_else(String::new, |r| format!(": {r}"));
+            clack.out.stderr = format!("navori-rust: cannot restore {rel}{why}\n");
             clack.out.code = 1;
             return Some(clack.out);
         }

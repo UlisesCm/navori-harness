@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::process::Env;
 use navori_core::render::context::Lang;
 use navori_core::workspace::dominio::{self, Entry, Status};
@@ -515,8 +515,8 @@ fn require_workspace(env: &Env, workspace: &str) -> Result<(), Stop> {
 }
 
 /// The directories `mkdirSync(dir, { recursive: true })` creates and the index write.
-fn write_index(dir: &Path, index: &Path, content: &str) -> Result<(), Stop> {
-    let mut fs = RealFs::default();
+fn write_index(env: &Env, dir: &Path, index: &Path, content: &str) -> Result<(), Stop> {
+    let mut fs = registry::store_fs(env)?;
     navori_core::fs::Fs::mkdir_all(&mut fs, dir).map_err(|_| Stop::Delegate("mkdir failed"))?;
     write_file_atomic(&mut fs, index, content).map_err(|_| Stop::Delegate("index write failed"))
 }
@@ -582,9 +582,9 @@ fn command(
             };
             let shown = utf8(&dir)?;
             match &content {
-                Some(text) => write_index(&dir, &index, text)?,
+                Some(text) => write_index(env, &dir, &index, text)?,
                 None => {
-                    let mut fs = RealFs::default();
+                    let mut fs = registry::store_fs(env)?;
                     navori_core::fs::Fs::mkdir_all(&mut fs, &dir)
                         .map_err(|_| Stop::Delegate("mkdir failed"))?;
                 }
@@ -651,6 +651,7 @@ fn command(
             let index = dir.join(INDEX_NAME);
             let shown = utf8(&index)?;
             write_index(
+                env,
                 &dir,
                 &index,
                 &dominio_store::build_index(&ws, &entries, lang),

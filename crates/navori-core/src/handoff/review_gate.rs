@@ -10,9 +10,7 @@
 //! is this call's own file, nothing else was written, so it is removed and the TS reserves it
 //! again. After the chain has run, every refusal is native.
 
-use crate::fs_write::OpenWrite as _;
-use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::io;
 use std::path::Path;
 
 use super::native_actor::env_var;
@@ -22,7 +20,7 @@ use super::review_evidence::{
     EvidenceOptions, IdentityFields, Stamp, current_identity_full, neutral_advance_of,
     parse_evidence, read_stamp, review_gate_check, same_identity, sha256, uuid,
 };
-use crate::fs::{Fs as _, RealFs, Syscall, node_message};
+use crate::fs::{Fs as _, Syscall, node_message};
 use crate::gate::run::{GateDone, GateKind, GateOutcome, GateRun, run_gate};
 use crate::js_json::{JsObject, JsValue};
 use crate::lockfile::LockOptions;
@@ -200,18 +198,14 @@ fn thrown(refusal: &Refusal) -> Reviewed {
 /// `ensureStateDirectory(root)` and the exclusive reservation of the run; `Err` is the message
 /// Node throws.
 fn reserve(ready: &Ready) -> Result<(), String> {
-    let mut fs = RealFs::default();
+    let mut fs = crate::state_files::state_fs(&ready.root)?;
     for dir in &ready.mkdirs {
         fs.mkdir_all(Path::new(dir))
             .map_err(|e| node_message(&e, Syscall::Mkdir, Path::new(dir), None))?;
     }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open_write(&ready.path)
-        .map(drop)
-        .map_err(|e| node_message(&e, Syscall::Open, Path::new(&ready.path), None))
+    let open = |e: io::Error| node_message(&e, Syscall::Open, Path::new(&ready.path), None);
+    let file = fs.create_new(Path::new(&ready.path), 0o644).map_err(open)?;
+    fs.close(file).map_err(open)
 }
 
 /// The `ReviewGate` record, keys in the order `runReviewGate` writes them.
@@ -279,7 +273,9 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
         GateOutcome::Done(done) => done,
         GateOutcome::Delegate(_) => {
             // Nothing but the empty reservation exists: take it back so the TS can reserve it.
-            let _ = crate::fs_write::remove_file(&ready.path);
+            if let Ok(mut fs) = crate::state_files::state_fs(&ready.root) {
+                let _ = fs.remove(Path::new(&ready.path), false);
+            }
             return Reviewed::Delegate;
         }
     };
@@ -320,11 +316,9 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     let Some(content) = record.stringify(None) else {
         return say("review gate unavailable");
     };
-    if let Err(message) = write_state_file(
-        &mut RealFs::default(),
-        &ready.record,
-        &format!("{content}\n"),
-    ) {
+    let written = crate::state_files::state_fs(&ready.root)
+        .and_then(|mut fs| write_state_file(&mut fs, &ready.record, &format!("{content}\n")));
+    if let Err(message) = written {
         return say(&message);
     }
     // The TS re-verifies what it just wrote and refuses with the failed check's message. A

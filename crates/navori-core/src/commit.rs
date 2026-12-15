@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use jiff::Zoned;
 
 use crate::backup::{BackupStore, MAX_TOTAL_BYTES, RETENTION_DAYS, purge_old_backups};
+use crate::contain;
 use crate::fs::{Fs, FsError, Syscall, node_message, write_file_atomic};
 use crate::i18n;
 use crate::render::collect::PendingWrite;
@@ -72,7 +73,8 @@ fn removal_status() -> &'static str {
 /// # Errors
 /// [`CommitError`] where the TS throws.
 pub fn commit_writes(
-    fs: &mut dyn Fs,
+    repo: &mut dyn Fs,
+    store: &mut dyn Fs,
     backups: &mut BackupStore,
     pending: &mut [PendingWrite],
     removals: &[PendingRemoval],
@@ -82,10 +84,26 @@ pub fn commit_writes(
     let mut backup_path = None;
     let mut real_writes = 0;
     if (!pending.is_empty() || !removals.is_empty()) && !input.dry_run {
+        // Defence in depth: a batch that would write through a link stops before its backup. The
+        // per-syscall check in the filesystem stays the guarantee. Best-effort removals are not
+        // part of it: a refused one is skipped like any failed best-effort removal.
+        let writes = pending
+            .iter()
+            .map(|w| (cwd.join(&w.rel_path), contain::Kind::Write));
+        let hard_removals = removals
+            .iter()
+            .filter(|_| !input.removals_best_effort)
+            .map(|r| (cwd.join(&r.rel_path), contain::Kind::Remove));
+        if let Err(message) = contain::preflight(repo, writes.chain(hard_removals), input.lang) {
+            return Err(CommitError::Write {
+                message,
+                backup_path: None,
+            });
+        }
         let mut targets: Vec<String> = Vec::new();
         let existing = pending
             .iter()
-            .filter(|w| cwd.join(&w.rel_path).exists())
+            .filter(|w| std::fs::symlink_metadata(cwd.join(&w.rel_path)).is_ok())
             .map(|w| w.rel_path.clone());
         for target in existing.chain(removals.iter().map(|r| r.rel_path.clone())) {
             if !targets.contains(&target) {
@@ -104,7 +122,7 @@ pub fn commit_writes(
                 }
             }
             let handle = backups
-                .create(fs, cwd, &targets, &exclude, input.now)
+                .create(store, cwd, &targets, &exclude, input.now)
                 .map_err(CommitError::Backup)?;
             if !handle.files.is_empty() {
                 if let Ok(root) = backups.root.clone() {
@@ -114,7 +132,7 @@ pub fn commit_writes(
                     )]
                     let now_ms = input.now.timestamp().as_millisecond() as f64;
                     purge_old_backups(
-                        fs,
+                        store,
                         &root,
                         now_ms,
                         RETENTION_DAYS,
@@ -136,15 +154,15 @@ pub fn commit_writes(
                 let path = cwd.join(&item.rel_path);
                 current.clone_from(&path);
                 if let Some(parent) = path.parent() {
-                    fs.mkdir_all(parent).map_err(|e| FsError {
+                    repo.mkdir_all(parent).map_err(|e| FsError {
                         message: node_message(&e, Syscall::Mkdir, parent, None),
                     })?;
                 }
-                write_file_atomic(fs, &path, &item.content)?;
+                write_file_atomic(repo, &path, &item.content)?;
                 real_writes += 1;
                 if item.chmod_exec {
                     // Best effort on filesystems without executable bits.
-                    let _ = fs.chmod(&path, 0o755);
+                    let _ = repo.chmod(&path, 0o755);
                 }
                 completed.push(item.rel_path.clone());
             }
@@ -152,7 +170,7 @@ pub fn commit_writes(
                 for removal in removals {
                     let path = cwd.join(&removal.rel_path);
                     current.clone_from(&path);
-                    fs.remove(&path, removal.recursive).map_err(|e| FsError {
+                    repo.remove(&path, removal.recursive).map_err(|e| FsError {
                         message: node_message(&e, Syscall::Rm, &path, None),
                     })?;
                     real_writes += 1;
@@ -199,7 +217,7 @@ pub fn commit_writes(
         if input.removals_best_effort {
             for removal in removals {
                 // Best effort: a read-only scripts dir shouldn't crash the render.
-                if fs
+                if repo
                     .remove(&cwd.join(&removal.rel_path), removal.recursive)
                     .is_ok()
                 {

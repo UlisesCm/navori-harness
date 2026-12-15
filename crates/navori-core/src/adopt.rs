@@ -218,6 +218,7 @@ pub fn plan_adoption(cwd: &str, target: &str, version: &str) -> Result<AdoptPlan
 /// [`FsError`] with Node's message for the call that throws.
 pub fn apply_adoption(
     fs: &mut dyn Fs,
+    store: &mut dyn Fs,
     backups: &mut BackupStore,
     cwd: &Path,
     path: &Path,
@@ -225,7 +226,7 @@ pub fn apply_adoption(
     content: &str,
     now: &Zoned,
 ) -> Result<PathBuf, FsError> {
-    let handle = backups.create(fs, cwd, &[rel_path.to_owned()], &[], now)?;
+    let handle = backups.create(store, cwd, &[rel_path.to_owned()], &[], now)?;
     let error = |e: &std::io::Error| FsError {
         message: node_message(e, Syscall::Open, path, None),
     };

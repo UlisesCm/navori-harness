@@ -24,6 +24,7 @@ use std::process::ExitCode;
 use navori_core::backup::{BackupStore, backup_root, local_now};
 use navori_core::config;
 use navori_core::conflict_markers;
+use navori_core::contain::RepoRoot;
 use navori_core::diagnose::detect::{DetectedProject, QualityGate, detect_project};
 use navori_core::diagnose::doctor_local::{is_placeholder_name, known_plugin_ids};
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -153,11 +154,10 @@ pub(crate) fn gather(args: &InitArgs) -> Prepared {
     };
 
     // The legacy workspace migration the TS runs at the same point; idempotent.
-    let mut fs = RealFs::default();
-    let migrated = match &args.workspace {
+    let migrated = registry::store_fs(&env).and_then(|mut fs| match &args.workspace {
         Some(name) => registry::migrate_legacy(&mut fs, &env, name),
         None => registry::migrate_legacy_all(&mut fs, &env),
-    };
+    });
     if migrated.is_err() {
         return Prepared::Delegate;
     }
@@ -670,8 +670,7 @@ fn render_now(
     let mut backups = BackupStore::new(backup_root(), std::process::id());
     let applied = apply_render(cwd, &config, &render_options(), &mut backups);
     report_render(out, applied, &g.cwd_text);
-    let mut fs = RealFs::default();
-    if let Some(say) = prettier_ignore_step(&mut fs, &mut backups, cwd, &state.engines, lang) {
+    if let Some(say) = prettier_ignore_step(&mut backups, cwd, &state.engines, lang) {
         out.say(&say);
     }
     Ok(())
@@ -708,8 +707,7 @@ fn offer_hook(ask: &mut dyn Ask, out: &mut Sink<'_>, g: &Gathered, lang: Lang) -
     if !wanted {
         return Ok(());
     }
-    let mut fs = RealFs::default();
-    match hook_step(&mut fs, path, rel, lang) {
+    match hook_step(&g.args.cwd, path, rel, lang) {
         Ok(say) => out.say(&say),
         Err(message) => return Err(Halt::Error(message)),
     }
@@ -1063,7 +1061,9 @@ fn wizard(g: &Gathered, ask: &mut dyn Ask, out: &mut Sink<'_>) -> Flow<()> {
         return Err(Halt::Error(tr.config_does_not_validate().to_owned()));
     };
     let config_path = args.cwd.join("navori.config.json");
-    let mut fs = RealFs::default();
+    let mut fs = RepoRoot::new(&args.cwd)
+        .map(|repo| RealFs::repo(&repo))
+        .map_err(|error| Halt::Error(format!("{}: {error}", args.cwd.display())))?;
     write_file_atomic(&mut fs, &config_path, &config_text)
         .map_err(|error| Halt::Error(error.message))?;
     out.say(&Say::Success(

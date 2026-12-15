@@ -87,7 +87,7 @@ impl World {
     }
 
     fn run_asking(&self, cwd: &Path, mut ask: Scripted, argv: &[&str]) -> (Output, Scripted) {
-        let mut fs = RealFs::default();
+        let mut fs = RealFs::unscoped("test");
         let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
         let out = run_argv(&mut self.ctx(cwd, &mut ask, &mut fs), &argv);
         (out, ask)
@@ -319,7 +319,7 @@ fn without_home_every_command_ends_with_a_native_error() {
         vec!["workspace", "add-repo", "a", "--name", "r", "--path", "."],
     ] {
         let mut ask = Scripted::default();
-        let mut fs = RealFs::default();
+        let mut fs = RealFs::unscoped("test");
         let mut ctx = w.ctx(&w.base, &mut ask, &mut fs);
         ctx.home = None;
         let argv: Vec<String> = argv.iter().map(|a| (*a).to_owned()).collect();
@@ -995,7 +995,7 @@ fn an_expired_lock_is_taken_over_and_a_held_one_names_its_file() {
 
     fs::write(&lock, "1\n").expect("fresh lock");
     let mut ask = Scripted::default();
-    let mut fs_ = RealFs::default();
+    let mut fs_ = RealFs::unscoped("test");
     let mut ctx = w.ctx(&api, &mut ask, &mut fs_);
     ctx.lock = LockOptions {
         timeout: Duration::from_millis(150),

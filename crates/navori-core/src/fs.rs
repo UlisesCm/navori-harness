@@ -189,12 +189,6 @@ pub struct RealFs {
     next: FileId,
 }
 
-impl Default for RealFs {
-    fn default() -> Self {
-        Self::unscoped("default")
-    }
-}
-
 impl RealFs {
     fn with(scope: Scope) -> Self {
         Self {
@@ -208,6 +202,14 @@ impl RealFs {
     #[must_use]
     pub fn repo(root: &RepoRoot) -> Self {
         Self::with(Scope::Repo(root.clone()))
+    }
+
+    /// [`RealFs::repo`] for the repository at `path`, canonicalized once.
+    ///
+    /// # Errors
+    /// `path` cannot be canonicalized (the check fails closed).
+    pub fn repo_at(path: &Path) -> io::Result<Self> {
+        RepoRoot::new(path).map(|root| Self::repo(&root))
     }
 
     /// Mutations inside a dedicated store outside every repository.

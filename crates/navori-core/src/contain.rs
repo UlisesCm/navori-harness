@@ -337,6 +337,33 @@ pub fn admit(scope: &Scope, path: &Path, kind: Kind) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// Admits every target under `fs` before anything is touched. Every refused path gets one line
+/// (deduplicated) and the whole report ends with a single hint, so a run that would write
+/// through a link stops before its first backup or write.
+///
+/// # Errors
+/// The report: one line per refused path, then the hint.
+pub fn preflight(
+    fs: &dyn crate::fs::Fs,
+    targets: impl IntoIterator<Item = (PathBuf, Kind)>,
+    lang: Lang,
+) -> Result<(), String> {
+    let mut lines: Vec<String> = Vec::new();
+    for (path, kind) in targets {
+        if let Err(error) = fs.admit(&path, kind) {
+            let line = refusal_of(&error).map_or_else(|| error.to_string(), |r| r.message(lang));
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
+    if lines.is_empty() {
+        return Ok(());
+    }
+    lines.push(crate::i18n::containment_hint(lang).to_owned());
+    Err(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test assertions")]

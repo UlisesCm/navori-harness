@@ -7,17 +7,66 @@
     reason = "test fixtures mutate the filesystem directly"
 )]
 
+use std::cell::RefCell;
 use std::error::Error;
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use navori_core::contain::Kind as AdmitKind;
 use navori_core::fs::fault::{FaultFs, Kind};
-use navori_core::fs::{Op, RealFs, write_file_atomic};
+use navori_core::fs::{FileId, Fs, Op, RealFs, write_file_atomic};
 
 type TestResult = Result<(), Box<dyn Error>>;
+
+/// One fault-injecting filesystem seen as both the repository's and the store's, so a single
+/// trace (and a single fault counter) covers the backup and the writes, as before the split.
+struct Shared<'a>(&'a RefCell<FaultFs<RealFs>>);
+
+impl Fs for Shared<'_> {
+    fn admit(&self, path: &Path, kind: AdmitKind) -> io::Result<()> {
+        self.0.borrow().admit(path, kind)
+    }
+    fn create(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+        self.0.borrow_mut().create(path, mode)
+    }
+    fn create_new(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+        self.0.borrow_mut().create_new(path, mode)
+    }
+    fn write(&mut self, file: FileId, bytes: &[u8]) -> io::Result<()> {
+        self.0.borrow_mut().write(file, bytes)
+    }
+    fn fsync(&mut self, file: FileId) -> io::Result<()> {
+        self.0.borrow_mut().fsync(file)
+    }
+    fn close(&mut self, file: FileId) -> io::Result<()> {
+        self.0.borrow_mut().close(file)
+    }
+    fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.0.borrow_mut().rename(from, to)
+    }
+    fn remove(&mut self, path: &Path, recursive: bool) -> io::Result<()> {
+        self.0.borrow_mut().remove(path, recursive)
+    }
+    fn mkdir_all(&mut self, path: &Path) -> io::Result<()> {
+        self.0.borrow_mut().mkdir_all(path)
+    }
+    fn copy(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+        self.0.borrow_mut().copy(from, to)
+    }
+    fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
+        self.0.borrow_mut().chmod(path, mode)
+    }
+    fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.0.borrow_mut().append(path, bytes)
+    }
+    fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()> {
+        self.0.borrow_mut().remove_empty_dir(path)
+    }
+}
 
 /// Set in the child run of [`umask_child`]: the directory it writes into.
 const CHILD_DIR: &str = "NAVORI_FS_TEST_CHILD_DIR";
@@ -105,7 +154,7 @@ fn node_write(dest: &Path, content: &str, umask: &str) -> Result<String, Box<dyn
 
 /// The Rust side of [`node_write`], on [`RealFs`].
 fn rust_write(dest: &Path, content: &str) -> String {
-    match write_file_atomic(&mut RealFs::default(), dest, content) {
+    match write_file_atomic(&mut RealFs::unscoped("test"), dest, content) {
         Ok(()) => "ok".to_owned(),
         Err(error) => error.message,
     }
@@ -151,7 +200,7 @@ fn umask_child() -> TestResult {
     };
     for name in ["new", "existing"] {
         let dest = dir.join(name);
-        let mut fs = FaultFs::new(RealFs::default(), None);
+        let mut fs = FaultFs::new(RealFs::unscoped("test"), None);
         write_file_atomic(&mut fs, &dest, "body\n").map_err(|e| e.message)?;
         let kinds: Vec<Kind> = fs.trace.iter().map(Kind::of).collect();
         if kinds
@@ -262,7 +311,7 @@ fn an_injected_failure_at_any_step_keeps_the_original_and_removes_the_temporary(
         (Kind::Rename, "EIO: i/o error, rename '<tmp>' -> '<dest>'"),
     ] {
         fs::write(&dest, "original\n")?;
-        let mut fs = FaultFs::new(RealFs::default(), Some((kind, 0, EIO)));
+        let mut fs = FaultFs::new(RealFs::unscoped("test"), Some((kind, 0, EIO)));
         let Err(error) = write_file_atomic(&mut fs, &dest, "replacement\n") else {
             return Err(format!("{kind:?}: no failure").into());
         };
@@ -363,8 +412,8 @@ fn backup_names_use_the_local_time_node_reads_from_tz() -> TestResult {
     Ok(())
 }
 
-/// A repo with nested files, a symlink to a file and one to a directory (both followed by
-/// `statSync`), a dangling link, an excluded subtree and a mode to keep.
+/// A repo with nested files, an excluded subtree and a mode to keep. Links are left out on
+/// purpose: the Rust copy skips them where the TS followed them (divergence `path-containment`).
 fn backup_fixture(repo: &Path) -> TestResult {
     fs::create_dir_all(repo.join("dir/sub"))?;
     fs::create_dir_all(repo.join(".claude/worktrees/w"))?;
@@ -374,9 +423,6 @@ fn backup_fixture(repo: &Path) -> TestResult {
     fs::write(repo.join("dir/sub/c.txt"), "c\n")?;
     fs::write(repo.join(".claude/settings.json"), "{}\n")?;
     fs::write(repo.join(".claude/worktrees/w/big"), "x\n")?;
-    std::os::unix::fs::symlink("../a.txt", repo.join("dir/link-file"))?;
-    std::os::unix::fs::symlink("sub", repo.join("dir/link-dir"))?;
-    std::os::unix::fs::symlink("nowhere", repo.join("broken"))?;
     Ok(())
 }
 
@@ -435,7 +481,7 @@ fn a_backup_copies_what_create_backup_copies() -> TestResult {
     let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
     let now = navori_core::backup::local_now();
     let handle = store
-        .create(&mut RealFs::default(), &repo, &paths, &exclude, &now)
+        .create(&mut RealFs::unscoped("test"), &repo, &paths, &exclude, &now)
         .map_err(|e| e.message)?;
     let name = handle
         .path
@@ -452,7 +498,7 @@ fn a_backup_copies_what_create_backup_copies() -> TestResult {
     assert_eq!(tree(&handle.path)?, tree(&node_dir)?);
     // A second backup in the same process takes the next sequence number.
     let again = store
-        .create(&mut RealFs::default(), &repo, &[], &exclude, &now)
+        .create(&mut RealFs::unscoped("test"), &repo, &[], &exclude, &now)
         .map_err(|e| e.message)?;
     assert!(again.path.to_string_lossy().ends_with("-p4242-1"));
     assert_eq!(again.files, Vec::<String>::new());
@@ -546,7 +592,7 @@ fn purge_drops_30_day_old_backups_then_oldest_first_down_to_the_cap() -> TestRes
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as f64;
     let pruned = navori_core::backup::purge_old_backups(
-        &mut RealFs::default(),
+        &mut RealFs::unscoped("test"),
         &rust,
         now_ms,
         navori_core::backup::RETENTION_DAYS,
@@ -585,7 +631,7 @@ fn purge_drops_30_day_old_backups_then_oldest_first_down_to_the_cap() -> TestRes
     );
     // A missing store is not an error.
     let missing = navori_core::backup::purge_old_backups(
-        &mut RealFs::default(),
+        &mut RealFs::unscoped("test"),
         &root.0.join("absent"),
         now_ms,
         30.0,
@@ -728,7 +774,7 @@ fn rust_commit(
         })
         .collect();
     let last = |w: &PendingWrite| w.rel_path == "CLAUDE.md";
-    let mut fs = FaultFs::new(RealFs::default(), None);
+    let fs = RefCell::new(FaultFs::new(RealFs::unscoped("test"), None));
     let mut store = BackupStore::new(Ok(store.to_path_buf()), 1);
     let now = navori_core::backup::local_now();
     let input = CommitInput {
@@ -741,7 +787,14 @@ fn rust_commit(
         lang,
         now: &now,
     };
-    let line = match commit_writes(&mut fs, &mut store, &mut pending, &removals, &input) {
+    let line = match commit_writes(
+        &mut Shared(&fs),
+        &mut Shared(&fs),
+        &mut store,
+        &mut pending,
+        &removals,
+        &input,
+    ) {
         Ok(done) => {
             let written: Vec<String> = done
                 .written
@@ -763,7 +816,7 @@ fn rust_commit(
         ),
         Err(CommitError::Backup(error)) => return Err(error.message.into()),
     };
-    Ok((line, fs.trace))
+    Ok((line, fs.into_inner().trace))
 }
 
 /// The only backup directory under `store`.
@@ -823,11 +876,12 @@ fn the_backup_of_a_file_precedes_its_first_rename_or_remove_and_no_destruction_n
         status: InjectStatus::Created,
         chmod_exec: false,
     }];
-    let mut fs = FaultFs::new(RealFs::default(), None);
+    let fs = RefCell::new(FaultFs::new(RealFs::unscoped("test"), None));
     let store = root.0.join("fresh-store");
     let now = navori_core::backup::local_now();
     let done = commit_writes(
-        &mut fs,
+        &mut Shared(&fs),
+        &mut Shared(&fs),
         &mut BackupStore::new(Ok(store.clone()), 1),
         &mut pending,
         &[],
@@ -846,7 +900,12 @@ fn the_backup_of_a_file_precedes_its_first_rename_or_remove_and_no_destruction_n
     assert_eq!(done.backup_path, None);
     assert_eq!(done.real_writes, 1);
     assert!(!store.exists());
-    assert!(!fs.trace.iter().any(|o| matches!(o, Op::Copy { .. })));
+    assert!(
+        !fs.borrow()
+            .trace
+            .iter()
+            .any(|o| matches!(o, Op::Copy { .. }))
+    );
     Ok(())
 }
 
@@ -920,11 +979,15 @@ fn injected_failures_after_the_backup_keep_every_unwritten_original() -> TestRes
             })
             .collect();
         let last = |w: &PendingWrite| w.rel_path == "CLAUDE.md";
-        let mut fs = FaultFs::new(RealFs::default(), Some((kind, nth, EIO)));
+        let fs = RefCell::new(FaultFs::new(
+            RealFs::unscoped("test"),
+            Some((kind, nth, EIO)),
+        ));
         let store = root.0.join("store");
         let now = navori_core::backup::local_now();
         let result = commit_writes(
-            &mut fs,
+            &mut Shared(&fs),
+            &mut Shared(&fs),
             &mut BackupStore::new(Ok(store.clone()), 1),
             &mut pending,
             &[],

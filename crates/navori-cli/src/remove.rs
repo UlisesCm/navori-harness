@@ -15,11 +15,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord};
 use navori_core::conflict_markers;
 use navori_core::diagnose::health::render_refuses_workspaces;
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::i18n;
 use navori_core::manifest::Command;
 use navori_core::remove::{declared, disable, prune};
@@ -280,12 +280,18 @@ fn execute(
         }
     }
 
-    let mut fs = RealFs::default();
+    let mut backups = BackupStore::new(host.root.clone(), std::process::id());
     let fail = |mut o: Output, message: &str| {
         o.stderr.push_str(message);
         o.stderr.push('\n');
         o.code = 1;
         Ok(o)
+    };
+    // The repository and the backup store are separate roles; a refused store stops the command
+    // before any write.
+    let (mut fs, mut store_fs) = match repo_and_store_fs(&args.cwd, &backups) {
+        Ok(pair) => pair,
+        Err(error) => return fail(o, &error.message),
     };
     // Phase 1: disabled, then the render that strips the plugin's artifacts.
     if let Err(error) = write_file_atomic(&mut fs, &config_path, &disabled_text) {
@@ -296,13 +302,8 @@ fn execute(
     if let Some(home) = host.home.as_deref() {
         refresh_registry_name(home, &args.cwd, &disabled);
     }
-    let mut backups = BackupStore::new(host.root.clone(), std::process::id());
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut backups,
-        now: &now,
-    };
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
     match run_render(
         &view,
         &disabled,
