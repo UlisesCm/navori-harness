@@ -27,6 +27,8 @@ const RM_QUOTE: &str = r#"["']?"#;
 const MANAGED_DIR: &str =
     r"\.claude/(agents|skills|hooks)|\.agents/skills|\.codex/(agents|hooks)|\.cursor/rules";
 const MANAGED_PI: &str = r"|\.pi/extensions/navori\.ts|\.pi/navori\.json|\.pi/navori/[^[:space:];&|]+|\.pi/agents/(scout|implementer|reviewer|scribe|auditor|architect|publisher)\.md";
+/// What may follow a managed target: a blank, end of input, or an operator glued to it (#2064).
+const MANAGED_END: &str = r"([[:space:];&|)<>`]|$)";
 const MANAGED_REWRITE: &str = "shell rewrite of a navori-managed file \u{2014} edit the source asset and run 'navori render --apply' (or 'navori sync'); a direct write invalidates the block hash and freezes it. If the target is outside this project (e.g. a scratchpad), write it with '>' or 'tee' and an absolute path instead";
 
 const UNPARSED_QUOTING: &str = "could not parse the quoting of this command, so it cannot rule out a write to a navori-managed file. To write a file (handoff, notes) use the Write/Edit tool; for a managed file, edit its source asset and run navori render --apply";
@@ -57,11 +59,18 @@ fn managed_path(pi: bool) -> String {
     )
 }
 
+/// The bare (rule 6) redirect target: `managed`, `./managed`, or either inside balanced quotes.
+fn bare_target(managed: &str) -> String {
+    format!(r#"((\./)?{managed}|"(\./)?{managed}"|'(\./)?{managed}')"#)
+}
+
 /// Rule 6: `>`/`>|` redirects over `scan`, `sed -i` and `tee` over segments, case-insensitive.
 /// Each pattern compiles on its own first use: a command that cannot match one never pays for it.
 struct Managed {
     locale: Locale,
     path: String,
+    /// The bare redirect target, also inside balanced quotes (never an unbalanced one).
+    bare: String,
     redirect: Lazy<Regex>,
     sed: Lazy<Regex>,
     tee: Lazy<Regex>,
@@ -72,6 +81,7 @@ impl Managed {
         Self {
             locale,
             path: managed_path(pi),
+            bare: bare_target(&managed_path(pi)),
             redirect: OnceLock::new(),
             sed: OnceLock::new(),
             tee: OnceLock::new(),
@@ -81,8 +91,8 @@ impl Managed {
     fn redirect(&self) -> Result<&Regex, String> {
         lazy(&self.redirect, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*(\./)?{}([[:space:]]|$)",
-                self.path
+                r"(?i)(^|[^>])>\|?[[:space:]]*{}{MANAGED_END}",
+                self.bare
             ))
         })
     }
@@ -99,7 +109,7 @@ impl Managed {
     fn tee(&self) -> Result<&Regex, String> {
         lazy(&self.tee, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{}([[:space:]]|$)",
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{}{MANAGED_END}",
                 self.path
             ))
         })
@@ -789,7 +799,7 @@ pub(super) fn evaluate(
         };
         if scan_has_redirect {
             let redirect = compile(format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}([[:space:]]|$)"
+                r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}{MANAGED_END}"
             ))?;
             if any_line(scan_6b, &redirect) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
@@ -797,7 +807,7 @@ pub(super) fn evaluate(
         }
         if has_tee {
             let tee = compile(format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}([[:space:]]|$)"
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}{MANAGED_END}"
             ))?;
             if any(segments_6b, &tee) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
