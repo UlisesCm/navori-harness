@@ -22,10 +22,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config};
 use navori_core::conflict_markers;
-use navori_core::fs::RealFs;
 use navori_core::i18n;
 use navori_core::manifest::Command;
 use navori_core::render::collect::DiskView;
@@ -319,14 +318,18 @@ fn execute(
     let colors = host.colors && !args.flags.json;
     let lang = config.lang();
     let clack = Clack::from_env();
-    let mut fs = RealFs::default();
     let mut backups = BackupStore::new(host.root.clone(), std::process::id());
-    let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut backups,
-        now: &now,
+    // The repository and the backup store are separate roles; a refused store stops the command
+    // before any write.
+    let (mut fs, mut store_fs) = match repo_and_store_fs(&args.cwd, &backups) {
+        Ok(pair) => pair,
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "{}", error.message);
+            return Err(Outcome::Exit(ExitCode::FAILURE));
+        }
     };
+    let now = local_now();
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
     let view = DiskView(&args.cwd);
     // Printed once, before the first byte of stdout of a run that stays native.
     let mut warnings: String = config.warnings.iter().map(|w| format!("{w}\n")).collect();
@@ -416,6 +419,7 @@ mod tests {
     #![allow(clippy::expect_used, reason = "test assertions")]
     use super::*;
     use crate::prompt::Scripted;
+    use navori_core::fs::RealFs;
     use navori_core::render::command::{RenderOptions, run_render};
     use navori_core::render::monorepo::WorkspaceMode;
 
@@ -496,14 +500,11 @@ mod tests {
             let bytes = config.to_owned();
             std::fs::write(repo.join("navori.config.json"), &bytes).expect("config");
             let config = config::read(bytes.as_bytes()).expect("read");
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
+            let mut store_fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_render(
                 &DiskView(&repo),
                 &config,

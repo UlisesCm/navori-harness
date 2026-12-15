@@ -21,6 +21,7 @@ use super::flight_rules::{Class, FlightRules};
 use super::github::{Check, CheckState, PrState, PrSummary};
 use super::merge::{ReceiptState, ReviewState, Worktree};
 use crate::atomic;
+use crate::contain::Scope;
 use crate::lockfile::LockOptions;
 
 /// Name of the lease inside the repo's store directory.
@@ -204,8 +205,12 @@ impl std::error::Error for LeaseError {}
 fn write_lease(dir: &Path, lease: &Lease) -> Result<(), LeaseError> {
     let text = serde_json::to_string_pretty(&lease.to_json())
         .map_err(|error| LeaseError::Store(error.to_string()))?;
-    atomic::write_file_atomic(&dir.join(LEASE_FILE), format!("{text}\n").as_bytes())
-        .map_err(|error| LeaseError::Store(format!("cannot write the director lease: {error}")))
+    atomic::write_file_atomic(
+        &Scope::Unscoped("git common dir director state"),
+        &dir.join(LEASE_FILE),
+        format!("{text}\n").as_bytes(),
+    )
+    .map_err(|error| LeaseError::Store(format!("cannot write the director lease: {error}")))
 }
 
 fn store_error(error: &DecisionError) -> LeaseError {
@@ -582,6 +587,7 @@ fn write_item(dir: &Path, item: &QueueItem) -> Result<(), QueueError> {
     let text = serde_json::to_string_pretty(&item.to_json())
         .map_err(|error| QueueError::Store(error.to_string()))?;
     atomic::write_file_atomic(
+        &Scope::Unscoped("git common dir director state"),
         &dir.join(QUEUE_DIR).join(format!("{}.json", item.id)),
         format!("{text}\n").as_bytes(),
     )

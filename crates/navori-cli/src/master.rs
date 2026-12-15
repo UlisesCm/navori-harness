@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use navori_core::backup::{BackupStore, backup_root};
+use navori_core::contain::{RepoRoot, Scope};
 use navori_core::js_json::{self, JsValue, number_to_js};
 use navori_core::masterplan::Result;
 use navori_core::masterplan::accept::{Recorded, VerdictOptions, record_verdicts};
@@ -747,7 +748,7 @@ enum Flag {
 /// `enableFlag(configPath)`: sets `harness.masterPlan` with a raw JSON round trip, only when the
 /// file is in the canonical shape `writeConfig` produces; a hand-formatted file stays
 /// byte-identical.
-fn enable_flag(path: &Path) -> std::result::Result<Flag, ()> {
+fn enable_flag(scope: &Scope, path: &Path) -> std::result::Result<Flag, ()> {
     let bytes = std::fs::read(path).map_err(|_| ())?;
     let text = String::from_utf8(bytes).map_err(|_| ())?;
     let Some(JsValue::Object(raw)) = js_json::parse(&text) else {
@@ -769,7 +770,8 @@ fn enable_flag(path: &Path) -> std::result::Result<Flag, ()> {
     let mut next = raw;
     next.insert("harness", JsValue::Object(harness));
     let out = JsValue::Object(next).stringify(Some(2)).ok_or(())?;
-    navori_core::atomic::write_file_atomic(path, format!("{out}\n").as_bytes()).map_err(|_| ())?;
+    navori_core::atomic::write_file_atomic(scope, path, format!("{out}\n").as_bytes())
+        .map_err(|_| ())?;
     Ok(Flag::Set)
 }
 
@@ -815,6 +817,10 @@ fn v1_refused(name: &str) -> Ran {
 /// config.
 fn init(args: &Parsed, cwd: &Path) -> Ran {
     let config_path = cwd.join("navori.config.json");
+    let Ok(root) = RepoRoot::new(cwd) else {
+        return fail("no puedo resolver el repositorio");
+    };
+    let scope = Scope::Repo(root);
     let default_lang = Lang::resolve(None);
     let config = read_config(cwd).ok();
     let specs = config
@@ -871,15 +877,17 @@ fn init(args: &Parsed, cwd: &Path) -> Ran {
             .replace("{{slug}}", &slug)
             .replace("{{target}}", &branch_base(&config.data));
         if let Some(parent) = file.parent()
-            && navori_core::fs_write::create_dir_all(parent).is_err()
+            && navori_core::fs_write::scoped(&scope)
+                .create_dir_all(parent)
+                .is_err()
         {
             return fail(&format!("no puedo crear {}", parent.display()));
         }
-        if navori_core::atomic::write_file_atomic(&file, body.as_bytes()).is_err() {
+        if navori_core::atomic::write_file_atomic(&scope, &file, body.as_bytes()).is_err() {
             return fail(&format!("no puedo escribir {rel}"));
         }
     }
-    let flag = match enable_flag(&config_path) {
+    let flag = match enable_flag(&scope, &config_path) {
         Ok(Flag::NonCanonical) => {
             return fail(&text::init_flag_edit(
                 lang,
@@ -965,6 +973,10 @@ fn migrate(args: &Parsed, cwd: &Path) -> Ran {
         }
     };
     let config_path = cwd.join("navori.config.json");
+    let Ok(root) = RepoRoot::new(cwd) else {
+        return fail("no puedo resolver el repositorio");
+    };
+    let scope = Scope::Repo(root);
     let Ok(config) = read_config(cwd) else {
         return fail(&text::init_no_config(
             Lang::resolve(None),
@@ -1014,16 +1026,18 @@ fn migrate(args: &Parsed, cwd: &Path) -> Ran {
         Err(_) => false,
     };
     // C5: the flag first; a config that cannot take it stops here, before PLAN.md exists.
-    let Ok(flag) = enable_flag(&config_path) else {
+    let Ok(flag) = enable_flag(&scope, &config_path) else {
         return fail(&text::init_no_config(lang, &config_path.to_string_lossy()));
     };
     if !resume {
         if let Some(parent) = file.parent()
-            && navori_core::fs_write::create_dir_all(parent).is_err()
+            && navori_core::fs_write::scoped(&scope)
+                .create_dir_all(parent)
+                .is_err()
         {
             return fail(&format!("no puedo crear {}", parent.display()));
         }
-        if navori_core::atomic::write_file_atomic(&file, built.text.as_bytes()).is_err() {
+        if navori_core::atomic::write_file_atomic(&scope, &file, built.text.as_bytes()).is_err() {
             return fail(&format!("no puedo escribir {rel}"));
         }
     }

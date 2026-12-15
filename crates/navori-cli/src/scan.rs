@@ -530,7 +530,14 @@ fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask, tty: (bool, bool)) -> Option<Ou
     let written = write_config(&data).ok()?;
     // Asked: the 2 of the first read were printed before the question, the final read adds 1.
     push_warnings(&mut clack.out, &config, if asked { 1 } else { 3 });
-    let mut fs = RealFs::default();
+    let mut fs = match RealFs::repo_at(Path::new(cwd)) {
+        Ok(fs) => fs,
+        Err(error) => {
+            clack.out.stderr.push_str(&format!("Error: {error}\n"));
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
     // The only boundary after an attempted effect: the write is an atomic rename, so a failure
     // leaves the config intact. The TS has already printed the summary and then dies with the
     // error (a stack trace on stderr, exit 1): the summary stays and stderr carries the message.

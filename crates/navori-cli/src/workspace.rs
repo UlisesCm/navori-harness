@@ -392,9 +392,13 @@ pub fn answer(args: &[OsString]) -> ExitCode {
         return fail_output("El manifest de comandos nativos no declara 'render'.").emit();
     };
     let mut ask = Terminal;
-    let mut fs = RealFs::default();
+    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    // Everything `ctx.fs` writes lives under the workspace registry: a store of its own.
+    let Ok(mut fs) = registry::store_fs(&env) else {
+        return fail_output("No puedo preparar el registro de workspaces.").emit();
+    };
     let mut ctx = Ctx {
-        env: std::env::vars_os().collect(),
+        env,
         backups: backup_root(),
         render,
         home,
@@ -961,7 +965,10 @@ fn link(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), Strin
     }
 
     if let Some(config_text) = config_text {
-        write_file_atomic(ctx.fs, &config_path, &config_text)
+        // The repository's own config: a repository write, not a registry one.
+        let mut repo_fs = RealFs::repo_at(Path::new(&cwd))
+            .map_err(|e| text::io_failed(&path_text(&config_path), &e.to_string()))?;
+        write_file_atomic(&mut repo_fs, &config_path, &config_text)
             .map_err(|e| text::io_failed(&path_text(&config_path), &e.message))?;
         clack.log(Symbol::Success, &tl.config_set(&name));
     } else if let (Some(_), Some(declared)) = (&explicit, &config_workspace)

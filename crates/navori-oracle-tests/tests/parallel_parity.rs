@@ -289,7 +289,11 @@ fn step(dir: &Path, home: &Path, s: &Step, run: &str) -> Result<Value, TestCaseE
             status,
             run_id,
             writes,
-        } => match parallel::apply(&mut navori_core::fs::RealFs::default(), &root, &writes) {
+        } => match parallel::apply(
+            &mut navori_core::fs::RealFs::unscoped("test"),
+            &root,
+            &writes,
+        ) {
             Ok(()) => json!({ "status": status, "runId": run_id }),
             Err(message) => json!({ "status": "error", "message": message }),
         },

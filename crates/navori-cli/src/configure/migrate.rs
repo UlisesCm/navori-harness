@@ -24,10 +24,10 @@ use std::ffi::OsString;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::write_config;
 use navori_core::config_migrate::{Decision, Migration, migrate_retired_config_keys};
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::i18n::{self, BACKUP_LABEL, Configure};
 use navori_core::js_json::{self, JsObject, JsValue};
 use navori_core::manifest::Command;
@@ -184,10 +184,11 @@ fn write_plan(
     store: &mut BackupStore,
 ) -> Result<PathBuf, String> {
     let at = plan.config_path.display();
-    let mut fs = RealFs::default();
+    let (mut fs, mut store_fs) =
+        repo_and_store_fs(root, store).map_err(|error| format!("{at}: {}", error.message))?;
     let backup = store
         .create(
-            &mut fs,
+            &mut store_fs,
             root,
             &["navori.config.json".to_owned()],
             &[],

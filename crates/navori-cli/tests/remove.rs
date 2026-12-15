@@ -355,3 +355,55 @@ fn remove_still_delegates_a_monorepo_render_declines() -> TestResult {
     assert_eq!(before, fixture.state()?, "wrote something");
     Ok(())
 }
+
+/// `remove` never deletes through a managed directory that is a link to outside the repo: the
+/// files there stay, the link stays, and the run does not report success.
+#[test]
+fn remove_containment_never_deletes_through_a_linked_dir() -> TestResult {
+    let fixture = Fixture::rendered("contain-linked")?;
+    let outside = fixture
+        .repo
+        .parent()
+        .ok_or("no parent")?
+        .join("outside-scripts");
+    fs::rename(fixture.repo.join(".claude/scripts"), &outside)?;
+    std::os::unix::fs::symlink(&outside, fixture.repo.join(".claude/scripts"))?;
+    let before = snapshot(&outside)?;
+    assert!(!before.is_empty(), "the rendered scripts moved outside");
+    let out = fixture.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
+    assert_eq!(
+        before,
+        snapshot(&outside)?,
+        "nothing outside was removed: {out:?}"
+    );
+    assert!(
+        fs::symlink_metadata(fixture.repo.join(".claude/scripts"))?.is_symlink(),
+        "the link stays"
+    );
+    assert!(!fixture.marker.exists());
+    Ok(())
+}
+
+/// A removal that would write through a dangling link at a destination is refused too.
+#[test]
+fn remove_containment_refuses_a_dangling_leaf_link() -> TestResult {
+    let fixture = Fixture::rendered("contain-dangling")?;
+    let hook = fs::read_dir(fixture.repo.join(".claude/hooks"))?
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_file())
+        .ok_or("no rendered hook")?
+        .path();
+    let missing = fixture
+        .repo
+        .parent()
+        .ok_or("no parent")?
+        .join("missing-target");
+    fs::remove_file(&hook)?;
+    std::os::unix::fs::symlink(&missing, &hook)?;
+    let out = fixture.run(&["remove", "tgrep", "--yes"], &[("NO_COLOR", "1")])?;
+    assert!(
+        !missing.exists(),
+        "nothing was created behind the link: {out:?}"
+    );
+    Ok(())
+}
