@@ -24,6 +24,7 @@ use super::{
     identity, known_reds_of_base, sha256_hex, store_root,
 };
 use crate::atomic;
+use crate::contain::Scope;
 
 /// File name inside the repo's store directory.
 pub const CONSENT_FILE: &str = "consent.json";
@@ -493,7 +494,11 @@ impl Prepared {
         let target = dir.join(CONSENT_FILE);
         let text =
             serde_json::to_string_pretty(&consent.to_json()).map_err(std::io::Error::other)?;
-        atomic::write_file_atomic(&target, format!("{text}\n").as_bytes())?;
+        atomic::write_file_atomic(
+            &Scope::Unscoped("per-user autonomy consent"),
+            &target,
+            format!("{text}\n").as_bytes(),
+        )?;
         Ok(target)
     }
 }

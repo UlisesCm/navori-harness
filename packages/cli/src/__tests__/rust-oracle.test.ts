@@ -992,8 +992,9 @@ describe("rust oracle", () => {
         if (!existsSync(configPath)) continue;
         // The fixtures of the `spec`, `master`, `handoff` and `gate` (`gate-symlink`) commands exist to exercise those
         // commands: they carry a config because every command reads one, not to cover `render`.
-        // `pi-symlink-*` exist only for the `render` refusal of a symlinked Pi parent.
-        if (/^(spec|master|chk|handoff|gate|pi-symlink)-/.test(fixture)) continue;
+        // `pi-symlink-*` exist only for the `render` refusal of a symlinked Pi parent;
+        // `containment-*` only for the `render --apply` refusal of a link at a destination.
+        if (/^(spec|master|chk|handoff|gate|pi-symlink|containment)-/.test(fixture)) continue;
         const config = JSON.parse(readFileSync(configPath, "utf8")) as {
           engines?: string[];
           language?: string;

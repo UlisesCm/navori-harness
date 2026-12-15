@@ -53,7 +53,9 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
     };
     // `listWorkspaces()` moves a legacy `<name>.json` into its directory before it lists; a failing
     // move makes the TS throw, which the command swallows (nothing printed).
-    let moved = match registry::migrate_legacy_all(&mut navori_core::fs::RealFs::default(), &env) {
+    let moved = match registry::store_fs(&env)
+        .and_then(|mut fs| registry::migrate_legacy_all(&mut fs, &env))
+    {
         Ok(()) => true,
         Err(Stop::Throw) => false,
         Err(Stop::Delegate(_)) => return None,

@@ -530,7 +530,7 @@ mod tests {
         write(&dir, ".cursor/keep/mine.md", "x");
         std::fs::create_dir_all(dir.join(".cursor/empty")).expect("mkdir");
         let roots = vec![".codex".to_owned(), ".cursor".to_owned()];
-        remove_empty_dirs(&mut RealFs::default(), &dir, &roots).expect("sweep");
+        remove_empty_dirs(&mut RealFs::unscoped("test"), &dir, &roots).expect("sweep");
         assert!(!dir.join(".codex").exists());
         assert!(!dir.join(".cursor/empty").exists());
         assert!(dir.join(".cursor/keep/mine.md").exists());
@@ -542,7 +542,8 @@ mod tests {
         let dir = fixture("sweep-link");
         std::fs::create_dir_all(dir.join("outside/empty")).expect("mkdir");
         std::os::unix::fs::symlink(dir.join("outside"), dir.join(".codex")).expect("link");
-        remove_empty_dirs(&mut RealFs::default(), &dir, &[".codex".to_owned()]).expect("sweep");
+        remove_empty_dirs(&mut RealFs::unscoped("test"), &dir, &[".codex".to_owned()])
+            .expect("sweep");
         assert!(dir.join("outside/empty").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

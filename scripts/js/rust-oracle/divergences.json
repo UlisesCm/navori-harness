@@ -809,5 +809,21 @@
       "crates/navori-cli/tests/plan_classify_approval.rs::floor_level_two_is_approved_by_the_user_and_names_the_floors"
     ],
     "rustOnly": true
+  },
+  {
+    "id": "path-containment",
+    "ref": "#2105",
+    "introducedBy": "01512986305e4284f830d9a65a181469450aec8e",
+    "reason": "navori refuses a write whose destination is a symbolic link or whose path resolves outside the repository, and a snapshot skips links instead of following them; the pinned TS replaced or followed them.",
+    "kind": "cli",
+    "cases": {
+      "containment:dangling-leaf-apply": "sha256:6531f6a66586c1a2695e341339ba35e314424550b07d2845cc553bdffefe8312",
+      "containment:dangling-leaf-apply-json": "sha256:68592c033f954ba5d1f0b68d91fabd8c83361c210a5cfcc9be632600daa6063d"
+    },
+    "rustTests": [
+      "crates/navori-cli/tests/render.rs::render_apply_containment_refuses_a_dangling_leaf_link",
+      "crates/navori-core/tests/containment.rs::commit_containment_dangling_leaf_refuses_the_whole_batch",
+      "crates/navori-core/src/init/tests.rs::migrate_containment_snapshot_skips_nested_links"
+    ]
   }
 ]

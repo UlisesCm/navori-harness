@@ -29,8 +29,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::commit::{CommitInput, commit_writes};
+use crate::commit::{CommitError, CommitInput, commit_writes};
 use crate::config::{Config, HarnessRecord, effective_config, record_harness_version};
+use crate::contain::{self, Kind};
 use crate::diff::format_line_diff;
 use crate::fs::write_file_atomic;
 use crate::i18n;
@@ -45,7 +46,7 @@ use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
 use crate::render::command::{
     Apply, RenderError, RenderOptions, TargetPlan, TargetScope, WorkspaceTarget,
     append_codex_trust_hints_at, commit_target, decide_engine_skills, plan_target,
-    workspace_target,
+    push_target_mutations, workspace_target,
 };
 use crate::render::context::Lang;
 use crate::render::monorepo::{
@@ -1064,6 +1065,31 @@ fn commit_all(
         files_error: None,
         stderr: String::new(),
     };
+    // Containment preflight over every target (answered files, engines, the config record): one
+    // refused path stops the sync before its first backup or write.
+    let mut mutations: Vec<(PathBuf, Kind)> = Vec::new();
+    for (conflict, write) in &files {
+        if let Some(target) = run.targets.iter().find(|t| t.label == conflict.label) {
+            mutations.push((target.cwd.join(&write.rel_path), Kind::Write));
+        }
+    }
+    for (target, plan) in run.targets.iter().zip(&plans) {
+        push_target_mutations(
+            &mut mutations,
+            &target.cwd,
+            plan.claude.as_ref(),
+            &plan.extra_engines,
+        );
+    }
+    if !mutations.is_empty() {
+        mutations.push((run.repo_root.join("navori.config.json"), Kind::Write));
+    }
+    contain::preflight(&*apply.repo, mutations, lang).map_err(|message| {
+        RenderError::Commit(CommitError::Write {
+            message,
+            backup_path: None,
+        })
+    })?;
     // One group per target, in the order the files were answered.
     let mut groups: Vec<(&str, Vec<(&SyncConflict, PendingWrite)>)> = Vec::new();
     for (conflict, write) in files {
@@ -1106,7 +1132,14 @@ fn commit_all(
             lang,
             now: apply.now,
         };
-        match commit_writes(apply.fs, apply.backups, &mut pending, &[], &input) {
+        match commit_writes(
+            apply.repo,
+            apply.store,
+            apply.backups,
+            &mut pending,
+            &[],
+            &input,
+        ) {
             Ok(committed) => {
                 applied.files_applied.extend(
                     writable
@@ -1156,7 +1189,7 @@ fn commit_all(
             });
         match &record {
             HarnessRecord::Recorded(text) => {
-                write_file_atomic(apply.fs, &run.repo_root.join("navori.config.json"), text)
+                write_file_atomic(apply.repo, &run.repo_root.join("navori.config.json"), text)
                     .map_err(RenderError::Record)?;
             }
             HarnessRecord::NonCanonical | HarnessRecord::Unreadable => {
@@ -2056,14 +2089,11 @@ mod tests {
             std::fs::write(root.join("navori.config.json"), bytes)?;
             let config = config::read(bytes).map_err(|_| "config")?;
             let repo = Self { dir, root, config };
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(repo.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_render(
                 &DiskView(&repo.root),
                 &repo.config,
@@ -2125,14 +2155,11 @@ mod tests {
         }
 
         fn run(&self, flags: SyncFlags) -> Result<SyncRun, RenderError> {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_sync(
                 &DiskView(&self.root),
                 &self.config,
@@ -2149,14 +2176,11 @@ mod tests {
             resume_with: SyncResume,
             answers: &SyncAnswers,
         ) -> Result<SyncRun, RenderError> {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             resume(
                 &DiskView(&self.root),
                 &self.config,
@@ -2541,14 +2565,11 @@ mod tests {
             std::fs::write(root.join("navori.config.json"), &bytes)?;
             let config = config::read(bytes.as_bytes()).map_err(|_| "config")?;
             let mono = Self { dir, root, config };
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(mono.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             let options = RenderOptions {
                 workspaces: WorkspaceMode::Full,
                 ..RenderOptions::default()
@@ -2585,14 +2606,11 @@ mod tests {
         }
 
         fn run(&self, flags: SyncFlags, workspace: Option<&str>) -> Result<SyncRun, String> {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_sync(
                 &DiskView(&self.root),
                 &self.config,
@@ -2610,14 +2628,11 @@ mod tests {
             resume_with: SyncResume,
             answers: &SyncAnswers,
         ) -> Result<SyncRun, String> {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(self.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             resume(
                 &DiskView(&self.root),
                 &self.config,
@@ -2689,14 +2704,11 @@ mod tests {
         run.targets[2].config = mono.config.clone();
         run.targets[2].options.workspaces = WorkspaceMode::Refuse;
         let before = mono.tree()?;
-        let mut fs = RealFs::default();
+        let mut fs = RealFs::unscoped("test");
         let mut backups = BackupStore::new(Ok(mono.dir.join("backups")), 1);
         let now = local_now();
-        let mut apply = Apply {
-            fs: &mut fs,
-            backups: &mut backups,
-            now: &now,
-        };
+        let mut store_fs = RealFs::unscoped("test");
+        let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
         let result = apply_pass(&mut apply, &run, &Forced::new(), &[]);
         assert!(
             matches!(result, Err(RenderError::Delegate)),
@@ -2835,14 +2847,11 @@ mod tests {
         // A repo with no monorepo has no workspace to name.
         let repo = Repo::rendered("no-monorepo")?;
         let outcome = {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(repo.dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_sync(
                 &DiskView(&repo.root),
                 &repo.config,

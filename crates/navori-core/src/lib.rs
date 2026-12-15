@@ -31,6 +31,7 @@ pub mod config;
 pub mod config_migrate;
 pub mod configure;
 pub mod conflict_markers;
+pub mod contain;
 pub mod content_identity;
 pub mod diagnose;
 pub mod diff;

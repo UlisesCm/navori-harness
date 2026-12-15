@@ -1198,6 +1198,52 @@ pub fn render_failed_writing(lang: Lang, label: Option<&str>, path: &str, detail
     }
 }
 
+/// One refused path of the containment rule (`removal`: the verb is "remove", else "write").
+#[must_use]
+pub fn containment_refused(
+    lang: Lang,
+    removal: bool,
+    rel: &str,
+    reason: crate::contain::Reason,
+) -> String {
+    use crate::contain::Reason;
+    match lang {
+        Lang::En => {
+            let verb = if removal { "remove" } else { "write" };
+            let why = match reason {
+                Reason::Outside => "the path resolves outside the repository",
+                Reason::Link => "the destination is a symbolic link",
+                Reason::GitDir => "the path is inside the git directory",
+                Reason::Unresolved => "the path could not be resolved",
+            };
+            format!("Refused to {verb} {rel}: {why}.")
+        }
+        Lang::Es => {
+            let verb = if removal { "borrar" } else { "escribir" };
+            let why = match reason {
+                Reason::Outside => "la ruta resuelve fuera del repositorio",
+                Reason::Link => "el destino es un enlace simb\u{f3}lico",
+                Reason::GitDir => "la ruta est\u{e1} dentro del directorio git",
+                Reason::Unresolved => "no se pudo resolver la ruta",
+            };
+            format!("Se rechaz\u{f3} {verb} {rel}: {why}.")
+        }
+    }
+}
+
+/// The single hint after the refused paths of the containment rule.
+#[must_use]
+pub const fn containment_hint(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => {
+            "Replace the link with a regular file or directory inside the repository (a linked .git/hooks directory is refused too) and run the command again."
+        }
+        Lang::Es => {
+            "Reemplaza el enlace por un archivo o directorio regular dentro del repositorio (un directorio .git/hooks enlazado tambi\u{e9}n se rechaza) y vuelve a ejecutar el comando."
+        }
+    }
+}
+
 /// `engine.backupAvailableAt(path)`.
 #[must_use]
 pub fn backup_available_at(lang: Lang, path: &str) -> String {

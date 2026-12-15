@@ -43,7 +43,7 @@ fn remove_cognitive(dir: &Path) -> Result<Output, Box<dyn Error>> {
         .current_dir(dir)
         .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1")
-        .env("HOME", dir)
+        .env("HOME", home_of(dir))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -107,7 +107,7 @@ fn a_codex_render_over_a_retired_script_is_modeled() -> TestResult {
         .current_dir(&dir)
         .env("NAVORI_NO_UPDATE_NOTIFIER", "1")
         .env("NO_COLOR", "1")
-        .env("HOME", &dir)
+        .env("HOME", home_of(&dir))
         .stdin(Stdio::null())
         .output()?;
     let output = format!(
@@ -119,4 +119,14 @@ fn a_codex_render_over_a_retired_script_is_modeled() -> TestResult {
     assert!(dir.join(script).exists(), "{output}");
     fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A `HOME` beside the repo: the backup store must lie outside the repository.
+fn home_of(dir: &Path) -> PathBuf {
+    let mut name = dir
+        .file_name()
+        .map(std::ffi::OsString::from)
+        .unwrap_or_default();
+    name.push("-home");
+    dir.with_file_name(name)
 }
