@@ -175,6 +175,21 @@ describe("validate", () => {
     expect(check(f, valid(f, { tests: ["missing"] })).join("\n")).toMatch(/test "missing" has no/);
   });
 
+  it("rejects a declared() call and a module entry that do not name each other (#2014)", () => {
+    const f = fixture();
+    write(
+      join(f.repo, "crates", "navori-oracle-tests", "tests", "other.rs"),
+      'fn t() { support::declared("x-change"); support::declared("ghost"); }\n',
+    );
+    const errors = check(f, valid(f)).join("\n");
+    expect(errors).toMatch(/other\.rs calls declared\("x-change"\) but the entry does not list it/);
+    expect(errors).toMatch(/other\.rs calls declared\("ghost"\): no such registry entry/);
+    write(join(f.repo, "crates", "navori-oracle-tests", "tests", "parity.rs"), "fn t() {}\n");
+    expect(check(f, valid(f, { tests: ["parity", "other"] })).join("\n")).toMatch(
+      /lists parity\.rs, which never calls declared\("x-change"\)/,
+    );
+  });
+
   it("rejects an entry without a Rust test", () => {
     const f = fixture();
     expect(check(f, valid(f, { rustTests: [] })).join("\n")).toMatch(
