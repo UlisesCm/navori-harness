@@ -1484,44 +1484,55 @@ fn registry_of(entries: &[String]) -> String {
 
 // Covers: R5b
 #[test]
-fn render_all_stops_the_whole_run_before_any_output_or_effect() -> TestResult {
-    let world = All::new("delegates")?;
-    let good = world.repo("good", Some(CONFIG))?;
-    // A monorepo under `root` renders natively now; what still stops is a plan the port declines
-    // on purpose: a Codex plugin script destination navori does not own.
-    let mono = world.repo(
-        "mono",
-        Some(
-            r#"{"name":"mono","preset":"custom","engines":["codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
-        ),
-    )?;
-    fs::create_dir_all(mono.join(".codex/scripts"))?;
-    fs::write(
-        mono.join(".codex/scripts/guard-search-routing.sh"),
-        "#!/bin/sh\necho mine\n",
-    )?;
-    let gone = world.repos.join("gone");
-    let bare = world.repo("bare", None)?;
+fn render_all_makes_an_unplannable_repo_an_error_row_and_runs_the_rest() -> TestResult {
+    let world = All::new("unplannable")?;
+    let first = world.repo("first", Some(CONFIG))?;
+    // Zod-invalid: the native render cannot plan it.
+    let middle = world.repo("middle", Some(r#"{"name":"middle"}"#))?;
+    let last = world.repo("last", Some(CONFIG))?;
     world.set_registry(&registry_of(&[
-        entry_json(&good, Some("good")),
-        entry_json(&gone, None),
-        entry_json(&bare, None),
-        entry_json(&mono, Some("mono")),
+        entry_json(&first, Some("first")),
+        entry_json(&middle, Some("middle")),
+        entry_json(&last, Some("last")),
     ]))?;
-    for args in [
-        &["render", "--all", "--apply"][..],
-        &["render", "--all"],
-        &["render", "--all", "--json"],
-        // `--prune` would drop `gone` and `bare`: the registry must not be rewritten first.
-        &["render", "--all", "--prune", "--apply"],
-    ] {
-        world.assert_unmodeled(args, &[])?;
+
+    let before = world.state()?;
+    let out = world.run(&["render", "--all"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert_eq!(before, world.state()?, "a preview wrote something");
+    assert!(
+        stdout.contains("\u{2717} middle  error  The native render cannot plan"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("navori.config.json does not match the config schema"),
+        "{stdout}"
+    );
+    for name in ["first", "last"] {
+        assert!(stdout.contains(name), "{stdout}");
+        assert!(!stdout.contains(&format!("\u{2717} {name}")), "{stdout}");
     }
 
-    // A zod-invalid config is the TS's too (its flattened reason is not reproduced).
-    world.repo("mono", Some(r#"{"name":"mono"}"#))?;
-    world.assert_unmodeled(&["render", "--all"], &[])?;
-    world.repo("mono", Some(CONFIG))?;
+    let out = world.run(&["render", "--all", "--apply"], &[])?;
+    let stdout = String::from_utf8(out.stdout)?;
+    assert_eq!(out.status.code(), Some(1), "{stdout}");
+    assert!(first.join("CLAUDE.md").exists(), "{stdout}");
+    assert!(last.join("CLAUDE.md").exists(), "{stdout}");
+    assert_eq!(
+        fs::read_dir(&middle)?.count(),
+        1,
+        "the unplannable repo was touched"
+    );
+    assert!(!world.marker.exists(), "handed to the TS");
+    Ok(())
+}
+
+// Covers: R5b
+#[test]
+fn render_all_stops_the_whole_run_only_for_run_wide_causes() -> TestResult {
+    let world = All::new("runwide")?;
+    let good = world.repo("good", Some(CONFIG))?;
     world.set_registry(&registry_of(&[entry_json(&good, Some("good"))]))?;
 
     // A corrupt or misshaped registry reads as empty, as in the TS: nothing to render.
