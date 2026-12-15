@@ -37,6 +37,16 @@ export const RELEASES: readonly ReleaseEntry[] = [
     minor: "0.13",
     patches: [
       {
+        version: "0.13.2",
+        date: "2026-12-15",
+        note: {
+          es: "Primera versión sin el CLI TypeScript: todos los comandos corren en el binario nativo y el paquete ya no incluye navori-legacy. En Windows, usa WSL2 o fija navori@0.13.1. scan, adopt, preset init, backup y migrations ya no se detienen en una terminal ni con CI, FORCE_COLOR o TERM=linux; doctor y status aceptan rutas y valores no ASCII. guard-destructive bloquea más formas de escribir en un archivo gestionado (un operador pegado al destino, >&, comillas partidas, tee --, el prefijo $PWD y una sustitución que deja el archivo gestionado como destino de cp) y más formas de rm -rf / y git push --force. implementer-no-markdown decide por el destino de la escritura y deja pasar los comandos que solo mencionan un .md. navori plan classify dice quién aprueba un nivel 2: el coordinador si sale solo por puntaje, el usuario si hay un piso.",
+          en: "First release without the TypeScript CLI: every command runs in the native binary and the package no longer ships navori-legacy. On Windows, use WSL2 or pin navori@0.13.1. scan, adopt, preset init, backup and migrations no longer stop on a terminal or under CI, FORCE_COLOR or TERM=linux; doctor and status accept non-ASCII paths and values. guard-destructive blocks more ways to write a managed file (an operator glued to the target, >&, split quotes, tee --, the $PWD prefix and a substitution that leaves the managed file as cp's destination) and more forms of rm -rf / and git push --force. implementer-no-markdown decides by the write destination and lets through commands that only mention a .md. navori plan classify says who approves a level 2: the coordinator when it comes from the score alone, the user when a floor applies.",
+          "zh-CN":
+            "首个不含 TypeScript CLI 的版本：所有命令均在原生二进制中运行，包内不再附带 navori-legacy。在 Windows 上请使用 WSL2，或固定使用 navori@0.13.1。scan、adopt、preset init、backup 和 migrations 在终端中或设置了 CI、FORCE_COLOR、TERM=linux 时不再中止；doctor 和 status 支持非 ASCII 的路径和值。guard-destructive 会拦截更多写入受管理文件的方式（紧贴目标的操作符、>&、拆分的引号、tee --、$PWD 前缀，以及让受管理文件成为 cp 目标的命令替换），以及更多形式的 rm -rf / 和 git push --force。implementer-no-markdown 依据写入目标判断，只提及 .md 的命令会放行。navori plan classify 会说明 2 级由谁批准：仅因分数达到时由协调者批准，触及硬性底线时由用户批准。",
+        },
+      },
+      {
         version: "0.13.1",
         date: "2026-12-10",
         note: {
