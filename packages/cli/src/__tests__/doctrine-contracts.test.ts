@@ -645,7 +645,8 @@ const ROWS: readonly ContractRow[] = [
     id: "R23/R24: planTiers on routes level 2 through architect/auditor/user/verdict",
     file: claude("tiers", `${CONTEXT_DIR}/05-planificacion.md`),
     tokens: [
-      "`architect` → `auditor` challenge → user picks → your verdict → level-2 workplan. Skill `plan-advanced`",
+      "`architect` → `auditor` challenge → choice → your verdict → level-2 workplan.",
+      "Score-only: you (coordinator) choose and approve, recorded as a workplan decision; a floor: user picks. Skill `plan-advanced`",
     ],
   },
   {
