@@ -1,4 +1,4 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="a983322f0c1e4e35dbf0212f02718e9968f25d0eeffb19d84c5081142b638cc2" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="93da6eb91f3921f49bf0248bf829bcd71c5556369ca8698fedfab1e38021c9a8" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
@@ -11,7 +11,7 @@ run `navori plan classify <feature>`. The level comes from that command, never j
 | 0 | score ≤ 3, one non-trivial file at most, no floor | encargo opens with `nivel-0: <path>[,<path>] <feature> \| verify: \`<cmd>\` → <expected>` |
 | 1 | everything below level 2 — the default | `plan render` → `plan check` green → user approval; encargo opens with `workplan: <feature>`. Skill `plan-simple` |
 | 2 | score ≥ 8, or a floor: money/credentials/PII, 2+ repos, new dependency, shared contract, migration | `architect` → `auditor` challenge → user picks → your verdict → level-2 workplan. Skill `plan-advanced` |
-| 3 | user accepted a spec | `specs/<feature>/spec.md` with `navori spec check` green → user approval; encargo `workplan: <feature>`. Skill `spec-bootstrap`. Legacy `tasks.md` specs keep `spec: <spec> E<n> M<n>` |
+| 3 | user accepted a spec | `specs/<feature>/spec.md` with `navori spec check` green → user approval; encargo `workplan: <feature>` with phases and risks, no `solution` (the spec is the design). Skill `spec-bootstrap`. Legacy `tasks.md` specs keep `spec: <spec> E<n> M<n>` |
 
 - **Plan precondition:** no `implementer` dispatch without its level's artifacts green and approved.
 - Level 0 declares its files: `nivel-0: <path>[,<path>] <feature>`, declared like the slug (absolute or `..` paths are denied);

@@ -6,13 +6,12 @@
 //! lone surrogate, or a write it cannot sort like `localeCompare` is a [`Delegate`] (an unmodeled stop), decided before
 //! anything is written, and the caller stops unmodeled.
 
-use std::cmp::Ordering;
 use std::fs;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::fs_write::{self, OpenWrite as _};
 use crate::js_json::{self, JsObject, JsValue};
 use crate::lockfile::{LockError, LockOptions, with_file_lock};
@@ -132,33 +131,16 @@ impl<'a> RepoRegistry<'a> {
         parse(&text)
     }
 
-    /// The preconditions of [`Self::write`] that need no disk: a modeled locale and paths the
-    /// `localeCompare` port can order.
-    fn sortable(&self, entries: &[Entry]) -> Result<(), Delegate> {
-        if !default_locale_modeled(self.env) {
-            return Err(Delegate("locale not modeled"));
-        }
-        if entries
-            .iter()
-            .any(|entry| compare_ascii(&entry.path, &entry.path).is_none())
-        {
-            return Err(Delegate("non-ASCII registry path"));
-        }
-        Ok(())
-    }
-
     /// `writeRegistry()`: sorted by path with `localeCompare`, `JSON.stringify(…, 2)` and a
     /// newline, written in place like `writeFileSync`.
     ///
     /// # Errors
-    /// [`Delegate`] before writing when a path is not printable ASCII, the locale is not
-    /// modeled, or the write fails.
+    /// [`Delegate`] when the write fails.
     fn write(&self, entries: &[Entry]) -> Result<(), Delegate> {
-        self.sortable(entries)?;
         let mut sorted = entries.to_vec();
-        // Every path is ASCII-comparable, so the comparison always answers; the sort is stable
-        // like `Array.prototype.sort`.
-        sorted.sort_by(|a, b| compare_ascii(&a.path, &b.path).unwrap_or(Ordering::Equal));
+        // Stable like `Array.prototype.sort`; exact for ASCII under a modeled locale, the
+        // approximation of ICU root otherwise (no locale tailoring).
+        sort_by_locale(&mut sorted, |entry| entry.path.as_str(), self.env);
         let repos = sorted
             .iter()
             .map(|entry| {
@@ -211,11 +193,7 @@ impl<'a> RepoRegistry<'a> {
     pub fn plan_register(&self, repo_path: &str, name: &str) -> Result<Register, Delegate> {
         let path = canonical(repo_path, repo_path).map_err(|_| Delegate("real path not UTF-8"))?;
         let mut entries = self.read()?;
-        let result = apply_register(&mut entries, &path, name);
-        if result != Register::Unchanged {
-            self.sortable(&entries)?;
-        }
-        Ok(result)
+        Ok(apply_register(&mut entries, &path, name))
     }
 
     /// `registerRepo(repoPath, name)`: registers or refreshes a repo under the registry lock,

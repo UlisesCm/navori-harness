@@ -455,6 +455,7 @@ pub fn plan_claude_engine(
             omitted,
             extra_selected: &selected_extra,
             hoisted: &hoist_ids,
+            root: Some(repo_root),
         },
     ))?;
     // A retired file with the user's text in it is cut around the blocks, not deleted (#1610).

@@ -30,7 +30,6 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use navori_core::backup::{BackupStore, backup_root};
-use navori_core::collate::{compare_ascii, default_locale_modeled};
 use navori_core::config::{self, Config, Delegate};
 use navori_core::conflict_markers::{self, ConflictFile};
 use navori_core::i18n;
@@ -612,16 +611,6 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
     let Ok(listed) = registry.read() else {
         return Outcome::Unmodeled(CauseId::RenderAll);
     };
-    // Whatever may write the registry (`--prune`, a name refresh under `--apply`) needs a sort the
-    // port models: delegate before output when it does not, even if nothing ends up written.
-    if (flags.prune || !preview)
-        && (!default_locale_modeled(&env)
-            || listed
-                .iter()
-                .any(|e| compare_ascii(&e.path, &e.path).is_none()))
-    {
-        return Outcome::Unmodeled(CauseId::RenderAll);
-    }
     // The list the run walks: after the prune, as the TS prunes before it lists. Computed here
     // without writing, so a delegation below still happens before any effect.
     let (planned, removed) = if flags.prune {
