@@ -100,6 +100,12 @@ core 的门槛很高，理由充分：其中的内容会渲染到安装了 Navor
 
 ---
 
+## 平台
+
+- `navori.config.json` 在 `project.platforms` 中列出 harness 要渲染的平台。`win32` 需要显式启用：未启用它的 Windows 主机会拒绝渲染，以 exit 69 退出且不写入任何内容。
+- 原生 Windows 需要 Claude Code 2.1.295 或更高版本，因为命令 hook 通过 Git Bash 运行。更旧或缺失的版本同样会被拒绝。
+- 插件的 `externalTool` 安装命令按 `darwin`、`linux` 或 `win32` 分键。hook 字段和 Windows 规则见 [architecture.md](architecture.zh-CN.md) 第 6.3 节。
+
 ## 让提案更有说服力的四个问题
 
 写作前先回答这些问题，可以显著降低审查阻力。审查者也会问同样的四个问题。
