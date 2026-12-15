@@ -129,6 +129,20 @@ const EXEMPT_FROM_CI = new Map<string, string>([
 ]);
 
 /**
+ * `check:fast` steps that neither `qualityGate.full` nor CI's `gate` job repeat:
+ * each is a seconds-long early warning before the commit, already covered in
+ * full elsewhere. Same contract as the maps above: every entry carries a reason.
+ */
+const FAST_ONLY = new Map<string, string>([
+  [
+    "check:consistency",
+    // #2014: both halves run on every PR in rust.yml's `quality` job, and the
+    // full gate's `test:assets` runs rust-oracle.test.ts whole.
+    "rust.yml's quality job runs rust-oracle.test.ts whole and divergences.mjs --check on every PR",
+  ],
+]);
+
+/**
  * Env for child git/installer calls: a commit from a linked worktree exports
  * `GIT_DIR`/`GIT_INDEX_FILE` into the hook, and `cwd` does not override them.
  * `inject` simulates that leak for the regression.
@@ -448,12 +462,16 @@ describe("pre-commit and CI's dev tier run no tests", () => {
 
   it("check:fast runs the scans and the format check, no TS lint or typecheck (anti-false-green)", () => {
     expect([...fast].sort()).toEqual(
-      ["check:ast", "check:dup", "check:deps", "format:check"].sort(),
+      ["check:ast", "check:dup", "check:deps", "check:consistency", "format:check"].sort(),
     );
   });
 
   it("every check:fast step is also part of qualityGate.full", () => {
-    expect([...fast].filter((c) => !full.has(c))).toEqual([]);
+    expect([...fast].filter((c) => !full.has(c) && !FAST_ONLY.has(c))).toEqual([]);
+    const stale = [...FAST_ONLY.keys()].filter((c) => !fast.has(c));
+    expect(stale, "check:fast stopped running these — drop them from FAST_ONLY").toEqual([]);
+    const thin = [...FAST_ONLY].filter(([, why]) => why.trim().length < 30).map(([c]) => c);
+    expect(thin, "every FAST_ONLY entry needs a real reason").toEqual([]);
   });
 
   it("the versioned pre-commit runs check:fast and no tests", () => {
@@ -465,7 +483,9 @@ describe("pre-commit and CI's dev tier run no tests", () => {
 
   it("CI's fast job runs only the check:fast set, no tests", () => {
     const checks = ciChecks("gate");
-    expect([...fast].filter((c) => !checks.has(c) && !EXEMPT_FROM_CI.has(c))).toEqual([]);
+    expect(
+      [...fast].filter((c) => !checks.has(c) && !EXEMPT_FROM_CI.has(c) && !FAST_ONLY.has(c)),
+    ).toEqual([]);
     expect([...checks].some((c) => c.startsWith("test"))).toBe(false);
     // No branch or label filter: every run, label runs included, runs it (#1562). `checks`
     // aggregates and runs even when a needed job failed, so it never reads skipped.
