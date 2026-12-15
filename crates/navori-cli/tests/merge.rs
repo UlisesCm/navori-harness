@@ -26,7 +26,7 @@ const SESSION: &str = "session-director";
 /// `{mergeMethod}` is filled in by the world.
 fn config(method: &str) -> String {
     format!(
-        r#"{{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"{method}","knownReds":[{{"workflow":"CI","job":"e2e","issue":7,"expires":"2999-01-01"}}]}}}}"#
+        r#"{{"name":"x","version":"1.0.0","harnessVersion":"0.12.2","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es","autonomy":{{"mode":"orchestrated","integrationBranches":["dev"],"mergeMethod":"{method}","knownReds":[{{"workflow":"CI","job":"e2e","issue":7,"expires":"2999-01-01"}},{{"job":"Workers Builds","issue":8,"expires":"2999-01-01"}}]}}}}"#
     )
 }
 
@@ -397,6 +397,43 @@ fn merge_defaults_to_the_merge_method_and_tolerates_a_known_red() -> TestResult 
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(world.merge_log().contains("--merge --match-head-commit"));
     assert!(String::from_utf8_lossy(&out.stdout).contains("CI/e2e#7"));
+    Ok(())
+}
+
+#[test]
+fn merge_tolerates_a_workflowless_known_red_for_an_app_check_and_a_status() -> TestResult {
+    let world = World::new("red-app", "merge")?;
+    world.second_review()?;
+    world.gh_ok(&PrFacts {
+        state: "OPEN",
+        base: "dev",
+        head_oid: world.head.clone(),
+        checks: r#"[{"__typename":"CheckRun","name":"build","workflowName":"CI","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"Workers Builds","workflowName":"","status":"COMPLETED","conclusion":"FAILURE"}]"#.to_owned(),
+    })?;
+    let out = world.merge(&world.repo);
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Workers Builds#8"));
+    Ok(())
+}
+
+#[test]
+fn merge_refuses_a_workflowless_name_under_a_real_workflow() -> TestResult {
+    let world = World::new("red-app-ci", "merge")?;
+    world.second_review()?;
+    world.gh_ok(&PrFacts {
+        state: "OPEN",
+        base: "dev",
+        head_oid: world.head.clone(),
+        checks: r#"[{"__typename":"CheckRun","name":"Workers Builds","workflowName":"CI","status":"COMPLETED","conclusion":"FAILURE"}]"#.to_owned(),
+    })?;
+    let out = world.merge(&world.repo);
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains("CI/Workers Builds is red"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(world.merge_log().is_empty());
     Ok(())
 }
 

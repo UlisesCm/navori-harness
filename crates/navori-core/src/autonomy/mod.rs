@@ -124,8 +124,9 @@ impl MergeMethod {
 /// A red check the project tolerates, with the issue that tracks it and the day it stops counting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownRed {
-    /// Workflow name of the check.
-    pub workflow: String,
+    /// Workflow name of the check; `None` for a check that has no workflow (a GitHub-app check or a
+    /// commit status).
+    pub workflow: Option<String>,
     /// Job name of the check.
     pub job: String,
     /// The open issue that tracks the red.
@@ -210,7 +211,11 @@ fn parse_known_red(value: &Value, path: &str) -> Result<KnownRed, AutonomyError>
     if let Some(extra) = object.keys().find(|k| !RED_KEYS.contains(&k.as_str())) {
         return Err(invalid(format!("{path}.{extra}"), "unknown key"));
     }
-    let workflow = string_field(object, "workflow", path)?.to_owned();
+    let workflow = if object.contains_key("workflow") {
+        Some(string_field(object, "workflow", path)?.to_owned())
+    } else {
+        None
+    };
     let job = string_field(object, "job", path)?.to_owned();
     let issue = match object.get("issue") {
         Some(Value::Number(n)) => n
@@ -391,12 +396,15 @@ fn reds_value(reds: &[KnownRed]) -> Value {
     Value::Array(
         reds.iter()
             .map(|red| {
-                json!({
-                    "workflow": red.workflow,
+                let mut entry = json!({
                     "job": red.job,
                     "issue": red.issue,
                     "expires": red.expires,
-                })
+                });
+                if let (Some(workflow), Some(map)) = (&red.workflow, entry.as_object_mut()) {
+                    map.insert("workflow".to_owned(), Value::String(workflow.clone()));
+                }
+                entry
             })
             .collect(),
     )
@@ -743,15 +751,50 @@ mod tests {
             )),
             "autonomy.knownReds[0].issue"
         );
-        assert_eq!(
-            err_path(&red(r#"{"job":"j","issue":3,"expires":"2026-01-01"}"#)),
-            "autonomy.knownReds[0].workflow"
-        );
+        for workflow in [r#""""#, "null", "7", r#""  ""#] {
+            assert_eq!(
+                err_path(&red(&format!(
+                    r#"{{"workflow":{workflow},"job":"j","issue":3,"expires":"2026-01-01"}}"#
+                ))),
+                "autonomy.knownReds[0].workflow",
+                "{workflow}"
+            );
+        }
         assert_eq!(
             err_path(&red(&format!("{{{good},\"extra\":1}}"))),
             "autonomy.knownReds[0].extra"
         );
         assert_eq!(err_path("not json"), CONFIG_FILE);
+    }
+
+    #[test]
+    fn known_red_workflow_is_optional_and_hash_is_stable() {
+        let parse = |body: &str| {
+            read_value(&format!(r#"{{"autonomy":{{"knownReds":[{body}]}}}}"#))
+                .ok()
+                .flatten()
+                .expect("valid")
+                .known_reds
+        };
+        let reds = parse(r#"{"job":"Workers Builds","issue":3,"expires":"2026-01-01"}"#);
+        assert_eq!(reds[0].workflow, None);
+        let reds = parse(r#"{"workflow":"CI","job":"e2e","issue":12,"expires":"2026-01-01"}"#);
+        assert_eq!(reds[0].workflow.as_deref(), Some("CI"));
+        let by_branch = BTreeMap::from([("dev".to_owned(), Some(reds))]);
+        assert_eq!(
+            hash_known_reds(&by_branch),
+            "66f5bc8496da598a2feb4d78b5c41267bc44dabc531b6b556d073a0e0422a01e"
+        );
+        let bare = vec![KnownRed {
+            workflow: None,
+            job: "j".into(),
+            issue: 1,
+            expires: "2026-01-01".into(),
+        }];
+        assert_eq!(
+            reds_value(&bare).to_string(),
+            r#"[{"expires":"2026-01-01","issue":1,"job":"j"}]"#
+        );
     }
 
     #[test]
@@ -763,7 +806,7 @@ mod tests {
                 .expect("valid");
         let mut with_reds = base.clone();
         with_reds.known_reds.push(KnownRed {
-            workflow: "CI".into(),
+            workflow: Some("CI".into()),
             job: "j".into(),
             issue: 1,
             expires: "2026-01-01".into(),
