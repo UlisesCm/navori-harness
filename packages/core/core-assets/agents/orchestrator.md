@@ -104,7 +104,7 @@ implementer A (task 1) → implementer B (task 2) → reviewer (whole diff) → 
 
 Without "shall I proceed?" between each node.
 <!-- navori:if planTiers -->
-Planning tiers: the `planificacion` block decides the level; the `plan-simple` / `plan-advanced` skills carry the procedure.
+Planning tiers: the `planificacion` block decides the level; the `plan-simple` / `plan-advanced` skills carry the procedure. Level 2 by score alone: you choose and approve it, recorded as a workplan decision; a floor needs the user.
 <!-- /navori:if -->
 
 ## Anti-broken-telephone rule
