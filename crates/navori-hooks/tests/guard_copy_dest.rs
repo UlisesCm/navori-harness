@@ -169,6 +169,56 @@ fn handwritten() -> Vec<String> {
         "echo \"$(cp a AGENTS.md \"",
         // A dangling escape is dropped at the end of the record: exit 0.
         "cp a \\",
+        // The literal of a shell's -c is re-read as if typed directly.
+        "bash -c 'cp x .claude/hooks/guard.sh'",
+        "sh -c \"cp x AGENTS.md\"",
+        "env bash -c 'cp x AGENTS.md'",
+        "bash -lc 'cp x AGENTS.md'",
+        "bash -ec 'cp x AGENTS.md'",
+        "bash -xec 'cp x AGENTS.md'",
+        "bash -c -e 'cp x AGENTS.md'",
+        "bash -o pipefail -c 'cp x AGENTS.md'",
+        "bash -co pipefail 'cp x AGENTS.md'",
+        "bash --norc -c 'cp x AGENTS.md'",
+        "bash --rcfile f -c 'cp x AGENTS.md'",
+        "bash -c -- 'cp x AGENTS.md'",
+        "xargs sh -c 'cp \"$1\" AGENTS.md' _",
+        "find . -exec sh -c 'cp \"$1\" AGENTS.md' _ {} \\;",
+        "zsh -c 'mv AGENTS.md x'",
+        "bash -c \"sh -c 'cp x AGENTS.md'\"",
+        "bash -c \"bash -c \\\"sh -c 'cp x AGENTS.md'\\\"\"",
+        "bash -c 'cp a b\ncp x AGENTS.md'",
+        "bash -c 'cat AGENTS.md'",
+        "bash script.sh -c 'cp x AGENTS.md'",
+        "bash +c 'cp x AGENTS.md'",
+        "bash -c",
+        "bash -c ''",
+        "echo \"bash -c\"",
+        "echo bash -c",
+        // Backticks stay unread, as on dev.
+        "echo `cp x .claude/hooks/guard.sh`",
+        "echo \"`date`\"",
+        "echo `date",
+        "bash -c 'echo `cp x AGENTS.md`'",
+        // Unreadable quoting inside a literal: exit 3, unless a confirmed rewrite wins.
+        "bash -c \"echo 'x\"",
+        "bash -c 'cp a \"x'",
+        "bash -c 'cp x AGENTS.md; echo \"x'",
+        "bash -c 'echo \"$(cp a b'",
+        // The dangling escape of a literal is dropped, as for a direct record.
+        "bash -c 'cp a \\'",
+        // No token of an earlier text stays readable (tok[] is reset per re-read).
+        "bash -c 'x cp AGENTS.md y' ; sh -c 'sudo'",
+        "bash -c 'x cp AGENTS.md y' ; sh -c 'env'",
+        "bash -c 'a b cp' -c 'sudo'; sh -c 'git'",
+        "bash -c 'echo \"$(echo cp a AGENTS.md)\"' ; sh -c 'env -u'",
+        // A text left open does not leak its state into the next re-read.
+        "bash -c 'echo \"$(echo' ; sh -c 'cp x AGENTS.md'",
+        "bash -c \"echo 'x\" ; sh -c 'cat a'",
+        // The 64-text cap: 64 fit, a 65th is exit 3.
+        &"bash -c ':'; ".repeat(64),
+        &format!("{}bash -c ':'", "bash -c ':'; ".repeat(64)),
+        &format!("{}bash -c 'cp x AGENTS.md'", "bash -c ':'; ".repeat(64)),
     ]
     .iter()
     .map(|s| (*s).to_owned())
@@ -228,6 +278,10 @@ fn generated(count: usize) -> Vec<String> {
         "<<",
         "\"",
         "2>/dev/null",
+        "-c",
+        "bash",
+        "sh",
+        "-lc",
     ];
     let mut seed: u64 = 0x5eed_0057;
     let mut next = || {
@@ -306,6 +360,55 @@ fn many_substitutions_after_many_words_stay_fast() {
     let words = "w ".repeat(2000);
     let subs = "\"$(x)\" ".repeat(2000);
     let live = format!("echo {words}{subs}");
+    let inputs = Inputs {
+        root: "/tmp/proj",
+        cwd: "/tmp/proj",
+        pwd: "/tmp",
+        owned: OWNED,
+        windows_host: false,
+    };
+    let started = std::time::Instant::now();
+    assert_eq!(verdict(&live, &inputs), CopyDest::Safe);
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
+/// The re-read byte budget (131072, the guard's `CMD_MAX`) is the same in the shell partial and
+/// in Rust: a literal of exactly that size reads, one byte more is exit 3.
+// Covers: R11
+#[test]
+fn the_reread_byte_budget_matches_the_shell_partial() -> TestResult {
+    let lives: Vec<String> = [131_072, 131_073]
+        .iter()
+        .map(|n| format!("bash -c '{}'", ":".repeat(*n)))
+        .collect();
+    let here = std::env::current_dir()?;
+    let here = here.to_str().ok_or("utf-8 cwd")?;
+    let expected = shell_verdicts("/tmp/proj", "/tmp/proj", here, &lives)?;
+    assert_eq!(expected, [CopyDest::Safe, CopyDest::Unparsed]);
+    let inputs = Inputs {
+        root: "/tmp/proj",
+        cwd: "/tmp/proj",
+        pwd: here,
+        owned: OWNED,
+        windows_host: false,
+    };
+    for (live, shell) in lives.iter().zip(&expected) {
+        assert_eq!(verdict(live, &inputs), *shell);
+    }
+    Ok(())
+}
+
+/// A 100 KB `bash -c` script is read twice (main pass, then the re-read). The bound is far above the
+/// expected cost (a linear pass), so a loaded machine does not flake while a quadratic re-read would
+/// still trip it.
+#[test]
+fn a_large_shell_literal_stays_fast() {
+    let script = "echo hello world foo bar baz; ".repeat(3400);
+    let live = format!("bash -c '{script}'");
     let inputs = Inputs {
         root: "/tmp/proj",
         cwd: "/tmp/proj",
