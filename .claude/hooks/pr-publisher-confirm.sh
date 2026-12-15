@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:a21e7fda4c76b4e2c5cff4089d3b735b38fd8d672d41d721f37405f23070ae38 impl=sha256:d262a96d0bef41fd0f8212142fbe4c8a7529249f9824e2269acba73ff91e23bc
-# navori:managed start id="pr-publisher-confirm-base" hash="8a941ca4" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:506fb20b7d8cf4fb489f91184ae9242060bd37491a92f7ce47918dbb5816beb8 impl=sha256:4e63f2c4fb8ba4132e5da805980c58553742126d6d1dcafdeddb1420d0f339b7
+# navori:managed start id="pr-publisher-confirm-base" hash="c0dff20f" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -925,6 +925,7 @@ navori_pr_draft_form() {
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -933,7 +934,7 @@ navori_pr_draft_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF
@@ -972,19 +973,24 @@ $(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
 EOF
   [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
 }
-# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
-# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
-navori_pr_changes_context() {
-  nv_cw=''
-  read -r nv_cw _ <<EOF
+# Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+# `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
+# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# asks. Same list as the native `companion_ok`.
+navori_pr_companion_ok() {
+  nv_w=()
+  read -ra nv_w <<EOF || :
 $1
 EOF
-  case "$nv_cw" in
-    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
-    *=*)
-      nv_cn=${nv_cw%%=*}
-      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+  [ "${#nv_w[@]}" = 0 ] && return 0
+  case "${nv_w[0]}" in
+    git)
+      case "${nv_w[1]:-}" in
+        add | commit | status) return 0 ;;
+        push) [ "${#nv_w[@]}" = 5 ] && [ "${nv_w[2]}" = -u ] && [ "${nv_w[3]}" = origin ] && [ "${nv_w[4]}" = HEAD ] && return 0 ;;
+      esac
       ;;
+    tail | head | cat) return 0 ;;
   esac
   return 1
 }
@@ -999,6 +1005,7 @@ navori_pr_edit_form() {
   nv_s=${cmd//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -1007,7 +1014,7 @@ navori_pr_edit_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF

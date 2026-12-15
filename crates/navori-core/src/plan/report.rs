@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use crate::js_json::{JsValue, number_to_js};
-use crate::plan::check::{Criterion, Evidence, Plan, ProjectContext, schema, schema_issues};
+use crate::plan::check::{
+    Criterion, Evidence, Plan, ProjectContext, level_gate_findings, schema, schema_issues,
+};
 use crate::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
 use crate::plan::expected::{Expected, parse_expected};
 use crate::posix::js_trim;
@@ -172,25 +174,8 @@ fn structural(plan: &Plan, feature: &str) -> Option<Vec<Finding>> {
             }
         }
     }
-    if plan.level >= 2 {
-        if plan.solution.is_none() {
-            findings.push(finding(
-                "level2-solution",
-                "level 2 requires a solution section".to_owned(),
-            ));
-        }
-        if plan.phases.as_ref().is_none_or(Vec::is_empty) {
-            findings.push(finding(
-                "level2-phases",
-                "level 2 requires at least one phase".to_owned(),
-            ));
-        }
-        if plan.risks.as_ref().is_none_or(Vec::is_empty) {
-            findings.push(finding(
-                "level2-risks",
-                "level 2 requires at least one risk with rollback".to_owned(),
-            ));
-        }
+    for (rule, message) in level_gate_findings(plan) {
+        findings.push(finding(rule, message));
     }
     Some(findings)
 }
@@ -524,6 +509,49 @@ mod tests {
                 false,
                 vec![finding("schema", "level: has an invalid value".to_owned())]
             ))
+        );
+    }
+
+    const SECTIONS: &str =
+        r#","phases":[{"name":"p","acceptance":["A1"]}],"risks":[{"risk":"r","rollback":"b"}]"#;
+
+    fn level_findings(extra: &str) -> Vec<(&'static str, String)> {
+        check_report(&plan(extra), "f", &ProjectContext::default())
+            .map(|r| {
+                r.findings
+                    .into_iter()
+                    .map(|f| (f.rule, f.message))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    // Covers: R73
+    #[test]
+    fn level_three_needs_phases_and_risks_but_no_solution() {
+        let ok = format!(r#","level":3{SECTIONS}"#);
+        assert_eq!(level_findings(&ok), []);
+        assert_eq!(
+            level_findings(r#","level":3,"risks":[{"risk":"r","rollback":"b"}]"#),
+            [(
+                "level2-phases",
+                "level 3 requires at least one phase".to_owned()
+            )]
+        );
+        assert_eq!(
+            level_findings(r#","level":3,"phases":[{"name":"p","acceptance":["A1"]}]"#),
+            [(
+                "level2-risks",
+                "level 3 requires at least one risk with rollback".to_owned()
+            )]
+        );
+        let at_two = format!(r#","level":2{SECTIONS}"#);
+        assert_eq!(
+            level_findings(&at_two),
+            [(
+                "level2-solution",
+                "level 2 requires a solution section".to_owned()
+            )]
         );
     }
 
