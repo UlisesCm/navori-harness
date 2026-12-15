@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:7be44a27ca278c898606c4c14b8459ee18e73ebd81650b7ad10ae6da1d91ada0 impl=sha256:bffc383126c1f460d960f0c391510695b4201cc4da6fb86cf73aec8194d5328b
-# navori:managed start id="guard-destructive-base" hash="ceb34d23" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:8de6e257113e87d4f6fd529e9fdcf6f327b11282ee5523364fee974b178581a6 impl=sha256:5b9e2fa3fb2dc34b6388415d29b22bec05057bbf3b292f14deef551b81bcde61
+# navori:managed start id="guard-destructive-base" hash="57ef21cf" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -2372,9 +2372,9 @@ push_seg=$(printf '%s' "$segments" \
   || true)
 
 if [ -n "$push_seg" ] \
-  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:]]|$)|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+[^[:space:]])' \
+  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:])&]|$)|[[:space:]]-f([[:space:])&]|$)|[[:space:]]\+[^[:space:]])' \
   && ! printf '%s' "$push_seg" | grep -qE 'force-with-lease' \
-  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:]]|\$)"; then
+  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:])&]|\$)"; then
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
@@ -2571,7 +2571,7 @@ segments_rm=$(printf '%s' "$segments_rm" | sed -E \
   -e "/--cached/ s/(^|[[:space:]])git([[:space:]]+(${_git_opt})*)rm([[:space:]])/\1git\2git-rm\4/g")
 rm_arg='[^<>&[:space:]]+[[:space:]]+'           # any option OR operand token
 rm_kill='-[a-zA-Z]*[rRf][a-zA-Z]*[[:space:]]+'  # a short option carrying r/R/f
-rm_run="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
+rm_run="(^|[[:space:]\`])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
 rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
@@ -2580,7 +2580,7 @@ rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a c
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
 # segment" and returned 0. `rm_quote` appears on BOTH sides of the target below.
-rm_end="/?${rm_quote}([[:space:]]|\$)"  # optional trailing `/`, closing quote, end
+rm_end="/?${rm_quote}([[:space:])&\`]|\$)"  # optional trailing `/`, closing quote, blank / `)` / `&` / backtick, or end
 #    A VARIABLE target blocks only with a RECURSIVE flag (spec 0039 R23/R24): a
 #    plain `rm -f "$TMPDIR/x"` deletes one file and is everyday cleanup, while
 #    `rm -rf "$X"` can erase a tree. `rm_rec` is `rm_kill` narrowed to r/R (the
@@ -2709,10 +2709,30 @@ unparsed_quoting_msg="could not parse the quoting of this command, so it cannot 
 # above (~line 319): APFS is case-insensitive by default, so `> .CLAUDE/AGENTS/a.md`
 # writes the same file as `.claude/agents/a.md` and must not slip past a
 # case-sensitive match.
-if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${managed_bare}${managed_end}" \
+if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${managed_bare}${managed_end}" \
   || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${managed_path}" \
-  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?${managed_path}${managed_end}"; then
+  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?(\./)?${managed_path}${managed_end}"; then
   block "$managed_rewrite_msg" managed-rewrite
+fi
+# 6a. A quote SPLICED into the redirect target (`>"CLAUDE".md`, `>CLA"UDE.md"`, `>'CLAUDE'.md`): the
+#     word is the same file once the shell removes the quotes, but `managed_bare` only knows a fully
+#     quoted path. No global quote strip: it would re-open `grep -rn "> CLAUDE.md" docs`. Instead each
+#     redirect-target word is read on its own and, only when its quotes are BALANCED (an odd count
+#     means the quote belongs to a string that merely contains the `>`), compared without them.
+if printf '%s' "$scan" | grep -q '>'; then
+  while IFS= read -r _rt; do
+    case "$_rt" in *[\"\']*) ;; *) continue ;; esac
+    _dq=${_rt//[^\"]/}
+    _sq=${_rt//[^\']/}
+    if [ $(( ${#_dq} % 2 )) = 0 ] && [ $(( ${#_sq} % 2 )) = 0 ]; then
+      _rt=${_rt//\"/}
+      _rt=${_rt//\'/}
+      if printf '%s' "$_rt" | grep -qiE "^(\./)?${managed_path}\$"; then
+        block "$managed_rewrite_msg" managed-rewrite
+      fi
+    fi
+  done < <(printf '%s' "$scan" | { grep -oE '(^|[^>])>(\||&)?[[:space:]]*[^[:space:];&|)<>`]+' || true; } \
+    | sed -E 's/^[^>]*>(\||&)?[[:space:]]*//')
 fi
 
 # 6b (#1034). The `>`/`>|`/`tee` arms above only ever match a BARE or
@@ -2768,11 +2788,13 @@ if [ -n "${nv_project_dir:-}" ]; then
     # — which an agent can compose into a redirect without ever expanding it.
     unresolved_prefix='\$\(git rev-parse --show-toplevel\)'
   else
-    unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
+    # `$PWD`, `${PWD}` and `$(pwd)` (scan has already turned its `(` into a blank): the project root
+    # when the command runs from it. Any other variable prefix stays out of reach, by design.
+    unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}${managed_end}" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}${managed_end}"; then
+  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
