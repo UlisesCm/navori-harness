@@ -2120,6 +2120,78 @@ fn glued_operators_after_a_managed_target_still_block() -> TestResult {
     Ok(())
 }
 
+/// #2073: the residual spellings of a managed write and of a root delete or base force-push that
+/// slipped past the glued-operator fix: `>&`, a quote spliced into the target, `tee --`, a
+/// `$PWD`-style project prefix, and a `)` / `&` / backtick right after the delete or push target.
+/// Rust port and shell asset agree; the near misses stay permitted.
+#[test]
+fn residual_forms_block_and_their_near_misses_stay_permitted() -> TestResult {
+    let blocked = [
+        "echo x >&CLAUDE.md",
+        "echo x >& CLAUDE.md",
+        "echo x >&./CLAUDE.md",
+        "echo x | tee -- CLAUDE.md",
+        "echo x >$PWD/CLAUDE.md",
+        r#"echo x >"$PWD/CLAUDE.md""#,
+        "echo x >${PWD}/CLAUDE.md",
+        "echo x >$(pwd)/CLAUDE.md",
+        r#"echo x >"$(pwd)/CLAUDE.md""#,
+        "echo x | tee $PWD/CLAUDE.md",
+        "echo x | tee -- $PWD/CLAUDE.md",
+        r#"echo x >"CLAUDE".md"#,
+        r#"echo x >CLA"UDE.md""#,
+        "echo x >'CLAUDE'.md",
+        r#"echo x >CLAUDE".md""#,
+        "(rm -rf /)",
+        "(rm -rf ~)",
+        "rm -rf /&",
+        "rm -rf ~&",
+        "echo $(rm -rf /)",
+        "echo `rm -rf /`",
+        "git push --force origin dev)",
+        "git push --force origin dev&",
+        "git push -f origin dev)",
+    ];
+    for command in blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    let permitted = [
+        "cmd >&2",
+        "cmd 2>&1",
+        "cmd >&/dev/null",
+        "cmd &>/dev/null",
+        "echo x | tee -a CLAUDE.md",
+        "echo x | tee -a -- CLAUDE.md",
+        "echo x | tee -- notes.txt",
+        r#"grep -rn "> CLAUDE.md" docs"#,
+        "echo '>CLAUDE.md'",
+        r#"echo "a >CLAUDE.md""#,
+        "echo x >CLAUDE.md.bak",
+        r#"echo x >"CLAUDE".md.bak"#,
+        r#"echo x > "my file".md"#,
+        "echo x >$OUT/CLAUDE.md",
+        "echo x >$PWD/out.txt",
+        "echo x >$PWD/CLAUDE.md.bak",
+        "(cd /tmp && rm -rf build)",
+        "(rm -rf build)",
+        "(rm -rf build/)",
+        "rm -rf /tmp/x)",
+        "rm -rf dist & ls /usr",
+        "git push origin feat/x)",
+        "(git push -f origin feat/x)",
+        "git push --force origin feat/x&",
+        "(git push --force-with-lease origin dev)",
+    ];
+    for command in permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    Ok(())
+}
+
 /// Rule 6d re-reads the literal `-c` argument of a shell as if typed directly, in the Rust port
 /// and in the rendered shell hook alike; backticks and read-only commands stay as they were.
 #[test]
