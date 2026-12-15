@@ -50,7 +50,8 @@
     "render:apply": "cargo build -p navori-cli --locked && target/debug/navori-rust render --apply",
     "check:scoped": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run typecheck",
     "check": "bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets",
-    "check:fast": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast",
+    "check:consistency": "node scripts/js/rust-oracle/divergences.mjs --check && grep -qF \"it(\\\"cada comando portado tiene caso en cada fixture aplicable\\\"\" packages/cli/src/__tests__/rust-oracle.test.ts && bun run --cwd packages/cli test src/__tests__/rust-oracle.test.ts -t \"cada comando portado tiene caso en cada fixture aplicable\"",
+    "check:fast": "bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:consistency",
     "hooks:replay": "node scripts/js/frozen-ts.mjs > /dev/null && NAVORI_RUST_BIN=target/debug/navori-rust node scripts/js/hook-verdict-replay.mjs --impl rust --registered && node scripts/js/hook-verdict-replay.mjs --impl shell",
     "test:assets": "node scripts/js/asset-suites.mjs"
   },
