@@ -690,3 +690,108 @@ fn a_mention_is_permitted_and_a_real_write_is_blocked() -> TestResult {
     }
     Ok(())
 }
+
+/// The verdict code of one Bash call by `agent` (`None` is the main thread, which carries no
+/// `agent_type` key), through the native port.
+fn bash_verdict(command: &str, agent: Option<&str>) -> Result<u64, Box<dyn Error>> {
+    let script = repo().join("packages/core/core-assets/hooks/implementer-no-markdown.sh");
+    let rendered = Rendered::from_script(&fs::read_to_string(&script)?)?;
+    let mut payload = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+    });
+    if let (Some(agent), Some(map)) = (agent, payload.as_object_mut()) {
+        map.insert("agent_type".to_owned(), Value::from(agent));
+    }
+    let context = Context {
+        engine: Engine::Claude,
+        profile: Profile::default(),
+        capture: CaptureContext {
+            shell: ShellDialect::Bash5,
+            script: &script,
+            input_line: 0,
+        },
+        rendered,
+        claude_project_dir: None,
+    };
+    let temp = Temp::new()?;
+    let host = ToolHost {
+        cwd: temp.0.clone(),
+    };
+    Ok(code(
+        evaluate(&serde_json::to_vec(&payload)?, &context, &host)?.verdict,
+    ))
+}
+
+// Covers: #2100. A quoted redirection target and an indirect-execution payload (`bash -c`,
+// `eval`, `$(...)`, backticks, a Python process-spawning call) that writes a Markdown path are
+// blocked for the implementer only; reads, other targets and mere mentions stay permitted.
+#[test]
+fn quoted_targets_and_indirect_writes_are_blocked_for_the_implementer_only() -> TestResult {
+    let blocked = [
+        "echo x > 'a.md'",
+        "echo x > \"a.md\"",
+        "echo x >> \"docs/a.mdx\"",
+        "echo x | tee 'a.md'",
+        "echo x | tee -a \"a.md\"",
+        "sed -i s/a/b/ 'a.md'",
+        "cp a.txt \"b.md\"",
+        "mv a.txt 'b.MD'",
+        "bash -c 'echo x > a.md'",
+        "sh -c \"echo x > a.md\"",
+        "bash -lc 'echo x > a.md'",
+        "bash -c 'echo x | tee a.md'",
+        "bash -c 'cp a.txt b.md'",
+        "eval 'echo x > a.md'",
+        "echo $(echo x > a.md)",
+        "echo `echo x > a.md`",
+        "python3 -c 'import os; os.system(\"echo x > a.md\")'",
+        "python3 -c 'import os; os.popen(\"cp a b.md\")'",
+    ];
+    for command in blocked {
+        assert_eq!(
+            bash_verdict(command, Some("implementer"))?,
+            2,
+            "implementer: {command}"
+        );
+        assert_eq!(bash_verdict(command, None)?, 0, "main thread: {command}");
+        assert_eq!(
+            bash_verdict(command, Some("scribe"))?,
+            0,
+            "scribe: {command}"
+        );
+    }
+    let permitted = [
+        "echo x > 'a.txt'",
+        "echo x > \"a.txt\"",
+        "echo \"see a.md\" > notes.txt",
+        "echo '>a.md'",
+        "echo \">a.md\"",
+        "grep -n x 'docs/a.md'",
+        "grep -n '> a.md' docs/b.txt",
+        "grep -n 'tee a.md' docs/b.txt",
+        "cat 'a.md'",
+        "git commit -m 'update a.md'",
+        "git commit -m \"docs: echo x > a.md\"",
+        "bash -c 'ls'",
+        "bash -c 'cat a.md'",
+        "sh -c \"grep x a.md\"",
+        "eval 'ls'",
+        "echo $(cat a.md)",
+        "echo `cat a.md`",
+        "echo $(date) > out.txt",
+        "bash -c 'echo \"see a.md\" > notes.txt'",
+        "cat > notes.txt <<'EOF'\nstep: echo x > a.md\nEOF",
+        "git commit -F - <<'EOF'\nwrite with bash -c 'echo x > a.md'\nEOF",
+        "python3 -c 'import os; os.system(\"ls\")'",
+        "python3 -c 'print(open(\"a.md\").read())'",
+    ];
+    for command in permitted {
+        assert_eq!(
+            bash_verdict(command, Some("implementer"))?,
+            0,
+            "implementer: {command}"
+        );
+    }
+    Ok(())
+}
