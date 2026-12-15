@@ -755,11 +755,40 @@ fn structural(plan: &Plan, feature: &str) -> V<()> {
     {
         return None;
     }
-    let risks = plan.risks.as_ref().map_or(0, Vec::len);
-    if plan.level >= 2 && (plan.solution.is_none() || phases.is_empty() || risks == 0) {
-        return None;
+    level_gate_findings(plan).is_empty().then_some(())
+}
+
+/// The sections a workplan owes at its level, as `(rule, message)` pairs in report order.
+///
+/// Levels 2 and 3 need phases and risks; only level 2 also needs a `solution`, because a level-3
+/// feature carries its design in the approved spec. Every caller goes through here so the boolean
+/// verdict and both finding lists agree. Rule ids keep the `level2-` prefix; the message names
+/// the workplan's real level.
+pub(crate) fn level_gate_findings(plan: &Plan) -> Vec<(&'static str, String)> {
+    let mut out = Vec::new();
+    if plan.level < 2 {
+        return out;
     }
-    Some(())
+    let level = plan.level;
+    if level == 2 && plan.solution.is_none() {
+        out.push((
+            "level2-solution",
+            format!("level {level} requires a solution section"),
+        ));
+    }
+    if plan.phases.as_ref().is_none_or(Vec::is_empty) {
+        out.push((
+            "level2-phases",
+            format!("level {level} requires at least one phase"),
+        ));
+    }
+    if plan.risks.as_ref().is_none_or(Vec::is_empty) {
+        out.push((
+            "level2-risks",
+            format!("level {level} requires at least one risk with rollback"),
+        ));
+    }
+    out
 }
 
 /// `checkLevel` has no finding.
@@ -898,25 +927,8 @@ pub fn check_workplan_report(
             }
         }
     }
-    if plan.level >= 2 {
-        if plan.solution.is_none() {
-            add(
-                "level2-solution",
-                "level 2 requires a solution section".to_owned(),
-            );
-        }
-        if plan.phases.as_ref().is_none_or(Vec::is_empty) {
-            add(
-                "level2-phases",
-                "level 2 requires at least one phase".to_owned(),
-            );
-        }
-        if plan.risks.as_ref().is_none_or(Vec::is_empty) {
-            add(
-                "level2-risks",
-                "level 2 requires at least one risk with rollback".to_owned(),
-            );
-        }
+    for (rule, message) in level_gate_findings(&plan) {
+        add(rule, message);
     }
     let input = ClassifyInput {
         files: plan.file_paths(),
@@ -1045,6 +1057,39 @@ mod zod_text_tests {
                 "acceptance.1.command: Invalid input: expected string, received number",
                 "acceptance.1.expected: Invalid input: expected string, received undefined",
             ])
+        );
+    }
+
+    #[test]
+    fn level_three_drops_only_the_solution_requirement() {
+        let acceptance =
+            r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"exit 0"}]"#;
+        let phases = r#","phases":[{"name":"p","acceptance":["A1"]}]"#;
+        let risks = r#","risks":[{"risk":"r","rollback":"b"}]"#;
+        let failed = |rule: &str, message: &str| {
+            CheckReport::Failed(vec![(rule.to_owned(), message.to_owned())])
+        };
+        assert_eq!(
+            report(&format!(r#","level":3{acceptance}{phases}{risks}"#)),
+            CheckReport::Ok {
+                level: 3,
+                feature: "f".to_owned()
+            }
+        );
+        assert_eq!(
+            report(&format!(r#","level":3{acceptance}{risks}"#)),
+            failed("level2-phases", "level 3 requires at least one phase")
+        );
+        assert_eq!(
+            report(&format!(r#","level":3{acceptance}{phases}"#)),
+            failed(
+                "level2-risks",
+                "level 3 requires at least one risk with rollback"
+            )
+        );
+        assert_eq!(
+            report(&format!(r#","level":2{acceptance}{phases}{risks}"#)),
+            failed("level2-solution", "level 2 requires a solution section")
         );
     }
 
