@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::config::Config;
 use crate::diagnose::health::{collect_marker_files, configured_engines, list_markers, read_text};
 use crate::integrity::is_js_whitespace;
@@ -96,13 +96,14 @@ fn js_sort(items: &mut [String]) {
     items.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
-/// `items.sort((a, b) => key(a).localeCompare(key(b)))`; [`Unmodeled`] when the locale or a key
-/// falls outside what [`compare_ascii`] reproduces.
+/// `items.sort((a, b) => key(a).localeCompare(key(b)))`: exact for ASCII under a modeled locale,
+/// the approximation of ICU root otherwise (see [`sort_by_locale`]).
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps the call sites of the former fallible sort unchanged"
+)]
 fn locale_sort<T>(items: &mut [T], key: impl Fn(&T) -> &str, env: &Env) -> Result<(), Unmodeled> {
-    if !default_locale_modeled(env) || items.iter().any(|i| compare_ascii(key(i), "").is_none()) {
-        return Err(Unmodeled);
-    }
-    items.sort_by(|a, b| compare_ascii(key(a), key(b)).unwrap_or(std::cmp::Ordering::Equal));
+    sort_by_locale(items, key, env);
     Ok(())
 }
 
@@ -3029,5 +3030,18 @@ mod tests {
         let report = scan_git_hygiene(&t.0, &sdd_off, &git, &no_env())?.ok_or(Unmodeled)?;
         assert_eq!(report.specs_ignored, None);
         Ok(())
+    }
+
+    // Divergence: scan-locale-collation
+    #[test]
+    fn locale_sort_orders_non_ascii_keys_and_unmodeled_locales() {
+        let keys = |env: &[(std::ffi::OsString, std::ffi::OsString)]| {
+            let mut items = vec!["zeta", "ñandú", "alpha"];
+            assert_eq!(locale_sort(&mut items, |s| s, env), Ok(()));
+            items
+        };
+        assert_eq!(keys(&[]), ["alpha", "ñandú", "zeta"]);
+        let danish = vec![("LANG".into(), "da_DK.UTF-8".into())];
+        assert_eq!(keys(&danish), ["alpha", "ñandú", "zeta"]);
     }
 }

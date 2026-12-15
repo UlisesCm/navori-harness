@@ -44,7 +44,7 @@ use crate::clack::{self, Clack, Symbol, brand, paint, sgr};
 use crate::help::citty_no_color;
 use crate::native_io::{Output, member};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal, TextSpec};
-use crate::render_all::{self, Batch, Level, RepoTarget, Unplannable};
+use crate::render_all::{self, Batch, Level, RepoTarget, RowStyle};
 use crate::{NativeCall, Outcome};
 
 // ---------------------------------------------------------------------------------------------
@@ -213,10 +213,6 @@ mod text {
     }
     pub fn no_config(path: &str) -> String {
         format!("No hay navori.config.json en {path}. Corre 'navori init' primero.")
-    }
-    /// Unreachable under `Unplannable::Row`; named so a future change cannot fail silently.
-    pub fn render_unplanned(name: &str) -> String {
-        format!("No pude planear el render del workspace '{name}'.")
     }
     pub const NO_REPOS: &str =
         "No hay repos registrados. Agrega uno con 'navori workspace add-repo'.";
@@ -787,14 +783,13 @@ fn render(ctx: &mut Ctx<'_>, args: &Parsed, clack: &mut Clack) -> Result<(), Str
             path: repo.path.clone(),
         })
         .collect();
-    let prepared = render_all::plan_all(&targets, ctx.render, force, Unplannable::Row)
-        .ok_or_else(|| text::render_unplanned(&name))?;
+    let prepared = render_all::plan_all(&targets, ctx.render, force);
     let home = PathBuf::from(ctx.home.clone().unwrap_or_default());
     let batch = Batch {
         manifest_entry: ctx.render,
         preview,
         force,
-        policy: Unplannable::Row,
+        style: RowStyle::Workspace,
         registry: Some(RepoRegistry::new(&home, &ctx.env)),
     };
     // ONE store for the batch (#82).

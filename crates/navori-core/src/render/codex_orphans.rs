@@ -7,8 +7,9 @@
 //! directory is compared against, the skills the root hoists, and under `root` the three files a
 //! workspace no longer holds.
 //!
-//! Not modeled, and delegated: a retired plugin's script still under `.codex/scripts/`
-//! (`retiredAssetKeepReason` needs the hook-source scan).
+//! A script under `.codex/scripts/` goes first through the shared retired-asset policy
+//! (`retiredAssetKeepReason`): a retired plugin's script something still calls is kept with that
+//! reason, anything else falls through to the generic authorship test.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -28,21 +29,32 @@ use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
 use crate::render::native_hooks::strip_signature;
 use crate::render::plan::CORE_SOURCE_ID;
 use crate::render::plugin_scripts::{ScriptEngine, plugin_script_placements};
-use crate::render::plugins::{LoadedPlugin, retired_script_basenames};
+use crate::render::plugins::LoadedPlugin;
 use crate::render::presets::AssetRoot;
 use crate::render::removable::{
-    Authorship, Pristine, RetireDecision, is_removable_navori_file, navori_authorship_pristine,
-    retire_decision_of, strip_write,
+    Authorship, KeepReason, Pristine, RetireDecision, is_removable_navori_file,
+    navori_authorship_pristine, retire_decision_of, strip_write,
 };
-use crate::render::retirements::PendingRemoval;
+use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
 
 /// `KeptOrphan`: a path a scan matched but did not remove, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptOrphan {
     /// Path relative to the repo root.
     pub rel_path: String,
-    /// `newer`, `foreign` or `modified`.
-    pub reason: Authorship,
+    /// `newer`, `foreign` or `modified`, or what the retired-asset policy found.
+    pub reason: KeepReason,
+}
+
+impl KeptOrphan {
+    /// A path kept for an authorship verdict that is not `ours`.
+    fn of_authorship(rel_path: &str, verdict: Authorship) -> Self {
+        Self {
+            rel_path: rel_path.to_owned(),
+            // `Ours` is never kept: every caller tests it first.
+            reason: KeepReason::of_authorship(verdict).unwrap_or(KeepReason::Modified),
+        }
+    }
 }
 
 /// What the scans found.
@@ -220,7 +232,7 @@ fn route_retired(view: &dyn RepoView, rel: &str, config: &JsValue, out: &mut Cod
         RetireDecision::Keep => {
             out.kept.push(KeptOrphan {
                 rel_path: rel.to_owned(),
-                reason: Authorship::Modified,
+                reason: KeepReason::Modified,
             });
             true
         }
@@ -255,10 +267,7 @@ fn scan_file(
                 recursive: false,
             });
         }
-        reason => out.kept.push(KeptOrphan {
-            rel_path: rel.to_owned(),
-            reason,
-        }),
+        verdict => out.kept.push(KeptOrphan::of_authorship(rel, verdict)),
     }
 }
 
@@ -341,10 +350,7 @@ fn scan_skill_dirs(
         let verdict =
             navori_authorship_pristine(view, &rel, None, pristine.is_some(), pristine.as_ref());
         if verdict != Authorship::Ours {
-            out.kept.push(KeptOrphan {
-                rel_path: rel,
-                reason: verdict,
-            });
+            out.kept.push(KeptOrphan::of_authorship(&rel, verdict));
             continue;
         }
         if pristine.is_none() && route_retired(view, &rel, config, out) {
@@ -432,10 +438,7 @@ pub fn collect_codex_orphans_scoped(
             }
         } else {
             let reason = navori_authorship_pristine(view, &rel, None, false, None);
-            out.kept.push(KeptOrphan {
-                rel_path: rel,
-                reason,
-            });
+            out.kept.push(KeptOrphan::of_authorship(&rel, reason));
         }
     }
 
@@ -457,15 +460,26 @@ pub fn collect_codex_orphans_scoped(
         );
     }
 
-    // Scripts: a retired plugin's asset is the TS's to judge.
-    let retired = retired_script_basenames();
+    // Scripts: the retired-asset policy runs BEFORE the generic authorship test (one context per
+    // scan, so the hook sources are read at most once). It reads `.codex/config.toml` only when
+    // this render left that file alone.
+    let config_paths = if scope.config_toml_skipped {
+        vec![cwd.join(".codex/config.toml")]
+    } else {
+        Vec::new()
+    };
+    let mut retired_ctx = RetiredAssetContext::new(cwd, config, config_paths);
     for (name, kind) in read_dir_safe(cwd, ".codex/scripts") {
         let rel = format!(".codex/scripts/{name}");
         if kind != Kind::File || !name.ends_with(".sh") || installed.contains(&rel) {
             continue;
         }
-        if retired.contains(&name.as_str()) {
-            return Err(CodexDelegate);
+        if let Some(reason) = retired_asset_keep_reason(&cwd.join(&rel), &mut retired_ctx) {
+            out.kept.push(KeptOrphan {
+                rel_path: rel,
+                reason,
+            });
+            continue;
         }
         let expected = script_expected(&rel, plugins, config)?;
         scan_file(view, &rel, expected.as_deref(), None, config, &mut out);
@@ -627,7 +641,44 @@ mod tests {
         assert_eq!(removed, [".codex/hooks/audit-mode-trigger.sh"]);
         assert_eq!(found.kept.len(), 1);
         assert_eq!(found.kept[0].rel_path, ".codex/hooks/audit-mode-close.sh");
-        assert_eq!(found.kept[0].reason, Authorship::Modified);
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
+    }
+
+    const RETIRED_SCRIPT: &str = ".codex/scripts/check-cognitive.sh";
+
+    #[test]
+    fn codex_orphans_retired_script_the_policy_lets_go_is_removed() {
+        let (found, _) = scan(&[(RETIRED_SCRIPT, block("check-cognitive", true))]);
+        let removed: Vec<&str> = found.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(removed, [RETIRED_SCRIPT]);
+        assert!(found.kept.is_empty());
+    }
+
+    #[test]
+    fn codex_orphans_retired_script_still_called_is_kept_with_the_policy_reason() {
+        let (found, _) = scan(&[
+            (RETIRED_SCRIPT, block("check-cognitive", true)),
+            (".husky/pre-commit", format!("sh {RETIRED_SCRIPT}\n")),
+        ]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.kept.len(), 1);
+        assert_eq!(found.kept[0].rel_path, RETIRED_SCRIPT);
+        assert_eq!(found.kept[0].reason, KeepReason::HookReferenced);
+    }
+
+    #[test]
+    fn codex_orphans_edited_retired_script_is_kept_as_modified() {
+        let edited = block("check-cognitive", true).replace("Body.", "Body, edited.");
+        let (found, _) = scan(&[(RETIRED_SCRIPT, edited)]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
+    }
+
+    #[test]
+    fn codex_orphans_script_that_is_no_retired_asset_follows_the_generic_test() {
+        let (found, _) = scan(&[(".codex/scripts/other.sh", block("other", true))]);
+        assert_eq!(found.removals.len(), 1);
+        assert!(found.kept.is_empty());
     }
 
     #[test]
@@ -636,6 +687,6 @@ mod tests {
         let (found, _) = scan(&[(".codex/agents/gone.toml", open)]);
         assert!(found.removals.is_empty() && found.strips.is_empty());
         assert_eq!(found.kept.len(), 1);
-        assert_eq!(found.kept[0].reason, Authorship::Modified);
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
     }
 }

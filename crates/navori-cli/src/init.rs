@@ -417,7 +417,7 @@ fn prepare(args: &InitArgs) -> Prepared {
     ) {
         return Prepared::Stop(says);
     }
-    let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
+    let env = crate::render::process_env();
     let Ok(home) = registry::home(&env) else {
         return Prepared::Delegate;
     };
