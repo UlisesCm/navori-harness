@@ -2119,3 +2119,31 @@ fn glued_operators_after_a_managed_target_still_block() -> TestResult {
     }
     Ok(())
 }
+
+/// Rule 6d re-reads the literal `-c` argument of a shell as if typed directly, in the Rust port
+/// and in the rendered shell hook alike; backticks and read-only commands stay as they were.
+#[test]
+fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_backticks_and_reads_pass() -> TestResult {
+    let blocked = [
+        "bash -c 'cp x .claude/hooks/guard-destructive.sh'",
+        "sh -c \"cp x AGENTS.md\"",
+        "env bash -lc 'cp x AGENTS.md'",
+        "bash -c 'echo hi; cp x AGENTS.md'",
+    ];
+    for command in blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    let permitted = [
+        "bash -c 'cat AGENTS.md'",
+        "echo `cp x AGENTS.md`",
+        "echo `date`",
+    ];
+    for command in permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    Ok(())
+}
