@@ -16,7 +16,7 @@
 
 ## La buena noticia: casi siempre ya tienes dónde ponerlo
 
-Hay cinco destinos, ordenados de más barato a más caro. "Barato" significa menos archivos, menos
+Hay ocho destinos, ordenados de más barato a más caro. "Barato" significa menos archivos, menos
 revisión y menos tokens por sesión — y el más barato suele ser además el más efectivo, porque deja
 tu conocimiento justo donde el agente ya iba a mirar.
 
@@ -244,7 +244,7 @@ sí entra, y encontrarla es el trabajo.
 - [`recipes/skill-authoring.md`](./recipes/skill-authoring.es.md) — el contrato de un `SKILL.md`:
   frontmatter, tipos, caps y triggers.
 - [`architecture.md`](./architecture.es.md) — cómo funciona el render, las 5 capas y los bloques managed.
-- [`../packages/cli/src/engines/README.md`](../packages/cli/src/engines/README.es.md) — el sexto
+- [`../crates/navori-core/src/render/mod.rs`](../crates/navori-core/src/render/mod.rs) — el sexto
   destino, y el más ambicioso: **agregar un engine**. Trae el contrato `EngineAdapter` y el
   checklist de spike, pensado justo para que un proveedor nuevo cueste una tabla declarativa.
 - [`../CONTRIBUTING.md`](../CONTRIBUTING.es.md) — quality gate, re-render del espejo, commits y PRs.

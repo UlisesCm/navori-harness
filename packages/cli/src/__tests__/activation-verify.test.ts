@@ -82,8 +82,12 @@ function fixture(body: string, { piScript = true } = {}): { root: string; bin: s
   if (piScript) write(join(root, ".pi", "navori", "hooks", "demo.sh"), WRAPPER, 0o755);
   else mkdirSync(join(root, ".pi", "navori", "hooks"), { recursive: true });
   write(
-    join(root, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts"),
-    'export const BINDINGS = [\n  { script: "demo", on: "tool_call", tools: ["bash"], },\n];\n',
+    join(root, ".pi", "navori.json"),
+    JSON.stringify({
+      hooks: [
+        { script: "demo", path: ".pi/navori/hooks/demo.sh", on: "tool_call", tools: ["bash"] },
+      ],
+    }),
   );
   // The manifest bytes inside a shell comment: the check looks for them in the binary file.
   write(join(bin, "navori-rust"), `#!/bin/sh\n: '${MANIFEST}'\n${body}\n`, 0o755);
@@ -131,10 +135,7 @@ describe("activation-verify", () => {
 
   it("con --engine, un engine sin registro falla; sin --engine queda como nota", () => {
     const { root, bin } = fixture("exit 0");
-    write(
-      join(root, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts"),
-      "export const BINDINGS = [];\n",
-    );
+    write(join(root, ".pi", "navori.json"), JSON.stringify({ hooks: [] }));
     const required = run(root, bin, ["--engine", "pi"]);
     expect(required.result.rows.find((r) => r.engine === "pi")).toMatchObject({
       ok: false,

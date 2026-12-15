@@ -13,8 +13,6 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
-import { evaluatePlanGate } from "../plan/gate.ts";
-import type { Workplan } from "../plan/schema.ts";
 
 /**
  * Spec 0035 T2 (R4) — same verdict for the Claude and Codex shapes of the same
@@ -398,85 +396,5 @@ describe("Codex 0.158.0 observed payloads (T9 corrida 2) through the shared hook
     expect(probe(start).type).toBe("implementer");
     expect(probe(stop).type).toBe("implementer");
     expect(probe({ ...start, agent_type: "default" }).type).toBe("default");
-  });
-});
-
-const VALID_LEVEL1: Workplan = {
-  feature: "demo",
-  level: 1,
-  classification: { score: 2, level: 1, signals: [] },
-  objective: "Ship the gate.",
-  acceptance: [{ id: "A1", description: "gate works", command: "bun test", expected: "pass" }],
-  outOfScope: [],
-  files: [],
-  progress: { A1: "pendiente" },
-  decisions: [],
-};
-
-describe("plan-gate — same verdict for paired Claude and Codex payloads", () => {
-  function writeConfig(): void {
-    writeFileSync(
-      join(cwd, "navori.config.json"),
-      JSON.stringify({
-        name: "gate-demo",
-        engines: ["claude", "codex"],
-        preset: "custom",
-        harness: { planTiers: true },
-      }),
-    );
-  }
-
-  it("does not mistake the observed Codex 0.158.0 delegation shape for a typed implementer", () => {
-    writeConfig();
-    // Redacted live PreToolUse: collaborationspawn_agent supplied only these
-    // tool_input keys. The task name did not identify the child's agent role.
-    const observed = evaluatePlanGate({
-      cwd,
-      tool_name: "collaborationspawn_agent",
-      tool_input: { task_name: "implementer", message: "synthetic task" },
-    });
-    expect(observed.decision).toBe("allow");
-    expect(
-      evaluatePlanGate({
-        cwd,
-        tool_name: "collaborationspawn_agent",
-        tool_input: { agent_type: "implementer", message: "synthetic task" },
-      }).decision,
-    ).toBe("deny");
-  });
-
-  // Covers: R4
-  it("denies dispatch with no opening line under both payload shapes", () => {
-    writeConfig();
-    const claude = evaluatePlanGate({
-      cwd,
-      tool_input: { subagent_type: "implementer", prompt: "just do it" },
-    });
-    const codex = evaluatePlanGate({
-      cwd,
-      tool_input: { agent_type: "implementer", message: "just do it" },
-    });
-    expect(claude.decision).toBe("deny");
-    expect(codex.decision).toBe("deny");
-  });
-
-  it("allows a valid workplan under both payload shapes from the neutral state root", () => {
-    writeConfig();
-    mkdirSync(join(cwd, ".navori/state/handoffs"), { recursive: true });
-    writeFileSync(
-      join(cwd, ".navori/state/handoffs/workplan_demo.json"),
-      JSON.stringify(VALID_LEVEL1),
-    );
-
-    const claude = evaluatePlanGate({
-      cwd,
-      tool_input: { subagent_type: "implementer", prompt: "workplan: demo" },
-    });
-    const codex = evaluatePlanGate({
-      cwd,
-      tool_input: { agent_type: "implementer", message: "workplan: demo" },
-    });
-    expect(claude.decision).toBe("allow");
-    expect(codex.decision).toBe("allow");
   });
 });

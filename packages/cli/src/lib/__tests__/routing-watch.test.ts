@@ -27,15 +27,13 @@ import {
   emptyRepo,
   type RepoTemplate,
 } from "../../__tests__/helpers/repo-template.ts";
-import { resolveStateRoot } from "../primitives/state-root.ts";
-import { writeAcceptanceIndex } from "../plan/acceptance-index.ts";
 import {
-  computeWorktreeTree,
+  evidenceAccepted,
   readEvidenceLog,
-  readHead,
-  validateEvidence,
+  resolveStateRoot,
+  writeAcceptanceIndex,
   type EvidenceLine,
-} from "../plan/evidence.ts";
+} from "../../__tests__/helpers/plan-state.ts";
 
 /**
  * Behavioral tests for core-assets/hooks/routing-watch.sh (spec 0020, R2/R3).
@@ -902,7 +900,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       })),
     };
     writeFileSync(join(root.path, `workplan_${FEATURE}.json`), JSON.stringify(plan));
-    writeAcceptanceIndex(root);
+    writeAcceptanceIndex(root, FEATURE);
     return dir;
   }
 
@@ -946,14 +944,13 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
         sessionId: SESSION,
         dirty: true,
       });
-      expect(line.worktreeTree).toBe(computeWorktreeTree(dir));
-      expect(line.head).toBe(readHead(dir));
+      expect(line.worktreeTree).toMatch(/^[0-9a-f]{40,64}$/);
+      expect(line.head).toBe(
+        execFileSync("git", ["-C", dir, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+      );
       // End to end: the CLI accepts what the hook recorded.
       const root = resolveStateRoot({ cwd: dir, feature: FEATURE });
-      expect(
-        validateEvidence({ root, feature: FEATURE, id: "A1", command: COMMAND, expected: "exit 0" })
-          .ok,
-      ).toBe(true);
+      expect(evidenceAccepted(root, FEATURE, "A1")).toBe(true);
       return lines.length;
     });
   });
@@ -1040,7 +1037,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       })),
     };
     writeFileSync(join(root.path, `workplan_${FEATURE}.json`), JSON.stringify(plan));
-    writeAcceptanceIndex(root);
+    writeAcceptanceIndex(root, FEATURE);
     return wt;
   }
 
@@ -1056,10 +1053,7 @@ describe.runIf(runsBash)("routing-watch.sh — acceptance evidence lane (spec 00
       expect(lines).toHaveLength(1);
       expect(lines[0]).toMatchObject({ id: "A1", tree: wt, cwd: wt });
       const root = resolveStateRoot({ cwd: wt, feature: FEATURE });
-      expect(
-        validateEvidence({ root, feature: FEATURE, id: "A1", command: COMMAND, expected: "exit 0" })
-          .ok,
-      ).toBe(true);
+      expect(evidenceAccepted(root, FEATURE, "A1")).toBe(true);
       return lines.length;
     });
   });

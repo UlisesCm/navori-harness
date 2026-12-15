@@ -21,7 +21,6 @@
     "dev": "bun run --filter '*' dev",
     "lint": "oxlint packages/cli/src",
     "typecheck": "bun run --filter navori typecheck",
-    "gen:schemas": "bun run --filter navori gen:schemas",
     "format": "oxfmt \"packages/cli/src/**/*.{ts,tsx}\" \"apps/website/src/**/*.{ts,tsx}\"",
     "format:check": "oxfmt --check \"packages/cli/src/**/*.{ts,tsx}\" \"apps/website/src/**/*.{ts,tsx}\"",
     "test:affected": "node packages/cli/scripts/test-affected.mjs",
