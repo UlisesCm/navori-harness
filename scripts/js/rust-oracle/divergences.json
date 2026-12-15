@@ -775,7 +775,7 @@
     "id": "classify-approval",
     "ref": "#2091",
     "introducedBy": "38aa059e14a98c78f5bce8704cd30f64eb4c2626",
-    "reason": "Deliberate: plan classify names who approves and which floors fired (#2091). The text output adds an Approval line at level 2 only, and --json adds approval and floors to every result. The pinned TS prints neither.",
+    "reason": "Deliberate: plan classify names who approves and which floors fired (#2091). The text output adds an Approval line at level 2 only, and --json adds approval and floors to every result, `classify --diff` included. The pinned TS prints neither.",
     "kind": "cli",
     "cases": {
       "plan-cmd:classify-files-json": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
@@ -787,7 +787,17 @@
       "plan-cmd:classify-draft": "sha256:c455a22417ac0ca7f9480e7f5ce07ffd9f7bc80d0d180dd08084c523e9f6c102",
       "plan-cmd:classify-draft-plus-flag": "sha256:2d2ded80f309abfbaa6f38ed4e68ddc19dfc8323b4047bf4c161fca01ac55807",
       "plan-cmd:classify-draft-neutral": "sha256:954ff41b039ac5bd898cc852d21fc1505510ddbe154e014876853fe0e6b30bde",
-      "plan-cmd:classify-config-warnings": "sha256:b39ac7eca212f73504432263f076a4e5fd3544f94881213e58dbab21c4e31203"
+      "plan-cmd:classify-config-warnings": "sha256:b39ac7eca212f73504432263f076a4e5fd3544f94881213e58dbab21c4e31203",
+      "plan-diff:sin-workplan-json": "sha256:20559cb47bbde942b807cd477132d9b2663d9cdabea145930509789d8081854d",
+      "plan-diff:light": "sha256:bca2429b00f9384f555dc767fdf7ddce2149dd8be1d7b992b4e53d2a4e9aea4e",
+      "plan-diff:ruta-critica": "sha256:6faca3c7330e3c88534c19a8e01bbe4123ed4b897a4ccb1a708813c9c16f2c13",
+      "plan-diff:workplan-nivel-1": "sha256:f319d8919422d77c9281b9f9b0da745c89dcbec86cf7af699930c0b0cd0fed0d",
+      "plan-diff:senales-declaradas": "sha256:71da9a6af82fc42d188514a5f0ffddf2cb20670c51049c97da334fb26326e50f",
+      "plan-diff:base-por-defecto": "sha256:bca2429b00f9384f555dc767fdf7ddce2149dd8be1d7b992b4e53d2a4e9aea4e",
+      "plan-diff:base-por-defecto-al-final": "sha256:bca2429b00f9384f555dc767fdf7ddce2149dd8be1d7b992b4e53d2a4e9aea4e",
+      "plan-diff:sin-config": "sha256:03df78b41e3ba9d1a4dc6a46c0c362231952de35f3a8e4a708b0daca491780b6",
+      "plan-diff:borrador": "sha256:bca2429b00f9384f555dc767fdf7ddce2149dd8be1d7b992b4e53d2a4e9aea4e",
+      "plan-diff:borrador-con-piso": "sha256:6fb765484118daad7ede91dcad348f027f4cdb0a0ceb37c22073f9da62d9923e"
     },
     "rustTests": [
       "crates/navori-cli/tests/plan_classify_approval.rs::score_only_level_two_is_approved_by_the_coordinator",
