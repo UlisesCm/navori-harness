@@ -781,6 +781,8 @@ mod tests {
         let reds = parse(r#"{"workflow":"CI","job":"e2e","issue":12,"expires":"2026-01-01"}"#);
         assert_eq!(reds[0].workflow.as_deref(), Some("CI"));
         let by_branch = BTreeMap::from([("dev".to_owned(), Some(reds))]);
+        // Computed with the code before `workflow` became optional. It holds because serde_json
+        // sorts object keys (no `preserve_order` feature): enabling it would change every consent.
         assert_eq!(
             hash_known_reds(&by_branch),
             "66f5bc8496da598a2feb4d78b5c41267bc44dabc531b6b556d073a0e0422a01e"
