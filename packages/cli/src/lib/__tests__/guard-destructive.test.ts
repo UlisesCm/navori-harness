@@ -593,6 +593,23 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
       expect(runGuardScript(rendered, "true;git push --force main")).toBe(2);
     });
 
+    // #2073: the base name followed by a glued `)` or `&` is still the base.
+    it.each([
+      "git push --force origin main)",
+      "git push --force origin main&",
+      "git push -f origin main)",
+    ])("blocks `%s` (terminator glued to the base, exit 2)", (cmd) => {
+      expect(runGuardScript(renderGuard("main"), cmd)).toBe(2);
+    });
+
+    it.each([
+      "git push origin feature)",
+      "git push --force origin feature&",
+      "(git push --force-with-lease origin main)",
+    ])("allows `%s` (not a force-push to the base, exit 0)", (cmd) => {
+      expect(runGuardScript(renderGuard("main"), cmd)).toBe(0);
+    });
+
     it("still allows `git push --force feature` (not the base branch, exit 0)", () => {
       const rendered = renderGuard("main");
       expect(runGuardScript(rendered, "git push --force feature")).toBe(0);
@@ -876,7 +893,34 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
     { cmd: "echo x | tee .claude/settings.json;ls", blocked: true, why: "tee with glued `;`" },
     { cmd: 'echo x > "CLAUDE.md"', blocked: true, why: "balanced double quotes" },
     { cmd: "echo x > './CLAUDE.md'", blocked: true, why: "balanced single quotes, ./ form" },
+    // #2073: residual spellings of the same writes, deletes and base force-pushes.
+    { cmd: "echo x >&CLAUDE.md", blocked: true, why: "`>&` sends stdout and stderr to the file" },
+    { cmd: "echo x >& CLAUDE.md", blocked: true, why: "`>&` with a blank before the target" },
+    { cmd: "echo x | tee -- CLAUDE.md", blocked: true, why: "tee after `--`" },
+    { cmd: 'echo x >"CLAUDE".md', blocked: true, why: "quote spliced after the stem" },
+    { cmd: 'echo x >CLA"UDE.md"', blocked: true, why: "quote spliced inside the stem" },
+    { cmd: "echo x >'CLAUDE'.md", blocked: true, why: "single quote spliced after the stem" },
+    { cmd: 'echo x >CLAUDE".md"', blocked: true, why: "quote spliced before the extension" },
+    { cmd: "(rm -rf /)", blocked: true, why: "root delete in a subshell" },
+    { cmd: "(rm -rf ~)", blocked: true, why: "home delete in a subshell" },
+    { cmd: "rm -rf /&", blocked: true, why: "root delete with a glued `&`" },
+    { cmd: "echo $(rm -rf /)", blocked: true, why: "root delete in a command substitution" },
+    { cmd: "echo `rm -rf /`", blocked: true, why: "root delete in backticks" },
     // Everything below is daily, legitimate work.
+    { cmd: "cmd >&2", blocked: false, why: "stderr redirect, not a target" },
+    { cmd: "cmd 2>&1", blocked: false, why: "fd duplication" },
+    { cmd: "cmd >&/dev/null", blocked: false, why: "`>&` onto /dev/null" },
+    { cmd: "echo x | tee -a -- CLAUDE.md", blocked: false, why: "tee -a appends, even after `--`" },
+    { cmd: "echo x | tee -- notes.txt", blocked: false, why: "tee after `--` onto another file" },
+    {
+      cmd: "echo x >$OUT/CLAUDE.md",
+      blocked: false,
+      why: "arbitrary variable prefix: the scratch route",
+    },
+    { cmd: 'echo x >"CLAUDE".md.bak', blocked: false, why: "spliced quote, different file" },
+    { cmd: 'echo "a >CLAUDE.md"', blocked: false, why: "quoted prose, unbalanced target" },
+    { cmd: "(cd /tmp && rm -rf build)", blocked: false, why: "subshell, relative delete" },
+    { cmd: "rm -rf dist & ls /usr", blocked: false, why: "background delete, then a listing" },
     { cmd: 'grep -rn "> CLAUDE.md" docs', blocked: false, why: "prose in a quoted pattern" },
     { cmd: "echo '>CLAUDE.md'", blocked: false, why: "quoted text, no balanced target" },
     { cmd: "rg 'x>AGENTS.md' .", blocked: false, why: "quoted pattern" },
@@ -1027,6 +1071,28 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
         cwd: PROJ,
         blocked: true,
         why: "quoted literal prefix + unquoted rest (#1034 round 2)",
+      },
+      // #2073: `$PWD`, `${PWD}` and `$(pwd)` spell the project root when the command runs from it.
+      { cmd: "echo x >$PWD/CLAUDE.md", cwd: PROJ, blocked: true, why: "`$PWD` prefix (#2073)" },
+      {
+        cmd: 'echo x >"$PWD/CLAUDE.md"',
+        cwd: PROJ,
+        blocked: true,
+        why: "quoted `$PWD` prefix (#2073)",
+      },
+      { cmd: "echo x >${PWD}/CLAUDE.md", cwd: PROJ, blocked: true, why: "`${PWD}` prefix (#2073)" },
+      { cmd: "echo x >$(pwd)/CLAUDE.md", cwd: PROJ, blocked: true, why: "`$(pwd)` prefix (#2073)" },
+      {
+        cmd: "echo x | tee -- $PWD/CLAUDE.md",
+        cwd: PROJ,
+        blocked: true,
+        why: "tee after `--`, `$PWD` prefix (#2073)",
+      },
+      {
+        cmd: "echo x >$PWD/out.txt",
+        cwd: PROJ,
+        blocked: false,
+        why: "`$PWD` onto a file that is not managed (#2073)",
       },
       // Everything below stays legal.
       {

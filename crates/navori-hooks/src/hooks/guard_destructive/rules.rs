@@ -74,6 +74,10 @@ struct Managed {
     redirect: Lazy<Regex>,
     sed: Lazy<Regex>,
     tee: Lazy<Regex>,
+    /// A redirect-target word, captured without the operator.
+    target: Lazy<Regex>,
+    /// A target word equal to a managed path once its balanced quotes are removed.
+    unquoted: Lazy<Regex>,
 }
 
 impl Managed {
@@ -85,13 +89,38 @@ impl Managed {
             redirect: OnceLock::new(),
             sed: OnceLock::new(),
             tee: OnceLock::new(),
+            target: OnceLock::new(),
+            unquoted: OnceLock::new(),
         }
+    }
+
+    /// A quote SPLICED into the redirect target (`>"CLAUDE".md`, `>CLA"UDE.md"`): the same file once
+    /// the shell drops the quotes. Each target word is read alone and compared without its quotes
+    /// only when they are balanced, so `grep -rn "> CLAUDE.md" docs` stays permitted.
+    fn spliced(&self, scan: &str) -> Result<bool, String> {
+        let target = lazy(&self.target, || {
+            self.locale
+                .ere(r"(^|[^>])>(\||&)?[[:space:]]*([^[:space:];&|)<>`]+)")
+        })?;
+        let unquoted = lazy(&self.unquoted, || {
+            self.locale.ere(&format!(r"(?i)^(\./)?{}$", self.path))
+        })?;
+        Ok(scan.split('\n').any(|line| {
+            target.captures_iter(line).any(|caps| {
+                let word = &caps[3];
+                let (dq, sq) = (word.matches('"').count(), word.matches('\'').count());
+                dq + sq > 0
+                    && dq % 2 == 0
+                    && sq % 2 == 0
+                    && unquoted.is_match(&word.replace(['"', '\''], ""))
+            })
+        }))
     }
 
     fn redirect(&self) -> Result<&Regex, String> {
         lazy(&self.redirect, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*{}{MANAGED_END}",
+                r"(?i)(^|[^>])>(\||&)?[[:space:]]*{}{MANAGED_END}",
                 self.bare
             ))
         })
@@ -109,7 +138,7 @@ impl Managed {
     fn tee(&self) -> Result<&Regex, String> {
         lazy(&self.tee, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{}{MANAGED_END}",
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?(\./)?{}{MANAGED_END}",
                 self.path
             ))
         })
@@ -170,7 +199,7 @@ const RM_KILL: &str = r"-[a-zA-Z]*[rRf][a-zA-Z]*[[:space:]]+";
 const RM_REC: &str = r"-[a-zA-Z]*[rR][a-zA-Z]*[[:space:]]+";
 
 fn rm_run() -> String {
-    format!(r"(^|[[:space:]])rm[[:space:]]+({RM_ARG})*{RM_KILL}({RM_ARG})*")
+    format!(r"(^|[[:space:]`])rm[[:space:]]+({RM_ARG})*{RM_KILL}({RM_ARG})*")
 }
 
 fn rm_run_rec() -> String {
@@ -236,7 +265,7 @@ impl Patterns {
 
     fn push_force(&self) -> Result<&Regex, String> {
         self.re(&self.cells.push_force, || {
-            r"(--force([[:space:]]|$)|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+[^[:space:]])"
+            r"(--force([[:space:])&]|$)|[[:space:]]-f([[:space:])&]|$)|[[:space:]]\+[^[:space:]])"
                 .to_owned()
         })
     }
@@ -271,7 +300,7 @@ impl Patterns {
             let rm_home = r"~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?";
             let rm_root = r"/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?";
             let rm_tmp = r"/private(/tmp)?|/tmp";
-            let rm_end = format!(r"/?{RM_QUOTE}([[:space:]]|$)");
+            let rm_end = format!(r"/?{RM_QUOTE}([[:space:])&`]|$)");
             format!(
                 r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_tmp}){rm_end})",
                 rm_run()
@@ -624,7 +653,7 @@ pub(super) fn evaluate(
         // `${base}` is spliced into the ERE. A base that is not a valid ERE makes grep fail,
         // which the `&&` chain reads as no match (BSD grep; the corpus was captured there).
         if let Ok(base) = locale.ere(&format!(
-            r"(^|[[:space:]+/]){}([[:space:]]|$)",
+            r"(^|[[:space:]+/]){}([[:space:])&]|$)",
             rendered.base
         )) && any(&pushes, &base)
         {
@@ -760,6 +789,10 @@ pub(super) fn evaluate(
     {
         return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
     }
+    // 6a. A quote spliced into the redirect target.
+    if scan_has_redirect && managed.spliced(&scan)? {
+        return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
+    }
     // 6b. The same targets spelled with this project's absolute prefix, literal or unresolved:
     // the same `>` and `tee` literals, so the project directory is read only when one is there.
     if (scan_has_redirect || has_tee) && !project.get().is_empty() {
@@ -768,7 +801,8 @@ pub(super) fn evaluate(
         let unresolved = if engine == Engine::Codex {
             r"\$\(git rev-parse --show-toplevel\)"
         } else {
-            r"\$\{?CLAUDE_PROJECT_DIR\}?"
+            // `$PWD`, `${PWD}` and `$(pwd)` (`scan` has turned its `(` into a blank).
+            r"\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)"
         };
         let absolute = format!(
             r#"["']?({}|{unresolved})["']?/{}["']?"#,
@@ -782,7 +816,7 @@ pub(super) fn evaluate(
         };
         if scan_has_redirect {
             let redirect = compile(format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}{MANAGED_END}"
+                r"(?i)(^|[^>])>(\||&)?[[:space:]]*{absolute}{MANAGED_END}"
             ))?;
             if any_line(&scan, &redirect) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
@@ -790,7 +824,7 @@ pub(super) fn evaluate(
         }
         if has_tee {
             let tee = compile(format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}{MANAGED_END}"
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?{absolute}{MANAGED_END}"
             ))?;
             if any(&segments, &tee) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
