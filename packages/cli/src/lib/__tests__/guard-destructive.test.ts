@@ -291,6 +291,15 @@ describe.runIf(runsBash)("guard-destructive.sh", () => {
       "git commit -q -F - <<'EOF'\nmsg\nEOF\necho ok; cp x CLAUDE.md",
       ": $((1<<2))\ncp x CLAUDE.md",
       "let x=1<<3\ncp x CLAUDE.md",
+      // A literal that an expansion can leave as the destination, or a substitution that does not split the segment (#2053).
+      "cp x CLAUDE.md $(date)",
+      "install -m 644 x CLAUDE.md $(true)",
+      "cp x $(date) CLAUDE.md",
+      "cp x CLAUDE.md `date`",
+      "cp x CLAUDE.md $HOME",
+      "cp CLAUDE.md $OUT",
+      "cp x $(cp y CLAUDE.md)",
+      "cp x `cp y CLAUDE.md`",
     ];
     // Publisher commits from the 0053 live run (rule 6d false positives).
     const publisherCommit = String.raw`git add src/text.js test/text.test.js && git commit -q -m "$(cat <<'EOF'
@@ -340,6 +349,12 @@ echo exit=$?; git status --porcelain; git log -1 --stat --format='%H%n%s'`;
       "cp x /tmp/x; echo CLAUDE.md",
       "cp x /tmp/x >> /tmp/log",
       "cp x /tmp/x &>/tmp/log",
+      // Run for real by the harness: sources that do not exist, so nothing is ever written.
+      "cp /nonexistent-src $(date)",
+      "cp /nonexistent-src /nonexistent-dir/$(date +%s)",
+      'cp /nonexistent-src "$(date)"',
+      "cp /nonexistent-src $SRC",
+      "cat CLAUDE.md $(date)",
     ];
     // Same hang detector as every other primer in this file: without it the 10 s default
     // hookTimeout skipped the ~100 cases below under load (#1485).

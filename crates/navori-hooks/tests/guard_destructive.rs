@@ -2193,14 +2193,16 @@ fn residual_forms_block_and_their_near_misses_stay_permitted() -> TestResult {
 }
 
 /// Rule 6d re-reads the literal `-c` argument of a shell as if typed directly, in the Rust port
-/// and in the rendered shell hook alike; backticks and read-only commands stay as they were.
+/// and in the rendered shell hook alike; a backtick substitution is read the same way (#2053),
+/// while read-only commands stay permitted.
 #[test]
-fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_backticks_and_reads_pass() -> TestResult {
+fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_reads_pass() -> TestResult {
     let blocked = [
         "bash -c 'cp x .claude/hooks/guard-destructive.sh'",
         "sh -c \"cp x AGENTS.md\"",
         "env bash -lc 'cp x AGENTS.md'",
         "bash -c 'echo hi; cp x AGENTS.md'",
+        "echo `cp x AGENTS.md`",
     ];
     for command in blocked {
         let (rust, shell) = heredoc_quoting_verdicts(command)?;
@@ -2209,7 +2211,6 @@ fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_backticks_and_reads_pass() 
     }
     let permitted = [
         "bash -c 'cat AGENTS.md'",
-        "echo `cp x AGENTS.md`",
         "echo `date`",
     ];
     for command in permitted {
