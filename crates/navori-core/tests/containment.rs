@@ -462,3 +462,20 @@ fn containment_preflight_targets_cover_every_recorded_repo_mutation() {
         "the workspace was written"
     );
 }
+
+#[test]
+fn a_root_that_does_not_exist_yet_resolves_through_its_deepest_ancestor() {
+    let f = Fixture::new("missing-root");
+    let root = RepoRoot::new_or_missing(&f.repo.join("a").join("b")).expect("root");
+    assert_eq!(
+        root.path(),
+        std::fs::canonicalize(&f.repo)
+            .expect("canon")
+            .join("a")
+            .join("b")
+    );
+    assert!(
+        RepoRoot::new(&f.repo.join("a")).is_err(),
+        "strict stays strict"
+    );
+}

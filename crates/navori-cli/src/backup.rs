@@ -662,7 +662,7 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
         return Some(clack.out);
     }
     // The destination is the repository: a restore never writes through a link out of it.
-    let mut fs = match RealFs::repo_at(&cwd) {
+    let mut fs = match RealFs::repo_at_or_missing(&cwd) {
         Ok(fs) => fs,
         Err(error) => {
             clack.out.stderr = format!("navori-rust: cannot restore: {error}\n");
@@ -882,5 +882,15 @@ mod tests {
         let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
         assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
         assert!(!missing.exists(), "nothing was created behind the link");
+    }
+
+    #[test]
+    fn restore_creates_a_destination_that_does_not_exist_yet() {
+        let (base, root, _cwd) = world("containment-missing");
+        let cwd = base.join("not-yet").join("sub");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(cwd.join("a.txt").exists(), "restored under the new root");
     }
 }

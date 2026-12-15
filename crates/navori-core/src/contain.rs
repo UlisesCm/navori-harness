@@ -46,6 +46,15 @@ impl RepoRoot {
         std::fs::canonicalize(path).map(Self)
     }
 
+    /// A repository that may not exist yet: its deepest existing ancestor is canonicalized and the
+    /// missing tail is appended, so nothing can be written outside that canonical form.
+    ///
+    /// # Errors
+    /// No ancestor can be canonicalized (the check fails closed).
+    pub fn new_or_missing(path: &Path) -> io::Result<Self> {
+        resolve_lenient(path).map(Self)
+    }
+
     /// The canonical root.
     #[must_use]
     pub fn path(&self) -> &Path {

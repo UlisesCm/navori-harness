@@ -212,6 +212,14 @@ impl RealFs {
         RepoRoot::new(path).map(|root| Self::repo(&root))
     }
 
+    /// [`RealFs::repo_at`] for a repository root that may not exist yet (a restore creates it).
+    ///
+    /// # Errors
+    /// No ancestor of `path` can be canonicalized (the check fails closed).
+    pub fn repo_at_or_missing(path: &Path) -> io::Result<Self> {
+        RepoRoot::new_or_missing(path).map(|root| Self::repo(&root))
+    }
+
     /// Mutations inside a dedicated store outside every repository.
     #[must_use]
     pub fn store(root: &StoreRoot) -> Self {
