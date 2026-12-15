@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::adopt::{AdoptPlan, apply_adoption, plan_adoption};
+use navori_core::adopt::{AdoptPlan, Adoption, apply_adoption, plan_adoption};
 use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord, record_harness_version};
 use navori_core::fs::write_file_atomic;
@@ -166,9 +166,11 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
                 &mut store_fs,
                 &mut backups,
                 &args.cwd,
-                &path,
-                &rel_path,
-                &content,
+                Adoption {
+                    path: &path,
+                    rel_path: &rel_path,
+                    content: &content,
+                },
                 &now,
             ) {
                 Ok(backup) => backup,

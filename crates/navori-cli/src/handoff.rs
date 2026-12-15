@@ -1456,12 +1456,10 @@ fn log_review_result(
             "\n"
         };
         let text = format!("{prefix}{}\n", lines.join("\n"));
-        let appended = state_files::state_fs(&root)
-            .map_err(|m| m)
-            .and_then(|mut fs| {
-                fs.append(Path::new(&log_path), text.as_bytes())
-                    .map_err(|error| error.to_string())
-            });
+        let appended = state_files::state_fs(&root).and_then(|mut fs| {
+            fs.append(Path::new(&log_path), text.as_bytes())
+                .map_err(|error| error.to_string())
+        });
         if let Err(error) = appended {
             return Some(LogResult::Crash(format!(
                 "navori-rust: cannot append {log_path}: {error}"

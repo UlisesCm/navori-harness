@@ -215,7 +215,7 @@ fn containment_guard_every_raw_call_site_is_allowlisted_and_the_list_only_shrink
             Some(_) => {}
         }
     }
-    for (file, _) in &allowed {
+    for file in allowed.keys() {
         if !found.contains_key(*file) {
             problems.push(format!(
                 "{file}: no raw call left, remove the allowlist entry"
