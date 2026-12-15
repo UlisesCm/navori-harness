@@ -174,7 +174,34 @@ fn handwritten() -> Vec<String> {
         "bash -c ''",
         "echo \"bash -c\"",
         "echo bash -c",
-        // Backticks stay unread, as on dev.
+        // Substitutions and variables that can expand to nothing (#2053).
+        "cp x .claude/hooks/guard.sh $(date)",
+        "install -m 644 x AGENTS.md $(true)",
+        "cp x $(date) AGENTS.md",
+        "cp x AGENTS.md `date`",
+        "cp x AGENTS.md $HOME",
+        "cp x AGENTS.md ${OUT:-}",
+        "cp AGENTS.md $OUT",
+        "cp x AGENTS.md $A $B",
+        "cp x AGENTS.md \"`date`\"",
+        "cp x AGENTS.md \"$(date)\"",
+        "cp \"$(mktemp)\" /tmp/x",
+        "cp x /tmp/$(date +%s)",
+        "cp CLAUDE.md \"$(mktemp -d)\"",
+        "cp x $(date)",
+        "cp x $(cp y AGENTS.md)",
+        "cp x `cp y AGENTS.md`",
+        "cp $SRC /tmp/out",
+        "cp AGENTS.md backup/",
+        "cp x $CLAUDE_PROJECT_DIR/AGENTS.md",
+        "cp $CLAUDE_PROJECT_DIR/AGENTS.md /tmp/x",
+        "cat AGENTS.md $(date)",
+        "echo $(date) `date` $X ${Y} $1 $$",
+        "echo $(echo \"a)\")",
+        "cp x \"$(echo `date`)\" AGENTS.md",
+        "cp x $(date",
+        "cp x $(date <<EOF",
+        // Backticks are read like $( ) (#2053).
         "echo `cp x .claude/hooks/guard.sh`",
         "echo \"`date`\"",
         "echo `date",
@@ -393,4 +420,43 @@ fn a_large_shell_literal_stays_fast() {
         "took {:?}",
         started.elapsed()
     );
+}
+
+/// The #2053 verdicts stated outright, so a drift of both implementations cannot hide.
+#[test]
+fn a_literal_that_a_vanishing_expansion_turns_into_the_destination_is_blocked() {
+    let inputs = Inputs {
+        root: "/tmp/proj",
+        cwd: "/tmp/proj",
+        pwd: "/tmp",
+        owned: OWNED,
+    };
+    for blocked in [
+        "cp x .claude/hooks/guard.sh $(date)",
+        "install -m 644 x AGENTS.md $(true)",
+        "cp x $(date) AGENTS.md",
+        "cp x AGENTS.md `date`",
+        "cp x AGENTS.md $HOME",
+        "cp x AGENTS.md ${OUT:-}",
+        "cp AGENTS.md $OUT",
+        "cp x $(cp y AGENTS.md)",
+    ] {
+        assert_eq!(
+            verdict(blocked, &inputs),
+            CopyDest::ManagedRewrite,
+            "{blocked}"
+        );
+    }
+    for permitted in [
+        "cp \"$(mktemp)\" /tmp/x",
+        "cp x /tmp/$(date +%s)",
+        "cp CLAUDE.md \"$(mktemp -d)\"",
+        "cp x $(date)",
+        "cp $SRC /tmp/out",
+        "cp AGENTS.md backup/",
+        "cp x AGENTS.md \"$(date)\"",
+        "cp $CLAUDE_PROJECT_DIR/AGENTS.md /tmp/x",
+    ] {
+        assert_eq!(verdict(permitted, &inputs), CopyDest::Safe, "{permitted}");
+    }
 }
