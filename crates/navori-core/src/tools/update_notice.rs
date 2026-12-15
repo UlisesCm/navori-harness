@@ -19,6 +19,7 @@ use regex::Regex;
 
 use super::cache::{DAY, locked, machine_eligible, read_state, stable_version, stamp};
 use crate::atomic::{random_uuid, write_file_atomic};
+use crate::contain::Scope;
 use crate::http::{HttpClient, HttpRequest, get_json};
 use crate::js_json::{self, JsObject, JsValue};
 use crate::process::Env;
@@ -130,7 +131,12 @@ pub fn notice_text(lang: Lang, current: &str, latest: &str) -> String {
 
 fn write_json(path: &Path, value: JsObject) -> Result<(), Stop> {
     let text = JsValue::Object(value).stringify(None).ok_or(Stop::Throw)?;
-    write_file_atomic(path, text.as_bytes()).map_err(|_| Stop::Throw)
+    write_file_atomic(
+        &Scope::Unscoped("per-user update notice state"),
+        path,
+        text.as_bytes(),
+    )
+    .map_err(|_| Stop::Throw)
 }
 
 /// `Date.now()` as the JSON number the TS writes.

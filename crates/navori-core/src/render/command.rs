@@ -17,6 +17,8 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use crate::contain::{self, Kind};
+
 use jiff::Zoned;
 
 use crate::backup::{BackupStore, MAX_TOTAL_BYTES, RETENTION_DAYS, purge_old_backups};
@@ -114,12 +116,32 @@ impl RenderError {
 
 /// What a real (`--apply`) render writes through.
 pub struct Apply<'a> {
-    /// The filesystem.
-    pub fs: &'a mut dyn Fs,
+    /// The repository's filesystem: writes and removals, scoped to the repository.
+    pub(crate) repo: &'a mut dyn Fs,
+    /// The backup store's filesystem: snapshots and the purge, scoped to the store.
+    pub(crate) store: &'a mut dyn Fs,
     /// The backup store of this process.
-    pub backups: &'a mut BackupStore,
+    pub(crate) backups: &'a mut BackupStore,
     /// The current time, for backup names and the purge.
-    pub now: &'a Zoned,
+    pub(crate) now: &'a Zoned,
+}
+
+impl<'a> Apply<'a> {
+    /// What a real render writes through: `repo` for the repository, `store` for its backups.
+    /// Keeping the two apart means a repo write can never land in the store and the reverse.
+    pub fn new(
+        repo: &'a mut dyn Fs,
+        store: &'a mut dyn Fs,
+        backups: &'a mut BackupStore,
+        now: &'a Zoned,
+    ) -> Self {
+        Self {
+            repo,
+            store,
+            backups,
+            now,
+        }
+    }
 }
 
 /// What an applied render did beyond its plan.
@@ -339,7 +361,92 @@ struct PlannedWorkspace {
     target: TargetPlan,
 }
 
+/// Every write and every hard removal one target's engines commit, in `base` (the repository root
+/// or a workspace directory). The Claude engine's removals are best-effort and stay out.
+pub(crate) fn push_target_mutations(
+    out: &mut Vec<(PathBuf, Kind)>,
+    base: &Path,
+    claude: Option<&ClaudeEnginePlan>,
+    extra_engines: &[ExtraEngine],
+) {
+    let write = |out: &mut Vec<(PathBuf, Kind)>, rel: &str| {
+        out.push((base.join(rel), Kind::Write));
+    };
+    if let Some(claude) = claude {
+        for item in &claude.pending {
+            write(out, &item.rel_path);
+        }
+    }
+    for engine in extra_engines {
+        let prose = |out: &mut Vec<(PathBuf, Kind)>, plan: &ProsePlan| {
+            if let Some(item) = &plan.write {
+                write(out, &item.rel_path);
+            }
+        };
+        if let Some(codex) = &engine.codex {
+            for item in &codex.pending {
+                write(out, &item.rel_path);
+            }
+            for removal in &codex.removals {
+                out.push((base.join(&removal.rel_path), Kind::Remove));
+            }
+        } else if let Some(pi) = &engine.pi {
+            for item in &pi.pending {
+                write(out, &item.rel_path);
+            }
+            for removal in &pi.removals {
+                out.push((base.join(&removal.rel_path), Kind::Remove));
+            }
+            if let Some(context) = &pi.context {
+                prose(out, context);
+            }
+        } else {
+            prose(out, &engine.plan);
+        }
+    }
+}
+
 impl RenderPlan {
+    /// Every path an apply of this plan writes or hard-removes, root and workspaces, for the
+    /// containment preflight that runs before the first backup. Best-effort removals (the Claude
+    /// engine's retirements) are left out: they are checked per syscall and skipped when refused.
+    /// `navori.config.json` is included whenever anything is written, since the run records its
+    /// version there.
+    #[must_use]
+    pub fn mutation_targets(&self, repo_root: &Path) -> Vec<(PathBuf, Kind)> {
+        let mut out = Vec::new();
+        push_target_mutations(
+            &mut out,
+            repo_root,
+            self.claude.as_ref(),
+            &self.extra_engines,
+        );
+        for ws in &self.workspaces {
+            let base = repo_root.join(&ws.path);
+            push_target_mutations(&mut out, &base, ws.claude.as_ref(), &ws.extra_engines);
+            for rel in &ws.trimmed {
+                out.push((base.join(rel), Kind::Remove));
+            }
+        }
+        for file in self.ignore_files().into_iter().flatten() {
+            if file.pending() {
+                out.push((repo_root.join(&file.path), Kind::Write));
+            }
+        }
+        if let Some(pruned) = &self.pruned {
+            for rel in &pruned.remove {
+                out.push((repo_root.join(rel), Kind::Remove));
+            }
+            for (rel, _) in &pruned.strip {
+                out.push((repo_root.join(rel), Kind::Write));
+            }
+        }
+        if !out.is_empty() {
+            out.push((repo_root.join("navori.config.json"), Kind::Write));
+        }
+        out
+    }
+
     /// The ignore files in the order the TS reports and counts them.
     fn ignore_files(&self) -> [Option<&IgnoreResult>; 5] {
         [
@@ -565,8 +672,15 @@ fn commit_ignore_file(
         lang,
         now: apply.now,
     };
-    let committed = commit_writes(apply.fs, apply.backups, &mut pending, &[], &input)
-        .map_err(RenderError::Commit)?;
+    let committed = commit_writes(
+        apply.repo,
+        apply.store,
+        apply.backups,
+        &mut pending,
+        &[],
+        &input,
+    )
+    .map_err(RenderError::Commit)?;
     Ok((
         committed.backup_path.map(|p| p.display().to_string()),
         committed.real_writes,
@@ -617,7 +731,8 @@ pub fn commit_claude(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut claude.pending,
         &claude.removals,
@@ -663,7 +778,8 @@ fn commit_codex(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut codex.pending,
         &codex.removals,
@@ -704,7 +820,8 @@ fn commit_pi(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut pi.pending,
         &pi.removals,
@@ -774,7 +891,7 @@ fn commit_prose(
         let handle = apply
             .backups
             .create(
-                apply.fs,
+                apply.store,
                 repo_root,
                 std::slice::from_ref(&write.rel_path),
                 &[],
@@ -789,7 +906,7 @@ fn commit_prose(
                 )]
                 let now_ms = apply.now.timestamp().as_millisecond() as f64;
                 purge_old_backups(
-                    apply.fs,
+                    apply.store,
                     &root,
                     now_ms,
                     RETENTION_DAYS,
@@ -804,11 +921,11 @@ fn commit_prose(
     let path = repo_root.join(&write.rel_path);
     let written = (|| -> Result<(), FsError> {
         if let Some(parent) = path.parent() {
-            apply.fs.mkdir_all(parent).map_err(|e| FsError {
+            apply.repo.mkdir_all(parent).map_err(|e| FsError {
                 message: node_message(&e, Syscall::Mkdir, parent, None),
             })?;
         }
-        write_file_atomic(apply.fs, &path, &write.content)
+        write_file_atomic(apply.repo, &path, &write.content)
     })();
     if let Err(error) = written {
         // `RenderWriteError`: the recovery breadcrumb rides the message.
@@ -1511,9 +1628,16 @@ fn commit_prune(
         lang,
         now: apply.now,
     };
-    let committed = commit_writes(apply.fs, apply.backups, &mut pending, &removals, &input)
-        .map_err(RenderError::Commit)?;
-    remove_empty_dirs(apply.fs, repo_root, roots)
+    let committed = commit_writes(
+        apply.repo,
+        apply.store,
+        apply.backups,
+        &mut pending,
+        &removals,
+        &input,
+    )
+    .map_err(RenderError::Commit)?;
+    remove_empty_dirs(apply.repo, repo_root, roots)
         .map_err(|e| RenderError::Thrown(e.to_string()))?;
     Ok(committed.real_writes)
 }
@@ -1533,6 +1657,20 @@ pub fn run_render(
     let lang = config.lang();
     let floor = config.harness_version();
     let force = options.force;
+    // Containment preflight over the whole plan (root, workspaces, prune, the config record):
+    // one refused path stops the run before its first backup or write, so nothing is half done.
+    // It runs the same read-only planning pass a preview runs.
+    if let Some(apply) = apply.as_deref() {
+        let planned = run_render(view, config, repo_root, options, None)?;
+        contain::preflight(&*apply.repo, planned.mutation_targets(repo_root), lang).map_err(
+            |message| {
+                RenderError::Commit(CommitError::Write {
+                    message,
+                    backup_path: None,
+                })
+            },
+        )?;
+    }
     // A prune the port cannot judge must delegate before the first commit.
     if options.prune && apply.is_some() && !matches!(options.workspaces, WorkspaceMode::Only(_)) {
         let orphans = scan_orphaned_engine_outputs(view, &config.data);
@@ -1761,7 +1899,7 @@ pub fn run_render(
                 if !plan.remove.is_empty() {
                     applied.real_writes += commit_prune(apply, &ws.cwd, &plan, &present, lang)?;
                 }
-                remove_empty_dirs(apply.fs, &ws.cwd, &empty_dirs_to_sweep(&config.data))
+                remove_empty_dirs(apply.repo, &ws.cwd, &empty_dirs_to_sweep(&config.data))
                     .map_err(|e| RenderError::Thrown(e.to_string()))?;
             }
             trimmed = plan.remove;
@@ -1885,7 +2023,7 @@ pub fn run_render(
                     record_harness_version(&text, crate::STAMP_VERSION)
                 });
             if let HarnessRecord::Recorded(text) = &record {
-                write_file_atomic(apply.fs, &repo_root.join("navori.config.json"), text)
+                write_file_atomic(apply.repo, &repo_root.join("navori.config.json"), text)
                     .map_err(RenderError::Record)?;
             }
             applied.harness = Some(record);

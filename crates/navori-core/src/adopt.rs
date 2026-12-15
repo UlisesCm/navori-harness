@@ -211,6 +211,17 @@ pub fn plan_adoption(cwd: &str, target: &str, version: &str) -> Result<AdoptPlan
     })
 }
 
+/// The file [`apply_adoption`] writes.
+#[derive(Debug, Clone, Copy)]
+pub struct Adoption<'a> {
+    /// The absolute path.
+    pub path: &'a Path,
+    /// The path relative to the repo root.
+    pub rel_path: &'a str,
+    /// The full content.
+    pub content: &'a str,
+}
+
 /// The apply half of `adoptCommand`: a backup of `rel_path`, then `writeFileSync` (not atomic,
 /// as the TS). Returns the backup directory.
 ///
@@ -218,14 +229,18 @@ pub fn plan_adoption(cwd: &str, target: &str, version: &str) -> Result<AdoptPlan
 /// [`FsError`] with Node's message for the call that throws.
 pub fn apply_adoption(
     fs: &mut dyn Fs,
+    store: &mut dyn Fs,
     backups: &mut BackupStore,
     cwd: &Path,
-    path: &Path,
-    rel_path: &str,
-    content: &str,
+    adoption: Adoption<'_>,
     now: &Zoned,
 ) -> Result<PathBuf, FsError> {
-    let handle = backups.create(fs, cwd, &[rel_path.to_owned()], &[], now)?;
+    let Adoption {
+        path,
+        rel_path,
+        content,
+    } = adoption;
+    let handle = backups.create(store, cwd, &[rel_path.to_owned()], &[], now)?;
     let error = |e: &std::io::Error| FsError {
         message: node_message(e, Syscall::Open, path, None),
     };

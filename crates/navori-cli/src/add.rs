@@ -767,7 +767,15 @@ fn execute(
     o.stderr.push_str(&warnings(&config));
 
     if let Some((enabled_text, enabled)) = enabled_config {
-        let mut fs = RealFs::default();
+        let mut fs = match RealFs::repo_at(&args.cwd) {
+            Ok(fs) => fs,
+            Err(error) => {
+                o.stderr
+                    .push_str(&format!("{}: {error}\n", args.cwd.display()));
+                o.code = 1;
+                return Ok(o);
+            }
+        };
         if let Err(error) = write_file_atomic(&mut fs, &config_path, &enabled_text) {
             o.stderr.push_str(&error.message);
             o.stderr.push('\n');

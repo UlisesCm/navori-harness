@@ -299,25 +299,23 @@ fn init(id: &str, cwd: &str) -> Option<Output> {
         }
         None => None,
     };
-    let mut fs = RealFs::default();
+    // The preset lives in the repository: a repo write, refused when its path leaves the repo.
+    let mut fs = RealFs::repo_at(Path::new(cwd)).ok();
     let dir = Path::new(&preset_dir);
-    let written = fs
-        .mkdir_all(&dir.join("managed"))
-        .and_then(|()| fs.mkdir_all(&dir.join("skills")))
-        .is_ok()
-        && write_file_atomic(&mut fs, &dir.join(format!("{id}.json")), &manifest).is_ok()
-        && write_file_atomic(
-            &mut fs,
-            &dir.join("managed/stack.md"),
-            &stack_template(lang, id),
-        )
-        .is_ok()
-        && write_file_atomic(
-            &mut fs,
-            &dir.join(format!("skills/{skill}.md")),
-            &skill_template(lang, &skill),
-        )
-        .is_ok();
+    let written = fs.as_mut().is_some_and(|fs| {
+        fs.mkdir_all(&dir.join("managed"))
+            .and_then(|()| fs.mkdir_all(&dir.join("skills")))
+            .is_ok()
+            && write_file_atomic(fs, &dir.join(format!("{id}.json")), &manifest).is_ok()
+            && write_file_atomic(fs, &dir.join("managed/stack.md"), &stack_template(lang, id))
+                .is_ok()
+            && write_file_atomic(
+                fs,
+                &dir.join(format!("skills/{skill}.md")),
+                &skill_template(lang, &skill),
+            )
+            .is_ok()
+    });
     if !written {
         clack
             .out
@@ -350,7 +348,10 @@ fn init(id: &str, cwd: &str) -> Option<Output> {
             for warning in &config.warnings {
                 clack.out.stderr.push_str(&format!("{warning}\n"));
             }
-            if write_file_atomic(&mut fs, Path::new(&config_path), &text).is_err() {
+            let wrote = fs
+                .as_mut()
+                .is_some_and(|fs| write_file_atomic(fs, Path::new(&config_path), &text).is_ok());
+            if !wrote {
                 clack
                     .out
                     .stderr

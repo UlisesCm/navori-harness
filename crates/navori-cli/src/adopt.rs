@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::adopt::{AdoptPlan, apply_adoption, plan_adoption};
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::adopt::{AdoptPlan, Adoption, apply_adoption, plan_adoption};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord, record_harness_version};
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::i18n;
 use navori_core::manifest::Command;
 use navori_core::render::context::Lang;
@@ -151,16 +151,26 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             marker_id,
             content,
         } => {
-            let mut fs = RealFs::default();
             let mut backups = BackupStore::new(root, std::process::id());
+            let (mut fs, mut store_fs) = match repo_and_store_fs(&args.cwd, &backups) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = std::io::stdout().write_all(paint_native(&out).as_bytes());
+                    let _ = writeln!(std::io::stderr(), "{stderr}{}", error.message);
+                    return Outcome::Exit(ExitCode::FAILURE);
+                }
+            };
             let now = local_now();
             let backup = match apply_adoption(
                 &mut fs,
+                &mut store_fs,
                 &mut backups,
                 &args.cwd,
-                &path,
-                &rel_path,
-                &content,
+                Adoption {
+                    path: &path,
+                    rel_path: &rel_path,
+                    content: &content,
+                },
                 &now,
             ) {
                 Ok(backup) => backup,

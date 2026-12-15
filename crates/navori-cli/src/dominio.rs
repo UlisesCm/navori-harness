@@ -14,7 +14,7 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::process::Env;
 use navori_core::render::context::Lang;
 use navori_core::workspace::dominio::{self, Entry, Status};
@@ -515,8 +515,8 @@ fn require_workspace(env: &Env, workspace: &str) -> Result<(), Stop> {
 }
 
 /// The directories `mkdirSync(dir, { recursive: true })` creates and the index write.
-fn write_index(dir: &Path, index: &Path, content: &str) -> Result<(), Stop> {
-    let mut fs = RealFs::default();
+fn write_index(env: &Env, dir: &Path, index: &Path, content: &str) -> Result<(), Stop> {
+    let mut fs = registry::store_fs(env)?;
     navori_core::fs::Fs::mkdir_all(&mut fs, dir).map_err(|_| Stop::Delegate("mkdir failed"))?;
     write_file_atomic(&mut fs, index, content).map_err(|_| Stop::Delegate("index write failed"))
 }
@@ -582,9 +582,9 @@ fn command(
             };
             let shown = utf8(&dir)?;
             match &content {
-                Some(text) => write_index(&dir, &index, text)?,
+                Some(text) => write_index(env, &dir, &index, text)?,
                 None => {
-                    let mut fs = RealFs::default();
+                    let mut fs = registry::store_fs(env)?;
                     navori_core::fs::Fs::mkdir_all(&mut fs, &dir)
                         .map_err(|_| Stop::Delegate("mkdir failed"))?;
                 }
@@ -651,6 +651,7 @@ fn command(
             let index = dir.join(INDEX_NAME);
             let shown = utf8(&index)?;
             write_index(
+                env,
                 &dir,
                 &index,
                 &dominio_store::build_index(&ws, &entries, lang),
@@ -729,5 +730,38 @@ mod tests {
         ] {
             assert_eq!(parse_leaf(argv), None, "{argv:?}");
         }
+    }
+
+    /// The index of a workspace whose directory is a link leaving the store is refused: nothing
+    /// is created behind it.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        clippy::expect_used,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    fn containment_index_write_never_follows_a_linked_workspace_dir() {
+        let base = std::env::temp_dir().join(format!("navori-dom-contain-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let home = base.join("home");
+        let outside = base.join("outside");
+        let store = home.join(".navori/workspaces");
+        std::fs::create_dir_all(&store).expect("store");
+        std::fs::create_dir_all(&outside).expect("outside");
+        let home = std::fs::canonicalize(&home).expect("canonical");
+        let store = home.join(".navori/workspaces");
+        std::os::unix::fs::symlink(&outside, store.join("acme")).expect("link");
+        let env = vec![("HOME".into(), home.clone().into_os_string())];
+        let dir = store.join("acme/dominio");
+        let result = write_index(&env, &dir, &dir.join("index.json"), "{}");
+        assert!(result.is_err());
+        assert!(
+            std::fs::read_dir(&outside)
+                .expect("outside")
+                .next()
+                .is_none(),
+            "nothing landed outside"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

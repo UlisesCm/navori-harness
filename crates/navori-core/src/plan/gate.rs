@@ -751,12 +751,22 @@ fn claim_dispatch(
     verdict
 }
 
+/// The filesystem the escalation state is written through: the checkout, nothing outside it.
+fn checkout_fs(cwd: &Path) -> Result<crate::fs::RealFs, String> {
+    crate::contain::RepoRoot::new(cwd)
+        .map(|repo| crate::fs::RealFs::repo(&repo))
+        .map_err(|error| format!("cannot resolve the checkout {}: {error}", cwd.display()))
+}
+
 /// `consumeEscalation(binding, dispatchUnchanged)` with its failures as gate stops.
 fn burn_escalation(
     binding: &crate::plan::escalation::Binding,
     dispatch_unchanged: &dyn Fn() -> bool,
 ) -> R<()> {
-    let mut fs = crate::fs::RealFs::default();
+    let mut fs = match checkout_fs(Path::new(&binding.cwd)) {
+        Ok(fs) => fs,
+        Err(message) => return deny(message),
+    };
     match crate::plan::escalation::consume_for_gate(&mut fs, binding, dispatch_unchanged) {
         Ok(()) => Ok(()),
         Err(crate::plan::escalation::Stop::Message(message)) => deny(message),
@@ -796,7 +806,10 @@ fn no_rejections(
 ) -> R<()> {
     use crate::plan::escalation::{self, Stop as Escalation};
     let now = crate::handoff::review::iso_now();
-    let mut fs = crate::fs::RealFs::default();
+    let mut fs = match checkout_fs(&root.cwd) {
+        Ok(fs) => fs,
+        Err(message) => return deny(message),
+    };
     let (files, opening) = cap.as_deref().map_or((Vec::new(), String::new()), |c| {
         (c.files.clone(), c.opening.clone())
     });
