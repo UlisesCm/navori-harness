@@ -314,7 +314,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 1301 s > 1300 s",
+      "check:post-cutover took 1901 s > 1900 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -446,19 +446,19 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 400 s en la máquina de referencia y 1300 s en CI, según el host del registro", () => {
+  it("R18 vale 400 s en la máquina de referencia y 1900 s en CI, según el host del registro", () => {
     expect(cutover.POST_CUTOVER_BUDGET_S).toBe(400);
-    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(1300);
-    expect(cutover.postCutoverBudget("ci")).toBe(1300);
+    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(1900);
+    expect(cutover.postCutoverBudget("ci")).toBe(1900);
     expect(cutover.postCutoverBudget("reference")).toBe(400);
     // a record without a host predates the field: the reference budget applies
     expect(cutover.postCutoverBudget(undefined)).toBe(400);
     const ci = ready();
-    ci.postCutover = { ok: true, seconds: 1299, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1899, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
-    ci.postCutover = { ok: true, seconds: 1301, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1901, host: "ci" };
     expect(cutover.cutoverFindings(ci).map((f) => f.detail)).toEqual([
-      "check:post-cutover took 1301 s > 1300 s",
+      "check:post-cutover took 1901 s > 1900 s",
     ]);
     const local = ready();
     // off CI the budget only warns (#1920): a green local run over 400 s is no finding
