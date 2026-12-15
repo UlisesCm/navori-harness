@@ -1,23 +1,24 @@
 //! `navori scan`, native (spec 0060 T23, R73).
 //!
 //! Re-detects a monorepo's workspaces and adds the new ones to `navori.config.json`, as
-//! `commands/scan.ts` does, with the clack output of [`crate::clack`]. The native subset is every
-//! non-interactive path: no config, no `monorepo`, no workspace patterns, the summary with its
-//! new and orphan lists, a current config, and `--yes` writing the new workspaces. A run that
-//! would prompt (new workspaces without `--yes`), colored output, a config Rust does not model,
-//! and any workspace input [`detect_scan`] or the patterns port do not model, are handed to the
+//! `commands/scan.ts` does, with the clack output of [`crate::clack`], painted as
+//! [`crate::clack::paint_native`] decides (a terminal, `TERM=linux`). The native subset is every
+//! path: no config, no `monorepo`, no workspace patterns, the summary with its new and orphan
+//! lists, a current config, `--yes` writing the new workspaces, and the questions of a terminal
+//! ([`crate::prompt`]). A config Rust does not model, a terminal on stdin with a piped stdout, and
+//! any workspace input [`detect_scan`] or the patterns port do not model, are handed to the
 //! TS before any output or effect. The one exception is the `--yes` config write: it is the only
 //! boundary after an attempted effect, and a failed write (atomic rename, config untouched) also
 //! delegates, since the output is buffered and nothing has been emitted.
 
 use crate::cause::CauseId;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
-use std::io::{IsTerminal as _, Read as _};
+use std::io::{IsTerminal as _, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 
-use navori_core::collate::{compare_approximate, compare_ascii, default_locale_modeled};
+use navori_core::collate::sort_by_locale;
 use navori_core::config::{Config, write_config};
 use navori_core::diagnose::detect::detect_scan;
 use navori_core::fs::{RealFs, write_file_atomic};
@@ -28,8 +29,9 @@ use navori_core::render::library_skills::ActiveMigration;
 use navori_core::workspace::patterns::{collect_workspace_patterns, expand_pattern};
 
 use crate::backup::parse_leaf;
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, paint_native};
 use crate::native_io::{Output, member, read_config};
+use crate::prompt::{self, Answer, Ask, PromptError, Terminal, TextSpec};
 use crate::{NativeCall, Outcome};
 
 /// `navori scan`.
@@ -45,12 +47,30 @@ fn run_args(args: &[OsString]) -> Option<ExitCode> {
         return None;
     }
     let options = parse_leaf(rest, &["cwd"], &["yes"])?;
-    if !options.positionals.is_empty() || !plain_output() {
+    if !options.positionals.is_empty() {
         return None;
     }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    Some(scan(&cwd, options.flag("yes"))?.emit())
+    let mut out = scan(
+        &cwd,
+        options.flag("yes"),
+        &mut Terminal,
+        (
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        ),
+    )?;
+    out.stdout = paint_native(&out.stdout);
+    Some(out.emit())
+}
+
+/// Prints what the run holds so far, painted, so a question comes after its preamble.
+fn flush_painted(out: &mut Output) {
+    out.stdout = paint_native(&out.stdout);
+    let _ = std::io::stderr().write_all(out.stderr.as_bytes());
+    out.stderr.clear();
+    prompt::flush(out);
 }
 
 /// `tc(lang).scan`, the strings the native paths print.
@@ -135,6 +155,34 @@ impl Text {
         }
     }
 
+    const fn cancelled(&self) -> &'static str {
+        if self.es() { "Cancelado" } else { "Cancelled" }
+    }
+
+    const fn use_suggested_presets(&self) -> &'static str {
+        if self.es() {
+            "¿Usar el preset sugerido en cada workspace nuevo?"
+        } else {
+            "Use the suggested preset for every new workspace?"
+        }
+    }
+
+    fn preset_for(&self, path: &str) -> String {
+        if self.es() {
+            format!("Preset para {path}")
+        } else {
+            format!("Preset for {path}")
+        }
+    }
+
+    const fn inherit_root(&self) -> &'static str {
+        if self.es() {
+            "(heredar del root)"
+        } else {
+            "(inherit from root)"
+        }
+    }
+
     const fn render_hint(&self) -> &'static str {
         if self.es() {
             "Corre 'navori render --apply' para generar los archivos de los engines por workspace"
@@ -209,13 +257,7 @@ pub(crate) fn scan_workspaces(cwd: &str) -> Option<Vec<Detected>> {
         // `localeCompare` of the paths: exact for ASCII under a root-like locale, otherwise
         // the Unicode approximation of ICU root (locale tailorings are not reproduced; the
         // oracle declares the cases where that differs).
-        let exact = default_locale_modeled(&env);
-        results.sort_by(|a, b| {
-            if exact && let Some(order) = compare_ascii(&a.path, &b.path) {
-                return order;
-            }
-            compare_approximate(&a.path, &b.path)
-        });
+        sort_by_locale(&mut results, |d| d.path.as_str(), &env);
     }
     Some(results)
 }
@@ -231,13 +273,24 @@ fn configured_paths(workspaces: &[JsValue]) -> Option<Vec<String>> {
         .collect()
 }
 
-/// `buildMonorepoWorkspace(detected, detected.suggestedPreset, config)`.
-fn workspace_entry(detected: &Detected, root_preset: Option<&JsValue>) -> JsValue {
+/// The `preset` `buildMonorepoWorkspace` writes for `preset`: none when it is empty or the root's.
+fn entry_preset<'a>(preset: &'a str, root_preset: Option<&JsValue>) -> Option<&'a str> {
+    (!preset.is_empty() && root_preset != Some(&JsValue::string(preset))).then_some(preset)
+}
+
+/// `buildMonorepoWorkspace(detected, overrides[path] ?? detected.suggestedPreset, config)`.
+fn workspace_entry(
+    detected: &Detected,
+    root_preset: Option<&JsValue>,
+    overrides: &HashMap<String, String>,
+) -> JsValue {
     let mut entry = JsObject::new();
     entry.insert("name", JsValue::string(&detected.name));
     entry.insert("path", JsValue::string(&detected.path));
-    let preset = &detected.suggested_preset;
-    if !preset.is_empty() && root_preset != Some(&JsValue::string(preset)) {
+    let preset = overrides
+        .get(&detected.path)
+        .unwrap_or(&detected.suggested_preset);
+    if let Some(preset) = entry_preset(preset, root_preset) {
         entry.insert("preset", JsValue::string(preset));
     }
     if !detected.libraries.is_empty() {
@@ -257,6 +310,51 @@ fn workspace_entry(detected: &Detected, root_preset: Option<&JsValue>) -> JsValu
     JsValue::Object(entry)
 }
 
+/// `collectPresetOverrides`: one question for every suggestion; on no, a preset per new workspace
+/// (empty keeps the suggestion). A cancel ends the loop with what was typed so far.
+fn collect_overrides(
+    added: &[&Detected],
+    root_preset: Option<&JsValue>,
+    text: &Text,
+    ask: &mut dyn Ask,
+) -> Result<HashMap<String, String>, std::io::Error> {
+    let mut overrides = HashMap::new();
+    let accept = |error: PromptError| match error {
+        PromptError::Io(error) => error,
+        PromptError::NotInteractive => std::io::Error::other("not interactive"),
+    };
+    match ask
+        .confirm(text.use_suggested_presets(), true)
+        .map_err(accept)?
+    {
+        Answer::Picked(false) => {}
+        _ => return Ok(overrides),
+    }
+    for workspace in added {
+        let message = text.preset_for(&workspace.path);
+        // `ws.preset`: the suggestion, unless it is the root's.
+        let suggested = entry_preset(&workspace.suggested_preset, root_preset).unwrap_or("");
+        let spec = TextSpec {
+            message: &message,
+            placeholder: if suggested.is_empty() {
+                text.inherit_root()
+            } else {
+                suggested
+            },
+            default: suggested,
+            validate: None,
+        };
+        let Answer::Picked(value) = ask.text(&spec).map_err(accept)? else {
+            return Ok(overrides);
+        };
+        let value = value.trim();
+        if !value.is_empty() {
+            overrides.insert(workspace.path.clone(), value.to_owned());
+        }
+    }
+    Ok(overrides)
+}
+
 fn push_warnings(out: &mut Output, config: &Config, times: usize) {
     for _ in 0..times {
         for warning in &config.warnings {
@@ -270,7 +368,7 @@ fn push_warnings(out: &mut Output, config: &Config, times: usize) {
     clippy::too_many_lines,
     reason = "one function per `scanCommand.run`, branch for branch"
 )]
-fn scan(cwd: &str, yes: bool) -> Option<Output> {
+fn scan(cwd: &str, yes: bool, ask: &mut dyn Ask, tty: (bool, bool)) -> Option<Output> {
     let config_path = navori_core::posix::resolve(cwd, "navori.config.json");
     let mut clack = Clack::default();
     clack.intro("navori scan");
@@ -355,24 +453,55 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
         );
     }
 
+    let mut overrides: HashMap<String, String> = HashMap::new();
+    let mut asked = false;
     if !added.is_empty() && !yes {
-        // The TS asks `p.confirm` here. Without a terminal and with nothing on stdin, clack draws
-        // the question and the input ends: it cancels, with exit 0 and no further output. Any
-        // other stdin (a terminal, or bytes that answer) is the prompt's, which is not native.
-        if std::io::stdin().is_terminal() {
-            return None;
+        // The TS asks `p.confirm` here. On a terminal the native prompt asks it; stdin a terminal
+        // with stdout piped, or bytes that answer, are not native. Without a terminal and with
+        // nothing on stdin, clack draws the question and the input ends: it cancels, with exit 0
+        // and no further output.
+        if tty.0 {
+            if !tty.1 {
+                return None;
+            }
+            push_warnings(&mut clack.out, &config, 2);
+            flush_painted(&mut clack.out);
+            match ask.confirm(&text.add_workspaces(added.len()), true) {
+                Ok(Answer::Picked(true)) => {}
+                Ok(_) => {
+                    clack.abort(text.cancelled());
+                    return Some(clack.out);
+                }
+                Err(PromptError::NotInteractive) => return None,
+                Err(PromptError::Io(error)) => {
+                    clack.out.stderr = prompt::failed_message(&error);
+                    clack.out.code = 1;
+                    return Some(clack.out);
+                }
+            }
+            asked = true;
+            overrides =
+                match collect_overrides(&added, member(Some(&config.data), "preset"), &text, ask) {
+                    Ok(overrides) => overrides,
+                    Err(error) => {
+                        clack.out.stderr = prompt::failed_message(&error);
+                        clack.out.code = 1;
+                        return Some(clack.out);
+                    }
+                };
+        } else {
+            let mut input = Vec::new();
+            std::io::stdin().read_to_end(&mut input).ok()?;
+            if !input.is_empty() {
+                return None;
+            }
+            push_warnings(&mut clack.out, &config, 2);
+            clack.out.stdout.push_str(&format!(
+                "\x1b[?25l│\n◆  {}\n│  ● Yes / ○ No\n└\n",
+                text.add_workspaces(added.len())
+            ));
+            return Some(clack.out);
         }
-        let mut input = Vec::new();
-        std::io::stdin().read_to_end(&mut input).ok()?;
-        if !input.is_empty() {
-            return None;
-        }
-        push_warnings(&mut clack.out, &config, 2);
-        clack.out.stdout.push_str(&format!(
-            "\x1b[?25l│\n◆  {}\n│  ● Yes / ○ No\n└\n",
-            text.add_workspaces(added.len())
-        ));
-        return Some(clack.out);
     }
 
     if added.is_empty() {
@@ -393,13 +522,14 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
     workspaces.extend(
         added
             .iter()
-            .map(|d| workspace_entry(d, root_preset.as_ref())),
+            .map(|d| workspace_entry(d, root_preset.as_ref(), &overrides)),
     );
     let mut next_monorepo = monorepo.clone();
     next_monorepo.insert("workspaces", JsValue::Array(workspaces));
     data.insert("monorepo", JsValue::Object(next_monorepo));
     let written = write_config(&data).ok()?;
-    push_warnings(&mut clack.out, &config, 3);
+    // Asked: the 2 of the first read were printed before the question, the final read adds 1.
+    push_warnings(&mut clack.out, &config, if asked { 1 } else { 3 });
     let mut fs = RealFs::default();
     // The only boundary after an attempted effect: the write is an atomic rename, so a failure
     // leaves the config intact. The TS has already printed the summary and then dies with the
@@ -415,4 +545,149 @@ fn scan(cwd: &str, yes: bool) -> Option<Output> {
     clack.log(Symbol::Success, &text.added(added.len(), &config_path));
     clack.outro(text.render_hint());
     Some(clack.out)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(
+        clippy::expect_used,
+        clippy::disallowed_methods,
+        reason = "test fixtures mutate the filesystem directly"
+    )]
+    use super::*;
+    use crate::prompt::Scripted;
+
+    const CONFIG: &str = "{\"name\":\"mono\",\"engines\":[\"claude\"],\"preset\":\"minimal\",\"language\":\"en\",\"monorepo\":{\"enabled\":true,\"tool\":\"pnpm\",\"workspaces\":[]}}\n";
+
+    /// A pnpm monorepo with the new workspaces `apps/a` and `apps/b` and an empty config.
+    fn repo(name: &str) -> (String, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("navori-scan-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for app in ["a", "b"] {
+            std::fs::create_dir_all(dir.join("apps").join(app)).expect("dirs");
+            std::fs::write(
+                dir.join("apps").join(app).join("package.json"),
+                format!("{{\"name\":\"{app}\"}}\n"),
+            )
+            .expect("package");
+        }
+        std::fs::write(dir.join("pnpm-workspace.yaml"), "packages:\n  - 'apps/*'\n").expect("yaml");
+        let config = dir.join("navori.config.json");
+        std::fs::write(&config, CONFIG).expect("config");
+        (dir.to_str().expect("utf-8").to_owned(), config)
+    }
+
+    fn yes(answer: bool) -> Result<Answer<bool>, ()> {
+        Ok(Answer::Picked(answer))
+    }
+
+    fn typed(text: &str) -> Result<Answer<String>, ()> {
+        Ok(Answer::Picked(text.to_owned()))
+    }
+
+    /// Byte offsets of `needle` in the written config, for ordering checks.
+    fn at(config: &str, needle: &str) -> usize {
+        config.find(needle).expect(needle)
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_yes_with_one_preset_typed_writes_the_override() {
+        let (cwd, config_path) = repo("overrides");
+        // Every suggestion refused, then a preset for `apps/a` and an empty one for `apps/b`.
+        let mut ask =
+            Scripted::new(vec![yes(true), yes(false)]).with_texts(vec![typed("mine"), typed("  ")]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        assert!(
+            out.stdout.ends_with(
+                "Run 'navori render --apply' to generate engine files for each workspace\n\n"
+            ),
+            "{}",
+            out.stdout
+        );
+        assert_eq!(ask.confirm_defaults, [true, true]);
+        assert_eq!(ask.asked[0], "Add 2 workspace(s) to navori.config.json?");
+        assert_eq!(
+            ask.asked[1],
+            "Use the suggested preset for every new workspace?"
+        );
+        assert_eq!(ask.asked[2], "Preset for apps/a");
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert_eq!(written.matches("\"mine\"").count(), 1, "{written}");
+        let mine = at(&written, "\"mine\"");
+        assert!(
+            at(&written, "apps/a") < mine && mine < at(&written, "apps/b"),
+            "{written}"
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_yes_to_the_suggestions_asks_no_preset() {
+        let (cwd, config_path) = repo("accept");
+        let mut ask = Scripted::new(vec![yes(true), yes(true)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert_eq!(ask.asked.len(), 2, "{:?}", ask.asked);
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert!(
+            written.contains("apps/a") && written.contains("apps/b"),
+            "{written}"
+        );
+        assert!(!written.contains("mine"), "{written}");
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_no_cancels_without_writing() {
+        let (cwd, config_path) = repo("no");
+        let mut ask = Scripted::new(vec![yes(false)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.ends_with("└  Cancelled\n\n"), "{}", out.stdout);
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+        // Esc is the same: the question is cancelled, nothing is written.
+        let (cwd, config_path) = repo("esc");
+        let mut ask = Scripted::new(vec![Ok(Answer::Cancelled)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0);
+        assert!(out.stdout.ends_with("└  Cancelled\n\n"), "{}", out.stdout);
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_cancel_in_the_preset_loop_keeps_what_was_typed() {
+        let (cwd, config_path) = repo("partial");
+        let mut ask = Scripted::new(vec![yes(true), yes(false)])
+            .with_texts(vec![typed("mine"), Ok(Answer::Cancelled)]);
+        let out = scan(&cwd, false, &mut ask, (true, true)).expect("native");
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let written = std::fs::read_to_string(config_path).expect("config");
+        assert_eq!(written.matches("\"mine\"").count(), 1, "{written}");
+        assert!(
+            at(&written, "apps/a") < at(&written, "\"mine\""),
+            "{written}"
+        );
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_terminal_stdin_with_a_piped_stdout_is_not_native() {
+        let (cwd, config_path) = repo("piped");
+        let mut ask = Scripted::new(vec![]);
+        assert!(scan(&cwd, false, &mut ask, (true, false)).is_none());
+        assert!(ask.asked.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(config_path).expect("config"),
+            CONFIG
+        );
+    }
 }

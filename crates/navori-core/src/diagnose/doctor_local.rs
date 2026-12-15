@@ -1412,15 +1412,7 @@ pub fn scan_monorepo_drift(
             detected.push(rel);
         }
     }
-    if !crate::collate::default_locale_modeled(env)
-        || detected
-            .iter()
-            .any(|p| crate::collate::compare_ascii(p, "").is_none())
-    {
-        return Err(Unmodeled);
-    }
-    detected
-        .sort_by(|x, y| crate::collate::compare_ascii(x, y).unwrap_or(std::cmp::Ordering::Equal));
+    crate::collate::sort_by_locale(&mut detected, |p| p.as_str(), env);
     Ok(Some(MonorepoDrift {
         disabled: false,
         added: detected
@@ -2078,6 +2070,25 @@ mod tests {
             drift(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#),
             Err(Unmodeled)
         );
+        Ok(())
+    }
+
+    // Covers: R76
+    // Divergence: scan-locale-collation
+    #[test]
+    fn monorepo_drift_orders_under_an_unmodeled_locale_or_non_ascii_paths() -> Result<(), Unmodeled>
+    {
+        let t = Temp::new("monorepo-drift-locale");
+        t.write("package.json", r#"{"workspaces":["apps/*"]}"#);
+        t.write("apps/zeta/package.json", "{}");
+        t.write("apps/ñandú/package.json", "{}");
+        t.write("apps/alpha/package.json", "{}");
+        let cfg = config(r#"{"monorepo":{"enabled":true,"workspaces":[]}}"#);
+        let danish = vec![("LANG".into(), "da_DK.UTF-8".into())];
+        for env in [Vec::new(), danish] {
+            let found = scan_monorepo_drift(&t.0, &cfg, &env)?.ok_or(Unmodeled)?;
+            assert_eq!(found.added, ["apps/alpha", "apps/ñandú", "apps/zeta"]);
+        }
         Ok(())
     }
 

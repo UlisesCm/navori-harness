@@ -3,9 +3,9 @@
 //! (8.6–8.7d), the units gated behind an opt-in flag (8.7f, #1484) and flat skill twins (8.8),
 //! each gated by the shared authorship test (8.7f also requires the file to be pristine).
 //!
-//! Not modeled, and delegated: a retired plugin's asset still on disk (8.5-bis needs the
-//! hook-source scan of `retiredAssetKeepReason`). Native-overlap retirement (8.7e) is inert on
-//! Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty). The workspace prunes
+//! A retired plugin's asset still on disk (8.5-bis) is judged by [`retired_asset_keep_reason`],
+//! which reads the disk: a caller without a repo root ([`RetirementScope::root`]) delegates it.
+//! Native-overlap retirement (8.7e) is inert on Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty). The workspace prunes
 //! (8.9, 8.10) live in [`crate::render::claude`]; the root hoists only reach this module as ids
 //! ([`RetirementScope`]): selected for the weak library sweep (8.6) and walked by 8.8.
 
@@ -459,6 +459,43 @@ impl Planner<'_> {
         }
     }
 
+    /// 8.5-bis (#314): every asset of a retired plugin still on disk goes when the policy finds
+    /// no reason to keep it; otherwise it stays with a note. The notes join the script notes,
+    /// which render before the sub-block ones (8.5-ter).
+    fn retired_plugin_assets(&mut self, input: &RetirementInput<'_>, root: &Path) {
+        let mut paths = vec![root.join(".claude/settings.local.json")];
+        if input.skipped_settings.is_some() {
+            paths.push(root.join(".claude/settings.json"));
+        }
+        let mut ctx = RetiredAssetContext::new(root, self.config, paths);
+        for (_, retired) in RETIRED_PLUGINS {
+            for asset in retired.assets {
+                if !self.view.exists(asset) {
+                    continue;
+                }
+                self.out.inspected += 1;
+                let abs = root.join(asset);
+                let Some(reason) = retired_asset_keep_reason(&abs, &mut ctx) else {
+                    let recursive = std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_dir());
+                    self.out.removals.push(PendingRemoval {
+                        rel_path: (*asset).to_owned(),
+                        recursive,
+                    });
+                    continue;
+                };
+                self.out.script_warnings.push(format!(
+                    "kept {asset} \u{2014} retired plugin asset ({})",
+                    reason.as_str()
+                ));
+                if reason == KeepReason::SettingsReferenced {
+                    self.out
+                        .script_warnings
+                        .push(i18n::claude_residual_plugin_hook(input.lang, asset));
+                }
+            }
+        }
+    }
+
     /// 8.6 to 8.8 in order.
     fn skills_hooks_agents(
         &mut self,
@@ -640,8 +677,8 @@ impl Planner<'_> {
 /// Steps 8.5 (scripts), 8.6–8.7d and 8.8 of a full Claude render.
 ///
 /// # Errors
-/// [`RetirementsDelegate`] when a retired plugin's asset is on disk (8.5-bis) or a planned
-/// skill id is not a single path segment.
+/// [`RetirementsDelegate`] when a retired plugin's asset is on disk and the scope has no repo
+/// root (8.5-bis), or a planned skill id is not a single path segment.
 pub fn plan_retirements(
     view: &dyn RepoView,
     input: &RetirementInput<'_>,
@@ -661,6 +698,9 @@ pub struct RetirementScope<'a> {
     pub extra_selected: &'a [String],
     /// Ids of the hoists: their flat twin is cut like a planned skill's (8.8).
     pub hoisted: &'a [String],
+    /// The repo on disk, which the retired-asset policy (8.5-bis) reads. Without it a retired
+    /// plugin's asset is delegated.
+    pub root: Option<&'a Path>,
 }
 
 /// [`plan_retirements`] for a render with a [`RetirementScope`].
@@ -681,11 +721,16 @@ pub fn plan_retirements_scoped(
         out: Retirements::default(),
     };
     planner.disabled_scripts(input);
-    if RETIRED_PLUGINS
-        .iter()
-        .any(|(_, plugin)| plugin.assets.iter().any(|asset| view.exists(asset)))
-    {
-        return Err(RetirementsDelegate);
+    match scope.root {
+        Some(root) => planner.retired_plugin_assets(input, root),
+        None => {
+            if RETIRED_PLUGINS
+                .iter()
+                .any(|(_, plugin)| plugin.assets.iter().any(|asset| view.exists(asset)))
+            {
+                return Err(RetirementsDelegate);
+            }
+        }
     }
     planner.skills_hooks_agents(input)?;
     Ok(planner.out)
@@ -1658,6 +1703,146 @@ mod tests {
             Some(KeepReason::Symlink)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A navori script with nothing outside its block (no shebang): what the policy calls pristine.
+    fn only_block() -> String {
+        let full = script_with("");
+        full.split_once('\n')
+            .map_or(full.clone(), |(_, rest)| rest.to_owned())
+    }
+
+    /// Step 8.5-bis over the repo at `dir`; `skipped_settings` is the content of a
+    /// `.claude/settings.json` this render left alone.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn retired_assets(dir: &Path, skipped_settings: Option<&str>) -> Retirements {
+        let config = config(OFF);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        let input = RetirementInput {
+            config: &config,
+            lang: Lang::En,
+            plan: &plan,
+            preset_loaded: true,
+            disabled: &[],
+            skipped_settings,
+        };
+        let scope = RetirementScope {
+            root: Some(dir),
+            ..RetirementScope::default()
+        };
+        plan_retirements_scoped(&DiskView(dir), &input, &scope).expect("modeled")
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_pristine_retired_asset_is_queued_for_removal() {
+        let dir = keep_fixture("bis-remove");
+        std::fs::write(dir.join(".claude/scripts/check-cognitive.sh"), only_block()).expect("w");
+        let out = retired_assets(&dir, None);
+        assert_eq!(
+            out.removals,
+            vec![PendingRemoval {
+                rel_path: ".claude/scripts/check-cognitive.sh".to_owned(),
+                recursive: false,
+            }]
+        );
+        assert!(out.script_warnings.is_empty() && out.warnings.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_retired_asset_directory_is_removed_recursively() {
+        let dir = keep_fixture("bis-dir");
+        let tool = dir.join(".claude/scripts/cognitive-tool");
+        std::fs::create_dir_all(&tool).expect("mkdir");
+        std::fs::write(tool.join("a.sh"), "echo hi").expect("w");
+        let out = retired_assets(&dir, None);
+        assert_eq!(
+            out.removals,
+            vec![PendingRemoval {
+                rel_path: ".claude/scripts/cognitive-tool".to_owned(),
+                recursive: true,
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_kept_retired_asset_is_reported_and_not_removed() {
+        let dir = keep_fixture("bis-kept");
+        std::fs::write(
+            dir.join(".claude/scripts/check-cognitive.sh"),
+            script_with("my own line\n"),
+        )
+        .expect("w");
+        let out = retired_assets(&dir, None);
+        assert!(out.removals.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            vec![
+                "kept .claude/scripts/check-cognitive.sh \u{2014} retired plugin asset (modified)"
+                    .to_owned()
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_settings_referenced_retired_asset_adds_the_residual_hook_warning() {
+        let dir = keep_fixture("bis-settings");
+        std::fs::write(dir.join(".claude/scripts/check-cognitive.sh"), only_block()).expect("w");
+        std::fs::write(
+            dir.join(".claude/settings.json"),
+            r#"{"hooks":"check-cognitive.sh"}"#,
+        )
+        .expect("w");
+        let out = retired_assets(&dir, Some("check-cognitive.sh"));
+        assert!(out.removals.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            vec![
+                "kept .claude/scripts/check-cognitive.sh \u{2014} retired plugin asset (settings-referenced)"
+                    .to_owned(),
+                i18n::claude_residual_plugin_hook(Lang::En, ".claude/scripts/check-cognitive.sh"),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tree_without_retired_assets_is_unchanged() {
+        let dir = keep_fixture("bis-none");
+        let out = retired_assets(&dir, None);
+        assert!(out.removals.is_empty());
+        assert!(out.script_warnings.is_empty());
+        assert_eq!(out.inspected, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn without_a_repo_root_a_retired_asset_is_delegated() {
+        let files = Files(BTreeMap::from([(
+            ".claude/scripts/check-cognitive.sh".to_owned(),
+            "x".to_owned(),
+        )]));
+        let config = config(OFF);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        let input = RetirementInput {
+            config: &config,
+            lang: Lang::En,
+            plan: &plan,
+            preset_loaded: true,
+            disabled: &[],
+            skipped_settings: None,
+        };
+        assert_eq!(
+            plan_retirements(&files, &input).expect_err("delegates"),
+            RetirementsDelegate
+        );
     }
 
     /// Folds the fullwidth ASCII block (U+FF01..=U+FF5E) back to plain ASCII, the part of the TS
