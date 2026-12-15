@@ -862,3 +862,75 @@ fn dominio_inject_reads_help_and_ignores_other_flags_and_invalid_manifests() -> 
     }
     Ok(())
 }
+
+/// #2074: `scan`, `adopt`, `preset init`, `backup list|restore|prune` and `migrations list|restore`
+/// answer natively under `FORCE_COLOR`, `CI` and `TERM=linux` (stdout a pipe): never exit 69, the
+/// same clack text on every run but the ASCII guides `TERM=linux` draws.
+#[test]
+fn native_commands_ignore_force_color_ci_and_term_linux() -> TestResult {
+    let base = repo("native-color")?;
+    let home = base.join("home");
+    let work = base.join("work");
+    fs::create_dir_all(&home)?;
+    fs::create_dir_all(&work)?;
+    fs::create_dir_all(work.join(".claude"))?;
+    fs::write(work.join(".claude/rules.md"), "# Rules\nBe kind.\n")?;
+    let timestamp = "20990101-000000";
+    let restore_backup = format!("backup restore {timestamp}");
+    let restore_migrations = format!("migrations restore {timestamp}/repo");
+    // (args, intro after the `navori ` brand, exit code)
+    let cases: [(Vec<&str>, &str, i32); 8] = [
+        (vec!["scan"], "scan", 1),
+        (
+            vec!["adopt", ".claude/rules.md"],
+            "adopt .claude/rules.md",
+            0,
+        ),
+        (vec!["preset", "init", "mine"], "preset init mine", 0),
+        (vec!["backup", "list"], "backup list", 0),
+        (
+            vec!["backup", "restore", timestamp],
+            restore_backup.as_str(),
+            1,
+        ),
+        (vec!["backup", "prune"], "backup prune", 0),
+        (vec!["migrations", "list"], "migrations list", 0),
+        (
+            vec!["migrations", "restore", timestamp, "repo"],
+            restore_migrations.as_str(),
+            1,
+        ),
+    ];
+    let envs: [(&str, &str); 3] = [("FORCE_COLOR", "1"), ("CI", "true"), ("TERM", "linux")];
+    for (args, intro, code) in &cases {
+        let mut previous: Option<String> = None;
+        for env in envs {
+            // `preset init` scaffolds: each run starts without the previous one.
+            let _ = fs::remove_dir_all(work.join(".navori"));
+            let out = dominio_run(&home, &work, args, &[env])?;
+            let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let label = format!("{args:?} with {env:?}: {stdout}{stderr}");
+            assert_eq!(out.status.code(), Some(*code), "{label}");
+            if env.0 == "TERM" {
+                assert!(
+                    stdout.starts_with(&format!("T  navori {intro}\n")),
+                    "{label}"
+                );
+                assert!(!stdout.contains(['┌', '│', '└', '●', '◆', '▲']), "{label}");
+            } else {
+                assert!(
+                    stdout.starts_with(&format!("┌  navori {intro}\n")),
+                    "{label}"
+                );
+                assert!(!stdout.contains('\u{1b}'), "{label}");
+                // `FORCE_COLOR` and `CI` print what a plain pipe prints.
+                if let Some(first) = &previous {
+                    assert_eq!(&stdout, first, "{label}");
+                }
+                previous = Some(stdout);
+            }
+        }
+    }
+    Ok(())
+}
