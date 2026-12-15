@@ -268,8 +268,9 @@ pub fn gate(call: &NativeCall<'_>, base: &Path) -> Option<Admitted> {
 
 /// Whether the TS human report would print without any escape: picocolors (`isColorSupported`)
 /// and `util.styleText` (clack) both off. Only a non-TTY stdout without `FORCE_COLOR` and without
-/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies. `render` no longer asks (see the
-/// module doc); `adopt` still does, and `sync` and `remove` call it with `stdout_tty = false`.
+/// a non-empty `CI` (unless `NO_COLOR` is non-empty) qualifies. No native command routes on it any
+/// more (`render`, `adopt` and the rest paint the glyph instead); it stays as the statement of
+/// that TS rule, pinned by `tests/render.rs`.
 #[must_use]
 pub fn colorless(var: impl Fn(&str) -> Option<OsString>, stdout_tty: bool) -> bool {
     let set = |name: &str| var(name).is_some_and(|value| !value.is_empty());

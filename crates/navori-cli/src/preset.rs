@@ -15,7 +15,7 @@ use navori_core::js_json::{JsObject, JsValue};
 use navori_core::render::context::Lang;
 
 use crate::backup::{PROTOTYPE_KEYS, parse_leaf};
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, paint_native};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::{Output, read_config};
 use crate::{NativeCall, Outcome};
@@ -115,12 +115,11 @@ fn run(args: &[OsString], init_row: bool) -> Option<ExitCode> {
         let error = "Missing required positional argument: ID".to_owned();
         return Some(Output::usage(&INIT, PARENT, Some(error)).emit());
     };
-    if !plain_output() {
-        return None;
-    }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    Some(init(id, &cwd)?.emit())
+    let mut out = init(id, &cwd)?;
+    out.stdout = paint_native(&out.stdout);
+    Some(out.emit())
 }
 
 fn is_preset_id(id: &str) -> bool {
