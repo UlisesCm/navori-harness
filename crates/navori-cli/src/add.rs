@@ -57,9 +57,7 @@ use crate::clack::{paint, stdout_colors, width};
 use crate::native_io::Output;
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
 use crate::render::refuse_conflicts;
-use crate::render::{
-    apply_render, config_name, configured_engines, home, registry_needs_refresh, resolve,
-};
+use crate::render::{apply_render, configured_engines, home, refresh_registry_name, resolve};
 use crate::{NativeCall, Outcome};
 
 /// `EXTERNAL_PROVIDER_SETUP_RECIPE_URL`.
@@ -742,12 +740,11 @@ fn execute(
             return delegate();
         };
         let view = DiskView(&args.cwd);
-        let Some(home) = host.home.as_deref() else {
+        if host.home.is_none() {
             return delegate();
-        };
+        }
         if !within(&enabled, entry)
             || host.root.is_err()
-            || registry_needs_refresh(home, &args.cwd, config_name(&enabled).as_deref())
             || plan_render(&view, &enabled, &args.cwd, &crate::init::render_options()).is_err()
         {
             return delegate();
@@ -781,6 +778,10 @@ fn execute(
         o.stderr.push_str(&warnings(&enabled));
         o.stdout
             .push_str(&clack.success(&ta.added(id, &config_path.to_string_lossy())));
+        // `runRender` refreshes the registry name before it renders (#589), never failing the run.
+        if let Some(home) = host.home.as_deref() {
+            refresh_registry_name(home, &args.cwd, &enabled);
+        }
         let mut backups = BackupStore::new(host.root.clone(), std::process::id());
         match apply_render(
             &args.cwd,

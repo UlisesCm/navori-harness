@@ -127,3 +127,49 @@ fn the_registry_write_orders_a_non_ascii_repo_path() -> TestResult {
     assert!(n.is_some() && z.is_some() && n < z, "{text}");
     Ok(())
 }
+
+/// The registry entry of `repo`, as `(path, name)` pairs.
+fn registry_names(world: &World) -> Result<Vec<String>, Box<dyn Error>> {
+    let text = fs::read_to_string(world.registry())?;
+    let parsed: serde_json::Value = serde_json::from_str(&text)?;
+    Ok(parsed["repos"]
+        .as_array()
+        .ok_or("repos")?
+        .iter()
+        .filter_map(|r| r["name"].as_str().map(str::to_owned))
+        .collect())
+}
+
+/// `add` and `remove` refresh a registry name that drifted from `config.name` (the TS did it in
+/// the render they run) instead of stopping.
+#[test]
+fn add_refreshes_a_drifted_registry_name() -> TestResult {
+    let world = World::new("add")?;
+    let repo = world.dir.join("repo");
+    fs::create_dir_all(&repo)?;
+    fs::write(
+        repo.join("navori.config.json"),
+        CONFIG.replace(r#","plugins":{"tgrep":{"enabled":true}}"#, ""),
+    )?;
+    let repo = fs::canonicalize(repo)?;
+    world.seed(&[(&repo, "old")])?;
+    let out = world.run(&repo, &["add", "tgrep", "--yes", "--skip-install"], &[])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(fs::read_to_string(repo.join("navori.config.json"))?.contains("tgrep"));
+    assert_eq!(registry_names(&world)?, ["demo"]);
+    Ok(())
+}
+
+#[test]
+fn remove_refreshes_a_drifted_registry_name() -> TestResult {
+    let world = World::new("remove")?;
+    let repo = world.repo("repo")?;
+    world.seed(&[(&repo, "demo")])?;
+    let rendered = world.run(&repo, &["render", "--apply"], &[])?;
+    assert_eq!(rendered.status.code(), Some(0), "{rendered:?}");
+    world.seed(&[(&repo, "old")])?;
+    let out = world.run(&repo, &["remove", "tgrep", "--yes"], &[])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(registry_names(&world)?, ["demo"]);
+    Ok(())
+}
