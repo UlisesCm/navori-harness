@@ -369,6 +369,26 @@ pub(crate) fn home() -> Option<PathBuf> {
     resolve_home(std::env::var_os("HOME"), std::env::home_dir)
 }
 
+/// The process environment as the commands pass it down: `HOME` is filled from the passwd entry
+/// when the process has none, as `os.homedir()` does. Tests that inject their own env never use it.
+pub(crate) fn process_env() -> Vec<(OsString, OsString)> {
+    with_home(std::env::vars_os().collect(), std::env::home_dir)
+}
+
+/// [`process_env`] with the passwd source injected.
+fn with_home(
+    mut env: Vec<(OsString, OsString)>,
+    passwd: impl FnOnce() -> Option<PathBuf>,
+) -> Vec<(OsString, OsString)> {
+    let has_home = env
+        .iter()
+        .any(|(key, value)| key == "HOME" && !value.is_empty());
+    if !has_home && let Some(home) = resolve_home(None, passwd) {
+        env.push((OsString::from("HOME"), home.into_os_string()));
+    }
+    env
+}
+
 /// [`home`] with its two sources injected: a non-empty `var` wins, `passwd` answers otherwise.
 fn resolve_home(
     var: Option<OsString>,
@@ -683,10 +703,8 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         refresh_registry_name(&home, &cwd, &admitted.config);
         let _ = std::io::stderr().write_all(stderr.as_bytes());
         stderr.clear();
-        // A single repo keeps its own rule: a drifted registry name delegates (above) and
-        // `registry_needs_refresh` reads an unreadable registry as empty like the TS. Switching to
-        // `repo_registry::refresh_name` would delegate on that unreadable registry instead, which
-        // is stricter than the TS, so only `--all` (which needs the write) uses it.
+        // Like the TS, the registry name refresh never fails the render: a registry the port
+        // cannot refresh (unreadable shape, lock) is left as it was.
         let mut backups = BackupStore::new(backup_root(), std::process::id());
         match apply_render(&cwd, &admitted.config, &options, &mut backups) {
             Ok((plan, record)) => {
@@ -723,12 +741,32 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
 
 #[cfg(test)]
 mod home_tests {
-    use super::resolve_home;
+    use super::{resolve_home, with_home};
     use std::ffi::OsString;
     use std::path::PathBuf;
 
     fn passwd() -> Option<PathBuf> {
         Some(PathBuf::from("/passwd/home"))
+    }
+
+    #[test]
+    fn process_env_gains_home_only_when_the_process_has_none() {
+        let pair = |k: &str, v: &str| (OsString::from(k), OsString::from(v));
+        let home = |env: &[(OsString, OsString)]| env.iter().rfind(|(k, _)| k == "HOME").cloned();
+        let none = || Some(PathBuf::from("/passwd/home"));
+        assert_eq!(
+            home(&with_home(vec![pair("A", "b")], none)),
+            Some(pair("HOME", "/passwd/home"))
+        );
+        assert_eq!(
+            home(&with_home(vec![pair("HOME", "")], none)),
+            Some(pair("HOME", "/passwd/home"))
+        );
+        assert_eq!(
+            home(&with_home(vec![pair("HOME", "/h")], none)),
+            Some(pair("HOME", "/h"))
+        );
+        assert_eq!(home(&with_home(vec![], || None)), None);
     }
 
     #[test]
