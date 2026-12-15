@@ -281,6 +281,12 @@ fn an_invalid_manifest_writes_and_creates_nothing() {
 struct FailRename(RealFs);
 
 impl Fs for FailRename {
+    fn admit(&self, path: &Path, kind: crate::contain::Kind) -> io::Result<()> {
+        self.0.admit(path, kind)
+    }
+    fn create_new(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+        self.0.create_new(path, mode)
+    }
     fn create(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
         self.0.create(path, mode)
     }
