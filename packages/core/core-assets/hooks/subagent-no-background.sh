@@ -161,6 +161,11 @@ if [ -n "$cmd" ]; then
   # `|` or an escaping backslash. `2>&1`, `&>`, `|&`, `&&` all have such a
   # neighbour; a trailing `&` and `a & b` do not.
   _flat=$(printf '%s' "$live" | tr '\n' ' ' | sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g')
+  # A body-free skeleton (0081: an interpreter heredoc no shell reads) replaces `live` for THIS rule
+  # only; the nohup/setsid/disown rule below keeps reading the whole `live`/`segments`.
+  if printf '%s' "$_flat" | grep -qE '(^|[^&>|<\\])&([^&>]|$)' && _hd_body_free; then
+    _flat=$(printf '%s' "$_hd_bf" | tr '\n' ' ' | sed -E -e "s/'[^']*'//g" -e 's/"[^"]*"//g')
+  fi
   if printf '%s' "$_flat" | grep -qE '(^|[^&>|<\\])&([^&>]|$)'; then
     block "operador de shell & (segundo plano) dentro de un subagente"
   fi
