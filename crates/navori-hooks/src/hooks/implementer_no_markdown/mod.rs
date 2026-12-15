@@ -19,6 +19,7 @@ pub use rendered::Rendered;
 use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
+use crate::shell::inert::{self, Rules as InertRules};
 use crate::shell::payload::{self, Profile};
 
 /// Hosts that register this hook; Pi runs the same script through its tool-call bridge.
@@ -489,9 +490,21 @@ pub fn evaluate(
     }
     let rules = compiled(context.profile.locale)?;
     // `grep -i` on ASCII patterns: fold ASCII only, never Unicode (`ſ` is not `s` to grep).
-    let folded = cmd.to_ascii_lowercase();
-    for (regex, reason) in &rules.write {
-        if any_line(regex, &folded) {
+    // Rules 1-4 read the LIVE command, per segment (#2087): heredoc bodies and `-m`/`--body`
+    // values are data, as in `guard-destructive`. Rule 1 reads `scan` (the split rewrites `|`).
+    let inert_rules = InertRules::get(context.profile.locale);
+    let skeleton = match inert::skeleton(cmd, inert_rules).map_err(Failure)? {
+        Ok(skeleton) => skeleton,
+        Err(message) => return Ok(block(message)),
+    };
+    let live = inert::live(cmd, &skeleton, inert_rules).map_err(Failure)?;
+    let scan = inert::scan(&live, inert_rules).map_err(Failure)?;
+    let segments = inert::segments(&scan, inert_rules)
+        .map_err(Failure)?
+        .join("\n");
+    let (scan, segments) = (scan.to_ascii_lowercase(), segments.to_ascii_lowercase());
+    for (index, (regex, reason)) in rules.write.iter().enumerate() {
+        if any_line(regex, if index == 0 { &scan } else { &segments }) {
             return Ok(block((*reason).to_owned()));
         }
     }
