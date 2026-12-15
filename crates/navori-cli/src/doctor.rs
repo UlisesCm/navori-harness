@@ -21,7 +21,7 @@
 //!   that cannot be read, a plugin that declares hooks, a machine `config.toml` whose TOML the
 //!   two parsers might read differently);
 //! - a config the port does not model ([`doctor_config_modeled`]);
-//! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
+//! - user-derived text in a note that [`crate::clack::width`] cannot measure, or a note line Rust cannot wrap.
 //!
 //! Native-only notes (the TS has no such section, so a delegated run does not print them): the
 //! hooks-in-shell warnings (printed only when `navori-rust` or `jq` is missing from `PATH` or
@@ -209,29 +209,31 @@ fn text(config: &JsValue, key: &str) -> Option<String> {
     }
 }
 
-/// User-derived text for a note: only plain ASCII is printed by clack unchanged and measured the
-/// way [`crate::clack::width`] does.
-fn ascii(text: &str) -> Option<&str> {
-    text.is_ascii().then_some(text)
+/// User-derived text for a note: clack prints it unchanged (no escaping or normalization) and
+/// pads by display columns, which [`crate::clack::width`] counts exactly for plain ASCII and the
+/// narrow non-ASCII blocks (Latin-1 letters, Greek, Cyrillic, arrows). `None` (delegate) for
+/// wide, combining, control or unassigned characters, whose width cannot be reproduced.
+fn measurable(text: &str) -> Option<&str> {
+    crate::clack::width(text).map(|_| text)
 }
 
-/// An optional user-derived text: `None` (delegate) when it is present and not plain ASCII, so a
+/// An optional user-derived text: `None` (delegate) when it is present and not measurable, so a
 /// value is never silently dropped from a note.
-fn ascii_opt(text: Option<&str>) -> Option<Option<&str>> {
+fn measurable_opt(text: Option<&str>) -> Option<Option<&str>> {
     match text {
-        Some(text) => ascii(text).map(Some),
+        Some(text) => measurable(text).map(Some),
         None => Some(None),
     }
 }
 
 /// The rows of the `Pi` note, one per finding (`doctor.ts`: `piHealth`); `None` delegates (a
-/// value that is not plain ASCII).
+/// value clack cannot measure).
 fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
     let mut rows = Vec::new();
     if let Some(found) = &pi.version_unverified {
         rows.push(format!(
             "  {update} {}",
-            td.pi_version_unverified(ascii(found)?, MIN_PI_VERSION)
+            td.pi_version_unverified(measurable(found)?, MIN_PI_VERSION)
         ));
     }
     if pi.powershell_default {
@@ -241,7 +243,7 @@ fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
         let names = pi.foreign_extensions.join(", ");
         rows.push(format!(
             "  {update} {}",
-            td.pi_foreign_extensions(ascii(&names)?)
+            td.pi_foreign_extensions(measurable(&names)?)
         ));
     }
     if pi.pi_map_migration {
@@ -251,7 +253,7 @@ fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
 }
 
 /// The rows of the `Codex` note, in the TS's order (`doctor.ts`: `codexHealth`); `None` delegates
-/// (a value that is not plain ASCII).
+/// (a value clack cannot measure).
 fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Option<Vec<String>> {
     let mut rows = Vec::new();
     if codex.config_malformed {
@@ -260,25 +262,28 @@ fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Opti
     for hook in &codex.hooks_not_executable {
         rows.push(format!(
             "  {update} {}",
-            td.codex_hook_not_executable(ascii(hook)?)
+            td.codex_hook_not_executable(measurable(hook)?)
         ));
     }
     if let Some(warning) = &codex.version_warning {
         rows.push(format!(
             "  {update} {}",
-            td.codex_version_warning(ascii(&warning.found)?, &warning.against)
+            td.codex_version_warning(measurable(&warning.found)?, &warning.against)
         ));
     }
     if let Some(unverified) = &codex.version_unverified {
         rows.push(format!(
             "  {update} {}",
-            td.codex_version_unverified(ascii(&unverified.found)?, &unverified.against)
+            td.codex_version_unverified(measurable(&unverified.found)?, &unverified.against)
         ));
     }
     for worktree in &codex.worktree_hooks_unapproved {
         rows.push(format!(
             "  {update} {}",
-            td.codex_worktree_hook_unapproved(ascii(&worktree.hook)?, ascii(&worktree.path)?)
+            td.codex_worktree_hook_unapproved(
+                measurable(&worktree.hook)?,
+                measurable(&worktree.path)?
+            )
         ));
     }
     // A relative CODEX_HOME: the TS doctor then throws while building the engine evidence (it
@@ -312,16 +317,16 @@ fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Opti
         let guards = codex.guard_not_versioned.join(", ");
         rows.push(format!(
             "  {update} {}",
-            td.codex_guard_not_versioned(ascii(&guards)?)
+            td.codex_guard_not_versioned(measurable(&guards)?)
         ));
     }
     for model in &codex.stale_models {
         rows.push(format!(
             "  {update} {}",
             td.codex_model_stale(
-                ascii(&model.agent)?,
-                ascii(&model.rendered)?,
-                ascii(&model.current)?
+                measurable(&model.agent)?,
+                measurable(&model.rendered)?,
+                measurable(&model.current)?
             )
         ));
     }
@@ -683,10 +688,10 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     // Config and filesystem checks.
     let workspace = match member(Some(&config.data), "workspace") {
         None | Some(JsValue::Undefined) => "(none)".to_owned(),
-        Some(JsValue::String(w)) => ascii(&w.to_rust()?)?.to_owned(),
+        Some(JsValue::String(w)) => measurable(&w.to_rust()?)?.to_owned(),
         Some(_) => return None,
     };
-    let field = |key: &str| text(&config.data, key).and_then(|v| ascii(&v).map(str::to_owned));
+    let field = |key: &str| text(&config.data, key).and_then(|v| measurable(&v).map(str::to_owned));
     let rows: Vec<(&str, String)> = vec![
         ("name", field("name")?),
         ("version", field("version")?),
@@ -695,7 +700,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             report
                 .configured_engines
                 .iter()
-                .map(|e| ascii(e).map(str::to_owned))
+                .map(|e| measurable(e).map(str::to_owned))
                 .collect::<Option<Vec<_>>>()?
                 .join(", ")
         }),
@@ -707,7 +712,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     note(
         &mut clack,
         &kv(&rows),
-        &td.config_note_title(ascii(&config_path)?),
+        &td.config_note_title(measurable(&config_path)?),
     )?;
     let check = |ok: bool| if ok { "\u{2713}" } else { "\u{25cb}" };
     let agents_row = report
@@ -720,7 +725,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     }
     checks.push(format!("  {} .claude/", check(report.claude_dir)));
     if let Some((dir, exists)) = &report.progress {
-        checks.push(format!("  {} {}/", check(*exists), ascii(dir)?));
+        checks.push(format!("  {} {}/", check(*exists), measurable(dir)?));
     }
     note(&mut clack, &checks.join("\n"), td.fs_checks_title())?;
 
@@ -731,7 +736,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             for path in &orphan.paths {
                 rows.push(format!(
                     "  {bullet} {}  {}",
-                    ascii(path)?,
+                    measurable(path)?,
                     td.orphaned_engine_output_row(&orphan.engine)
                 ));
             }
@@ -746,7 +751,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.retired_assets.is_empty() {
         let mut rows = Vec::new();
         for asset in &report.retired_assets {
-            let successor = ascii(asset.successor.as_deref().unwrap_or(match lang {
+            let successor = measurable(asset.successor.as_deref().unwrap_or(match lang {
                 Lang::Es => "ninguno",
                 Lang::En => "none",
             }))?;
@@ -756,7 +761,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 Some("modified") => td.retired_asset_row_modified(successor),
                 Some(_) => td.retired_asset_row_foreign(successor),
             };
-            rows.push(format!("  {update} {}  {row}", ascii(&asset.path)?));
+            rows.push(format!("  {update} {}  {row}", measurable(&asset.path)?));
         }
         note(
             &mut clack,
@@ -771,7 +776,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         for declared in &retired.declared {
             rows.push(format!(
                 "  {update} {}  {}",
-                ascii(&declared.id)?,
+                measurable(&declared.id)?,
                 td.retired_plugin_declared_row(&declared.id, declared.removed_in)
             ));
         }
@@ -781,15 +786,15 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 .map(|reason| navori_core::i18n::kept_engine_output_reason(lang, reason));
             rows.push(format!(
                 "  {update} {}  {}",
-                ascii(&asset.path)?,
+                measurable(&asset.path)?,
                 td.retired_plugin_asset_row(reason)
             ));
         }
         for block in &retired.blocks {
             rows.push(format!(
                 "  {update} {}#{}  {}",
-                ascii(&block.path)?,
-                ascii(&block.id)?,
+                measurable(&block.path)?,
+                measurable(&block.id)?,
                 td.retired_plugin_block_row(&block.id)
             ));
         }
@@ -801,7 +806,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             };
             rows.push(format!(
                 "  {mark} {}  {}",
-                ascii(&reference.source)?,
+                measurable(&reference.source)?,
                 td.retired_plugin_reference_row(&reference.script, reference.script_missing)
             ));
         }
@@ -815,16 +820,16 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         let mut rows = Vec::new();
         for marker in &report.markers {
             let version = match marker.version.as_deref() {
-                Some(v) => format!(" v{}", ascii(v)?),
+                Some(v) => format!(" v{}", measurable(v)?),
                 None => format!(" {}", td.no_version()),
             };
             let source = match marker.source.as_deref() {
-                Some(s) => ascii(s)?.to_owned(),
+                Some(s) => measurable(s)?.to_owned(),
                 None => td.unknown_source().to_owned(),
             };
             rows.push(format!(
                 "  {bullet} {}  \u{2190}  {source}{version}",
-                ascii(&marker.id)?
+                measurable(&marker.id)?
             ));
         }
         note(
@@ -840,7 +845,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             for id in &excluded.excluded {
                 rows.push(format!(
                     "  {bullet} {}  {}",
-                    ascii(id)?,
+                    measurable(id)?,
                     td.excluded_block_row()
                 ));
             }
@@ -1277,7 +1282,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if let Some(stale) = &report.stale_global_cli {
         clack.log(
             Symbol::Warn,
-            &td.global_cli_stale(ascii(&stale.global)?, ascii(&stale.current)?),
+            &td.global_cli_stale(measurable(&stale.global)?, measurable(&stale.current)?),
         );
     }
     if !report.js_launchers.is_empty() {
@@ -1317,7 +1322,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         if let Some(dir) = &hygiene.specs_ignored {
             rows.push(format!(
                 "  {update} {}",
-                td.git_hygiene_specs_ignored(ascii(dir)?)
+                td.git_hygiene_specs_ignored(measurable(dir)?)
             ));
         }
         for path in &hygiene.ephemeral_not_ignored {
@@ -1388,9 +1393,9 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}",
                 td.workspace_drift_default_row(
-                    ascii(&d.key)?,
-                    ascii(&d.local)?,
-                    ascii(&d.expected)?
+                    measurable(&d.key)?,
+                    measurable(&d.local)?,
+                    measurable(&d.expected)?
                 )
             ));
         }
@@ -1398,9 +1403,9 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}",
                 td.workspace_drift_sibling_row(
-                    ascii(&d.key)?,
-                    ascii(&d.local)?,
-                    ascii(&d.expected)?,
+                    measurable(&d.key)?,
+                    measurable(&d.local)?,
+                    measurable(&d.expected)?,
                     d.agree,
                     d.total
                 )
@@ -1410,7 +1415,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         note(
             &mut clack,
             &lines(rows),
-            &td.workspace_drift_title(ascii(&drift.workspace)?, drift.siblings_read),
+            &td.workspace_drift_title(measurable(&drift.workspace)?, drift.siblings_read),
         )?;
     }
     if !report.stale_harness.is_empty() {
@@ -1418,7 +1423,11 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         for h in &report.stale_harness {
             rows.push(format!(
                 "  {update} {}\n      {}",
-                td.stale_harness_row(ascii(&h.path)?, h.files, ascii_opt(h.frozen_at.as_deref())?),
+                td.stale_harness_row(
+                    measurable(&h.path)?,
+                    h.files,
+                    measurable_opt(h.frozen_at.as_deref())?
+                ),
                 td.stale_harness_explanation(h.reason, &h.path)
             ));
         }
@@ -1438,7 +1447,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         for f in &report.flat_skills {
             rows.push(format!(
                 "  {update} {}",
-                td.flat_skills_row(ascii(&f.path)?, ascii(&f.suggested)?)
+                td.flat_skills_row(measurable(&f.path)?, measurable(&f.suggested)?)
             ));
         }
         rows.push(format!("  {bullet} {}", td.flat_skills_hint()));
@@ -1447,7 +1456,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.foreign_indexes.is_empty() {
         let mut rows = Vec::new();
         for idx in &report.foreign_indexes {
-            let frozen = match ascii_opt(idx.frozen_at.as_deref())? {
+            let frozen = match measurable_opt(idx.frozen_at.as_deref())? {
                 None => String::new(),
                 Some(date) => format!(" ({})", td.foreign_skill_index_frozen(date)),
             };
@@ -1465,8 +1474,8 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             &format!(
                 "  {update} {}",
                 td.permission_mode_unsupported(
-                    ascii(&conflict.mode)?,
-                    ascii(&conflict.path)?,
+                    measurable(&conflict.mode)?,
+                    measurable(&conflict.path)?,
                     &conflict.missing.join(", ")
                 )
             ),
@@ -1510,7 +1519,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if let Some(settings) = &report.claude_settings {
         clack.log(
             Symbol::Warn,
-            &global_layer_message(&report.global_leftovers, ascii(settings)?, td)?,
+            &global_layer_message(&report.global_leftovers, measurable(settings)?, td)?,
         );
     }
 
@@ -1542,9 +1551,9 @@ fn foreign_harness_lines(
             ForeignAssetType::Skill => td.foreign_harness_skill_word(),
         };
         let (name, foreign, navori) = (
-            ascii(&c.name)?,
-            ascii(&c.foreign_path)?,
-            ascii(&c.navori_path)?,
+            measurable(&c.name)?,
+            measurable(&c.foreign_path)?,
+            measurable(&c.navori_path)?,
         );
         let row = match c.winner {
             ConflictWinner::Undecided => td.foreign_harness_undecided(what, name, navori, foreign),
@@ -1562,20 +1571,20 @@ fn foreign_harness_lines(
             if c.adoptable {
                 td.foreign_harness_adopt_hint(foreign)
             } else {
-                td.foreign_harness_ack_hint(ascii(&c.id)?)
+                td.foreign_harness_ack_hint(measurable(&c.id)?)
             }
         ));
     }
     for p in &report.permissions {
         out.push(format!(
             "  {update} {}",
-            td.foreign_harness_permission(ascii(&p.rule)?, ascii(&p.path)?)
+            td.foreign_harness_permission(measurable(&p.rule)?, measurable(&p.path)?)
         ));
     }
     for id in &report.stale_acknowledged {
         out.push(format!(
             "  {update} {}",
-            td.foreign_harness_stale_ack(ascii(id)?)
+            td.foreign_harness_stale_ack(measurable(id)?)
         ));
     }
     Some(out)
@@ -1592,7 +1601,7 @@ fn global_layer_message(
         leftovers
             .iter()
             .find(|l| l.kind == kind)
-            .map(|l| ascii(&l.path))
+            .map(|l| measurable(&l.path))
             .map_or(Some(None), |p| p.map(Some))
     };
     let plist = by(GlobalLeftoverKind::LaunchAgent)?;
@@ -1616,7 +1625,7 @@ fn global_layer_message(
     }
     let mut rows = Vec::new();
     for l in leftovers {
-        rows.push(td.global_layer_leftover_row(l.kind.as_str(), ascii(&l.path)?));
+        rows.push(td.global_layer_leftover_row(l.kind.as_str(), measurable(&l.path)?));
     }
     rows.extend(steps);
     Some(td.global_layer_leftovers(&rows))
@@ -2150,7 +2159,7 @@ fn workspace_link_warning(issue: &WorkspaceLinkIssue, td: Doctor) -> String {
 fn native_hook_text(f: &NativeHookFinding, td: Doctor) -> Option<String> {
     let path = |p: &Option<String>| -> Option<Option<String>> {
         match p {
-            Some(p) => ascii(p).map(|p| Some(p.to_owned())),
+            Some(p) => measurable(p).map(|p| Some(p.to_owned())),
             None => Some(None),
         }
     };
@@ -2167,20 +2176,23 @@ fn native_hook_text(f: &NativeHookFinding, td: Doctor) -> Option<String> {
         FindingCode::GateDeclaredMissing { state, git_version } => td.native_hooks_gate_missing(
             state.manager.map(|m| m.as_str()),
             state.absence.map(|a| a.as_str()),
-            ascii_opt(git_version.as_deref())?,
+            measurable_opt(git_version.as_deref())?,
         ),
         FindingCode::PluginDeclaredMissing {
             plugin,
             git_version,
-        } => td.native_hooks_plugin_missing(ascii(plugin)?, ascii_opt(git_version.as_deref())?),
+        } => td.native_hooks_plugin_missing(
+            measurable(plugin)?,
+            measurable_opt(git_version.as_deref())?,
+        ),
         FindingCode::PluginOnlyGuarantee(plugin) => {
-            td.native_hooks_plugin_only_guarantee(ascii(plugin)?)
+            td.native_hooks_plugin_only_guarantee(measurable(plugin)?)
         }
         FindingCode::Duplicate(state) => td.native_hooks_duplicate(
             state.manager.map(|m| m.as_str()),
             path(&state.path)?.as_deref(),
         ),
-        FindingCode::WorktreeMissing(path) => td.native_hooks_worktree_missing(ascii(path)?),
+        FindingCode::WorktreeMissing(path) => td.native_hooks_worktree_missing(measurable(path)?),
     })
 }
 
@@ -2209,7 +2221,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
         let ids = r
             .mcp_servers
             .iter()
-            .map(|s| ascii(&s.id))
+            .map(|s| measurable(&s.id))
             .collect::<Option<Vec<_>>>()?
             .join(", ");
         out.push(format!(
@@ -2220,7 +2232,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             .mcp_servers
             .iter()
             .filter(|s| s.always_load)
-            .map(|s| ascii(&s.id))
+            .map(|s| measurable(&s.id))
             .collect::<Option<_>>()?;
         if !always.is_empty() {
             out.push(format!(
@@ -2234,7 +2246,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             .blocks
             .iter()
             .filter(|b| b.kind == BlockKind::Unbudgeted)
-            .map(|b| ascii(&b.id))
+            .map(|b| measurable(&b.id))
             .collect::<Option<Vec<_>>>()?
             .join(", ");
         out.push(format!(
@@ -2260,7 +2272,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             out.push(format!(
                 "  {update} {}",
                 td.doc_budget_context_pointer(
-                    ascii(&f.file.path)?,
+                    measurable(&f.file.path)?,
                     &n(f.ctx_chars_before),
                     &n(r.context_delivery_budget),
                 )
@@ -2330,7 +2342,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
         out.push(format!(
             "  {update} {}",
             td.doc_budget_over_block(
-                ascii(&block.id)?,
+                measurable(&block.id)?,
                 &n(block.words),
                 &n(block.ceiling.unwrap_or(0)),
                 lever,
@@ -2349,7 +2361,7 @@ fn distribution_lines(r: &DistributionReport, td: Doctor) -> Option<Vec<String>>
             .uncommitted
             .iter()
             .take(MAX_DISTRIBUTION_SAMPLE)
-            .map(|p| ascii(p))
+            .map(|p| measurable(p))
             .collect::<Option<_>>()?;
         let rest = r.uncommitted.len() - shown.len();
         let sample = if rest > 0 {
@@ -2365,19 +2377,22 @@ fn distribution_lines(r: &DistributionReport, td: Doctor) -> Option<Vec<String>>
     if let Some(unpushed) = &r.unpushed {
         out.push(format!(
             "  {update} {}",
-            td.distribution_unpushed(&unpushed.commits.to_string(), ascii(&unpushed.upstream)?)
+            td.distribution_unpushed(
+                &unpushed.commits.to_string(),
+                measurable(&unpushed.upstream)?
+            )
         ));
     }
     if let Some(base) = &r.base {
-        let base_ref = ascii(&base.base_ref)?;
+        let base_ref = measurable(&base.base_ref)?;
         if base.files > 0 {
             out.push(format!(
                 "  {update} {}",
                 td.distribution_vs_base(
                     base_ref,
                     &base.files.to_string(),
-                    ascii(base.local_version.as_deref().unwrap_or("?"))?,
-                    ascii(base.base_version.as_deref().unwrap_or("?"))?,
+                    measurable(base.local_version.as_deref().unwrap_or("?"))?,
+                    measurable(base.base_version.as_deref().unwrap_or("?"))?,
                 )
             ));
         }
@@ -2457,9 +2472,42 @@ mod tests {
 
     // Covers: R73
     #[test]
-    fn user_derived_note_text_must_be_ascii() {
-        assert_eq!(ascii("plain"), Some("plain"));
-        assert_eq!(ascii("ni\u{f1}o"), None);
+    fn user_derived_note_text_must_be_measurable() {
+        assert_eq!(measurable("plain"), Some("plain"));
+        assert_eq!(measurable("A\u{f1}o-caf\u{e9}"), Some("A\u{f1}o-caf\u{e9}"));
+        assert_eq!(measurable("\u{1f680}"), None);
+        assert_eq!(measurable("\u{4e2d}"), None);
+        assert_eq!(measurable("e\u{301}"), None);
+        assert_eq!(measurable_opt(Some("\u{4e2d}")), None);
+        assert_eq!(measurable_opt(None), Some(None));
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_non_ascii_value_pads_by_columns_not_bytes() {
+        let mut clack = crate::clack::Clack {
+            out: crate::native_io::Output::default(),
+        };
+        let value = "Ni\u{f1}o-caf\u{e9}";
+        assert!(value.len() > value.chars().count());
+        assert!(
+            clack
+                .note(&format!("  {value}\n  plain-ascii"), "t")
+                .is_some()
+        );
+        let rows: Vec<usize> = clack
+            .out
+            .stdout
+            .lines()
+            .filter(|l| {
+                l.chars().count() > 1 && l.starts_with('\u{2502}') && l.ends_with('\u{2502}')
+            })
+            .map(|l| l.chars().count())
+            .collect();
+        assert!(
+            rows.len() >= 2 && rows.windows(2).all(|w| w[0] == w[1]),
+            "{rows:?}"
+        );
     }
 
     // Covers: R73
@@ -2499,12 +2547,17 @@ mod tests {
             pi_rows(&clean, Doctor(Lang::En), "\u{21e1}"),
             Some(Vec::new())
         );
-        // Text a note cannot carry unchanged delegates.
+        // Narrow non-ASCII text is carried; text clack cannot measure delegates.
         let accented = PiHealth {
             foreign_extensions: vec!["npm:\u{f1}".to_owned()],
+            ..clean.clone()
+        };
+        assert!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}").is_some());
+        let wide = PiHealth {
+            foreign_extensions: vec!["npm:\u{1f680}".to_owned()],
             ..clean
         };
-        assert_eq!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}"), None);
+        assert_eq!(pi_rows(&wide, Doctor(Lang::En), "\u{21e1}"), None);
     }
 
     // Covers: R73
@@ -2577,8 +2630,10 @@ mod tests {
         health.worktree_scan_error = Some("Command failed: git worktree list".to_owned());
         assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
         health.worktree_scan_error = None;
-        // Text a note cannot carry unchanged delegates.
+        // Narrow non-ASCII text is carried; text clack cannot measure delegates.
         health.worktree_hooks_unapproved[0].path = "/w/\u{f1}".to_owned();
+        assert!(codex_rows(&health, Doctor(Lang::En), fail, update).is_some());
+        health.worktree_hooks_unapproved[0].path = "/w/\u{1f680}".to_owned();
         assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
     }
 
