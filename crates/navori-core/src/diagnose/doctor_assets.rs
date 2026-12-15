@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::config::Config;
 use crate::diagnose::health::{collect_marker_files, configured_engines, list_markers, read_text};
 use crate::integrity::is_js_whitespace;
@@ -96,13 +96,14 @@ fn js_sort(items: &mut [String]) {
     items.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
-/// `items.sort((a, b) => key(a).localeCompare(key(b)))`; [`Unmodeled`] when the locale or a key
-/// falls outside what [`compare_ascii`] reproduces.
+/// `items.sort((a, b) => key(a).localeCompare(key(b)))`: exact for ASCII under a modeled locale,
+/// the approximation of ICU root otherwise (see [`sort_by_locale`]).
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps the call sites of the former fallible sort unchanged"
+)]
 fn locale_sort<T>(items: &mut [T], key: impl Fn(&T) -> &str, env: &Env) -> Result<(), Unmodeled> {
-    if !default_locale_modeled(env) || items.iter().any(|i| compare_ascii(key(i), "").is_none()) {
-        return Err(Unmodeled);
-    }
-    items.sort_by(|a, b| compare_ascii(key(a), key(b)).unwrap_or(std::cmp::Ordering::Equal));
+    sort_by_locale(items, key, env);
     Ok(())
 }
 
@@ -152,12 +153,16 @@ fn parse_json_file(path: &Path) -> Result<Option<JsValue>, Unmodeled> {
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
-    // A BOM and blank text are never valid JSON; anything else the parser declines is ambiguous
-    // between "JS throws" and "JS accepts something not modelled".
+    // A BOM and blank text are never valid JSON; text outside the JSON grammar is the TS catch.
+    // Only what `JSON.parse` may accept but the parser cannot model stays unmodeled.
     if text.starts_with('\u{feff}') || js_trim(&text).is_empty() {
         return Ok(None);
     }
-    js_json::parse(&text).map(Some).ok_or(Unmodeled)
+    match js_json::parse_checked(&text) {
+        Ok(value) => Ok(Some(value)),
+        Err(js_json::ParseFailure::Invalid(_)) => Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
+    }
 }
 
 /// `Object.prototype`'s own property names: `key in {}` is true for each of them.
@@ -1431,6 +1436,26 @@ fn find_nested_claude_dirs(
     Ok(())
 }
 
+/// `join(base, tail)` for a relative `base` of non-empty segments and a plain `tail`: `.` is
+/// dropped and `..` removes the last segment (kept when none is left), as Node normalizes.
+fn js_join_rel(base: &str, tail: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in base.split('/').chain(tail.split('/')) {
+        match part {
+            "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
 /// `scanStaleHarness(cwd, config)`: `.claude/` directories below the root no render reaches, and
 /// what a declared workspace's harness mode no longer writes, sorted by path.
 ///
@@ -1447,22 +1472,20 @@ pub fn scan_stale_harness(
         return Ok(Vec::new());
     }
     let workspaces = enabled_workspaces(&config.data);
-    // `join(ws.path, ".claude")` normalizes; only a plain relative path is modelled.
+    // `join(ws.path, ".claude")` normalizes lexically; only a relative path with plain segments
+    // (and `.`/`..`, which `js_join_rel` folds) is modelled.
     for workspace in &workspaces {
         let plain = !workspace.path.is_empty()
             && !workspace.path.contains('\\')
             && !workspace.path.ends_with('/')
-            && workspace
-                .path
-                .split('/')
-                .all(|part| !part.is_empty() && part != "." && part != "..");
+            && workspace.path.split('/').all(|part| !part.is_empty());
         if !plain {
             return Err(Unmodeled);
         }
     }
     let declared: Vec<String> = workspaces
         .iter()
-        .map(|w| format!("{}/.claude", w.path))
+        .map(|w| js_join_rel(&w.path, ".claude"))
         .collect();
     let mut nested = Vec::new();
     find_nested_claude_dirs(cwd, "", 0, &mut nested)?;
@@ -1503,7 +1526,7 @@ pub fn scan_stale_harness(
     };
     for workspace in &workspaces {
         for leftover in &leftovers {
-            let path = format!("{}/{leftover}", workspace.path);
+            let path = js_join_rel(&workspace.path, leftover);
             if !cwd.join(&path).exists() {
                 continue;
             }
@@ -2747,9 +2770,20 @@ mod tests {
                 .iter()
                 .all(|h| h.reason == StaleReason::UndeclaredWorkspace)
         );
-        // A path the port does not normalize delegates.
-        let odd =
+        // `join` folds a leading `.`; an empty segment (a trailing or doubled slash) delegates.
+        let dotted =
             config(r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"b","path":"./pkg/b"}]}}"#);
+        assert!(scan_stale_harness(&t.0, &dotted, &no_env()).is_ok());
+        assert_eq!(js_join_rel("./pkg/b", ".claude"), "pkg/b/.claude");
+        assert_eq!(js_join_rel("a/..", ".claude"), ".claude");
+        assert_eq!(js_join_rel("../x", ".claude"), "../x/.claude");
+        assert_eq!(js_join_rel(".", ".codex"), ".codex");
+        assert_eq!(
+            js_join_rel("./pkg/b", ".agents/skills"),
+            "pkg/b/.agents/skills"
+        );
+        let odd =
+            config(r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"b","path":"pkg//b"}]}}"#);
         assert_eq!(scan_stale_harness(&t.0, &odd, &no_env()), Err(Unmodeled));
         Ok(())
     }
@@ -3029,5 +3063,18 @@ mod tests {
         let report = scan_git_hygiene(&t.0, &sdd_off, &git, &no_env())?.ok_or(Unmodeled)?;
         assert_eq!(report.specs_ignored, None);
         Ok(())
+    }
+
+    // Divergence: scan-locale-collation
+    #[test]
+    fn locale_sort_orders_non_ascii_keys_and_unmodeled_locales() {
+        let keys = |env: &[(std::ffi::OsString, std::ffi::OsString)]| {
+            let mut items = vec!["zeta", "ñandú", "alpha"];
+            assert_eq!(locale_sort(&mut items, |s| s, env), Ok(()));
+            items
+        };
+        assert_eq!(keys(&[]), ["alpha", "ñandú", "zeta"]);
+        let danish = vec![("LANG".into(), "da_DK.UTF-8".into())];
+        assert_eq!(keys(&danish), ["alpha", "ñandú", "zeta"]);
     }
 }

@@ -336,7 +336,12 @@ pub fn detect_prettier(view: &dyn RepoView) -> Result<bool, IgnoreFileDelegate> 
         return Ok(false);
     };
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let pkg = js_json::parse(text).ok_or(IgnoreFileDelegate)?;
+    // Text outside the JSON grammar is the TS catch (`readPackageManifest` is null: no prettier).
+    let pkg = match js_json::parse_checked(text) {
+        Ok(pkg) => pkg,
+        Err(js_json::ParseFailure::Invalid(_)) => return Ok(false),
+        Err(js_json::ParseFailure::Unmodeled) => return Err(IgnoreFileDelegate),
+    };
     // `typeof parsed === "object" && parsed !== null`: arrays pass, and read nothing below.
     let JsValue::Object(object) = &pkg else {
         return Ok(false);

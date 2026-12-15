@@ -177,7 +177,7 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:55b952f7f5606b065e7473c44aee28eba5ac69c3379518efeecf216f44b8d5db",
+        "guard-destructive-base": "sha256:553bdf34f649cea3cebede602c8eddc0496901dafcd2c4553c972b05b9a65b4c",
         "tgrep-search-lane": "sha256:e51fd9e175e913ea598a6765c34fd45716f272ad0e631c8317f5365037bc00fe"
       },
       "deps": {
@@ -186,7 +186,7 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:69e0bde269543309c1fab7db9284e2c157cc851fd9cd273111756e833ac991fa"
+      "impl": "sha256:88d3af72551f5f0f09b2603203e5ce7a081cc7bded3330ea48828c347a5801c5"
     },
     "subagent-no-background": {
       "mode": "active",
@@ -248,9 +248,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "implementer-no-markdown-base": "sha256:db69d001653185a5987cb8952d999b5650f75a17afb58acb7d7d0a9458c13a99"
+        "implementer-no-markdown-base": "sha256:671fda1a6db1b0f7dcb361293fb83e697675228b66f67b70d1dd0ecd14aa34b0"
       },
-      "impl": "sha256:023fc34e03e24469b901ea25ef52b589c964bd29b29729e4c3ed400ae7102af5"
+      "impl": "sha256:f5721e8acc2294fbc1f0c0852b9d5b373dcaaf97d7f6a0f745ab5e026ac2a230"
     },
     "comment-draft-confirm": {
       "mode": "active",
@@ -264,9 +264,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pr-publisher-confirm-base": "sha256:2e2a1b268dfab8da95710bc6f912509126b52b40e1ae7700dbbfc6f997c8fb26"
+        "pr-publisher-confirm-base": "sha256:cb5fa33d59d31f7b220cab17c7d307613393e02b56cc1022b63ce6250afa782c"
       },
-      "impl": "sha256:d262a96d0bef41fd0f8212142fbe4c8a7529249f9824e2269acba73ff91e23bc"
+      "impl": "sha256:4e63f2c4fb8ba4132e5da805980c58553742126d6d1dcafdeddb1420d0f339b7"
     },
     "autonomy-guard": {
       "mode": "shadow",

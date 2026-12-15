@@ -711,8 +711,7 @@ fn gate_readiness() -> Result<(), String> {
         case("gate-dup-across-gates", gate("zzz a && zzz b", "zzz c")).hits(&["gate"]),
         case("gate-pkg-blank", gate("pnpm lint", ""))
             .bins(pm)
-            .file("package.json", "   ")
-            .delegates(&["prettier"]),
+            .file("package.json", "   "),
         case("gate-pkg-array", gate("pnpm lint", ""))
             .bins(pm)
             .file("package.json", "[]")
@@ -734,10 +733,9 @@ fn gate_readiness() -> Result<(), String> {
             .file("package.json", r#"{"scripts":["lint"]}"#)
             .dir("node_modules")
             .delegates(&["gate"]),
-        case("gate-pkg-invalid-json-delegates", gate("pnpm lint", ""))
+        case("gate-pkg-invalid-json", gate("pnpm lint", ""))
             .bins(pm)
-            .file("package.json", "{ nope")
-            .delegates(&["gate", "prettier"]),
+            .file("package.json", "{ nope"),
     ])
 }
 
@@ -793,21 +791,21 @@ fn empty_user_sections() -> Result<(), String> {
             .hits(&["emptySections"]),
         case("es-codex-dir-ignored-without-codex", json!({}))
             .file(".agents/skills/b/SKILL.md", skill("b", "\n# H\n")),
-        // Delegations: a skills root that is a file (the TS crashes), non-UTF-8 names, and an id
-        // `localeCompare` is not modelled for.
+        // Delegations: a skills root that is a file (the TS crashes), non-UTF-8 names, and and a
+        // non-UTF-8 name (an id with non-ASCII text is ordered, not declined).
         case("es-root-is-a-file-delegates", json!({}))
             .file(".claude/skills", "not a dir")
             .delegates(&["emptySections"]),
         case("es-non-utf8-name-delegates", json!({}))
             .raw(b".claude/skills/\xff/SKILL.md", b"x")
             .delegates(&["emptySections", "artifacts", "flatSkills"]),
-        case("es-non-ascii-id-delegates", json!({}))
+        case("es-non-ascii-id", json!({}))
             .file(
                 ".claude/skills/\u{f1}and\u{fa}/SKILL.md",
                 skill("n", "\n# H\n"),
             )
             .file(".claude/skills/z/SKILL.md", skill("z", "\n# H\n"))
-            .delegates(&["emptySections"]),
+            .hits(&["emptySections"]),
     ])
 }
 
@@ -903,9 +901,9 @@ fn triggerless_local_skills() -> Result<(), String> {
                 b"---\ndescription: \xff\n---\n",
             )
             .delegates(&["triggerless", "emptySections", "artifacts"]),
-        case("tl-non-ascii-id-delegates", skills(&["\u{f1}and\u{fa}"]))
+        case("tl-non-ascii-id", skills(&["\u{f1}and\u{fa}"]))
             .file(".claude/skills/\u{f1}and\u{fa}/SKILL.md", local_skill("x"))
-            .delegates(&["triggerless"]),
+            .hits(&["triggerless"]),
     ])
 }
 
@@ -1068,8 +1066,7 @@ fn nested_worktrees() -> Result<(), String> {
             .file("package.json", r#"{"name":"x"}"#),
         case("nw-package-json-blank", json!({}))
             .dir(".claude/worktrees/a/node_modules")
-            .file("package.json", "")
-            .delegates(&["prettier"]),
+            .file("package.json", ""),
         case("nw-package-json-array", json!({}))
             .dir(".claude/worktrees/a/node_modules")
             .file("package.json", "[1]"),
@@ -1086,10 +1083,9 @@ fn nested_worktrees() -> Result<(), String> {
             .raw(b".claude/worktrees/\xff/node_modules/x", b"")
             .file(".eslintrc.json", "{}")
             .delegates(&["nestedWorktrees"]),
-        case("nw-package-json-invalid-delegates", json!({}))
+        case("nw-package-json-invalid", json!({}))
             .dir(".claude/worktrees/a/node_modules")
-            .file("package.json", "{ nope")
-            .delegates(&["nestedWorktrees", "prettier"]),
+            .file("package.json", "{ nope"),
     ])
 }
 
@@ -1177,18 +1173,17 @@ fn stale_harness_and_workspace_full() -> Result<(), String> {
         .file("apps/a/.agents/skills/s/SKILL.md", "x")
         .hits(&["stale"]),
         case(
-            "st-unnormalized-workspace-path-delegates",
+            "st-unnormalized-workspace-path",
             json!({ "monorepo": { "enabled": true,
                 "workspaces": [{ "name": "a", "path": "./apps/a" }] } }),
-        )
-        .delegates(&["stale"]),
+        ),
         case("st-non-utf8-delegates", json!({}))
             .raw(b"\xff/.claude/x.md", b"x")
             .delegates(&["stale"]),
-        case("st-non-ascii-path-delegates", json!({}))
+        case("st-non-ascii-path", json!({}))
             .file("\u{f1}/.claude/x.md", "x")
             .file("z/.claude/x.md", "x")
-            .delegates(&["stale"]),
+            .hits(&["stale"]),
         case("wf-no-monorepo", json!({})),
         case(
             "wf-full-without-workspaces",
@@ -1251,10 +1246,10 @@ fn flat_skills() -> Result<(), String> {
         case("fs-non-utf8-delegates", json!({}))
             .raw(b".claude/skills/\xff.md", b"x")
             .delegates(&["flatSkills", "emptySections", "artifacts"]),
-        case("fs-non-ascii-name-delegates", json!({}))
+        case("fs-non-ascii-name", json!({}))
             .file(".claude/skills/\u{f1}.md", "x")
             .file(".claude/skills/z.md", "x")
-            .delegates(&["flatSkills"]),
+            .hits(&["flatSkills"]),
     ])
 }
 
@@ -1444,9 +1439,8 @@ fn ignore_files() -> Result<(), String> {
         case("pi-prose-engine-only", json!({ "engines": ["agents-md"] }))
             .file(".prettierrc", "{}")
             .hits(&["prettier"]),
-        case("pi-package-json-invalid-delegates", json!({}))
-            .file("package.json", "{ nope")
-            .delegates(&["prettier"]),
+        case("pi-package-json-invalid", json!({}))
+            .file("package.json", "{ nope"),
     ];
     // A healthy block, written from the Rust body; the TS must agree it is healthy.
     let body = {
