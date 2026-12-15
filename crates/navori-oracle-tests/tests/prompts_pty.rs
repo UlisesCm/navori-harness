@@ -1253,7 +1253,10 @@ fn init_wizard_preview_edit_loop_matches_the_ts() {
         (PLUGINS_Q, ENTER),
         (PREVIEW_Q, DOWN_ENTER),
         ("¿Qué quieres ajustar?", b"\x1b[B\x1b[B\x1b[B\x1b[B\r"),
-        ("Branch base", b"develop\r"),
+        // "Branch base" alone also matches the select's "Editar Branch base" option, still on
+        // screen while the select is open: typing then races the select closing. The active-step
+        // mark appears only on the opened text prompt (the select's options use ●/○).
+        ("◆  Branch base", b"develop\r"),
         (PREVIEW_Q, ENTER),
         (PROJECT_Q, DOWN_ENTER),
         (RENDER_Q, b"n"),
