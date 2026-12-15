@@ -1730,8 +1730,8 @@ mod tests {
         assert!(outside.join("keep.md").is_file(), "its target is not");
         let backups = snapshots(&w);
         assert!(
-            backups[0].join("progress/keep.md").is_file(),
-            "copied by value"
+            !backups[0].join("progress").exists(),
+            "a link is skipped by the snapshot, never copied"
         );
     }
 

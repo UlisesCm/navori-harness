@@ -133,18 +133,20 @@ fn fs_error(error: &std::io::Error, syscall: Syscall, path: &Path, dest: Option<
 /// nor `/`; otherwise the command stops here, before any write.
 ///
 /// # Errors
-/// [`FsError`] naming the repository that cannot be resolved, the store's own error (an unusable
-/// home directory), or the refused store.
+/// [`FsError`] naming the repository that cannot be resolved, or the refused store. A store whose
+/// root cannot be resolved yields a closed store filesystem; its error surfaces only when a
+/// backup is taken.
 pub fn repo_and_store_fs(
     repo_root: &Path,
     backups: &BackupStore,
 ) -> Result<(RealFs, RealFs), FsError> {
     let repo =
         RepoRoot::new(repo_root).map_err(|e| fs_error(&e, Syscall::Stat, repo_root, None))?;
-    let root = backups
-        .root
-        .clone()
-        .map_err(|message| FsError { message })?;
+    // An unresolved store (no usable home) is reported only when a backup is taken, as before:
+    // a render that needs none must still work.
+    let Ok(root) = backups.root.clone() else {
+        return Ok((RealFs::repo(&repo), RealFs::closed()));
+    };
     let store = StoreRoot::new(&root, Some(&repo)).map_err(|e| FsError {
         message: e.to_string(),
     })?;

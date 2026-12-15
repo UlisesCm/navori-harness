@@ -117,6 +117,8 @@ fn arguments_are_parsed_as_citty_does() -> TestResult {
 /// A repo with a config in `lang` and a decoy TS CLI.
 struct Fixture {
     repo: PathBuf,
+    /// `HOME` of the run: a sibling of the repo, never inside it.
+    home: PathBuf,
     decoy: PathBuf,
     marker: PathBuf,
 }
@@ -130,6 +132,7 @@ impl Fixture {
         }
         let fixture = Self {
             repo: dir.join("repo"),
+            home: dir.join("home"),
             decoy: dir.join("decoy.sh"),
             marker: dir.join("marker"),
         };
@@ -151,7 +154,7 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> std::io::Result<std::process::Output> {
-        self.run_in(&self.repo, args, self.repo.join("home").as_os_str())
+        self.run_in(&self.repo, args, self.home.as_os_str())
     }
 
     /// `run` from `cwd` with `HOME` set to `home`.
@@ -371,7 +374,7 @@ fn text(bytes: Vec<u8>) -> Result<String, Box<dyn Error>> {
 
 impl Fixture {
     fn backups(&self) -> Vec<PathBuf> {
-        let root = self.repo.join("home/.navori/backups");
+        let root = self.home.join(".navori/backups");
         let mut dirs: Vec<PathBuf> = fs::read_dir(root)
             .map(|rd| rd.flatten().map(|e| e.path()).collect())
             .unwrap_or_default();
@@ -387,7 +390,7 @@ impl Fixture {
                 None => format!(r#"{{"path":"{}"}}"#, path.display()),
             })
             .collect();
-        let dir = self.repo.join("home/.navori");
+        let dir = self.home.join(".navori");
         fs::create_dir_all(&dir)?;
         fs::write(
             dir.join("registry.json"),
@@ -599,26 +602,16 @@ fn migrate_clean_is_never_rewritten_and_a_missing_config_is_an_error() -> TestRe
 
 // Covers: R5
 #[test]
-fn migrate_replaces_a_symlinked_config_with_a_regular_file() -> TestResult {
+fn migrate_containment_refuses_a_symlinked_config() -> TestResult {
     let fixture = Fixture::new("migrate-symlink", RETIRED)?;
     let target = fixture.repo.join("real.json");
     fs::rename(fixture.repo.join("navori.config.json"), &target)?;
     std::os::unix::fs::symlink(&target, fixture.repo.join("navori.config.json"))?;
     let out = fixture.run(&["configure", "migrate", "--yes"])?;
-    assert_eq!(out.status.code(), Some(0), "{}", text(out.stdout)?);
-    assert_eq!(
-        fs::read_to_string(&target)?,
-        RETIRED,
-        "the link target is untouched"
-    );
+    assert_eq!(out.status.code(), Some(1), "{}", text(out.stdout)?);
+    assert_eq!(fs::read_to_string(&target)?, RETIRED, "the target is untouched");
     let meta = fs::symlink_metadata(fixture.repo.join("navori.config.json"))?;
-    assert!(meta.file_type().is_file(), "a regular file now");
-    assert!(fixture.config()?.contains("orchestrator"));
-    // The backup followed the link and holds the pre-migration bytes.
-    assert_eq!(
-        fs::read_to_string(fixture.backups()[0].join("navori.config.json"))?,
-        RETIRED
-    );
+    assert!(meta.file_type().is_symlink(), "the link is kept");
     Ok(())
 }
 
@@ -747,7 +740,7 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
     assert_eq!(out.status.code(), Some(0));
     assert!(!fixture.marker.exists());
     // A corrupt registry reads as empty, like the TS; an unreadable repo config still stops.
-    fs::write(fixture.repo.join("home/.navori/registry.json"), "{ nope")?;
+    fs::write(fixture.home.join(".navori/registry.json"), "{ nope")?;
     let empty = fixture.run(&["configure", "migrate", "--all"])?;
     assert_eq!(empty.status.code(), Some(0), "{empty:?}");
     assert!(text(empty.stdout)?.contains("0 repo(s)"));
@@ -768,7 +761,7 @@ fn migrate_all_apply_hands_the_whole_sweep_over_when_any_repo_would_not_validate
 fn migrate_all_resolves_relative_registry_paths_against_the_working_directory() -> TestResult {
     let fixture = Fixture::new("migrate-all-rel", EN)?;
     fixture.sibling("b", RETIRED)?;
-    let dir = fixture.repo.join("home/.navori");
+    let dir = fixture.home.join(".navori");
     fs::create_dir_all(&dir)?;
     fs::write(dir.join("registry.json"), r#"{"repos":[{"path":"b/"}]}"#)?;
     let out = fixture.run(&["configure", "migrate", "--all", "--apply"])?;
@@ -776,7 +769,7 @@ fn migrate_all_resolves_relative_registry_paths_against_the_working_directory() 
     assert_eq!(out.status.code(), Some(0), "{stdout}");
     assert!(stdout.contains("beta: 3 migrated"), "{stdout}");
     assert!(fixture.repo.join("b/navori.config.json").exists());
-    let elsewhere = fixture.repo.join("home");
+    let elsewhere = fixture.home.clone();
     // From another directory the same entry is a missing config.
     fs::write(fixture.repo.join("b/navori.config.json"), RETIRED)?;
     let out = fixture.run_in(

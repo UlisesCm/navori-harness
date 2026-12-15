@@ -143,6 +143,9 @@ pub enum Scope {
     GitHooks(GitHooksDir),
     /// Outside every repository by design; the reason is the allowlist entry's.
     Unscoped(&'static str),
+    /// Admits nothing: the stand-in for a store that could not be resolved and is never used
+    /// unless a backup is actually taken (which reports the store's own error first).
+    Closed,
 }
 
 /// What an operand is for.
@@ -270,6 +273,7 @@ pub fn admit(scope: &Scope, path: &Path, kind: Kind) -> Result<(), Refusal> {
         Scope::Repo(root) => root.path(),
         Scope::Store(root) => root.path(),
         Scope::GitHooks(hooks) => hooks.path(),
+        Scope::Closed => return Err(refuse(Path::new(""), path, kind, Reason::Unresolved)),
     };
     let refused = |reason: Reason| refuse(root, path, kind, reason);
     if !has_shape(path) {
@@ -332,7 +336,7 @@ pub fn admit(scope: &Scope, path: &Path, kind: Kind) -> Result<(), Refusal> {
                 return Err(refused(Reason::Outside));
             }
         }
-        Scope::Unscoped(_) => {}
+        Scope::Unscoped(_) | Scope::Closed => {}
     }
     Ok(())
 }

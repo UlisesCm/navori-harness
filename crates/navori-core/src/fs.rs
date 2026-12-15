@@ -224,6 +224,12 @@ impl RealFs {
         Self::with(Scope::GitHooks(dir.clone()))
     }
 
+    /// A filesystem that refuses every mutation (an unresolved store that is never written).
+    #[must_use]
+    pub fn closed() -> Self {
+        Self::with(Scope::Closed)
+    }
+
     /// Mutations outside every repository by design (the allowlist of `containment_guard`).
     #[must_use]
     pub fn unscoped(reason: &'static str) -> Self {
