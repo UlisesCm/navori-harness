@@ -609,7 +609,11 @@ fn migrate_containment_refuses_a_symlinked_config() -> TestResult {
     std::os::unix::fs::symlink(&target, fixture.repo.join("navori.config.json"))?;
     let out = fixture.run(&["configure", "migrate", "--yes"])?;
     assert_eq!(out.status.code(), Some(1), "{}", text(out.stdout)?);
-    assert_eq!(fs::read_to_string(&target)?, RETIRED, "the target is untouched");
+    assert_eq!(
+        fs::read_to_string(&target)?,
+        RETIRED,
+        "the target is untouched"
+    );
     let meta = fs::symlink_metadata(fixture.repo.join("navori.config.json"))?;
     assert!(meta.file_type().is_symlink(), "the link is kept");
     Ok(())

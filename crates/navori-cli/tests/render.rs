@@ -1902,3 +1902,205 @@ fn render_all_apply_keeps_blocks_stamped_by_a_newer_navori_byte_for_byte() -> Te
     );
     Ok(())
 }
+
+// --- path containment ------------------------------------------------------------------------
+
+/// A repo that renders Claude and Codex with `tgrep` (it adds the `scripts` directories), plus an
+/// `outside` directory next to it holding one sentinel file.
+struct Contained {
+    world: LocalSkills,
+    outside: PathBuf,
+}
+
+impl Contained {
+    fn new(name: &str) -> Result<Self, Box<dyn Error>> {
+        let world = LocalSkills::new(name, r#"["claude","codex"]"#, "[]")?;
+        fs::write(world.repo.join("navori.config.json"), CONTAINED_CONFIG)?;
+        let outside = world.repo.parent().ok_or("no parent")?.join("outside");
+        fs::create_dir_all(&outside)?;
+        fs::write(outside.join("sentinel.txt"), "keep\n")?;
+        Ok(Self { world, outside })
+    }
+
+    /// Replaces `rel` (a directory path in the repo) by a link to `outside`.
+    fn link(&self, rel: &str) -> TestResult {
+        let at = self.world.repo.join(rel);
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&self.outside, &at)?;
+        Ok(())
+    }
+}
+
+const CONTAINED_CONFIG: &str = r#"{"name":"demo","preset":"custom","engines":["claude","codex"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#;
+
+/// Every managed directory a link can redirect: a render of a normal repo writes into each, and
+/// with the directory linked outside it is refused, exits non-zero and leaves `outside` and the
+/// backup store exactly as they were.
+#[test]
+fn render_apply_containment_refuses_each_managed_dir_linked_outside() -> TestResult {
+    let dirs = [
+        ".claude",
+        ".claude/scripts",
+        ".claude/hooks",
+        ".claude/agents",
+        ".claude/context",
+        ".codex",
+        ".codex/scripts",
+        ".codex/hooks",
+        ".codex/agents",
+        ".agents/skills",
+    ];
+    let control = Contained::new("contain-control")?;
+    let out = control.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    for dir in dirs {
+        let written = fs::read_dir(control.world.repo.join(dir))?.count();
+        assert!(written > 0, "{dir}: the control render writes nothing here");
+    }
+    for dir in dirs {
+        let case = Contained::new(&format!(
+            "contain-{}",
+            dir.replace('/', "-").replace('.', "")
+        ))?;
+        case.link(dir)?;
+        let outside = snapshot(&case.outside)?;
+        let backups = snapshot(&case.world.backups)?;
+        let out = case.world.run(&["render", "--apply"])?;
+        assert_eq!(out.status.code(), Some(1), "{dir}: {out:?}");
+        assert_eq!(
+            outside,
+            snapshot(&case.outside)?,
+            "{dir}: outside is untouched"
+        );
+        assert_eq!(
+            backups,
+            snapshot(&case.world.backups)?,
+            "{dir}: no backup either"
+        );
+        assert!(
+            fs::symlink_metadata(case.world.repo.join(dir))?.is_symlink(),
+            "{dir}: the link is left in place"
+        );
+        assert!(!out.stderr.is_empty(), "{dir}: the refusal is reported");
+    }
+    Ok(())
+}
+
+/// A dangling link at a destination is refused, not replaced, and nothing is created behind it.
+#[test]
+fn render_apply_containment_refuses_a_dangling_leaf_link() -> TestResult {
+    let case = Contained::new("contain-dangling")?;
+    let hooks = case.world.repo.join(".claude/hooks");
+    fs::create_dir_all(&hooks)?;
+    let missing = case.outside.join("missing.sh");
+    let leaf = hooks.join("guard-destructive.sh");
+    std::os::unix::fs::symlink(&missing, &leaf)?;
+    let backups = snapshot(&case.world.backups)?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(fs::symlink_metadata(&leaf)?.is_symlink(), "the link stays");
+    assert!(!missing.exists(), "nothing was created behind it");
+    assert_eq!(backups, snapshot(&case.world.backups)?);
+    assert!(
+        !case.world.repo.join("CLAUDE.md").exists(),
+        "the refusal is plan-wide: no other file was written"
+    );
+    Ok(())
+}
+
+/// The prose files and the ignore files the sweep writes are held to the same rule.
+#[test]
+fn render_apply_containment_refuses_linked_prose_and_ignore_files() -> TestResult {
+    for rel in ["CLAUDE.md", "AGENTS.md", ".claude/.gitignore", ".navori/.gitignore"] {
+        let case = Contained::new(&format!("contain-prose-{}", rel.replace(['/', '.'], "-")))?;
+        let target = case.outside.join("target.txt");
+        fs::write(&target, "keep\n")?;
+        let at = case.world.repo.join(rel);
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        std::os::unix::fs::symlink(&target, &at)?;
+        let out = case.world.run(&["render", "--apply"])?;
+        assert_ne!(out.status.code(), Some(0), "{rel}: {out:?}");
+        assert_eq!(
+            fs::read_to_string(&target)?,
+            "keep\n",
+            "{rel}: target untouched"
+        );
+        assert!(fs::symlink_metadata(&at)?.is_symlink(), "{rel}: link kept");
+    }
+    Ok(())
+}
+
+/// `--prune` never deletes through a linked directory.
+#[test]
+fn render_apply_containment_prune_never_deletes_through_a_link() -> TestResult {
+    let case = Contained::new("contain-prune")?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    // Codex is switched off: its outputs are orphans, and the directory now lives outside.
+    let moved = case.outside.join("codex-moved");
+    fs::rename(case.world.repo.join(".codex"), &moved)?;
+    std::os::unix::fs::symlink(&moved, case.world.repo.join(".codex"))?;
+    fs::write(
+        case.world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}}}"#,
+    )?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["render", "--apply", "--prune"])?;
+    assert!(out.status.code().is_some(), "{out:?}");
+    assert_eq!(
+        outside,
+        snapshot(&case.outside)?,
+        "nothing outside was removed"
+    );
+    Ok(())
+}
+
+/// A refused path in a workspace stops the whole run before the root is written.
+#[test]
+fn render_apply_containment_workspace_link_stops_the_whole_plan() -> TestResult {
+    let case = Contained::new("contain-workspace")?;
+    fs::write(
+        case.world.repo.join("navori.config.json"),
+        r#"{"name":"demo","preset":"custom","language":"en","engines":["claude"],"monorepo":{"enabled":true,"tool":"pnpm","workspaceHarness":"full","workspaces":[{"name":"api","path":"apps/api","preset":"custom"}]}}"#,
+    )?;
+    fs::create_dir_all(case.world.repo.join("apps/api"))?;
+    case.link("apps/api/.claude")?;
+    let outside = snapshot(&case.outside)?;
+    let out = case.world.run(&["render", "--apply"])?;
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    assert!(
+        !case.world.repo.join("CLAUDE.md").exists(),
+        "the root was not written either"
+    );
+    Ok(())
+}
+
+/// A working directory spelled with the wrong case never lets a write land outside, whatever the
+/// filesystem makes of the spelling.
+#[test]
+fn render_apply_containment_case_flipped_cwd_never_admits_outside() -> TestResult {
+    let case = Contained::new("contain-case")?;
+    case.link(".claude/scripts")?;
+    let outside = snapshot(&case.outside)?;
+    let repo = case.world.repo.clone();
+    let flipped = repo.parent().ok_or("no parent")?.join("REPO");
+    let out = Process::new(env!("CARGO_BIN_EXE_navori-rust"))
+        .args(["render", "--apply", "--cwd"])
+        .arg(&flipped)
+        .current_dir(repo.parent().ok_or("no parent")?)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &case.world.home)
+        .env("NAVORI_BACKUP_ROOT", &case.world.backups)
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::null())
+        .output()?;
+    assert_ne!(out.status.code(), Some(0), "{out:?}");
+    assert_eq!(outside, snapshot(&case.outside)?);
+    Ok(())
+}
