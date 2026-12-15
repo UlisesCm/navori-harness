@@ -248,9 +248,9 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "implementer-no-markdown-base": "sha256:db69d001653185a5987cb8952d999b5650f75a17afb58acb7d7d0a9458c13a99"
+        "implementer-no-markdown-base": "sha256:671fda1a6db1b0f7dcb361293fb83e697675228b66f67b70d1dd0ecd14aa34b0"
       },
-      "impl": "sha256:023fc34e03e24469b901ea25ef52b589c964bd29b29729e4c3ed400ae7102af5"
+      "impl": "sha256:f5721e8acc2294fbc1f0c0852b9d5b373dcaaf97d7f6a0f745ab5e026ac2a230"
     },
     "comment-draft-confirm": {
       "mode": "active",
