@@ -86,4 +86,46 @@ describe("hermetic test environment", () => {
     delete process.env.GIT_INDEX_FILE;
     delete process.env.CLAUDE_PROJECT_DIR;
   });
+
+  it("createTempFile keeps the Rust toolchain homes of the real HOME and restores them", async () => {
+    const saved = {
+      home: process.env.HOME,
+      cargo: process.env.CARGO_HOME,
+      rustup: process.env.RUSTUP_HOME,
+    };
+    const restore = (key: string, value: string | undefined): void => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
+    try {
+      process.env.HOME = "/real/home";
+      delete process.env.CARGO_HOME;
+      delete process.env.RUSTUP_HOME;
+      const derived = createTempFile();
+      try {
+        expect(process.env.HOME).toBe(derived.home);
+        expect(process.env.CARGO_HOME).toBe(join("/real/home", ".cargo"));
+        expect(process.env.RUSTUP_HOME).toBe(join("/real/home", ".rustup"));
+      } finally {
+        await derived.dispose();
+      }
+      expect(process.env.CARGO_HOME).toBeUndefined();
+      expect(process.env.RUSTUP_HOME).toBeUndefined();
+
+      process.env.CARGO_HOME = "/custom/cargo";
+      process.env.RUSTUP_HOME = "/custom/rustup";
+      const explicit = createTempFile();
+      try {
+        expect(process.env.CARGO_HOME).toBe("/custom/cargo");
+        expect(process.env.RUSTUP_HOME).toBe("/custom/rustup");
+      } finally {
+        await explicit.dispose();
+      }
+      expect(process.env.CARGO_HOME).toBe("/custom/cargo");
+    } finally {
+      restore("HOME", saved.home);
+      restore("CARGO_HOME", saved.cargo);
+      restore("RUSTUP_HOME", saved.rustup);
+    }
+  });
 });
