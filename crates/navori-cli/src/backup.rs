@@ -1,10 +1,10 @@
 //! `navori backup list|restore|prune`, native (spec 0060 T27, M11, R73).
 //!
 //! The command layer of `commands/backup.ts` over `navori_core::backup`, with the clack output
-//! of [`crate::clack`]. `restore` without `--yes` asks natively ([`crate::prompt`]); a `list` or
-//! `prune` in a terminal stays with the TS; so does a flag value `Number()` would read
-//! differently from plain digits, a backup root the TS cannot resolve, a name that is not UTF-8
-//! and colored output.
+//! of [`crate::clack`]. `restore` without `--yes` asks natively ([`crate::prompt`]); a
+//! terminal, `FORCE_COLOR`, `CI` and `TERM=linux` never route (the glyph is painted, see
+//! [`crate::clack::paint_native`]). A flag value `Number()` would read differently from plain
+//! digits, a backup root the TS cannot resolve and a name that is not UTF-8 stay with the TS.
 
 use crate::cause::CauseId;
 use std::ffi::OsString;
@@ -16,7 +16,7 @@ use navori_core::backup::{backup_repo_label, backup_root, purge_old_backups};
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue, number_to_js};
 
-use crate::clack::{Clack, Symbol, env_plain, plain_output};
+use crate::clack::{Clack, Symbol, paint_native, paint_output};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
 use crate::prompt::{self, Ask, Terminal};
@@ -215,15 +215,6 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         let error = "Missing required positional argument: TIMESTAMP".to_owned();
         return Some(Output::usage(def, BACKUP_PARENT, Some(error)).emit());
     }
-    // `restore` asks natively in a terminal; `list` and `prune` still hand a TTY to the TS.
-    let plain = if row == Row::Restore {
-        env_plain()
-    } else {
-        plain_output()
-    };
-    if !plain {
-        return None;
-    }
     let root = backup_root().ok()?;
     let out = match row {
         Row::List => list(&root, &options)?,
@@ -231,7 +222,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         Row::Prune => prune(&root, &options)?,
         Row::Group => return None,
     };
-    Some(out.emit())
+    Some(paint_output(out).emit())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -657,6 +648,8 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
             Some((rel, dest, parent))
         })
         .collect::<Option<_>>()?;
+    // The preamble is printed by the question: paint it first.
+    clack.out.stdout = paint_native(&clack.out.stdout);
     if !options.flag("yes")
         && !prompt::proceed(
             &mut clack,
