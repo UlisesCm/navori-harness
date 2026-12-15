@@ -918,6 +918,45 @@ fn every_other_gh_pr_create_still_asks() -> TestResult {
     Ok(())
 }
 
+// Covers: issue #1999. Companion segments are an allowlist: a segment that is not empty, `git add`/
+// `commit`/`status`, `git push -u origin HEAD` or an output filter makes `ready`/`edit` and the draft
+// ask, so `builtin cd`, `command cd`, `declare -x` and `if ...; then cd ..; fi` no longer slip past.
+#[test]
+fn only_allowed_companion_segments_keep_the_no_dialog_branches() -> TestResult {
+    let forms = [
+        "builtin cd ../o && ",
+        "command cd ../o && ",
+        "declare -x GH_REPO=o/r; ",
+        "if true; then cd ../o; fi; ",
+    ];
+    for prefix in forms {
+        for command in [
+            format!("{prefix}gh pr ready"),
+            format!("{prefix}gh pr create --draft --base dev --title x"),
+            format!("gh pr create --draft --base dev --title x; {prefix}true"),
+        ] {
+            assert_eq!(verdict("pr", &command, false, &FAST)?, "ask", "{command}");
+        }
+    }
+    for command in [
+        "git add -A && git commit -m x && git push -u origin HEAD && gh pr ready",
+        "gh pr edit 1 --body-file f | tail -3",
+        "git status; gh pr create --draft --base dev --title x",
+        "git status -sb | head -5; gh pr ready",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "allow", "{command}");
+    }
+    for command in [
+        "git push origin HEAD && gh pr ready",
+        "git push -u origin HEAD --force && gh pr ready",
+        "git -C ../o add . && gh pr ready",
+        "echo x && gh pr ready",
+    ] {
+        assert_eq!(verdict("pr", command, false, &FAST)?, "ask", "{command}");
+    }
+    Ok(())
+}
+
 // Covers: spec 0076 R3. An unrendered or foreign PR target never matches an explicit base; an absent
 // base asks too. The facts are read from the rendered script.
 #[test]
