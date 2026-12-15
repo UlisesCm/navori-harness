@@ -539,6 +539,7 @@ fn body_free_interpreter_heredocs_are_data_and_every_bypass_stays_blocked() -> T
         "cat > f <<'EOF'\nsleep 30 &\nEOF\nperl -e \"system(qq(sh f))\"",
         "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(\"s\"\"h f\")'",
         "cat > f <<'EOF'\nsleep 30 &\nEOF\nsource f",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(open(\"f\").read())'",
         // Extents the second read does not confirm, an unquoted delimiter, an expansion.
         "python3 - <<EOF\nx = 1 &\nEOF",
         "python3 - <<'EOF' <<'B'\nx = 1 &\nEOF\nB",

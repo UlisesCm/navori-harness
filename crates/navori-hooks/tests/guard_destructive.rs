@@ -2118,6 +2118,15 @@ fn body_free_interpreter_heredocs_are_data_and_every_bypass_stays_blocked() -> T
         format!("echo \"`printf \"`\npython3 - <<'B'\n\"; cp x {owned}\nB"),
         // A real copy after the heredoc.
         format!("python3 - <<'EOF'\nit's\nEOF\ncp x {owned}"),
+        // Path-qualified verbs in a body, run through an interpreter API.
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!(
+            "cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x {owned}\nE\npython3 -c 'import os; os.system(open(\"f\").read())'"
+        ),
+        format!("cat > f <<'E'\nit's\n/usr/bin/install x {owned}\nE\npython3 f"),
+        format!("cat > f <<'E'\nit's\n/bin/ln x {owned}\nE\npython3 f"),
     ];
     blocked.push(format!("python3 - <<'EOF'\nit's\nEOF\n\"cp\" x {owned}"));
     for command in &blocked {

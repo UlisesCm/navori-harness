@@ -150,6 +150,10 @@ describe("background operators blocked in subagents", () => {
       "& in a body written then run through python",
       "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(\"sh f\")'",
     ],
+    [
+      "& in a body run through os.system(open().read())",
+      "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(open(\"f\").read())'",
+    ],
     ["& after an interpreter heredoc", "python3 - <<'EOF'\nx\nEOF\nsleep 30 &"],
     ["nohup after an interpreter heredoc", "python3 - <<'EOF'\nx\nEOF\nnohup job"],
   ];

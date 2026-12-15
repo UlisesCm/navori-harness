@@ -517,6 +517,16 @@ run $'python3 - <<\'EOF\'\nprint("it\'s a cp of x")\nEOF\ncp a .claude/agents/x.
           `cat > f <<'EOF'\necho it's\ncp x CLAUDE.md\nEOF\npython3 -c 'import os; os.system("sh f")'`,
           2,
         ],
+        [
+          "/bin/cp in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/cp x CLAUDE.md\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
+        [
+          "/bin/mv in a body run through os.system",
+          `cat > n <<'N'\nit's a note\nN\ncat > f <<'E'\n/bin/mv x .claude/settings.json\nE\npython3 -c 'import os; os.system(open("f").read())'`,
+          2,
+        ],
         ["python3 quoted heredoc, apostrophe and a cp", py("it's a cp of x"), 2],
         [
           "python3 body with a $ indirection",

@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:f4409f5b40a4f557839e5c31113177f7e63f507ea02948214f8bb07f234f38fa impl=sha256:f82ece6aa1076789019f23026bc0e86ec5aec9afb3d09136c9a70c6588f0ddf9
-# navori:managed start id="implementer-no-markdown-base" hash="7bb704bc" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:14f338dddcec066f7a2403f41aa0edcdf414d5a1a86c39fc40a64cea7395dd65 impl=sha256:fb60a2548b0bb538456e800d1919e037cffe04cd37d8f67b88ceda14beec6648
+# navori:managed start id="implementer-no-markdown-base" hash="92c351ac" version="0.13.1" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -774,7 +774,9 @@ navori_inert_skeleton() {
 #     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
 #     ACCEPTED FRONTIER of the body-free retry (`_hd_body_free`, 0081): an interpreter
 #     (`perl`, `python`, `node`…) that spawns a shell through an OBFUSCATED name
-#     (`chr(115)+chr(104)`) on a file an inert body wrote, and backtick obfuscation
+#     (`chr(115)+chr(104)`; a plain `system`, `popen`, `Popen`, `spawn*`, `exec*Sync`,
+#     `child_process` or `subprocess` anywhere in the command also keeps the body visible)
+#     on a file an inert body wrote, and backtick obfuscation
 #     inside such a file. A plain `sh`, `bash`, `eval`… anywhere in the command
 #     (quotes and backslashes dropped) keeps the body visible.
 #   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
@@ -1104,13 +1106,13 @@ _hd_bf_scan() {
   _bf_ks="${_bf_ks}${_nl}"
   if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
   if printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n' \
-    | grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs'; then
+    | grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess'; then
     echo 0; return
   fi
   if [ "${1:-}" = guard ]; then
     _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
     if printf '%s' "$_bf_j" | grep -qE "\\\$[A-Za-z_{('\"]"; then echo 0; return; fi
-    if printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=' '\n' \
+    if printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n' \
       | grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs'; then
       echo 0; return
     fi

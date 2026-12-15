@@ -66,9 +66,30 @@ const EXECUTION_SHELL: &str =
 const BODY_FREE_SCAN_MAX: usize = 8192;
 
 /// Words that, anywhere in the command, make [`body_free`] refuse: a shell or a shell loader.
-const SHELL_WORDS: [&str; 13] = [
-    "sh", "bash", "zsh", "ksh", "dash", "ash", "fish", "csh", "tcsh", "eval", "source", "exec",
+/// Process-spawning API names count too: an interpreter that runs a file an inert body wrote.
+const SHELL_WORDS: [&str; 22] = [
+    "sh",
+    "bash",
+    "zsh",
+    "ksh",
+    "dash",
+    "ash",
+    "fish",
+    "csh",
+    "tcsh",
+    "eval",
+    "source",
+    "exec",
     "xargs",
+    "system",
+    "popen",
+    "Popen",
+    "execSync",
+    "spawnSync",
+    "spawn",
+    "execFileSync",
+    "child_process",
+    "subprocess",
 ];
 
 /// Words that, in an inert body, make [`body_free_guard`] refuse: a copy verb (or `git`); the
@@ -571,7 +592,7 @@ fn bodies_inert(bodies: &str) -> bool {
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
     !bare
-        .split(|c: char| c.is_ascii_whitespace() || ";&|()<>`=".contains(c))
+        .split(|c: char| c.is_ascii_whitespace() || ";&|()<>`=/".contains(c))
         .any(|word| BODY_WORDS.contains(&word) || SHELL_WORDS.contains(&word))
 }
 
