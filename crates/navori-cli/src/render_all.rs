@@ -7,19 +7,20 @@
 //!    *computed* (not written). Every listed repo that exists and has a config is admitted like a
 //!    single-repo `render` and planned in preview. A monorepo renders natively under any
 //!    `workspaceHarness` (`full`, `minimal`, `root`); a config the native cannot reproduce
-//!    (including one the TS would report as zod-invalid), a delegating plan, an unusable `HOME` or an unmodeled registry hands the WHOLE run to the TS
-//!    before any output or effect. Missing repos and repos without a config are rows, not
-//!    delegations.
-//! 2. **Run.** Prune the registry (the same list the pre-pass planned; any difference delegates),
+//!    (including a zod-invalid one) or a plan it declines is that repo's error row, with its cause
+//!    ([`why_unplannable`]); the other repos still run. An unusable `HOME`, an unreadable
+//!    registry, a locale the registry sort does not model (under `--prune`/`--apply`) or a prune
+//!    that disagrees with the pre-pass are run-wide: [`Outcome::Unmodeled`] before any output or
+//!    effect. Missing repos and repos without a config are rows too.
+//! 2. **Run.** Prune the registry (the same list the pre-pass planned; any difference is unmodeled),
 //!    then print the rows. With `--apply` each repo goes through the native single-repo apply with
 //!    ONE [`BackupStore`] for the batch (#82) and `repo_registry::refresh_name` for the cached
 //!    name. A step that declines after the pre-pass accepted it becomes that repo's error row,
 //!    never a partial write.
 //!
 //! The repo loop (pre-pass planning, rows, report) is shared with `navori workspace render`
-//! through [`Unplannable`]: the one place the two differ is a repo the native render cannot plan,
-//! which hands the whole `render --all` run to the TS but is an error row of `workspace render`
-//! (nothing under `workspace` delegates).
+//! through [`RowStyle`]: the two differ only in the text of a `missing` row. Any error row ends
+//! the run with exit 1.
 //!
 //! `--cwd` is accepted and ignored, as in the TS. Conflict markers (#1660) make a repo's row an
 //! error and write nothing there: a declared divergence (R5d), the pinned TS rendered over them.
@@ -50,14 +51,13 @@ use crate::render::{
 };
 use crate::{Outcome, clack};
 
-/// What the batch does with a repo the native render cannot plan (see the module docs).
+/// How a batch words its `missing` row (see the module docs).
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Unplannable {
-    /// `render --all`: the whole run is the TS's, before any output or effect.
-    Delegate,
-    /// `workspace render`: an error row naming the cause and `navori render` as the way out, and
-    /// a `missing` row that names the way to fix the manifest.
-    Row,
+pub(crate) enum RowStyle {
+    /// `render --all`: the path alone.
+    RenderAll,
+    /// `workspace render`: the path plus the way to fix the manifest.
+    Workspace,
 }
 
 /// One repo of a batch: the name its row carries and its path.
@@ -72,7 +72,7 @@ pub(crate) enum Prepared {
     Missing,
     /// The path exists without `navori.config.json`.
     NoConfig,
-    /// The native render cannot plan it (only under [`Unplannable::Row`]).
+    /// The native render cannot plan it: an error row with its cause.
     Unplannable,
     /// A repo the native render admits, with its preview plan.
     Ready(Box<Ready>),
@@ -423,7 +423,7 @@ pub(crate) fn report(rows: &[Row], preview: bool, verbose: bool) -> Report {
 }
 
 /// The pre-pass verdict for one repo. A repo the native render cannot plan is
-/// [`Prepared::Unplannable`]; the policy decides what that means.
+/// [`Prepared::Unplannable`].
 fn prepare(path: &str, manifest_entry: &Command, force: bool) -> Prepared {
     let root = Path::new(path);
     if !root.exists() {
@@ -455,27 +455,20 @@ fn prepare(path: &str, manifest_entry: &Command, force: bool) -> Prepared {
     }
 }
 
-/// Plans every target in preview, before anything is written. `None` is the whole run handed to
-/// the TS: only under [`Unplannable::Delegate`], and before any output or effect.
+/// Plans every target in preview, before anything is written.
 pub(crate) fn plan_all(
     targets: &[RepoTarget],
     manifest_entry: &Command,
     force: bool,
-    policy: Unplannable,
-) -> Option<Vec<Prepared>> {
-    let mut prepared = Vec::with_capacity(targets.len());
-    for target in targets {
-        let state = prepare(&target.path, manifest_entry, force);
-        if matches!(state, Prepared::Unplannable) && policy == Unplannable::Delegate {
-            return None;
-        }
-        prepared.push(state);
-    }
-    Some(prepared)
+) -> Vec<Prepared> {
+    targets
+        .iter()
+        .map(|target| prepare(&target.path, manifest_entry, force))
+        .collect()
 }
 
 /// Why [`prepare`] could not plan `root`, in one line, for the error row of
-/// [`Unplannable::Row`]. Mirrors the checks of `admit_with` and the plan.
+/// [`Prepared::Unplannable`]. Mirrors the checks of `admit_with` and the plan.
 fn why_unplannable(root: &Path, manifest_entry: &Command) -> String {
     if !root.is_dir() {
         return "the path is not a directory".to_owned();
@@ -520,8 +513,7 @@ pub(crate) struct Batch<'a> {
     pub(crate) manifest_entry: &'a Command,
     pub(crate) preview: bool,
     pub(crate) force: bool,
-    /// The policy [`plan_all`] ran with.
-    pub(crate) policy: Unplannable,
+    pub(crate) style: RowStyle,
     /// Where `--apply` refreshes the cached repo name; `None` skips the refresh.
     pub(crate) registry: Option<RepoRegistry<'a>>,
 }
@@ -547,9 +539,9 @@ pub(crate) fn render_rows<'t>(
             Prepared::Missing => Row::failed(
                 name,
                 "missing",
-                match batch.policy {
-                    Unplannable::Delegate => target.path.clone(),
-                    Unplannable::Row => format!(
+                match batch.style {
+                    RowStyle::RenderAll => target.path.clone(),
+                    RowStyle::Workspace => format!(
                         "{}; relink it with 'navori workspace link' in that repo, or remove it from workspace.json",
                         target.path
                     ),
@@ -637,10 +629,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
             path: entry.path.clone(),
         })
         .collect();
-    let Some(prepared) = plan_all(&targets, manifest_entry, flags.force, Unplannable::Delegate)
-    else {
-        return Outcome::Unmodeled(CauseId::RenderAll);
-    };
+    let prepared = plan_all(&targets, manifest_entry, flags.force);
     // The order the TS lists in: the registry as the prune left it (sorted when it wrote).
     let mut order: Vec<usize> = (0..planned.len()).collect();
     if flags.prune {
@@ -700,7 +689,7 @@ pub fn run(manifest_entry: &Command, args: &[OsString]) -> Outcome {
         manifest_entry,
         preview,
         force: flags.force,
-        policy: Unplannable::Delegate,
+        style: RowStyle::RenderAll,
         registry: Some(registry),
     };
     // ONE store for the batch: its counter keeps two repos with the same directory name apart.
@@ -764,7 +753,7 @@ mod tests {
 
     use navori_core::manifest::Manifest;
 
-    use super::{Prepared, RepoTarget, Unplannable, plan_all};
+    use super::{Prepared, RepoTarget, plan_all};
 
     fn target(root: &std::path::Path, name: &str) -> RepoTarget {
         RepoTarget {
@@ -773,9 +762,9 @@ mod tests {
         }
     }
 
-    /// One good repo, one with a corrupt config, one missing: both policies, one test.
+    /// A repo that cannot be planned is its own state; the others are planned as usual.
     #[test]
-    fn render_all_policy_delegates_the_run_and_workspace_policy_keeps_the_error_row() {
+    fn an_unplannable_repo_does_not_stop_the_others() {
         let root = std::env::temp_dir().join(format!("navori-plan-all-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         for (name, config) in [
@@ -793,18 +782,12 @@ mod tests {
             .select(&["render".to_owned()], &BTreeSet::new())
             .expect("render entry");
 
-        let planned = [target(&root, "good"), target(&root, "missing")];
-        let states = plan_all(&planned, entry, false, Unplannable::Delegate).expect("plannable");
-        assert!(matches!(states[0], Prepared::Ready(_)));
-        assert!(matches!(states[1], Prepared::Missing));
-
         let mixed = [
             target(&root, "good"),
             target(&root, "corrupt"),
             target(&root, "missing"),
         ];
-        assert!(plan_all(&mixed, entry, false, Unplannable::Delegate).is_none());
-        let states = plan_all(&mixed, entry, false, Unplannable::Row).expect("rows");
+        let states = plan_all(&mixed, entry, false);
         assert!(matches!(states[0], Prepared::Ready(_)));
         assert!(matches!(states[1], Prepared::Unplannable));
         assert!(matches!(states[2], Prepared::Missing));
