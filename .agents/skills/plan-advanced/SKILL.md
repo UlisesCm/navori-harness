@@ -5,7 +5,7 @@ metadata:
   type: reference
 ---
 
-<!-- navori:managed id="plan-advanced" hash="890e83f9" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
+<!-- navori:managed id="plan-advanced" hash="668129fe" version="0.13.1" source="@navori/core" fmkeys="name,description,metadata" -->
 # plan-advanced — level-2 workplan
 
 ## Steps
@@ -17,7 +17,7 @@ metadata:
    line: the coordinator (you) for score-only level 2, the user when a floor applies. Before the
    choice, give the compact `resumen de decisión` in chat per `formato-respuesta.md`, including recommendation,
    rationale, scope, pertinent risks/blockers and verification. "Present the surviving options to
-   the user with the recommended one first and the challenge findings beside each; the user picks."
+   the chooser with the recommended one first and the challenge findings beside each; the chooser picks."
    If only one survives, say so and move on.
 4. Your verdict, post-challenge: READY / CONCERNS / BLOCKED. `solution.verdict: BLOCKED` blocks dispatch;
    `bloqueado` means the criterion cannot be run or accepted until unblocked.
