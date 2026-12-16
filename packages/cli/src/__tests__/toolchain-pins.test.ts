@@ -45,24 +45,14 @@ describe("toolchain pins", () => {
     const bunVersions = workflowValues("bun-version");
     expect(bunVersions.length).toBeGreaterThan(0);
     for (const v of bunVersions) expect(v).toBe(bun);
-    // Every setup-node step reads .nvmrc, except the one that switches `node-floor` to the floor.
+    // Every setup-node step reads .nvmrc: no job switches to another Node.
     const setupNodeSteps = workflows.reduce(
       (n, { text }) => n + (text.match(/actions\/setup-node@/g)?.length ?? 0),
       0,
     );
     const nodeVersionFiles = workflowValues("node-version-file");
-    expect(nodeVersionFiles.length).toBe(setupNodeSteps - 1);
+    expect(nodeVersionFiles.length).toBe(setupNodeSteps);
     for (const v of nodeVersionFiles) expect(v).toBe(".nvmrc");
-  });
-
-  // Covers: R2
-  it("smoke-tests the built CLI on the Node floor the published package declares", () => {
-    const floor = /^>=(\d+\.\d+)$/.exec(readJson("packages/cli/package.json").engines?.node ?? "");
-    expect(floor?.[1]).toBe("22.12");
-    expect(workflowValues("node-version")).toEqual([floor?.[1]]);
-    const ci = read(".github/workflows/ci.yml");
-    expect(ci).toContain("node-floor:");
-    expect(ci).toContain("node packages/cli/scripts/smoke-node-floor.mjs");
   });
 
   // Covers: R2

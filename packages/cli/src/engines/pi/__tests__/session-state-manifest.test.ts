@@ -1,20 +1,17 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { ownsPiManifest } from "../owned-file.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { ownsPiManifest } from "./helpers/pi-owned.ts";
 
 /** Renders only the Pi manifest for a config with the given harness/audit overrides. */
 function render(extra: Record<string, unknown> = {}): string {
-  const target = mkdtempSync(join(tmpdir(), "navori-pi-session-state-"));
+  const target = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-session-state-")));
   try {
-    renderPiEngine(
-      target,
-      NavoriConfigSchema.parse({ name: "pi-ss", preset: "custom", engines: ["pi"], ...extra }),
+    return renderInto(target, minimalConfig({ name: "pi-ss", engines: ["pi"], ...extra })).read(
+      ".pi/navori.json",
     );
-    return readFileSync(join(target, ".pi/navori.json"), "utf8");
   } finally {
     rmSync(target, { recursive: true, force: true });
   }
@@ -28,7 +25,7 @@ describe("Pi manifest sessionState control (#1579)", () => {
     expect(ownsPiManifest(absent)).toBe(true);
   });
 
-  it("emits sessionState: false after auditMode and keeps all four shapes owned", () => {
+  it("emits sessionState: false and keeps every shape owned, auditMode included (retired)", () => {
     const off = render({ harness: { sessionState: false } });
     expect(JSON.parse(off).controls.sessionState).toBe(false);
     expect(Object.keys(JSON.parse(off).controls)).toEqual([
@@ -37,14 +34,9 @@ describe("Pi manifest sessionState control (#1579)", () => {
       "scribeOwnsMarkdown",
       "sessionState",
     ]);
+    // `audit.mode: always` no longer reaches the manifest.
     const both = render({ harness: { sessionState: false }, audit: { mode: "always" } });
-    expect(Object.keys(JSON.parse(both).controls)).toEqual([
-      "planTiers",
-      "masterPlan",
-      "scribeOwnsMarkdown",
-      "auditMode",
-      "sessionState",
-    ]);
+    expect(both).toBe(off);
     const shapes = [render(), render({ audit: { mode: "always" } }), off, both];
     for (const manifest of shapes) expect(ownsPiManifest(manifest)).toBe(true);
   });

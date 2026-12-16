@@ -10,18 +10,17 @@
 //! is this call's own file, nothing else was written, so it is removed and the TS reserves it
 //! again. After the chain has run, every refusal is native.
 
-use std::fs::OpenOptions;
-use std::os::unix::fs::OpenOptionsExt as _;
+use std::io;
 use std::path::Path;
 
 use super::native_actor::env_var;
 use super::review::{iso_now, parse_sidecar};
 use super::review_edit_binding::Host;
 use super::review_evidence::{
-    EvidenceOptions, Stamp, current_identity_full, parse_evidence, read_stamp, review_gate_check,
-    same_identity, sha256, uuid,
+    EvidenceOptions, IdentityFields, Stamp, current_identity_full, neutral_advance_of,
+    parse_evidence, read_stamp, review_gate_check, same_identity, sha256, uuid,
 };
-use crate::fs::{Fs as _, RealFs, Syscall, node_message};
+use crate::fs::{Fs as _, Syscall, node_message};
 use crate::gate::run::{GateDone, GateKind, GateOutcome, GateRun, run_gate};
 use crate::js_json::{JsObject, JsValue};
 use crate::lockfile::LockOptions;
@@ -90,15 +89,27 @@ fn executor_session(host: &Host<'_>) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn identity_matches(req: &ReviewGate<'_>, root: &StateRoot, stamp: &Stamp) -> bool {
+/// The identity the gate run covers: the stamp's own when the content is unchanged, the current
+/// one when the base advanced neutrally (#2025); `None` when anything else changed.
+fn matched_identity(
+    req: &ReviewGate<'_>,
+    root: &StateRoot,
+    stamp: &Stamp,
+) -> Option<IdentityFields> {
     let options = EvidenceOptions {
         target: req.target,
         gate: req.gate,
         current_content: None,
         timeout: None,
     };
-    current_identity_full(root, &options, req.host.env)
-        .is_some_and(|c| same_identity(&stamp.shape.identity, &c.identity))
+    let current = current_identity_full(root, &options, req.host.env)?.identity;
+    if same_identity(&stamp.shape.identity, &current) {
+        Some(stamp.shape.identity.clone())
+    } else if neutral_advance_of(&root.cwd, req.host.env, stamp, &current) {
+        Some(current)
+    } else {
+        None
+    }
 }
 
 /// Whether `review_<feature>.json` already carries this review's evidence. `None` when the TS
@@ -150,7 +161,7 @@ fn prepare(req: &ReviewGate<'_>) -> Result<Ready, Reviewed> {
             ));
         }
     };
-    if !identity_matches(req, &root, &stamp) || stamp.shape.identity.gate.is_none() {
+    if matched_identity(req, &root, &stamp).is_none() || stamp.shape.identity.gate.is_none() {
         return Err(say(
             "review content, base, inputs or gate changed since begin",
         ));
@@ -187,29 +198,24 @@ fn thrown(refusal: &Refusal) -> Reviewed {
 /// `ensureStateDirectory(root)` and the exclusive reservation of the run; `Err` is the message
 /// Node throws.
 fn reserve(ready: &Ready) -> Result<(), String> {
-    let mut fs = RealFs::default();
+    let mut fs = crate::state_files::state_fs(&ready.root)?;
     for dir in &ready.mkdirs {
         fs.mkdir_all(Path::new(dir))
             .map_err(|e| node_message(&e, Syscall::Mkdir, Path::new(dir), None))?;
     }
-    OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(&ready.path)
-        .map(drop)
-        .map_err(|e| node_message(&e, Syscall::Open, Path::new(&ready.path), None))
+    let open = |e: io::Error| node_message(&e, Syscall::Open, Path::new(&ready.path), None);
+    let file = fs.create_new(Path::new(&ready.path), 0o644).map_err(open)?;
+    fs.close(file).map_err(open)
 }
 
 /// The `ReviewGate` record, keys in the order `runReviewGate` writes them.
 fn record_value(
     req: &ReviewGate<'_>,
-    stamp: &Stamp,
+    id: &IdentityFields,
     window: (&str, &str),
     log: (&str, &str),
     cached: Option<&str>,
 ) -> JsValue {
-    let id = &stamp.shape.identity;
     let text = JsValue::string;
     let mut o = JsObject::new();
     o.insert("v", JsValue::Number(1.0));
@@ -267,7 +273,9 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
         GateOutcome::Done(done) => done,
         GateOutcome::Delegate(_) => {
             // Nothing but the empty reservation exists: take it back so the TS can reserve it.
-            let _ = std::fs::remove_file(&ready.path);
+            if let Ok(mut fs) = crate::state_files::state_fs(&ready.root) {
+                let _ = fs.remove(Path::new(&ready.path), false);
+            }
             return Reviewed::Delegate;
         }
     };
@@ -281,9 +289,9 @@ pub fn run_review_gate(req: &ReviewGate<'_>) -> Reviewed {
 /// leaves the reservation in place, as the TS does.
 fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone) -> Reviewed {
     let say = |message: &str| refused(done.warnings.clone(), message);
-    if !identity_matches(req, &ready.root, &ready.stamp) {
+    let Some(identity) = matched_identity(req, &ready.root, &ready.stamp) else {
         return say("review content changed during the gate");
-    }
+    };
     let cached = done.cached.as_deref();
     let Some(log) = cached
         .map(|hit| hit.log.as_str())
@@ -300,7 +308,7 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     };
     let record = record_value(
         req,
-        &ready.stamp,
+        &identity,
         (started_at, &iso_now()),
         (log, &sha256(&bytes)),
         cached.map(|hit| hit.ts.as_str()),
@@ -308,16 +316,14 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
     let Some(content) = record.stringify(None) else {
         return say("review gate unavailable");
     };
-    if let Err(message) = write_state_file(
-        &mut RealFs::default(),
-        &ready.record,
-        &format!("{content}\n"),
-    ) {
+    let written = crate::state_files::state_fs(&ready.root)
+        .and_then(|mut fs| write_state_file(&mut fs, &ready.record, &format!("{content}\n")));
+    if let Err(message) = written {
         return say(&message);
     }
     // The TS re-verifies what it just wrote and refuses with the failed check's message. A
     // throw it does not word itself (zod, filesystem) keeps the generic one.
-    match review_gate_check(&ready.root, &ready.stamp, Some(req.target)) {
+    match review_gate_check(&ready.root, &ready.stamp, Some(req.target), req.host.env) {
         Ok(Ok(_)) => Reviewed::Done(done),
         Ok(Err(Some(message))) => say(&message),
         _ => say("gate run does not match this review"),
@@ -326,7 +332,71 @@ fn finish(req: &ReviewGate<'_>, ready: &Ready, started_at: &str, done: GateDone)
 
 #[cfg(test)]
 mod tests {
-    use super::completed_log;
+    #![allow(clippy::expect_used, clippy::panic, reason = "test fixture")]
+
+    use super::super::review_produce::test_repo::{DIR, Repo};
+    use super::super::review_produce::{Begin, Request, begin_review};
+    use super::{Host, ReviewGate, Reviewed, completed_log, prepare};
+    use crate::process::RealRunner;
+
+    /// `prepare` for a review begun on the fixture: `Ok` when the gate run may start.
+    fn review_gate_ready(repo: &Repo, nonce: &str) -> Result<(), Reviewed> {
+        let host = Host {
+            process_cwd: &repo.cwd,
+            env: &repo.env,
+            runner: &RealRunner,
+        };
+        let req = ReviewGate {
+            host,
+            cwd: &repo.cwd,
+            feature: "f",
+            nonce,
+            target: "main",
+            dir: Some(DIR),
+            gate: "true",
+            now_millis: None,
+        };
+        prepare(&req).map(drop)
+    }
+
+    fn review_gate_begin(repo: &Repo) -> String {
+        let req = Request {
+            host: Host {
+                process_cwd: &repo.cwd,
+                env: &repo.env,
+                runner: &RealRunner,
+            },
+            cwd: &repo.cwd,
+            feature: "f",
+            dir: DIR,
+            target: "main",
+            gate: "true",
+        };
+        match begin_review(&req).expect("modeled") {
+            Begin::Begun { nonce, .. } => nonce,
+            Begin::Error(message) => panic!("begin failed: {message}"),
+        }
+    }
+
+    // Divergence: base-advance-neutral
+    #[test]
+    fn review_gate_runs_after_a_neutral_base_advance() {
+        let repo = Repo::new("gate-neutral");
+        let nonce = review_gate_begin(&repo);
+        assert!(review_gate_ready(&repo, &nonce).is_ok());
+        repo.advance_dev("c.txt", "dev\n");
+        assert!(review_gate_ready(&repo, &nonce).is_ok());
+    }
+
+    #[test]
+    fn review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile() {
+        for (label, path) in [("gate-overlap", "a.txt"), ("gate-lock", "bun.lock")] {
+            let repo = Repo::new(label);
+            let nonce = review_gate_begin(&repo);
+            repo.advance_dev(path, "dev\n");
+            assert!(review_gate_ready(&repo, &nonce).is_err(), "{path}");
+        }
+    }
 
     #[test]
     fn the_log_is_read_from_the_sentinel_line_like_the_regex() {

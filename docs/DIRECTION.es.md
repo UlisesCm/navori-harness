@@ -93,20 +93,13 @@ Desde el corte de 0.13, `dev` construye el CLI como el binario de Rust (`crates/
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)). El antiguo no-objetivo "plano de
 control en Rust" ya no aplica. Después del corte rigen estas reglas:
 
-- **El TS de `packages/cli/src` está congelado.** Es la fuente de `navori-legacy`, el CLI de
-  TypeScript que el paquete corre para la delegación permanente y la transitoria
-  (`scripts/js/rust-areas.mjs`) y en las plataformas sin binario, y sostiene las suites de
-  artefacto. Solo cambia para arreglar el legacy, con revisión a mano. Su borrado, y el del oráculo
-  diferencial, quedan para un PR posterior (spec 0062 T10, opción C).
-- **npm publica solo lo que arma `scripts/js/dist-assemble.mjs`:** `navori`, los cuatro paquetes de
-  plataforma `navori-<os>-<cpu>` y `navori-legacy`, fijado en `packaging/legacy.json`.
-  `packages/cli` es privado: es la fuente de la versión (`STAMP_VERSION`, el tag del release), no
-  un paquete.
+- **El TS de `packages/cli/src` está congelado.** Se eliminaron la entrada del CLI en TypeScript, el build de dist y el generador de la extensión Pi. Los módulos de producto que todavía importan las suites de assets solo de tests permanecen en `packages/cli/src` hasta un segundo PR por lotes. Solo cambian para arreglar la referencia del oráculo, con revisión a mano. La fuente única de la extensión Pi es `crates/navori-core/assets/pi/extension.ts.in`.
+- **npm publica solo lo que arma `scripts/js/dist-assemble.mjs`:** `navori` y los cuatro paquetes de plataforma `navori-<os>-<cpu>`, sin TypeScript. Las plataformas sin binario reciben un error del lanzador: en Windows usa WSL2, o fija `navori@0.13.1` exacto. `packaging/legacy.json` es `{ commit, purpose }`, solo para el oráculo; el dueño mantiene la etiqueta `oracle-ref/0.13.1` sobre ese commit. `packages/cli` es privado: es la fuente de la versión (`STAMP_VERSION`, el tag del release), no un paquete.
 - **`crates/ported.json` decide qué corre nativo,** y `crates/ported-history.jsonl` registra cada
   puerto y cada activación. El historial es de solo agregar (`scripts/js/rust-manifest-check.mjs`).
-- **Un cambio en `crates/ported.json` después del pin del legacy obliga a un release nuevo**
-  (0.13.1 o posterior), porque el legacy tiene que llevar el manifiesto del release con el que se
-  publica (spec 0062 D53, D54).
+- **Un cambio en `crates/ported.json` ya no obliga a un release por el legacy,** porque `navori-legacy` ya no se publica (spec 0062 D53, D54).
+
+**Decisión (2026-12-11):** 0.13.2 se publica sin `navori-legacy`. En plataformas sin binario nativo el lanzador da error: en Windows usa WSL2, o fija `navori@0.13.1` exacto. 0.13.1 es la última versión que publica el CLI de TypeScript.
 
 ## Principios de diseño / invariantes (NO se re-litigan sin razón nueva)
 
@@ -159,17 +152,7 @@ control en Rust" ya no aplica. Después del corte rigen estas reglas:
    gate completo en verde, un subagente y todo merge siguen preguntando. `merge` exige
    `autonomy.mode: "orchestrated"` con consentimiento vigente, y mergea el director como se
    describe abajo.
-   Excepción opt-in por proyecto: una integración nativa de Codex
-   puede observar perfiles y evaluación del host y autorizar una sola publicación fija de PR,
-   con decisión humana autenticada y alcance inmutable. El engine conserva la ejecución normal;
-   la excepción no admite API genérica de ejecución, runner, broker de modelos, dependencia nueva,
-   superficie always-on, escritura global de permisos/configuración/trust ni waiver de R6/A9/A10.
-   El alcance aprobado permite implementar un controlador de navegador del host con autorización
-   humana; no afirma que el controlador, el efecto de publicación o la observación de perfiles
-   ya estén implementados o aceptados. Se prefiere ownership soportado existente del host cuando
-   satisface las garantías; cualquier cliente parent nuevo debe imponer el mismo alcance inmutable
-   y límite de entrada humana ([regla](../specs/0050-codex-resultados-equivalentes/design.md)).
-   Un proyecto también puede activar `autonomy.mode: "routine"`, diseñado para la extensión de Pi
+   Un proyecto puede activar `autonomy.mode: "routine"`, diseñado para la extensión de Pi
    en la [Spec 0065](../specs/0065-autonomia/spec.md) y todavía no entregado: hoy se valida y no
    concede nada más que `off`. Según el diseño, con el consentimiento vigente del usuario, la
    extensión de Pi responderá ella misma la confirmación de cuatro operaciones en el repo propio

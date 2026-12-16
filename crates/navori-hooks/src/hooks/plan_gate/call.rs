@@ -1,14 +1,14 @@
 //! The one effect of plan-gate.sh: `navori plan gate` (spec 0059 D30, R52, R53). It runs in
 //! process when the `navori` of `PATH` prints this build's TS version, and otherwise as the
 //! shell runs it, through that `navori`. The in-process lane also hands every call it does not
-//! reproduce (an audit target, an [`Outcome::Delegate`](navori_core::plan::gate::Outcome)) to
+//! reproduce (an [`Outcome::Delegate`](navori_core::plan::gate::Outcome)) to
 //! the subprocess, before anything is written.
 
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use navori_core::plan::gate::{self as core_gate, audit_identity_in_env, audit_log_present};
+use navori_core::plan::gate as core_gate;
 
 use super::Call;
 use crate::runner::Failure;
@@ -84,11 +84,6 @@ impl Navori<'_> {
 
 /// The call in process, `None` when only the TS reproduces it.
 fn in_process(navori: &Navori<'_>, call: &Call, env: &[(OsString, OsString)]) -> Option<Answer> {
-    let cwd = navori.cwd.to_str()?;
-    // R58: the TS writes the dispatch outcome to an armed audit log.
-    if audit_identity_in_env(env) && audit_log_present(cwd, env) {
-        return None;
-    }
     let now_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());

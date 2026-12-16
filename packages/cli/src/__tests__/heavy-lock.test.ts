@@ -13,10 +13,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   acquireHeavyLock,
+  HEAVY_LOCK_REPORT_MS,
   heavyChildEnv,
   heavyWaitingMessage,
   type HeavyHolder,
-} from "../lib/primitives/heavy-lock.ts";
+} from "../../../../scripts/js/heavy-lock.mjs";
 
 // Same cases as crates/navori-core/tests/heavy_lock.rs. Nothing sleeps: the wait hook frees the
 // lock, so a waiter's timing never decides a result.
@@ -60,6 +61,24 @@ describe("acquireHeavyLock", () => {
     got.release();
     expect(existsSync(lock())).toBe(false);
     expect(readdirSync(join(repo, ".git")).filter((name) => name.startsWith("navori"))).toEqual([]);
+  });
+
+  it("with `file`, uses that lock alone: a held machine-wide lock does not block it", async () => {
+    plant(body(process.pid));
+    const own = join(repo, "own.lock");
+    const got = await acquireHeavyLock({
+      cwd: repo,
+      job: "oracle:rust",
+      env: env(),
+      file: own,
+      wait: noWait,
+    });
+    if (got.kind !== "held") throw new Error(got.kind);
+    expect(JSON.parse(readFileSync(own, "utf8"))).toMatchObject({ pid: process.pid });
+    got.release();
+    expect(existsSync(own)).toBe(false);
+    // The machine-wide lock is untouched.
+    expect(readFileSync(lock(), "utf8")).toBe(body(process.pid));
   });
 
   it("names a live holder to the wait hook and takes the lock once freed", async () => {
@@ -108,6 +127,31 @@ describe("acquireHeavyLock", () => {
     });
     expect(lines).toHaveLength(2);
     expect(lines[1]).toContain('"hook oracle"');
+  });
+
+  it("reports every five minutes how long it has waited for the same holder", async () => {
+    plant(body(process.pid));
+    const lines: string[] = [];
+    let clock = 0;
+    let polls = 0;
+    await acquireHeavyLock({
+      cwd: repo,
+      job: "oracle:rust",
+      env: env(),
+      log: (line) => lines.push(line),
+      now: () => clock,
+      wait: () => {
+        polls += 1;
+        clock += 2 * 60_000;
+        if (polls === 6) rmSync(lock());
+      },
+    });
+    // Waited 0, 2, 4 (no report), 6 (report), 8, 10 (no report), then free at 12.
+    expect(lines).toEqual([
+      expect.stringContaining("waiting for"),
+      `navori heavy-lock: still waiting for "oracle:rust" (pid ${process.pid}) after 6 min`,
+    ]);
+    expect(HEAVY_LOCK_REPORT_MS).toBe(5 * 60_000);
   });
 
   it("steals a dead holder without waiting", async () => {

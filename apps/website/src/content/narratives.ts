@@ -404,9 +404,9 @@ export const narratives = {
     "zh-CN": "组织级默认值：质量关卡、基础分支和共享约定。",
   },
   "deep-dive.82": {
-    en: "Tickets as version-controlled files inside the workspace.",
-    es: "Tickets como archivos versionables dentro del workspace.",
-    "zh-CN": "任务以可版本管理的文件保存在工作区内。",
+    en: "The workspace lists the repos of a team: link a repo from inside it, or add one by path.",
+    es: "El workspace lista los repos de un equipo: enlazas un repo desde dentro, o agregas uno por ruta.",
+    "zh-CN": "工作区登记团队的各个仓库：在仓库内关联，或按路径添加。",
   },
   "deep-dive.83": {
     en: "workspace render applies the standard to every registered repo in one pass.",
@@ -1519,7 +1519,7 @@ export const narrativeExamples = {
     "init",
     '? What terrain are you on?\n    greenfield   — new code, move fast\n  › production   — in production, guard regressions\n    migration    — legacy migration, watch\n                   legacy↔new compatibility\n\n→ legacyPaths: [ "src/old-api", "legacy/" ]\n  the orchestrator, implementer, and reviewer\n  treat those paths with different rules.',
     '# today — after fixing a bug\nmem_save "The 360 report breaks if languages[] is empty.\n          Root cause: missing guard in report.py. Fix: default []."\n\n# next week — new session, context at zero\nmem_search "360 report languages"\n→ recalls the decision, the root cause, and the fix.\n  You don\'t re-explain it.',
-    "$ navori workspace init acme\n$ navori workspace set-default acme \\\n    --branch-base main --commits conventional-es\n$ navori workspace add-repo acme ./web-app\n$ navori workspace add-repo acme ./api-core\n  … 13 more repos\n\n$ navori workspace render acme\n✓ 15 repos rendered with the same standard",
+    "$ navori workspace init acme\n$ navori workspace add-repo acme --name web-app --path ./web-app\n$ navori workspace add-repo acme --name api-core --path ./api-core\n  … 13 more repos\n\n$ navori workspace render acme\n✓ 15 repos rendered with the same standard",
     ".claude/",
     "clone → npx navori render --apply → npx navori doctor",
     "docs/inspiration.md",

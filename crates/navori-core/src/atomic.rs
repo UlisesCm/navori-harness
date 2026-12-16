@@ -1,7 +1,9 @@
 //! `lib/primitives/atomic.ts` (`writeFileAtomic`) and the random values the ported primitives
 //! draw from Node's `crypto`, read from `/dev/urandom`.
 
-use std::fs::{self, File, OpenOptions};
+use crate::contain::{Kind, Scope};
+use crate::fs_write;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -35,13 +37,16 @@ pub fn random_uuid() -> io::Result<String> {
     ))
 }
 
-/// `writeFileAtomic(dest, content)`: a `.<base>.navori.tmp.<12 hex>` sibling opened with mode
-/// `0o644` (before the umask), written, fsynced and renamed over `dest`. The temporary is removed
-/// on any failure.
+/// `writeFileAtomic(dest, content)`: a `.<base>.navori.tmp.<12 hex>` sibling created exclusively
+/// (it never follows a link nor reuses an entry) with mode `0o644` (before the umask), written,
+/// fsynced and renamed over `dest`. The temporary is removed on any failure. `dest` is admitted
+/// under `scope` before anything is created, so a refusal leaves nothing behind.
 ///
 /// # Errors
-/// Any failure to write or rename; the TS throws there.
-pub fn write_file_atomic(dest: &Path, content: &[u8]) -> io::Result<()> {
+/// A containment refusal, or any failure to write or rename; the TS throws there.
+pub fn write_file_atomic(scope: &Scope, dest: &Path, content: &[u8]) -> io::Result<()> {
+    let fs = fs_write::scoped(scope);
+    fs.admit(dest, Kind::Write)?;
     let base = dest
         .file_name()
         .ok_or_else(|| io::Error::other("destination has no file name"))?
@@ -53,19 +58,16 @@ pub fn write_file_atomic(dest: &Path, content: &[u8]) -> io::Result<()> {
         .collect();
     let temporary = dest.with_file_name(format!(".{base}.navori.tmp.{suffix}"));
     let written = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o644)
-            .open(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(0o644);
+        let mut file = fs.open_write(&options, &temporary)?;
         file.write_all(content)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&temporary, dest)
+        fs.rename(&temporary, dest)
     })();
     if written.is_err() {
-        let _ = fs::remove_file(&temporary);
+        let _ = fs.remove_file(&temporary);
     }
     written
 }

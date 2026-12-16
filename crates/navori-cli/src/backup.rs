@@ -1,21 +1,23 @@
 //! `navori backup list|restore|prune`, native (spec 0060 T27, M11, R73).
 //!
 //! The command layer of `commands/backup.ts` over `navori_core::backup`, with the clack output
-//! of [`crate::clack`]. `restore` without `--yes` asks natively ([`crate::prompt`]); a `list` or
-//! `prune` in a terminal stays with the TS; so does a flag value `Number()` would read
-//! differently from plain digits, a backup root the TS cannot resolve, a name that is not UTF-8
-//! and colored output.
+//! of [`crate::clack`]. `restore` without `--yes` asks natively ([`crate::prompt`]); a
+//! terminal, `FORCE_COLOR`, `CI` and `TERM=linux` never route (the glyph is painted, see
+//! [`crate::clack::paint_native`]). A flag value `Number()` would read differently from plain
+//! digits, a backup root the TS cannot resolve and a name that is not UTF-8 stay with the TS.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::UNIX_EPOCH;
 
 use navori_core::backup::{backup_repo_label, backup_root, purge_old_backups};
+use navori_core::contain::StoreRoot;
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{JsObject, JsValue, number_to_js};
 
-use crate::clack::{Clack, Symbol, env_plain, plain_output};
+use crate::clack::{Clack, Symbol, paint_native, paint_output};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::Output;
 use crate::prompt::{self, Ask, Terminal};
@@ -127,29 +129,41 @@ enum Row {
 /// `backup` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group, &mut Terminal))
+    outcome(
+        run(call.args, Row::Group, &mut Terminal),
+        CauseId::BackupGroup,
+    )
 }
 
 /// `backup list`.
 #[must_use]
 pub fn run_list(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::List, &mut Terminal))
+    outcome(
+        run(call.args, Row::List, &mut Terminal),
+        CauseId::BackupList,
+    )
 }
 
 /// `backup restore`.
 #[must_use]
 pub fn run_restore(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Restore, &mut Terminal))
+    outcome(
+        run(call.args, Row::Restore, &mut Terminal),
+        CauseId::BackupRestore,
+    )
 }
 
 /// `backup prune`.
 #[must_use]
 pub fn run_prune(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Prune, &mut Terminal))
+    outcome(
+        run(call.args, Row::Prune, &mut Terminal),
+        CauseId::BackupPrune,
+    )
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
@@ -202,15 +216,6 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         let error = "Missing required positional argument: TIMESTAMP".to_owned();
         return Some(Output::usage(def, BACKUP_PARENT, Some(error)).emit());
     }
-    // `restore` asks natively in a terminal; `list` and `prune` still hand a TTY to the TS.
-    let plain = if row == Row::Restore {
-        env_plain()
-    } else {
-        plain_output()
-    };
-    if !plain {
-        return None;
-    }
     let root = backup_root().ok()?;
     let out = match row {
         Row::List => list(&root, &options)?,
@@ -218,7 +223,7 @@ fn run(args: &[OsString], row: Row, ask: &mut dyn Ask) -> Option<ExitCode> {
         Row::Prune => prune(&root, &options)?,
         Row::Group => return None,
     };
-    Some(out.emit())
+    Some(paint_output(out).emit())
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -289,15 +294,105 @@ pub(crate) fn parse_leaf<'a>(
     Some(leaf)
 }
 
-/// `intFlagOrExit(raw, flag, fallback)` for plain digits; anything else `Number()` would read
-/// (spaces, hex, exponents, a sign) is the TS's.
-pub(crate) fn int_flag(raw: Option<&str>, fallback: Option<u64>) -> Option<Option<u64>> {
-    match raw {
-        None => Some(fallback),
-        Some(text) if !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit()) => {
-            text.parse().ok().map(Some)
+/// `Number(text)` (`StringToNumber`): NaN as `None`.
+fn js_number(text: &str) -> Option<f64> {
+    let text = navori_core::posix::js_trim(text);
+    if text.is_empty() {
+        return Some(0.0);
+    }
+    for (prefix, radix) in [
+        ("0x", 16),
+        ("0X", 16),
+        ("0o", 8),
+        ("0O", 8),
+        ("0b", 2),
+        ("0B", 2),
+    ] {
+        if let Some(digits) = text.strip_prefix(prefix) {
+            if digits.is_empty() {
+                return None;
+            }
+            // Accumulated as a double, like the engine does.
+            return digits.chars().try_fold(0.0_f64, |acc, c| {
+                c.to_digit(radix)
+                    .map(|d| acc * f64::from(radix) + f64::from(d))
+            });
         }
-        Some(_) => None,
+    }
+    let (sign, body) = match text.as_bytes().first() {
+        Some(b'-') => (-1.0, &text[1..]),
+        Some(b'+') => (1.0, &text[1..]),
+        _ => (1.0, text),
+    };
+    if body == "Infinity" {
+        return Some(sign * f64::INFINITY);
+    }
+    let bytes = body.as_bytes();
+    let (mut i, mut digits) = (0, 0);
+    while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+        digits += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        let start = i;
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+        if i == start {
+            return None;
+        }
+    }
+    if i != bytes.len() {
+        return None;
+    }
+    body.parse::<f64>().ok().map(|n| sign * n)
+}
+
+/// `intFlagOrExit(raw, flag, fallback)`: `Number(raw)` must be a non-negative integer; anything
+/// else is the TS's `p.cancel` on stdout with exit 1.
+///
+/// # Errors
+/// The cancel output for a value that is not a non-negative integer.
+pub(crate) fn int_flag(
+    raw: Option<&str>,
+    flag: &str,
+    fallback: Option<u64>,
+) -> Result<Option<u64>, Output> {
+    let Some(text) = raw.filter(|text| !text.is_empty()) else {
+        return Ok(fallback);
+    };
+    match js_number(text) {
+        Some(n) if n.is_finite() && n.fract() == 0.0 && n >= 0.0 =>
+        {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "checked above"
+            )]
+            Ok(Some(n as u64))
+        }
+        _ => {
+            let mut clack = Clack::default();
+            clack.cancel(&format!(
+                "--{flag} must be a non-negative integer, got '{text}'"
+            ));
+            clack.out.code = 1;
+            Err(clack.out)
+        }
     }
 }
 
@@ -402,7 +497,10 @@ fn human_age(mtime: f64, now: f64) -> String {
 
 fn list(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     let backups = list_backups(root)?;
-    let limit = int_flag(options.get("limit"), Some(20))?.unwrap_or(20);
+    let limit = match int_flag(options.get("limit"), "limit", Some(20)) {
+        Ok(limit) => limit.unwrap_or(20),
+        Err(out) => return Some(out),
+    };
     let shown = usize::try_from(limit)
         .unwrap_or(usize::MAX)
         .min(backups.len());
@@ -551,6 +649,8 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
             Some((rel, dest, parent))
         })
         .collect::<Option<_>>()?;
+    // The preamble is printed by the question: paint it first.
+    clack.out.stdout = paint_native(&clack.out.stdout);
     if !options.flag("yes")
         && !prompt::proceed(
             &mut clack,
@@ -561,11 +661,24 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
     {
         return Some(clack.out);
     }
-    let mut fs = RealFs::default();
+    // The destination is the repository: a restore never writes through a link out of it.
+    let mut fs = match RealFs::repo_at_or_missing(&cwd) {
+        Ok(fs) => fs,
+        Err(error) => {
+            clack.out.stderr = format!("navori-rust: cannot restore: {error}\n");
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
     for (rel, dest, parent) in &dests {
-        if fs.mkdir_all(parent).is_err() || fs.copy(&backup_dir.join(rel), dest).is_err() {
+        let restored = fs
+            .mkdir_all(parent)
+            .and_then(|()| fs.copy(&backup_dir.join(rel), dest));
+        if let Err(error) = restored {
             // `copyFileSync` throws uncaught after the checks: only stderr reports it.
-            clack.out.stderr = format!("navori-rust: cannot restore {rel}\n");
+            let why = navori_core::contain::refusal_of(&error)
+                .map_or_else(String::new, |r| format!(": {r}"));
+            clack.out.stderr = format!("navori-rust: cannot restore {rel}{why}\n");
             clack.out.code = 1;
             return Some(clack.out);
         }
@@ -575,8 +688,14 @@ fn restore(root: &Path, options: &Leaf<'_>, ask: &mut dyn Ask) -> Option<Output>
 }
 
 fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
-    let days = int_flag(options.get("days"), None)?;
-    let max_mb = int_flag(options.get("max-mb"), None)?;
+    let days = match int_flag(options.get("days"), "days", None) {
+        Ok(days) => days,
+        Err(out) => return Some(out),
+    };
+    let max_mb = match int_flag(options.get("max-mb"), "max-mb", None) {
+        Ok(max_mb) => max_mb,
+        Err(out) => return Some(out),
+    };
     #[expect(
         clippy::cast_precision_loss,
         reason = "flag values far below 2^53 days"
@@ -585,7 +704,15 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
     let max_bytes = max_mb.map_or(Some(2048 * 1024 * 1024), |mb| mb.checked_mul(1024 * 1024))?;
     let mut clack = Clack::default();
     clack.intro("navori backup prune");
-    let mut fs = RealFs::default();
+    let store = match StoreRoot::new(root, None) {
+        Ok(store) => store,
+        Err(error) => {
+            clack.out.stderr = format!("navori-rust: {error}\n");
+            clack.out.code = 1;
+            return Some(clack.out);
+        }
+    };
+    let mut fs = RealFs::store(&store);
     let pruned = purge_old_backups(&mut fs, root, now_ms()?, retention, max_bytes, None).ok()?;
     if pruned.is_empty() {
         clack.outro(
@@ -594,7 +721,7 @@ fn prune(root: &Path, options: &Leaf<'_>) -> Option<Output> {
         return Some(clack.out);
     }
     for dir in &pruned {
-        clack.log(Symbol::Bar, &format!("  · {}", dir.to_str()?));
+        clack.log(Symbol::Bar, &format!("  · {}", dir.to_string_lossy()));
     }
     clack.outro(&format!("Limpié {} backup(s)", pruned.len()));
     Some(clack.out)
@@ -613,9 +740,13 @@ mod tests {
             Some("my-repo")
         );
         assert_eq!(backup_id_repo_label("my-repo-2026-10-31"), None);
-        assert_eq!(int_flag(Some("12"), None), Some(Some(12)));
-        assert_eq!(int_flag(Some("0x1"), None), None);
-        assert_eq!(int_flag(None, Some(20)), Some(Some(20)));
+        assert_eq!(int_flag(Some("12"), "n", None).ok(), Some(Some(12)));
+        assert_eq!(int_flag(Some("0x2"), "n", None).ok(), Some(Some(2)));
+        assert_eq!(int_flag(Some(" 1e1 "), "n", None).ok(), Some(Some(10)));
+        assert!(int_flag(Some("1.5"), "n", None).is_err());
+        assert!(int_flag(Some("-3"), "n", None).is_err());
+        assert!(int_flag(Some("5px"), "n", None).is_err());
+        assert_eq!(int_flag(None, "n", Some(20)).ok(), Some(Some(20)));
         assert_eq!(human_age(0.0, 59_999.0), "(recién)");
         assert_eq!(human_age(0.0, 3_600_000.0 * 25.0), "(hace 1 d)");
         assert_eq!(iso(1.9).as_deref(), Some("1970-01-01T00:00:00.001Z"));
@@ -720,5 +851,46 @@ mod tests {
             assert_eq!(out.code, 1);
             assert!(out.stdout.contains(message), "{}", out.stdout);
         }
+    }
+
+    #[test]
+    fn restore_containment_never_writes_through_a_linked_destination() {
+        let (base, root, cwd) = world("containment-dir");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&outside).expect("mkdir outside");
+        std::fs::create_dir_all(root.join(TS).join("sub")).expect("mkdir sub");
+        std::fs::write(root.join(TS).join("sub/b.txt"), "restored").expect("write");
+        std::os::unix::fs::symlink(&outside, cwd.join("sub")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!outside.join("b.txt").exists(), "nothing landed outside");
+        assert!(
+            std::fs::symlink_metadata(cwd.join("sub"))
+                .expect("lstat")
+                .is_symlink()
+        );
+    }
+
+    #[test]
+    fn restore_containment_refuses_a_dangling_destination_link() {
+        let (base, root, cwd) = world("containment-leaf");
+        let missing = base.join("missing.txt");
+        std::fs::remove_file(cwd.join("a.txt")).expect("rm");
+        std::os::unix::fs::symlink(&missing, cwd.join("a.txt")).expect("link");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 1, "{}{}", out.stdout, out.stderr);
+        assert!(!missing.exists(), "nothing was created behind the link");
+    }
+
+    #[test]
+    fn restore_creates_a_destination_that_does_not_exist_yet() {
+        let (base, root, _cwd) = world("containment-missing");
+        let cwd = base.join("not-yet").join("sub");
+        let mut ask = prompt::Scripted::new(vec![]);
+        let out = ask_restore(&root, &cwd, TS, true, &mut ask).expect("native");
+        assert_eq!(out.code, 0, "{}{}", out.stdout, out.stderr);
+        assert!(cwd.join("a.txt").exists(), "restored under the new root");
     }
 }

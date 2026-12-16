@@ -412,6 +412,8 @@ pub enum ProfileRowOrigin {
 pub struct ProfileRow {
     /// `nativeName`.
     pub native_name: String,
+    /// `role`: `orchestrator` for the main thread, the `modelKey` of a core role, else `None`.
+    pub role: Option<String>,
     /// `origin`.
     pub origin: ProfileRowOrigin,
     /// Repo-relative native path.
@@ -481,6 +483,7 @@ pub fn project_codex_profiles(
         diagnostics.extend(choice.diagnostics);
         rows.push(ProfileRow {
             native_name: input.name,
+            role: None,
             origin,
             path,
             model: choice.model,
@@ -506,6 +509,7 @@ pub fn project_codex_profiles(
         main_path.to_owned(),
         rendered_of(&main),
     )?;
+    rows[principal].role = Some("orchestrator".to_owned());
     if non_empty(main.user_model.as_deref()).is_some()
         || non_empty(main.user_effort.as_deref()).is_some()
     {
@@ -537,6 +541,7 @@ pub fn project_codex_profiles(
             path.clone(),
             rendered_of(&native),
         )?;
+        rows[row].role = agent.model_key.map(str::to_owned);
         if !native.managed && cwd.join(&path).exists() {
             rows[row]
                 .diagnostics

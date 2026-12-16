@@ -197,27 +197,9 @@
         ]
       }
     ],
-    "UserPromptSubmit": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/audit-mode-trigger.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/audit-mode-trigger.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
-            "timeout": 10,
-            "statusMessage": "navori: audit-mode"
-          }
-        ]
-      }
-    ],
     "SessionEnd": [
       {
         "hooks": [
-          {
-            "type": "command",
-            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/audit-mode-close.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/audit-mode-close.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
-            "timeout": 10,
-            "statusMessage": "navori: audit-mode close"
-          },
           {
             "type": "command",
             "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/worktree-reclaim.sh\"; bash -n \"$f\" 2>/dev/null && exec bash \"$f\"; echo 'navori: .claude/hooks/worktree-reclaim.sh cannot be parsed (merge/rebase conflict?): abort or resolve it, then navori render --apply' >&2; exit 1",
@@ -296,7 +278,6 @@
       "Bash(bash -n:*)",
       "Bash(navori doctor:*)",
       "Bash(navori status:*)",
-      "Bash(navori audit:*)",
       "Bash(navori receipt:*)",
       "Bash(navori handoff check:*)",
       "Bash(navori handoff log-review:*)",
@@ -312,7 +293,6 @@
       "Bash(navori spec check:*)",
       "Bash(navori master status:*)",
       "Bash(navori master check:*)",
-      "Bash(navori master template:*)",
       "Bash(engram save:*)",
       "mcp__engram__*",
       "Bash(gh auth status*)",
@@ -394,20 +374,11 @@
       "Bash(engram import *)",
       "Bash(gh issue create:*)",
       "Bash(navori master init:*)",
-      "Bash(navori master mode:*)",
-      "Bash(navori master ux:*)",
-      "Bash(navori master advance:*)",
-      "Bash(navori master part:*)",
-      "Bash(navori master close:*)",
-      "Bash(navori master delivery-baseline:*)",
-      "Bash(navori master delivery-queue:*)",
-      "Bash(navori master delivery-criterion:*)",
-      "Bash(navori master delivery-review:*)",
-      "Bash(navori master delivery-decision:*)",
-      "Bash(navori master delivery-publication:*)",
-      "Bash(navori master delivery-revoke:*)",
+      "Bash(navori master accept:*)",
+      "Bash(navori master reject:*)",
       "Bash(navori plan escalation-reset:*)",
       "Bash(navori workspace link:*)",
+      "Bash(navori codex trust:*)",
       "Bash(navori workspace add-repo:*)",
       "Bash(navori workspace init:*)"
     ],

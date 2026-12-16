@@ -58,7 +58,7 @@ Core  →  Preset  →  Workspace  →  Project config  →  Engine adapters
 - **Core** — baseline universal: agentes, skills, hooks, protocolo SDD.
 - **Preset** — capa por stack, con bases neutras (`vite-react-ts`, `express`) y variantes especializadas encima (Next.js, NestJS, Express+Mongoose, Vite+Mantine, Astro, Medusa, background-worker…).
 - **Library skills** — skills modulares **transversales a presets**, inyectadas por *detección de dependencia*: un repo recibe `socketio`, `mongoose`, `redux-toolkit`, `formik`, `zod`, etc. cuando trae esa dependencia, sin importar el preset.
-- **Workspace** — defaults heredables y tickets cross-repo cuando un cambio toca varios repos.
+- **Workspace** — defaults heredables cuando un cambio toca varios repos.
 - **Project config** — tus overrides en `navori.config.json`.
 - **Engine adapters** — Claude Code (`.claude/`) y Codex, congelado (`AGENTS.md`, `.agents/skills`, `.codex/agents`, hooks y MCP), además de `AGENTS.md` universal, Cursor y Copilot. Pi es opt-in (`.pi/` con extensión y agentes, skills en `.agents/skills`); versión mínima 1.1.0 y probada 1.4.0; Pi requiere Node >= 22.19. Matriz y límites en [docs/pi.md](./docs/pi.es.md).
 
@@ -106,10 +106,9 @@ clasificador contra el diff real y avisa cuando el trabajo se salió del nivel d
 | `refresh` | Re-detecta el repo, refresca el config y corre el engine completo — *bring me up to date* |
 | `update` | Actualiza navori desde npm y corre `refresh` con el binario nuevo (`--cli-only` se detiene tras el CLI) |
 | `render` | Genera los archivos nativos de cada engine configurado (preview por default; `--apply` escribe). `--all` renderea **todos** los repos del registro global de una — el rollout tras un bump de navori en un comando |
-| `registry` | Registro global de tus repos con navori (`ls` / `scan <dir>` / `add` / `remove` / `prune`). `init` y `refresh` te dan de alta solos; `scan` puebla lo que ya existía |
 | `sync` | Refresca todos los engines configurados con conflict resolution + backups |
 | `add` / `remove` / `configure` | Activa un plugin / lo desactiva limpiando sus bloques y scripts / ajusta una sección del config sin re-init. `configure migrate` renombra las claves retiradas que dejan el config sin cargar (`--all` para todo el registro) |
-| `doctor` / `status` / `audit` | Audita config + drift y avisa de versiones de herramientas externas (informativo, no afecta `--strict`) / snapshot rápido / mide cómo se usó el harness en tus sesiones (resultados, ventanas de disponibilidad, comparación de snapshots) |
+| `doctor` / `status` | Audita config + drift y avisa de versiones de herramientas externas (informativo, no afecta `--strict`) / snapshot rápido |
 | `sync` (por archivo) | Además de los bloques, ofrece reemplazo interactivo por archivo para los archivos sin marcador (`--accept-new-files` los acepta en bloque) |
 | `spec <classify\|check>` | Clasifica una spec como una PR o una PR por entrega (`classify`) y valida su `tasks.md` (`check`): milestones, criterios, cobertura y entregas verticales |
 | `plan <sub>` | Planificación por niveles (`classify`, `render`, `update`, `check`, `gate`); ver [Planificación por niveles](#planificación-por-niveles) |
@@ -118,29 +117,28 @@ clasificador contra el diff real y avisa cuando el trabajo se salió del nivel d
 | `codex trust` | Aprueba los hooks del proyecto en `~/.codex/config.toml` |
 | `receipt <sign\|check\|gate\|review>` | Recibo del contenido revisado antes de publicar; `gate` decide si cada milestone necesita el gate acotado o el completo |
 | `tools notice` | Emite los avisos de versiones de herramientas externas pendientes para el hook de arranque (`--ack` marca como entregados) |
-| `master <sub>` | Plan maestro v2: un PLAN.md de slices que el usuario acepta (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`, `template`). Los comandos v1 por etapas son de solo lectura; corre `master migrate` |
+| `master <sub>` | Plan maestro v2: un PLAN.md de slices que el usuario acepta (`init`, `status`, `check --incoming --base`, `accept`/`reject`, `migrate`). Los subcomandos v1 por etapas (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) se retiraron; `master migrate` pasa una etapa v1 abierta al plan v2. El `by: "user"` de un veredicto es texto plano en la rama `navori/acceptance`, no una firma: la garantía es el hook de confirmación más la protección de esa rama en el servidor |
 | `adopt` | Toma bajo gestión de navori un archivo del harness que escribiste a mano (envuelve, no reescribe) |
-| `workspace` / `ticket` / `dominio` | Config y tickets cross-repo, y la base de conocimiento durable del workspace |
+| `workspace` / `dominio` | Config cross-repo y la base de conocimiento durable del workspace |
 | `preset` / `scan` / `backup` / `migrations` | Presets locales, monorepos, restore, migraciones |
 
 → Tabla completa, presets y plugins en [`packages/cli/README.md`](./packages/cli/README.es.md).
 
 ## Migrando a 0.13
 
-- No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.1`.
+- No hay nada que cambiar en tu repo. Después de `npm i -g navori@0.13`, `navori --version` debe responder `0.13.2`.
 - Desde una instalación global 0.12.x, actualiza con `npm i -g navori@latest`, no con `navori update`: en macOS y Linux el `navori update` de 0.12.x no reconoce la instalación global, así que vuelve a renderizar el harness con la versión nueva y deja el CLI en 0.12.x. Si ya pasó, corre `npm i -g navori@latest` y luego `navori render --apply`. Desde 0.13.1, `navori update` actualiza una instalación global.
-- El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`). En otras plataformas, el paquete corre el CLI de TypeScript congelado que viaja dentro de él.
+- El CLI ahora es un binario nativo para macOS (arm64, x64) y Linux (arm64, x64). npm lo instala con un paquete opcional por plataforma (`navori-<os>-<cpu>`). En otras plataformas (Windows incluido) el lanzador termina con un error: usa WSL2, o fija `navori@0.13.1` exacto, la última versión con el CLI de TypeScript.
 - Con npm 12 o posterior, el postinstall del paquete se omite salvo que `allow-scripts` incluya `navori` (npm 11 solo avisa y lo ejecuta). Los tres bins quedan como lanzadores de Node: navori funciona, pero cada hook paga unos 30 ms extra de arranque de Node, y `navori doctor` lo indica. Arreglo A: `npm config set allow-scripts=navori --location=user` y reinstala, o `npm i -g navori --allow-scripts=navori`. Arreglo B: corre `navori self-link` una vez. Copia el binario `navori-<os>-<cpu>` sobre los tres bins (todos o ninguno); ejecutarlo es la confirmación, no hay pregunta. Se niega, indicando el motivo, bajo pnpm, en un checkout de desarrollo, si `bin/` es de solo lectura, o si un bin es un enlace simbólico o pertenece a otro usuario. Los hooks nunca lo ejecutan. Un `npm i -g navori` posterior restaura los lanzadores, así que vuelve a correrlo. `npm rebuild navori` no ejecuta un postinstall bloqueado. Con `node_modules` compartido entre sistemas operativos, `self-link` enlaza el binario del sistema que lo ejecuta.
-- Algunos comandos siguen en ese CLI de TypeScript congelado; no necesitas instalar nada aparte:
-  - de forma permanente: `master`, `codex`, `workspace`, `ticket` y `registry`, más `doctor --json`;
-  - por ahora, hasta portarlos: `init`, `add`, `configure`, `update`, `refresh`, casi todo `tools`, `audit` salvo `--arm`/`--disarm`, y `render --workspace` y `sync --workspace` (`TRANSITIONAL_DELEGATION` en `scripts/js/rust-areas.mjs`).
-- Los hooks que `crates/ported.json` marca `active` deciden de forma nativa en Claude Code y Pi cuando está instalado el binario de la plataforma; si no, corre su cuerpo shell renderizado, con los mismos veredictos. Los demás hooks siguen corriendo su cuerpo shell.
+- Ningún comando corre en ese CLI de TypeScript congelado donde hay binario instalado; no necesitas instalar nada aparte. `NAVORI_TS_CLI` se ignora sin aviso. Un caso que el binario no modela se detiene con salida 69 y un mensaje que nombra el comando y su causa y dice `Nothing was written`; la salida 72 significa que pudo haber escrito algo.
+- `navori doctor --json` es nativo y nunca delega en el TS. Los casos que no modela terminan en un cuerpo JSON y un código de salida: un config inválido se rechaza (`config-invalid`, salida 1), un `CODEX_HOME` relativo en un repo Codex cuyo registro está renderizado se rechaza (`codex-home-relative`, salida 1), y un repo con registro de master plan, un plugin que declara hooks o un scan que el port no tiene se detiene con salida 69 y `{"ok":false,"error":"unmodeled","cause":"<id>"}`. `provenance` describe el binario en ejecución y no trae `host.node` ni `host.bun`.
+- Los hooks que `crates/ported.json` marca `active` deciden de forma nativa en Claude Code y Pi cuando está instalado el binario de la plataforma; si no, corre su cuerpo shell renderizado, con los mismos veredictos. Los demás hooks siguen corriendo su cuerpo shell. Un hook falla cerrado: un caso no modelado o un fallo del hook pregunta solo en Claude Code con los modos de permiso `default`, `acceptEdits` y `auto`; en `plan`, `bypassPermissions`, `dontAsk`, sin modo o en otro engine bloquea con salida 2 (salida 1 en hooks informativos).
 - `render`, `sync` y `remove` se niegan a escribir si un archivo gestionado tiene marcadores de conflicto de git y nombran los archivos; `--force` no lo evita (#1660).
 - `claudePlugins` en `navori.config.json` declara los plugins de Claude Code y `render` escribe `enabledPlugins` en `.claude/settings.json` (#1747).
 
 ## Migrando a 0.12
 
-- Se retiró el comando `global` y el colector launchd (`audit --collect` sigue). `doctor --json` ya no emite `globalScope`.
+- Se retiraron el comando `global`, el colector launchd y `audit`. Si tu config conserva `audit` o `hooks.auditMode`, se ignoran. `doctor --json` ya no emite `globalScope`.
 - Se retiraron los plugins `jscpd` y `semgrep`: `navori add jscpd|semgrep` responde que están retirados.
 - El piso de Pi sube a 1.1.0: Pi 0.87.x pierde `navori_subagent`. Node mínimo: >= 22.12.
 - `navori update` ahora actualiza el CLI (consulta npm, confirma, instala y luego corre `navori refresh`). El comportamiento anterior es ahora `navori refresh`, sin alias: los scripts que usaban `navori update` para re-sincronizar el harness deben cambiar a `navori refresh`.
@@ -179,9 +177,9 @@ navori-harness/
 │  └─ ported-history.jsonl  # historial port/activate, de solo agregar
 ├─ packaging/
 │  ├─ npm/            # bins JS, lanzador y postinstall del paquete `navori`
-│  └─ legacy.json     # pin del TS congelado (`navori-legacy`)
+│  └─ legacy.json     # commit de referencia del oráculo: { commit, purpose }
 ├─ packages/
-│  ├─ cli/            # el CLI de TypeScript congelado (delegación y plataformas sin binario)
+│  ├─ cli/            # paquete privado: fuente de la versión, READMEs y suites de tests de assets (sin CLI ni build de dist)
 │  ├─ core/           # @navori/core — managed assets (agentes, skills, presets, hooks)
 │  └─ plugins/        # acli · codegraph · engram · gh · tgrep
 ├─ apps/
@@ -202,9 +200,6 @@ bun run build                 # build de todos los paquetes
 bun check                     # quality gate completo (lo que corre el job checks de CI)
 bun check:fast                # pasada rápida: deps, format, jscpd, ast-grep
 bun hooks:install             # instala el pre-commit: check:fast (sin tests)
-
-# probar el binario local sin publicar:
-node packages/cli/dist/index.js init --cwd /ruta/a/un/repo
 
 # CLI en Rust (toolchain fijado en rust-toolchain.toml)
 cargo build --release -p navori-cli   # target/release/navori-rust
@@ -278,36 +273,24 @@ donde verlo antes — o sea, CI no valida el árbol del release hasta que ya ate
    Los tags de releases anteriores al flujo `dev` → `main` apuntan al commit `chore(release)` directo,
    como `v0.8.2` → `285fa51` y `v0.8.3` → `6f32a00`.
 8. En `main`, tras el merge, publica desde los artefactos del run de `rust-release.yml` del commit
-   del release (`navori-<platform>`, `navori-legacy`, `npm-packages`), no desde `packages/cli`
+   del release (`navori-<platform>`, `npm-packages`), no desde `packages/cli`
    (antes `npm login`). Cada paquete sale con `--tag next`, así que `npm i -g navori` no recibe nada
    a medias; `latest` se mueve solo al final, en este orden:
-   1. `node scripts/js/dist-assemble.mjs check-pin` imprime `packaging/legacy.json is complete`.
-   2. `navori-legacy`: reconstrúyelo con
-      `node scripts/js/dist-assemble.mjs legacy --from-pin --out <dir>` (falla si la integrity no es
-      la del pin) y publícalo. `npm view navori-legacy@X.Y.Z dist.integrity` debe ser igual a la
-      `integrity` del pin.
-   3. Los cuatro paquetes de plataforma (`navori-darwin-arm64`, `navori-darwin-x64`,
-      `navori-linux-arm64`, `navori-linux-x64`) desde `npm-packages/`.
-   4. `npm view <paquete>@X.Y.Z version` para esos cinco. Si falta alguno, no se publica `navori`.
-   5. `navori`: `dist-assemble.mjs --out <dir> --pack` con un `--binary <platform>=<path>` por
-      plataforma baja `navori-legacy` de npm y lo verifica contra el pin; publica el tarball.
-   6. Prueba de humo en un directorio temporal: `npm i navori@next`; `npx navori --version` imprime
-      `X.Y.Z`, `npx navori workspace ls` responde con el CLI de TypeScript embebido y
-      `scripts/js/dist-legacy-smoke.mjs` pasa con el binario instalado y el tarball del legacy
-      bajado del registro.
-   7. `npm dist-tag add <paquete>@X.Y.Z latest` en el mismo orden (legacy, paquetes de plataforma,
+   1. `node scripts/js/dist-assemble.mjs check-release` imprime `release guards hold`.
+   2. Los cuatro paquetes de plataforma (`navori-darwin-arm64`, `navori-darwin-x64`, `navori-linux-arm64`, `navori-linux-x64`) desde `npm-packages/`.
+   3. `npm view <paquete>@X.Y.Z version` para esos cuatro. Si falta alguno, no se publica `navori`.
+   4. `navori`: `dist-assemble.mjs --out <dir> --pack` con un `--binary <platform>=<path>` por plataforma; publica el tarball.
+   5. Prueba de humo en un directorio temporal: `npm i navori@next`; `npx navori --version` imprime `X.Y.Z` y `npx navori doctor --json` responde.
+   6. `npm dist-tag add <paquete>@X.Y.Z latest` en el mismo orden (paquetes de plataforma, `navori` al final) y después `npm view navori version`.
       `navori` al final) y después `npm view navori version`.
 
-   Nunca `npm unpublish`. Si algo falla antes del paso 7, se corrige y se publica el siguiente patch.
-   Después del paso 7, `npm dist-tag add navori@<anterior> latest` devuelve a los usuarios a la
+   Nunca `npm unpublish`. Si algo falla antes del paso 6, se corrige y se publica el siguiente patch.
+   Después del paso 6, `npm dist-tag add navori@<anterior> latest` devuelve a los usuarios a la
    versión anterior y `npm deprecate` marca la rota. npm no permite republicar una versión: `navori`
-   fija la versión exacta de sus paquetes de plataforma y del legacy, así que uno roto obliga a
+   fija la versión exacta de sus paquetes de plataforma, así que uno roto obliga a
    publicar la siguiente versión de todo el conjunto.
 
-   `packaging/legacy.json` fija el CLI de TypeScript congelado (`navori-legacy`) que el paquete corre
-   para la delegación permanente y en plataformas sin binario. Se construye con
-   `dist-assemble.mjs legacy ... --write-pin` antes del corte y se publica primero en el paso 8; el
-   ensamblado verifica su `integrity`. Se cambia solo con una decisión explícita.
+   `packaging/legacy.json` contiene `{ commit, purpose }`: el commit de referencia del oráculo. El dueño mantiene la etiqueta `oracle-ref/0.13.1` sobre él. Se cambia solo con una decisión explícita.
 
 El footer del website imprime la versión importando el `package.json` del CLI
 (`apps/website/src/components/Footer.astro`), y `deploy-website.yml` vigila ese archivo en

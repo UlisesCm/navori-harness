@@ -39,8 +39,7 @@ TRIGGER_TOKENS='create ready edit'
 # and until this line it paid for that privilege twice: `extract_cmd` forks jq
 # (or node) to read the command, and the `skip` record forks jq again to write
 # "I ran and it was not a PR". Measured on a `git status` payload: 24.8 ms per
-# Bash call, half of the ~48 ms that already forced `audit-log.sh` to be
-# redesigned.
+# Bash call.
 #
 # `has_trigger_token` answers from the payload navori already has in memory,
 # with no fork at all, and its answer is a proof rather than a guess: the
@@ -57,27 +56,6 @@ has_trigger_token "${payload:-}" || exit 0
 payload_load
 cmd=$(extract_cmd)
 
-navori_audit_name="pr-publisher-confirm"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-# Fail-open no-ops, overwritten by the real definitions the include brings in.
-# Same contract as the sibling gates: a recorder may never kill what it observes.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
-navori_audit_begin
-
-# The verdict is derived once, in a trap, rather than by a call per branch —
-# this fires on EVERY Bash call and does real work on almost none of them.
-navori_audit_verdict="skip"
-navori_audit_reason="el comando no abre un PR"
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
-
 # SAFE FAILURE (#1895). Speaks at THIS call site (a partial never carries host output; the decision
 # comes from `nv_safe_failure_plan`). `$1` cause, `$2` 1 when `permission_mode` decides (an unreadable
 # field), 0 when any mode on the Claude copy asks (the invalid-UTF-8 boundary). Claude: `ask` on
@@ -85,14 +63,11 @@ trap navori_audit_on_exit EXIT
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan pr-publisher-confirm "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 
@@ -140,8 +115,6 @@ esac
 # unconfirmed `gh pr create` happens. Fixed by construction: no jq needed.
 case "$0" in
   *".codex/hooks/"*)
-    navori_audit_verdict="deny"
-    navori_audit_reason="gh pr create requires user confirmation (Codex)"
     # The outer process deadline also covers synchronous Git/state resolution.
     # Only a complete deny is forwarded; a missing, stale or stalled CLI falls back.
     if command -v node >/dev/null 2>&1 && command -v navori >/dev/null 2>&1; then
@@ -184,8 +157,6 @@ esac
 # bound to its content. No parser at all still asks, with a fixed reason: this arm never goes quiet.
 case "$0" in
   *"/.pi/navori/"*)
-    navori_audit_verdict="ask"
-    navori_audit_reason="gh pr create requires user confirmation (Pi)"
     nv_kind="gh-pr-open"
     nv_label="a GitHub pull request"
     NV_FALLBACK_REASON="[navori] this call opens a GitHub pull request and its draft could not be read or rendered (no readable body, or no jq/node on PATH to parse it). Review the exact command above before confirming."
@@ -243,8 +214,8 @@ navori_pr_fast_green() {
   navori_pr_scrubbed git diff-index --cached --quiet HEAD -- >/dev/null 2>&1
 }
 # Render-time facts (spec 0076 R1, R3), shell-quoted by `navori render`: `autonomy.delivery`
-# (unresolved when the key is absent, which is delivery `pr`) and the PR target. Unrendered, they stay
-# a literal placeholder: never `pr`/`merge`/unresolved and never a branch, so the draft arm asks.
+# (always resolved: an absent key renders its default `pr`) and the PR target. Unrendered, they stay
+# a literal placeholder: never `pr`/`merge` and never a branch, so the draft arm asks.
 navori_pr_delivery={{shq:autonomy.delivery}}
 navori_pr_target={{shq:prTarget}}
 # The draft arm: succeeds only for ONE `gh pr create` segment that is a draft (`--draft`, `--draft=true`,
@@ -256,7 +227,7 @@ navori_pr_target={{shq:prTarget}}
 # skip a prompt. Same reading as the native `draft_form`.
 navori_pr_draft_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   case "$navori_pr_target" in '' | '<not configured'* | *[!A-Za-z0-9._/-]*) navori_pr_target='' ;; esac
@@ -265,6 +236,7 @@ navori_pr_draft_form() {
     -e "s/(^|[[:space:]])(--base|-B)[[:space:]=]+(\"([A-Za-z0-9._\/-]+)\"|'([A-Za-z0-9._\/-]+)')/\\1\\2=\\4\\5/g" \
     -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -273,7 +245,7 @@ navori_pr_draft_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+create([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF
@@ -312,19 +284,24 @@ $(printf '%s\n' "$nv_hit" | tr -s ' \t' '\n\n')
 EOF
   [ -z "$nv_want" ] && [ "$nv_draft" = 1 ] && [ "$nv_based" = 1 ]
 }
-# A segment whose first word can change the target repo or the cwd for what follows (`cd`, `export`,
-# `env`, a `VAR=` assignment, ...). Same list as the native `changes_context`. Any doubt asks.
-navori_pr_changes_context() {
-  nv_cw=''
-  read -r nv_cw _ <<EOF
+# Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+# `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter (`tail`,
+# `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the branch
+# asks. Same list as the native `companion_ok`.
+navori_pr_companion_ok() {
+  nv_w=()
+  read -ra nv_w <<EOF || :
 $1
 EOF
-  case "$nv_cw" in
-    cd | pushd | popd | export | env | set | source | . | eval | exec | $'\x7b') return 0 ;; # open brace, written as a byte
-    *=*)
-      nv_cn=${nv_cw%%=*}
-      case "$nv_cn" in '' | *[!A-Za-z0-9_]*) ;; *) return 0 ;; esac
+  [ "${#nv_w[@]}" = 0 ] && return 0
+  case "${nv_w[0]}" in
+    git)
+      case "${nv_w[1]:-}" in
+        add | commit | status) return 0 ;;
+        push) [ "${#nv_w[@]}" = 5 ] && [ "${nv_w[2]}" = -u ] && [ "${nv_w[3]}" = origin ] && [ "${nv_w[4]}" = HEAD ] && return 0 ;;
+      esac
       ;;
+    tail | head | cat) return 0 ;;
   esac
   return 1
 }
@@ -333,12 +310,13 @@ EOF
 # and for `edit` only `--body-file`/`-F` and `--title`/`-t`. Same reading as the native `edit_form`.
 navori_pr_edit_form() {
   case "$navori_pr_delivery" in
-    pr | merge | '<not configured: autonomy.delivery>') ;;
+    pr | merge) ;;
     *) return 1 ;;
   esac
   nv_s=${cmd//$'\n'/$'\x01'}
   nv_s=$(printf '%s' "$nv_s" | sed -E -e "s/\"[^\"]*\"|'[^']*'/_Q_/g")
   case "$nv_s" in *[\"\'\`\\\$\(\)]*) return 1 ;; esac
+  nv_s=${nv_s//'2>&1'/ } # a stderr merge is no companion segment
   nv_s=${nv_s//[\;\&\|$'\x01']/$'\n'}
   nv_count=0
   nv_hit=''
@@ -347,7 +325,7 @@ navori_pr_edit_form() {
       [[ "$nv_seg" =~ ^[[:space:]]*gh[[:space:]]+pr[[:space:]]+(ready|edit)([[:space:]]|$) ]] || return 1
       nv_count=$((nv_count + 1))
       nv_hit=$nv_seg
-    elif navori_pr_changes_context "$nv_seg"; then
+    elif ! navori_pr_companion_ok "$nv_seg"; then
       return 1
     fi
   done <<EOF
@@ -392,31 +370,21 @@ navori_pr_names_head=0
 [[ "$cmd" =~ $navori_pr_head_re ]] && navori_pr_names_head=1
 # Spec 0076 R9: a main-session `gh pr ready`/`gh pr edit` that retargets nothing passes; any other asks.
 navori_pr_reason='[navori] this `gh pr create` has no green full gate for these bytes. Run `navori gate full` on a clean tree, then open the PR; or confirm to open it without that green.'
-navori_pr_why="PR sin verde del gate completo"
 if [ "$navori_pr_creates" = 0 ]; then
   if [ -z "$navori_pr_agent" ] && navori_pr_edit_form; then
-    navori_audit_verdict="allow"
-    navori_audit_reason="ready/edit sin cambiar base ni repo en la entrega por PR"
     exit 0
   fi
   navori_pr_reason='[navori] this `gh pr ready`/`gh pr edit` is outside what passes without asking (a subagent, another repo or directory, a base, reviewers or labels, or delivery `commit`). Confirm to run it.'
-  navori_pr_why="gh pr ready/edit fuera de la entrega por PR"
 fi
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_full_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="gate completo verde para estos bytes"
   exit 0
 fi
 # Spec 0076 R3: at delivery `pr`/`merge` a main-session DRAFT into the PR target passes on the fast
 # green; a non-draft keeps the full-green rule above.
 if [ "$navori_pr_creates" = 1 ] && [ -z "$navori_pr_agent" ] && [ "$navori_pr_names_head" = 0 ] && navori_pr_draft_form && navori_pr_fast_green; then
-  navori_audit_verdict="allow"
-  navori_audit_reason="borrador con gate rápido verde para estos bytes"
   exit 0
 fi
 
-navori_audit_verdict="ask"
-navori_audit_reason="$navori_pr_why"
 
 # The reason (set above) is ONE plain line (no quote, backslash or newline), so it travels inside JSON
 # without jq or node: the verdict is the same on every extraction lane.
@@ -428,5 +396,4 @@ if nv_unreadable_asks; then
   exit 0
 fi
 echo "$navori_pr_reason" >&2
-navori_audit_verdict="block"
 exit 2

@@ -12,6 +12,27 @@ use std::time::Duration;
 
 use regex::Regex;
 
+thread_local! {
+    /// While set, [`list`] and [`load`] read a legacy `<name>.json` in place instead of stopping,
+    /// so a caller can decide everything BEFORE it moves the first file.
+    static PLANNING_LEGACY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` reading the legacy workspace layout as if [`migrate_legacy_all`] had already moved it,
+/// without touching the disk.
+pub fn planning_legacy<T>(f: impl FnOnce() -> T) -> T {
+    /// Restores the flag on drop, also when the closure panics.
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            PLANNING_LEGACY.set(self.0);
+        }
+    }
+    let _restore = Restore(PLANNING_LEGACY.replace(true));
+    f()
+}
+
+use crate::fs::Fs;
 use crate::js_json::{self, JsObject, JsValue};
 use crate::posix::{basename, dirname, js_trim, normalize};
 use crate::process::{Env, ProcessRunner, Request};
@@ -30,6 +51,8 @@ const MANIFEST_NAME: &str = "workspace.json";
 /// The fields of a validated workspace the ported commands read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
+    /// `name`: the manifest's own name, which the title of init's defaults note prints.
+    pub name: String,
     /// `defaults.language`.
     pub language: Option<String>,
     /// `repos[].path`, in order.
@@ -55,7 +78,9 @@ pub struct Defaults {
     pub plugins: Vec<(String, bool)>,
 }
 
-fn kebab(text: &str) -> bool {
+/// `/^[a-z0-9][a-z0-9-]*$/`, the shape of every workspace and repo name.
+#[must_use]
+pub fn kebab(text: &str) -> bool {
     let mut bytes = text.bytes();
     bytes
         .next()
@@ -95,6 +120,17 @@ pub fn root(env: &Env) -> Result<PathBuf, Stop> {
     Ok(home(env)?.join(".navori").join("workspaces"))
 }
 
+/// The filesystem every write under the workspace registry goes through: a store at
+/// [`root`], nothing outside it.
+///
+/// # Errors
+/// [`Stop::Throw`] when the registry root is refused as a store (it is the home directory, `/`)
+/// or cannot be resolved; otherwise as [`home`].
+pub fn store_fs(env: &Env) -> Result<crate::fs::RealFs, Stop> {
+    let store = crate::contain::StoreRoot::new(&root(env)?, None).map_err(|_| Stop::Throw)?;
+    Ok(crate::fs::RealFs::store(&store))
+}
+
 /// `workspaceDirectory(name)`.
 ///
 /// # Errors
@@ -131,11 +167,16 @@ pub fn list(env: &Env) -> Result<Vec<String>, Stop> {
         return Ok(Vec::new());
     }
     let entries = names(&root)?;
+    let mut legacy = Vec::new();
     for entry in &entries {
         if let Some(name) = entry.strip_suffix(".json")
             && kebab(name)
             && !root.join(name).join(MANIFEST_NAME).exists()
         {
+            if PLANNING_LEGACY.get() {
+                legacy.push(name.to_owned());
+                continue;
+            }
             return Err(Stop::Delegate("legacy workspace layout"));
         }
     }
@@ -146,9 +187,52 @@ pub fn list(env: &Env) -> Result<Vec<String>, Stop> {
             fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) && full.join(MANIFEST_NAME).exists()
         })
         .collect();
+    out.extend(legacy);
     // `Array.prototype.sort`: UTF-16 code units, which is byte order for the kebab names that load.
     out.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     Ok(out)
+}
+
+/// `migrateLegacyLayoutIfNeeded(name)`: moves the legacy `<name>.json` into
+/// `<name>/workspace.json`. Idempotent: a no-op when there is no legacy file or the new manifest
+/// already exists. The copy keeps bytes and mode; removing the legacy file is best effort.
+///
+/// # Errors
+/// [`Stop::Throw`] for an invalid name or a failing `mkdir`/copy (the TS throws), otherwise as
+/// [`home`].
+pub fn migrate_legacy(fs: &mut dyn Fs, env: &Env, name: &str) -> Result<(), Stop> {
+    let dir = directory(env, name)?;
+    let legacy = root(env)?.join(format!("{name}.json"));
+    let current = dir.join(MANIFEST_NAME);
+    if !legacy.exists() || current.exists() {
+        return Ok(());
+    }
+    fs.mkdir_all(&dir).map_err(|_| Stop::Throw)?;
+    fs.copy(&legacy, &current).map_err(|_| Stop::Throw)?;
+    // `rmSync(legacy, { force: true })` inside a `try`: the new manifest is already in place.
+    let _ = fs.remove(&legacy, false);
+    Ok(())
+}
+
+/// The migration `listWorkspaces()` runs before it lists: every kebab-case `<name>.json` at the
+/// workspaces root. A missing root is a no-op; a stray non-kebab file is skipped.
+///
+/// # Errors
+/// [`Stop::Throw`] when the root cannot be read or a migration fails, [`Stop::Delegate`] for a
+/// non-UTF-8 entry, otherwise as [`home`].
+pub fn migrate_legacy_all(fs: &mut dyn Fs, env: &Env) -> Result<(), Stop> {
+    let root = root(env)?;
+    if !root.exists() {
+        return Ok(());
+    }
+    for entry in names(&root)? {
+        if let Some(name) = entry.strip_suffix(".json")
+            && kebab(name)
+        {
+            migrate_legacy(fs, env, name)?;
+        }
+    }
+    Ok(())
 }
 
 /// A string member zod reads, `Err` when the value is not a string or holds a lone surrogate.
@@ -261,10 +345,10 @@ pub fn validate(value: &JsValue) -> Result<Option<Workspace>, Stop> {
     {
         return Ok(None);
     }
-    match object.get("name").map(string).transpose()?.flatten() {
-        Some(name) if kebab(&name) => {}
+    let name = match object.get("name").map(string).transpose()?.flatten() {
+        Some(name) if kebab(&name) => name,
         _ => return Ok(None),
-    }
+    };
     let tickets = |dir: &str| {
         TICKETS_DIR.as_ref().is_some_and(|re| re.is_match(dir))
             && !dir.split('/').any(|s| s == "..")
@@ -304,6 +388,7 @@ pub fn validate(value: &JsValue) -> Result<Option<Workspace>, Stop> {
         Some(_) => return Ok(None),
     }
     Ok(Some(Workspace {
+        name,
         language,
         repo_paths,
         repo_names,
@@ -319,9 +404,13 @@ pub fn validate(value: &JsValue) -> Result<Option<Workspace>, Stop> {
 pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     let legacy = root(env)?.join(format!("{name}.json"));
     let dir = directory(env, name)?;
-    let path = dir.join(MANIFEST_NAME);
+    let mut path = dir.join(MANIFEST_NAME);
     if legacy.exists() && !path.exists() {
-        return Err(Stop::Delegate("legacy workspace layout"));
+        if !PLANNING_LEGACY.get() {
+            return Err(Stop::Delegate("legacy workspace layout"));
+        }
+        // Planning: read the manifest where the migration would move it from.
+        path = legacy;
     }
     if !path.exists() {
         return Ok(None);
@@ -329,7 +418,14 @@ pub fn load(env: &Env, name: &str) -> Result<Option<Workspace>, Stop> {
     let bytes = fs::read(&path).map_err(|_| Stop::Throw)?;
     let text = String::from_utf8(bytes).map_err(|_| Stop::Delegate("workspace is not UTF-8"))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
-    let parsed = js_json::parse(text).ok_or(Stop::Delegate("workspace JSON outside the model"))?;
+    // `JSON.parse` throws on invalid text: the TS's `loadWorkspace` throws, a caller skips it.
+    let parsed = match js_json::parse_checked(text) {
+        Ok(parsed) => parsed,
+        Err(js_json::ParseFailure::Invalid(_)) => return Err(Stop::Throw),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return Err(Stop::Delegate("workspace JSON outside the model"));
+        }
+    };
     validate(&parsed)?.map(Some).ok_or(Stop::Throw)
 }
 

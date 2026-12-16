@@ -1,18 +1,18 @@
-//! `.pi/extensions/navori.ts` from the derived asset (spec 0059 D29, T20): the template that
-//! `scripts/js/gen-pi-extension-asset.mjs` takes from the built TS CLI, with the MCP plugin ids
+//! `.pi/extensions/navori.ts` from the template asset (spec 0059 D29, T20): the template
+//! `crates/navori-core/assets/pi/extension.ts.in` (hand-maintained, the single source), with the MCP plugin ids
 //! and each role's tools filled in, then the `serializePiSource` header.
 
 use crate::js_json::JsValue;
 use crate::render::pi_owned::serialize_pi_source;
 use crate::render::pi_roles::{PI_ROLE_NAMES, PiKnowledgeGrants, pi_role_tools};
 
-/// `crates/navori-core/assets/pi/extension.ts.in`, kept fresh by the `oracle` job.
+/// `crates/navori-core/assets/pi/extension.ts.in`, the single source of the extension; its syntax is checked by `pi_engine_parity::rendered_pi_extension_parses_as_typescript`.
 const EXTENSION_TEMPLATE: &str = include_str!("../../assets/pi/extension.ts.in");
 
 /// The autonomy lane block (spec 0073), inserted at the marker only with the `autonomy` key.
 const AUTONOMY_FILE_LANE: &str = include_str!("../../assets/pi/autonomy-file-lane.ts.in");
 
-/// The insertion marker `gen-pi-extension-asset.mjs` leaves in the template.
+/// The insertion marker the template carries for the autonomy lane.
 const LANE_MARKER: &str = "{{lane:autonomyFiles}}";
 
 /// The overlay's Edit/Write rules for Pi's file tools, as the rule strings of `overlay.rs`.
@@ -158,11 +158,11 @@ mod tests {
     }
 
     #[test]
-    fn close_session_seals_the_audit_before_reclaiming() {
-        assert!(
-            rendered()
-                .contains("for (const script of [\"audit-mode-close\", \"worktree-reclaim\"]) {")
-        );
+    fn close_session_only_reclaims_worktrees() {
+        let source = rendered();
+        assert!(source.contains("hook.script === \"worktree-reclaim\""));
+        assert!(!source.contains("audit-mode"));
+        assert!(!source.contains("navori audit"));
     }
 
     #[test]

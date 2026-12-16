@@ -3,8 +3,13 @@
 //! sidecars, hooks and scripts the render no longer plans, removed when navori wrote them
 //! untouched and kept, with the reason, otherwise.
 //!
-//! Not modeled, and delegated: a retired plugin's script still under `.codex/scripts/`
-//! (`retiredAssetKeepReason` needs the hook-source scan), local skills and workspace scopes.
+//! A [`CodexScanScope`] adds what the workspace-skill scope judges (spec 0043): the units a skill
+//! directory is compared against, the skills the root hoists, and under `root` the three files a
+//! workspace no longer holds.
+//!
+//! A script under `.codex/scripts/` goes first through the shared retired-asset policy
+//! (`retiredAssetKeepReason`): a retired plugin's script something still calls is kept with that
+//! reason, anything else falls through to the generic authorship test.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -15,6 +20,7 @@ use crate::markers::CommentStyle;
 use crate::render::assets;
 use crate::render::codex_agents::CodexDelegate;
 use crate::render::codex_policies::{build_engram_policy_shell, build_role_policy_shell};
+use crate::render::codex_root_scope::{CodexScanScope, CodexUnit};
 use crate::render::codex_skills::is_manual_only;
 use crate::render::collect::{PendingWrite, RepoView};
 use crate::render::harness_files::asset_text;
@@ -23,21 +29,32 @@ use crate::render::managed_file::{RenderManagedFileInput, render_managed_file};
 use crate::render::native_hooks::strip_signature;
 use crate::render::plan::CORE_SOURCE_ID;
 use crate::render::plugin_scripts::{ScriptEngine, plugin_script_placements};
-use crate::render::plugins::{LoadedPlugin, retired_script_basenames};
+use crate::render::plugins::LoadedPlugin;
 use crate::render::presets::AssetRoot;
 use crate::render::removable::{
-    Authorship, Pristine, RetireDecision, is_removable_navori_file, navori_authorship_pristine,
-    retire_decision_of, strip_write,
+    Authorship, KeepReason, Pristine, RetireDecision, is_removable_navori_file,
+    navori_authorship_pristine, retire_decision_of, strip_write,
 };
-use crate::render::retirements::PendingRemoval;
+use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
 
 /// `KeptOrphan`: a path a scan matched but did not remove, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptOrphan {
     /// Path relative to the repo root.
     pub rel_path: String,
-    /// `newer`, `foreign` or `modified`.
-    pub reason: Authorship,
+    /// `newer`, `foreign` or `modified`, or what the retired-asset policy found.
+    pub reason: KeepReason,
+}
+
+impl KeptOrphan {
+    /// A path kept for an authorship verdict that is not `ours`.
+    fn of_authorship(rel_path: &str, verdict: Authorship) -> Self {
+        Self {
+            rel_path: rel_path.to_owned(),
+            // `Ours` is never kept: every caller tests it first.
+            reason: KeepReason::of_authorship(verdict).unwrap_or(KeepReason::Modified),
+        }
+    }
 }
 
 /// What the scans found.
@@ -50,6 +67,9 @@ pub struct CodexOrphans {
     /// Files navori wrote blocks into that also hold the user's text: the content with the
     /// blocks cut, written over the file (#1610).
     pub strips: Vec<PendingWrite>,
+    /// Paths of `removals` the scan reports as `removed-trimmed` (the skill copies a workspace
+    /// under `root` no longer writes).
+    pub trimmed_removed: Vec<String>,
 }
 
 /// What a directory entry is, as a `Dirent` reports it (symlinks are neither).
@@ -212,7 +232,7 @@ fn route_retired(view: &dyn RepoView, rel: &str, config: &JsValue, out: &mut Cod
         RetireDecision::Keep => {
             out.kept.push(KeptOrphan {
                 rel_path: rel.to_owned(),
-                reason: Authorship::Modified,
+                reason: KeepReason::Modified,
             });
             true
         }
@@ -247,28 +267,30 @@ fn scan_file(
                 recursive: false,
             });
         }
-        reason => out.kept.push(KeptOrphan {
-            rel_path: rel.to_owned(),
-            reason,
-        }),
+        verdict => out.kept.push(KeptOrphan::of_authorship(rel, verdict)),
     }
 }
 
 /// A removable file inside a skill directory: the directory goes when it is the only child.
-fn remove_nested(cwd: &Path, dir: &str, file_rel: &str, file_name: &str, out: &mut CodexOrphans) {
+/// Returns the path queued for removal.
+fn remove_nested(
+    cwd: &Path,
+    dir: &str,
+    file_rel: &str,
+    file_name: &str,
+    out: &mut CodexOrphans,
+) -> String {
     let children = read_dir_safe(cwd, dir);
     let only = children.len() == 1 && children[0].0 == file_name;
+    let rel_path = if only { dir } else { file_rel }.to_owned();
     out.removals.push(PendingRemoval {
-        rel_path: if only {
-            dir.to_owned()
-        } else {
-            file_rel.to_owned()
-        },
+        rel_path: rel_path.clone(),
         recursive: only,
     });
+    rel_path
 }
 
-/// Every Codex orphan scan, in the adapter's order.
+/// Every Codex orphan scan of a render without a workspace-skill scope.
 ///
 /// # Errors
 /// [`CodexDelegate`] where the TS throws or the scan is not modeled.
@@ -279,6 +301,81 @@ pub fn collect_codex_orphans(
     installed: &[String],
     config: &JsValue,
     plugins: &[LoadedPlugin],
+) -> Result<CodexOrphans, CodexDelegate> {
+    collect_codex_orphans_scoped(
+        view,
+        cwd,
+        plan,
+        installed,
+        config,
+        plugins,
+        &CodexScanScope::default(),
+    )
+}
+
+/// The skill directory scan (`shape: "skill-dir"`): a directory the plan does not desire goes when
+/// navori wrote it. With a unit, a copy carrying anything the user wrote is kept (spec 0043 R3);
+/// without one, the marker test and the retire criterion decide.
+fn scan_skill_dirs(
+    view: &dyn RepoView,
+    cwd: &Path,
+    desired: &[String],
+    config: &JsValue,
+    plugins: &[LoadedPlugin],
+    scope: &CodexScanScope<'_>,
+    out: &mut CodexOrphans,
+) -> Result<(), CodexDelegate> {
+    for (name, kind) in read_dir_safe(cwd, ".agents/skills") {
+        let dir = format!(".agents/skills/{name}");
+        let rel = format!("{dir}/SKILL.md");
+        if kind != Kind::Dir || desired.contains(&rel) || !view.exists(&rel) {
+            continue;
+        }
+        let unit = scope.unit_at(&name);
+        // A unit whose fresh bytes cannot be composed is a throw in the TS.
+        let expected = match unit {
+            Some(unit) => Some(unit.fresh(plugins, scope.floor).ok_or(CodexDelegate)?),
+            None => None,
+        };
+        let normalize = |on_disk: &str| {
+            unit.map_or_else(
+                || on_disk.to_owned(),
+                |unit| unit.normalize(on_disk, plugins, scope.floor),
+            )
+        };
+        let pristine = expected.as_deref().map(|expected| Pristine {
+            expected,
+            normalize: Some(&normalize),
+        });
+        let verdict =
+            navori_authorship_pristine(view, &rel, None, pristine.is_some(), pristine.as_ref());
+        if verdict != Authorship::Ours {
+            out.kept.push(KeptOrphan::of_authorship(&rel, verdict));
+            continue;
+        }
+        if pristine.is_none() && route_retired(view, &rel, config, out) {
+            continue;
+        }
+        let removal = remove_nested(cwd, &dir, &rel, "SKILL.md", out);
+        if scope.root {
+            out.trimmed_removed.push(removal);
+        }
+    }
+    Ok(())
+}
+
+/// Every Codex orphan scan, in the adapter's order, under the workspace-skill `scope`.
+///
+/// # Errors
+/// [`CodexDelegate`] where the TS throws or the scan is not modeled.
+pub fn collect_codex_orphans_scoped(
+    view: &dyn RepoView,
+    cwd: &Path,
+    plan: &HarnessPlan,
+    installed: &[String],
+    config: &JsValue,
+    plugins: &[LoadedPlugin],
+    scope: &CodexScanScope<'_>,
 ) -> Result<CodexOrphans, CodexDelegate> {
     let mut out = CodexOrphans::default();
 
@@ -296,38 +393,34 @@ pub fn collect_codex_orphans(
         scan_file(view, &rel, None, None, config, &mut out);
     }
 
-    // Skill directories (no unit to judge against outside a workspace: the marker test).
+    // Skill directories: the plan's skills and the root's hoists are desired.
     let skills: Vec<String> = plan
         .skills
         .iter()
-        .map(|s| format!(".agents/skills/{}/SKILL.md", s.id))
+        .map(|s| s.id.as_str())
+        .chain(scope.hoisted.iter().map(|h| h.id.as_str()))
+        .chain(scope.local.iter().map(String::as_str))
+        .map(|id| format!(".agents/skills/{id}/SKILL.md"))
         .collect();
-    for (name, kind) in read_dir_safe(cwd, ".agents/skills") {
-        let dir = format!(".agents/skills/{name}");
-        let rel = format!("{dir}/SKILL.md");
-        if kind != Kind::Dir || skills.contains(&rel) || !view.exists(&rel) {
-            continue;
-        }
-        if is_removable_navori_file(view, &rel, None) {
-            if !route_retired(view, &rel, config, &mut out) {
-                remove_nested(cwd, &dir, &rel, "SKILL.md", &mut out);
-            }
-        } else {
-            let reason = navori_authorship_pristine(view, &rel, None, false, None);
-            out.kept.push(KeptOrphan {
-                rel_path: rel,
-                reason,
-            });
-        }
-    }
+    scan_skill_dirs(view, cwd, &skills, config, plugins, scope, &mut out)?;
 
     // Skill policy sidecars.
     let mut manual: Vec<String> = Vec::new();
-    for skill in &plan.skills {
+    for skill in plan
+        .skills
+        .iter()
+        .chain(scope.hoisted.iter().map(|hoist| &hoist.unit))
+    {
         if is_manual_only(&asset_text(&skill.asset).map_err(|_| CodexDelegate)?) {
             manual.push(format!(".agents/skills/{}/agents/openai.yaml", skill.id));
         }
     }
+    manual.extend(
+        scope
+            .local_manual
+            .iter()
+            .map(|id| format!(".agents/skills/{id}/agents/openai.yaml")),
+    );
     for (name, kind) in read_dir_safe(cwd, ".agents/skills") {
         let rel = format!(".agents/skills/{name}/agents/openai.yaml");
         if kind != Kind::Dir || manual.contains(&rel) || !view.exists(&rel) {
@@ -345,10 +438,7 @@ pub fn collect_codex_orphans(
             }
         } else {
             let reason = navori_authorship_pristine(view, &rel, None, false, None);
-            out.kept.push(KeptOrphan {
-                rel_path: rel,
-                reason,
-            });
+            out.kept.push(KeptOrphan::of_authorship(&rel, reason));
         }
     }
 
@@ -370,18 +460,55 @@ pub fn collect_codex_orphans(
         );
     }
 
-    // Scripts: a retired plugin's asset is the TS's to judge.
-    let retired = retired_script_basenames();
+    // Scripts: the retired-asset policy runs BEFORE the generic authorship test (one context per
+    // scan, so the hook sources are read at most once). It reads `.codex/config.toml` only when
+    // this render left that file alone.
+    let config_paths = if scope.config_toml_skipped {
+        vec![cwd.join(".codex/config.toml")]
+    } else {
+        Vec::new()
+    };
+    let mut retired_ctx = RetiredAssetContext::new(cwd, config, config_paths);
     for (name, kind) in read_dir_safe(cwd, ".codex/scripts") {
         let rel = format!(".codex/scripts/{name}");
         if kind != Kind::File || !name.ends_with(".sh") || installed.contains(&rel) {
             continue;
         }
-        if retired.contains(&name.as_str()) {
-            return Err(CodexDelegate);
+        if let Some(reason) = retired_asset_keep_reason(&cwd.join(&rel), &mut retired_ctx) {
+            out.kept.push(KeptOrphan {
+                rel_path: rel,
+                reason,
+            });
+            continue;
         }
         let expected = script_expected(&rel, plugins, config)?;
         scan_file(view, &rel, expected.as_deref(), None, config, &mut out);
+    }
+
+    // Spec 0043 R8: the files a workspace under `root` no longer writes, removed only when
+    // nothing the user wrote sits outside navori's block.
+    if let Some(fresh) = scope.root_fresh.filter(|_| scope.root) {
+        for (name, kind) in read_dir_safe(cwd, ".codex") {
+            let expected = match name.as_str() {
+                "config.toml" => &fresh.config_toml,
+                "orchestrator.md" => &fresh.orchestrator,
+                _ => continue,
+            };
+            if kind == Kind::File {
+                let rel = format!(".codex/{name}");
+                scan_file(view, &rel, Some(expected), None, config, &mut out);
+            }
+        }
+        for (name, kind) in read_dir_safe(cwd, ".codex/rules") {
+            if kind == Kind::File && name == "navori.rules" {
+                let rel = ".codex/rules/navori.rules";
+                scan_file(view, rel, Some(&fresh.rules), None, config, &mut out);
+            }
+        }
+    }
+    // A rewrite that cut a surrogate pair is not modeled.
+    if scope.units.iter().any(CodexUnit::delegated) {
+        return Err(CodexDelegate);
     }
     Ok(out)
 }
@@ -495,12 +622,71 @@ mod tests {
         assert_eq!(found.strips[0].content, "# mine\n");
     }
 
+    /// The Codex copies of the retired `audit-mode-*` hooks have no asset left: an untouched one
+    /// is an orphan that goes, one edited inside its block (hash mismatch) is kept.
+    #[test]
+    fn codex_orphans_retired_audit_hooks_are_hash_verified() {
+        let untouched = |id: &str| block(&format!("{id}-base"), true);
+        let (found, _) = scan(&[
+            (
+                ".codex/hooks/audit-mode-trigger.sh",
+                untouched("audit-mode-trigger"),
+            ),
+            (
+                ".codex/hooks/audit-mode-close.sh",
+                untouched("audit-mode-close").replace("Body.", "Body, edited."),
+            ),
+        ]);
+        let removed: Vec<&str> = found.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(removed, [".codex/hooks/audit-mode-trigger.sh"]);
+        assert_eq!(found.kept.len(), 1);
+        assert_eq!(found.kept[0].rel_path, ".codex/hooks/audit-mode-close.sh");
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
+    }
+
+    const RETIRED_SCRIPT: &str = ".codex/scripts/check-cognitive.sh";
+
+    #[test]
+    fn codex_orphans_retired_script_the_policy_lets_go_is_removed() {
+        let (found, _) = scan(&[(RETIRED_SCRIPT, block("check-cognitive", true))]);
+        let removed: Vec<&str> = found.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(removed, [RETIRED_SCRIPT]);
+        assert!(found.kept.is_empty());
+    }
+
+    #[test]
+    fn codex_orphans_retired_script_still_called_is_kept_with_the_policy_reason() {
+        let (found, _) = scan(&[
+            (RETIRED_SCRIPT, block("check-cognitive", true)),
+            (".husky/pre-commit", format!("sh {RETIRED_SCRIPT}\n")),
+        ]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.kept.len(), 1);
+        assert_eq!(found.kept[0].rel_path, RETIRED_SCRIPT);
+        assert_eq!(found.kept[0].reason, KeepReason::HookReferenced);
+    }
+
+    #[test]
+    fn codex_orphans_edited_retired_script_is_kept_as_modified() {
+        let edited = block("check-cognitive", true).replace("Body.", "Body, edited.");
+        let (found, _) = scan(&[(RETIRED_SCRIPT, edited)]);
+        assert!(found.removals.is_empty());
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
+    }
+
+    #[test]
+    fn codex_orphans_script_that_is_no_retired_asset_follows_the_generic_test() {
+        let (found, _) = scan(&[(".codex/scripts/other.sh", block("other", true))]);
+        assert_eq!(found.removals.len(), 1);
+        assert!(found.kept.is_empty());
+    }
+
     #[test]
     fn codex_orphans_open_block_is_kept_as_modified() {
         let open = block("gone", true).replace("# navori:managed end id=\"gone\"\n", "");
         let (found, _) = scan(&[(".codex/agents/gone.toml", open)]);
         assert!(found.removals.is_empty() && found.strips.is_empty());
         assert_eq!(found.kept.len(), 1);
-        assert_eq!(found.kept[0].reason, Authorship::Modified);
+        assert_eq!(found.kept[0].reason, KeepReason::Modified);
     }
 }

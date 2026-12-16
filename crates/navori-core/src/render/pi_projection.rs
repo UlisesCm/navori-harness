@@ -72,7 +72,7 @@ const BASH: Option<&[&str]> = Some(&["bash"]);
 const WRITES: Option<&[&str]> = Some(&["bash", "edit", "write"]);
 
 /// `PI_HOOK_BINDINGS`, in table order.
-const BINDINGS: [(PiHookBinding, When); 13] = [
+const BINDINGS: [(PiHookBinding, When); 12] = [
     (
         row(
             "guard-destructive",
@@ -218,19 +218,6 @@ const BINDINGS: [(PiHookBinding, When); 13] = [
     ),
     (
         row(
-            "audit-mode-close",
-            "session_shutdown",
-            None,
-            "parent",
-            "lifecycle",
-            false,
-            3_000,
-            false,
-        ),
-        When::Hook("audit-mode-close"),
-    ),
-    (
-        row(
             "stop-verify-reminder",
             "agent_before_settle",
             None,
@@ -297,7 +284,7 @@ pub fn active_pi_hook_bindings(config: &JsValue) -> Vec<PiHookBinding> {
         .iter()
         .filter(|(_, when)| match when {
             When::Always => true,
-            When::Hook(id) => is_hook_enabled(config, id, None),
+            When::Hook(id) => is_hook_enabled(config, id),
             When::QualityGateFast => {
                 truthy(get(config, "qualityGate").and_then(|g| get(g, "fast")))
             }
@@ -704,8 +691,9 @@ fn read_servers(doc: Option<&JsValue>) -> Vec<(String, McpEntry)> {
 /// `mcpServerDiagnostics(cwd, config)`, with Pi's agent dir resolved as the TS does.
 ///
 /// # Errors
-/// [`PiDelegate`] when an existing `mcp.json` is not JSON this parser reads (the TS's own
-/// verdict on it is not reproduced).
+/// [`PiDelegate`] when no home directory resolves Pi's agent dir. An `mcp.json` that exists but
+/// cannot be read or parsed is not an error: it warns (`Could not read …`, never its content) and
+/// is treated as absent.
 pub fn mcp_server_diagnostics(
     cwd: &Path,
     plugins: &[LoadedPlugin],
@@ -721,19 +709,27 @@ pub fn mcp_server_diagnostics(
             .join(".pi")
             .join("agent"),
     };
-    let read = |path: &Path| -> Result<Option<JsValue>, PiDelegate> {
-        match std::fs::read(path) {
-            Err(_) => Ok(None),
-            Ok(bytes) => js_json::parse(&String::from_utf8_lossy(&bytes))
-                .map(Some)
-                .ok_or(PiDelegate),
+    let mut out = Vec::new();
+    // `readDoc`: absent is silent; present but unreadable or unparsable warns, then reads as absent.
+    let mut read = |path: &Path| -> Option<JsValue> {
+        if !path.exists() {
+            return None;
         }
+        let doc = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| js_json::parse(&String::from_utf8_lossy(&bytes)));
+        if doc.is_none() {
+            out.push(format!(
+                "Could not read {}; check its JSON.",
+                path.to_string_lossy()
+            ));
+        }
+        doc
     };
-    let global_doc = read(&agent_dir.join("mcp.json"))?;
-    let project_doc = read(&cwd.join(".pi").join("mcp.json"))?;
+    let global_doc = read(&agent_dir.join("mcp.json"));
+    let project_doc = read(&cwd.join(".pi").join("mcp.json"));
     let global = read_servers(global_doc.as_ref());
     let project = read_servers(project_doc.as_ref());
-    let mut out = Vec::new();
     for id in ids {
         let norm = id.replace('-', "_");
         let g = global.iter().find(|(n, _)| *n == norm).map(|(_, e)| e);
@@ -778,4 +774,65 @@ pub fn pi_map_migration_pending(config: &JsValue) -> bool {
     renders_pi
         && matches!(pi_map, None | Some(JsValue::Undefined))
         && matches!(codex_map, Some(JsValue::Object(map)) if map.entries().iter().any(|(_, v)| !matches!(v, JsValue::Undefined)))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+    use super::*;
+    use crate::render::plugins::PluginSkill;
+
+    /// A user local plugin: the bundled `codegraph` skill body (the only text this crate can embed),
+    /// injected into the reviewer role file, with or without an MCP server in its manifest.
+    fn plugin(mcp: bool) -> LoadedPlugin {
+        let manifest = if mcp {
+            r#"{"id":"x","mcpServer":{"name":"x"}}"#
+        } else {
+            r#"{"id":"x"}"#
+        };
+        LoadedPlugin {
+            dir: "codegraph".to_owned(),
+            manifest: js_json::parse(manifest).expect("manifest parses"),
+            native_hook_omitted: false,
+            managed_assets: Vec::new(),
+            script_assets: Vec::new(),
+            hook_extension_assets: Vec::new(),
+            skill_assets: vec![PluginSkill {
+                id: "x-ext".to_owned(),
+                path: "skills/codegraph-access-v2.md".to_owned(),
+                recommended_agent: None,
+                inject_into: Some(".claude/agents/reviewer.md".to_owned()),
+                mcp_tools: None,
+            }],
+        }
+    }
+
+    fn config() -> JsValue {
+        js_json::parse(
+            r#"{"name":"pi-prose","preset":"custom","engines":["pi"],"branchBase":"main"}"#,
+        )
+        .expect("config parses")
+    }
+
+    // Covers: R12 (ported from the skipped TS case "prose of a plugin without an MCP server is
+    // appended to the role file"; director decision 13 Dec: a user local plugin reaches this branch).
+    #[test]
+    fn prose_of_a_plugin_without_an_mcp_server_is_appended_to_the_role_file() {
+        let grants = PiKnowledgeGrants::new();
+        let reviewer = role_plugin_prose("reviewer", &[plugin(false)], &config(), &grants)
+            .expect("prose renders");
+        assert!(
+            reviewer.starts_with("\n\n"),
+            "prose is appended after a blank line"
+        );
+        assert!(reviewer.contains("Use the available `codegraph_explore` capability"));
+        // Only the targeted role receives it.
+        let implementer = role_plugin_prose("implementer", &[plugin(false)], &config(), &grants)
+            .expect("prose renders");
+        assert_eq!(implementer, "");
+        // The same plugin with an MCP server and no knowledge grant contributes nothing.
+        let mcp = role_plugin_prose("reviewer", &[plugin(true)], &config(), &grants)
+            .expect("prose renders");
+        assert_eq!(mcp, "");
+    }
 }

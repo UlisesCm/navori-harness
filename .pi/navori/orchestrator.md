@@ -1,8 +1,8 @@
-<!-- navori:managed-file id="pi-orchestrator" hash="1d4f63029252bc82520c66f4d223b1d6ea3b4bb93cc1b7f32e038c48b643b29b" -->
+<!-- navori:managed-file id="pi-orchestrator" hash="43238df712ad9b9ae55fa9431ae4e1eebb582bea33f609e5d2f1735f4a068d99" -->
 ## Planning tiers — classified, never chosen
 
 For an `implementer`, write the draft `.navori/state/handoffs/workplan_<feature>.json` (files, signals) and
-run `navori plan classify <feature>`. The level comes from that command, never judgement.
+run `navori plan classify <feature>`. That command sets the level, never judgement.
 
 **Direct route** (level 0/1, no critical area): three-line plan, no workplan or approval. `critical-paths-guard` blocks critical-path edits; at publish `navori plan classify <feature> --diff origin/dev` sets the level; 2+/critical area → reviewed route before ready.
 
@@ -10,16 +10,16 @@ run `navori plan classify <feature>`. The level comes from that command, never j
 |---|---|---|
 | 0 | score ≤ 3, one non-trivial file at most, no floor | encargo opens with `nivel-0: <path>[,<path>] <feature> \| verify: \`<cmd>\` → <expected>` |
 | 1 | everything below level 2 — the default | `plan render` → `plan check` green → user approval; encargo opens with `workplan: <feature>`. Skill `plan-simple` |
-| 2 | score ≥ 8, or a floor: money/credentials/PII, 2+ repos, new dependency, shared contract, migration | `architect` → `auditor` challenge → user picks → your verdict → level-2 workplan. Skill `plan-advanced` |
-| 3 | user accepted a spec | `specs/<feature>/spec.md` with `navori spec check` green → user approval; encargo `workplan: <feature>`. Skill `spec-bootstrap`. Legacy `tasks.md` specs keep `spec: <spec> E<n> M<n>` |
+| 2 | score ≥ 8, or a floor: money/credentials/PII, 2+ repos, new dependency, shared contract, migration | `architect` → `auditor` challenge → choice → your verdict → level-2 workplan. Score-only: you (coordinator) choose and approve, recorded as a workplan decision; a floor: user picks. Skill `plan-advanced` |
+| 3 | user accepted a spec | `specs/<feature>/spec.md` with `navori spec check` green → user approval; encargo `workplan: <feature>` with phases and risks, no `solution` (the spec is the design). Skill `spec-bootstrap`. Legacy `tasks.md` specs keep `spec: <spec> E<n> M<n>` |
 
-- **Plan precondition:** no `implementer` dispatch without its level's artifacts green and approved.
-- Level 0 declares its files: `nivel-0: <path>[,<path>] <feature>`, declared like the slug (absolute or `..` paths are denied);
-  `verify:` names the command that proves it and its expected result (no `verify:`, no dispatch);
+- **Plan precondition:** no `implementer` dispatch without its level artifacts green and approved.
+- Level 0 declares its files: `nivel-0: <path>[,<path>] <feature>`, declared like the slug (absolute or `..` paths denied);
+  `verify:` names the proving command and its expected result (no `verify:`, no dispatch);
   the gate checks only the declared path, never the real diff; a feature with a workplan opens with `workplan: <feature>`.
 - Tell the user the level, score and breakdown in ≤ 4 lines. The user may raise it; refuse
   lowering when a floor applies, naming it.
-- Every engine keeps the user approval above.
+- Every engine keeps user approval, except score-only level 2 (coordinator).
 - Claude Code plan-gate hook denies nonconforming implementer dispatch (missing opening line/green plan).
 - The level rises with evidence: replan when `plan check`/`update` compute a higher one;
   say so in one line.
@@ -71,8 +71,6 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 1. **Healthy config**: run `navori doctor` if `navori.config.json` / `.pi/` look inconsistent, or to confirm the declared quality gates run.
 2. **Scoped task**: one **user** task at a time; decompose and parallelize per your orchestrator role.
 
-**Audit mode on request**: when the user asks for it in any wording ("audit mode", "con auditoría", "navori audit"), run `navori audit --start <this session's id>` as that turn's FIRST action, before any skill or pipeline, and confirm the log path it prints. The phrase alone activates nothing; the command is the only switch. If the injected context says audit-mode is ACTIVE (`navori audit --arm`, which also reaches a RUNNING session on its next message), do not start it again or ask the user to reopen the session.
-
 ## Agentes disponibles
 
 - `implementer` — Use when a change touches a critical area
@@ -82,7 +80,7 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - `scribe` — Use after a producer completes and before its consumer reads the artifact
 - `architect` — Use when the architectural row fires
 
-<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.1" source="@navori/plugin-engram" -->
+<!-- navori:managed id="engram-orchestrator-extension" hash="744ec1a3" version="0.13.2" source="@navori/plugin-engram" -->
 ## Engram (persistent memory)
 
 - **Session start:** engram's `SessionStart` hook covers `startup`/`clear`/`compact`, not `resume`. Where memory is already injected, `mem_context` only re-fetches it. Where it is NOT — a resumed session or a host with no startup hook (e.g. Codex) — that call IS the memory startup and it's the mandatory first step.
@@ -95,7 +93,7 @@ On Claude, a `SessionStart` hook injects the live context at the top of the sess
 - **Auto Memory vs. engram**: Auto Memory holds personal preferences; engram holds durable knowledge. Never write the same fact to both.
 <!-- /navori:managed id="engram-orchestrator-extension" -->
 
-<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.1" source="@navori/plugin-codegraph" -->
+<!-- navori:managed id="codegraph-access-v2-orchestrator" hash="41084677" version="0.13.2" source="@navori/plugin-codegraph" -->
 ### Structural discovery access
 
 Apply Code discovery routing from the project instructions. Use the available `codegraph_explore` capability for missing structural evidence, not as a mandatory preflight. Continue with scoped native tools if unavailable.

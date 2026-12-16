@@ -18,7 +18,7 @@ código; no la metas en un PR suelto.
    real en un minuto; y lo que sigue pendiente de decidir lo dice sin ambigüedad
    (`planning only — NO implementar hasta aprobación`).
 2. **Ubica en qué capa rinde más tu cambio antes de escribirlo** —
-   [`docs/EXTENDING.md`](./docs/EXTENDING.es.md). Hay cinco destinos ordenados de más barato a más
+   [`docs/EXTENDING.md`](./docs/EXTENDING.es.md). Hay ocho destinos ordenados de más barato a más
    caro, y el más barato suele ser el más efectivo: si el tema ya lo cubre una skill, sumar ahí
    (user-section o `injectInto`) llega más rápido y con la autoridad ya establecida. Ese doc trae
    además las cuatro preguntas que hacen fuerte a una propuesta — respóndelas y tu PR entra con
@@ -127,7 +127,7 @@ Hay dos niveles:
    `no-bare-ast-grep-ignore`) y `// any justified: <razón>` justo encima de la sentencia, que
    silencia únicamente `no-unjustified-double-cast` (`as unknown as`); **no** silencia
    `no-explicit-any` de oxlint. Cuando una línea se suprime para ambas herramientas (hoy
-   `packages/cli/src/lib/gate/run.ts` y `packages/cli/src/commands/add.ts`), lleva
+   `crates/navori-core/src/gate/run.rs`), lleva
    `// ast-grep-ignore: no-shell-exec` encima de la llamada y
    `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true` al final de su
    primera línea, más `// prettier-ignore` para que oxfmt no mueva ese comentario. Conserva ambos
@@ -146,7 +146,7 @@ Hay dos niveles:
 2. **Si tocaste cualquier cosa que alimente el render**: `bun run check:render` desde la raíz. Este
    repo se auto-hospeda —`.claude/` y `CLAUDE.md` son salida de `navori render`—, así que el PR
    debe incluir el re-render del espejo (`bun run render:apply` desde la raíz, que es exactamente
-   `bun run --filter navori build && node packages/cli/dist/index.js render --apply`) o el
+   `cargo build -p navori-cli --locked && target/debug/navori-rust render --apply`) o el
    job `quality` queda en rojo (#421). **El build de esa cadena NO es opcional**: sin él el
    render compara contra los assets del último build, no contra tu árbol de trabajo — te dice
    `unchanged` y un `--apply` llega a *revertir* el espejo. Por eso existe el alias: para que no
@@ -163,9 +163,9 @@ Hay dos niveles:
      `chore(release)` NO es una excepción; ver "Releases" en el `README.md`.
    - **el `navori.config.json`** de este repo, que define qué se renderiza.
 
-   El check rebuildea antes de renderizar a propósito: `dist/assets/` es una copia del core y de
-   los plugins hecha en build, y renderizar con un `dist` viejo compara contra los assets
-   anteriores y pasa en silencio.
+   Render lee los assets del core y de los plugins embebidos en el binario de Rust: `crates/navori-core/build.rs`
+   embebe `packages/core/core-assets/` y `packages/plugins/*/`. Un binario viejo renderiza los assets anteriores
+   y puede pasar en silencio, así que recompílalo antes (`bun run render:apply` compila y renderiza).
 
    Dos reglas que solo se descubren cuando ya te mordieron (#435):
 
@@ -182,8 +182,8 @@ Hay dos niveles:
      el modelo de marcadores.
 3. **Si el paso 2 aplicó, el golden snapshot del árbol renderizado también se mueve**:
    regenéralo con `cd packages/cli && bun run test:golden` (~1 s) y **lee el diff** antes de
-   commitearlo. Son cinco fixtures, uno por engine, en
-   `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`; existen porque los ~11 tests de
+   commitearlo. Son ocho fixtures en
+   `packages/cli/src/engines/__tests__/__golden__/` (`agents-md`, `claude-agents-md`, `claude-pi-agents-md`, `claude`, `codex`, `copilot`, `cursor`, `pi`; cada uno `<name>.snap`); existen porque los ~11 tests de
    wiring apuntan a tokens sueltos y nadie ve el output completo (#394). Un cambio que no sepas
    explicar en ese diff es el hallazgo, no ruido a aplanar con `-u`.
 
@@ -242,10 +242,7 @@ o `packages/plugins/*/` es la fuente del harness renderizado, así que dispara l
   `.claude/hooks` y `.pi/navori/hooks`, su cabecera firmada `navori:native-hook` y los hashes de
   `crates/ported.json` se regeneran con `bun run rust:hooks-sync`, nunca a mano. Después de un merge
   o de un conflicto en esos archivos, sigue la skill `rebase-rerender`.
-- **`packages/cli/src` está congelado:** es el CLI de TypeScript que se publica como `navori-legacy`
-  para la delegación permanente y la transitoria y las plataformas sin binario. El corte de 0.13 lo
-  conserva (spec 0062 T10, opción C); el borrado de sus fuentes, salvo las suites de artefacto,
-  queda para un PR posterior.
+- **`packages/cli/src` está congelado:** ya no se publica como `navori-legacy`. Queda como fuente de referencia del oráculo (`packaging/legacy.json`) y para las suites de artefacto; las plataformas sin binario reciben un error del lanzador. El borrado de sus fuentes, salvo las suites de artefacto, queda para un PR posterior (spec 0062 T10, opción C).
 - **Historial:** `crates/ported-history.jsonl` es de solo agregar (`rust-manifest-check.mjs`): una
   línea equivocada no se edita; la corrección queda en una línea posterior o en la spec.
 
@@ -272,48 +269,48 @@ Dos trampas (#1950):
 
 Estas notas vienen de la convivencia en `migration/rust` ([spec 0057](specs/0057-migracion-rust/requirements.md)).
 Desde el corte (spec 0062 T10) `dev` trae el workspace de Rust y no hay una rama de migración
-aparte; lo que dicen sobre delegación, comandos nativos y hooks sigue describiendo el binario.
+aparte; lo que dicen sobre comandos nativos y hooks describe el binario, y ningún comando delega ya en el CLI TS.
 
 - **Instalar desde el checkout:** `cargo install --path crates/navori-cli --locked` instala
   `navori-rust`, el binario que busca el prólogo de los hooks; `navori-rust --version` reporta la
   versión del workspace de `Cargo.toml`.
-- **Delegación:** un subcomando que no está en `crates/ported.json` va al CLI TS (`NAVORI_TS_CLI`,
-  luego `packages/cli/dist` de este checkout, luego `navori` en `PATH`). Corre antes `bun run build`.
+- **Delegación:** ninguna donde hay binario instalado. Un caso que el binario no modela se detiene con
+  salida 69 y un mensaje que nombra el comando y su causa (`Nothing was written`), o con salida 72 si pudo
+  haber escrito algo. `NAVORI_TS_CLI` se ignora sin aviso.
 - **Comandos nativos:** `render` corre nativo en una raíz sin workspaces cuyos `engines` son un
   subconjunto no vacío de `claude`, `codex`, `agents-md`, `cursor`, `copilot` y `pi`, con
   `--cwd`, `--dry-run`, `--json`, `--apply` y `--force`, y solo sin color (stdout que no es TTY, sin
-  `FORCE_COLOR` y `CI` solo con `NO_COLOR`); lo demás se delega antes de imprimir. Con Codex o Pi
-  también se delegan `project.localSkills`, un plugin que declara `hooks` y un script de plugin en
+  `FORCE_COLOR` y `CI` solo con `NO_COLOR`); lo demás se detiene con salida 69 antes de imprimir. Con Codex o Pi
+  también salen con 69 `project.localSkills`, un plugin que declara `hooks` y un script de plugin en
   disco que navori no posee intacto. Un apply
-  también se delega cuando `~/.navori/registry.json` lista el repo con otro nombre. Su línea de
+  también sale con 69 cuando `~/.navori/registry.json` lista el repo con otro nombre. Su línea de
   procedencia dice `core: (embedded)` y los comandos nativos omiten el aviso de actualización
   hasta la spec 0060.
 - **`adopt`** es nativo con `--apply` y `--cwd` (una ruta posicional, config válida o ninguna,
   raíz de backups usable y sin color).
 - **`sync`** es nativo solo cuando no puede preguntar: con uno de `--apply`, `--yes`, `--dry-run`,
   `--json`, `--accept-new`, `--keep-mine` o `--accept-new-files` (el `requires` de la entrada).
-  `--interactive` y `--workspace` se delegan, y también `--accept-new-files --apply` cuando acepta
+  `--interactive` y `--workspace` salen con 69, y también `--accept-new-files --apply` cuando acepta
   un archivo de un engine de prosa (el TS lanza ahí). **`remove <plugin>`** es nativo solo con
   `--yes`. Los dos cubren los mismos engines que `render`.
 - **Hooks nativos:** un hook de `ported.json` corre nativo solo donde `navori-rust` está en `PATH`;
   si no, corre el shell renderizado. `NAVORI_HOOK_IMPL=shell` fuerza el shell y
-  `NAVORI_HOOK_IMPL=rust` fuerza la evaluación nativa, que falla en vez de diferir. Las
-  observaciones de sombra quedan en `.navori/state/rust-shadow/` (`navori tools rust-shadow report`).
-  Cada llamada guarda un `begin` y un `complete` con banderas de comparación; solo en una
-  divergencia se agregan `shellCode`/`nativeCode`. El payload, stdout y stderr del hook nunca se
-  guardan, así que el journal no basta para diagnosticar una divergencia real: el replay y el fuzz
-  son sintéticos, y para reproducirla hay que capturar el payload a mano, fuera del journal. Si el
-  reporte muestra `legacyPayloadRows` > 0, borra los journals viejos que aún traen payload con
-  `rm <checkout>/.navori/state/rust-shadow/*.jsonl`. Eso borra también la evidencia de sombra
-  acumulada (readiness) y reinicia la ventana de observación de D9.
-- **Regenerar el asset de la extensión Pi:** `navori-rust` escribe `.pi/extensions/navori.ts` desde
-  `crates/navori-core/assets/pi/extension.ts.in`, derivado del CLI TS compilado. Cuando cambia la
-  extensión Pi del TS (`packages/cli/src/engines/pi/`, también al integrar `dev`), corre
-  `bun run build && node scripts/js/gen-pi-extension-asset.mjs` y commitea el asset junto al cambio.
-  El job `oracle` corre `--check` y falla si quedó viejo.
+  `NAVORI_HOOK_IMPL=rust` fuerza la evaluación nativa, que falla en vez de diferir. El
+  journal de sombra ya no existe: `tools rust-shadow` y `.navori/state/rust-shadow/` se eliminaron. Solo
+  `autonomy-guard` sigue en `shadow`, donde decide el cuerpo shell y no se registra nada. Los hooks fallan
+  cerrados: un caso no modelado o un fallo del hook pregunta solo en Claude Code con los modos `default`,
+  `acceptEdits` y `auto`, y en otro caso bloquea con salida 2 (salida 1 en hooks informativos).
+- **Fuente de la extensión Pi:** `navori-rust` escribe `.pi/extensions/navori.ts` desde
+  `crates/navori-core/assets/pi/extension.ts.in`, que se edita a mano; no hay generador. Su sintaxis la comprueba
+  `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 - **Checks:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `bun run oracle:rust`, `node scripts/js/gen-pi-extension-asset.mjs
-  --check` y `node scripts/js/rust-manifest-check.mjs`.
+  `cargo test --workspace`, `bun run oracle:rust` y `node scripts/js/rust-manifest-check.mjs`.
+- **Guardas de release:** `node scripts/js/dist-assemble.mjs check-release` corre en el job `manifest` de
+  `.github/workflows/rust.yml` y en `.github/workflows/rust-release.yml`.
+- **`retired[]` en `scripts/js/test-preservation.config.json`:** cada entrada nombra un test `rust`, que
+  `rustTestExists` en `scripts/js/check-test-preservation.mjs` verifica que exista, o marca `noRust` cuando no
+  aplica un reemplazo en Rust. `crates/navori-core/examples/hook_assets.rs` respalda `scripts/js/hook-assets.mjs`;
+  se ejecuta con `cargo run -p navori-core --example hook_assets` o apuntando `NAVORI_HOOK_ASSETS_BIN` a un binario compilado.
 
 ## Sesiones en paralelo
 
@@ -328,13 +325,10 @@ cd .claude/worktrees/<name> && bun install && claude   # o: pi
 ```
 
 - El checkout principal es para revisar y mergear, no para una sesión de trabajo.
-- El `navori` global está enlazado al `packages/cli/dist` del checkout principal, así que todos los
-  worktrees corren ese build. Después de cada pull de `dev` ahí, reconstrúyelo:
-  `bun run --filter navori build`.
 - Renderiza desde un worktree con el CLI compilado de ese mismo worktree, nunca con el `navori` global: el
   global renderiza los assets del checkout principal encima de los de la rama. `bun run render:apply` en la
-  raíz del worktree compila el CLI de ese worktree y renderiza con él; después de ese build, corre cualquier
-  otro comando como `node packages/cli/dist/index.js <comando>`.
+  raíz del worktree compila el binario de Rust de ese worktree y renderiza con él; después de ese build, corre
+  cualquier otro comando como `target/debug/navori-rust <comando>`.
 - `worktree-reclaim` borra un worktree cuando está limpio, empujado y con su PR mergeada; la siguiente tarea
   empieza en uno nuevo. Lo propio de Pi: [docs/pi.es.md](docs/pi.es.md#sesiones-en-paralelo).
 
@@ -421,5 +415,5 @@ Así, un parcial nuevo sin test de comportamiento hace fallar la suite; no pasa 
 
 - Commits: Conventional, español neutro, atómicos (`feat|fix|chore|docs(scope): mensaje`).
 - Cada ticket en branch nueva, creada desde `dev`, con PR hacia `dev` (en CI corre el job requerido
-  `checks`, con el gate de Rust y los checks baratos, más los jobs `asset-suites` y `node-floor`). `dev` entra a `main` por PR con merge commit, no squash, y ese PR debe pasar el gate completo.
+  `checks`, con el gate de Rust y los checks baratos, más el job `asset-suites`). `dev` entra a `main` por PR con merge commit, no squash, y ese PR debe pasar el gate completo.
 - No commitees el harness local (`CLAUDE.md`, `.claude/`) de un repo `/bonum`.

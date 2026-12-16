@@ -1,4 +1,9 @@
 //! `NAVORI_TEST_HOOK_PROBE_EXTRA_MS` widens the host-fact probe deadline, and only widens it (#1901).
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 use navori_cli::hook_facts::{PROBE_EXTRA_MS_VAR, collect};
 use navori_hooks::hooks::subagent_no_background::prepare::{Limits, Request};
 use navori_hooks::runner::Engine;

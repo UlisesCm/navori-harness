@@ -19,6 +19,7 @@ use crate::render::block_plan::{UpdateAvailable, classify_version_drift};
 use crate::render::collect::{PendingWrite, RepoView, SkippedFile, read_if_exists};
 use crate::render::context::Lang;
 use crate::render::frontmatter::strip_frontmatter;
+use crate::render::harness_files::claude_skill_dest;
 use crate::render::interpolate::{InterpolateOptions, interpolate};
 use crate::render::plan::{CORE_SOURCE_ID, condition_orchestration};
 use crate::render::plugins::{
@@ -201,6 +202,44 @@ pub struct SubBlockCtx<'a> {
     pub ambient_floor: Option<&'a str>,
 }
 
+/// What a workspace render changes about the sub-block steps (`trimmedHarness`, `omittedSkills`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SubBlockTrim<'a> {
+    /// The harness is trimmed: an absent target lives at the root, so it is no finding (#676).
+    pub trimmed: bool,
+    /// Skills this render does not write: a sub-block aimed at one is the root's (0043 R13).
+    pub omitted: Option<&'a std::collections::BTreeSet<String>>,
+}
+
+/// `composeSubBlock`: `existing` with the plugin skill's sub-block injected, plus the marker
+/// `source`. The `navori:if` markers resolve for engine "claude"; a skill without markers comes
+/// out byte-identical. An unbalanced marker throws in the TS.
+///
+/// # Errors
+/// [`SubBlocksDelegate`] where the TS throws.
+pub fn compose_sub_block(
+    config: &JsValue,
+    ambient_floor: Option<&str>,
+    existing: &str,
+    plugin: &LoadedPlugin,
+    skill: &PluginSkill,
+    target: &str,
+) -> Result<(InjectResult, String, String), SubBlocksDelegate> {
+    let resolved = condition_orchestration(
+        strip_frontmatter(plugin_text(plugin, &skill.path)?),
+        config,
+        "claude",
+    )
+    .map_err(|_| SubBlocksDelegate)?;
+    let body = interpolate(&resolved, config, &InterpolateOptions::default());
+    let source = format!("@navori/plugin-{}", plugin.manifest_id());
+    let result = inject(existing, &skill.id, &body, &source, false, ambient_floor);
+    let final_content =
+        with_agent_mcp_tools(&result.output, plugin, target, skill.mcp_tools.as_deref())
+            .ok_or(SubBlocksDelegate)?;
+    Ok((result, final_content, source))
+}
+
 /// Step 8 for one `injectInto` skill (`applySubBlockInject`, full harness scope).
 ///
 /// # Errors
@@ -212,39 +251,50 @@ pub fn apply_sub_block_inject(
     pending: &mut Vec<PendingWrite>,
     out: &mut SubBlocks,
 ) -> Result<(), SubBlocksDelegate> {
+    apply_sub_block_inject_scoped(ctx, plugin, skill, pending, out, SubBlockTrim::default())
+}
+
+/// [`apply_sub_block_inject`] under a workspace scope.
+///
+/// # Errors
+/// [`SubBlocksDelegate`] where the TS throws or the path is not modeled.
+pub fn apply_sub_block_inject_scoped(
+    ctx: &SubBlockCtx<'_>,
+    plugin: &LoadedPlugin,
+    skill: &PluginSkill,
+    pending: &mut Vec<PendingWrite>,
+    out: &mut SubBlocks,
+    trim: SubBlockTrim<'_>,
+) -> Result<(), SubBlocksDelegate> {
     let Some(target) = skill.inject_into.as_deref() else {
         return Ok(());
     };
     check_target(target)?;
+    // Spec 0043 R13: the target skill is the root's, which injects the sub-block there.
+    if trim
+        .omitted
+        .is_some_and(|ids| ids.iter().any(|id| claude_skill_dest(id) == target))
+    {
+        return Ok(());
+    }
     let plugin_id = plugin.manifest_id();
     let at = current(ctx.view, pending, target)?;
     let Some(existing) = at.content(pending) else {
-        out.warnings.push(i18n::plugin_skill_not_injected(
-            ctx.lang, &skill.id, &plugin_id, target,
-        ));
+        if !trim.trimmed {
+            out.warnings.push(i18n::plugin_skill_not_injected(
+                ctx.lang, &skill.id, &plugin_id, target,
+            ));
+        }
         return Ok(());
     };
-    // `navori:if` markers resolve for engine "claude", as `composeSubBlock` does; a skill without
-    // markers comes out byte-identical. An unbalanced marker throws in the TS.
-    let resolved = condition_orchestration(
-        strip_frontmatter(plugin_text(plugin, &skill.path)?),
+    let (result, final_content, source) = compose_sub_block(
         ctx.config,
-        "claude",
-    )
-    .map_err(|_| SubBlocksDelegate)?;
-    let body = interpolate(&resolved, ctx.config, &InterpolateOptions::default());
-    let source = format!("@navori/plugin-{plugin_id}");
-    let result = inject(
-        existing,
-        &skill.id,
-        &body,
-        &source,
-        false,
         ctx.ambient_floor,
-    );
-    let final_content =
-        with_agent_mcp_tools(&result.output, plugin, target, skill.mcp_tools.as_deref())
-            .ok_or(SubBlocksDelegate)?;
+        existing,
+        plugin,
+        skill,
+        target,
+    )?;
     classify_version_drift(
         &result.details,
         &skill.id,
@@ -486,6 +536,20 @@ pub fn apply_sub_blocks(
     disabled: &[LoadedPlugin],
     pending: &mut Vec<PendingWrite>,
 ) -> Result<SubBlocks, SubBlocksDelegate> {
+    apply_sub_blocks_scoped(ctx, enabled, disabled, pending, SubBlockTrim::default())
+}
+
+/// [`apply_sub_blocks`] under a workspace scope.
+///
+/// # Errors
+/// [`SubBlocksDelegate`] where the TS throws or the paths are not modeled.
+pub fn apply_sub_blocks_scoped(
+    ctx: &SubBlockCtx<'_>,
+    enabled: &[LoadedPlugin],
+    disabled: &[LoadedPlugin],
+    pending: &mut Vec<PendingWrite>,
+    trim: SubBlockTrim<'_>,
+) -> Result<SubBlocks, SubBlocksDelegate> {
     let mut out = SubBlocks::default();
     for plugin in enabled {
         for skill in plugin
@@ -494,7 +558,7 @@ pub fn apply_sub_blocks(
             .filter(|s| s.inject_into.is_some())
         {
             out.inspected += 1;
-            apply_sub_block_inject(ctx, plugin, skill, pending, &mut out)?;
+            apply_sub_block_inject_scoped(ctx, plugin, skill, pending, &mut out, trim)?;
         }
     }
     for plugin in enabled {

@@ -18,7 +18,7 @@ Run `bun install` from the repository root. The root `package.json` declares `"t
 
 There are two levels:
 
-- **Fast** — the versioned pre-commit hook (`bun hooks:install`) runs `bun check:fast` (dependency sync, format, jscpd, ast-grep), without tests. `qualityGate.fast` is `bun run check:fast`, so the agents' commit hook (`quality-gate-pre-commit.sh`, a PreToolUse hook on `git commit`) runs the same chain as the versioned pre-commit hook. CI runs format, jscpd and ast-grep inside the required `checks` job.
+- **Fast** — the versioned pre-commit hook (`bun hooks:install`) runs `bun check:fast` (dependency sync, format, jscpd, ast-grep, and `check:consistency`: the divergence registry and the one oracle test that every ported command has a case per applicable fixture, under two seconds, no cargo). `qualityGate.fast` is `bun run check:fast`, so the agents' commit hook (`quality-gate-pre-commit.sh`, a PreToolUse hook on `git commit`) runs the same chain as the versioned pre-commit hook. CI runs format, jscpd and ast-grep inside the required `checks` job.
 - **Full** — `bun check`, described below. Since the 0.13 cutover (spec 0062 T10) it starts with `check:post-cutover` (cargo fmt, clippy and test of the workspace, the hook oracle and the artifact suites) and ends with `test:assets` (the asset, docs, shell-hook and tooling suites of `scripts/js/asset-suites.mjs`); in CI the required `checks` job runs `check:post-cutover` and the cheap checks, and the separate `asset-suites` job runs the asset suites. The frozen TS suite (`test:coverage`) is no longer part of the gate: the bullets about it below apply only when you run it by hand.
 
 1. **Run `bun check` from the monorepo root.** It is an alias for `qualityGate.full` in `navori.config.json`, the **only place** where the gate is defined. The managed blocks in `CLAUDE.md` and the PR gate of the `publish` skill are generated from that configuration. Do not copy the gate into this or any other file: duplicate definitions drift out of sync. That has already happened (`repo-config-gate.test.ts` exists for this reason; see the end of this section).
@@ -36,28 +36,28 @@ There are two levels:
 
    **Local prechecks: oxlint + jscpd 5.4.0 + ast-grep 0.45.3**; the latter two are root devDependencies pinned to exact versions. `check:dup` scans the entire repo against the versioned `.jscpd-baseline.json`. It is silent on success; on failure, it reruns in verbose mode and marks new findings as `[NEW]`. `check:dup:baseline` runs `jscpd --update-baseline`. `check:ast` runs `ast-grep test --skip-snapshot-tests && ast-grep scan` (rules in `ast-grep/rules`, tests in `ast-grep/rule-tests`, config in `sgconfig.yml`). A missing tool is an error; it is never skipped. The scripts call `./node_modules/.bin/jscpd` and `./node_modules/.bin/ast-grep` explicitly, so they fail without `bun install` even if global binaries are available. `report/` (jscpd's JSON reporter output) is in `.gitignore`.
 
-   The order of `qualityGate.full` (`bun check`) is: check:post-cutover, check:deps, format:check, check:dup, check:ast, check:links, check:render, check:assets, check:doc-budgets, check:blame-ignore, check:tests-preserved, typecheck, test:assets. `check:scoped` is the static checks plus typecheck, without check:post-cutover, check:tests-preserved and test:assets; `check:fast` (pre-commit) runs check:deps, format:check, check:dup, check:ast.
+   The order of `qualityGate.full` (`bun check`) is: check:post-cutover, check:deps, format:check, check:dup, check:ast, check:links, check:render, check:assets, check:doc-budgets, check:blame-ignore, check:tests-preserved, typecheck, test:assets. `check:scoped` is the static checks plus typecheck, without check:post-cutover, check:tests-preserved and test:assets; `check:fast` (pre-commit) runs check:deps, format:check, check:dup, check:ast, check:consistency.
 
    **Duplication baseline.** It has 22 fingerprints, and a test caps it with `DUP_BASELINE_CEILING = 22`. Regenerate it (`bun run check:dup:baseline`) only when a formatting change or jscpd upgrade moves an existing clone, and justify the change in the PR. When removing a clone, regenerate the baseline and lower the ceiling (ratchet). Tests are scanned too.
 
-   **Suppressions.** The only allowed forms are `// ast-grep-ignore: <rule-id>` (an ignore without an ID fails `no-bare-ast-grep-ignore`) and `// any justified: <razón>` immediately above the statement; the latter suppresses only `no-unjustified-double-cast` (`as unknown as`), **not** oxlint's `no-explicit-any`. When a line is suppressed for both tools (currently in `packages/cli/src/lib/gate/run.ts` and `packages/cli/src/commands/add.ts`), put `// ast-grep-ignore: no-shell-exec` above the call and `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true` at the end of its first line, plus `// prettier-ignore` so oxfmt does not move that comment. Keep both comments: the `semgrep` job on `main` still reads `nosemgrep`. ast-grep rules: no-shell-exec, no-unjustified-double-cast, no-explicit-any (in directories oxlint does not lint: `apps/website/src`, `scripts`, `packages/core`, `packages/plugins`, `.pi/extensions`), no-bare-ast-grep-ignore, no-bash-eval. Known gaps: ast-grep does not cover `.astro`, `.mjs`, `.py`, or almost all `.sh` files (except no-bash-eval); semgrep covers them only on `main`.
+   **Suppressions.** The only allowed forms are `// ast-grep-ignore: <rule-id>` (an ignore without an ID fails `no-bare-ast-grep-ignore`) and `// any justified: <razón>` immediately above the statement; the latter suppresses only `no-unjustified-double-cast` (`as unknown as`), **not** oxlint's `no-explicit-any`. When a line is suppressed for both tools (currently in `crates/navori-core/src/gate/run.rs`), put `// ast-grep-ignore: no-shell-exec` above the call and `// nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true` at the end of its first line, plus `// prettier-ignore` so oxfmt does not move that comment. Keep both comments: the `semgrep` job on `main` still reads `nosemgrep`. ast-grep rules: no-shell-exec, no-unjustified-double-cast, no-explicit-any (in directories oxlint does not lint: `apps/website/src`, `scripts`, `packages/core`, `packages/plugins`, `.pi/extensions`), no-bare-ast-grep-ignore, no-bash-eval. Known gaps: ast-grep does not cover `.astro`, `.mjs`, `.py`, or almost all `.sh` files (except no-bash-eval); semgrep covers them only on `main`.
 
    **CI and semgrep.** The `quality` job (`main`) and `fast` job (`dev`) run `check:dup` and `check:ast`. The `semgrep` job runs only on `main` (pushes and PRs to `main`): it uses the official Docker image pinned by digest, `p/default`, a diff scan with `--baseline-commit` and `--error` (which blocks only new findings), and uploads SARIF to code scanning. All workflow actions are pinned to SHAs, as required by a test. This repo no longer uses navori's jscpd/semgrep plugins; the product still distributes them.
 
-2. **If you changed anything that feeds rendering**, run `bun run check:render` from the root. This repo is self-hosted: `.claude/` and `CLAUDE.md` are output from `navori render`, so the PR must include a mirror re-render (`bun run render:apply` from the root, exactly `bun run --filter navori build && node packages/cli/dist/index.js render --apply`) or the `quality` job will fail (#421). **The build in that chain is not optional.** Without it, rendering compares against assets from the last build instead of your working tree; it reports `unchanged`, and `--apply` can revert the mirror. The alias prevents running only part of the sequence. Any of these four changes requires a re-render:
+2. **If you changed anything that feeds rendering**, run `bun run check:render` from the root. This repo is self-hosted: `.claude/` and `CLAUDE.md` are output from `navori render`, so the PR must include a mirror re-render (`bun run render:apply` from the root, exactly `cargo build -p navori-cli --locked && target/debug/navori-rust render --apply`) or the `quality` job will fail (#421). **The build in that chain is not optional.** Without it, rendering compares against assets from the last build instead of your working tree; it reports `unchanged`, and `--apply` can revert the mirror. The alias prevents running only part of the sequence. Any of these four changes requires a re-render:
    - **Core assets**: `packages/core/core-assets/**`.
    - **Plugin assets**: `packages/plugins/*/{managed,scripts,skills,hooks}/**` and the `plugin.json` that declares them. The build packages them just like core assets (`packages/cli/scripts/copy-assets.mjs`), and they render blocks in `CLAUDE.md` and files under `.claude/`. **This is how #429 slipped through**: it changed a plugin asset, not a core asset, and the mirror was out of date for a day.
    - **A version bump in `packages/cli/package.json`**: each managed-block marker stamps `readCliVersion()`, so a version bump makes the **entire** mirror stale. In the measured 0.6.0 → 0.6.1 change, **30 files** were `updated`, including 16 `CLAUDE.md` blocks. A `chore(release)` commit is **not** an exception; see "Releases" in `README.md`.
    - **This repo's `navori.config.json`**, which defines what gets rendered.
 
-   The check rebuilds before rendering on purpose: `dist/assets/` is a build-time copy of core and plugin assets. Rendering with an old `dist` compares against the previous assets and can pass silently.
+   Render reads the core and plugin assets embedded in the Rust binary: `crates/navori-core/build.rs` embeds `packages/core/core-assets/` and `packages/plugins/*/`. A stale binary renders the old assets and can pass silently, so rebuild it first (`bun run render:apply` builds and renders).
 
    Two rules tend to become clear only after they have caused trouble (#435):
 
    - **A re-render becomes stale when the base moves.** After any rebase or merge of `dev`, run `bun run render:apply` again. Your mirror was generated from the earlier assets; if another asset PR landed in the meantime, your mirror is already stale. This happened three times in a row while #421 was being built.
    - **Never resolve a conflict inside a managed block by hand.** Take the version from the base and regenerate with `bun run render:apply`. Each block has a `hash` of its own content. Editing it by hand marks it as *user-modified*, so `render --apply` **stops overwriting it** and reports `user-modified-skipped`; that drift can then only be fixed with `navori sync`. This is an easy trap: when Git reports a conflict, the instinct is to edit it, but here that turns a one-command fix into a need to understand the marker model.
 
-3. **If step 2 applied changes, the golden snapshot of the rendered tree changes too.** Regenerate it with `cd packages/cli && bun run test:golden` (~1 s) and **read the diff** before committing it. There are five fixtures, one per engine, at `packages/cli/src/engines/__tests__/__golden__/<engine>.snap`. They exist because the roughly 11 wiring tests check individual tokens, so no one sees the full output (#394). If you cannot explain a change in that diff, investigate it; do not flatten it away with `-u` as noise.
+3. **If step 2 applied changes, the golden snapshot of the rendered tree changes too.** Regenerate it with `cd packages/cli && bun run test:golden` (~1 s) and **read the diff** before committing it. There are eight fixtures, at `packages/cli/src/engines/__tests__/__golden__/` (`agents-md`, `claude-agents-md`, `claude-pi-agents-md`, `claude`, `codex`, `copilot`, `cursor`, `pi`; each `<name>.snap`). They exist because the roughly 11 wiring tests check individual tokens, so no one sees the full output (#394). If you cannot explain a change in that diff, investigate it; do not flatten it away with `-u` as noise.
 
    One step-2 trigger does **not** affect the golden snapshot: a version bump. The snapshot normalizes the marker's `version=` and `hash=`, so a version bump changes 30 mirror files and **zero** golden lines. This is intentional: without that normalization, every release would invalidate the snapshot and it would stop providing useful signal.
 
@@ -104,10 +104,7 @@ For **doc-only** changes (.md), `bun run format:check` and `bun run check:links`
   and `.pi/navori/hooks`, their signed `navori:native-hook` header and the hashes in
   `crates/ported.json` are regenerated with `bun run rust:hooks-sync`, never by hand. After a merge
   or a conflict in those files, follow the `rebase-rerender` skill.
-- **`packages/cli/src` is frozen:** it is the TypeScript CLI that ships as `navori-legacy` for the
-  permanent and the transitional delegation and for platforms without a binary. The 0.13 cutover
-  keeps it (spec 0062 T10, option C); deleting its sources, except the artifact suites, is deferred
-  to a later PR.
+- **`packages/cli/src` is frozen:** it no longer ships as `navori-legacy`. It stays as the oracle's reference source (`packaging/legacy.json`) and for the artifact suites; platforms without a binary get an error from the launcher. Deleting its sources, except the artifact suites, is deferred to a later PR (spec 0062 T10, option C).
 - **History:** `crates/ported-history.jsonl` is append-only (`rust-manifest-check.mjs`): a wrong line
   is not edited; a later line or the spec records the correction.
 
@@ -133,48 +130,48 @@ Two traps (#1950):
 
 These notes come from the coexistence on `migration/rust` ([spec 0057](specs/0057-migracion-rust/requirements.md)).
 Since the cutover (spec 0062 T10) `dev` carries the Rust workspace and there is no separate
-migration branch; the notes on delegation, native commands and hooks still describe the binary.
+migration branch; the notes on native commands and hooks describe the binary, and no command delegates to the TS CLI any more.
 
 - **Install from the checkout:** `cargo install --path crates/navori-cli --locked` installs
   `navori-rust`, the binary the hook prologue looks up; `navori-rust --version` reports the
   workspace version of `Cargo.toml`.
-- **Delegation:** a subcommand missing from `crates/ported.json` goes to the TS CLI (`NAVORI_TS_CLI`,
-  then this checkout's `packages/cli/dist`, then `navori` in `PATH`). Run `bun run build` first.
+- **Delegation:** none where the binary is installed. A case the binary does not model stops with exit 69
+  and a message that names the command and its cause (`Nothing was written`), or with exit 72 when it may
+  have written. `NAVORI_TS_CLI` is ignored silently.
 - **Native commands:** `render` runs natively on a root without workspaces whose `engines` are a
   non-empty subset of `claude`, `codex`, `agents-md`, `cursor`, `copilot` and `pi`, with
   `--cwd`, `--dry-run`, `--json`, `--apply` and `--force`, and only without color (a non-TTY stdout, no
-  `FORCE_COLOR`, and `CI` only with `NO_COLOR`); anything else delegates before printing. With Codex
+  `FORCE_COLOR`, and `CI` only with `NO_COLOR`); anything else stops with exit 69 before printing. With Codex
   or Pi, `project.localSkills`, a plugin that declares `hooks` and a plugin script on disk that
-  navori does not own intact also delegate. An
-  apply also delegates when `~/.navori/registry.json` lists the repo under another name. Its
+  navori does not own intact also stop with exit 69. An
+  apply also stops with exit 69 when `~/.navori/registry.json` lists the repo under another name. Its
   provenance line reads `core: (embedded)`, and native commands skip the update notice until
   spec 0060.
 - **`adopt`** is native with `--apply` and `--cwd` (a positional path, a valid config or none,
   a usable backup root, no color).
 - **`sync`** is native only when it cannot prompt: with one of `--apply`, `--yes`, `--dry-run`,
   `--json`, `--accept-new`, `--keep-mine` or `--accept-new-files` (the entry's `requires`).
-  `--interactive` and `--workspace` delegate, and so does `--accept-new-files --apply` when it
+  `--interactive` and `--workspace` stop with exit 69, and so does `--accept-new-files --apply` when it
   accepts a prose engine's file (the TS throws there). **`remove <plugin>`** is native only with
   `--yes`. Both cover the same engines as `render`.
 - **Native hooks:** a hook in `ported.json` runs natively only where `navori-rust` is in `PATH`;
   otherwise the rendered shell runs. `NAVORI_HOOK_IMPL=shell` forces the shell and
-  `NAVORI_HOOK_IMPL=rust` forces native evaluation, failing instead of deferring. Shadow
-  observations land in `.navori/state/rust-shadow/` (`navori tools rust-shadow report`).
-  Each call records a `begin` and a `complete` with comparison flags; only a divergence adds
-  `shellCode`/`nativeCode`. The hook's payload, stdout and stderr are never stored, so the journal
-  cannot diagnose a real divergence on its own: replay and fuzz are synthetic, and reproducing it
-  means capturing the payload by hand, outside the journal. If the report shows
-  `legacyPayloadRows` > 0, delete the old journals that still carry a payload with
-  `rm <checkout>/.navori/state/rust-shadow/*.jsonl`. This also deletes the accumulated shadow
-  evidence (readiness) and restarts the D9 observation window.
-- **Regenerate the Pi extension asset:** `navori-rust` writes `.pi/extensions/navori.ts` from
-  `crates/navori-core/assets/pi/extension.ts.in`, derived from the built TS CLI. When the TS Pi
-  extension changes (`packages/cli/src/engines/pi/`, also when merging `dev`), run
-  `bun run build && node scripts/js/gen-pi-extension-asset.mjs` and commit the asset with the change.
-  The `oracle` job runs `--check` and fails when it is stale.
+  `NAVORI_HOOK_IMPL=rust` forces native evaluation, failing instead of deferring. The shadow
+  journal is gone: `tools rust-shadow` and `.navori/state/rust-shadow/` no longer exist. Only
+  `autonomy-guard` still ships in shadow, where the shell body decides and nothing is recorded.
+  Hooks fail closed: an unmodeled case or a hook failure asks only in Claude Code's `default`,
+  `acceptEdits` and `auto` permission modes, and blocks with exit 2 elsewhere (exit 1 for advisory hooks).
+- **Pi extension source:** `navori-rust` writes `.pi/extensions/navori.ts` from
+  `crates/navori-core/assets/pi/extension.ts.in`, which is edited by hand; there is no generator. Its syntax is
+  checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 - **Checks:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cargo test --workspace`, `bun run oracle:rust`, `node scripts/js/gen-pi-extension-asset.mjs
-  --check` and `node scripts/js/rust-manifest-check.mjs`.
+  `cargo test --workspace`, `bun run oracle:rust` and `node scripts/js/rust-manifest-check.mjs`.
+- **Release guards:** `node scripts/js/dist-assemble.mjs check-release` runs in the `manifest` job of
+  `.github/workflows/rust.yml` and in `.github/workflows/rust-release.yml`.
+- **`retired[]` in `scripts/js/test-preservation.config.json`:** each entry names a `rust` test, which
+  `rustTestExists` in `scripts/js/check-test-preservation.mjs` verifies exists, or sets `noRust` when no Rust
+  replacement applies. `crates/navori-core/examples/hook_assets.rs` backs `scripts/js/hook-assets.mjs`; run it
+  with `cargo run -p navori-core --example hook_assets` or point `NAVORI_HOOK_ASSETS_BIN` at a built binary.
 
 ## Parallel sessions
 
@@ -189,12 +186,10 @@ cd .claude/worktrees/<name> && bun install && claude   # or: pi
 ```
 
 - The main checkout is for reviewing and merging, not for a working session.
-- The global `navori` is linked to the main checkout's `packages/cli/dist`, so every worktree runs that
-  build. After each pull of `dev` there, rebuild it: `bun run --filter navori build`.
 - Render from a worktree with that worktree's own compiled CLI, never the global `navori`: the global one
   renders the main checkout's assets over the branch's. `bun run render:apply` at the worktree root builds
-  this worktree's CLI and renders with it; after that build, run any other command as
-  `node packages/cli/dist/index.js <command>`.
+  this worktree's Rust binary and renders with it; after that build, run any other command as
+  `target/debug/navori-rust <command>`.
 - `worktree-reclaim` removes a worktree once it is clean, pushed and its PR is merged; the next task starts
   in a new one. Pi specifics: [docs/pi.md](docs/pi.md#parallel-sessions).
 
@@ -245,5 +240,5 @@ So a new partial without a behavior test fails the suite; it does not pass silen
 ## Commits and PRs
 
 - Commits: Conventional, neutral Spanish, atomic (`feat|fix|chore|docs(scope): mensaje`).
-- Start each ticket on a new branch based on `dev`, and open a PR to `dev` (CI runs the required `checks` job, with the Rust gate and the cheap checks, plus the `asset-suites` and `node-floor` jobs). Merge `dev` into `main` through a PR using a merge commit, not squash; that PR must pass the full gate.
+- Start each ticket on a new branch based on `dev`, and open a PR to `dev` (CI runs the required `checks` job, with the Rust gate and the cheap checks, plus the `asset-suites` job). Merge `dev` into `main` through a PR using a merge commit, not squash; that PR must pass the full gate.
 - Do not commit the local harness (`CLAUDE.md`, `.claude/`) in a `/bonum` repo.

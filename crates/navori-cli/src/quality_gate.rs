@@ -17,7 +17,7 @@ use navori_core::gate::cache::{ProbeMode, probe_env};
 use navori_hooks::hooks::quality_gate_pre_commit::{
     self as quality_gate, Context, Gate, GateRun, Rendered, Step, after_foreign, after_gate,
 };
-use navori_hooks::runner::{self, AuditLabel, Evaluation, Failure};
+use navori_hooks::runner::{self, Evaluation, Failure};
 use navori_hooks::shell::hook_input::Host;
 use navori_hooks::shell::prepare::{self, Limits, Request};
 use navori_hooks::shell::repo::System;
@@ -26,7 +26,7 @@ use navori_hooks::shell::subcommand::{self, Call, Capture, Input};
 use crate::facts_cache::FactsCache;
 use crate::hook::{Evaluator, Invocation, Recorder, Snapshot};
 use crate::hook_facts::{collect_cached, navori_cli, shell_pwd};
-use crate::{gate_probe, journal};
+use crate::{engine_root, gate_probe};
 
 /// Variables the shell's probe unsets before running `navori gate probe --clean`.
 const PROBE_UNSET: [&str; 15] = [
@@ -248,13 +248,6 @@ fn run_foreign(
     .map_err(|error| Failure(format!("navori gate foreign failed: {error}")))
 }
 
-fn started() -> AuditLabel {
-    AuditLabel {
-        verdict: "gate-started",
-        reason: "inicio del quality gate".to_owned(),
-    }
-}
-
 /// Registry adapter for quality-gate-pre-commit.
 ///
 /// # Errors
@@ -272,7 +265,7 @@ pub fn prepare<'a>(
         source: snapshot.source,
         env: snapshot.env,
     };
-    let cache = journal::project_root(invocation.engine, &invocation.engine_root)
+    let cache = engine_root::project_root(invocation.engine, &invocation.engine_root)
         .map(FactsCache::in_project);
     let prepared = collect_cached(request, snapshot.cwd, Limits::default(), cache.as_ref())
         .map_err(|e| e.to_string())?;
@@ -326,7 +319,6 @@ pub fn prepare<'a>(
                 Step::Done(evaluation) => Ok(evaluation),
                 _ if recorder.shadow() => Err(runner::unobserved()),
                 Step::Gate(pending, run) => {
-                    recorder.record(&started());
                     let finished = run_gate(env, &script, &run)?;
                     Ok(after_gate(
                         pending,
@@ -337,7 +329,6 @@ pub fn prepare<'a>(
                     ))
                 }
                 Step::Foreign(pending, root) => {
-                    recorder.record(&started());
                     let finished = run_foreign(env, &pwd, &root)?;
                     Ok(after_foreign(
                         pending,

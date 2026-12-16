@@ -242,7 +242,7 @@ fn native_failure(engine: runner::Engine, failure: Failure) -> runner::Response 
     };
     runner::run(
         context,
-        &mut std::io::empty(),
+        &mut &br#"{"permission_mode":"default"}"#[..],
         || Ok(true),
         |_| Err(failure),
     )

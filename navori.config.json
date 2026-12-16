@@ -2,7 +2,7 @@
   "$schema": "https://ulisescm.github.io/navori-harness/schema/navori.config.v1.json",
   "name": "navori-harness",
   "version": "1.0.0",
-  "harnessVersion": "0.13.1",
+  "harnessVersion": "0.13.2",
   "engines": [
     "claude",
     "pi"
@@ -22,7 +22,14 @@
     "full": "bun run check:post-cutover && bun run check:deps && bun run format:check && bun run check:dup && bun run check:ast && bun run check:links && bun run check:render && bun run check:assets && bun run check:doc-budgets && bun run check:blame-ignore && bun run check:tests-preserved && bun run typecheck && bun run test:assets",
     "ci": {
       "workflow": ".github/workflows/ci.yml",
-      "jobs": ["checks", "node-floor", "asset-suites"],
+      "jobs": [
+        "checks",
+        "gate",
+        "rust-tests (1)",
+        "rust-tests (2)",
+        "rust-tests (3)",
+        "asset-suites"
+      ],
       "label": "full",
       "untrustedPaths": [
         ".github/**",
@@ -46,9 +53,6 @@
       "hooksCommand": "bun run hooks:replay"
     }
   },
-  "audit": {
-    "mode": "opt-in"
-  },
   "harness": {
     "scribeOwnsMarkdown": true,
     "planTiers": true,
@@ -56,8 +60,7 @@
     "sessionState": false
   },
   "hooks": {
-    "modelAdvisor": true,
-    "auditMode": true
+    "modelAdvisor": true
   },
   "models": {
     "piMap": { "sonnet": "anthropic/claude-sonnet-5-5" },

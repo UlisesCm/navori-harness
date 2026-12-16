@@ -201,7 +201,7 @@ fn decision(value: &JsValue) -> Option<String> {
 
 /// `z.string().datetime({ offset: true })`: a real calendar date-time with seconds, `Z` or
 /// `+HH:MM`; anything this rejects goes to the TS, so it may be stricter than zod.
-fn datetime_offset(text: &str) -> bool {
+pub(crate) fn datetime_offset(text: &str) -> bool {
     let b = text.as_bytes();
     if b.len() < 20 {
         return false;
@@ -945,6 +945,42 @@ pub fn acknowledge(
     }
 }
 
+/// Whether the rejection log of `feature` under `state` holds a line zod rejects (neither a
+/// rejection nor a reset record). The TS prints zod's raw issue dump for it; the gate asks this
+/// after an [`Stop::Unmodeled`] to deny with its own text (declared divergence
+/// `plan-gate-history-zod-text`) instead of stopping unmodeled. `false` where the log cannot be
+/// read exactly, or its lines fail for another reason.
+#[must_use]
+pub fn history_is_malformed(state: &str, feature: &str) -> bool {
+    let path = format!("{state}/workplan_{feature}.gate.jsonl");
+    let Ok(meta) = std::fs::metadata(&path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() > MAX_LOG_BYTES {
+        return false;
+    }
+    let Ok(content) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    if !content.is_empty() && !content.ends_with('\n') {
+        return false;
+    }
+    for line in content.split('\n') {
+        if js_trim(line).is_empty() {
+            continue;
+        }
+        if line.len() > 8192 {
+            return false;
+        }
+        match parse_json(line) {
+            Ok(value) if history_entry(&value).is_none() => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 fn status(feature: &str, status: &str, reference: Option<&str>) -> JsValue {
     let mut o = JsObject::new();
     o.insert("status", JsValue::string(status));
@@ -1220,6 +1256,147 @@ pub fn apply(fs: &mut dyn crate::fs::Fs, writes: &[Write]) -> Result<(), String>
                     .map_err(|e| node_message(&e, Syscall::Close, Path::new(path), None))?;
             }
         }
+    }
+    Ok(())
+}
+
+/// What the gate learns from the rejection history before it decides.
+#[derive(Debug)]
+pub struct GateState {
+    /// The timestamps of the rejections on record after the last reset.
+    pub active: Vec<String>,
+    /// The binding of an acknowledged escalation (two or more rejections at level 2 or 3), which
+    /// the allow must burn with [`consume_for_gate`].
+    pub binding: Option<Binding>,
+}
+
+/// `recordRejections(root, feature)` as the gate runs it outside an acknowledgement (appends the
+/// current review's rejection to `workplan_<feature>.gate.jsonl` when it is new, through `fs`),
+/// then, at level 2 or 3 with two or more rejections, `escalationBinding` and
+/// `requireAcknowledgement`: the bound acknowledgement must exist, be unconsumed and bind the same
+/// snapshot.
+///
+/// # Errors
+/// [`Stop::Message`] with the text the TS throws (an unacknowledged escalation says to escalate to
+/// the user), [`Stop::Unmodeled`] where the answer depends on something this port does not
+/// reproduce.
+pub fn gate_state(
+    fs: &mut dyn crate::fs::Fs,
+    scope: &crate::plan::gate::AckScope,
+    feature: &str,
+    opening: &str,
+    now: &str,
+) -> R<GateState> {
+    let paths = Paths {
+        cwd: scope.cwd.clone(),
+        state: scope.state.clone(),
+    };
+    let mut view = View::default();
+    let history = record_rejections(&mut view, &paths, feature, now)?;
+    apply(fs, &view.writes).map_err(|_| Stop::Unmodeled)?;
+    if history.active.len() < 2 || scope.level < 2 {
+        return Ok(GateState {
+            active: history.active,
+            binding: None,
+        });
+    }
+    let mut files = scope.files.clone();
+    files.extend(history.files.iter().cloned());
+    if files.len() > 8 || !(2..=3).contains(&scope.level) || history.hashes.len() < 2 {
+        return Err(Stop::Unmodeled);
+    }
+    let binding = Binding {
+        cwd: scope.cwd.clone(),
+        feature: feature.to_owned(),
+        level: scope.level,
+        opening: opening.to_owned(),
+        hashes: history.hashes.clone(),
+        files: files
+            .into_iter()
+            .map(|(path, content)| (path, content.map(|c| digest(&c))))
+            .collect(),
+    };
+    acknowledged_tip(&view, &binding).map_err(|stop| match stop {
+        Stop::Message(cause) => Stop::Message(format!(
+            "{cause}; escalate to the user: navori plan escalation-reset {feature} --approved-by user --reason \"<why>\", or navori plan acknowledge for one bound attempt"
+        )),
+        other => other,
+    })?;
+    Ok(GateState {
+        active: history.active,
+        binding: Some(binding),
+    })
+}
+
+/// `acknowledgedLineage(binding)` and its tip: the acknowledgement exists, is unconsumed and binds
+/// this snapshot.
+fn acknowledged_tip(view: &View, binding: &Binding) -> R<(Grant, usize)> {
+    reconcile(view, &binding.cwd, &binding.feature, &binding.hashes)?;
+    let lineage = read_lineage(view, binding)?;
+    let tip = lineage.grants.last().cloned().ok_or(Stop::Unmodeled)?;
+    if tip.consumed {
+        return message("escalation acknowledgement already consumed");
+    }
+    if tip.stored_snapshot != binding.snapshot_digest()? {
+        return message("escalation acknowledgement binding changed");
+    }
+    Ok((tip, lineage.bytes))
+}
+
+/// `consumeEscalation(binding, () => true)`: the permanent burn of an allowed, acknowledged
+/// escalation: the `.consumed` record of the base grant, or the burn of a continuation's tip.
+///
+/// # Errors
+/// [`Stop::Message`] with the text the TS throws, [`Stop::Unmodeled`] as for [`gate_state`].
+pub fn consume_for_gate(
+    fs: &mut dyn crate::fs::Fs,
+    binding: &Binding,
+    dispatch_unchanged: &dyn Fn() -> bool,
+) -> R<()> {
+    let view = View::default();
+    let (tip, lineage_bytes) = acknowledged_tip(&view, binding)?;
+    if !dispatch_unchanged() || !unchanged(&view, binding)? {
+        return message("escalation inputs changed before consumption");
+    }
+    let epoch = epoch_paths(binding)?;
+    let mkdirs = epoch.state.ensure(&view)?;
+    let write = if tip.ordinal > 0 {
+        let mut burn = JsObject::new();
+        burn.insert("version", JsValue::Number(1.0));
+        burn.insert("kind", JsValue::string("plan-continuation-burn"));
+        burn.insert("reference", JsValue::string(&tip.reference));
+        burn.insert("snapshot", JsValue::string(&tip.stored_snapshot));
+        let text = format!("{}\n", stringify(&JsValue::Object(burn))?);
+        if lineage_bytes + text.len() > LINEAGE_BYTES {
+            return message("oversized escalation lineage");
+        }
+        // `publish`: the inputs are revalidated right before the burn is published.
+        if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
+            return message("escalation inputs changed before publication");
+        }
+        Write::Create {
+            mkdirs,
+            path: burn_path(&epoch.state, &tip.reference)?,
+            text,
+        }
+    } else {
+        Write::Create {
+            mkdirs,
+            path: epoch.consumed.clone(),
+            text: format!("{}\n", binding.json()?),
+        }
+    };
+    apply(fs, std::slice::from_ref(&write)).map_err(|cause| {
+        if tip.ordinal > 0 && cause.contains("EEXIST") {
+            Stop::Message("escalation acknowledgement already consumed".to_owned())
+        } else {
+            Stop::Message(cause)
+        }
+    })?;
+    if !dispatch_unchanged() || !unchanged(&View::default(), binding)? {
+        return message(
+            "escalation inputs changed after consumption; acknowledgement remains consumed",
+        );
     }
     Ok(())
 }

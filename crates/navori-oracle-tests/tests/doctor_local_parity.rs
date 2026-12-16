@@ -68,7 +68,7 @@ static NODE: Shared = Shared::new(
      run('nameMismatch', () => d.scanNameMismatch(dir, cfg));\n\
      run('placeholder', () => det.isPlaceholderName(cfg.name));\n\
      run('hookScripts', () => d.scanClaudeHookScripts(dir, cfg));\n\
-     run('mcp', () => d.scanMcpCoherence(dir, cfg));\n\
+     run('mcp', () => d.scanMcpCoherence(dir, cfg).map(({ detail, ...issue }) => issue));\n\
      run('monorepo', () => d.scanMonorepoDrift(dir, cfg));\n\
      run('providers', () => ep.listAvailableExternalProviders(cfg, dir));\n\
      run('localSkills', () => {\n\
@@ -319,9 +319,19 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
     out.push((
         "retiredPlugins",
         scan_retired_plugin_leftovers(root, &cfg).map(|r| {
-            json!({ "declared": [], "assets": [], "references": [],
-                    "blocks": r.blocks.into_iter()
-                        .map(|b| json!({ "path": b.path, "id": b.id })).collect::<Vec<_>>() })
+            json!({
+                "declared": r.declared.into_iter()
+                    .map(|d| json!({ "id": d.id, "removedIn": d.removed_in })).collect::<Vec<_>>(),
+                "assets": r.assets.into_iter()
+                    .map(|a| json!({ "path": a.path, "reason": opt(a.reason.map(|r| r.as_str())) }))
+                    .collect::<Vec<_>>(),
+                "blocks": r.blocks.into_iter()
+                    .map(|b| json!({ "path": b.path, "id": b.id })).collect::<Vec<_>>(),
+                "references": r.references.into_iter()
+                    .map(|x| json!({ "script": x.script, "source": x.source,
+                                     "scriptMissing": x.script_missing }))
+                    .collect::<Vec<_>>(),
+            })
         }),
     ));
     out.push((
@@ -361,6 +371,10 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
             Value::Array(
                 v.into_iter()
                     .map(|i| match i {
+                        // `detail` is the runtime's own message: not contract, dropped on both sides.
+                        McpCoherenceIssue::Unparseable { plugin_id, .. } => {
+                            json!({ "kind": "unparseable", "pluginId": plugin_id })
+                        }
                         McpCoherenceIssue::MissingEntry { plugin_id } => {
                             json!({ "kind": "missing-entry", "pluginId": plugin_id })
                         }
@@ -379,7 +393,7 @@ fn rust_scans(case: &Case, root: &Path) -> Result<Vec<Scan>, String> {
     ));
     out.push((
         "monorepo",
-        scan_monorepo_drift(&cfg).map(|r| {
+        scan_monorepo_drift(root, &cfg, &[]).map(|r| {
             r.map_or(Value::Null, |m| {
                 json!({ "disabled": m.disabled, "added": m.added, "orphan": m.orphan,
                         "emptyDeclared": m.empty_declared })
@@ -683,7 +697,8 @@ fn legacy_agents_and_retired_assets() -> Result<(), String> {
     ])
 }
 
-/// `scanRetiredPluginLeftovers`: retired blocks and sub-blocks; a declared retired plugin delegates.
+/// `scanRetiredPluginLeftovers`: declared ids, scripts on disk (with the keep reason), retired
+/// blocks and sub-blocks, and the hook sources that still name a retired script.
 #[test]
 fn retired_plugins() -> Result<(), String> {
     use navori_core::render::plugins::{RETIRED_PLUGIN_BLOCKS, RETIRED_PLUGINS};
@@ -694,7 +709,7 @@ fn retired_plugins() -> Result<(), String> {
                 "retired-declared",
                 json!({ "plugins": { *plugin: { "enabled": true } } }),
             )
-            .delegates(&["retiredPlugins"]),
+            .hits(&["retiredPlugins"]),
         );
     }
     for (_, _, block_ids) in RETIRED_PLUGIN_BLOCKS {
@@ -730,11 +745,57 @@ fn retired_plugins() -> Result<(), String> {
     }
     if let Some((_, retired)) = RETIRED_PLUGINS.iter().find(|(_, r)| !r.assets.is_empty()) {
         let asset = retired.assets[0];
+        let name = asset.rsplit('/').next().unwrap_or(asset);
         cases.push(
-            case("retired-script-delegates", json!({}))
-                .delegates(&["retiredPlugins"])
+            case("retired-script-on-disk", json!({}))
+                .hits(&["retiredPlugins"])
                 .file(asset, "#!/bin/sh\n"),
         );
+        cases.push(
+            case("retired-script-codex-copy", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(format!(".codex/scripts/{name}"), "#!/bin/sh\n"),
+        );
+        // A hook source that still calls it keeps the script and is itself reported.
+        cases.push(
+            case("retired-script-referenced", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "#!/bin/sh\n")
+                .file(
+                    "package.json",
+                    json!({ "scripts": { "check": format!("sh .claude/scripts/{name}") } })
+                        .to_string(),
+                ),
+        );
+        cases.push(
+            case("retired-script-kept-by-settings", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "#!/bin/sh\n")
+                .file(
+                    ".claude/settings.local.json",
+                    format!("{{\"x\":\"{name}\"}}"),
+                ),
+        );
+        cases.push(
+            case("retired-script-edited-by-hand", json!({}))
+                .hits(&["retiredPlugins"])
+                .file(asset, "<!-- navori:managed id=\"x\" hash=\"abc\" -->\nx\n"),
+        );
+        // Declared, script already gone, a hook still calls it: the stronger wording.
+        if let Some((plugin, _)) = RETIRED_PLUGINS.iter().find(|(_, r)| !r.assets.is_empty()) {
+            cases.push(
+                case(
+                    "retired-declared-script-missing",
+                    json!({ "plugins": { *plugin: { "enabled": true } } }),
+                )
+                .hits(&["retiredPlugins"])
+                .file(
+                    "package.json",
+                    json!({ "scripts": { "check": format!("sh .claude/scripts/{name}") } })
+                        .to_string(),
+                ),
+            );
+        }
     }
     run_all(cases)
 }
@@ -812,10 +873,8 @@ fn claude_hook_scripts() -> Result<(), String> {
             ".claude/settings.local.json",
             hooks(&[".claude/hooks/l.sh"]),
         ),
-        case("hooks-unparseable-settings", json!({}))
-            .file(".claude/settings.json", "{ nope")
-            // V8's JSON.parse message / a corrupted settings file: not modelled, the CLI delegates.
-            .delegates(&["permission", "hookScripts"]),
+        // A corrupted settings file is `scanCorruptedSettings`'s report: both scans skip it.
+        case("hooks-unparseable-settings", json!({})).file(".claude/settings.json", "{ nope"),
     ])
 }
 
@@ -839,6 +898,15 @@ fn mcp_coherence() -> Result<(), String> {
                 json!({ "mcpServers": { "engram": { "command": 7 } } }).to_string(),
             )
             .delegates(&[]),
+        case("mcp-unparseable", plugins())
+            .file(".mcp.json", "{ nope")
+            .hits(&["mcp"]),
+        case("mcp-bom", plugins())
+            .file(".mcp.json", "\u{feff}{\"mcpServers\":{}}")
+            .hits(&["mcp"]),
+        case("mcp-directory", plugins())
+            .file(".mcp.json/keep", "")
+            .hits(&["mcp"]),
         case("mcp-wrong-command", plugins()).hits(&["mcp"]).file(
             ".mcp.json",
             json!({ "mcpServers": { "engram": { "command": "other" } } }).to_string(),
@@ -860,7 +928,43 @@ fn monorepo_drift() -> Result<(), String> {
             "mono-disabled-declared",
             json!({ "monorepo": { "enabled": false, "workspaces": [] } }),
         ),
-        case("mono-enabled", json!({ "monorepo": { "enabled": true } })).delegates(&["monorepo"]),
+        case(
+            "mono-enabled-empty",
+            json!({ "monorepo": { "enabled": true } }),
+        ),
+        case(
+            "mono-enabled-detected-not-declared",
+            json!({ "monorepo": { "enabled": true, "workspaces": [] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}")
+        .file("apps/api/package.json", "{}")
+        .hits(&["monorepo"]),
+        case(
+            "mono-enabled-added-and-orphan",
+            json!({ "monorepo": { "enabled": true, "workspaces": [
+                { "name": "web", "path": "apps/web" }, { "name": "old", "path": "apps/old" }] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}")
+        .file("apps/api/package.json", "{}")
+        .file("apps/docs/readme", "no package.json")
+        .hits(&["monorepo"]),
+        case(
+            "mono-enabled-in-sync",
+            json!({ "monorepo": { "enabled": true, "workspaces": [
+                { "name": "web", "path": "apps/web" }] } }),
+        )
+        .file("package.json", r#"{"workspaces":["apps/*"]}"#)
+        .file("apps/web/package.json", "{}"),
+        case(
+            "mono-enabled-pnpm-yaml",
+            json!({ "monorepo": { "enabled": true, "workspaces": [] } }),
+        )
+        .file("pnpm-workspace.yaml", "packages:\n  - 'pkgs/*'\n")
+        .file("pkgs/b/package.json", "{}")
+        .file("pkgs/a/package.json", "{}")
+        .hits(&["monorepo"]),
     ])
 }
 

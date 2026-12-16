@@ -26,7 +26,7 @@ interface ReleaseEntry {
  * 1. COUNTS. Every number in `consts.ts` `INVENTORY` is compared against the
  *    thing it counts — `index.ts` for subcommands, the asset directories for
  *    presets/agents/skills/hooks, `packages/plugins/` for plugins,
- *    `src/engines/` for engines. Marketing copy that states a number reads it
+ *    the config schema's `engines` enum for engines. Marketing copy that states a number reads it
  *    from there, so a stale number fails here instead of on the live site.
  *
  * 2. COVERAGE. The landing's lifecycle grouping must cover `commandOrder`
@@ -44,9 +44,19 @@ const releaseModule: unknown = await import(
 );
 const { RELEASES } = releaseModule as { RELEASES: readonly ReleaseEntry[] };
 
+// The command inventory is `AREAS` (scripts/js/rust-areas.mjs), not the TS registry in cli.ts.
+// Loaded by computed URL: a static import would pull the root script under this package's rootDir.
+const { AREAS } = (await import(
+  pathToFileURL(resolve(REPO_ROOT, "scripts", "js", "rust-areas.mjs")).href
+)) as {
+  AREAS: Record<string, { commands: string[] }>;
+};
+const areaCommands: string[] = Object.values(AREAS).flatMap((area) => area.commands);
+
 const P = {
-  index: resolve(REPO_ROOT, "packages", "cli", "src", "cli.ts"),
-  engines: resolve(REPO_ROOT, "packages", "cli", "src", "engines"),
+  // The engine ids the published config schema accepts (`engines.items.enum`), kept in parity
+  // with the Rust config model by crates/navori-core/tests/schema_json_parity.rs.
+  configSchema: resolve(REPO_ROOT, "apps", "website", "public", "schema", "navori.config.v1.json"),
   plugins: resolve(REPO_ROOT, "packages", "plugins"),
   presets: resolve(REPO_ROOT, "packages", "core", "core-assets", "presets"),
   agents: resolve(REPO_ROOT, "packages", "core", "core-assets", "agents"),
@@ -59,6 +69,14 @@ const P = {
   releases: resolve(REPO_ROOT, "apps", "website", "src", "content", "releases.ts"),
   cliPackage: resolve(REPO_ROOT, "packages", "cli", "package.json"),
 };
+
+/** Engine ids the published config schema accepts. */
+function schemaEngines(): string[] {
+  const schema = JSON.parse(readFileSync(P.configSchema, "utf8")) as {
+    properties: { engines: { items: { enum: string[] } } };
+  };
+  return schema.properties.engines.items.enum;
+}
 
 /** Directory entries that are real assets, not the JSON sidecars beside them. */
 function listAssets(dir: string, ext: string): string[] {
@@ -85,11 +103,9 @@ function captures(source: string, re: RegExp): string[] {
   return out;
 }
 
-/** Subcommand names registered in `cli.ts`'s `subCommands` block. */
+/** Subcommand names the CLI owns: the `AREAS` inventory. */
 function registeredCommands(): string[] {
-  const src = readFileSync(P.index, "utf8");
-  const block = src.slice(src.indexOf("subCommands: {"), src.indexOf("});"));
-  return captures(block, /^\s{4}(\w+):/gm).sort();
+  return [...areaCommands].sort();
 }
 
 /** `INVENTORY` as declared by the website, parsed from its literal. */
@@ -141,14 +157,10 @@ describe("landing inventory", () => {
    * failure message tells a reader to go fix.
    */
   const counts: { key: string; actual: number; source: string }[] = [
-    { key: "commands", actual: registeredCommands().length, source: "packages/cli/src/cli.ts" },
+    { key: "commands", actual: registeredCommands().length, source: "scripts/js/rust-areas.mjs" },
     { key: "presets", actual: listAssets(P.presets, "").length, source: "core-assets/presets/" },
     { key: "plugins", actual: listAssets(P.plugins, "").length, source: "packages/plugins/" },
-    {
-      key: "engines",
-      actual: listAssets(P.engines, "").filter((d) => d !== "shared" && d !== "__tests__").length,
-      source: "packages/cli/src/engines/",
-    },
+    { key: "engines", actual: schemaEngines().length, source: "navori.config.v1.json engines" },
     { key: "agents", actual: listAssets(P.agents, ".md").length, source: "core-assets/agents/" },
     {
       key: "skills",
@@ -206,9 +218,11 @@ describe("landing inventory", () => {
 
   it("lists exactly the engines that have an adapter", () => {
     const declared = [...stringList(P.consts, "ENGINE_IDS")].sort();
-    const shipped = listAssets(P.engines, "").filter((d) => d !== "shared" && d !== "__tests__");
+    const shipped = [...schemaEngines()].sort();
 
-    expect(declared, "consts.ts ENGINE_IDS must match packages/cli/src/engines/").toEqual(shipped);
+    expect(declared, "consts.ts ENGINE_IDS must match the config schema's engines").toEqual(
+      shipped,
+    );
   });
 
   it("keeps INVENTORY.commands aligned with the docs registry", () => {
@@ -216,7 +230,11 @@ describe("landing inventory", () => {
     // `commandOrder` is the website's). `command-docs-inventory.test.ts` proves
     // every registered command has a page; this proves the reverse direction,
     // so the count can't be right against one and wrong against the other.
-    expect(documentedCommands().sort()).toEqual(registeredCommands());
+    // `audit`, `ticket` and `registry` are registered but retired: each answers with a notice and has no docs page.
+    const retired = ["audit", "ticket", "registry"];
+    expect(documentedCommands().sort()).toEqual(
+      registeredCommands().filter((c) => !retired.includes(c)),
+    );
   });
   describe("release notes", () => {
     const FIX = "Edit apps/website/src/content/releases.ts";

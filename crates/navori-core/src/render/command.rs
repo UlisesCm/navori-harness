@@ -15,7 +15,9 @@
 //! one (Q11). The oracle masks the TS side of that line and of the three `--json` keys.
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use crate::contain::{self, Kind};
 
 use jiff::Zoned;
 
@@ -27,34 +29,58 @@ use crate::i18n;
 use crate::js_json::{JsObject, JsValue};
 use crate::markers::InjectStatus;
 use crate::render::block_plan::PlanOptions;
-use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine};
+use crate::render::claude::{ClaudeEnginePlan, plan_claude_engine, plan_claude_skills};
+use crate::render::claude_skill::compose_fresh_claude_skill;
 use crate::render::codex_catalog::default_codex_catalog_path;
 use crate::render::codex_engine::{
-    CodexEngineInput, CodexEnginePlan, MIN_CODEX_VERSION, codex_observed, plan_codex_engine,
+    CodexEngineInput, CodexEnginePlan, MIN_CODEX_VERSION, codex_observed_scoped,
+    plan_codex_engine_scoped,
 };
 use crate::render::codex_hooks::resolve_codex_hooks;
+use crate::render::codex_root_scope::CodexScope;
+use crate::render::codex_skills::{compose_fresh_codex_skill, plan_codex_skills};
 use crate::render::codex_trust::{default_codex_home_config_path, read_codex_trust_state};
-use crate::render::collect::{PendingWrite, RepoView, SkippedFile};
+use crate::render::collect::{DiskView, PendingWrite, RepoView, SkippedFile};
 use crate::render::context::Lang;
 use crate::render::doc_budget::{DocBudget, measure_doc_budget};
+use crate::render::harness_plan::{
+    CORE_SKILLS, PlannedUnit, WORKFLOW_SKILLS, resolve_harness_plan,
+};
 use crate::render::ignore_files::{
     IgnoreFile, plan_gitignore, plan_prettierignore, scan_orphaned_engine_outputs,
+};
+use crate::render::local_skill_pointer::{config_local_skill_ids, local_skill_source_rel};
+use crate::render::monorepo::{
+    MonorepoContext, Workspace, WorkspaceMode, build_monorepo_context,
+    effective_config_for_workspace, enabled_workspaces, workspace_harness,
 };
 use crate::render::native_hooks::embedded_native_hooks;
 use crate::render::nested_gitignore::{
     EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_DIRS, plan_nested_gitignore,
 };
-use crate::render::pi_engine::{PiEngineInput, PiEnginePlan, pi_observed, pi_seal, plan_pi_engine};
-use crate::render::plugins::load_enabled_plugins;
+use crate::render::pi_engine::{
+    PiEngineInput, PiEnginePlan, pi_observed, pi_seal, pi_symlinked_parent, plan_pi_engine,
+};
+use crate::render::plugins::{LoadedPlugin, load_enabled_plugins};
+use crate::render::presets::{AssetRoot, load_preset};
 use crate::render::prose::{
     AGENTS_MD, ProseOptions, ProsePlan, plan_agents_md_engine, plan_prose_file, prose_spec,
 };
 use crate::render::prune::{PrunePlan, plan_prune, remove_empty_dirs};
+use crate::render::removable::KeepReason;
 use crate::render::report::{
-    Clack, claude_md_section, downgrade_section, engine_files_section, lang_fallback_section,
+    Clack, claude_md_section, downgrades_section, engine_files_section, lang_fallback_section,
     status_symbol, unchanged_engine_files, written,
 };
 use crate::render::retirements::{PendingRemoval, RetiredAssetContext, retired_asset_keep_reason};
+use crate::render::trimmed::{
+    empty_dirs_to_sweep, is_trimmed_harness, plan_trimmed_workspace, present_trimmed_paths,
+};
+use crate::render::workspace_skills::{
+    DecideInput, DecisionRoot, DecisionWorkspace, HoistUnit, HoistedSkill, PlannedSkill, RootHoist,
+    SkillEngine, SkillKind, WorkspaceHarness, WorkspaceSkillDecision, WorkspaceSkillsOption, WsRef,
+    decide_workspace_skills, disk_root_authorship, disk_root_has,
+};
 
 /// What Rust prints where the TS names the `core-assets` root it read.
 pub const EMBEDDED_CORE: &str = "(embedded)";
@@ -90,12 +116,32 @@ impl RenderError {
 
 /// What a real (`--apply`) render writes through.
 pub struct Apply<'a> {
-    /// The filesystem.
-    pub fs: &'a mut dyn Fs,
+    /// The repository's filesystem: writes and removals, scoped to the repository.
+    pub(crate) repo: &'a mut dyn Fs,
+    /// The backup store's filesystem: snapshots and the purge, scoped to the store.
+    pub(crate) store: &'a mut dyn Fs,
     /// The backup store of this process.
-    pub backups: &'a mut BackupStore,
+    pub(crate) backups: &'a mut BackupStore,
     /// The current time, for backup names and the purge.
-    pub now: &'a Zoned,
+    pub(crate) now: &'a Zoned,
+}
+
+impl<'a> Apply<'a> {
+    /// What a real render writes through: `repo` for the repository, `store` for its backups.
+    /// Keeping the two apart means a repo write can never land in the store and the reverse.
+    pub fn new(
+        repo: &'a mut dyn Fs,
+        store: &'a mut dyn Fs,
+        backups: &'a mut BackupStore,
+        now: &'a Zoned,
+    ) -> Self {
+        Self {
+            repo,
+            store,
+            backups,
+            now,
+        }
+    }
 }
 
 /// What an applied render did beyond its plan.
@@ -107,8 +153,9 @@ pub struct Applied {
     pub real_writes: usize,
     /// `recordHarnessVersion`'s outcome, when something was really written.
     pub harness: Option<HarnessRecord>,
-    /// `CLAUDE.md`'s budget after the render, when it crossed from within to over.
-    pub budget_crossed: Option<DocBudget>,
+    /// The `CLAUDE.md` files (root and workspaces, relative to the root, in render order) whose
+    /// budget crossed from within to over, with the budget after the render.
+    pub budget_crossed: Vec<(String, DocBudget)>,
 }
 
 /// One reconciled ignore file (`GitignoreRenderResult`/`PrettierIgnoreResult`).
@@ -170,15 +217,21 @@ pub struct ExtraEngine {
 fn writes_and_removals<'a>(
     pending: &'a [PendingWrite],
     removals: &'a [PendingRemoval],
+    trimmed: &'a [String],
 ) -> impl Iterator<Item = (&'a str, &'static str)> {
     pending
         .iter()
         .map(|w| (w.rel_path.as_str(), w.status.as_str()))
-        .chain(
-            removals
-                .iter()
-                .map(|r| (r.rel_path.as_str(), "removed-condition-false")),
-        )
+        .chain(removals.iter().map(|r| {
+            (
+                r.rel_path.as_str(),
+                if trimmed.contains(&r.rel_path) {
+                    "removed-trimmed"
+                } else {
+                    "removed-condition-false"
+                },
+            )
+        }))
 }
 
 impl ExtraEngine {
@@ -187,10 +240,11 @@ impl ExtraEngine {
     #[must_use]
     pub fn written(&self) -> Vec<(&str, &'static str)> {
         if let Some(codex) = &self.codex {
-            return writes_and_removals(&codex.pending, &codex.removals).collect();
+            return writes_and_removals(&codex.pending, &codex.removals, &codex.trimmed_removed)
+                .collect();
         }
         if let Some(pi) = &self.pi {
-            return writes_and_removals(&pi.pending, &pi.removals)
+            return writes_and_removals(&pi.pending, &pi.removals, &[])
                 .chain(
                     pi.context
                         .iter()
@@ -220,6 +274,17 @@ impl ExtraEngine {
                 .collect();
         }
         self.plan.skipped.iter().collect()
+    }
+
+    /// `warnings`, to push onto.
+    fn warnings_mut(&mut self) -> &mut Vec<String> {
+        if let Some(codex) = &mut self.codex {
+            return &mut codex.warnings;
+        }
+        match &mut self.pi {
+            Some(pi) => &mut pi.warnings,
+            None => &mut self.plan.warnings,
+        }
     }
 
     /// `warnings`.
@@ -259,9 +324,129 @@ pub struct RenderPlan {
     pub pruned: Option<PrunePlan>,
     /// `Some` for a real render.
     pub applied: Option<Applied>,
+    /// `workspaces`: each declared workspace rendered under the root, in config order.
+    pub workspaces: Vec<WorkspacePlan>,
+    /// `orphanedWorkspaces`: declared workspaces whose directory is gone (#70), left alone.
+    pub orphaned_workspaces: Vec<String>,
+}
+
+/// One entry of `WorkspaceRenderResult`: a workspace's target under `workspaceHarness: "full"`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspacePlan {
+    /// `workspacePath`.
+    pub path: String,
+    /// `workspaceName`.
+    pub name: String,
+    /// `filePath`: the workspace's `CLAUDE.md`.
+    pub file_path: String,
+    /// The workspace's Claude engine plan.
+    pub claude: Option<ClaudeEnginePlan>,
+    /// The workspace's other engines.
+    pub extra_engines: Vec<ExtraEngine>,
+    /// The Claude commit's backup.
+    pub backup_path: Option<String>,
+    /// `trimmed`: files `workspaceHarness: "minimal"` or `"root"` no longer writes here, removed (or to be).
+    pub trimmed: Vec<String>,
+    /// `trimmedKept`: files in the trimmed paths that navori did not write, then the engine's
+    /// kept skill copies.
+    pub trimmed_kept: Vec<(String, KeepReason)>,
+}
+
+/// A declared workspace planned before the first write.
+struct PlannedWorkspace {
+    workspace: Workspace,
+    cwd: PathBuf,
+    context: MonorepoContext,
+    config: Config,
+    target: TargetPlan,
+}
+
+/// Every write and every hard removal one target's engines commit, in `base` (the repository root
+/// or a workspace directory). The Claude engine's removals are best-effort and stay out.
+pub(crate) fn push_target_mutations(
+    out: &mut Vec<(PathBuf, Kind)>,
+    base: &Path,
+    claude: Option<&ClaudeEnginePlan>,
+    extra_engines: &[ExtraEngine],
+) {
+    let write = |out: &mut Vec<(PathBuf, Kind)>, rel: &str| {
+        out.push((base.join(rel), Kind::Write));
+    };
+    if let Some(claude) = claude {
+        for item in &claude.pending {
+            write(out, &item.rel_path);
+        }
+    }
+    for engine in extra_engines {
+        let prose = |out: &mut Vec<(PathBuf, Kind)>, plan: &ProsePlan| {
+            if let Some(item) = &plan.write {
+                write(out, &item.rel_path);
+            }
+        };
+        if let Some(codex) = &engine.codex {
+            for item in &codex.pending {
+                write(out, &item.rel_path);
+            }
+            for removal in &codex.removals {
+                out.push((base.join(&removal.rel_path), Kind::Remove));
+            }
+        } else if let Some(pi) = &engine.pi {
+            for item in &pi.pending {
+                write(out, &item.rel_path);
+            }
+            for removal in &pi.removals {
+                out.push((base.join(&removal.rel_path), Kind::Remove));
+            }
+            if let Some(context) = &pi.context {
+                prose(out, context);
+            }
+        } else {
+            prose(out, &engine.plan);
+        }
+    }
 }
 
 impl RenderPlan {
+    /// Every path an apply of this plan writes or hard-removes, root and workspaces, for the
+    /// containment preflight that runs before the first backup. Best-effort removals (the Claude
+    /// engine's retirements) are left out: they are checked per syscall and skipped when refused.
+    /// `navori.config.json` is included whenever anything is written, since the run records its
+    /// version there.
+    #[must_use]
+    pub fn mutation_targets(&self, repo_root: &Path) -> Vec<(PathBuf, Kind)> {
+        let mut out = Vec::new();
+        push_target_mutations(
+            &mut out,
+            repo_root,
+            self.claude.as_ref(),
+            &self.extra_engines,
+        );
+        for ws in &self.workspaces {
+            let base = repo_root.join(&ws.path);
+            push_target_mutations(&mut out, &base, ws.claude.as_ref(), &ws.extra_engines);
+            for rel in &ws.trimmed {
+                out.push((base.join(rel), Kind::Remove));
+            }
+        }
+        for file in self.ignore_files().into_iter().flatten() {
+            if file.pending() {
+                out.push((repo_root.join(&file.path), Kind::Write));
+            }
+        }
+        if let Some(pruned) = &self.pruned {
+            for rel in &pruned.remove {
+                out.push((repo_root.join(rel), Kind::Remove));
+            }
+            for (rel, _) in &pruned.strip {
+                out.push((repo_root.join(rel), Kind::Write));
+            }
+        }
+        if !out.is_empty() {
+            out.push((repo_root.join("navori.config.json"), Kind::Write));
+        }
+        out
+    }
+
     /// The ignore files in the order the TS reports and counts them.
     fn ignore_files(&self) -> [Option<&IgnoreResult>; 5] {
         [
@@ -283,7 +468,15 @@ impl RenderPlan {
     #[must_use]
     pub fn has_pending_writes(&self) -> bool {
         self.claude_changed()
+            || self
+                .workspaces
+                .iter()
+                .any(|w| w.claude.as_ref().is_some_and(|c| !written(c).is_empty()))
             || self.extra_engines.iter().any(|e| !e.written().is_empty())
+            || self
+                .workspaces
+                .iter()
+                .any(|w| w.extra_engines.iter().any(|e| !e.written().is_empty()))
             || self
                 .ignore_files()
                 .into_iter()
@@ -299,6 +492,17 @@ impl RenderPlan {
                 .extra_engines
                 .iter()
                 .map(|e| e.skipped().len())
+                .sum::<usize>()
+            + self
+                .workspaces
+                .iter()
+                .map(|w| {
+                    w.claude.as_ref().map_or(0, |c| c.skipped.len())
+                        + w.extra_engines
+                            .iter()
+                            .map(|e| e.skipped().len())
+                            .sum::<usize>()
+                })
                 .sum::<usize>()
             + self
                 .ignore_files()
@@ -321,21 +525,30 @@ impl RenderPlan {
                 None => counts.push((status, n)),
             }
         };
-        if let Some(claude) = &self.claude {
-            for (_, status) in &claude.claude_md_entries {
-                bump(status.as_str(), 1);
+        let scopes = std::iter::once((&self.claude, &self.extra_engines, 0)).chain(
+            self.workspaces
+                .iter()
+                .map(|w| (&w.claude, &w.extra_engines, w.trimmed.len())),
+        );
+        for (claude, extra_engines, trimmed) in scopes {
+            if let Some(claude) = claude {
+                for (_, status) in &claude.claude_md_entries {
+                    bump(status.as_str(), 1);
+                }
+                for (path, status) in written(claude) {
+                    if path != "CLAUDE.md" {
+                        bump(status, 1);
+                    }
+                }
+                bump("unchanged", unchanged_engine_files(claude));
             }
-            for (path, status) in written(claude) {
-                if path != "CLAUDE.md" {
+            for engine in extra_engines {
+                for (_, status) in engine.written() {
                     bump(status, 1);
                 }
             }
-            bump("unchanged", unchanged_engine_files(claude));
-        }
-        for engine in &self.extra_engines {
-            for (_, status) in engine.written() {
-                bump(status, 1);
-            }
+            // What the trim reconciliation would remove (or just removed) is pending work too.
+            bump("removed-trimmed", trimmed);
         }
         for file in self.ignore_files().into_iter().flatten() {
             if !file.skipped() {
@@ -370,10 +583,56 @@ pub struct RenderOptions {
     pub native_hooks: Option<std::collections::BTreeMap<String, crate::manifest::Hook>>,
     /// `--force`.
     pub force: bool,
+    /// Dry counting only: a corrupt `settings.json` / `.mcp.json` is skipped, not delegated.
+    pub tolerate_corrupt_json: bool,
     /// `CLAUDE.md` block ids to overwrite despite a hand edit (`sync --accept-new`).
     pub force_ids: BTreeSet<String>,
     /// `--prune`: plan (and, with apply, carry out) the removal of disabled engines' outputs.
     pub prune: bool,
+    /// How a monorepo with workspaces is treated; every caller but `render` keeps `Refuse`.
+    pub workspaces: WorkspaceMode,
+    /// `harnessScope` of a workspace target; `None` for the root.
+    pub harness_scope: Option<WorkspaceHarness>,
+    /// `workspaceSkills` of a workspace target; `None` for the root.
+    pub workspace_skills: Option<WorkspaceSkillsOption>,
+    /// `rootHoist` of the root target: what the root writes and may prune for the workspaces.
+    pub root_hoist: Option<RootHoist>,
+    /// `workspaceSkills` of a workspace target's Codex engine (Claude's is `workspace_skills`).
+    pub codex_workspace_skills: Option<WorkspaceSkillsOption>,
+    /// `rootHoist` of the root target's Codex engine (Claude's is `root_hoist`).
+    pub codex_root_hoist: Option<RootHoist>,
+}
+
+/// Where a target renders: the root, or one workspace of the monorepo at `repo_root`.
+#[derive(Debug, Clone, Copy)]
+pub struct TargetScope<'a> {
+    /// The directory the target writes under: `repo_root`, or the workspace's directory.
+    pub cwd: &'a Path,
+    /// The monorepo root.
+    pub repo_root: &'a Path,
+    /// The workspace being rendered; `None` for the root.
+    pub workspace: Option<&'a Workspace>,
+    /// `buildMonorepoContext` of that workspace; `None` for the root.
+    pub context: Option<&'a MonorepoContext>,
+}
+
+impl<'a> TargetScope<'a> {
+    /// The root target at `repo_root`.
+    #[must_use]
+    pub fn root(repo_root: &'a Path) -> Self {
+        Self {
+            cwd: repo_root,
+            repo_root,
+            workspace: None,
+            context: None,
+        }
+    }
+
+    /// `isWorkspace`.
+    #[must_use]
+    pub fn is_workspace(&self) -> bool {
+        self.workspace.is_some()
+    }
 }
 
 /// `runRenderCore(cwd, { dryRun: true, force })` on the root at `repo_root`, read through
@@ -413,12 +672,39 @@ fn commit_ignore_file(
         lang,
         now: apply.now,
     };
-    let committed = commit_writes(apply.fs, apply.backups, &mut pending, &[], &input)
-        .map_err(RenderError::Commit)?;
+    let committed = commit_writes(
+        apply.repo,
+        apply.store,
+        apply.backups,
+        &mut pending,
+        &[],
+        &input,
+    )
+    .map_err(RenderError::Commit)?;
     Ok((
         committed.backup_path.map(|p| p.display().to_string()),
         committed.real_writes,
     ))
+}
+
+/// The `commitWrites` of `ensurePrettierIgnore` (`init` runs it after the render): the planned
+/// `.prettierignore` written through the render's backup choke point. Returns the backup path and
+/// the real writes.
+///
+/// # Errors
+/// [`RenderError::Commit`] where the TS throws a `RenderWriteError`.
+pub fn commit_prettierignore(
+    apply: &mut Apply<'_>,
+    repo_root: &Path,
+    file: &IgnoreFile,
+    lang: Lang,
+) -> Result<(Option<String>, usize), RenderError> {
+    commit_ignore_file(
+        apply,
+        repo_root,
+        &IgnoreResult::from_ignore_file(file.clone()),
+        lang,
+    )
 }
 
 /// `prepareClaudeEngine(...).commit()`: one `commitWrites` with `CLAUDE.md` last and removals
@@ -445,7 +731,8 @@ pub fn commit_claude(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut claude.pending,
         &claude.removals,
@@ -491,7 +778,8 @@ fn commit_codex(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut codex.pending,
         &codex.removals,
@@ -532,7 +820,8 @@ fn commit_pi(
         now: apply.now,
     };
     let committed = commit_writes(
-        apply.fs,
+        apply.repo,
+        apply.store,
         apply.backups,
         &mut pi.pending,
         &pi.removals,
@@ -555,7 +844,11 @@ fn commit_pi(
 ///
 /// # Errors
 /// [`RenderError::Delegate`] where the TS throws (an unusable `CODEX_HOME`, a plugin `hooks`).
-fn codex_trust_missing(config: &JsValue, repo_root: &Path) -> Result<bool, RenderError> {
+fn codex_trust_missing(
+    config: &JsValue,
+    repo_root: &Path,
+    cwd: &Path,
+) -> Result<bool, RenderError> {
     let plugins = match config {
         JsValue::Object(object) => object.get("plugins").cloned(),
         _ => None,
@@ -564,35 +857,19 @@ fn codex_trust_missing(config: &JsValue, repo_root: &Path) -> Result<bool, Rende
     let hooks = resolve_codex_hooks(config, &enabled.loaded).ok_or(RenderError::Delegate)?;
     let home = default_codex_home_config_path().ok_or(RenderError::Delegate)?;
     let root = repo_root.display().to_string();
-    let toml = repo_root
-        .join(".codex")
-        .join("config.toml")
-        .display()
-        .to_string();
-    let state =
-        read_codex_trust_state(&root, &toml, &hooks, &home, "").ok_or(RenderError::Delegate)?;
+    let ws_subpath = cwd
+        .strip_prefix(repo_root)
+        .map(|rel| {
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default();
+    let toml = cwd.join(".codex").join("config.toml").display().to_string();
+    let state = read_codex_trust_state(&root, &toml, &hooks, &home, &ws_subpath)
+        .ok_or(RenderError::Delegate)?;
     Ok(state.something_missing())
-}
-
-/// `config.project[key] ?? []`, its strings.
-fn project_list(config: &JsValue, key: &str) -> Vec<String> {
-    let project = match config {
-        JsValue::Object(root) => root.get("project"),
-        _ => None,
-    };
-    match project {
-        Some(JsValue::Object(project)) => match project.get(key) {
-            Some(JsValue::Array(items)) => items
-                .iter()
-                .filter_map(|item| match item {
-                    JsValue::String(s) => s.to_rust(),
-                    _ => None,
-                })
-                .collect(),
-            _ => Vec::new(),
-        },
-        _ => Vec::new(),
-    }
 }
 
 /// The write of `renderProseFile`: a snapshot of the file it overwrites (none on a first
@@ -614,7 +891,7 @@ fn commit_prose(
         let handle = apply
             .backups
             .create(
-                apply.fs,
+                apply.store,
                 repo_root,
                 std::slice::from_ref(&write.rel_path),
                 &[],
@@ -629,7 +906,7 @@ fn commit_prose(
                 )]
                 let now_ms = apply.now.timestamp().as_millisecond() as f64;
                 purge_old_backups(
-                    apply.fs,
+                    apply.store,
                     &root,
                     now_ms,
                     RETENTION_DAYS,
@@ -644,11 +921,11 @@ fn commit_prose(
     let path = repo_root.join(&write.rel_path);
     let written = (|| -> Result<(), FsError> {
         if let Some(parent) = path.parent() {
-            apply.fs.mkdir_all(parent).map_err(|e| FsError {
+            apply.repo.mkdir_all(parent).map_err(|e| FsError {
                 message: node_message(&e, Syscall::Mkdir, parent, None),
             })?;
         }
-        write_file_atomic(apply.fs, &path, &write.content)
+        write_file_atomic(apply.repo, &path, &write.content)
     })();
     if let Err(error) = written {
         // `RenderWriteError`: the recovery breadcrumb rides the message.
@@ -671,7 +948,23 @@ fn commit_prose(
     Ok((backup_path.map(|p| p.display().to_string()), 1))
 }
 
-/// `readFileOrEmpty` + `measureDocBudget` on the root `CLAUDE.md`.
+/// The root's `CLAUDE.md`, as `relative(cwd, filePath) || "CLAUDE.md"` names it.
+const ROOT_CLAUDE_MD: &str = "CLAUDE.md";
+
+/// The workspace's `CLAUDE.md` as `relative(cwd, filePath)` names it: the path normalized.
+fn workspace_claude_md(path: &str) -> String {
+    let mut parts: Vec<&str> = Path::new(path)
+        .components()
+        .filter_map(|c| match c {
+            std::path::Component::Normal(part) => part.to_str(),
+            _ => None,
+        })
+        .collect();
+    parts.push(ROOT_CLAUDE_MD);
+    parts.join("/")
+}
+
+/// `readFileOrEmpty` + `measureDocBudget` on the `CLAUDE.md` of the repo `view` shows.
 fn claude_md_budget(view: &dyn RepoView) -> DocBudget {
     measure_doc_budget(&view.read("CLAUDE.md").unwrap_or_default())
 }
@@ -697,9 +990,10 @@ pub struct TargetPlan {
 pub fn plan_target(
     view: &dyn RepoView,
     config: &Config,
-    repo_root: &Path,
+    scope: &TargetScope<'_>,
     options: &RenderOptions,
 ) -> Result<TargetPlan, RenderError> {
+    let is_workspace = scope.is_workspace();
     let lang = config.lang();
     let floor = config.harness_version();
     // `prepareRenderTarget`: every engine is planned before the first write, so a delegate can
@@ -715,17 +1009,20 @@ pub fn plan_target(
         // An engine without an adapter stays the TS's.
         prose_spec(engine).ok_or(RenderError::Delegate)?;
     }
-    // `reportMissingLocalSkills` lands on the first extra engine without Claude: not modelled.
-    if !has_claude && !project_list(&config.data, "localSkills").is_empty() {
-        return Err(RenderError::Delegate);
-    }
     let native_manifest = options
         .native_hooks
         .clone()
         .unwrap_or_else(embedded_native_hooks);
+    let codex_scope = CodexScope {
+        harness_scope: options.harness_scope,
+        workspace_skills: options.codex_workspace_skills.as_ref(),
+        root_hoist: options.codex_root_hoist.as_ref(),
+    };
     let codex_input = CodexEngineInput {
         config: &config.data,
-        repo_root,
+        repo_root: scope.repo_root,
+        cwd: scope.cwd,
+        is_workspace,
         ambient_floor: floor.as_deref(),
         native_manifest: &native_manifest,
         catalog: default_codex_catalog_path(),
@@ -733,7 +1030,7 @@ pub fn plan_target(
     // The shared owned-path inventory (`prepareRenderTarget`): Codex observes its destinations;
     // `agents-md` observes `AGENTS.md` only when no engine that owns it (Codex) is configured.
     let mut extra_observed = if has_codex {
-        codex_observed(view, &codex_input).map_err(|_| RenderError::Delegate)?
+        codex_observed_scoped(view, &codex_input, codex_scope).map_err(|_| RenderError::Delegate)?
     } else {
         Vec::new()
     };
@@ -742,13 +1039,20 @@ pub fn plan_target(
     }
     let pi_input = PiEngineInput {
         config: &config.data,
-        repo_root,
+        repo_root: scope.repo_root,
+        cwd: scope.cwd,
+        is_workspace,
         ambient_floor: floor.as_deref(),
         native_manifest: &native_manifest,
     };
     // Pi classifies its resources with its own validators, and a vetoed generation excludes its
     // new files from the shared seal.
     let (pi_classified, pi_excluded) = if has_pi {
+        if let Some(rel) = pi_symlinked_parent(view) {
+            return Err(RenderError::Thrown(format!(
+                "Pi resource parent is a symlink: {rel}"
+            )));
+        }
         pi_observed(view, &pi_input).map_err(|_| RenderError::Delegate)?
     } else {
         (Vec::new(), Vec::new())
@@ -757,10 +1061,17 @@ pub fn plan_target(
         ambient_floor: floor.clone(),
         native_hooks: options.native_hooks.clone(),
         force: options.force,
+        tolerate_corrupt_json: options.tolerate_corrupt_json,
         force_ids: options.force_ids.clone(),
         extra_observed: extra_observed.clone(),
         extra_classified: pi_classified.clone(),
         extra_excluded: pi_excluded.clone(),
+        omit_root_only: is_workspace,
+        workspaces: options.workspaces.clone(),
+        monorepo_context: scope.context.cloned(),
+        harness_scope: options.harness_scope,
+        workspace_skills: options.workspace_skills.clone(),
+        root_hoist: options.root_hoist.clone(),
         ..PlanOptions::default()
     };
     // The target's seal without Claude: every other engine's observations.
@@ -780,7 +1091,7 @@ pub fn plan_target(
     };
     let claude = if has_claude {
         Some(
-            plan_claude_engine(view, &config.data, repo_root, &plan_options)
+            plan_claude_engine(view, &config.data, scope.repo_root, &plan_options)
                 .map_err(|_| RenderError::Delegate)?,
         )
     } else {
@@ -788,6 +1099,7 @@ pub fn plan_target(
     };
     let prose_options = ProseOptions {
         ambient_floor: floor.as_deref(),
+        is_workspace,
         ..ProseOptions::default()
     };
     let mut extra_engines = Vec::with_capacity(engines.len());
@@ -812,7 +1124,7 @@ pub fn plan_target(
             );
         } else if engine == "codex" {
             let owned_paths = owned_paths()?;
-            let mut codex = plan_codex_engine(view, &codex_input, &owned_paths)
+            let mut codex = plan_codex_engine_scoped(view, &codex_input, codex_scope, &owned_paths)
                 .map_err(|_| RenderError::Delegate)?;
             codex.collision_warnings_at = codex.warnings.len();
             let collisions: Vec<String> = codex
@@ -821,15 +1133,32 @@ pub fn plan_target(
                 .map(|(path, keys)| i18n::markerless_collision(lang, path, keys, None))
                 .collect();
             codex.warnings.extend(collisions);
+            // A workspace render drops the repo-level advisories: the root run said them. Under
+            // `root` what the workspace keeps is only ITS to report (`codex/index.ts:736-740`).
+            if is_workspace {
+                codex.warnings = if codex_scope.root_scope(true) {
+                    codex.kept_warnings.clone()
+                } else {
+                    Vec::new()
+                };
+                codex.collision_warnings_at = 0;
+            }
             entry.codex = Some(codex);
         } else if engine == "agents-md" && has_codex {
             entry.plan.warnings = vec![i18n::agents_md_redundant_with_codex(lang).to_owned()];
         } else if engine == AGENTS_MD.engine {
-            entry.plan = plan_agents_md_engine(view, &config.data, repo_root, prose_options)
+            entry.plan = plan_agents_md_engine(view, &config.data, scope.repo_root, prose_options)
                 .map_err(|_| RenderError::Delegate)?;
         } else if let Some(spec) = prose_spec(engine) {
-            entry.plan = plan_prose_file(view, &config.data, repo_root, spec, prose_options, None)
-                .map_err(|_| RenderError::Delegate)?;
+            entry.plan = plan_prose_file(
+                view,
+                &config.data,
+                scope.repo_root,
+                spec,
+                prose_options,
+                None,
+            )
+            .map_err(|_| RenderError::Delegate)?;
         }
         extra_engines.push(entry);
     }
@@ -845,6 +1174,294 @@ pub fn plan_target(
     })
 }
 
+/// `strategy.plan` of the workspace-skill decision: the skills an engine would plan for a config.
+struct EngineSkillPlan {
+    skills: Vec<PlannedUnit>,
+    preset_loaded: bool,
+    plugins: Vec<LoadedPlugin>,
+}
+
+/// The ids of the skills `strategy.plan(cwd, config, { repoRoot })` of `engine` plans, in plan
+/// order (for `doctor`'s inventory and evidence).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a preset or a plugin cannot be loaded.
+pub(crate) fn planned_skill_ids(
+    engine: SkillEngine,
+    config: &JsValue,
+    repo_root: &Path,
+) -> Result<Vec<String>, RenderError> {
+    Ok(plan_engine_skills(engine, config, repo_root)?
+        .skills
+        .into_iter()
+        .map(|unit| unit.id)
+        .collect())
+}
+
+/// `strategy.plan(cwd, config, { repoRoot })` of `engine`.
+fn plan_engine_skills(
+    engine: SkillEngine,
+    config: &JsValue,
+    repo_root: &Path,
+) -> Result<EngineSkillPlan, RenderError> {
+    Ok(match engine {
+        SkillEngine::Claude => {
+            let plan = plan_claude_skills(config, repo_root).map_err(|_| RenderError::Delegate)?;
+            EngineSkillPlan {
+                skills: plan.skills,
+                preset_loaded: plan.preset_loaded,
+                plugins: plan.plugins,
+            }
+        }
+        SkillEngine::Codex => {
+            let plan = plan_codex_skills(config, repo_root).map_err(|_| RenderError::Delegate)?;
+            EngineSkillPlan {
+                skills: plan.skills,
+                preset_loaded: plan.preset_loaded,
+                plugins: plan.plugins,
+            }
+        }
+    })
+}
+
+/// A declared workspace ready to plan: the entry, its directory, its effective config and its
+/// place in the tree (`effectiveConfigForWorkspace`, `buildMonorepoContext`).
+pub(crate) type WorkspaceTarget = (Workspace, PathBuf, Config, MonorepoContext);
+
+/// The [`WorkspaceTarget`] of `workspace` in the monorepo at `repo_root`.
+pub(crate) fn workspace_target(
+    config: &Config,
+    repo_root: &Path,
+    workspace: Workspace,
+) -> WorkspaceTarget {
+    let cwd = repo_root.join(&workspace.path);
+    let ws_config = Config {
+        data: effective_config_for_workspace(&config.data, &workspace),
+        warnings: Vec::new(),
+    };
+    let context = build_monorepo_context(&config.data, &workspace);
+    (workspace, cwd, ws_config, context)
+}
+
+/// What an engine's workspace-skill decision hands the run: the pure decision, and the root's
+/// hoists and prune candidates resolved to the units the root renders.
+pub(crate) struct EngineDecision {
+    /// `decideEngineWorkspaceSkills`: omissions per workspace path, the blocked hoists, …
+    decision: WorkspaceSkillDecision<JsValue>,
+    /// `rootHoist` of the root target.
+    pub(crate) root_hoist: RootHoist,
+}
+
+impl EngineDecision {
+    /// The ids a workspace must not write.
+    pub(crate) fn omitted_of(&self, path: &str) -> BTreeSet<String> {
+        self.decision.omitted_of(path).cloned().unwrap_or_default()
+    }
+}
+
+/// `decideEngineWorkspaceSkills(cwd, config, { rootRendered }, strategy)` (`workspace-engine-decision.ts`)
+/// in any mode: per workspace path, the planned skills it must not write because the root writes
+/// the same bytes, what the root hoists for the workspaces and the root dirs a previous hoist may
+/// have left. The root plan answers "will the root hold it"; the rest of the root is read from the
+/// disk. With `root_rendered` false (`--workspace`) only what the root already has on disk counts.
+/// `engine` picks the plan, the fresh bytes and the mode it acts on (Codex leaves `minimal` as it
+/// was).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where a plan or a skill's bytes cannot be produced, or a hoist's
+/// source skill is not in the pool of plans.
+pub(crate) fn decide_engine_skills(
+    engine: SkillEngine,
+    view: &dyn RepoView,
+    config: &Config,
+    repo_root: &Path,
+    existing: &[WorkspaceTarget],
+    all_declared: &[Workspace],
+    root_rendered: bool,
+) -> Result<EngineDecision, RenderError> {
+    let mode = engine.effective_mode(
+        WorkspaceHarness::parse(&workspace_harness(&config.data)).ok_or(RenderError::Delegate)?,
+    );
+    let floor = config.harness_version();
+    let root_plan = plan_engine_skills(engine, &config.data, repo_root)?;
+    let mut ws_plans = Vec::with_capacity(existing.len());
+    for (_, _, ws_config, _) in existing {
+        ws_plans.push(plan_engine_skills(engine, &ws_config.data, repo_root)?);
+    }
+    // `assetPath`: a bundled asset by its path under `core-assets/`, a local preset's by its folder.
+    let key = |unit: &PlannedUnit| match &unit.asset.root {
+        AssetRoot::Bundled => unit.asset.rel.clone(),
+        AssetRoot::Local(dir) => format!("{}/{}", dir.display(), unit.asset.rel),
+    };
+    let planned = |unit: &PlannedUnit| PlannedSkill {
+        id: unit.id.clone(),
+        asset_path: key(unit),
+        managed_id: unit.managed_id.clone(),
+    };
+    let pool: Vec<&PlannedUnit> = root_plan
+        .skills
+        .iter()
+        .chain(ws_plans.iter().flat_map(|p| &p.skills))
+        .collect();
+    let failed = std::cell::Cell::new(false);
+    let render = |skill: &PlannedSkill, skill_config: &JsValue| -> String {
+        pool.iter()
+            .find(|u| u.id == skill.id && key(u) == skill.asset_path)
+            .and_then(|u| match engine {
+                SkillEngine::Claude => compose_fresh_claude_skill(
+                    u,
+                    skill_config,
+                    &root_plan.plugins,
+                    floor.as_deref(),
+                    None,
+                ),
+                SkillEngine::Codex => compose_fresh_codex_skill(
+                    u,
+                    skill_config,
+                    &root_plan.plugins,
+                    floor.as_deref(),
+                    None,
+                ),
+            })
+            .unwrap_or_else(|| {
+                failed.set(true);
+                String::new()
+            })
+    };
+    let kind_of = |skill: &PlannedSkill| {
+        if CORE_SKILLS.contains(&skill.id.as_str()) {
+            SkillKind::Core
+        } else if WORKFLOW_SKILLS.contains(&skill.id.as_str()) {
+            SkillKind::Workflow
+        } else if skill.asset_path == format!("lib-skills/{}.md", skill.id) {
+            SkillKind::Library
+        } else {
+            SkillKind::Preset
+        }
+    };
+    let root_ids: Vec<String> = root_plan.skills.iter().map(|s| s.id.clone()).collect();
+    let root_has = |name: &str| disk_root_has(view, engine, root_rendered, &root_ids, name);
+    let root_authorship = |name: &str| disk_root_authorship(view, engine, name);
+    let root = DecisionRoot {
+        config: config.data.clone(),
+        skills: root_plan.skills.iter().map(planned).collect(),
+        preset_loaded: root_plan.preset_loaded,
+    };
+    let workspaces: Vec<DecisionWorkspace<JsValue>> = existing
+        .iter()
+        .zip(&ws_plans)
+        .map(|((ws, _, ws_config, _), plan)| DecisionWorkspace {
+            ws: WsRef {
+                name: ws.name.clone(),
+                path: ws.path.clone(),
+            },
+            config: ws_config.data.clone(),
+            skills: plan.skills.iter().map(planned).collect(),
+            preset_loaded: plan.preset_loaded,
+        })
+        .collect();
+    let all: Vec<WsRef> = all_declared
+        .iter()
+        .map(|ws| WsRef {
+            name: ws.name.clone(),
+            path: ws.path.clone(),
+        })
+        .collect();
+    let decision = decide_workspace_skills(&DecideInput {
+        mode,
+        root: &root,
+        workspaces: &workspaces,
+        all_workspaces: &all,
+        root_rendered,
+        kind_of: &kind_of,
+        render: &render,
+        root_has: &root_has,
+        root_authorship: &root_authorship,
+    });
+    if failed.get() {
+        return Err(RenderError::Delegate);
+    }
+    // `hoistedPlannedSkill`: the source skill, found in the pool by id and asset, under the final
+    // name. A source the pool lacks is a verdict the port cannot render: delegate.
+    let unit_of = |h: &HoistedSkill<JsValue>| -> Result<HoistUnit, RenderError> {
+        let source = pool
+            .iter()
+            .find(|u| u.id == h.source.id && key(u) == h.source.asset_path)
+            .ok_or(RenderError::Delegate)?;
+        Ok(HoistUnit {
+            id: h.id.clone(),
+            unit: PlannedUnit {
+                id: h.id.clone(),
+                managed_id: h.id.clone(),
+                ..(*source).clone()
+            },
+            config: h.config.clone(),
+            workspace_name: h.workspace_name.clone(),
+        })
+    };
+    let root_hoist = RootHoist {
+        skills: decision
+            .hoisted
+            .iter()
+            .map(unit_of)
+            .collect::<Result<_, _>>()?,
+        prune_candidates: decision
+            .root_prune_candidates
+            .iter()
+            .map(unit_of)
+            .collect::<Result<_, _>>()?,
+    };
+    Ok(EngineDecision {
+        decision,
+        root_hoist,
+    })
+}
+
+/// `reportBlockedHoists` and `reportBlockedCodexHoists` (`render.ts:560-590`): which of the
+/// workspace's hoists the root refused, because the root path is not untouched navori output. The
+/// warning rides the workspace's Claude result and its Codex summary, the latter naming
+/// `.agents/skills`.
+fn report_blocked_hoists(
+    claude: Option<&EngineDecision>,
+    codex: Option<&EngineDecision>,
+    workspace: &str,
+    target: &mut TargetPlan,
+    lang: Lang,
+) {
+    if let (Some(decision), Some(plan)) = (claude, target.claude.as_mut()) {
+        for blocked in decision
+            .decision
+            .blocked
+            .iter()
+            .filter(|b| b.workspace == workspace)
+        {
+            plan.warnings.push(i18n::hoist_blocked(
+                lang,
+                &blocked.id,
+                blocked.reason.as_str(),
+            ));
+        }
+    }
+    let summary = target
+        .extra_engines
+        .iter_mut()
+        .find(|e| e.engine == "codex")
+        .and_then(|e| e.codex.as_mut());
+    if let (Some(decision), Some(codex)) = (codex, summary) {
+        for blocked in decision
+            .decision
+            .blocked
+            .iter()
+            .filter(|b| b.workspace == workspace)
+        {
+            codex.warnings.push(
+                i18n::hoist_blocked(lang, &blocked.id, blocked.reason.as_str())
+                    .replace(".claude/skills", ".agents/skills"),
+            );
+        }
+    }
+}
+
 /// The target's `commit()`: Claude, then each other engine in config order, each with its own
 /// backup (left in its [`ExtraEngine::backup_path`]). Returns Claude's backup and the real
 /// writes across every engine.
@@ -853,10 +1470,11 @@ pub fn plan_target(
 /// [`RenderError::Commit`] where the TS throws.
 pub fn commit_target(
     apply: &mut Apply<'_>,
-    repo_root: &Path,
+    scope: &TargetScope<'_>,
     target: &mut TargetPlan,
     lang: Lang,
 ) -> Result<(Option<String>, usize), RenderError> {
+    let repo_root = scope.cwd;
     let (backup_path, mut real_writes) = match target.claude.as_mut() {
         Some(claude) => commit_claude(apply, repo_root, claude, lang)?,
         None => (None, 0),
@@ -883,9 +1501,22 @@ pub fn append_codex_trust_hints(
     repo_root: &Path,
     extra_engines: &mut [ExtraEngine],
 ) -> Result<(), RenderError> {
+    append_codex_trust_hints_at(config, repo_root, repo_root, extra_engines)
+}
+
+/// [`append_codex_trust_hints`] for the target rendered at `cwd` (a workspace under `repo_root`).
+///
+/// # Errors
+/// [`RenderError::Delegate`] where the TS throws.
+pub fn append_codex_trust_hints_at(
+    config: &Config,
+    repo_root: &Path,
+    cwd: &Path,
+    extra_engines: &mut [ExtraEngine],
+) -> Result<(), RenderError> {
     for engine in extra_engines {
         if let Some(codex) = engine.codex.as_mut()
-            && codex_trust_missing(&config.data, repo_root)?
+            && codex_trust_missing(&config.data, repo_root, cwd)?
         {
             codex.warnings.push(i18n::codex_trust_command_hint(
                 config.lang(),
@@ -894,6 +1525,47 @@ pub fn append_codex_trust_hints(
         }
     }
     Ok(())
+}
+
+/// `reportMissingLocalSkills` for a render without Claude: one warning per `project.localSkills` id
+/// with no source and no plan skill of that name, on the first extra engine's warnings.
+fn report_missing_local_skills(
+    view: &dyn RepoView,
+    config: &Config,
+    repo_root: &Path,
+    extra_engines: &mut [ExtraEngine],
+) {
+    let ids = config_local_skill_ids(&config.data);
+    let Some(first) = extra_engines.first_mut() else {
+        return;
+    };
+    if ids.is_empty() {
+        return;
+    }
+    // A broken preset degrades to an empty preset here (the engine that loads it says why).
+    let preset_id = match &config.data {
+        JsValue::Object(root) => match root.get("preset") {
+            Some(JsValue::String(id)) => id.to_rust(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let preset = match preset_id.as_deref() {
+        None | Some("" | "custom") => None,
+        Some(id) => load_preset(id, repo_root).ok().flatten(),
+    };
+    let plan = resolve_harness_plan(&config.data, preset.as_ref(), false, None);
+    let lang = config.lang();
+    for id in ids {
+        if plan.skills.iter().any(|skill| skill.id == id) {
+            continue;
+        }
+        if local_skill_source_rel(view, &id).is_none() {
+            first
+                .warnings_mut()
+                .push(i18n::local_skill_missing(lang, &id));
+        }
+    }
 }
 
 /// The paths `scanOrphanedEngineOutputs` reports, flattened.
@@ -956,9 +1628,16 @@ fn commit_prune(
         lang,
         now: apply.now,
     };
-    let committed = commit_writes(apply.fs, apply.backups, &mut pending, &removals, &input)
-        .map_err(RenderError::Commit)?;
-    remove_empty_dirs(apply.fs, repo_root, roots)
+    let committed = commit_writes(
+        apply.repo,
+        apply.store,
+        apply.backups,
+        &mut pending,
+        &removals,
+        &input,
+    )
+    .map_err(RenderError::Commit)?;
+    remove_empty_dirs(apply.repo, repo_root, roots)
         .map_err(|e| RenderError::Thrown(e.to_string()))?;
     Ok(committed.real_writes)
 }
@@ -978,33 +1657,288 @@ pub fn run_render(
     let lang = config.lang();
     let floor = config.harness_version();
     let force = options.force;
-    let budget_before = apply.is_some().then(|| claude_md_budget(view));
+    // Containment preflight over the whole plan (root, workspaces, prune, the config record):
+    // one refused path stops the run before its first backup or write, so nothing is half done.
+    // It runs the same read-only planning pass a preview runs.
+    if let Some(apply) = apply.as_deref() {
+        let planned = run_render(view, config, repo_root, options, None)?;
+        contain::preflight(&*apply.repo, planned.mutation_targets(repo_root), lang).map_err(
+            |message| {
+                RenderError::Commit(CommitError::Write {
+                    message,
+                    backup_path: None,
+                })
+            },
+        )?;
+    }
     // A prune the port cannot judge must delegate before the first commit.
-    if options.prune && apply.is_some() {
+    if options.prune && apply.is_some() && !matches!(options.workspaces, WorkspaceMode::Only(_)) {
         let orphans = scan_orphaned_engine_outputs(view, &config.data);
         if !orphans.is_empty() {
             let paths = orphan_paths(&orphans);
             prune_plan(repo_root, config, &paths, &engines(&config.data))?;
         }
     }
-    let mut target = plan_target(view, config, repo_root, options)?;
+    // `render --workspace <name>`: no root target, no ignore files, no prune.
+    let only = match &options.workspaces {
+        WorkspaceMode::Only(name) => Some(name.as_str()),
+        _ => None,
+    };
+    // `full`, `minimal` and `root` are the harnesses a workspace is rendered under here.
+    let declared = if options.workspaces == WorkspaceMode::Refuse {
+        Vec::new()
+    } else {
+        enabled_workspaces(&config.data)
+    };
+    let mode = workspace_harness(&config.data);
+    if !declared.is_empty() && !matches!(mode.as_str(), "full" | "minimal" | "root") {
+        return Err(RenderError::Delegate);
+    }
+    // `isTrimmedHarness`: `minimal` and `root` both drop what a workspace inherits.
+    let trimmed_mode = is_trimmed_harness(&config.data);
+    let harness_scope = WorkspaceHarness::parse(&mode);
+    let all_declared = declared.clone();
+    // `snapshotBudget` of the root and EVERY declared workspace, present or not, before anything
+    // is written (`render.ts:1296-1307`); an apply compares it with the files it rendered.
+    let budget_before: Vec<(String, usize)> = if apply.is_some() {
+        std::iter::once((ROOT_CLAUDE_MD.to_owned(), claude_md_budget(view).over_by))
+            .chain(all_declared.iter().map(|ws| {
+                let budget = claude_md_budget(&DiskView(&repo_root.join(&ws.path)));
+                (workspace_claude_md(&ws.path), budget.over_by)
+            }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let make_target = |workspace: Workspace| workspace_target(config, repo_root, workspace);
+    // The match of `--workspace`, which the TS renders even when its directory is gone.
+    let only_target = match only {
+        Some(name) => Some(
+            declared
+                .iter()
+                .find(|w| w.name == name)
+                .cloned()
+                .map(make_target)
+                .ok_or(RenderError::Delegate)?,
+        ),
+        None => None,
+    };
+    // Every workspace is planned before the root's first write, so a delegate leaves the disk
+    // untouched. A workspace reads only its own directory, which the root never writes.
+    let mut existing = Vec::new();
+    let mut orphaned_workspaces = Vec::new();
+    for workspace in declared {
+        // #70: a declared workspace missing from disk is reported, never recreated (`--workspace`
+        // reports nothing and the decision just skips it).
+        if !repo_root.join(&workspace.path).exists() {
+            if only.is_none() {
+                orphaned_workspaces.push(workspace.path);
+            }
+            continue;
+        }
+        existing.push(make_target(workspace));
+    }
+    // Spec 0043: taken ONCE, before anything is written and before the root is planned, which
+    // receives the hoists; the root's plan answers "will the root hold this skill". Codex leaves
+    // `minimal` as it was, so only Claude decides here. A `--workspace` run under `full` has
+    // nothing to ask: no root is rendered and nothing is omitted.
+    let has_claude = engines(&config.data).iter().any(|e| e == "claude");
+    let claude_decision = if has_claude && !existing.is_empty() && (trimmed_mode || only.is_none())
+    {
+        Some(decide_engine_skills(
+            SkillEngine::Claude,
+            view,
+            config,
+            repo_root,
+            &existing,
+            &all_declared,
+            only.is_none(),
+        )?)
+    } else {
+        None
+    };
+    // Codex asks in every mode, but `minimal` is `full` for it: under both only the dirs a previous
+    // hoist may have left are named, for the root to judge (`rootPruneCandidates`). Under `root` a
+    // `--workspace` run also asks (`rootRendered: false`): the workspace drops what the root holds.
+    let has_codex = engines(&config.data).iter().any(|e| e == "codex");
+    let codex_decision = if has_codex && !existing.is_empty() && (only.is_none() || mode == "root")
+    {
+        Some(decide_engine_skills(
+            SkillEngine::Codex,
+            view,
+            config,
+            repo_root,
+            &existing,
+            &all_declared,
+            only.is_none(),
+        )?)
+    } else {
+        None
+    };
+    let mut target = match only {
+        Some(_) => None,
+        None => {
+            let root_options = RenderOptions {
+                root_hoist: Some(
+                    claude_decision
+                        .as_ref()
+                        .map(|d| d.root_hoist.clone())
+                        .unwrap_or_default(),
+                ),
+                codex_root_hoist: Some(
+                    codex_decision
+                        .as_ref()
+                        .map(|d| d.root_hoist.clone())
+                        .unwrap_or_default(),
+                ),
+                ..options.clone()
+            };
+            Some(plan_target(
+                view,
+                config,
+                &TargetScope::root(repo_root),
+                &root_options,
+            )?)
+        }
+    };
+    let mut planned = Vec::new();
+    let targets = match only_target {
+        Some(target) => vec![target],
+        None => existing,
+    };
+    for (workspace, cwd, ws_config, context) in targets {
+        let ws_options = if trimmed_mode {
+            RenderOptions {
+                harness_scope,
+                workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: claude_decision
+                        .as_ref()
+                        .map(|d| d.omitted_of(&workspace.path))
+                        .unwrap_or_default(),
+                    prune: true,
+                }),
+                codex_workspace_skills: Some(WorkspaceSkillsOption {
+                    omitted: codex_decision
+                        .as_ref()
+                        .map(|d| d.omitted_of(&workspace.path))
+                        .unwrap_or_default(),
+                    prune: true,
+                }),
+                ..options.clone()
+            }
+        } else {
+            options.clone()
+        };
+        let scope = TargetScope {
+            cwd: &cwd,
+            repo_root,
+            workspace: Some(&workspace),
+            context: Some(&context),
+        };
+        let target = plan_target(&DiskView(&cwd), &ws_config, &scope, &ws_options)?;
+        if trimmed_mode {
+            // A verdict the port cannot give delegates while the disk is untouched.
+            let present = present_trimmed_paths(&cwd);
+            plan_trimmed_workspace(&cwd, &present, &ws_config.data)
+                .map_err(|_| RenderError::Delegate)?;
+        }
+        planned.push(PlannedWorkspace {
+            workspace,
+            cwd,
+            context,
+            config: ws_config,
+            target,
+        });
+    }
     let engines = engines(&config.data);
     let mut applied = None;
     if let Some(apply) = apply.as_deref_mut() {
-        let (backup_path, real_writes) = commit_target(apply, repo_root, &mut target, lang)?;
+        let (backup_path, real_writes) = match target.as_mut() {
+            Some(target) => commit_target(apply, &TargetScope::root(repo_root), target, lang)?,
+            None => (None, 0),
+        };
         applied = Some(Applied {
             backup_path,
             real_writes,
             harness: None,
-            budget_crossed: None,
+            budget_crossed: Vec::new(),
         });
     }
-    append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
-    let TargetPlan {
-        claude,
-        extra_engines,
-        ..
-    } = target;
+    let mut workspaces = Vec::with_capacity(planned.len());
+    let mut only_extra_engines = Vec::new();
+    for mut ws in planned {
+        let mut backup_path = None;
+        if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut()) {
+            let scope = TargetScope {
+                cwd: &ws.cwd,
+                repo_root,
+                workspace: Some(&ws.workspace),
+                context: Some(&ws.context),
+            };
+            let (backup, writes) = commit_target(apply, &scope, &mut ws.target, ws.config.lang())?;
+            backup_path = backup;
+            applied.real_writes += writes;
+        }
+        append_codex_trust_hints_at(&ws.config, repo_root, &ws.cwd, &mut ws.target.extra_engines)?;
+        // `commit()` ends with the trust hint; the blocked hoists are said after it.
+        report_blocked_hoists(
+            claude_decision.as_ref(),
+            codex_decision.as_ref(),
+            &ws.workspace.name,
+            &mut ws.target,
+            lang,
+        );
+        // AFTER every engine rendered, so a run that fails to write never deletes (0018 R4).
+        let mut trimmed = Vec::new();
+        let mut trimmed_kept = Vec::new();
+        if trimmed_mode {
+            let present = present_trimmed_paths(&ws.cwd);
+            let plan = plan_trimmed_workspace(&ws.cwd, &present, &ws.config.data)
+                .map_err(|_| RenderError::Delegate)?;
+            if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut()) {
+                if !plan.remove.is_empty() {
+                    applied.real_writes += commit_prune(apply, &ws.cwd, &plan, &present, lang)?;
+                }
+                remove_empty_dirs(apply.repo, &ws.cwd, &empty_dirs_to_sweep(&config.data))
+                    .map_err(|e| RenderError::Thrown(e.to_string()))?;
+            }
+            trimmed = plan.remove;
+            trimmed_kept = plan.keep;
+        }
+        if let Some(claude) = &ws.target.claude {
+            trimmed_kept.extend(claude.trimmed_kept.iter().cloned());
+        }
+        // `--workspace` has no root render to conflict with (#77): the workspace's other
+        // engines are reported at the top level.
+        let extra_engines = if only.is_some() {
+            only_extra_engines = ws.target.extra_engines;
+            Vec::new()
+        } else {
+            ws.target.extra_engines
+        };
+        workspaces.push(WorkspacePlan {
+            file_path: format!("{}/CLAUDE.md", ws.cwd.display()),
+            path: ws.workspace.path,
+            name: ws.workspace.name,
+            claude: ws.target.claude,
+            extra_engines,
+            backup_path,
+            trimmed,
+            trimmed_kept,
+        });
+    }
+    let (claude, extra_engines) = match target {
+        Some(mut target) => {
+            append_codex_trust_hints(config, repo_root, &mut target.extra_engines)?;
+            // `reportMissingLocalSkills`: with Claude it is said by the Claude engine; without
+            // it, it lands on the first extra engine, after its trust hint.
+            if target.claude.is_none() {
+                report_missing_local_skills(view, config, repo_root, &mut target.extra_engines);
+            }
+            (target.claude, target.extra_engines)
+        }
+        None => (None, only_extra_engines),
+    };
     let floor = floor.as_deref();
     let mut ignore = |file: Option<IgnoreResult>,
                       applied: &mut Option<Applied>|
@@ -1022,12 +1956,22 @@ pub fn run_render(
         }
         Ok(Some(file))
     };
-    let gitignore = plan_gitignore(view, &config.data, force, lang, floor)
-        .map_err(|_| RenderError::Delegate)?
-        .map(IgnoreResult::from_ignore_file);
+    // `--workspace` renders no root, so it reconciles no ignore file and prunes nothing.
+    let gitignore = if only.is_some() {
+        None
+    } else {
+        plan_gitignore(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
     let gitignore = ignore(gitignore, &mut applied)?;
-    let mut nested = Vec::with_capacity(NESTED_GITIGNORE_DIRS.len());
-    for dir in NESTED_GITIGNORE_DIRS {
+    let nested_dirs: &[&str] = if only.is_some() {
+        &[]
+    } else {
+        &NESTED_GITIGNORE_DIRS
+    };
+    let mut nested = Vec::with_capacity(nested_dirs.len());
+    for &dir in nested_dirs {
         let enabled = (dir != ".navori").then_some(engines.as_slice());
         let file = plan_nested_gitignore(view, dir, enabled, force, lang, floor)
             .map_err(|_| RenderError::Delegate)?
@@ -1047,13 +1991,21 @@ pub fn run_render(
         nested.next().flatten(),
         nested.next().flatten(),
     );
-    let prettierignore = plan_prettierignore(view, &config.data, force, lang, floor)
-        .map_err(|_| RenderError::Delegate)?
-        .map(IgnoreResult::from_ignore_file);
+    let prettierignore = if only.is_some() {
+        None
+    } else {
+        plan_prettierignore(view, &config.data, force, lang, floor)
+            .map_err(|_| RenderError::Delegate)?
+            .map(IgnoreResult::from_ignore_file)
+    };
     let prettierignore = ignore(prettierignore, &mut applied)?;
-    let orphaned_engine_outputs = scan_orphaned_engine_outputs(view, &config.data);
+    let orphaned_engine_outputs = if only.is_some() {
+        Vec::new()
+    } else {
+        scan_orphaned_engine_outputs(view, &config.data)
+    };
     let mut pruned = None;
-    if options.prune && !orphaned_engine_outputs.is_empty() {
+    if options.prune && only.is_none() && !orphaned_engine_outputs.is_empty() {
         let paths = orphan_paths(&orphaned_engine_outputs);
         let plan = prune_plan(repo_root, config, &paths, &engines)?;
         if let (Some(apply), Some(applied)) = (apply.as_deref_mut(), applied.as_mut())
@@ -1071,14 +2023,31 @@ pub fn run_render(
                     record_harness_version(&text, crate::STAMP_VERSION)
                 });
             if let HarnessRecord::Recorded(text) = &record {
-                write_file_atomic(apply.fs, &repo_root.join("navori.config.json"), text)
+                write_file_atomic(apply.repo, &repo_root.join("navori.config.json"), text)
                     .map_err(RenderError::Record)?;
             }
             applied.harness = Some(record);
         }
-        let after = claude_md_budget(view);
-        if budget_before.is_some_and(|before| before.over_by == 0) && after.over_by > 0 {
-            applied.budget_crossed = Some(after);
+        // #917: the crossing, and ONLY the crossing, of the root and each rendered workspace
+        // (`render.ts:1491-1503`). A file with no "before" is skipped: nothing crossed.
+        let rendered = std::iter::once(None).chain(workspaces.iter().map(|ws| Some(&ws.path)));
+        for workspace in rendered {
+            let rel =
+                workspace.map_or_else(|| ROOT_CLAUDE_MD.to_owned(), |p| workspace_claude_md(p));
+            if budget_before
+                .iter()
+                .find(|(file, _)| *file == rel)
+                .is_none_or(|(_, over_by)| *over_by != 0)
+            {
+                continue;
+            }
+            let after = match workspace {
+                None => claude_md_budget(view),
+                Some(path) => claude_md_budget(&DiskView(&repo_root.join(path))),
+            };
+            if after.over_by > 0 {
+                applied.budget_crossed.push((rel, after));
+            }
         }
     }
     Ok(RenderPlan {
@@ -1093,6 +2062,8 @@ pub fn run_render(
         orphaned_engine_outputs,
         pruned,
         applied,
+        workspaces,
+        orphaned_workspaces,
     })
 }
 
@@ -1273,28 +2244,10 @@ fn kept_section(clack: Clack, pruned: &PrunePlan, preview: bool, lang: Lang) -> 
     })
 }
 
-/// The stdout of `navori render` (without `--json`) on `cwd`, colorless.
-#[must_use]
-pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
-    let lang = plan.lang;
-    let mut out = clack.intro("navori render");
-    out.push_str(&clack.message(&format!("core: {EMBEDDED_CORE}")));
-    if let Some(claude) = &plan.claude {
-        out.push_str(&claude_md_section(
-            clack,
-            &format!("{cwd}/CLAUDE.md"),
-            claude,
-            plan.applied.is_none(),
-            lang,
-        ));
-        out.extend(engine_files_section(clack, claude));
-        out.extend(lang_fallback_section(clack, claude, lang));
-    }
-    if let Some(backup) = plan.applied.as_ref().and_then(|a| a.backup_path.as_ref()) {
-        out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
-    }
-    // `reportExtraEngines`.
-    for engine in &plan.extra_engines {
+/// `reportExtraEngines`.
+fn extra_engines_section(clack: Clack, engines: &[ExtraEngine]) -> String {
+    let mut out = String::new();
+    for engine in engines {
         out.push_str(&clack.message(&format!("engine {}", engine.engine)));
         for (path, status) in engine.written() {
             out.push_str(
@@ -1311,6 +2264,124 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
             out.push_str(&clack.message(&format!("  {} {backup}", i18n::BACKUP_LABEL)));
         }
     }
+    out
+}
+
+/// The stdout of `navori render` (without `--json`) on `cwd`, colorless.
+#[must_use]
+pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
+    let lang = plan.lang;
+    let mut out = clack.intro("navori render");
+    out.push_str(&clack.message(&format!("core: {EMBEDDED_CORE}")));
+    if !plan.workspaces.is_empty() && plan.claude.is_some() {
+        out.push_str(&clack.message(i18n::RENDER_ROOT_LABEL));
+    }
+    if let Some(claude) = &plan.claude {
+        out.push_str(&claude_md_section(
+            clack,
+            &format!("{cwd}/CLAUDE.md"),
+            claude,
+            plan.applied.is_none(),
+            lang,
+        ));
+        out.extend(engine_files_section(clack, claude));
+        // Spec 0043: a root skill a previous hoist left that carries something of the user's (or
+        // a newer navori's) is kept, and said, not swallowed (`render.ts:1364-1368`).
+        if !claude.trimmed_kept.is_empty() {
+            out.push_str(&clack.warn(&i18n::workspace_trimmed_kept(
+                lang,
+                i18n::RENDER_ROOT_LABEL,
+                claude.trimmed_kept.len(),
+            )));
+            for (path, reason) in &claude.trimmed_kept {
+                out.push_str(&clack.message(&format!("  {path} \u{2014} {}", reason.as_str())));
+            }
+        }
+        out.extend(lang_fallback_section(clack, claude, lang));
+    }
+    if let Some(backup) = plan.applied.as_ref().and_then(|a| a.backup_path.as_ref()) {
+        out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
+    }
+    for ws in &plan.workspaces {
+        out.push_str(&clack.message(&format!(
+            "{} {} ({})",
+            i18n::RENDER_WORKSPACE_LABEL,
+            ws.name,
+            ws.path
+        )));
+        if let Some(claude) = &ws.claude {
+            out.push_str(&claude_md_section(
+                clack,
+                &ws.file_path,
+                claude,
+                plan.applied.is_none(),
+                lang,
+            ));
+            out.extend(engine_files_section(clack, claude));
+        }
+        out.push_str(&extra_engines_section(clack, &ws.extra_engines));
+        if let Some(claude) = ws
+            .claude
+            .as_ref()
+            .filter(|c| !c.language_fallbacks.is_empty())
+        {
+            out.push_str(&clack.warn(&i18n::render_lang_fallback_ws(
+                lang,
+                &ws.name,
+                &claude.language_fallbacks.join(", "),
+            )));
+        }
+        if let Some(backup) = &ws.backup_path {
+            out.push_str(&clack.message(&format!("{} {backup}", i18n::BACKUP_LABEL)));
+        }
+        // Spec 0043 F8: one count line; only what was kept names paths.
+        let skills_removed = ws.claude.as_ref().map_or(0, |c| {
+            written(c)
+                .iter()
+                .filter(|(_, status)| *status == "removed-trimmed")
+                .count()
+        });
+        let skills_kept = ws.claude.as_ref().map_or(0, |c| c.trimmed_kept.len());
+        if skills_removed > 0 || skills_kept > 0 {
+            out.push_str(&clack.message(&i18n::workspace_skills_trimmed(
+                lang,
+                &ws.name,
+                skills_removed,
+                skills_kept,
+            )));
+        }
+        if !ws.trimmed.is_empty() {
+            out.push_str(&clack.message(&i18n::workspace_trimmed(
+                lang,
+                &ws.name,
+                ws.trimmed.len(),
+            )));
+        }
+        if !ws.trimmed_kept.is_empty() {
+            out.push_str(&clack.warn(&i18n::workspace_trimmed_kept(
+                lang,
+                &ws.name,
+                ws.trimmed_kept.len(),
+            )));
+            for (path, reason) in &ws.trimmed_kept {
+                out.push_str(&clack.message(&format!("  {path} \u{2014} {}", reason.as_str())));
+            }
+        }
+    }
+    if !plan.orphaned_workspaces.is_empty() {
+        let list = plan
+            .orphaned_workspaces
+            .iter()
+            .map(|w| format!("  \u{21e1} {w}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        out.push_str(&clack.warn(&i18n::render_orphaned_workspaces(
+            lang,
+            plan.orphaned_workspaces.len(),
+            &list,
+        )));
+    }
+    out.push_str(&extra_engines_section(clack, &plan.extra_engines));
     let gitignore_title = i18n::render_gitignore_title(lang);
     for file in [
         &plan.gitignore,
@@ -1353,13 +2424,17 @@ pub fn human_report(clack: Clack, cwd: &str, plan: &RenderPlan) -> String {
     if let Some(pruned) = &plan.pruned {
         out.push_str(&kept_section(clack, pruned, plan.applied.is_none(), lang));
     }
-    if let Some(claude) = &plan.claude {
-        out.extend(downgrade_section(clack, claude, lang));
-    }
-    if let Some(after) = plan.applied.as_ref().and_then(|a| a.budget_crossed) {
+    let downgrades: Vec<_> = plan
+        .claude
+        .iter()
+        .chain(plan.workspaces.iter().filter_map(|w| w.claude.as_ref()))
+        .flat_map(|c| &c.downgrades)
+        .collect();
+    out.extend(downgrades_section(clack, &downgrades, lang));
+    for (file, after) in plan.applied.iter().flat_map(|a| &a.budget_crossed) {
         out.push_str(&clack.warn(&i18n::render_doc_budget_crossed(
             lang,
-            "CLAUDE.md",
+            file,
             after.managed_words - after.unbudgeted_words,
             after.ceiling,
         )));
@@ -1420,13 +2495,16 @@ fn nullable(text: Option<&str>) -> JsValue {
     text.map_or(JsValue::Null, JsValue::string)
 }
 
-/// `buildRenderJson(result, preview, provenance)` on `cwd`, the value `--json` prints.
-#[must_use]
-pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
-    let claude = plan.claude.as_ref();
-    let root = object(vec![
-        ("filePath", JsValue::string(&format!("{cwd}/CLAUDE.md"))),
-        ("changed", JsValue::Bool(plan.claude_changed())),
+/// The keys a root and a workspace share: `filePath` to `backupPath`.
+fn scope_json(
+    file_path: &str,
+    claude: Option<&ClaudeEnginePlan>,
+    changed: bool,
+    backup: Option<&str>,
+) -> Vec<(&'static str, JsValue)> {
+    vec![
+        ("filePath", JsValue::string(file_path)),
+        ("changed", JsValue::Bool(changed)),
         (
             "entries",
             JsValue::Array(
@@ -1474,24 +2552,14 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
                     .map(String::as_str),
             ),
         ),
-        (
-            "backupPath",
-            nullable(plan.applied.as_ref().and_then(|a| a.backup_path.as_deref())),
-        ),
-    ]);
-    let orphaned = JsValue::Array(
-        plan.orphaned_engine_outputs
-            .iter()
-            .map(|(engine, paths)| {
-                object(vec![
-                    ("engine", JsValue::string(engine)),
-                    ("paths", strings(paths.iter().map(String::as_str))),
-                ])
-            })
-            .collect(),
-    );
-    let extra_engines = JsValue::Array(
-        plan.extra_engines
+        ("backupPath", nullable(backup)),
+    ]
+}
+
+/// `extraEngines.map(engineJson)`.
+fn extra_engines_json(engines: &[ExtraEngine]) -> JsValue {
+    JsValue::Array(
+        engines
             .iter()
             .map(|engine| {
                 object(vec![
@@ -1520,10 +2588,70 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
                 ])
             })
             .collect(),
+    )
+}
+
+/// `buildRenderJson(result, preview, provenance)` on `cwd`, the value `--json` prints.
+#[must_use]
+pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
+    let claude = plan.claude.as_ref();
+    let root = object(scope_json(
+        &format!("{cwd}/CLAUDE.md"),
+        claude,
+        plan.claude_changed(),
+        plan.applied.as_ref().and_then(|a| a.backup_path.as_deref()),
+    ));
+    let workspaces = JsValue::Array(
+        plan.workspaces
+            .iter()
+            .map(|w| {
+                let mut entries = vec![
+                    ("name", JsValue::string(&w.name)),
+                    ("path", JsValue::string(&w.path)),
+                ];
+                let changed = w.claude.as_ref().is_some_and(|c| !written(c).is_empty());
+                entries.extend(scope_json(
+                    &w.file_path,
+                    w.claude.as_ref(),
+                    changed,
+                    w.backup_path.as_deref(),
+                ));
+                entries.push(("extraEngines", extra_engines_json(&w.extra_engines)));
+                entries.push(("trimmed", strings(w.trimmed.iter().map(String::as_str))));
+                entries.push((
+                    "trimmedKept",
+                    JsValue::Array(
+                        w.trimmed_kept
+                            .iter()
+                            .map(|(path, reason)| {
+                                object(vec![
+                                    ("path", JsValue::string(path)),
+                                    ("reason", JsValue::string(reason.as_str())),
+                                ])
+                            })
+                            .collect(),
+                    ),
+                ));
+                object(entries)
+            })
+            .collect(),
     );
+    let orphaned = JsValue::Array(
+        plan.orphaned_engine_outputs
+            .iter()
+            .map(|(engine, paths)| {
+                object(vec![
+                    ("engine", JsValue::string(engine)),
+                    ("paths", strings(paths.iter().map(String::as_str))),
+                ])
+            })
+            .collect(),
+    );
+    let extra_engines = extra_engines_json(&plan.extra_engines);
     let downgrades = JsValue::Array(
         claude
             .into_iter()
+            .chain(plan.workspaces.iter().filter_map(|w| w.claude.as_ref()))
             .flat_map(|c| &c.downgrades)
             .map(|d| {
                 object(vec![
@@ -1555,9 +2683,12 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("bundled", JsValue::Bool(true)),
         ("staleCore", JsValue::Null),
         ("root", root),
-        ("workspaces", JsValue::Array(Vec::new())),
+        ("workspaces", workspaces),
         ("extraEngines", extra_engines),
-        ("orphanedWorkspaces", JsValue::Array(Vec::new())),
+        (
+            "orphanedWorkspaces",
+            strings(plan.orphaned_workspaces.iter().map(String::as_str)),
+        ),
         ("orphanedEngineOutputs", orphaned),
         (
             "prunedEngineOutputs",
@@ -1612,4 +2743,132 @@ pub fn render_json(cwd: &str, plan: &RenderPlan) -> JsValue {
         ("summary", summary),
         ("pending", JsValue::Bool(plan.has_pending_writes())),
     ])
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used, reason = "test assertions")]
+mod tests {
+    use super::*;
+
+    fn config(harness: &str) -> Config {
+        let text = format!(
+            r#"{{"name":"demo","preset":"custom","engines":["claude","codex"],"harnessVersion":"0.0.0",
+            "monorepo":{{"enabled":true,"tool":"pnpm","workspaceHarness":"{harness}","workspaces":[
+              {{"name":"api","path":"apps/api","libraries":["hono"]}},
+              {{"name":"web","path":"apps/web"}}]}}}}"#
+        );
+        crate::config::read(text.as_bytes()).expect("config parses")
+    }
+
+    fn decision(harness: &str) -> EngineDecision {
+        engine_decision(SkillEngine::Claude, harness)
+    }
+
+    fn engine_decision(engine: SkillEngine, harness: &str) -> EngineDecision {
+        let dir = std::env::temp_dir().join(format!(
+            "navori-0078-{engine:?}-{harness}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("fixture dir");
+        let config = config(harness);
+        let declared = enabled_workspaces(&config.data);
+        let existing: Vec<_> = declared
+            .iter()
+            .cloned()
+            .map(|workspace| {
+                let cwd = dir.join(&workspace.path);
+                let ws_config = Config {
+                    data: effective_config_for_workspace(&config.data, &workspace),
+                    warnings: Vec::new(),
+                };
+                let context = build_monorepo_context(&config.data, &workspace);
+                (workspace, cwd, ws_config, context)
+            })
+            .collect();
+        let out = decide_engine_skills(
+            engine,
+            &DiskView(&dir),
+            &config,
+            &dir,
+            &existing,
+            &declared,
+            true,
+        )
+        .expect("decides");
+        let _ = std::fs::remove_dir_all(&dir);
+        out
+    }
+
+    #[test]
+    fn root_hoists_a_workspace_library_under_its_own_id() {
+        let out = decision("root");
+        let hoisted: Vec<_> = out
+            .root_hoist
+            .skills
+            .iter()
+            .map(|h| h.id.as_str())
+            .collect();
+        assert_eq!(hoisted, ["hono"]);
+        let hono = &out.root_hoist.skills[0];
+        assert_eq!(
+            (hono.unit.id.as_str(), hono.unit.managed_id.as_str()),
+            ("hono", "hono")
+        );
+        assert_eq!(hono.workspace_name, None);
+        // The workspace stops writing it once the root holds it.
+        assert!(out.omitted_of("apps/api").contains("hono"));
+    }
+
+    #[test]
+    fn full_hoists_nothing_but_names_the_dirs_a_hoist_may_have_left() {
+        let out = decision("full");
+        assert!(out.root_hoist.skills.is_empty());
+        assert!(out.omitted_of("apps/api").is_empty());
+        let candidates: Vec<_> = out
+            .root_hoist
+            .prune_candidates
+            .iter()
+            .map(|h| (h.id.as_str(), h.workspace_name.as_deref()))
+            .collect();
+        assert_eq!(candidates, [("hono", None), ("api-hono", Some("api"))]);
+    }
+
+    #[test]
+    fn codex_under_root_hoists_the_library_and_omits_it_from_the_workspace() {
+        let out = engine_decision(SkillEngine::Codex, "root");
+        assert_eq!(
+            out.root_hoist
+                .skills
+                .iter()
+                .map(|h| h.id.as_str())
+                .collect::<Vec<_>>(),
+            ["hono"]
+        );
+        assert!(out.omitted_of("apps/api").contains("hono"));
+    }
+
+    #[test]
+    fn codex_treats_minimal_like_full() {
+        let minimal = engine_decision(SkillEngine::Codex, "minimal");
+        let full = engine_decision(SkillEngine::Codex, "full");
+        for out in [&minimal, &full] {
+            assert!(out.root_hoist.skills.is_empty());
+            assert!(out.omitted_of("apps/api").is_empty());
+        }
+        let ids = |out: &EngineDecision| -> Vec<String> {
+            out.root_hoist
+                .prune_candidates
+                .iter()
+                .map(|h| h.id.clone())
+                .collect()
+        };
+        assert_eq!(ids(&minimal), ["hono", "api-hono"]);
+        assert_eq!(ids(&minimal), ids(&full));
+    }
+
+    #[test]
+    fn a_workspace_claude_md_is_named_by_its_normalized_path() {
+        assert_eq!(workspace_claude_md("apps/api"), "apps/api/CLAUDE.md");
+        assert_eq!(workspace_claude_md("./apps/api/"), "apps/api/CLAUDE.md");
+    }
 }

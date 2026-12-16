@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "fresh-init:update-offline-cli-only",
+      "fixture": "fresh-init",
+      "setup": [{ "write": ".offline.cjs", "content": "globalThis.fetch = () => Promise.reject(new Error('offline'));\n" }],
+      "args": ["update", "--cli-only"],
+      "env": { "NODE_OPTIONS": "--require=@REPO@/.offline.cjs", "NAVORI_NPM_REGISTRY": "http://127.0.0.1:1/navori/latest" },
+      "native": true,
+      "note": "the TS cannot read NAVORI_NPM_REGISTRY, so its fetch is stubbed to fail; Rust asks a port nothing listens on"
+    },
+    {
+      "id": "claude-en:update-offline-cli-only-en",
+      "fixture": "claude-en",
+      "setup": [{ "write": ".offline.cjs", "content": "globalThis.fetch = () => Promise.reject(new Error('offline'));\n" }],
+      "args": ["update", "--cli-only", "--yes", "--dry-run"],
+      "env": { "NODE_OPTIONS": "--require=@REPO@/.offline.cjs", "NAVORI_NPM_REGISTRY": "http://127.0.0.1:1/navori/latest" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:update-offline-cli-only-missing-dir",
+      "fixture": "fresh-init",
+      "setup": [{ "write": ".offline.cjs", "content": "globalThis.fetch = () => Promise.reject(new Error('offline'));\n" }],
+      "args": ["update", "--cli-only", "--cwd", "nope"],
+      "env": { "NODE_OPTIONS": "--require=@REPO@/.offline.cjs", "NAVORI_NPM_REGISTRY": "http://127.0.0.1:1/navori/latest" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:update-reexec-cli-only",
+      "fixture": "fresh-init",
+      "args": ["update", "--cli-only"],
+      "env": { "NAVORI_UPDATE_REEXEC": "1" },
+      "native": true
+    },
+    {
+      "id": "fresh-init:update-offline-refresh",
+      "fixture": "fresh-init",
+      "setup": [{ "write": ".offline.cjs", "content": "globalThis.fetch = () => Promise.reject(new Error('offline'));\n" }],
+      "args": ["update", "--dry-run", "--config-only"],
+      "env": { "NODE_OPTIONS": "--require=@REPO@/.offline.cjs", "NAVORI_NPM_REGISTRY": "http://127.0.0.1:1/navori/latest" },
+      "note": "not native: update is, and refresh reaches the TS through the same dispatch as `refresh`"
+    },
+    {
+      "id": "claude-en:update-reexec-refresh",
+      "fixture": "claude-en",
+      "args": ["update", "--yes", "--dry-run", "--config-only"],
+      "env": { "NAVORI_UPDATE_REEXEC": "1" },
+      "note": "not native: straight to refresh, the TS's"
+    }
+  ]
+}

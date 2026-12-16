@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::config::Config;
 use crate::diagnose::doctor_machine::{Host, claude_user_dir, get, join_text, js_sort, texts};
 use crate::diagnose::health::{configured_engines, list_markers};
@@ -40,18 +40,10 @@ const GIT_TIMEOUT: Duration = Duration::from_secs(24 * 60 * 60);
 /// `JSON.parse(text)`: `Ok(None)` for text JS rejects, [`Unmodeled`] for text JS accepts that the
 /// model does not carry (lone surrogate escapes, numbers beyond a double, deep nesting).
 fn parse_json(text: &str) -> Result<Option<JsValue>, Unmodeled> {
-    if let Some(value) = js_json::parse(text) {
-        return Ok(Some(value));
-    }
-    match serde_json::from_str::<serde_json::Value>(text) {
-        Err(error) => {
-            let message = error.to_string();
-            let beyond = ["recursion limit", "surrogate", "hex escape", "out of range"]
-                .iter()
-                .any(|needle| message.contains(needle));
-            if beyond { Err(Unmodeled) } else { Ok(None) }
-        }
-        Ok(_) => Err(Unmodeled),
+    match js_json::parse_checked(text) {
+        Ok(value) => Ok(Some(value)),
+        Err(js_json::ParseFailure::Invalid(_)) => Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
     }
 }
 
@@ -548,10 +540,12 @@ fn read_settings_object(dir: &str, file: &str) -> Result<Option<JsValue>, Unmode
     if !exists(&path) {
         return Ok(None);
     }
-    let Some(text) = read_text(&path)? else {
+    // `readFileSync(path, "utf-8")` decodes lossily: a stray byte is no reason to delegate.
+    let Ok(bytes) = std::fs::read(&path) else {
         return Ok(None);
     };
-    Ok(parse_json(&text)?.filter(|value| matches!(value, JsValue::Object(_))))
+    Ok(parse_json(&String::from_utf8_lossy(&bytes))?
+        .filter(|value| matches!(value, JsValue::Object(_))))
 }
 
 /// `permissionBagOf(settings)[kind]`: the string entries of `permissions[kind]`.
@@ -659,12 +653,7 @@ pub fn scan_foreign_harness(
     all.extend(personal_collisions(&claude_dir, &navori)?);
     all.extend(plugin_collisions(&claude_dir, &navori.agents)?);
     if all.len() > 1 {
-        if !default_locale_modeled(host.env)
-            || all.iter().any(|c| compare_ascii(&c.id, "").is_none())
-        {
-            return Err(Unmodeled);
-        }
-        all.sort_by(|a, b| compare_ascii(&a.id, &b.id).unwrap_or(std::cmp::Ordering::Equal));
+        sort_by_locale(&mut all, |c| c.id.as_str(), host.env);
     }
 
     let project = get(&config.data, "project").and_then(|p| get(p, "foreignHarness"));
@@ -884,183 +873,55 @@ pub fn scan_pi_health(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Doctor scans that stay in the TS
+// Config the doctor port models
 // ---------------------------------------------------------------------------------------------
 
-/// A `doctor` scan this slice does not port: the native `doctor` (5e5) delegates to the TS when
-/// the config makes one of them apply, and runs natively otherwise.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TsOnlyScan {
-    /// `scanOtelReceiver`, which applies when `config.audit?.mode === "always"`. It probes the
-    /// local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported.
-    OtelReceiver,
-    /// `scanOperationalTools`, which applies when `plugins.tgrep`, `plugins.codegraph` or
-    /// `plugins.engram` is `enabled === true`. It runs the operational tools' own CLIs (status and
-    /// indexes); not ported.
-    OperationalTools,
-    /// `scanCodegraphWiring`, which applies when `plugins.codegraph.enabled === true`. It classifies
-    /// `codegraph status` and the agents' permissions; not ported.
-    CodegraphWiring,
-}
-
-impl TsOnlyScan {
-    /// The TS function that keeps running.
-    #[must_use]
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::OtelReceiver => "scanOtelReceiver",
-            Self::OperationalTools => "scanOperationalTools",
-            Self::CodegraphWiring => "scanCodegraphWiring",
-        }
-    }
-
-    /// Why it is not ported.
-    #[must_use]
-    pub const fn reason(self) -> &'static str {
-        match self {
-            Self::OtelReceiver => {
-                "probes the local OpenTelemetry receiver (port 4318) over HTTP, asynchronously; not ported"
-            }
-            Self::OperationalTools => {
-                "runs the operational tools' own CLIs (status and indexes); not ported"
-            }
-            Self::CodegraphWiring => {
-                "classifies `codegraph status` and the agents' permissions; not ported"
-            }
-        }
-    }
-}
-
-/// `config.plugins?.<id>?.enabled === true`.
-fn plugin_enabled(config: &Config, id: &str) -> bool {
-    get(&config.data, "plugins")
-        .and_then(|plugins| get(plugins, id))
-        .and_then(|plugin| get(plugin, "enabled"))
-        .is_some_and(|enabled| matches!(enabled, JsValue::Bool(true)))
-}
-
-/// The doctor scans that stay in the TS for this config, in the order `doctor` runs them. Empty
-/// means every scan of this slice runs natively.
+/// Whether the config is one the native `doctor` models. `engines` has to be an array of strings,
+/// as every native scan reads it; anything else is [`Unmodeled`] and the CLI delegates.
 ///
 /// # Errors
 /// [`Unmodeled`] when `engines` is not an array of strings.
-pub fn doctor_ts_only_scans(config: &Config) -> Result<Vec<TsOnlyScan>, Unmodeled> {
-    let mut scans = Vec::new();
-    let always = get(&config.data, "audit")
-        .and_then(|audit| get(audit, "mode"))
-        .is_some_and(|mode| matches!(mode, JsValue::String(text) if text.is("always")));
-    if always {
-        scans.push(TsOnlyScan::OtelReceiver);
-    }
-    let codegraph = plugin_enabled(config, "codegraph");
-    if ["tgrep", "codegraph", "engram"]
-        .iter()
-        .any(|id| plugin_enabled(config, id))
-    {
-        scans.push(TsOnlyScan::OperationalTools);
-    }
-    if codegraph {
-        scans.push(TsOnlyScan::CodegraphWiring);
-    }
-    // `engines` still has to be an array of strings, as every native scan reads it.
+pub fn doctor_config_modeled(config: &Config) -> Result<(), Unmodeled> {
     configured_engines(&config.data).ok_or(Unmodeled)?;
-    Ok(scans)
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TsOnlyScan, doctor_ts_only_scans, parse_json};
+    use super::{doctor_config_modeled, parse_json};
     use crate::config::Config;
     use crate::js_json;
     use crate::workspace::patterns::Unmodeled;
 
-    /// The scans that stay in the TS for `json`, as `doctor_ts_only_scans` answers.
-    fn scans(json: &str) -> Result<Vec<TsOnlyScan>, Unmodeled> {
+    /// Whether the native doctor models `json`, as `doctor_config_modeled` answers.
+    fn scans(json: &str) -> Result<(), Unmodeled> {
         let config = Config {
             data: js_json::parse(json).ok_or(Unmodeled)?,
             warnings: Vec::new(),
         };
-        doctor_ts_only_scans(&config)
+        doctor_config_modeled(&config)
     }
 
     #[test]
     fn a_plain_config_keeps_every_scan_native() {
-        assert_eq!(scans(r#"{"engines":["claude"]}"#), Ok(vec![]));
-        assert_eq!(scans("{}"), Ok(vec![]));
-    }
-
-    #[test]
-    fn audit_always_keeps_the_otel_receiver_in_the_ts() {
-        assert_eq!(
-            scans(r#"{"audit":{"mode":"always"}}"#),
-            Ok(vec![TsOnlyScan::OtelReceiver])
-        );
-        for other in [
-            r#"{"audit":{"mode":"opt-in"}}"#,
-            r#"{"audit":{"mode":true}}"#,
-            r#"{"audit":{}}"#,
-            r#"{"audit":"always"}"#,
-        ] {
-            assert_eq!(scans(other), Ok(vec![]), "{other}");
-        }
+        assert_eq!(scans(r#"{"engines":["claude"]}"#), Ok(()));
+        assert_eq!(scans("{}"), Ok(()));
     }
 
     #[test]
     fn the_pi_engine_no_longer_delegates() {
-        assert_eq!(scans(r#"{"engines":["claude","pi"]}"#), Ok(vec![]));
-        assert_eq!(scans(r#"{"engines":["pi"]}"#), Ok(vec![]));
-        assert_eq!(scans(r#"{"engines":["claude","codex"]}"#), Ok(vec![]));
+        assert_eq!(scans(r#"{"engines":["claude","pi"]}"#), Ok(()));
+        assert_eq!(scans(r#"{"engines":["pi"]}"#), Ok(()));
+        assert_eq!(scans(r#"{"engines":["claude","codex"]}"#), Ok(()));
         assert_eq!(scans(r#"{"engines":"pi"}"#), Err(Unmodeled));
     }
 
     #[test]
-    fn an_enabled_search_or_memory_tool_keeps_operational_tools_in_the_ts() {
-        for id in ["tgrep", "engram"] {
+    fn search_and_memory_tools_no_longer_delegate() {
+        for id in ["tgrep", "engram", "codegraph"] {
             let json = format!(r#"{{"plugins":{{"{id}":{{"enabled":true}}}}}}"#);
-            assert_eq!(scans(&json), Ok(vec![TsOnlyScan::OperationalTools]), "{id}");
+            assert_eq!(scans(&json), Ok(()), "{id}");
         }
-        assert_eq!(scans(r#"{"plugins":{"gh":{"enabled":true}}}"#), Ok(vec![]));
-    }
-
-    #[test]
-    fn codegraph_keeps_both_its_scans_in_the_ts() {
-        assert_eq!(
-            scans(r#"{"plugins":{"codegraph":{"enabled":true}}}"#),
-            Ok(vec![
-                TsOnlyScan::OperationalTools,
-                TsOnlyScan::CodegraphWiring
-            ])
-        );
-    }
-
-    #[test]
-    fn only_a_boolean_true_enables_a_plugin() {
-        for value in ["false", "\"true\"", "1", "null", "{}"] {
-            let json = format!(r#"{{"plugins":{{"tgrep":{{"enabled":{value}}}}}}}"#);
-            assert_eq!(scans(&json), Ok(vec![]), "{value}");
-        }
-        assert_eq!(scans(r#"{"plugins":{"tgrep":true}}"#), Ok(vec![]));
-    }
-
-    #[test]
-    fn scans_come_out_in_doctor_order_with_a_reason_each() -> Result<(), Unmodeled> {
-        let all = scans(
-            r#"{"engines":["claude","pi"],"audit":{"mode":"always"},
-                "plugins":{"codegraph":{"enabled":true}}}"#,
-        )?;
-        assert_eq!(
-            all,
-            [
-                TsOnlyScan::OtelReceiver,
-                TsOnlyScan::OperationalTools,
-                TsOnlyScan::CodegraphWiring
-            ]
-        );
-        for scan in all {
-            assert!(scan.name().starts_with("scan"));
-            assert!(scan.reason().ends_with("not ported"));
-        }
-        Ok(())
     }
 
     #[test]

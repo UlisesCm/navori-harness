@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:68d2d444b8782cc2643c80d03719c6d998d65320775f850a6c7a2afd631b0191 impl=sha256:7cf97e39cd1717ed954ca33feb4bfb0922fe58e3c397897b2bd1508bdcdfb737
-# navori:managed start id="implementer-no-markdown-base" hash="783f5634" version="0.13.1" source="@navori/core"
+# navori:native-hook v=1 file=sha256:c07e408aa45d50b41c41be2102cbe53a0e6c6415af2ac369f4be5c85dce1d8ba impl=sha256:f5721e8acc2294fbc1f0c0852b9d5b373dcaaf97d7f6a0f745ab5e026ac2a230
+# navori:managed start id="implementer-no-markdown-base" hash="a55d0765" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -38,8 +38,9 @@ fi
 #
 # KNOWN, ACCEPTED LIMITATION — best-effort against inertia, NOT a sandbox
 # against a deliberate adversary (same posture as `guard-destructive.sh`'s own
-# header). The Bash rules read the command as TEXT, unsegmented: a `.md`
-# mention inside a commit message or a heredoc body can false-positive.
+# header). The Bash write-verb rules (redirect, tee, sed -i, cp/mv) read the
+# command as TEXT, per inert segment (#2087): heredoc bodies and `-m`/`--body`
+# values are data, but a command that also runs an interpreter is read whole.
 # Interpreter checks require a Markdown literal and a recognizable write API;
 # unrelated reads/writes in the same command can still false-positive. Dynamic
 # paths, external scripts, and unenumerated runners (`dd`, `rsync`, `git apply`)
@@ -103,7 +104,7 @@ payload_load() { :; }
 # neither jq nor node is available.
 # `${payload-$(cat)}` (unset test, not `:-`) rather than an unconditional
 # `payload=$(cat)`: a caller that already captured stdin itself (spec 0035 —
-# `managed-drift-watch.sh` needs the audit recorder's session_id/cwd even on
+# `managed-drift-watch.sh` needs the hook-input fields even on
 # tool names this hook does not otherwise read) keeps that value, empty or
 # not, instead of this partial re-reading an already-drained pipe and
 # clobbering it with "". The inner quotes matter: unquoted, zsh word-splits the
@@ -473,254 +474,7 @@ nv_is_spawn_tool() {
 # on `SubagentStop` at all (codex-research.md), so `systemMessage` is what a
 # human sees there regardless of which literal `hookEventName` the JSON claims.
 
-navori_audit_name="implementer-no-markdown"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127, and a
-# recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-# Shared audit repository resolver (#764) — inlined into every audit hook at
-# render time. A nested agent worktree lives below the repository's
-# `.claude/worktrees/` directory, but its basename is an ephemeral agent id.
-#
-# navori_audit_repo_from_cwd <cwd> — prints the stable parent repo name.
-# This only uses shell builtins before the existing `basename` call: audit hooks
-# run often, so discovering the Git common directory would add an avoidable fork
-# per invocation.
-navori_audit_repo_from_cwd() {
-  navori_audit_repo_cwd=$1
-  case "$navori_audit_repo_cwd" in
-    */.claude/worktrees | */.claude/worktrees/*)
-      navori_audit_repo_cwd=${navori_audit_repo_cwd%%/.claude/worktrees*}
-      ;;
-  esac
-  basename "$navori_audit_repo_cwd" 2>/dev/null
-}
-# Shared advisory metadata recorder. The CLI is the single writer of the session log.
-# The only shell write is one noclobber event file inside the CLI-created 0700 spool dir.
-# The CLI re-validates every file before it reaches the log. No human content, no other
-# redirects and no fallback writes are permitted here (spec 0054 D8; pinned by a drift test).
-# Missing CLI or failed validation leaves an observation gap, never a hook failure.
-# zsh replaces $0 with the function name; preserve the enclosing script identity.
-navori_audit_script=$0
-# Spec 0055 D4: the session's own id, read with builtins only. Succeeds (sets
-# navori_audit_sid) only when the key "session_id" appears exactly once and its value
-# is the same `id` shape the jq in navori_audit_record_metadata accepts. Anything else
-# (absent, duplicated, escaped, odd value) fails: the caller falls back to auditing.
-navori_audit_sid_read() {
-  navori_audit_sid=
-  case ${payload:-} in *'"session_id"'*) ;; *) return 1 ;; esac
-  # Consume quote-delimited chunks in this shell: wildcard prefix searches and
-  # duplicate scans can become quadratic with a large input before or after the key.
-  navori_audit_sr=
-  {
-    IFS= read -r -d '"' navori_audit_sv || :
-    while IFS= read -r -d '"' navori_audit_sv; do
-      if [ "$navori_audit_sv" = session_id ]; then
-        IFS= read -r -d '' navori_audit_sr || :
-        break
-      fi
-    done
-  } <<< "$payload"
-  case $navori_audit_sr in *'"session_id"'*) return 1 ;; esac
-  navori_audit_sr=${navori_audit_sr#"${navori_audit_sr%%[![:space:]]*}"}
-  case $navori_audit_sr in :*) navori_audit_sr=${navori_audit_sr#:} ;; *) return 1 ;; esac
-  navori_audit_sr=${navori_audit_sr#"${navori_audit_sr%%[![:space:]]*}"}
-  case $navori_audit_sr in \"*) navori_audit_sr=${navori_audit_sr#\"} ;; *) return 1 ;; esac
-  navori_audit_sv=${navori_audit_sr%%\"*}
-  [ "$navori_audit_sv" != "$navori_audit_sr" ] || return 1
-  case $navori_audit_sv in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
-  [ "${#navori_audit_sv}" -le 256 ] || return 1
-  navori_audit_sid=$navori_audit_sv
-}
 
-# Is there a regular, non-symlink file named "$1" in any repo dir under the audit root
-# (dot-prefixed repo names included: the default glob skips them)? "$1" is
-# `session-<id>.log` or `.armed`. Builtins and globs only. zsh needs null_glob
-# (localised here) or an unmatched glob aborts the hook.
-navori_audit_has_file() {
-  [ -z "${ZSH_VERSION:-}" ] || setopt local_options null_glob
-  for navori_audit_hf in "$navori_audit_root"/*/"$1" "$navori_audit_root"/.[!.]*/"$1" "$navori_audit_root"/..?*/"$1"; do
-    [ -f "$navori_audit_hf" ] && [ ! -L "$navori_audit_hf" ] && return 0
-  done
-  return 1
-}
-
-# Audit only when the session has an active log (or an arm to consume). With a readable
-# session id and no log there is nothing to record, so no timestamp (no perl) is paid.
-# Doubt of any kind keeps today's behaviour: audit on.
-navori_audit_begin() {
-  navori_audit_on=0
-  navori_audit_gate_pending=0
-  navori_audit_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
-  [ -n "${HOME:-}${NAVORI_AUDITS_ROOT:-}" ] || return 0
-  [ -d "$navori_audit_root" ] || return 0
-  if navori_audit_sid_read; then
-    if navori_audit_has_file "session-$navori_audit_sid.log"; then
-      :
-    elif case "${navori_audit_phase:-}" in SessionStart | UserPromptSubmit) true ;; *) false ;; esac &&
-      navori_audit_has_file ".armed"; then
-      :
-    else
-      navori_audit_gate_pending=1
-      return 0
-    fi
-  fi
-  navori_audit_on=1
-  navori_audit_t0=$(navori_audit_now)
-}
-
-navori_audit_now() {
-  if [ -n "${EPOCHREALTIME:-}" ]; then
-    # `1756... .123456` → milliseconds, with pure parameter expansion.
-    navori_audit_epoch=${EPOCHREALTIME/,/.}
-    printf '%s%s' "${navori_audit_epoch%%.*}" "$(printf '%.3s' "${navori_audit_epoch#*.}")"
-    return 0
-  fi
-  perl -MTime::HiRes=time -e 'printf "%.0f", time*1000' 2>/dev/null \
-    || printf '%s' $(( $(date +%s 2>/dev/null || echo 0) * 1000 ))
-}
-
-# One spool file per event: `{"v":1,"host":…,"metadata":{…}}`, built by a single jq so the
-# JSON is well-formed whatever the payload held. Args: metadata JSON. Needs
-# navori_audit_spool and navori_audit_host. Returns non-zero when nothing was written.
-navori_audit_spool_write() {
-  navori_audit_event=$(jq -cn --arg host "$navori_audit_host" --argjson m "$1" \
-    '{v:1,host:$host,metadata:$m}' 2>/dev/null) || return 1
-  [ -n "$navori_audit_event" ] && [ "${#navori_audit_event}" -le 4096 ] || return 1
-  navori_audit_stamp=${EPOCHREALTIME:-0}
-  navori_audit_stamp=${navori_audit_stamp//[.,]/}
-  # A per-process sequence keeps the events of one invocation apart where the stamp and
-  # $RANDOM cannot: without EPOCHREALTIME (bash < 5) the stamp is 0, and before bash 5.1 a
-  # subshell repeats its parent's next $RANDOM, so a second event (gate-started, then the
-  # verdict) took the first one's name and noclobber dropped it. Counted in this shell, never
-  # in the subshell below; it starts at 1000 so the names sort in write order.
-  navori_audit_seq=$(( ${navori_audit_seq:-1000} + 1 ))
-  ( set -C; umask 077; printf '%s\n' "$navori_audit_event" > "$navori_audit_spool/$navori_audit_stamp-$$-$navori_audit_seq-$RANDOM.json" ) 2>/dev/null || return 1
-  return 0
-}
-
-# Resolve one exact marker before invoking the metadata writer. Startup may
-# offer a repo-scoped arm candidate; the CLI authoritatively validates private
-# modes, ownership and header identity before either append or spool creation.
-navori_audit_record_metadata() {
-  [ -n "${payload:-}" ] || return 0
-  navori_audit_root=${NAVORI_AUDITS_ROOT:-${HOME:-}/.navori/audits}
-  [ -n "${HOME:-}${NAVORI_AUDITS_ROOT:-}" ] || return 0
-  [ -d "$navori_audit_root" ] || return 0
-  command -v jq >/dev/null 2>&1 || return 0
-  navori_audit_fields=$(printf '%s' "$payload" | jq -er '
-    def id: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_-]+$");
-    def agent: id or (type == "string" and length <= 256 and test("^pi-[a-z]+-[A-Za-z0-9_:-]+$"));
-    select(.session_id | id) |
-    [.session_id, (if (.cwd | type) == "string" then .cwd else "" end),
-     ([.agent_id, .subagent_id] | map(select(agent)) | first) // "orchestrator", "."] | .[]' 2>/dev/null) || return 0
-  navori_audit_session=${navori_audit_fields%%
-*}
-  navori_audit_rest=${navori_audit_fields#*
-}
-  navori_audit_cwd=${navori_audit_rest%%
-*}
-  navori_audit_rest=${navori_audit_rest#*
-}
-  navori_audit_agent=${navori_audit_rest%%
-*}
-  [ -n "$navori_audit_cwd" ] || navori_audit_cwd=$PWD
-  navori_audit_repo=$(navori_audit_repo_from_cwd "$navori_audit_cwd") || return 0
-  case "$navori_audit_repo" in "" | . | .. | *[!A-Za-z0-9_.-]*) return 0 ;; esac
-  navori_audit_file=$navori_audit_root/$navori_audit_repo/session-$navori_audit_session.log
-  if [ ! -f "$navori_audit_file" ] || [ -L "$navori_audit_file" ]; then
-    [ "${navori_audit_phase:-}" = SessionStart ] || return 0
-    navori_audit_arm=$navori_audit_root/$navori_audit_repo/.armed
-    [ -f "$navori_audit_arm" ] && [ ! -L "$navori_audit_arm" ] || return 0
-  fi
-  case "${nv_engine:-}" in
-    claude | codex | pi) navori_audit_host=$nv_engine ;;
-    *) case "$navori_audit_script" in
-      *".codex/hooks/"* | *".codex/scripts/"*) navori_audit_host=codex ;;
-      *".pi/navori/hooks/"* | *".pi/navori/scripts/"*) navori_audit_host=pi ;;
-      *) navori_audit_host=claude ;;
-    esac ;;
-  esac
-  # Spool lane (spec 0054 R26, D8): when `navori audit --start` created this session's
-  # spool dir, drop ONE event file there instead of starting the CLI. The dir must be a
-  # real directory we own (not a symlink); the file is created with noclobber (O_EXCL:
-  # never overwrites, never follows a symlink planted at that name) under umask 077.
-  # The CLI re-validates host, categories and size when it consolidates. Anything
-  # unusual — no dir, wrong owner, failed write — falls through to the CLI bridge below.
-  navori_audit_spool=$navori_audit_root/$navori_audit_repo/spool-$navori_audit_session
-  # `navori_audit_no_spool` (set by audit-mode-close) forces the CLI: the session-end
-  # event is what makes the CLI consolidate the spool.
-  if [ -z "${navori_audit_no_spool:-}" ] && [ -d "$navori_audit_spool" ] && [ ! -L "$navori_audit_spool" ] && [ -O "$navori_audit_spool" ]; then
-    navori_audit_spool_write "$1" && return 0
-  fi
-  command -v navori >/dev/null 2>&1 || return 0
-  # The writer assigns eventId/wireVersion before first persistence. Replay
-  # keeps those identifiers; this transport never generates replacement IDs.
-  printf '%s' "$1" | navori audit --record-metadata --host "$navori_audit_host" \
-    --root-session "$navori_audit_session" --repo "$navori_audit_repo" \
-    --root "$navori_audit_root" >/dev/null 2>&1 || :
-  return 0
-}
-
-# Only closed categories and bounded technical identifiers cross this bridge.
-# Args: verdict, reason, kind. `reason` is recorded only when it is one of the
-# allowlisted codes below (mirrored by HOOK_REASON_CODES in lib/audit/model.ts,
-# pinned by a drift test); any other non-empty text is stored as "unspecified".
-# `kind` defaults from the verdict (block -> hard, ask -> ask); `deny` stays
-# explicit because the confirm hooks use it as deny-as-confirmation on Codex.
-navori_audit_log() {
-  navori_audit_race=0
-  if [ "${navori_audit_on:-0}" != 1 ]; then
-    # The log may have been born during this hook (audit-mode-trigger, or a parallel hook
-    # of the same event): record with ms 0, there was no t0 (spec 0055 R9).
-    [ "${navori_audit_gate_pending:-0}" = 1 ] && [ -n "${navori_audit_sid:-}" ] || return 0
-    navori_audit_has_file "session-$navori_audit_sid.log" || return 0
-    navori_audit_race=1
-  fi
-  command -v jq >/dev/null 2>&1 || return 0
-  if [ "${NAVORI_AUDIT_SKIP_NOOPS:-0}" = 1 ]; then
-    case "${1:-}" in skip | noop) return 0 ;; esac
-  fi
-  navori_audit_end=$(navori_audit_now)
-  [ "$navori_audit_end" -ge 0 ] 2>/dev/null || navori_audit_end=0
-  navori_audit_ms=$(( navori_audit_end - ${navori_audit_t0:-$navori_audit_end} ))
-  [ "$navori_audit_ms" -ge 0 ] 2>/dev/null || navori_audit_ms=0
-  [ "$navori_audit_race" = 0 ] || navori_audit_ms=0
-  navori_audit_metadata=$(printf '%s' "${payload:-}" | jq -c \
-    --arg name "${navori_audit_name:-unknown}" --arg phase "${navori_audit_phase:-unknown}" \
-    --arg verdict "${1:-unknown}" --arg reason "${2:-}" \
-    --arg tool "${navori_audit_tool:-}" --arg source "${navori_audit_source:-core}" \
-    --arg kind "${3:-}" --argjson ms "$navori_audit_ms" --argjson tsMs "$navori_audit_end" '
-    def id: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_-]+$");
-    def agent: id or (type == "string" and length <= 256 and test("^pi-[a-z]+-[A-Za-z0-9_:-]+$"));
-    def invocation: type == "string" and length > 0 and length <= 256 and test("^[A-Za-z0-9_:-]+$");
-    def technical_label: if length <= 256 and test("^[A-Za-z0-9_.:-]+$") then . else "unknown" end;
-    {event:"hook",name:($name|technical_label),source:($source|technical_label),ms:$ms,tsMs:$tsMs,
-     phase:(if (["PreToolUse","PostToolUse","SessionStart","SessionEnd","Stop","SubagentStart","SubagentStop","UserPromptSubmit","PreCompact"]|index($phase)) != null then $phase else "unknown" end),
-     verdict:(if (["allow","ask","block","deny","skip","noop","clean","dirty","inject","repeat","partial","compact-advice","gate-started","gate-killed","fail-open"]|index($verdict)) != null then $verdict else "unknown" end),
-     agentId:(([.agent_id,.subagent_id]|map(select(agent))|first)//"orchestrator")}
-     + (if (.tool_use_id|invocation) then {toolUseId:.tool_use_id} else {} end)
-     + (if (["Bash","Edit","Read","Write","Agent","Task","NotebookEdit"]|index($tool)) != null then {tool:$tool} else {} end)
-     + (if $reason == "" then {}
-        elif (["oversize","no-verify","push-base","force-push-base","rm-root","rm-var","no-preserve-root","fork-bomb","block-device","managed-rewrite","binary-missing","plan-denied","subcommand-unavailable","native-hook","foreign-repo","foreign-gate","pii-egress","search-index-unavailable"]|index($reason)) != null then {reason:$reason}
-        else {reason:"unspecified"} end)
-     + (($kind | if . == "" then (if $verdict == "block" then "hard" elif $verdict == "ask" then "ask" else "" end) else . end) as $k
-        | if (["hard","ask","advisory"]|index($k)) != null then {kind:$k} else {} end)' 2>/dev/null) || return 0
-  navori_audit_record_metadata "$navori_audit_metadata"
-  return 0
-}
-navori_audit_begin
-
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. This fires on EVERY Bash/Edit/Write/NotebookEdit call from
 # EVERY agent (and the main thread); only the implementer is ever in scope.
@@ -732,16 +486,12 @@ trap navori_audit_on_exit EXIT
 case "$payload" in
   *'"agent_type"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_type (hilo principal)"
     exit 0
     ;;
 esac
 
 navori_agent_type=$(payload_field agent_type)
 if [ "$navori_agent_type" != "implementer" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="no es el implementer"
   exit 0
 fi
 
@@ -752,14 +502,11 @@ fi
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan implementer-no-markdown "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 # A field this lane extracted as an empty value but that the payload carries as a non-empty string.
@@ -798,8 +545,6 @@ block() {
   # `placeHook` ships this byte-identical to Claude and Codex (#389), so the
   # message names the engine-neutral handoff home, never one engine's folder.
   echo "[navori] the implementer writes Markdown only for AI doctrine (spec 0052, R49), with the edit tools, under: ${navori_doctrine_prefixes[*]}. Absolute paths are accepted inside registered worktrees of this repo. Anything else (progress/, specs/, docs/, README, handoffs, paths with '..', other repos, symlinks) goes in \"markdownRequests\", inside .navori/state/handoffs/impl_<feature>.json — the scribe applies it in this worktree. Bash never writes Markdown." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -918,8 +663,6 @@ case "$navori_tool" in
     done <<EOF
 $(nv_edited_paths)
 EOF
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   NotebookEdit)
@@ -930,14 +673,10 @@ EOF
     if is_md_path "$navori_path" && ! is_doctrine_path "$navori_path"; then
       block "NotebookEdit sobre '$navori_path'"
     fi
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   Bash) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -947,38 +686,412 @@ if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_fail_safe "tool_input.command could not be read without jq or node" 1
 fi
 if [ -z "$cmd" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin comando que inspeccionar"
   exit 0
 fi
 
-# R4's write-verb forms, over the raw command text (best-effort, see header).
-# Case-insensitive throughout, same reasoning as `is_md_path` above.
+# R4's write-verb forms (rules 1-4), over the LIVE command: heredoc bodies and
+# `-m`/`--body` values are data (never text the shell runs), and each
+# `&&`/`;`/`|` segment is read alone. Same inert/segment partial as
+# `guard-destructive` (#2087). A command that also runs an interpreter or a
+# `$(...)` stays scanned whole there. Case-insensitive throughout, same
+# reasoning as `is_md_path` above.
+# Shared inert-content skeleton and command segmentation — inlined into
+# `guard-destructive` and `subagent-no-background` at render time (see the
+# include directive in the source scripts + lib/render/hook-includes.ts). DO NOT
+# copy this body back into a hook by hand: it is ~300 lines of security-sensitive
+# text handling, and two hand-synced copies are how scanners drift (#225/#261).
+#
+# Extracted verbatim from `guard-destructive.sh` (spec 0048 T12/D12) with no
+# change of behavior; the comments below keep the reasoning that came with it.
+#
+# Requires, from the caller: `$cmd` (the command text) and a
+# `block <message> [reason] [route]` function that exits. Call order:
+#   navori_inert_skeleton   → sets `$skeleton` (heredoc bodies elided)
+#   navori_inert_live       → sets `$live` (what the shell will interpret)
+#   navori_inert_segments   → sets `$scan` and `$segments` (one segment per line)
+# The caller may run its own work between the calls (guard-destructive's fast
+# path sits between the first and the second, on purpose).
+#
+# BOUNDED WORK (#511) ceilings — shared so every user fails closed identically.
+# The measurements and rationale live in `guard-destructive.sh`'s header block.
+CMD_MAX=131072
+LINE_MAX=4096
+HEREDOC_PROBE_MAX=64
+
+
+# Pre-expanded newline, shared by the inert-content pass and the segment split.
+# It stays a variable for the reason it became one in #391: an inline $'\n' is
+# NOT expanded by zsh in every position bash expands it, and a divergence here
+# leaves compound commands unsplit — the rules then fail open. A plain variable
+# expands identically in both, in a string concatenation and inside the `sed`
+# replacement the split below builds.
+_nl=$'\n'
+
+navori_inert_skeleton() {
+
+# INERT CONTENT (#462) — what the shell EXECUTES vs what it merely WRITES.
+#
+# Every rule below reads the command as TEXT, so a PR body or a commit message
+# that QUOTES a destructive command was blocked even though nothing ran. That
+# fires on every security change, because documenting a fix means quoting the
+# attack it defends against: #403 could not write its own PR body, and a commit
+# message naming a recursive delete of HOME needed the `git commit -F <file>`
+# detour.
+#
+# `live` is `$cmd` minus its INERT spans — the text the shell hands to a program
+# as DATA and never interprets as a command. `$cmd` stays intact for the
+# messages; the rules read `live` (directly, or through `scan`).
+#
+# INERT (dropped before matching):
+#   · a heredoc BODY — `cat > body.md <<'EOF' … EOF` is file content.
+#   · the quoted VALUE of a message/body flag (`-m`, `--body`, …) — it lands in
+#     a commit object or in a PR, the shell never runs it.
+#
+# NOT inert. This is the line the decision draws — stated as the FRONTIER it
+# actually is, denylist included, because an unstated denylist reads as coverage:
+#   · a heredoc whose opener names a SCRIPT path (`cat > run.sh <<'EOF'`) — that
+#     is step 1 of write-then-execute, not documentation. The extension list is
+#     matched case-INSENSITIVELY; an unlisted or absent extension (`Makefile`,
+#     `.mk`, `.lua`, `.awk`, `cat > /tmp/payload`) reads as documentation, and
+#     only the execution tell below can still catch it.
+#   · ANY command that also EXECUTES something. Precisely: a KNOWN interpreter
+#     (`_hd_run`) in COMMAND POSITION — optionally behind `VAR=v` and the simple
+#     prefixes of `_hd_pre` WITH their arguments (`sudo -u me`, `env FOO=1`,
+#     `timeout 5`), and behind the wrappers the tell normalizes away (`(…)`,
+#     `{ …; }`, `\bash`, `"bash"`, `command bash`) —, or a path in command
+#     position (`./x`, `/x`, `~/x`), or a `$(…)`/backtick substitution the shell
+#     would expand (`git commit -m "$(rm -rf ~)"` really does run it). Such a
+#     command is scanned WHOLE, exactly as before #462.
+#     ANY OTHER RUNNER ESCAPES, and that is the accepted trade, not an oversight:
+#     `npx tsx f`, `lua f`, `make -f f`, `find … -exec bash {} \;`, a runner
+#     reached through a shell function or an alias (a variable or a substitution
+#     in command position, braced or not, IS caught). A word
+#     split by escapes (`b\ash f`) escapes too, as it already does the rules in
+#     the pre-#462 guard. A denylist is never complete;
+#     widening it is cheap per entry, but each entry ALSO drags a legitimate
+#     `… && make build` sitting next to a prose heredoc back into a full scan —
+#     back into the exact false positive #462 exists to kill. Same class as the
+#     `sh -c` / `eval` limitation the header states: a seatbelt, not a sandbox.
+#   · a `<<` that merely sits inside a string (`echo "a << b"`) — it opens no
+#     heredoc, so it can never be used to swallow the next real command. A line
+#     whose quotes do not pair up (`echo "a \" << EOF"`) counts as a NON-opener
+#     for the same reason: inventing a heredoc there would elide the real
+#     commands that follow, the one way this pass could scan LESS than before.
+# Unchanged scope: a deliberate adversary (`sh -c`, `eval`, base64) already had
+# simpler doors and is still out of reach. This is a seatbelt, not a sandbox.
+#
+# COST (#511, second pass). This is the ONE per-line loop in the file, so it is
+# the one place where the number of lines — not the number of bytes — prices the
+# guard. Two things keep it bounded:
+#   · it runs only when the command contains `<<`. There is nothing to elide
+#     without a heredoc, so every other command takes the `*)` arm and the
+#     skeleton IS the command, at zero per-line cost.
+#   · the kept lines land in an ARRAY, joined once at the end. The
+#     `skeleton="${skeleton}${_line}${_nl}"` this replaces was quadratic (bash
+#     copies the whole accumulator on every iteration), and it was 96-99% of the
+#     guard's runtime: 3.5s at 16k lines, 13.2s at 32k, 53.2s at 64k — killed by
+#     the timeout, which reads exactly like an approval. Same inputs through the
+#     array: 445ms, 833ms, 1.6s. Linear, and 32x cheaper at the top end.
+#     Inside LINE_MAX the gap is 3.5s vs 300ms, so the ceiling alone would not
+#     have been enough on a slower box; the two halves are not redundant.
+_hd_q='@navoriQ@'   # marks a QUOTED heredoc delimiter (`<<'EOF'`: no expansion)
+skeleton=""
+_sk=()
+_hd_delim=""
+_hd_inert=0
+_hd_expand=0
+_hd_probes=0
+_hd_lines=0
+case "$cmd" in
+  *'<<'*) _hd_scan=1 ;;
+  *) _hd_scan=0 ;;
+esac
+while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
+  # BOUNDED WORK (#511): the ceiling is checked HERE, per line, instead of by
+  # counting first — the loop is the only thing the count would protect, so
+  # stopping inside it costs at most LINE_MAX cheap iterations and saves a
+  # whole extra pass over the command on the way in.
+  _hd_lines=$((_hd_lines + 1))
+  if [ "$_hd_lines" -gt "$LINE_MAX" ]; then
+    block "too many lines to inspect (> ${LINE_MAX}) — nothing in it was evaluated" oversize "split it into smaller commands the guard can inspect."
+  fi
+  if [ -n "$_hd_delim" ]; then
+    # Inside a heredoc body. The terminator is compared whitespace-trimmed (a
+    # `<<-` terminator may be indented); trimming can only end the body EARLIER
+    # than the shell would, i.e. scan more, never less.
+    _t="${_line#"${_line%%[![:space:]]*}"}"
+    _t="${_t%"${_t##*[![:space:]]}"}"
+    if [ "$_t" = "$_hd_delim" ]; then
+      _hd_delim=""
+      continue
+    fi
+    if [ "$_hd_inert" = 0 ]; then
+      _sk+=("$_line")
+      continue
+    fi
+    # An UNQUOTED delimiter (`<<EOF`) still runs `$(…)`/backticks inside the
+    # body — plain prose there is inert, a substitution is a real invocation.
+    # Keeping exactly those lines feeds the whole-command fallback below.
+    if [ "$_hd_expand" = 1 ]; then
+      case "$_line" in
+        *'$('* | *'`'*) _sk+=("$_line") ;;
+      esac
+    fi
+    continue
+  fi
+  _sk+=("$_line")
+  # Fast path: no `<<`, no heredoc — a PreToolUse hook runs on EVERY Bash call,
+  # so the sed probes below are worth paying only on the lines that can open one.
+  case "$_line" in
+    *'<<'*) ;;
+    *) continue ;;
+  esac
+  # BOUNDED WORK (#511): every candidate line below pays two `sed` processes and
+  # a `grep`, so a command made of thousands of `<<`-bearing lines is a way to
+  # run the guard out of its timeout — the one failure mode that reads as
+  # approval. A real command opens one to three heredocs; past the ceiling the
+  # verdict is `block`, not silence.
+  _hd_probes=$((_hd_probes + 1))
+  if [ "$_hd_probes" -gt "$HEREDOC_PROBE_MAX" ]; then
+    block "too many heredoc openers to inspect (> ${HEREDOC_PROBE_MAX}) — nothing in it was evaluated" oversize "split it into smaller commands the guard can inspect."
+  fi
+  # Heredoc opener? The probe marks the DELIMITER's own quotes first, then drops
+  # every other quoted span, so `cat <<'EOF'` is told apart from a `<<` inside a
+  # string; `<<<` (here-string) is neutralized so it can't pose as `<<`.
+  _probe=$(printf '%s' "$_line" | sed -E \
+    -e "s/<<(-?)[[:space:]]*'([A-Za-z_][A-Za-z0-9_]*)'/<<\1${_hd_q}\2/g" \
+    -e "s/<<(-?)[[:space:]]*\"([A-Za-z_][A-Za-z0-9_]*)\"/<<\1${_hd_q}\2/g" \
+    -e "s/<<(-?)[[:space:]]*\\\\([A-Za-z_][A-Za-z0-9_]*)/<<\1${_hd_q}\2/g" \
+    -e "s/'[^']*'//g" -e "s/\"[^\"]*\"//g" -e "s/<<</ /g")
+  # A quote left over in the probe means those two `sed` passes paired the quotes
+  # somewhere the shell would not (an escaped `\"`, an odd count): the `<<` may
+  # well sit inside a string, and INVENTING a heredoc here is the one failure
+  # mode of this whole pass that scans LESS — it would elide every following line,
+  # real commands included (`echo "a \" << EOF"` + a real `rm -rf ~/`). Treat the
+  # line as a NON-opener; worst case the body is scanned, which is what the guard
+  # did before #462.
+  case "$_probe" in
+    *'"'* | *"'"*) continue ;;
+  esac
+  # `^[^<]*` anchors on the FIRST `<` of the line: no match (a `<` redirect
+  # before the heredoc) simply leaves the body under the rules.
+  _open=$(printf '%s' "$_probe" \
+    | sed -nE "s/^[^<]*(<<-?[[:space:]]*(${_hd_q})?[A-Za-z_][A-Za-z0-9_]*).*/\1/p")
+  if [ -z "$_open" ]; then continue; fi
+  _hd_delim=$(printf '%s' "$_open" | sed -E "s/^<<-?[[:space:]]*(${_hd_q})?//")
+  _hd_inert=1
+  _hd_expand=0
+  case "$_open" in
+    *"${_hd_q}"*) ;;
+    *) _hd_expand=1 ;;
+  esac
+  # Writing a SCRIPT is not documenting: keep `cat > run.sh <<'EOF'` visible.
+  # Case-INSENSITIVE (`-i`): macOS ships a case-insensitive filesystem, so
+  # `cat > /tmp/p.SH` writes and runs the same file as `p.sh`.
+  if printf '%s' "$_line" \
+    | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+    _hd_inert=0
+  fi
+done <<< "$cmd"
+# Join ONCE. `$(…)` strips trailing newlines, so the terminator is re-added: a
+# trailing EMPTY line is the only thing that can be lost, and an empty line
+# carries no command. The `${#_sk[@]}` guard is not cosmetic — under `set -u`,
+# bash 3.2 treats `"${_sk[@]}"` on an EMPTY array as an unbound variable and
+# aborts the guard, which the caller cannot tell apart from an approval.
+if [ "$_hd_scan" = 1 ]; then
+  if [ "${#_sk[@]}" -gt 0 ]; then
+    skeleton=$(printf '%s\n' "${_sk[@]}")
+    skeleton="${skeleton}${_nl}"
+  fi
+else
+  skeleton="${cmd}${_nl}"
+fi
+}
+
+navori_inert_live() {
+# A `$(…)`/backtick substitution outside single quotes RUNS: `git commit -m
+# "$(rm -rf ~)"` is an invocation wearing a message's clothes. This check must
+# read the skeleton BEFORE the flag values are elided below — eliding first
+# swallowed the `$(` and let exactly that command through.
+#
+# TWO probes, OR'd, because neither alone is enough:
+#   · single-quoted spans dropped — catches a `$(` sitting outside every quote.
+#   · the double-quoted spans ALONE — inside them an apostrophe is LITERAL, so
+#     the first probe pairs `it's … it's` as if it were a quoted span and deletes
+#     the `$(` between them. That is ordinary punctuation in the very messages
+#     #462 exists to allow (`-m "it's fine $(rm -rf / ) it's"`), and it disarmed
+#     the only check that catches an invocation disguised as a message.
+# Over-reading here only falls back to scanning the whole command, i.e. to the
+# pre-#462 behaviour: the safe side.
+_hd_whole=0
+if printf '%s' "$skeleton" | sed -E "s/'[^']*'//g" | grep -qE '\$\(|`'; then
+  _hd_whole=1
+else
+  # Fast path, same idea as the `<<` one above: probe 2 costs two processes on
+  # EVERY Bash call, and it can only ever fire when a substitution is present
+  # somewhere in the first place.
+  case "$skeleton" in
+    *'$('* | *'`'*)
+      if printf '%s' "$skeleton" | grep -oE '"[^"]*"' | grep -qE '\$\(|`'; then
+        _hd_whole=1
+      fi
+      ;;
+  esac
+fi
+
+# Message/body flag VALUES. The flag itself stays so rule 1 still sees the shape
+# of the invocation (`git commit -m "" --no-verify` is still a skip-flag), and
+# `--body-file` is untouched: `([[:space:]]+|=)` can't match its `-`.
+_hd_flags='-m|--message|--body|--title|--description|--notes'
+_hd_raw="$skeleton"
+skeleton=$(printf '%s' "$skeleton" | sed -E \
+  -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
+  -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
+
+# The elision holds ONLY while nothing in the command can run what was written.
+# A segment that STARTS with an interpreter or with a path is an execution, and
+# reverts to the whole command — which is why `cat > x <<'EOF' … EOF; bash x` is
+# still blocked. Anything else keeps only what the shell will interpret.
+#
+# `_hd_pre` — the runner may sit behind simple prefixes, WITH their own arguments:
+# `sudo -u me bash x`, `env FOO=1 bash x`, `timeout 5 bash x`. Matching only a
+# prefix glued to the interpreter turned every one of those into a free pass.
+_hd_pre='(sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)'
+_hd_pre="${_hd_pre}([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?"
+_hd_pre="${_hd_pre}|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+"
+_hd_run='bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs'
+_hd_run="${_hd_run}|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
+# Keywords that open a command position: `if bash x`, `! bash x`, `then bash x`, `do bash x`.
+_hd_exec='(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*'
+_hd_exec="${_hd_exec}([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*"
+_hd_exec="${_hd_exec}(${_hd_pre})*"
+# `\$[A-Za-z_]` covers a runner named by a plain VARIABLE (`$SHELL x`); the BRACED
+# form (`${SH} x`) is caught by the substitution marker the tell prepends.
+# Why catching the plain form is safe: a variable in command position is never a
+# legitimate WRITER, so the false-positive cost is ~0 and the declared frontier
+# stays complete — which is what the denylist trade-off rests on (#462).
+_hd_exec="${_hd_exec}((${_hd_run})([[:space:]]|\$)|\.[[:space:]]|[.~]?/|\\\$[A-Za-z_])"
+# The tell reads a NORMALIZED copy, never the raw skeleton: `_hd_exec` anchors on
+# `^`/`;&|`, so any wrapper between the boundary and the interpreter used to hide
+# it. The transforms are FIX C's (below) plus quote REMOVAL, which is what puts
+# `(bash x)`, `{ bash x; }`, `\bash x`, `"bash" x` and `command bash x` back in
+# command position. Unquoting is safe HERE and not below: its only effect is
+# deciding whether to fall back to the whole command, i.e. to the pre-#462
+# behaviour — it never reaches the rules, so a quoted skip-flag is untouched.
+# A substitution where the command goes runs whatever it prints (`$(echo bash) <<EOF`,
+# `${SH} x`). `$(`, `${` and a backtick become a marker WORD plus a space, and the marker is an
+# interpreter of `_hd_run`, so it gets the same prefix coverage as a literal `bash`. The space is
+# load-bearing: glued to the next word the marker is one word and never matches. One in
+# ARGUMENT position (`cat >> "$(pwd)/f"`) matches nothing, as `cat` is the command word. Known
+# over-reads, which only fall back to the whole command: `echo "a; $(date)"` (unquoting exposes
+# the `;`) and a leading `v=$(node -v)` (the inner `node` follows the `VAR=` prefix).
+_hd_tell=0
+if printf '%s' "$skeleton" | sed -E \
+  -e 's/\$\(|\$\{|`/__navori_subst__ /g' \
+  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+  -e "s/\\\\([A-Za-z])/ \1/g" \
+  -e "s/[(){}]/ /g" \
+  -e "s/'([^']*)'/\1/g" \
+  -e 's/"([^"]*)"/\1/g' | grep -qE "$_hd_exec"; then
+  _hd_tell=1
+fi
+if [ "$_hd_whole" = 1 ] || [ "$_hd_tell" = 1 ]; then
+  live="$cmd"
+else
+  live="$skeleton"
+fi
+# Rule 6d reads `live` exactly as before #2009. Only when its quoting walk cannot parse it (an
+# apostrophe in an inert heredoc body that `live` holds because of a `$(`) AND nothing runs (the
+# tell: no body is what an interpreter executes) does it retry once on the raw skeleton, bodies
+# elided. `_hd_copy_retry` says whether that retry may happen at all.
+live_copy="$_hd_raw"
+_hd_copy_retry=$((1 - _hd_tell))
+}
+
+navori_inert_segments() {
+# Normalized copy used ONLY by the rules below. `$cmd` stays intact for the
+# messages. The transforms only add boundaries / drop noise, so they always push
+# toward MORE blocking:
+#   FIX B — join `\<newline>` continuations into a space and flatten any other
+#           newline to `;` (a boundary the rules already handle) so a multi-line
+#           `git commit \<NL> --no-verify` is matched as one logical command.
+#   FIX C — neutralize wrappers into boundaries: a leading `command ` word, a
+#           leading backslash (`\git`), and `(` runs, so `command git …`,
+#           `\git …` and `(git …)` read as a plain `git …`.
+# `scan` keeps quoted spans intact, so a quoted skip-flag (`git commit
+# "--no-verify"`) is still caught — stripping the quotes there was a real bypass.
+#
+# LINEAR ONLY (#511): what used to be three bash `${var//pat/repl}` passes is
+# now `sed`. Those substitutions are quadratic in bash 3.2.57 and `&&` alone
+# cost 83s on a 2000-segment command — past the hook's timeout, so the guard was
+# killed before evaluating a single rule and the command went through unopposed.
+# The newline→`;` pass is simply gone: the split below turns separators BACK
+# into newlines, so a newline that stays a newline lands in the same place.
+scan=$(printf '%s' "$live" | sed \
+  -e :a -e '/\\$/N' -e 's/\\\n/ /' -e ta)   # FIX B: join line continuations
+scan=$(printf '%s' "$scan" | sed -E \
+  -e "s/(^|[;&|]|[[:space:]])command[[:space:]]+/\1/g" \
+  -e "s/\\\\([A-Za-z])/ \1/g" \
+  -e "s/\(/ /g")
+
+# SEGMENTS — one segment per LINE, shared by rules 1, 2 and 3.
+#
+# This is the backbone of the whole file: `grep` and `sed` match LINE BY LINE, so
+# once a compound command is split one-segment-per-line, every rule below is
+# scoped to a single segment for free — a pattern can no longer pair a `git
+# commit` in one segment with a flag in another, and `$` means "end of this
+# segment", not "end of the whole command line".
+# #307 first did this for the force-push rule with a private copy of the split;
+# rules 1 (#A2) and 3 (#A1) had the cross-segment bug it cured, so the split now
+# happens ONCE, here, and all three rules read `$segments`.
+#
+# Each segment is peeled so it STARTS with its command word: leading whitespace
+# and `VAR=value` env prefixes go away (`FOO=1 git push …` → `git push …`); the
+# `(`, `\` and `command ` wrappers were already neutralized by FIX C above.
+#
+# Both halves are one `sed` pass each, for the reason stated above the `scan`
+# block: the four `${_split//…}` substitutions AND the per-segment string
+# builder that replaced them were the guard's whole time budget (37s just
+# appending 20k segments). `sed` is linear in both.
+# The peel loop is the `:a … ta` branch: it strips ONE `VAR=value` prefix per
+# turn, exactly like the `while` it replaces, and `([[:space:]]+|$)` reproduces
+# its two endings — more words follow, or the segment was nothing but the
+# assignment and collapses to empty.
+_split=$(printf '%s' "$scan" | sed \
+  -e "s/&&/\\$_nl/g" -e "s/||/\\$_nl/g" -e "s/;/\\$_nl/g" -e "s/|/\\$_nl/g")
+segments=$(printf '%s' "$_split" | sed -E \
+  -e 's/^[[:space:]]+//' \
+  -e :a -e 's/^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*([[:space:]]+|$)//' -e ta)
+}
+navori_inert_skeleton
+navori_inert_live
+navori_inert_segments
 MD_EXT='\.(md|mdx)'
 
-# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target. Reads `scan`,
+# not `segments`: the split rewrites `|`, which `>|` needs.
+if printf '%s' "$scan" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "redirección hacia un archivo .md/.mdx"
 fi
 
 # 2. `tee` (append or overwrite) onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'tee' hacia un archivo .md/.mdx"
 fi
 
 # 3. In-place rewrite: `sed -i`/`sed --in-place`, `perl -i`.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'sed -i' sobre un archivo .md/.mdx"
 fi
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'perl -i' sobre un archivo .md/.mdx"
 fi
 
 # 4. `cp`/`mv` onto a `.md`/`.mdx` target — the atomic-write idiom (write a
 # temp file, then move it onto the managed path). Anchored on the LAST operand
 # of the invocation (greedy `.*` before the final `[[:space:]]`), since that is
-# where `cp`/`mv` read their destination.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# where `cp`/`mv` read their destination. Per segment, so it cannot reach across `&&`.
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'cp'/'mv' hacia un archivo .md/.mdx"
 fi
 
@@ -1213,13 +1326,9 @@ try {
 NAVORI_NODE_WRITE_ANALYZER
   if command -v node >/dev/null 2>&1; then
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_json_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="programa JSON estático reconocido"
       exit 0
     fi
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_node_write_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura JSON Node literal reconocida"
       exit 0
     fi
   fi
@@ -1238,7 +1347,7 @@ import posixpath
 import re
 import sys
 
-ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib"}
+ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib", "sys", "os"}
 PATH_CLASSES = {"Path", "PurePath"}
 BUILTIN_CALLS = {"open", "print", "str", "int", "float", "bool", "len", "sorted", "list", "dict", "set",
                  "tuple", "range", "enumerate", "zip", "min", "max", "sum", "any", "all", "repr",
@@ -1248,15 +1357,22 @@ MODULE_CALLS = {
     "re": {"sub", "subn", "match", "search", "findall", "fullmatch", "split", "escape"},
     "subprocess": {"check_output", "run"},
     "pathlib": PATH_CLASSES,
+    "sys": {"exit"},
+    "os": {"getcwd"},
 }
+# `os` is reachable ONLY as `os.path.<read-only call>(...)` or `os.getcwd()`: rename, replace, system,
+# popen, remove and every other mutator are absent here, so they fail like any unknown callable.
+OS_PATH_CALLS = {"join", "exists", "isfile", "isdir", "basename", "dirname", "splitext", "normpath", "abspath"}
+EXCEPTIONS = {"Exception", "OSError", "ValueError", "KeyError", "IndexError", "FileNotFoundError",
+              "AssertionError"}
 METHODS = {"replace", "strip", "lstrip", "rstrip", "split", "rsplit", "join", "lower", "upper", "startswith",
            "endswith", "format", "encode", "decode", "splitlines", "removeprefix", "removesuffix", "count",
            "find", "title", "append", "extend", "sort", "get", "items", "keys", "values", "update", "pop",
            "setdefault", "insert", "index", "group", "groups", "span", "read_text", "read_bytes",
            "write_text", "write_bytes", "exists", "is_file", "is_dir", "mkdir", "touch", "open",
            "write", "writelines", "read", "readline", "readlines", "close", "flush"}
-DENIED_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
-                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete, ast.Try)
+DENIED_NODES = (ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
+                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete)
 GUARDED_ATTRS = {"write_text", "write_bytes", "touch", "mkdir", "open", "replace"}
 GIT_READ = {"rev-parse", "diff", "status", "log"}
 GIT_UNSAFE = ("output", "exec", "ext-diff", "textconv")
@@ -1265,7 +1381,7 @@ def fail():
     raise ValueError("unrecognized write")
 
 def read_source(command):
-    heredoc = re.match(r"[ \t]*python3[ \t]+-[ \t]+<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
+    heredoc = re.match(r"[ \t]*python3[ \t]+(?:-[ \t]+)?<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
     if heredoc:
         lines = command[heredoc.end():].split("\n")
         # The shell closes at the FIRST exact delimiter line; anything after it is shell, not data.
@@ -1304,9 +1420,30 @@ def main():
 
     path_names = set()
     modules = {}
+    functions = set()
+    params = set()
     for node in nodes:
         if isinstance(node, DENIED_NODES):
             fail()
+        if isinstance(node, ast.FunctionDef):
+            # Plain module-level `def f(a, b):` only: no decorators, defaults, annotations, *args or
+            # **kwargs. A parameter is never a resolvable destination (see `resolve`).
+            spec = node.args
+            if (not isinstance(parents.get(node), ast.Module) or node.decorator_list or node.returns
+                    or spec.posonlyargs or spec.vararg or spec.kwarg or spec.kwonlyargs or spec.defaults
+                    or spec.kw_defaults or any(arg.annotation for arg in spec.args)):
+                fail()
+            if node.name in functions or node.name.startswith("__"):
+                fail()
+            functions.add(node.name)
+            for arg in spec.args:
+                if arg.arg in params or arg.arg in functions or arg.arg.startswith("__"):
+                    fail()
+                params.add(arg.arg)
+        if isinstance(node, ast.ExceptHandler):
+            if node.name is not None or not (node.type is None or (
+                    isinstance(node.type, ast.Name) and node.type.id in EXCEPTIONS)):
+                fail()
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name not in ALLOWED_MODULES or alias.asname:
@@ -1328,8 +1465,11 @@ def main():
             if (isinstance(owner, ast.Assign) and len(owner.targets) == 1 and owner.targets[0] is node
                     and isinstance(parents.get(owner), ast.Module)):
                 values[node.id] = owner.value
-    reserved = path_names | set(modules) | BUILTIN_CALLS
-    if any(name in stored for name in reserved):
+    reserved = path_names | set(modules) | BUILTIN_CALLS | EXCEPTIONS
+    # A parameter or function name that is also assigned, imported or builtin would let `resolve` read
+    # the wrong binding; refuse the program instead of modelling scopes.
+    if (functions & params or any(name in stored for name in reserved | functions | params)
+            or (functions | params) & reserved):
         fail()
     for node in nodes:
         if isinstance(node, ast.Name):
@@ -1342,9 +1482,20 @@ def main():
                         fail()
                 elif node.id in modules:
                     owner = parents.get(node)
-                    if not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
+                    if node.id == "os" and isinstance(owner, ast.Attribute) and owner.attr == "path":
+                        outer = parents.get(owner)
+                        if not (isinstance(outer, ast.Attribute) and outer.value is owner and is_func_of(outer)):
+                            fail()
+                    elif not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
                         fail()
-                elif node.id not in stored:
+                elif node.id in functions:
+                    if not is_func_of(node):
+                        fail()
+                elif node.id in EXCEPTIONS:
+                    owner = parents.get(node)
+                    if not (isinstance(owner, ast.ExceptHandler) and owner.type is node):
+                        fail()
+                elif node.id not in stored and node.id not in params:
                     fail()
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("__"):
@@ -1354,12 +1505,16 @@ def main():
         elif isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name):
-                if func.id not in BUILTIN_CALLS and func.id not in path_names:
+                if func.id not in BUILTIN_CALLS and func.id not in path_names and func.id not in functions:
                     fail()
             elif isinstance(func, ast.Attribute):
                 base = func.value
                 if isinstance(base, ast.Name) and base.id in modules:
                     if func.attr not in MODULE_CALLS[base.id]:
+                        fail()
+                elif (isinstance(base, ast.Attribute) and base.attr == "path" and isinstance(base.value, ast.Name)
+                        and base.value.id == "os" and "os" in modules):
+                    if func.attr not in OS_PATH_CALLS:
                         fail()
                 elif isinstance(base, ast.Name) and base.id in path_names:
                     if func.attr not in ("cwd", "home") or node.args or node.keywords:
@@ -1472,15 +1627,11 @@ except Exception:
 NAVORI_PYTHON_DEST_ANALYZER
   if command -v python3 >/dev/null 2>&1; then
     if navori_python_result=$(printf '%s' "$cmd" | python3 -I -S -c "$navori_python_dest_analyzer" 2>/dev/null) && [ "$navori_python_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura Python con destinos literales no-md"
       exit 0
     fi
   fi
   block "intérprete con operación de escritura y ruta .md/.mdx"
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="comando no cubierto por R4"
 exit 0
 # navori:managed end id="implementer-no-markdown-base"

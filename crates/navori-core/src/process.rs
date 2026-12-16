@@ -52,6 +52,18 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
+/// What a finished child left behind, stderr included (additive to [`Output`]: the probe reasons
+/// of `doctor` come from the tool's stderr).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Captured {
+    /// Exit status (`code()` is `None` when a signal ended it).
+    pub status: ExitStatus,
+    /// Captured stdout bytes.
+    pub stdout: Vec<u8>,
+    /// Captured stderr bytes.
+    pub stderr: Vec<u8>,
+}
+
 /// Runs `program args` in `cwd` with exactly `env`, feeding `input` on stdin, within `timeout`.
 ///
 /// # Errors
@@ -64,6 +76,36 @@ pub fn run(
     input: Option<&[u8]>,
     timeout: Duration,
 ) -> Result<Output, Failure> {
+    exec(program, args, cwd, env, input, timeout, false).map(|c| Output {
+        status: c.status,
+        stdout: c.stdout,
+    })
+}
+
+/// [`run`] that also keeps the child's stderr.
+///
+/// # Errors
+/// As [`run`].
+pub fn run_captured(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &Env,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> Result<Captured, Failure> {
+    exec(program, args, cwd, env, input, timeout, true)
+}
+
+fn exec(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &Env,
+    input: Option<&[u8]>,
+    timeout: Duration,
+    capture_stderr: bool,
+) -> Result<Captured, Failure> {
     let deadline = Instant::now() + timeout;
     let mut child = Command::new(program)
         .args(args)
@@ -76,9 +118,24 @@ pub fn run(
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if capture_stderr {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .spawn()
         .map_err(Failure::Spawn)?;
+    // Drained on its own thread so a chatty child cannot block on a full pipe; the result comes
+    // back over a channel so waiting for it honours the deadline too.
+    let stderr_reader = child.stderr.take().map(|mut stderr| {
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes);
+            let _ = sender.send(bytes);
+        });
+        receiver
+    });
     let writer = child.stdin.take().zip(input).map(|(mut stdin, bytes)| {
         let bytes = bytes.to_vec();
         // A child that exits without reading its stdin breaks the pipe; that is not our failure.
@@ -112,7 +169,24 @@ pub fn run(
     if let Some(writer) = writer {
         let _ = writer.join();
     }
-    Ok(Output { status, stdout })
+    // A grandchild can close stdout and keep stderr open: the deadline still applies.
+    let stderr = match stderr_reader {
+        Some(receiver) => {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if let Ok(bytes) = receiver.recv_timeout(remaining) {
+                bytes
+            } else {
+                stop(&mut child);
+                return Err(Failure::Timeout);
+            }
+        }
+        None => Vec::new(),
+    };
+    Ok(Captured {
+        status,
+        stdout,
+        stderr,
+    })
 }
 
 /// Waits for `child` to exit; it already closed stdout, so this is normally immediate.
@@ -186,6 +260,18 @@ pub trait ProcessRunner {
     /// [`Failure::Spawn`] when it cannot start (or has no recording), [`Failure::Timeout`] when
     /// it was killed.
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure>;
+
+    /// [`run`](Self::run) that also returns stderr. A runner with none to give answers empty.
+    ///
+    /// # Errors
+    /// As [`run`](Self::run).
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
+        self.run(request).map(|output| Captured {
+            status: output.status,
+            stdout: output.stdout,
+            stderr: Vec::new(),
+        })
+    }
 }
 
 /// Spawns the real program through [`run`].
@@ -195,6 +281,17 @@ pub struct RealRunner;
 impl ProcessRunner for RealRunner {
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
         run(
+            request.program,
+            request.args,
+            request.cwd,
+            request.env,
+            request.input,
+            request.timeout,
+        )
+    }
+
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
+        run_captured(
             request.program,
             request.args,
             request.cwd,
@@ -250,6 +347,9 @@ struct RecordedResponse {
     stdout: String,
     #[serde(default)]
     stderr: String,
+    /// Names the oracle case it answers (`NAVORI_ORACLE_SCENARIO`); only the PATH stubs serve it.
+    #[serde(default)]
+    scenario: Option<String>,
 }
 
 /// Answers each call by tool and exact argv from recordings, and keeps every call.
@@ -270,7 +370,8 @@ impl RecordedRunner {
     }
 
     /// Reads every `<tool>.json` of `dir` (`{ "schema": 1, "tool", "version", "responses" }`),
-    /// the format the oracle's PATH stubs serve.
+    /// the format the oracle's PATH stubs serve. A response scoped to a `scenario` is left out:
+    /// its argv is recorded several times and only the stubs know which case is running.
     ///
     /// # Errors
     /// An unreadable directory or file, or a file that is not a schema-1 recording of the tool
@@ -294,7 +395,8 @@ impl RecordedRunner {
                     format!("{tool}: needs schema 1, tool \"{tool}\" and a version"),
                 ));
             }
-            recordings.extend(file.responses.into_iter().map(|r| Recording {
+            let unscoped = file.responses.into_iter().filter(|r| r.scenario.is_none());
+            recordings.extend(unscoped.map(|r| Recording {
                 tool: file.tool.clone(),
                 version: file.version.clone(),
                 args: r.args,
@@ -315,6 +417,13 @@ impl RecordedRunner {
 
 impl ProcessRunner for RecordedRunner {
     fn run(&self, request: &Request<'_>) -> Result<Output, Failure> {
+        self.run_captured(request).map(|c| Output {
+            status: c.status,
+            stdout: c.stdout,
+        })
+    }
+
+    fn run_captured(&self, request: &Request<'_>) -> Result<Captured, Failure> {
         let tool = Path::new(request.program)
             .file_name()
             .and_then(|n| n.to_str())
@@ -340,9 +449,51 @@ impl ProcessRunner for RecordedRunner {
                 format!("no recording for {tool} {}", request.args.join(" ")),
             )));
         };
-        Ok(Output {
+        Ok(Captured {
             status: ExitStatus::from_raw(i32::from(recording.status) << 8),
             stdout: recording.stdout.clone().into_bytes(),
+            stderr: recording.stderr.clone().into_bytes(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env() -> Vec<(OsString, OsString)> {
+        vec![("PATH".into(), "/usr/bin:/bin".into())]
+    }
+
+    #[test]
+    fn captured_stderr_comes_back_with_the_status() -> Result<(), Failure> {
+        let out = run_captured(
+            "sh",
+            &["-c", "echo out; echo err >&2; exit 3"],
+            Path::new("/"),
+            &env(),
+            None,
+            Duration::from_secs(5),
+        )?;
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(out.stdout, b"out\n");
+        assert_eq!(out.stderr, b"err\n");
+        Ok(())
+    }
+
+    #[test]
+    fn a_grandchild_holding_stderr_cannot_outlive_the_deadline() {
+        // The shell exits and closes stdout; the orphaned `sleep` keeps stderr open for 3 s.
+        let started = Instant::now();
+        let result = run_captured(
+            "sh",
+            &["-c", "sleep 3 >/dev/null </dev/null & exit 0"],
+            Path::new("/"),
+            &env(),
+            None,
+            Duration::from_millis(300),
+        );
+        assert!(matches!(result, Err(Failure::Timeout)));
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

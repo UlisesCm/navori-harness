@@ -4,9 +4,9 @@
 
 > Cómo elegir valores para `{{models.<agent>}}` / `{{effort.<agent>}}`, los placeholders
 > que el render interpola en el frontmatter de cada `.claude/agents/*.md`.
-> Defaults en `packages/cli/src/lib/config/recommended.ts` (`RECOMMENDED_MODELS`,
+> Defaults en `crates/navori-core/src/init.rs` (`RECOMMENDED_MODELS`,
 > `RECOMMENDED_EFFORT`), sembrados en `navori.config.json` por `init --recommended` /
-> `--full`. Enforced por `packages/cli/src/lib/__tests__/recommended.test.ts`.
+> `--full`. Enforced por `scripts/js/rust-oracle/cases/init.json`.
 
 ## Principio
 

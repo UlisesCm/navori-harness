@@ -14,10 +14,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
+import { writeRustShim } from "../../__tests__/helpers/rust-bin.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import { resolveHarnessPlan } from "../../engines/shared/harness-plan.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import { hookRegistration, minimalConfig } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Behavioral tests for core-assets/hooks/pr-publisher-confirm.sh (#705).
@@ -203,7 +202,7 @@ describe.runIf(runsBash)("pr-publisher-confirm.sh — Codex copy (spec 0041 R10)
   });
 });
 
-/** Actual source CLI behind the rendered Codex hook, with checkout-local shims. */
+/** Frozen CLI behind the rendered Codex hook, with checkout-local shims. */
 function codexRouteFixture(): {
   cwd: string;
   hook: string;
@@ -228,11 +227,7 @@ function codexRouteFixture(): {
   git("commit", "-qm", "fixture");
   const bin = join(cwd, ".navori/state/bin");
   mkdirSync(bin, { recursive: true });
-  const bun = spawnSync("which", ["bun"], { encoding: "utf8" }).stdout.trim();
-  const source = resolve("src/index.ts");
-  writeFileSync(join(bin, "navori"), `#!/bin/sh\nexec '${bun}' '${source}' "$@"\n`, {
-    mode: 0o755,
-  });
+  writeRustShim(bin);
   writeFileSync(join(bin, "gh"), "#!/bin/sh\ntouch effect\nexit 99\n", { mode: 0o755 });
   const command =
     "gh pr create --repo owner/repository --base main --head feat/request --title 'feat: concrete title' --body-file body.txt --draft";
@@ -440,33 +435,14 @@ describe.runIf(runsBash && hasJq)("pr-publisher-confirm — el portón barato (#
   });
 });
 
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-} as unknown as NavoriConfig;
-
 describe("pr-publisher-confirm — wiring (#705)", () => {
   // Covers: R27
   it("queda registrado en PreToolUse(Bash) y se materializa en cada repo", () => {
-    const pre = (
-      buildClaudeSettings(MINIMAL_CONFIG, []).hooks as {
-        PreToolUse?: Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
-      }
-    ).PreToolUse;
-    const bucket = pre?.find((b) =>
-      b.hooks.some((h) => h.command.includes("pr-publisher-confirm.sh")),
-    );
-    expect(bucket).toBeDefined();
-    expect(bucket?.matcher).toBe("Bash");
-
     // Sin condición de config: la desviación se midió en todo el parque, no en
     // los repos que configuraron algo.
-    const plan = resolveHarnessPlan(MINIMAL_CONFIG, resolve(getCoreRoot(), "core-assets"), null);
-    expect(plan.hooks.map((h) => h.id)).toContain("pr-publisher-confirm");
+    const registration = hookRegistration(minimalConfig(), "PreToolUse", "pr-publisher-confirm.sh");
+    expect(registration).toBeDefined();
+    expect(registration?.matcher).toBe("Bash");
+    expect(registration?.installed).toBe(true);
   });
 });

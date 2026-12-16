@@ -1,10 +1,10 @@
 # Solapamiento con capacidades nativas
 
-<!-- Generado desde `OVERLAP_ROWS` (`packages/cli/src/engines/shared/native-overlap.ts`). No editar a mano: lo fija `native-overlap.test.ts`. -->
+<!-- Tabla estática, mantenida a mano (el generador TS se retiró con el corte TS). -->
 
 Una fila por unidad que navori distribuye. `complementa` significa que ninguna capacidad nativa verificada la reemplaza; solo una fila con URL y fecha puede salir de ahí (`OverlapRowSchema`).
 
-Las columnas de paridad Codex salen de `CODEX_PARITY` (`packages/cli/src/engines/shared/codex-parity.ts`): `igual` (misma garantía y mecanismo), `equivalente` (misma garantía, mecanismo distinto) o `limite-codex` (Codex no la ofrece, con su fuente oficial, versión y fecha).
+Las columnas de paridad Codex salen de `CODEX_PARITY`: `igual` (misma garantía y mecanismo), `equivalente` (misma garantía, mecanismo distinto) o `limite-codex` (Codex no la ofrece, con su fuente oficial, versión y fecha).
 
 | Tipo | Unidad | Veredicto | Claude | Codex | URL | Verificada | Paridad Codex | Mecanismo | Fuente | Versión Codex | Verificada Codex |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -46,8 +46,6 @@ Las columnas de paridad Codex salen de `CODEX_PARITY` (`packages/cli/src/engines
 | hook | `routing-watch` | complementa | emit | emit | — | — | igual | — | — | — | — |
 | hook | `bash-outcome-watch` | complementa | emit | unsupported | — | — | equivalente | bash-outcome lane inside routing-watch on PostToolUse(Bash): the exit code is read from the rollout item_completed record whose item.id is the tool_use_id (probe V4, spec 0041 R11), reusing the bash-outcome partial; reads only exit_code from the bounded rollout tail and stays silent when the record is missing; smoked live (S8) | https://learn.chatgpt.com/docs/hooks | 0.160.0 | 2026-10-03 |
 | hook | `worktree-reclaim` | complementa | emit | emit | — | — | equivalente | SessionStart(startup) of the next session instead of SessionEnd; Codex caps SessionEnd at 3s, too tight for git worktree cleanup | — | — | — |
-| hook | `audit-mode-trigger` | complementa | emit | emit | — | — | igual | — | — | — | — |
-| hook | `audit-mode-close` | complementa | emit | emit | — | — | igual | — | — | — | — |
 | hook | `master-plan-context` | complementa | emit | emit | — | — | equivalente | SessionStart hook registered when harness.masterPlan is on; its stdout reaches the session as context (spec 0041 R21); advisory context, not a permission boundary. Not enforcing: the evidence is indirect (S10), the model offered to continue the master plan but the hook was not smoked on its own | https://learn.chatgpt.com/docs/hooks | 0.160.0 | 2026-10-03 |
 | hook | `master-accept-confirm` | complementa | emit | emit | — | — | equivalente | deny-as-confirmation: the Codex copy of the hook denies instead of asking (the comment-draft-confirm pattern, spec 0041 D11); Codex hooks cannot emit `ask`, so the user runs the command themselves after reviewing it | — | — | — |
 | hook | `role-guard` | complementa | unsupported | emit | — | — | equivalente | Codex-only PreToolUse hook: apply_patch is contained per role by RosterAgent.writes, and spawn_agent from a subagent is denied (spec 0041 D5/D13); Claude restricts roles with `tools:`, so the hook is not rendered there; smoked live (S1 apply_patch, S2 spawn) | https://learn.chatgpt.com/docs/hooks | 0.160.0 | 2026-10-03 |

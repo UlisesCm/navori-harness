@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, beforeAll, afterAll } from "vitest";
+import { RUST_BIN } from "../../../__tests__/helpers/rust-bin.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
 import {
   createAgentSession,
@@ -23,22 +25,9 @@ import {
   type AgentSession,
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { ENGINE_CAPABILITIES } from "../../shared/engine-capabilities.ts";
-import {
-  PI_PARITY,
-  PI_PARITY_DOC_END,
-  PI_PARITY_DOC_START,
-  renderPiParityDoc,
-} from "../../shared/pi-parity.ts";
-import { MIN_PI_VERSION } from "../runtime-version.ts";
-import { serializePiSource } from "../owned-file.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_HOOK_BINDINGS } from "../hook-bindings.ts";
+import { serializePiSource } from "./helpers/pi-owned.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
 import { load } from "./fixtures/load-extension.ts";
-import { readAuditJsonl, repoFromCwd } from "../../../lib/audit/paths.ts";
-import { createAuditReadBudget, type AgentRun } from "../../../lib/audit/model.ts";
-import { parsePiSession } from "../../../lib/audit/pi-session.ts";
 import {
   createRepoTemplate,
   emptyRepo,
@@ -62,7 +51,7 @@ afterAll(() => {
 /**
  * Credential-free first-class cycle on the pinned Pi runtime.
  *
- * Real: this checkout's compiled CLI (render/plan), the real Pi SDK agent loop and tool pipeline for the parent
+ * Real: the Rust binary (render and plan, through a `navori` shim), the real Pi SDK agent loop and tool pipeline for the parent
  * session (in process), real `pi` child processes spawned by the rendered extension, Pi's built-in bash/write
  * tools, git and the filesystem. Deterministic stand-in: the model only (pi-ai's fauxProvider, loaded as a Pi
  * extension fixture). Limits, stated rather than hidden:
@@ -74,7 +63,6 @@ afterAll(() => {
 const PKG = resolve(import.meta.dirname, "../../../..");
 const PI_PACKAGE = join(PKG, "node_modules/@earendil-works/pi-coding-agent");
 const PI_CLI = join(PI_PACKAGE, "dist/bundle/cli.js");
-const NAVORI_CLI = join(PKG, "dist/index.js");
 const FAUX_FIXTURE = join(import.meta.dirname, "fixtures/faux-provider.ts");
 const DIR = ".navori/state/handoffs";
 const FEATURE = "demo";
@@ -87,6 +75,11 @@ const CLAIM = "echo navori operator-approved --approved-by tester";
 const PR = "gh pr create --title T --body-file pr-body.txt";
 const PR_BODY = "Reviewed body of the e2e pull request\n";
 const BIG = 300 * 1024;
+/** A `navori` on PATH that runs the Rust binary: the extension and its children spawn `navori` by name. */
+function writeRustShim(dir: string): void {
+  writeFileSync(join(dir, "navori"), `#!/bin/sh\nexec '${RUST_BIN}' "$@"\n`);
+  chmodSync(join(dir, "navori"), 0o755);
+}
 // Every run is logged outside the repo (a tracked log would dirty the tree); the flag file turns it red.
 const GATE = "echo gate-ran >> ../gate.log; test ! -f .gate-red";
 const ENV_KEYS = [
@@ -175,14 +168,14 @@ describe("Pi process parent plan diagnostics", () => {
       for (const dir of [cwd, agentDir, home, bin]) mkdirSync(dir);
       symlinkSync(join(PKG, "node_modules"), join(root, "node_modules"));
       repoTpl.copyInto(cwd);
-      const config = NavoriConfigSchema.parse({
-        name: "pi-parent-gate",
-        preset: "custom",
-        engines: ["pi"],
-        harness: { planTiers: true, scribeOwnsMarkdown: true },
-      });
-      writeFileSync(join(cwd, "navori.config.json"), JSON.stringify(config));
-      renderPiEngine(cwd, config);
+      renderInto(
+        cwd,
+        minimalConfig({
+          name: "pi-parent-gate",
+          engines: ["pi"],
+          harness: { planTiers: true, scribeOwnsMarkdown: true },
+        }),
+      );
       writeFileSync(join(cwd, ".pi/extensions/zz-faux.ts"), readFileSync(FAUX_FIXTURE, "utf8"));
       mkdirSync(join(cwd, DIR), { recursive: true });
       if (mode !== "missing-plan") {
@@ -197,11 +190,7 @@ describe("Pi process parent plan diagnostics", () => {
       );
       chmodSync(join(bin, "pi"), 0o755);
       if (available) {
-        writeFileSync(
-          join(bin, "navori"),
-          `#!/bin/sh\nexec "${process.execPath}" "${NAVORI_CLI}" "$@"\n`,
-        );
-        chmodSync(join(bin, "navori"), 0o755);
+        writeRustShim(bin);
       }
       const script = join(root, "script.json");
       const log = join(root, "model.log");
@@ -223,9 +212,8 @@ describe("Pi process parent plan diagnostics", () => {
           }),
         );
         const decision = spawnSync(
-          process.execPath,
+          RUST_BIN,
           [
-            NAVORI_CLI,
             "plan",
             "update",
             FEATURE,
@@ -397,13 +385,15 @@ describe("Pi credential-free first-class cycle", () => {
     const diagnostic = (): string => `faux model calls: ${JSON.stringify(modelLog())}`;
 
     // Shims: the extension spawns `navori` and `pi` by name; point them at this checkout and the pinned Pi.
-    for (const [name, entry] of [
-      ["pi", PI_CLI],
-      ["navori", NAVORI_CLI],
-    ] as const) {
-      writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`);
-      chmodSync(join(bin, name), 0o755);
-    }
+    writeFileSync(join(bin, "pi"), `#!/bin/sh\nexec "${process.execPath}" "${PI_CLI}" "$@"\n`);
+    chmodSync(join(bin, "pi"), 0o755);
+    writeRustShim(bin);
+    // Render and the plan decision run natively: a delegation there reaches this decoy and fails loudly.
+    const decoy = join(root, "ts-decoy.js");
+    writeFileSync(
+      decoy,
+      "process.stderr.write('delegated to the TS\\n');\nprocess.exitCode = 97;\n",
+    );
     // `gh` is recorded, never real: it only proves whether a PR creation reached the shell.
     const ghLog = join(root, "gh.log");
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "$@" >> "${ghLog}"\n`);
@@ -421,6 +411,8 @@ describe("Pi credential-free first-class cycle", () => {
       PI_CODING_AGENT_SESSION_DIR: join(agentDir, "sessions"),
       NAVORI_FAUX_SCRIPT: join(root, "script.json"),
       NAVORI_AUDITS_ROOT: join(root, "audits"),
+      // Nothing delegates to the TS: a call that tried would reach this decoy and fail loudly.
+      NAVORI_TS_CLI: decoy,
     };
     const sh = (program: string, args: string[], env: NodeJS.ProcessEnv = {}) =>
       spawnSync(program, args, {
@@ -429,8 +421,8 @@ describe("Pi credential-free first-class cycle", () => {
         timeout: 30_000,
         env: { ...cleanEnv, ...env },
       });
-    const navori = (args: string[], env: NodeJS.ProcessEnv = {}) =>
-      sh(process.execPath, [NAVORI_CLI, ...args], env);
+    const navori = (args: string[], env: NodeJS.ProcessEnv = {}) => sh(RUST_BIN, args, env);
+    const native = { NAVORI_TS_CLI: decoy };
     const git = (...args: string[]): string =>
       execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 
@@ -439,18 +431,16 @@ describe("Pi credential-free first-class cycle", () => {
       const pkg: unknown = JSON.parse(readFileSync(join(PI_PACKAGE, "package.json"), "utf8"));
       expect(pkg).toMatchObject({ version: PINNED_PI_VERSION });
     });
-    const config = NavoriConfigSchema.parse({
+    const config = minimalConfig({
       name: "pi-e2e",
-      preset: "custom",
       engines: ["pi"],
-      branchBase: "main",
       qualityGate: { fast: GATE, full: GATE },
       harness: { scribeOwnsMarkdown: true },
       hooks: { verifyOnStop: true },
     });
     writeFileSync(join(cwd, "navori.config.json"), JSON.stringify(config, null, 2));
     await phase("install (navori render --apply)", diagnostic, () => {
-      const rendered = navori(["render", "--apply"]);
+      const rendered = navori(["render", "--apply"], native);
       expect(rendered.status, rendered.stderr + rendered.stdout).toBe(0);
       // Pi-only: nothing another engine would contribute.
       // (#1291: a disabled engine's nested `.gitignore` is not written without state, so neither directory exists.)
@@ -496,17 +486,10 @@ describe("Pi credential-free first-class cycle", () => {
     writeFileSync(join(cwd, DIR, "impl_stale.json"), JSON.stringify({ feature: "stale" }));
     await phase("approved plan (acceptance index)", diagnostic, () => {
       // `plan update` is the CLI write path that refreshes the acceptance index the extension reads.
-      const planned = navori([
-        "plan",
-        "update",
-        FEATURE,
-        "--decision",
-        "approved",
-        "--date",
-        "2026-10-10",
-        "--cwd",
-        cwd,
-      ]);
+      const planned = navori(
+        ["plan", "update", FEATURE, "--decision", "approved", "--date", "2026-10-10", "--cwd", cwd],
+        native,
+      );
       expect(planned.status, planned.stderr + planned.stdout).toBe(0);
       expect(existsSync(join(cwd, DIR, "acceptance-index"))).toBe(true);
     });
@@ -667,12 +650,7 @@ describe("Pi credential-free first-class cycle", () => {
       const parent = runtime.getModel("faux", "parent-model");
       if (!parent) throw new Error("faux provider not registered by the fixture extension");
       await active.setModel(parent);
-      // Covers: R3 — a real opted-in Pi log, with direct child hook/CLI writes and no spool.
       const parentSession = active.sessionManager.getSessionId();
-      const started = navori(["audit", "--start", parentSession, "--host", "pi"]);
-      expect(started.status, started.stderr + started.stdout).toBe(0);
-      const auditDir = join(cleanEnv.NAVORI_AUDITS_ROOT!, repoFromCwd(cwd));
-      const auditLog = join(auditDir, "session-" + parentSession + ".log");
       await phase("context", diagnostic, () => {
         expect(active.systemPrompt).toContain("AGENTS.md");
         const tools = active.extensionRunner?.getAllRegisteredTools().map((t) => t.definition.name);
@@ -770,33 +748,6 @@ describe("Pi credential-free first-class cycle", () => {
         expect(reviewed[0]?.text).toContain("reviewer handoff invalid");
         expect(reviewed[0]?.text).toContain("src/feature.ts");
         expect(reviewed[0]?.text).toContain(docsPath);
-        const events = readFileSync(auditLog, "utf8")
-          .trim()
-          .split("\n")
-          .map(
-            (row: string): Record<string, unknown> => JSON.parse(row) as Record<string, unknown>,
-          );
-        const childId = `pi-reviewer-${reviewed[0]?.toolCallId}`;
-        expect(
-          events.some(
-            (event) =>
-              event.event === "hook" &&
-              event.host === "pi" &&
-              event.rootSessionId === parentSession &&
-              event.agentId === childId,
-          ),
-          "child hook metadata",
-        ).toBe(true);
-        expect(events.filter((event) => event.event === "cli")).toEqual(
-          expect.arrayContaining([
-            expect.objectContaining({
-              event: "cli",
-              verdict: "block",
-              agentId: childId,
-            }),
-          ]),
-        );
-        expect(existsSync(join(auditDir, "spool-" + parentSession))).toBe(false);
       });
 
       // R17: every child ran on the parent's exact provider/model, not the global default.
@@ -1006,58 +957,6 @@ describe("Pi credential-free first-class cycle", () => {
         expect(stored).toEqual({});
         expect(new Set(modelLog().map((entry) => entry.provider))).toEqual(new Set(["faux"]));
       });
-
-      // Covers: R3 — consume actual parent entries and child events, never hand-authored K2 results.
-      await phase("audit serial children and native denials", diagnostic, () => {
-        const transcript = join(root, "parent-transcript.jsonl");
-        writeFileSync(
-          transcript,
-          [{ type: "session", id: parentSession, cwd }, ...active.sessionManager.getBranch()]
-            .map((entry: unknown): string => JSON.stringify(entry))
-            .join("\n") + "\n",
-        );
-        const events: Array<Record<string, unknown>> = [];
-        const reading = readAuditJsonl(auditLog, (value: unknown): void => {
-          if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-            events.push(value as Record<string, unknown>);
-          }
-        });
-        const parsed = parsePiSession(parentSession, auditLog, transcript, {
-          records: events,
-          reading,
-          budget: createAuditReadBudget(),
-        });
-        expect(parsed).not.toBeNull();
-        const expected = [
-          [implemented[0], "implementer", "completed"],
-          [scribed[0], "scribe", "completed"],
-          [reviewed[0], "reviewer", "failed"],
-        ] as const;
-        const ids = expected.map(
-          ([child]: (typeof expected)[number]): string | undefined => child?.toolCallId,
-        );
-        expect(new Set(ids).size).toBe(3);
-        for (const [child, role, outcome] of expected) {
-          expect(child?.toolCallId).toEqual(expect.any(String));
-          const agent = parsed?.agents.find(
-            (run: AgentRun): boolean => run.spawnToolUseId === child?.toolCallId,
-          );
-          expect(agent).toMatchObject({ agentType: role, piOutcome: outcome });
-          expect(agent?.hookEvents.length).toBeGreaterThan(0);
-          expect(
-            events.some(
-              (event: Record<string, unknown>): boolean =>
-                event.event === "cli" &&
-                event.verdict === "block" &&
-                event.agentId === `pi-${role}-${child?.toolCallId}`,
-            ),
-            `CLI event for ${role}: ${child?.text.slice(0, 2400)}`,
-          ).toBe(true);
-        }
-        expect(parsed?.piExtensionDenials?.["handoff-check"]).toBeGreaterThan(0);
-        expect(parsed?.piExtensionDenials?.["managed-lane"]).toBeGreaterThan(0);
-        expect(existsSync(join(auditDir, "spool-" + parentSession))).toBe(false);
-      });
     } finally {
       session?.dispose();
       for (const key of ENV_KEYS) {
@@ -1070,7 +969,7 @@ describe("Pi credential-free first-class cycle", () => {
     await phase("upgrade", diagnostic, () => {
       const extension = join(cwd, ".pi/extensions/navori.ts");
       writeFileSync(extension, serializePiSource("export default function navori(): void {}\n"));
-      const upgraded = navori(["render", "--apply"]);
+      const upgraded = navori(["render", "--apply"], native);
       expect(upgraded.status, upgraded.stderr + upgraded.stdout).toBe(0);
       expect(readFileSync(extension, "utf8")).toBe(installedExtension);
       const listed = sh(process.execPath, [PI_CLI, "--approve", "--list-models"]);
@@ -1108,56 +1007,19 @@ function documentedVersion(doc: string, label: string): string | undefined {
     : /^\*\*(\d+\.\d+\.\d+)\*\*\s*$/.exec(line.slice(prefix.length))?.[1];
 }
 
-/** `| `key` | state |` rows under a `## <heading>` section of the Pi guide, as key -> state. */
-function documentedRows(doc: string, heading: string): Map<string, string> {
-  const start = doc.indexOf(`\n## ${heading}\n`);
-  const section = start < 0 ? "" : (doc.slice(start + 1).split(/\n## /)[0] ?? "");
-  const rows = new Map<string, string>();
-  for (const m of section.matchAll(/^\| `([a-z-]+)` \| ([a-z-]+) \|/gm)) {
-    rows.set(m[1] as string, m[2] as string);
-  }
-  return rows;
-}
-
 describe("Pi documented support", () => {
   // Covers: R1, R2, R15
-  it("documented support matches admitted runtime controls", () => {
+  it("documented versions match the floor the rendered extension enforces and the pinned runtime", () => {
     const doc = readFileSync(join(PKG, "../../docs/pi.md"), "utf8");
     const installed = (
       JSON.parse(readFileSync(join(PI_PACKAGE, "package.json"), "utf8")) as { version: string }
     ).version;
+    // The floor the Rust render embeds (pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor).
+    const floor = /const PI_MIN_VERSION = "(\d+\.\d+\.\d+)";/.exec(renderedPiExtension())?.[1];
+    expect(floor, "the rendered extension declares no PI_MIN_VERSION").toBeDefined();
 
-    // Versions: the documented floor is the admitted floor; the tested version is the pinned runtime.
-    expect(documentedVersion(doc, "Minimum supported Pi version")).toBe(MIN_PI_VERSION);
+    expect(documentedVersion(doc, "Minimum supported Pi version")).toBe(floor);
     expect(documentedVersion(doc, "Tested Pi version")).toBe(installed);
-
-    // Controls: every Pi control documented with exactly the declared state, and no extra rows.
-    const controls = Object.fromEntries(
-      Object.entries(ENGINE_CAPABILITIES.pi.controls).map(([id, c]) => [id, c.state]),
-    );
-    expect(Object.fromEntries(documentedRows(doc, "Support matrix"))).toEqual(controls);
-
-    // Runtime admissions: same rule for the admitted/deferred child runtime capabilities.
-    const admissions = Object.fromEntries(
-      (ENGINE_CAPABILITIES.pi.runtimeAdmissions ?? []).map((r) => [r.capability, r.decision]),
-    );
-    expect(Object.fromEntries(documentedRows(doc, "Runtime admissions"))).toEqual(admissions);
-  });
-});
-
-describe("Pi documented parity table", () => {
-  // Covers: R1, R17
-  it("support matrix matches PI_PARITY", () => {
-    const doc = readFileSync(join(PKG, "../../docs/pi.md"), "utf8");
-    const start = doc.indexOf(PI_PARITY_DOC_START);
-    const end = doc.indexOf(PI_PARITY_DOC_END);
-    expect(start, "pi guide has no pi-parity start marker").toBeGreaterThanOrEqual(0);
-    expect(end, "pi guide has no pi-parity end marker").toBeGreaterThan(start);
-    const generated = renderPiParityDoc(
-      PI_PARITY,
-      (id) => ENGINE_CAPABILITIES.pi.controls[id].state,
-    );
-    expect(doc.slice(start, end + PI_PARITY_DOC_END.length)).toBe(generated);
   });
 });
 
@@ -1189,19 +1051,13 @@ describe("Pi implementer doctrine in registered worktrees", () => {
       );
     }
     git(host, "worktree", "add", "-q", "-b", "delivery", sibling);
-    renderPiEngine(
+    renderInto(
       host,
-      NavoriConfigSchema.parse({
+      minimalConfig({
         name: "sibling-doctrine",
-        preset: "custom",
         engines: ["pi"],
         harness: { scribeOwnsMarkdown: true },
       }),
-      {
-        hookBindings: PI_HOOK_BINDINGS.filter(
-          (binding) => binding.script === "implementer-no-markdown",
-        ),
-      },
     );
     symlinkSync(sibling, join(host, "link"));
     const handler = load({

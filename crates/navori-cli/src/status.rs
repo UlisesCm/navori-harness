@@ -11,13 +11,15 @@
 //! - `TERM=linux` without `--json`: the TS draws clack's ASCII glyphs there and this module's
 //!   [`Clack`] only has the Unicode ones (`status` is read-only, so delegating is safe);
 //! - a config `readConfig` rejects or Rust does not model;
-//! - every branch [`compute_health_verdict`] delegates (workspaces, Codex health,
-//!   unreadable settings, presets the loader declines) and plugins the loader declines;
+//! - every branch [`compute_health_verdict`] delegates (a Codex scan that cannot be read or a
+//!   machine `config.toml` the two TOML parsers might read differently, unreadable settings,
+//!   presets the loader declines) and plugins the loader declines;
 //! - a dry-run render the native render would delegate (`CLAUDE.md` present);
 //! - git answers or JSON the distribution port cannot classify;
-//! - config values that are not plain ASCII strings (clack normalizes and measures them), and a
+//! - config values [`width`] cannot measure (wide, combining or control characters), and a
 //!   word longer than a note line (clack's hard break is not ported).
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -29,17 +31,17 @@ use navori_core::diagnose::distribution::{
 use navori_core::diagnose::health::{
     HealthState, known_drift_sources, scan_managed_drift, suggest_next_steps,
 };
-use navori_core::diagnose::verdict::compute_health_verdict;
+use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
 use navori_core::i18n::{Status, common_no_config};
 use navori_core::js_json::{JsObject, JsValue};
 use navori_core::process::RealRunner;
 use navori_core::render::context::Lang;
-use navori_core::render::plugins::load_enabled_plugins;
+use navori_core::render::plugins::{PluginsLoadResult, load_enabled_plugins};
 
 use crate::backup::parse_leaf;
 use crate::clack::{Clack, paint, stdout_colors, width};
 use crate::native_io::{Output, json_line, member, number, object, read_config, string};
-use crate::render::pending_changes;
+use crate::render::pending_changes_or_unknown;
 use crate::{NativeCall, Outcome};
 
 /// Columns clack wraps a note's message at (`getColumns()` of a non-TTY minus 6).
@@ -49,30 +51,39 @@ const NOTE_COLUMNS: usize = 74;
 /// terminal width.
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    run_args(call.args).map_or_else(Outcome::Unmodeled, Outcome::Exit)
 }
 
-fn run_args(args: &[OsString]) -> Option<ExitCode> {
-    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
-    let (first, rest) = argv.split_first()?;
+/// The exit code, or the cause the command stops under.
+fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
+    let stop = CauseId::Status;
+    let argv: Vec<&str> = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<_>>()
+        .ok_or(stop)?;
+    let (first, rest) = argv.split_first().ok_or(stop)?;
     if *first != "status" || rest.contains(&"--") {
-        return None;
+        return Err(stop);
     }
-    let options = parse_leaf(rest, &["cwd"], &["json"])?;
+    let options = parse_leaf(rest, &["cwd"], &["json"]).ok_or(stop)?;
     let json = options.flag("json");
     if !options.positionals.is_empty() {
-        return None;
+        return Err(stop);
     }
     if !json && std::env::var_os("TERM").is_some_and(|t| t == "linux") {
-        return None;
+        return Err(stop);
     }
-    let process_cwd = std::env::current_dir().ok()?;
-    let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
+    let process_cwd = std::env::current_dir().map_err(|_| stop)?;
+    let cwd = navori_core::posix::resolve(
+        process_cwd.to_str().ok_or(stop)?,
+        options.get("cwd").unwrap_or(""),
+    );
     let mut out = status(&cwd, json)?;
     if !json {
         out.stdout = paint(&out.stdout, stdout_colors());
     }
-    Some(out.emit())
+    Ok(out.emit())
 }
 
 /// `wrapAnsi(text, columns, { hard: true, trim: false })` for plain text: words split on spaces,
@@ -172,10 +183,11 @@ fn distribution_summary(report: &DistributionReport, ts: Status) -> String {
     parts.join(" · ")
 }
 
-/// `config[key]` as plain ASCII text, which clack prints unchanged.
-fn ascii_text(config: &JsValue, key: &str) -> Option<String> {
+/// `config[key]` as text clack prints unchanged and [`width`] can measure (plain ASCII and the
+/// narrow non-ASCII blocks); `None` for anything else.
+fn measurable_text(config: &JsValue, key: &str) -> Option<String> {
     match member(Some(config), key) {
-        Some(JsValue::String(text)) => text.to_rust().filter(|t| t.is_ascii()),
+        Some(JsValue::String(text)) => text.to_rust().filter(|t| width(t).is_some()),
         _ => None,
     }
 }
@@ -224,23 +236,58 @@ fn no_config(cwd: &str, json: bool) -> Output {
     clippy::too_many_lines,
     reason = "one function per `statusCommand.run`, branch for branch"
 )]
-fn status(cwd: &str, json: bool) -> Option<Output> {
+fn status(cwd: &str, json: bool) -> Result<Output, CauseId> {
     if !Path::new(&format!("{cwd}/navori.config.json")).exists() {
-        return Some(no_config(cwd, json));
+        return Ok(no_config(cwd, json));
     }
-    let config = read_config(cwd)??;
+    let config = read_config(cwd).flatten().ok_or(CauseId::Status)?;
     let root = Path::new(cwd);
     let claude_md_exists = root.join("CLAUDE.md").exists();
-    let plugins = load_enabled_plugins(member(Some(&config.data), "plugins")).ok()?;
+    let plugins =
+        load_enabled_plugins(member(Some(&config.data), "plugins")).map_err(|_| CauseId::Status)?;
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let verdict = compute_health_verdict(root, &config, &plugins, &RealRunner, &env).ok()?;
+    let Ok(verdict) = compute_health_verdict(root, &config, &plugins, &RealRunner, &env) else {
+        // Node reads the machine `config.toml` with `smol-toml`; a file this crate's parser
+        // rejects or accepts differently is the one stop of the verdict that names a cause.
+        let codex = navori_core::diagnose::health::configured_engines(&config.data)
+            .is_some_and(|engines| engines.iter().any(|e| e == "codex"));
+        let file = navori_core::render::codex_trust::default_codex_home_config_path();
+        return Err(if codex && file.is_some_and(|path| path.exists()) {
+            CauseId::StatusCodexHomeConfig
+        } else {
+            CauseId::Status
+        });
+    };
+    status_report(
+        cwd,
+        json,
+        &config,
+        &plugins,
+        &env,
+        &verdict,
+        claude_md_exists,
+    )
+    .ok_or(CauseId::Status)
+}
+
+/// What `statusCommand.run` prints once the verdict is known; `None` delegates.
+fn status_report(
+    cwd: &str,
+    json: bool,
+    config: &Config,
+    plugins: &PluginsLoadResult,
+    env: &[(OsString, OsString)],
+    verdict: &HealthVerdict,
+    claude_md_exists: bool,
+) -> Option<Output> {
+    let root = Path::new(cwd);
     let known = known_drift_sources(&plugins.loaded);
-    let drifts = scan_managed_drift(root, &config, &known, navori_core::STAMP_VERSION).ok()?;
-    let distribution = scan_distribution(root, &config.data, &RealRunner, &env).ok()?;
+    let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION).ok()?;
+    let distribution = scan_distribution(root, &config.data, &RealRunner, env).ok()?;
     // `computeRenderPending`: the dry run only happens with `CLAUDE.md`, and a native render that
-    // would delegate makes the whole command delegate.
+    // would delegate makes the whole command delegate; one the TS throws on (`CODEX_HOME`) is `null`.
     let render_pending = if claude_md_exists {
-        Some(pending_changes(root, &config)?)
+        pending_changes_or_unknown(root, config)?
     } else {
         None
     };
@@ -266,14 +313,14 @@ fn status(cwd: &str, json: bool) -> Option<Output> {
     if json {
         let mut value = JsObject::new();
         value.insert("ok", JsValue::Bool(verdict.ok));
-        value.insert("name", config_value(&config, "name"));
-        value.insert("version", config_value(&config, "version"));
+        value.insert("name", config_value(config, "name"));
+        value.insert("version", config_value(config, "version"));
         value.insert(
             "renderedVersion",
             rendered_version.as_deref().map_or(JsValue::Null, string),
         );
-        value.insert("preset", config_value(&config, "preset"));
-        value.insert("engines", config_value(&config, "engines"));
+        value.insert("preset", config_value(config, "preset"));
+        value.insert("engines", config_value(config, "engines"));
         value.insert(
             "enabledPlugins",
             JsValue::Array(enabled.iter().map(|id| string(id)).collect()),
@@ -318,20 +365,20 @@ fn status(cwd: &str, json: bool) -> Option<Output> {
 
     let lang = config.lang();
     let ts = Status(lang);
-    let name = ascii_text(&config.data, "name")?;
-    let version = ascii_text(&config.data, "version")?;
-    let preset = ascii_text(&config.data, "preset")?;
+    let name = measurable_text(&config.data, "name")?;
+    let version = measurable_text(&config.data, "version")?;
+    let preset = measurable_text(&config.data, "preset")?;
     let engines = match member(Some(&config.data), "engines") {
         Some(JsValue::Array(items)) => items
             .iter()
             .map(|item| match item {
-                JsValue::String(text) => text.to_rust().filter(|t| t.is_ascii()),
+                JsValue::String(text) => text.to_rust().filter(|t| width(t).is_some()),
                 _ => None,
             })
             .collect::<Option<Vec<_>>>()?,
         _ => return None,
     };
-    if !enabled.iter().all(|id| id.is_ascii()) {
+    if !enabled.iter().all(|id| width(id).is_some()) {
         return None;
     }
     let mut rows: Vec<(&str, String)> = vec![
@@ -474,5 +521,37 @@ mod tests {
             kv(&[("a", "1".to_owned()), ("bbb", "2".to_owned())]),
             "  a   : 1\n  bbb : 2"
         );
+    }
+
+    // Covers: R73
+    #[test]
+    fn config_text_is_accepted_when_clack_can_measure_it() {
+        let mut object = JsObject::new();
+        object.insert("accented", JsValue::string("1.0.0-\u{f1}and\u{fa}"));
+        object.insert("emoji", JsValue::string("1.0.0-\u{1f680}"));
+        object.insert("cjk", JsValue::string("\u{4e2d}"));
+        let config = JsValue::Object(object);
+        assert_eq!(
+            measurable_text(&config, "accented").as_deref(),
+            Some("1.0.0-\u{f1}and\u{fa}")
+        );
+        assert_eq!(measurable_text(&config, "emoji"), None);
+        assert_eq!(measurable_text(&config, "cjk"), None);
+        assert_eq!(measurable_text(&config, "missing"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn wrap_counts_columns_not_bytes_for_non_ascii_text() {
+        // Five letters (ten bytes) fit a five-column row: a byte count would hard-break them.
+        assert_eq!(
+            wrap("\u{f1}\u{f1}\u{f1}\u{f1}\u{f1}", 5).as_deref(),
+            Some("\u{f1}\u{f1}\u{f1}\u{f1}\u{f1}")
+        );
+        assert_eq!(
+            wrap("\u{f1}\u{f1}\u{f1} \u{e9}\u{e9}\u{e9}", 5).as_deref(),
+            Some("\u{f1}\u{f1}\u{f1} \n\u{e9}\u{e9}\u{e9}")
+        );
+        assert_eq!(wrap("\u{4e2d}", 5), None);
     }
 }

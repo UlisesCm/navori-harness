@@ -19,18 +19,16 @@ import { frozenStepEnv } from "./frozen-ts.mjs";
 export const ASSET_SUITES = [
   "src/__tests__/asset-command-permissions.test.ts",
   "src/__tests__/asset-commands-check.test.ts",
-  "src/__tests__/audit-gating.test.ts",
-  "src/__tests__/audit-hooks.test.ts",
   "src/__tests__/catalog.test.ts",
   "src/__tests__/command-docs-inventory.test.ts",
   "src/__tests__/direction-claude-first.test.ts",
   "src/__tests__/doc-budgets-check.test.ts",
+  "src/__tests__/heavy-lock.test.ts",
   "src/__tests__/hook-payload-fields.test.ts",
   "src/__tests__/hook-verdict-replay.test.ts",
   "src/__tests__/landing-inventory.test.ts",
   "src/__tests__/payload-cache.test.ts",
   "src/__tests__/session-hooks-corpus.test.ts",
-  "src/commands/__tests__/render-provenance.test.ts",
   "src/commands/__tests__/render-prune-orphans.test.ts",
   "src/engines/shared/__tests__/scoped-gate.test.ts",
   "src/engines/shared/__tests__/skill-security-quality.test.ts",
@@ -70,17 +68,16 @@ export const ASSET_SUITES = [
   "src/lib/assets/__tests__/skill-caps.test.ts",
   // The shell bodies of the shipped hooks: they still decide in Codex, for the permanent shell
   // hooks, on platforms without a binary and when the native runtime falls through (R83).
-  "src/__tests__/hook-audit-instrumentation.test.ts",
-  "src/__tests__/hook-context-noise.test.ts",
   "src/__tests__/hook-matcher-wiring.test.ts",
+  "src/__tests__/hook-registry-behavior.test.ts",
   "src/__tests__/hook-output-contract.test.ts",
+  "src/lib/__tests__/hook-user-section-compat.test.ts",
   "src/__tests__/quality-gate-native.test.ts",
   "src/__tests__/session-start-hook.test.ts",
-  "src/lib/__tests__/audit-log-owner.test.ts",
   "src/lib/__tests__/codex-hook-payloads.test.ts",
   "src/lib/__tests__/comment-draft-confirm.test.ts",
   "src/lib/__tests__/gate-exit-contract.test.ts",
-  "src/lib/__tests__/gate-hook-kill.test.ts",
+  "src/lib/__tests__/gate-hook-signal.test.ts",
   "src/lib/__tests__/general-purpose-confirm.test.ts",
   "src/lib/__tests__/guard-destructive-progress.test.ts",
   "src/lib/__tests__/guard-destructive.test.ts",
@@ -103,13 +100,12 @@ export const ASSET_SUITES = [
   "src/engines/claude/__tests__/model-advisor.test.ts",
   "src/lib/__tests__/engram-write-guard.test.ts",
   "src/lib/__tests__/expected-capture.test.ts",
-  "src/lib/plan/__tests__/plan-gate.test.ts",
+  "src/lib/__tests__/plan-gate-hook.test.ts",
   "src/lib/render/__tests__/hook-includes.test.ts",
   // Shipped content read as such: docs, the website copy, agent and asset contracts.
   "src/__tests__/doctrine-contracts.test.ts",
   "src/__tests__/primary-document-locales.test.ts",
   "src/__tests__/website-i18n.test.ts",
-  "src/engines/shared/__tests__/retired-plugin-assets.test.ts",
   "src/lib/__tests__/agent-descriptions.test.ts",
   "src/lib/__tests__/agents-assets.test.ts",
   "src/lib/__tests__/branch-base-assets.test.ts",
@@ -126,9 +122,7 @@ export const ASSET_SUITES = [
   "src/__tests__/dist-e2e.test.ts",
   "src/__tests__/dist-launcher.test.ts",
   "src/__tests__/dist-probe.test.ts",
-  "src/__tests__/ensure-dist.test.ts",
   "src/__tests__/hook-fuzz.test.ts",
-  "src/__tests__/hook-shadow-report.test.ts",
   "src/__tests__/hooks-zsh-parity.test.ts",
   "src/__tests__/pre-commit-probe.test.ts",
   "src/__tests__/render-drift-check.test.ts",
@@ -142,11 +136,10 @@ export const ASSET_SUITES = [
   "src/__tests__/rust-tarball.test.ts",
   "src/__tests__/scripts-help.test.ts",
   "src/__tests__/toolchain-pins.test.ts",
-  "src/lib/diagnose/__tests__/source-classify.test.ts",
   // Left out at the cutover although they test something live: scripts/js, the Vitest setup and
   // the test helpers every run above goes through, a shipped shell partial and plugin assets, and
-  // the TS modules a CI script imports as its reference (plan-tables and tools-tables `--check` in
-  // rust.yml, hook-shadow-report).
+  // the TS modules the tools-table generators import (plan-tables and tools-tables `--check` in
+  // rust.yml).
   "src/__tests__/check-test-preservation.test.ts",
   "src/__tests__/helpers/__tests__/hook-batch.test.ts",
   "src/__tests__/helpers/__tests__/repo-template.test.ts",
@@ -155,25 +148,47 @@ export const ASSET_SUITES = [
   "src/__tests__/hook-verdict-corpus-homes.test.ts",
   "src/__tests__/temp-lifecycle.integration.test.ts",
   "src/__tests__/temp-lifecycle.test.ts",
-  "src/__tests__/vitest-dist-lock.test.ts",
   "src/__tests__/vitest-scheduling.test.ts",
   "src/__tests__/vitest-workers.test.ts",
-  "src/lib/__tests__/audit-log-spool.test.ts",
   "src/lib/__tests__/plugin-invariants-contract.test.ts",
-  "src/lib/plan/__tests__/classify.test.ts",
-  "src/lib/plan/__tests__/expected.test.ts",
-  "src/lib/rust-shadow/__tests__/journal.test.ts",
-  "src/lib/spec/__tests__/tasks.test.ts",
-  "src/lib/workspace/__tests__/dominio.test.ts",
-  "src/lib/workspace/__tests__/workspace.test.ts",
+  // Suites that ran in no CI list although they pass on the Rust binary and import only what
+  // survives: repo tooling, the Rust oracle gates, rendered-asset contracts and the residual
+  // asset readers (frontmatter, shell-escape, doc-budgets, skill-meta, bundled-assets).
+  "src/__tests__/agents-md-layers.e2e.test.ts",
+  "src/__tests__/citty-parse.test.ts",
+  "src/__tests__/compact-reporter.test.ts",
+  "src/__tests__/coverage-runner.test.ts",
+  "src/__tests__/dist-install-local.test.ts",
+  "src/__tests__/frozen-ts.test.ts",
+  "src/__tests__/legacy-cut-replay.test.ts",
+  "src/__tests__/oracle-divergences.test.ts",
+  "src/__tests__/run-test-coverage.test.ts",
+  "src/__tests__/test-affected.test.ts",
+  "src/lib/__tests__/agent-prompt-bytes.test.ts",
+  "src/lib/__tests__/cli-version.test.ts",
+  "src/lib/__tests__/color-env.test.ts",
+  "src/lib/__tests__/conditioned-asset-parity.test.ts",
+  "src/lib/__tests__/global-layer-removed.test.ts",
+  "src/lib/__tests__/handoff-contract.test.ts",
+  "src/lib/__tests__/mine-topic-keys.test.ts",
+  "src/lib/__tests__/no-nul-bytes.test.ts",
+  "src/lib/__tests__/pr-target-render.test.ts",
+  "src/lib/__tests__/shells.test.ts",
+  "src/lib/assets/__tests__/doc-budgets-context-delivery.test.ts",
+  "src/lib/assets/__tests__/local-skill-path.test.ts",
+  "src/lib/assets/__tests__/skill-trigger.test.ts",
+  "src/lib/diagnose/__tests__/host-contracts.test.ts",
+  "src/lib/gate/__tests__/summary.test.ts",
+  "src/lib/primitives/__tests__/shell-escape.test.ts",
+  "src/lib/render/__tests__/frontmatter.test.ts",
 ];
 
 /**
  * Suites that seed files inside the real `packages/core/core-assets` roots (on purpose: they test
  * the production sweep). They run after ASSET_SUITES, alone, so no suite scanning those roots in
- * parallel reads a half-seeded fixture.
+ * parallel reads a half-seeded fixture. Empty today: the only one, retired-names, moved to Rust.
  */
-export const SERIAL_ASSET_SUITES = ["src/lib/assets/__tests__/retired-names.test.ts"];
+export const SERIAL_ASSET_SUITES = [];
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -194,6 +209,7 @@ if (isMain(import.meta.url)) {
   const env = { ...process.env, ...frozenEnv };
   const run = (suites) => spawnSync("bun", ["run", "vitest", "run", ...suites], { cwd, env, stdio: "inherit" }).status ?? 1;
   const parallel = run(ASSET_SUITES);
-  const serial = run(SERIAL_ASSET_SUITES);
+  // `vitest run` with no filter would run every suite, so an empty list runs nothing.
+  const serial = SERIAL_ASSET_SUITES.length === 0 ? 0 : run(SERIAL_ASSET_SUITES);
   process.exitCode = parallel !== 0 ? parallel : serial;
 }

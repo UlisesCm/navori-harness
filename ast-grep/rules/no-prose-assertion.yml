@@ -7,7 +7,6 @@ files:
   - "**/*.test.ts"
 ignores:
   # Allowlist: the literal is DATA (a payload, a rendered line, a CLI string), not doctrine wording.
-  - "packages/cli/src/__tests__/cli.e2e.test.ts" # rendered scaffold lines; owned by the in-process e2e migration (T27)
 rule:
   all:
     - kind: call_expression

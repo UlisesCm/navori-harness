@@ -4,14 +4,16 @@
 
 Pi es un motor opcional de Navori. Renderiza recursos del proyecto que pertenecen a Navori para Pi y agrega la herramienta de extensión `navori_subagent` para los roles admitidos. Pi conserva la propiedad de la confianza del proyecto, MCP, la autenticación del proveedor y sus recursos de agente a nivel de usuario.
 
-Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
+Esta guía documenta únicamente el estado verificado. El contrato comprobado por máquina (versiones, matriz de soporte y capacidades admitidas en tiempo de ejecución) se analiza desde la prueba e2e de primera clase de Pi (retirada con el corte TS).
+
+La fuente única de la extensión es `crates/navori-core/assets/pi/extension.ts.in`, editada a mano; no hay generador. Su sintaxis la comprueba `rendered_pi_extension_parses_as_typescript` en `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 
 ## Requisitos y configuración
 
 - Versión mínima de Pi compatible: **1.4.0**
 - Versión de Pi probada: **1.8.0**
 
-El mínimo está definido en `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas a partir de la versión 1.4.0.
+El mínimo está definido en `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). La versión probada es la dependencia de desarrollo `@earendil-works/pi-coding-agent` fijada en `packages/cli`. El mínimo también cubre la evidencia de aceptación, que lee `structuredContent.exit_code` del bash integrado de Pi, y las capacidades admitidas del entorno de ejecución hijo (consulta [Admisiones de tiempo de ejecución](#admisiones-de-tiempo-de-ejecución)), verificadas a partir de la versión 1.4.0.
 
 Pi se considera **no verificado** si está por debajo del mínimo, es una versión preliminar (por ejemplo, `1.2.0-rc.1`) o reporta una versión que no se puede analizar. Un Pi no verificado carga la extensión únicamente en modo de bloqueo de escritura: se bloquean `bash`, `edit`, `write` y `powershell`; `read`, `grep`, `find` y `ls` siguen disponibles; la primera llamada bloqueada muestra un aviso por proceso, y `navori_subagent` no se registra. Las versiones estables superiores al mínimo siguen admitidas; todavía no hay un límite superior declarado, así que una incompatibilidad futura se resolverá publicando uno.
 
@@ -57,7 +59,7 @@ Pi también detecta de forma nativa las skills de proyecto de confianza en `.age
 Cuando Pi escribe él mismo los archivos compartidos (sin Codex ni `agents-md`), escribe la misma doctrina que escribiría Codex, con el vocabulario de Pi:
 
 - `AGENTS.md` lleva solo la doctrina compartida, sin índice de skills (Pi lista `.agents/skills` de forma nativa). También lleva las reglas de `project.*`, áreas críticas incluidas, que lee el ruteo por riesgo. La capa del orquestador (niveles de plan, rol, arranque de sesión, catálogo de agentes) va a `.pi/navori/orchestrator.md`; ver la viñeta «Doctrina del orquestador» más arriba.
-- `.agents/skills` incluye `master-plan` y `context-intake`. El hook `master-plan-context` sigue sin correr en Pi.
+- `.agents/skills` incluye `master-plan` y `context-intake` (ahora solo un aviso que apunta a `navori master migrate`). El hook `master-plan-context` sigue sin correr en Pi.
 - La delegación es `navori_subagent`, una skill manual es `/skill:<name>` y las skills viven en `.agents/skills/`.
 - Quedan fuera las líneas solo de Codex (marcadores de despacho, checkpoints de ejecución, `spawn_agent`) y las solo de Claude (`SendMessage`, `AskUserQuestion`, `TaskCreate`).
 
@@ -82,11 +84,8 @@ Esto se ejecuta únicamente en la sesión padre; los hijos no hacen nada. Todas 
 
 - **Salir o usar `/new`** (`session_shutdown` con motivo `quit` o `new`):
   1. `worktree-reclaim` se ejecuta con un límite de 12 s, solo si existe `.claude/worktrees`. La integración de Pi conserva cualquier worktree con trabajo no publicado o archivos ignorados bajo `.navori/state/`.
-  2. `audit-mode-close` se ejecuta con un límite de 3 s y sella únicamente un registro de auditoría existente.
 - **Recargar, reanudar y bifurcar**: no se ejecuta nada.
 - **Recordatorio de verificación** (`agent_before_settle`, solo cuando está definido `hooks.verifyOnStop`): si el árbol tiene cambios sin confirmar, se agrega como `custom_message` visible un recordatorio fijo en español para ejecutar el quality gate y hacer commit. No dispara otra solicitud al modelo.
-
-**Inicio de audit-mode.** En `session_start` (`startup` o `new`) y en `before_agent_start` del usuario, el padre consume un `navori audit --arm` pendiente (sin etiqueta o `--host pi`) e inicia su registro de auditoría. Con `audit.mode: always` (se emite como `controls.auditMode` opcional en `.pi/navori.json` tras `navori render`), el registro se inicia en el primer prompt del usuario. El modelo recibe un aviso único. Los hijos nunca inician un registro. Un arm sin etiqueta es del repo completo, así que una sesión Claude o Codex concurrente puede consumirlo antes.
 
 **Estado de sesión desactivado.** Con `harness.sessionState: false`, `navori render` emite el `controls.sessionState: false` opcional en `.pi/navori.json` (el campo se omite cuando la clave está activa) y Pi no inyecta `progress/` al inicio. Una CLI anterior considera ajeno un manifiesto con ese campo y se rehúsa a escribir recursos de Pi; volver a activar la clave elimina el campo.
 
@@ -99,7 +98,7 @@ La extensión de confianza ejecuta mediante un puente los scripts compartidos de
   - `guard-destructive`: `tool_call`, bash, `enforced`, padre e hijos.
   - `subagent-no-background`: `tool_call`, bash, `enforced`, solo hijos.
   - `managed-drift-watch`: `tool_result`, bash, edit y write, `advisory`, padre e hijos.
-  - `worktree-reclaim` y `audit-mode-close`: `session_shutdown`, solo padre, `lifecycle`.
+  - `worktree-reclaim`: `session_shutdown`, solo padre, `lifecycle`.
   - `stop-verify-reminder`: `agent_before_settle`, solo padre, `advisory`, se instala únicamente con `hooks.verifyOnStop`.
 
   La sección [Protecciones](#protecciones) describe qué bloquea cada uno.
@@ -125,13 +124,13 @@ Las fallas de los scripts `advisory` y `lifecycle` son silenciosas. El cierre an
 
 ### Latencia
 
-Por llamada de bash a través del puente, con todos los scripts vinculados ejecutándose en paralelo: p50 26.7 ms, p95 31.1 ms, máximo 34.6 ms (macOS, n=60). Medido por `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`.
+Por llamada de bash a través del puente, con todos los scripts vinculados ejecutándose en paralelo: p50 26.7 ms, p95 31.1 ms, máximo 34.6 ms (macOS, n=60). Medido por la prueba de latencia de Pi (retirada con el corte TS).
 
 ## Plugins
 
 `claudePlugins` es solo de Claude Code: Pi lo ignora.
 
-Un plugin habilitado llega a Pi mediante `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
+Un plugin habilitado llega a Pi mediante `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) y `plugin-projection.ts`. Se omite un plugin que la matriz de superposición marque como nativo en Pi. Esto es lo que proyecta un plugin habilitado:
 
 - **Skills sobre skills.** Una skill de plugin con `injectInto: .claude/skills/<id>/SKILL.md` se convierte en un subbloque administrado de `.agents/skills/<id>/SKILL.md`. Pi solo lo escribe cuando Codex no está en `engines`; con Codex activo, Codex escribe esa skill y Pi nunca la duplica.
 - **Texto de roles.** Una skill de plugin con `injectInto: .claude/agents/<role>.md` se agrega a `.pi/agents/<role>.md`, interpolada y adaptada para Pi. Un plugin que declara `mcpServer` aporta texto de rol solo a los roles que tienen sus herramientas de conocimiento `navori_*` (ver [Herramientas de conocimiento en hijos](#herramientas-de-conocimiento-en-hijos)); ahí el texto nombra esas herramientas en lugar de los nombres MCP sin prefijo. Los hijos de Pi siguen ejecutándose con `--no-mcp`.
@@ -192,7 +191,7 @@ Las reglas destructivas tienen sus propias brechas: entrar al plano de control c
 
 **Orden de las verificaciones (`tool_call`).** En cada llamada, la extensión sigue este orden: (1) bloquea una llamada a `powershell`; (2) lee el manifiesto y, si no se puede leer o no es v2, bloquea `bash`, `edit` y `write`; (3) pasa `edit` o `write` por la ruta de archivos administrados; (4) ejecuta los scripts del puente y detiene la llamada si hay un bloqueo `enforced`; (5) solicita una confirmación combinada para la declaración `--approved-by` y cada veredicto `ask`. La confirmación queda vinculada a la entrada exacta que vio el usuario; si cambia, se rechaza.
 
-**Control de commit y push (`quality-gate-pre-commit`).** Pi no tiene hooks nativos de git, así que la copia de Pi controla tanto `git commit` como `git push`. Ejecuta `qualityGate.fast` con un límite de 600 s. Si el control falla, se bloquea la llamada en el padre y en un hijo. Si falta el ejecutor del control, se bloquea en un hijo o sin interfaz; en el padre con interfaz se pregunta. El script solo existe cuando está definido `qualityGate.fast`. El límite de tamaño del archivo de progreso (`progress/current.md`) también se aplica al hacer push, no solo al hacer commit. Los límites de los roles deben superar al del control: cada rol con `bash` tiene un límite de al menos el del control + 10 min (20 min). Los límites por rol están en `PI_ROLE_TIMEOUT_MS`, en `packages/cli/src/engines/pi/role-tools.ts`: `implementer` y `reviewer` 30 min cada uno (el reviewer corre el gate completo en la ronda que aprueba), `scribe`, `auditor` y `architect` 20 min cada uno. `scout` no tiene `bash` y conserva 10 min.
+**Control de commit y push (`quality-gate-pre-commit`).** Pi no tiene hooks nativos de git, así que la copia de Pi controla tanto `git commit` como `git push`. Ejecuta `qualityGate.fast` con un límite de 600 s. Si el control falla, se bloquea la llamada en el padre y en un hijo. Si falta el ejecutor del control, se bloquea en un hijo o sin interfaz; en el padre con interfaz se pregunta. El script solo existe cuando está definido `qualityGate.fast`. El límite de tamaño del archivo de progreso (`progress/current.md`) también se aplica al hacer push, no solo al hacer commit. Los límites de los roles deben superar al del control: cada rol con `bash` tiene un límite de al menos el del control + 10 min (20 min). Los límites por rol son los de `PI_ROLE_TIMEOUT_MS`: `implementer` y `reviewer` 30 min cada uno (el reviewer corre el gate completo en la ronda que aprueba), `scribe`, `auditor` y `architect` 20 min cada uno. `scout` no tiene `bash` y conserva 10 min.
 
 **Confirmaciones de publicación.** Estos scripts preguntan antes de cualquier operación de publicación y muestran el contenido:
 
@@ -230,7 +229,7 @@ Cuando el motor está habilitado, `navori doctor` reporta estos hallazgos de Pi.
 
 ## Subagentes de Navori
 
-Una vez cargada la extensión de confianza del proyecto, Pi expone la herramienta `navori_subagent`. Roles admitidos y sus listas de herramientas de Pi (de `packages/cli/src/engines/pi/role-tools.ts`):
+Una vez cargada la extensión de confianza del proyecto, Pi expone la herramienta `navori_subagent`. Roles admitidos y sus listas de herramientas de Pi (de `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`
@@ -307,9 +306,9 @@ de gates, y un cambio de rama en una mueve a la otra. Regla: **una sesión, un w
   cualquier otra forma no se registra evidencia.
 - `worktree-reclaim` borra un worktree solo cuando está limpio, empujado y con su PR mergeada (ver
   [Ciclo de vida de la sesión](#ciclo-de-vida-de-la-sesión)); la siguiente tarea empieza en uno nuevo.
-- Un `navori` global enlazado al `packages/cli/dist` de un checkout (como en el repo de navori) corre ese
-  build desde todos los worktrees. Reconstrúyelo después de cada pull de `<base>` en ese checkout:
-  `bun run --filter navori build`.
+- El `navori` global es `navori-rust`, instalado con `cargo install --path crates/navori-cli --locked`.
+  Un `navori` en `PATH` puede ser un enlace simbólico a ese binario instalado, así que corre el build de la última instalación.
+  Después de cambiar las fuentes de Rust, reinstálalo desde el checkout.
 
 ## Límites y ejecuciones sin interfaz
 
@@ -342,70 +341,9 @@ Límites, dichos sin rodeos:
 - Sin un `.codegraph/` propio en un worktree, el servidor resuelve el índice desde un directorio superior.
 - Un paquete `gentle-engram` instalado por el usuario sigue cargándose en los hijos. Sus herramientas `mem_*` nativas quedan filtradas por `--tools`, pero sus hooks siguen ejecutándose. Navori no pasa `--no-extensions`; eso lo decide el usuario.
 
-## Comparación en vivo con Claude
-
-El lector de M5 vincula los hijos de Pi confirmados con sus ID de invocación y conserva los fallos posteriores al arranque.
-M6 añade `navori audit --by-engine --published-from <bare>`: la evidencia de Git o de la transcripción que no esté disponible sigue sin estarlo, y las observaciones mínimas que falten producen `inconclusive`. La correlación es descriptiva; no otorga autoridad a ningún actor ni establece un revisor independiente.
-
-El driver de solo desarrollo del repositorio es [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
-Prepara dos checkouts reales de Git a partir del mismo fixture, 60 archivos de búsqueda, un remoto bare local
-y un doble local de `gh`. Su preflight `auth status` explica que la publicación local no requiere autenticación de GitHub;
-no lee credenciales ni se autentica contra GitHub. Los comandos no soportados siguen saliendo con estado 64. El fixture usa `npm test` como comando de gate seguro; el script de pruebas del paquete
-ejecuta `node --test` sin dependencias. Las referencias publicadas son `claude/benchmark` y `pi/benchmark`.
-La configuración de Git y las plantillas son locales al fixture. Los engines nativos conservan su acceso normal
-al sistema de archivos y a la red, y sus permisos nativos; este driver no es un sandbox del sistema operativo.
-
-La preparación no inicia ningún modelo:
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-Copia la `root` física devuelta en `NAVORI_BENCH_ROOT`. Tras obtener una autorización separada para las cuentas, los modelos y el presupuesto de gasto, inicia un engine desde la terminal POSIX del operador:
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-Ejecútalos en secuencia. El driver requiere soporte nativo de `--session-id` (observado en Claude Code
-2.1.309 y Pi 1.3.0); esta observación no amplía las admisiones de tiempo de ejecución verificadas por las pruebas del SDK fijado.
-Los roles del fixture de Claude usan Sonnet; Pi hereda el provider/modelo explícito seleccionado.
-El flag de ejecución no es un tope monetario. El operador controla las aprobaciones nativas y el límite de gasto autorizado.
-Las herramientas MCP están deshabilitadas para esta comparación; las configuraciones de seguridad nativas siguen activas.
-
-Mientras el padre está abierto, usa otra terminal para obtener el siguiente prompt exacto:
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-Repite para las tareas 3–5 y para Pi, pegando cada prompt devuelto en ese engine. La tarea 2 activa la
-prueba de paginación que ya falla en **bytes rastreados**, lo que invalida el gate en caché de la tarea 1. Durante la tarea 5,
-ejecuta `/compact` cuando el padre se pause y envía otro turno. Cierra cada padre al terminar sus cinco tareas.
-El driver nunca proporciona respuestas de aprobación ni usa un flag de omisión de permisos.
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-La recolección ejecuta `navori audit --by-engine --published-from` contra el directorio privado de auditorías de esta corrida
-(`NAVORI_AUDITS_ROOT`), sin `--all-repos`, porque el lector de auditoría rechaza ese flag junto con
-`--by-engine`. La cohorte acotada admite solo los encabezados de sesión asignados a esta corrida. La verificación
-de fuentes nativas sigue a cargo del lector de auditoría.
-Las observaciones parciales conservan sus métricas y fallos; las etiquetas de etapa faltantes no pueden obtener `pass`.
-Las etiquetas no demuestran la ejecución de la tarea. `comparisonVerification: unverified` mantiene separada la verificación del operador de las cinco tareas reales y de los modelos reales del resultado métrico K1.
-Si no se lanzó ningún modelo o falta alguna fuente, el resultado es `inconclusive`.
-Registra el resultado real, las versiones nativas, los modelos resueltos reales y los resultados de paridad scripted en
-`specs/0053-pi-igualar-claude/evals.md`. La comparación tiene n = 1, admite modelos distintos y no equivale a una aprobación correlacionada
-ni a una revisión independiente. La preparación local no es la aceptación en vivo.
-
-El resultado parcial en vivo (solo Claude Code, Pi no ejecutado, `inconclusive`, sin afirmación de paridad) se registra en
-[evals.md](../specs/0053-pi-igualar-claude/evals.md).
-
 ## Inventario de paridad
 
-`PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`) enumera cada unidad que Navori emite para otros motores (hooks centrales, reglas de permisos compartidas y componentes del manifiesto de plugins) y lo que Pi ofrece actualmente para cada una. Cada fila tiene un estado:
+`PI_PARITY` enumera cada unidad que Navori emite para otros motores (hooks centrales, reglas de permisos compartidas y componentes del manifiesto de plugins) y lo que Pi ofrece actualmente para cada una. Cada fila tiene un estado:
 
 - `enforced`: bloquea o requiere algo que Pi no puede omitir por sí solo. Una fila de política textual que bloquea es una protección, no un entorno aislado (Pi no tiene un sistema de permisos), y debe enumerar sus clases de evasión.
 - `advisory`: informa sin bloquear o cubre solo parte de la forma.
@@ -415,7 +353,7 @@ El resultado parcial en vivo (solo Claude Code, Pi no ejecutado, `inconclusive`,
 Una unidad sin fila hace fallar la prueba de inventario (`pi-parity.test.ts`), que indica cuál falta. Una fila sigue como `unsupported` hasta que el cambio que la implementa la actualiza junto con su código y sus pruebas.
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 Clases de evasión de cada fila de protección (una protección es una verificación textual, no un entorno aislado):
 
@@ -427,8 +365,6 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 
 | Unidad | Estado | Clase | Límite |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | solo sella un registro existente (abierto por audit-mode-trigger), así que no hace nada hasta que se inicie uno. Las fallas son silenciosas |
-| `hook:audit-mode-trigger` | advisory | — | los handlers `session_start` y `before_agent_start` de la extensión (solo padre) consumen un `navori audit --arm` pendiente (sin etiqueta o `--host pi`) o, con `audit.mode: always`, inician el registro en el primer prompt del usuario; luego avisan al modelo. No se ejecuta el script compartido: la extensión llama `navori audit --start`. Un arm sin etiqueta es del repo completo, así que una sesión Claude/Codex concurrente puede consumirlo antes. Los hijos nunca inician un registro; las fallas son silenciosas |
 | `hook:bash-outcome-watch` | advisory | control `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | protección (clases de evasión anteriores) | un contenido en línea o ilegible solo se muestra como comando. No se muestran los contenidos stdin (`-F -`) ni una ruta construida por el shell (`$VAR`, `$(…)`). Hay una ventana entre la verificación y la ejecución. Las formas indirectas de shell lo omiten |
 | `hook:engram-write-guard` | n/a | — | Solo Codex: los hijos de Pi se ejecutan con `--no-mcp` y nunca reciben una herramienta de escritura de engram (solo las `navori_mem_*` de lectura; ver las filas `plugin-skill` de engram); `bash` sigue alcanzando el CLI de engram, que ningún control de Pi protege |
@@ -436,7 +372,7 @@ Clases de evasión de cada fila de protección (una protección es una verificac
 | `hook:guard-destructive` | enforced | protección (clases de evasión anteriores) | política textual sobre la cadena del comando: reglas destructivas del script compartido, su carril de egreso de PII (una petición `curl`/`wget` a un host externo que lleva el email de git o una entrada de `NAVORI_PERSONAL_IDS`; nunca muestra ninguno de los dos), reglas de permisos compartidas `deny`, escrituras al plano de control de Pi (`.pi/navori/**`, `.pi/extensions/**`, `.pi/settings.json`, `.pi/navori.json`) y `pi --no-extensions`. Las reglas compartidas `ask` responden `ask` (su propia fila) |
 | `hook:implementer-no-markdown` | advisory | control `markdown-ownership` | — |
 | `hook:managed-drift-watch` | advisory | — | nunca bloquea y solo detecta bloques con marcador hash (AGENTS.md, skills, copias de hooks); la extensión, el manifiesto y los archivos de roles no tienen hash por bloque y están protegidos por la protección y la ruta de edit/write. La deriva que no puede evaluar pasa inadvertida |
-| `hook:master-accept-confirm` | enforced | protección (clases de evasión anteriores) | cubre `navori master accept` y `master reject`, y las escrituras directas a `navori/acceptance`; las formas de escritura v1 ya no escriben; las formas indirectas de shell (`sh -c`, un script en disco) la omiten. La confirmación es una protección, no un entorno aislado |
+| `hook:master-accept-confirm` | enforced | protección (clases de evasión anteriores) | cubre `navori master accept` y `master reject`, y las escrituras directas a `navori/acceptance`; los subcomandos v1 se retiraron; un script en disco queda fuera de su alcance. La confirmación es una protección, no un entorno aislado |
 | `hook:master-plan-context` | advisory | control `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | Un port a Pi necesita un modo Pi en el script y un binding; no está planeado (el modelo se elige con `/model` y se pasa a los hijos, especificación 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Solo Claude: protege WebFetch y WebSearch, que Pi no tiene. El `bash` de Pi lo cubre el carril de egreso de PII dentro de guard-destructive (su fila) |
@@ -579,7 +515,7 @@ El ciclo verificado, en orden:
 
 ## Resultado de e2e sin credenciales
 
-La automatización lo ejecutó con `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts` en el entorno de ejecución Pi 1.8.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
+La automatización lo ejecutó con `bun run test:assets` en el entorno de ejecución Pi 1.8.0 fijado. La prueba ejecuta dentro del proceso el CLI compilado (render, workplan aprobado, `plan update`), el ciclo real del agente SDK de Pi y la tubería de herramientas, procesos Pi `pi` reales iniciados por la extensión renderizada, las herramientas bash y write integradas de Pi, git y el sistema de archivos. Cubre instalación, aprobación sin interfaz, rechazo, un flujo hijo de más de 256 KiB, dispatch de implementer/scribe/reviewer con el modelo del padre, registro de evidencia, el recibo, actualización y deshabilitación.
 
 Límites, expresados claramente:
 

@@ -19,7 +19,7 @@ MODEL="${2:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 LAB="${AB_LAB:-/tmp/navori-ab}"
-NAVORI="${AB_NAVORI:-node $ROOT/packages/cli/dist/index.js}"
+NAVORI="${AB_NAVORI:-navori}"
 
 # El prompt cruza los dos umbrales a propósito, y NO nombra ningún agente ni
 # skill: si la delegación ocurre, fue automática.

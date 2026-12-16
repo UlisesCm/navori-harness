@@ -94,24 +94,24 @@ is the first release that ships it
 [spec 0062](../specs/0062-rust-activacion-corte/requirements.md)). The earlier non-goal "Rust control
 plane" no longer applies. These rules hold after the cutover:
 
-- **The TS in `packages/cli/src` is frozen.** It is the source of `navori-legacy`, the TypeScript
-  CLI the package runs for the permanent and the transitional delegation
-  (`scripts/js/rust-areas.mjs`) and on platforms without a binary, and it supports the artifact
-  suites. It changes only to fix the legacy, reviewed by hand. Deleting it is deferred to a later PR
-  (spec 0062 T10, option C).
+- **The TS in `packages/cli/src` is frozen.** The TS CLI entry, the dist build and the Pi generator are deleted. The product modules that the test-only asset suites still import remain in `packages/cli/src` until a second batch PR removes them. They change only to fix the oracle's reference, reviewed by hand. The Pi extension's single source is `crates/navori-core/assets/pi/extension.ts.in`. navori ends without TypeScript except that source (decided 2026-12-02); each deletion declares the tests it retires under `retired` in `scripts/js/test-preservation.config.json`.
 - **The TS oracle survives the deletion of dev TS.** It compares Rust against the TS of the pin in
   `packaging/legacy.json`, with the current assets and `crates/ported.json` overlaid. Every post-pin
   divergence is declared in `scripts/js/rust-oracle/divergences.json`, citing the PR that introduced
   it, with a Rust test or golden that covers it; the independent reviewer validates each entry. A
   stale or changed entry fails CI. The last legal pin is the parent of the first TS-deletion merge.
-- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori`, the four
-  `navori-<os>-<cpu>` platform packages and `navori-legacy`, pinned in `packaging/legacy.json`.
-  `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag),
-  not a package.
+  The only change to the pin's code is the declared patch (`scripts/js/rust-oracle/frozen-ts.patch`
+  and `frozen-ts-patch.json`), for a retirement decided after the pin that every case would
+  otherwise show (`audit`, decided 2026-12-02). It names a closed list of files under
+  `packages/cli/src`, a reason and its origin; it expires when the pin moves, a patch that does not
+  apply fails the preparation, and its hash rebuilds the reference. The reference commit in
+  `packaging/legacy.json` is used only by the oracle.
+- **npm ships only what `scripts/js/dist-assemble.mjs` assembles:** `navori` and the four `navori-<os>-<cpu>` platform packages, with no TypeScript. Platforms without a binary get an error from the launcher: use WSL2 on Windows, or pin `navori@0.13.1` exactly. `packaging/legacy.json` is `{ commit, purpose }`, the oracle's reference commit only; the owner keeps the tag `oracle-ref/0.13.1` on it. `packages/cli` is private: it is the source of the version (`STAMP_VERSION`, the release tag), not a package.
 - **`crates/ported.json` decides what runs natively,** and `crates/ported-history.jsonl` records
   every port and activation. The history is append-only (`scripts/js/rust-manifest-check.mjs`).
-- **A change to `crates/ported.json` after the legacy pin forces a new release** (0.13.1 or later),
-  because the legacy must carry the manifest of the release it ships with (spec 0062 D53, D54).
+- **A change to `crates/ported.json` no longer forces a release because of the legacy,** since navori-legacy is no longer shipped (spec 0062 D53, D54).
+
+**Decision (2026-12-11):** 0.13.2 ships without `navori-legacy`. On platforms without a native binary the launcher errors: use WSL2 on Windows, or pin `navori@0.13.1` exactly. 0.13.1 is the last release that ships the TypeScript CLI.
 
 ## Design principles and invariants (do not revisit without a new reason)
 
@@ -163,16 +163,7 @@ plane" no longer applies. These rules hold after the cutover:
    no open high or critical finding. A PR into another base or repository, a PR born ready
    without a full green, a subagent and every merge still ask. `merge` requires
    `autonomy.mode: "orchestrated"` with valid consent, and the director merges as below.
-   A project may opt into a narrowly scoped native Codex integration that observes host profiles
-   and evaluations and can authorize one fixed PR publication, following an authenticated human
-   decision and immutable scope. The engine retains its normal execution model. This exception
-   does not allow a general-purpose execution API, runner, model broker, new dependency, always-on
-   surface, global changes to permissions/configuration/trust, or waivers of R6/A9/A10. The
-   approved scope allows implementation of an authorized host browser driver; it does not claim
-   that the controller, publication effect, or profile observation already exists or is accepted.
-   Prefer existing supported host ownership when it meets the guarantees. Any new parent client
-   must enforce the same immutable scope and human-entry limit
-   ([rule](../specs/0050-codex-resultados-equivalentes/design.md)). A project may also opt into
+   A project may opt into
    `autonomy.mode: "routine"`, designed for the Pi extension in [Spec 0065](../specs/0065-autonomia/spec.md) and not
    shipped yet: today it is validated and grants nothing beyond `off`. As designed, with the
    user's standing consent, the Pi extension will answer the confirmation itself for four operations in

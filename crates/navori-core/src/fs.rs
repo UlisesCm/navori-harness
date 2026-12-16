@@ -3,10 +3,12 @@
 //! and tests can inject faults between steps.
 //!
 //! [`write_file_atomic`] ports `lib/primitives/atomic.ts`: a sibling temporary opened like
-//! `openSync(tmp, "w", 0o644)` (`O_CREAT|O_TRUNC|O_WRONLY`, without `O_EXCL`, Q7), then write,
-//! fsync, close and rename; on any failure the temporary is removed and the error is reported as
+//! `openSync(tmp, "w", 0o644)` but created exclusively (`O_CREAT|O_EXCL|O_WRONLY`: a temporary
+//! never follows a link nor reuses an existing entry), then write, fsync, close and rename; on any failure the temporary is removed and the error is reported as
 //! `friendlyFsError` reports it.
 
+use crate::contain::{self, GitHooksDir, Kind, RepoRoot, Scope, StoreRoot};
+use crate::fs_write;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::{File, OpenOptions};
@@ -93,6 +95,22 @@ pub enum Op {
 
 /// The mutations a command may perform. Reads stay on `std::fs`: a preview reads the real repo.
 pub trait Fs {
+    /// Whether this filesystem would let `path` be touched as `kind` (the containment rule of its
+    /// scope), without touching it. Every wrapper forwards it to the filesystem it wraps.
+    ///
+    /// # Errors
+    /// A `PermissionDenied` error carrying a [`contain::Refusal`].
+    fn admit(&self, path: &Path, kind: Kind) -> io::Result<()>;
+
+    /// `openSync(path, "wx", mode)`: like [`Fs::create`] but the path must not exist. The default
+    /// is [`Fs::create`], for the filesystems that touch nothing; the real one is exclusive.
+    ///
+    /// # Errors
+    /// The OS error.
+    fn create_new(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+        self.create(path, mode)
+    }
+
     /// `openSync(path, "w", mode)`: create or truncate, write-only, `mode` subject to umask.
     ///
     /// # Errors
@@ -163,14 +181,69 @@ pub trait Fs {
     fn remove_empty_dir(&mut self, path: &Path) -> io::Result<()>;
 }
 
-/// The real filesystem.
-#[derive(Debug, Default)]
+/// The real filesystem, bound to the [`Scope`] its mutations are admitted under.
+#[derive(Debug)]
 pub struct RealFs {
+    scope: Scope,
     open: BTreeMap<FileId, File>,
     next: FileId,
 }
 
 impl RealFs {
+    fn with(scope: Scope) -> Self {
+        Self {
+            scope,
+            open: BTreeMap::new(),
+            next: 0,
+        }
+    }
+
+    /// Mutations inside the repository at `root`, never under its `.git`.
+    #[must_use]
+    pub fn repo(root: &RepoRoot) -> Self {
+        Self::with(Scope::Repo(root.clone()))
+    }
+
+    /// [`RealFs::repo`] for the repository at `path`, canonicalized once.
+    ///
+    /// # Errors
+    /// `path` cannot be canonicalized (the check fails closed).
+    pub fn repo_at(path: &Path) -> io::Result<Self> {
+        RepoRoot::new(path).map(|root| Self::repo(&root))
+    }
+
+    /// [`RealFs::repo_at`] for a repository root that may not exist yet (a restore creates it).
+    ///
+    /// # Errors
+    /// No ancestor of `path` can be canonicalized (the check fails closed).
+    pub fn repo_at_or_missing(path: &Path) -> io::Result<Self> {
+        RepoRoot::new_or_missing(path).map(|root| Self::repo(&root))
+    }
+
+    /// Mutations inside a dedicated store outside every repository.
+    #[must_use]
+    pub fn store(root: &StoreRoot) -> Self {
+        Self::with(Scope::Store(root.clone()))
+    }
+
+    /// Mutations inside `<root>/.git/hooks` only.
+    #[must_use]
+    pub fn git_hooks(dir: &GitHooksDir) -> Self {
+        Self::with(Scope::GitHooks(dir.clone()))
+    }
+
+    /// A filesystem that refuses every mutation (an unresolved store that is never written).
+    #[must_use]
+    pub fn closed() -> Self {
+        Self::with(Scope::Closed)
+    }
+
+    /// Mutations outside every repository by design (the allowlist of `containment_guard`).
+    #[must_use]
+    pub fn unscoped(reason: &'static str) -> Self {
+        Self::with(Scope::Unscoped(reason))
+    }
+
     fn file(&mut self, file: FileId) -> io::Result<&mut File> {
         self.open
             .get_mut(&file)
@@ -179,13 +252,23 @@ impl RealFs {
 }
 
 impl Fs for RealFs {
+    fn admit(&self, path: &Path, kind: Kind) -> io::Result<()> {
+        contain::admit(&self.scope, path, kind).map_err(io::Error::from)
+    }
+
     fn create(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
-        let file = OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(mode)
-            .open(path)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(mode);
+        let file = fs_write::scoped(&self.scope).open_write(&options, path)?;
+        self.next += 1;
+        self.open.insert(self.next, file);
+        Ok(self.next)
+    }
+
+    fn create_new(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true).mode(mode);
+        let file = fs_write::scoped(&self.scope).open_write(&options, path)?;
         self.next += 1;
         self.open.insert(self.next, file);
         Ok(self.next)
@@ -207,7 +290,7 @@ impl Fs for RealFs {
     }
 
     fn rename(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::rename(from, to)
+        fs_write::scoped(&self.scope).rename(from, to)
     }
 
     fn remove(&mut self, path: &Path, recursive: bool) -> io::Result<()> {
@@ -216,10 +299,12 @@ impl Fs for RealFs {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error),
         };
+        // `lstat` first: a link at the leaf is unlinked, never traversed.
+        let scoped = fs_write::scoped(&self.scope);
         let result = if !meta.is_dir() {
-            std::fs::remove_file(path)
+            scoped.remove_file(path)
         } else if recursive {
-            std::fs::remove_dir_all(path)
+            scoped.remove_dir_all(path)
         } else {
             // `rmSync` on a directory without `recursive` throws `ERR_FS_EISDIR`.
             Err(io::Error::from_raw_os_error(errno::EISDIR))
@@ -231,23 +316,22 @@ impl Fs for RealFs {
     }
 
     fn mkdir_all(&mut self, path: &Path) -> io::Result<()> {
-        std::fs::create_dir_all(path)
+        fs_write::scoped(&self.scope).create_dir_all(path)
     }
 
     fn copy(&mut self, from: &Path, to: &Path) -> io::Result<()> {
-        std::fs::copy(from, to).map(drop)
+        fs_write::scoped(&self.scope).copy(from, to).map(drop)
     }
 
     fn chmod(&mut self, path: &Path, mode: u32) -> io::Result<()> {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        fs_write::scoped(&self.scope).set_permissions(path, std::fs::Permissions::from_mode(mode))
     }
 
     fn append(&mut self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o666)
-            .open(path)?
+        let mut options = OpenOptions::new();
+        options.append(true).create(true).mode(0o666);
+        fs_write::scoped(&self.scope)
+            .open_write(&options, path)?
             .write_all(bytes)
     }
 
@@ -258,7 +342,7 @@ impl Fs for RealFs {
         }
         // `removeEmptyDirs` swallows every `rmdirSync` error: `ENOTEMPTY` means something of the
         // user's survived, anything else (EACCES, EBUSY…) means the directory is not ours to drop.
-        let _ = std::fs::remove_dir(path);
+        let _ = fs_write::scoped(&self.scope).remove_dir(path);
         Ok(())
     }
 }
@@ -270,9 +354,19 @@ pub struct RecordingFs {
     pub ops: Vec<Op>,
     open: BTreeMap<FileId, PathBuf>,
     next: FileId,
+    scope: Option<Scope>,
 }
 
 impl RecordingFs {
+    /// A recorder that also answers [`Fs::admit`] under `scope`; it still touches nothing.
+    #[must_use]
+    pub fn scoped(scope: Scope) -> Self {
+        Self {
+            scope: Some(scope),
+            ..Self::default()
+        }
+    }
+
     fn path(&self, file: FileId) -> io::Result<PathBuf> {
         self.open
             .get(&file)
@@ -282,6 +376,12 @@ impl RecordingFs {
 }
 
 impl Fs for RecordingFs {
+    fn admit(&self, path: &Path, kind: Kind) -> io::Result<()> {
+        self.scope.as_ref().map_or(Ok(()), |scope| {
+            contain::admit(scope, path, kind).map_err(io::Error::from)
+        })
+    }
+
     fn create(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
         self.ops.push(Op::Create {
             path: path.to_path_buf(),
@@ -591,8 +691,12 @@ fn temp_path(dest: &Path) -> PathBuf {
 /// [`FsError`] with the message `writeFileAtomic` throws; the temporary is removed first.
 pub fn write_file_atomic(fs: &mut dyn Fs, dest: &Path, content: &str) -> Result<(), FsError> {
     let tmp = temp_path(dest);
+    // A refused destination leaves nothing behind: not even the temporary.
+    if let Err(error) = fs.admit(dest, Kind::Write) {
+        return Err(friendly_fs_error(&error, Syscall::Open, &tmp, None, dest));
+    }
     let result = (|| -> Result<(), (io::Error, Syscall)> {
-        let file = fs.create(&tmp, 0o644).map_err(|e| (e, Syscall::Open))?;
+        let file = fs.create_new(&tmp, 0o644).map_err(|e| (e, Syscall::Open))?;
         let written = fs
             .write(file, content.as_bytes())
             .map_err(|e| (e, Syscall::Write))
@@ -614,6 +718,7 @@ pub fn write_file_atomic(fs: &mut dyn Fs, dest: &Path, content: &str) -> Result<
 #[cfg(feature = "fault-injection")]
 pub mod fault {
     use super::{FileId, Fs, Op};
+    use crate::contain::Kind as AdmitKind;
     use std::collections::BTreeMap;
     use std::io;
     use std::path::{Path, PathBuf};
@@ -707,6 +812,20 @@ pub mod fault {
     }
 
     impl<F: Fs> Fs for FaultFs<F> {
+        fn admit(&self, path: &Path, kind: AdmitKind) -> io::Result<()> {
+            self.inner.admit(path, kind)
+        }
+
+        fn create_new(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
+            self.record(Op::Create {
+                path: path.to_path_buf(),
+                mode,
+            })?;
+            let file = self.inner.create_new(path, mode)?;
+            self.paths.insert(file, path.to_path_buf());
+            Ok(file)
+        }
+
         fn create(&mut self, path: &Path, mode: u32) -> io::Result<FileId> {
             self.record(Op::Create {
                 path: path.to_path_buf(),

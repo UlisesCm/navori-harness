@@ -23,8 +23,9 @@
 #
 # KNOWN, ACCEPTED LIMITATION — best-effort against inertia, NOT a sandbox
 # against a deliberate adversary (same posture as `guard-destructive.sh`'s own
-# header). The Bash rules read the command as TEXT, unsegmented: a `.md`
-# mention inside a commit message or a heredoc body can false-positive.
+# header). The Bash write-verb rules (redirect, tee, sed -i, cp/mv) read the
+# command as TEXT, per inert segment (#2087): heredoc bodies and `-m`/`--body`
+# values are data, but a command that also runs an interpreter is read whole.
 # Interpreter checks require a Markdown literal and a recognizable write API;
 # unrelated reads/writes in the same command can still false-positive. Dynamic
 # paths, external scripts, and unenumerated runners (`dd`, `rsync`, `git apply`)
@@ -72,25 +73,7 @@ payload_load
 # Write/Edit) to the same shape this script already handles.
 # navori:include hook-input
 
-navori_audit_name="implementer-no-markdown"
-navori_audit_phase="PreToolUse"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# FAIL-OPEN: an undefined function under `set -e` would be exit 127, and a
-# recorder that can kill the thing it observes is the one bug this partial may
-# never have.
-navori_audit_begin() { :; }
-navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
-navori_audit_begin
 
-navori_audit_verdict="allow"
-navori_audit_reason=""
-navori_audit_on_exit() {
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
-  return 0
-}
-trap navori_audit_on_exit EXIT
 
 # THE CHEAP GATE. This fires on EVERY Bash/Edit/Write/NotebookEdit call from
 # EVERY agent (and the main thread); only the implementer is ever in scope.
@@ -102,16 +85,12 @@ trap navori_audit_on_exit EXIT
 case "$payload" in
   *'"agent_type"'*) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="sin agent_type (hilo principal)"
     exit 0
     ;;
 esac
 
 navori_agent_type=$(payload_field agent_type)
 if [ "$navori_agent_type" != "implementer" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="no es el implementer"
   exit 0
 fi
 
@@ -122,14 +101,11 @@ fi
 # `payload::unreadable_evaluation` / `runner::safe_failure`.
 nv_fail_safe() {
   nv_safe_failure_plan implementer-no-markdown "$1" "$2"
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 }
 # A field this lane extracted as an empty value but that the payload carries as a non-empty string.
@@ -168,8 +144,6 @@ block() {
   # `placeHook` ships this byte-identical to Claude and Codex (#389), so the
   # message names the engine-neutral handoff home, never one engine's folder.
   echo "[navori] the implementer writes Markdown only for AI doctrine (spec 0052, R49), with the edit tools, under: ${navori_doctrine_prefixes[*]}. Absolute paths are accepted inside registered worktrees of this repo. Anything else (progress/, specs/, docs/, README, handoffs, paths with '..', other repos, symlinks) goes in \"markdownRequests\", inside .navori/state/handoffs/impl_<feature>.json — the scribe applies it in this worktree. Bash never writes Markdown." >&2
-  navori_audit_verdict="block"
-  navori_audit_reason="$1"
   exit 2
 }
 
@@ -288,8 +262,6 @@ case "$navori_tool" in
     done <<EOF
 $(nv_edited_paths)
 EOF
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   NotebookEdit)
@@ -300,14 +272,10 @@ EOF
     if is_md_path "$navori_path" && ! is_doctrine_path "$navori_path"; then
       block "NotebookEdit sobre '$navori_path'"
     fi
-    navori_audit_verdict="allow"
-    navori_audit_reason="ruta no-md"
     exit 0
     ;;
   Bash) ;;
   *)
-    navori_audit_verdict="skip"
-    navori_audit_reason="tool_name no cubierto"
     exit 0
     ;;
 esac
@@ -317,38 +285,45 @@ if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_fail_safe "tool_input.command could not be read without jq or node" 1
 fi
 if [ -z "$cmd" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin comando que inspeccionar"
   exit 0
 fi
 
-# R4's write-verb forms, over the raw command text (best-effort, see header).
-# Case-insensitive throughout, same reasoning as `is_md_path` above.
+# R4's write-verb forms (rules 1-4), over the LIVE command: heredoc bodies and
+# `-m`/`--body` values are data (never text the shell runs), and each
+# `&&`/`;`/`|` segment is read alone. Same inert/segment partial as
+# `guard-destructive` (#2087). A command that also runs an interpreter or a
+# `$(...)` stays scanned whole there. Case-insensitive throughout, same
+# reasoning as `is_md_path` above.
+# navori:include inert-skeleton
+navori_inert_skeleton
+navori_inert_live
+navori_inert_segments
 MD_EXT='\.(md|mdx)'
 
-# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# 1. Output redirection: `>`, `>>`, `>|` onto a `.md`/`.mdx` target. Reads `scan`,
+# not `segments`: the split rewrites `|`, which `>|` needs.
+if printf '%s' "$scan" | grep -qiE ">>?\\|?[[:space:]]*[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "redirección hacia un archivo .md/.mdx"
 fi
 
 # 2. `tee` (append or overwrite) onto a `.md`/`.mdx` target.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])tee([[:space:]]+-[a-zA-Z]+)*[[:space:]]+[^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'tee' hacia un archivo .md/.mdx"
 fi
 
 # 3. In-place rewrite: `sed -i`/`sed --in-place`, `perl -i`.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'sed -i' sobre un archivo .md/.mdx"
 fi
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])perl[[:space:]]+-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*([[:space:]]|=).*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'perl -i' sobre un archivo .md/.mdx"
 fi
 
 # 4. `cp`/`mv` onto a `.md`/`.mdx` target — the atomic-write idiom (write a
 # temp file, then move it onto the managed path). Anchored on the LAST operand
 # of the invocation (greedy `.*` before the final `[[:space:]]`), since that is
-# where `cp`/`mv` read their destination.
-if printf '%s' "$cmd" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
+# where `cp`/`mv` read their destination. Per segment, so it cannot reach across `&&`.
+if printf '%s' "$segments" | grep -qiE "(^|[;&|[:space:]])(cp|mv)[[:space:]]+.*[[:space:]][^[:space:];&|]*${MD_EXT}([[:space:]]|;|&|\\||\$)"; then
   block "'cp'/'mv' hacia un archivo .md/.mdx"
 fi
 
@@ -583,13 +558,9 @@ try {
 NAVORI_NODE_WRITE_ANALYZER
   if command -v node >/dev/null 2>&1; then
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_json_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="programa JSON estático reconocido"
       exit 0
     fi
     if navori_json_result=$(printf '%s' "$cmd" | node -e "$navori_node_write_analyzer" 2>/dev/null) && [ "$navori_json_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura JSON Node literal reconocida"
       exit 0
     fi
   fi
@@ -608,7 +579,7 @@ import posixpath
 import re
 import sys
 
-ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib"}
+ALLOWED_MODULES = {"json", "re", "subprocess", "pathlib", "sys", "os"}
 PATH_CLASSES = {"Path", "PurePath"}
 BUILTIN_CALLS = {"open", "print", "str", "int", "float", "bool", "len", "sorted", "list", "dict", "set",
                  "tuple", "range", "enumerate", "zip", "min", "max", "sum", "any", "all", "repr",
@@ -618,15 +589,22 @@ MODULE_CALLS = {
     "re": {"sub", "subn", "match", "search", "findall", "fullmatch", "split", "escape"},
     "subprocess": {"check_output", "run"},
     "pathlib": PATH_CLASSES,
+    "sys": {"exit"},
+    "os": {"getcwd"},
 }
+# `os` is reachable ONLY as `os.path.<read-only call>(...)` or `os.getcwd()`: rename, replace, system,
+# popen, remove and every other mutator are absent here, so they fail like any unknown callable.
+OS_PATH_CALLS = {"join", "exists", "isfile", "isdir", "basename", "dirname", "splitext", "normpath", "abspath"}
+EXCEPTIONS = {"Exception", "OSError", "ValueError", "KeyError", "IndexError", "FileNotFoundError",
+              "AssertionError"}
 METHODS = {"replace", "strip", "lstrip", "rstrip", "split", "rsplit", "join", "lower", "upper", "startswith",
            "endswith", "format", "encode", "decode", "splitlines", "removeprefix", "removesuffix", "count",
            "find", "title", "append", "extend", "sort", "get", "items", "keys", "values", "update", "pop",
            "setdefault", "insert", "index", "group", "groups", "span", "read_text", "read_bytes",
            "write_text", "write_bytes", "exists", "is_file", "is_dir", "mkdir", "touch", "open",
            "write", "writelines", "read", "readline", "readlines", "close", "flush"}
-DENIED_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
-                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete, ast.Try)
+DENIED_NODES = (ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.Global, ast.Nonlocal,
+                ast.Await, ast.Yield, ast.YieldFrom, ast.NamedExpr, ast.Delete)
 GUARDED_ATTRS = {"write_text", "write_bytes", "touch", "mkdir", "open", "replace"}
 GIT_READ = {"rev-parse", "diff", "status", "log"}
 GIT_UNSAFE = ("output", "exec", "ext-diff", "textconv")
@@ -635,7 +613,7 @@ def fail():
     raise ValueError("unrecognized write")
 
 def read_source(command):
-    heredoc = re.match(r"[ \t]*python3[ \t]+-[ \t]+<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
+    heredoc = re.match(r"[ \t]*python3[ \t]+(?:-[ \t]+)?<<(['\"])([A-Za-z_][A-Za-z_0-9]*)\1[ \t]*\n", command)
     if heredoc:
         lines = command[heredoc.end():].split("\n")
         # The shell closes at the FIRST exact delimiter line; anything after it is shell, not data.
@@ -674,9 +652,30 @@ def main():
 
     path_names = set()
     modules = {}
+    functions = set()
+    params = set()
     for node in nodes:
         if isinstance(node, DENIED_NODES):
             fail()
+        if isinstance(node, ast.FunctionDef):
+            # Plain module-level `def f(a, b):` only: no decorators, defaults, annotations, *args or
+            # **kwargs. A parameter is never a resolvable destination (see `resolve`).
+            spec = node.args
+            if (not isinstance(parents.get(node), ast.Module) or node.decorator_list or node.returns
+                    or spec.posonlyargs or spec.vararg or spec.kwarg or spec.kwonlyargs or spec.defaults
+                    or spec.kw_defaults or any(arg.annotation for arg in spec.args)):
+                fail()
+            if node.name in functions or node.name.startswith("__"):
+                fail()
+            functions.add(node.name)
+            for arg in spec.args:
+                if arg.arg in params or arg.arg in functions or arg.arg.startswith("__"):
+                    fail()
+                params.add(arg.arg)
+        if isinstance(node, ast.ExceptHandler):
+            if node.name is not None or not (node.type is None or (
+                    isinstance(node.type, ast.Name) and node.type.id in EXCEPTIONS)):
+                fail()
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name not in ALLOWED_MODULES or alias.asname:
@@ -698,8 +697,11 @@ def main():
             if (isinstance(owner, ast.Assign) and len(owner.targets) == 1 and owner.targets[0] is node
                     and isinstance(parents.get(owner), ast.Module)):
                 values[node.id] = owner.value
-    reserved = path_names | set(modules) | BUILTIN_CALLS
-    if any(name in stored for name in reserved):
+    reserved = path_names | set(modules) | BUILTIN_CALLS | EXCEPTIONS
+    # A parameter or function name that is also assigned, imported or builtin would let `resolve` read
+    # the wrong binding; refuse the program instead of modelling scopes.
+    if (functions & params or any(name in stored for name in reserved | functions | params)
+            or (functions | params) & reserved):
         fail()
     for node in nodes:
         if isinstance(node, ast.Name):
@@ -712,9 +714,20 @@ def main():
                         fail()
                 elif node.id in modules:
                     owner = parents.get(node)
-                    if not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
+                    if node.id == "os" and isinstance(owner, ast.Attribute) and owner.attr == "path":
+                        outer = parents.get(owner)
+                        if not (isinstance(outer, ast.Attribute) and outer.value is owner and is_func_of(outer)):
+                            fail()
+                    elif not (isinstance(owner, ast.Attribute) and owner.value is node and is_func_of(owner)):
                         fail()
-                elif node.id not in stored:
+                elif node.id in functions:
+                    if not is_func_of(node):
+                        fail()
+                elif node.id in EXCEPTIONS:
+                    owner = parents.get(node)
+                    if not (isinstance(owner, ast.ExceptHandler) and owner.type is node):
+                        fail()
+                elif node.id not in stored and node.id not in params:
                     fail()
         elif isinstance(node, ast.Attribute):
             if node.attr.startswith("__"):
@@ -724,12 +737,16 @@ def main():
         elif isinstance(node, ast.Call):
             func = node.func
             if isinstance(func, ast.Name):
-                if func.id not in BUILTIN_CALLS and func.id not in path_names:
+                if func.id not in BUILTIN_CALLS and func.id not in path_names and func.id not in functions:
                     fail()
             elif isinstance(func, ast.Attribute):
                 base = func.value
                 if isinstance(base, ast.Name) and base.id in modules:
                     if func.attr not in MODULE_CALLS[base.id]:
+                        fail()
+                elif (isinstance(base, ast.Attribute) and base.attr == "path" and isinstance(base.value, ast.Name)
+                        and base.value.id == "os" and "os" in modules):
+                    if func.attr not in OS_PATH_CALLS:
                         fail()
                 elif isinstance(base, ast.Name) and base.id in path_names:
                     if func.attr not in ("cwd", "home") or node.args or node.keywords:
@@ -842,14 +859,10 @@ except Exception:
 NAVORI_PYTHON_DEST_ANALYZER
   if command -v python3 >/dev/null 2>&1; then
     if navori_python_result=$(printf '%s' "$cmd" | python3 -I -S -c "$navori_python_dest_analyzer" 2>/dev/null) && [ "$navori_python_result" = "ALLOW" ]; then
-      navori_audit_verdict="allow"
-      navori_audit_reason="escritura Python con destinos literales no-md"
       exit 0
     fi
   fi
   block "intérprete con operación de escritura y ruta .md/.mdx"
 fi
 
-navori_audit_verdict="allow"
-navori_audit_reason="comando no cubierto por R4"
 exit 0

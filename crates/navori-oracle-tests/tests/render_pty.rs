@@ -1,6 +1,5 @@
 //! `render --apply` and `status` under a pseudo terminal (#1960): a terminal no longer sends them
-//! to the frozen TS. `NAVORI_TS_CLI` points nowhere, so a delegation would end in 69 (or 70);
-//! native, `render --apply` leaves the same tree a pipe (`--apply --json`) leaves on a fresh copy.
+//! to the frozen TS. Native, `render --apply` leaves the same tree a pipe (`--apply --json`) leaves on a fresh copy.
 //!
 //! `navori-rust` is `$NAVORI_RUST_BIN` or `target/debug/navori-rust` (`cargo build -p navori-cli`).
 #![allow(clippy::expect_used, reason = "test assertions")]
@@ -64,7 +63,6 @@ impl Copy {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", self.root.join("home"))
             .env("NAVORI_BACKUP_ROOT", self.root.join("backups"))
-            .env("NAVORI_TS_CLI", "/nonexistent")
             .env("TERM", "xterm")
             .env("COLUMNS", "80");
         command

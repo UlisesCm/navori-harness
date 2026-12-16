@@ -13,14 +13,23 @@
   `navori`, `navori-native-hook` and `navori-rust` bins when it answers `--version` with the package
   version ([packaging/npm/lib/install.js](../packaging/npm/lib/install.js)); otherwise the JS bins
   stay and launch it through Node.
-- **The frozen TypeScript CLI** (`navori-legacy`, pinned in
-  [packaging/legacy.json](../packaging/legacy.json)) ships inside the package as `legacy/`. It answers
-  on platforms without a binary and for the **permanent delegation** of
-  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs): `master`, `codex`, `workspace`,
-  `ticket` and `registry`, `doctor --json`, and the interactive forms of `sync`, `remove`,
-  `backup restore` and `migrations restore`. For now it also answers the **transitional
-  delegation** of the same file (`TRANSITIONAL_DELEGATION`: commands and flags not ported yet). An
-  invocation that matches no entry of [crates/ported.json](../crates/ported.json) is delegated too.
+- **The frozen TypeScript CLI** (its commit pinned in
+  [packaging/legacy.json](../packaging/legacy.json)) no longer ships: it is the oracle's reference
+  and supports the artifact suites. No command delegates to it:
+  `PERMANENT_DELEGATION` and `TRANSITIONAL_DELEGATION.commands` in
+  [scripts/js/rust-areas.mjs](../scripts/js/rust-areas.mjs) are empty. The one `TRANSITIONAL_DELEGATION.hooks`
+  entry, `autonomy-guard`, runs natively in shadow. The commands retired by the port are answered by
+  [crates/navori-cli/src/retired.rs](../crates/navori-cli/src/retired.rs), and their oracle cases sit in
+  `retiredOracleCases` of [scripts/js/test-preservation.config.json](../scripts/js/test-preservation.config.json).
+  `NAVORI_TS_CLI` is ignored silently.
+- **Unmodeled cases stop.** A case the binary does not model exits 69 with a message that names the command
+  and its cause, and says `Nothing was written`. It exits 72 when it may have written something. `WROTE` is
+  raised only by `navori_core::fs_write`, and only when something lasting is written: a directory that
+  already exists, or the transient registry lock, does not count. The declared divergences that exit 69 with
+  a specific message are: codex plugin hooks; a codex plugin script navori does not own; an invalid
+  `~/.codex/config.toml` in `doctor`/`status`; and a `__proto__` key in `navori.config.json`. The title and
+  workspace ordering uses an ICU-root approximation (divergence `scan-locale-collation`).
+- **`doctor --json` is native.** It never delegates to the TypeScript CLI. Its report keeps the 70 top-level keys of the TS `doctor` report, in the TS order, and the run is decided before its first byte, so it never prints a partial document. A refusal prints a JSON body and exits 1: an invalid config (`config-invalid`, without the TS `issues` array) and a relative `CODEX_HOME` on a Codex repo whose registration is rendered (`codex-home-relative`). A case the port does not model exits 69 with `{"ok":false,"error":"unmodeled","cause":"<id>"}`, where `<id>` is one of the kebab-case `CauseId`s of [crates/navori-cli/src/cause.rs](../crates/navori-cli/src/cause.rs) (for example a master plan registry, or a plugin that declares hooks). Otherwise the exit code is 0, 1 (`--strict` with drift) or 2 (unhealthy). `provenance` describes the running binary: `invokedCli`, `resolvedCli` and `entrypointSha256` describe the file that answered, and `host` carries no `node` or `bun`.
 - **Native hooks.** A hook rendered for a native implementation starts with a signed header,
   `# navori:native-hook v=1 file=sha256:<rendered script> impl=sha256:<implementation>`, where `impl`
   hashes the hook's sources under [crates/navori-hooks/src](../crates/navori-hooks/src). The
@@ -31,8 +40,13 @@
     `NAVORI_HOOK_IMPL=rust`, which fails instead;
   - any other exit gives the hook's safe verdict, so a gating hook never allows on a crash.
 
-  In `shadow` mode the call carries `--shadow`: the shell body decides, and the comparison is
-  journaled in `.navori/state/rust-shadow/`. `crates/ported.json` holds each hook's mode;
+  - **Fail closed.** An unmodeled case or a hook failure asks only in Claude Code's `default`,
+    `acceptEdits` and `auto` permission modes. Elsewhere (`plan`, `bypassPermissions`, `dontAsk`, no mode,
+    or another engine) it blocks with exit 2; advisory hooks exit 1.
+
+  Only `autonomy-guard` still ships in `shadow`, the mode in which the call carries `--shadow`: the shell
+  body decides and nothing is recorded. The shadow journal under `.navori/state/rust-shadow/` and
+  `tools rust-shadow` are gone. `crates/ported.json` holds each hook's mode;
   `rust-manifest-check.mjs` validates every `shadow` → `active` change against an `activate` line in
   the append-only `crates/ported-history.jsonl`. Headers and hashes are regenerated with
   `bun run rust:hooks-sync`.
@@ -54,9 +68,9 @@ flowchart TD
 
     click CORE "../packages/core/core-assets" "Core assets"
     click PRESET "../packages/core/core-assets/presets" "Presets"
-    click WS "../packages/cli/src/lib/workspace/workspace.ts" "Workspace defaults"
-    click PROJ "../packages/cli/src/lib/config/schema.ts" "Config schema (Zod)"
-    click ENGINE "../packages/cli/src/engines" "Engine adapters"
+    click WS "../crates/navori-cli/src/workspace.rs" "Workspace defaults"
+    click PROJ "../crates/navori-core/src/config.rs" "Config schema (serde)"
+    click ENGINE "../crates/navori-core/src/render" "Engine adapters"
 ```
 
 > **Plugins** (engram / gh / acli / tgrep / codegraph / cognitive) are declared in Project config
@@ -74,7 +88,7 @@ flowchart TD
 
 `root` is for teams that always start the session at the repository root. The decision (`engines/shared/workspace-engine-decision.ts`) is made once before writing and shared by `render`, `sync`, and `doctor`, so preview, apply, and diagnosis use the same plan. In Claude, `sync` does not delete (`prune: false`); only `render` prunes. The Codex root destination in `sync` keeps the orphan pruning by marker that Codex already had. Anything removed by the reduction is backed up (`navori backup`).
 
-`navori doctor` and stale-harness diagnosis (`lib/diagnose/stale-harness.ts`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
+`navori doctor` and stale-harness diagnosis (`crates/navori-core/src/diagnose/doctor_assets.rs`) treat `minimal` and `root` as reduced harness modes: they do not report as missing what the mode omits, and they do report navori-generated leftovers that the mode no longer writes. Under `full`, `doctor` adds an informational note: workspace hooks, agents, settings, and `.mcp.json` are not used if the session starts at the root; this does not change the health verdict.
 
 Operational warnings when using `root`:
 
@@ -88,7 +102,7 @@ Operational warnings when using `root`:
 ```mermaid
 flowchart TD
     CMD["navori render"]
-    READ["readConfig + Zod validate<br/>(single-pass)"]
+    READ["readConfig + serde validate<br/>(single-pass)"]
     ENG["renderClaudeEngine()"]
     P1["computeRenderPlan()<br/>CLAUDE.md (core+preset+plugins)"]
     P2["planSettings()<br/>.claude/settings.json"]
@@ -110,13 +124,13 @@ flowchart TD
     GATE -- "default" --> PREVIEW
     GATE -- "--apply" --> WRITE
 
-    click CMD "../packages/cli/src/commands/render.ts" "render command"
-    click READ "../packages/cli/src/lib/config/config.ts" "readConfig"
-    click ENG "../packages/cli/src/engines/claude/index.ts" "Claude engine"
-    click P1 "../packages/cli/src/lib/render/render-plan.ts" "computeRenderPlan"
-    click P2 "../packages/cli/src/engines/claude/build-settings.ts" "buildClaudeSettings"
-    click P3 "../packages/cli/src/engines/shared/render-managed-file.ts" "renderManagedFile"
-    click WRITE "../packages/cli/src/lib/primitives/atomic.ts" "writeFileAtomic"
+    click CMD "../crates/navori-core/src/render/command.rs" "render command"
+    click READ "../crates/navori-core/src/config.rs" "readConfig"
+    click ENG "../crates/navori-core/src/render/claude.rs" "Claude engine"
+    click P1 "../crates/navori-core/src/render/plan.rs" "computeRenderPlan"
+    click P2 "../crates/navori-core/src/render/claude_settings.rs" "buildClaudeSettings"
+    click P3 "../crates/navori-core/src/render/managed_file.rs" "renderManagedFile"
+    click WRITE "../crates/navori-core/src/atomic.rs" "writeFileAtomic"
 ```
 
 ## 3. Command lifecycle — how you use it
@@ -136,22 +150,22 @@ flowchart LR
     WORK -.-> INSPECT
     INSPECT -.-> EDIT
 
-    click INIT "../packages/cli/src/commands/init.ts" "init"
-    click EDIT "../packages/cli/src/commands/add.ts" "add / configure"
-    click RENDER "../packages/cli/src/commands/render.ts" "render"
-    click SYNC "../packages/cli/src/commands/sync.ts" "sync"
-    click INSPECT "../packages/cli/src/commands/status.ts" "status / doctor"
+    click INIT "../crates/navori-cli/src/init.rs" "init"
+    click EDIT "../crates/navori-cli/src/add.rs" "add / configure"
+    click RENDER "../crates/navori-core/src/render/command.rs" "render"
+    click SYNC "../crates/navori-core/src/sync.rs" "sync"
+    click INSPECT "../crates/navori-cli/src/status.rs" "status / doctor"
 ```
 
 ## 4. Master plan — a PLAN.md of slices (v2)
 
 The master plan (v2) is one page, `specs/_plan/PLAN.md`: a table of slices S<n> (actor -> outcome) plus decisions D<n>. `navori master init` creates it and turns on `harness.masterPlan`; the plan is Markdown prose, validated by structure.
 
-A slice is built on a `slice/S<n>-…` branch or marked `[S<n>]` in the PR title. `navori master check --incoming <ref> --base <branch>` is the WIP gate for the slices a PR brings: it reads `origin/<base>` (`--base` is required) and fails closed without fetch or on a shallow clone. `navori master status` (`--qa`, `--line`, `--json`) derives state from the plan and git, read-only.
+A slice is built on a `slice/S<n>-…` branch or marked `[S<n>]` in the PR title. `navori master check --incoming <ref> --base <branch>` is the WIP gate for the slices a PR brings: it reads `origin/<base>` (`--base` is required) and fails closed without fetch or on a shallow clone (in CI, check out with `fetch-depth: 0`). `navori master status` (`--qa`, `--line`, `--json`) derives state from the plan and git, read-only.
 
-Acceptance belongs to the user: `navori master accept|reject S<n>|D<n> --approved-by user` records the verdict on the `navori/acceptance` branch (`reject` needs `--notes`, an open task). The `master-accept-confirm` hook asks a human to confirm and covers direct writes to that branch; an agent cannot approve itself.
+Acceptance belongs to the user: `navori master accept|reject S<n>|D<n> --approved-by user` records the verdict on the `navori/acceptance` branch (`reject` needs `--notes`, an open task). The `master-accept-confirm` hook asks a human to confirm and covers direct writes to that branch; an agent cannot approve itself. A verdict's `by: "user"` is plain text on that branch, not a signature: the guarantee is the confirmation hook plus server-side protection of `navori/acceptance`.
 
-**v1 is read-only.** The stage flow (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`) exits 1 and points to `navori master migrate`, which prints the v2 plan from a v1 stage (dry-run) or writes it with `--write`; closed stages stay readable.
+**v1 is retired.** `navori master` is native and v2-only. The stage subcommands (`mode`, `ux`, `advance`, `part`, `close`, `delivery-*`, `template`) exit 1 and point to `navori master migrate`, which prints the v2 plan from an open v1 stage (dry-run) or writes it with `--write`; the v1 files stay on disk untouched.
 
 ### 4.1 Specs in deliveries — `navori spec classify` and `check`
 
@@ -175,7 +189,7 @@ The whole model revolves around markers in generated files. Regeneration is idem
 - **`version`** is the navori version that last changed the block's content (or frontmatter), not the version that last rendered it. Re-rendering unchanged content with a newer CLI leaves the file byte-identical; unversioned blocks are stamped. The hash (sha1 of the body) does not change. `$navori.version` in `.claude/settings.json` and `.mcp.json` follows the same rule.
 - **`harnessVersion`** (optional top-level key in `navori.config.json`) is the last navori version that applied a real change. It is written only by `render`/`sync`/`adopt --apply` when something was written or deleted; it never decreases, and is omitted with a warning if the file is not in the canonical JSON written by navori.
 - **Anti-rollback (#79)** — per-block floor = max(`version` marker, `harnessVersion`). An older CLI skips (`downgrade-skipped`) blocks and JSON it would downgrade; `render --force` only overrides this in `settings.json`/`.mcp.json`. The full apply is not rejected. Accepted gap: an asset that goes A→B→A is protected only if the newer CLI applied another real change.
-- **Outside the markers** — yours, untouched. That is the moat: idempotent regeneration without destroying your work. See [marker.ts](../packages/cli/src/lib/render/marker.ts).
+- **Outside the markers** — yours, untouched. That is the moat: idempotent regeneration without destroying your work. See [markers.rs](../crates/navori-core/src/markers.rs).
 
 ### Resolving complete files in `sync`
 
@@ -187,7 +201,7 @@ A complete managed file (agent, skill, hook, plugin script, `AGENTS.md`, etc.) e
 - **`sync --json`** adds `acceptNewFiles` and, per conflict, `resolvable` (`bulk` | `none`), never `basis` or content. It reports the post-resolution state: resolved files leave `conflicts[]` and `targets[].skipped`, and enter `written`/`backups`.
 - **`resolution` and `markerlessResolution`:** a file retaining its complete marker has `resolution` (bulk-resolvable). One with no `navori:managed` text (plugin scripts that #1242 does not adopt, `foreign` assets) has `markerlessResolution`: complete-file replacement available only with `--interactive`, using a fresh render (`existingContent` null, #637), a neutral warning, default “keep,” and backup under `~/.navori/backups` (30 days; `navori backup restore`). Bulk flags (`--accept-new-files`, `--yes`, `--json`, `--dry-run`) never read it: `resolvable` stays `none` and the JSON shape does not change; without an interactive answer, a `sync.markerlessFilesInteractiveOnly` warning appears. A partial marker or a mention of `navori:managed` in a comment has neither field: resolve manually, move it aside, and run `navori render --apply`.
 
-See [sync.ts](../packages/cli/src/commands/sync.ts) and [execute-plan.ts](../packages/cli/src/engines/shared/execute-plan.ts).
+See [sync.rs](../crates/navori-core/src/sync.rs) and [commit.rs](../crates/navori-core/src/commit.rs).
 
 ## 6. Claude Code permission modes — reference table
 
@@ -247,9 +261,7 @@ Host contract for a hook `ask` (Claude Code docs):
 
 `guard-destructive` does not ask. For `rm` on a variable, it blocks and its message gives the literal form `rm -rf <absolute path>`, which the `ask` rule in `settings-base.json` turns into native confirmation. Residual: that rule matches literal spellings only; other forms remain blocked.
 
-PII egress (#1445). The rule "never send the user's personal data to an external service" has two homes, because spec 0039 R28 forbids a second hook on the Bash path: a lane inside `guard-destructive` for Bash (every engine) and `pii-egress-guard` for WebFetch/WebSearch (Claude only; Codex has no hook on its hosted web search and Pi has no such tool). Identifiers are the git `user.email` and the comma-separated `NAVORI_PERSONAL_IDS` (entries under 4 characters are ignored); no identifier resolvable means no-op. `NAVORI_PERSONAL_IDS`: comma-separated list of extra personal identifiers (a full name, a handle) the PII-egress rule must keep out of requests to external hosts, on top of the git `user.email`, which is always read. Entries shorter than 4 characters are ignored. Set it in the shell that starts the agent. Claude Code does not pass the session email to hooks, so the user has to set `NAVORI_PERSONAL_IDS` to cover it; the git `user.email` is read automatically. A "network request to an external host" is a live shell segment running curl, wget, http/https/xh/xhs or an inline node/bun/deno/python fetch to a host that is not localhost, loopback, or a private range (10/8, 172.16/12, 192.168/16). Matching is a case-insensitive literal plus the URL-encoded forms. The deny never echoes the command or the identifier: it names the rule and the source, suggests `navori-agent/1.0`, and the audit reason is the fixed code `pii-egress`. Failure contract: before the cheap gate matches, any error allows; after it matches, any error denies ("could not verify"), and the lane runs in a subshell so it can never disable the guard's other rules. Documented false negatives: git (push, commit --author), gh, ssh, scp, rsync, MCP tools, sh -c, eval, a value the hook cannot see expanded (`$EMAIL`, `--data @file`, `-K cfg`), script files. A request that legitimately needs a real contact email is run by the user.
-
-Audit: `navori_audit_log` derives `kind` from the verdict (`block` → `hard`, `ask` → `ask`; explicit `deny`) and `reason` is one code from the `HOOK_REASON_CODES` allowlist ([model.ts](../packages/cli/src/lib/audit/model.ts)), mirrored by the partial's `jq` list (a test detects drift). Any other text is recorded as `unspecified`.
+PII egress (#1445). The rule "never send the user's personal data to an external service" has two homes, because spec 0039 R28 forbids a second hook on the Bash path: a lane inside `guard-destructive` for Bash (every engine) and `pii-egress-guard` for WebFetch/WebSearch (Claude only; Codex has no hook on its hosted web search and Pi has no such tool). Identifiers are the git `user.email` and the comma-separated `NAVORI_PERSONAL_IDS` (entries under 4 characters are ignored); no identifier resolvable means no-op. `NAVORI_PERSONAL_IDS`: comma-separated list of extra personal identifiers (a full name, a handle) the PII-egress rule must keep out of requests to external hosts, on top of the git `user.email`, which is always read. Entries shorter than 4 characters are ignored. Set it in the shell that starts the agent. Claude Code does not pass the session email to hooks, so the user has to set `NAVORI_PERSONAL_IDS` to cover it; the git `user.email` is read automatically. A "network request to an external host" is a live shell segment running curl, wget, http/https/xh/xhs or an inline node/bun/deno/python fetch to a host that is not localhost, loopback, or a private range (10/8, 172.16/12, 192.168/16). Matching is a case-insensitive literal plus the URL-encoded forms. The deny never echoes the command or the identifier: it names the rule and the source and suggests `navori-agent/1.0`. Failure contract: before the cheap gate matches, any error allows; after it matches, any error denies ("could not verify"), and the lane runs in a subshell so it can never disable the guard's other rules. Documented false negatives: git (push, commit --author), gh, ssh, scp, rsync, MCP tools, sh -c, eval, a value the hook cannot see expanded (`$EMAIL`, `--data @file`, `-K cfg`), script files. A request that legitimately needs a real contact email is run by the user.
 
 ### 6.2 Codex notes
 
@@ -259,12 +271,12 @@ Audit: `navori_audit_log` derives `kind` from the verdict (`block` → `hard`, `
 
 ## 7. Retiring plugins
 
-A retired plugin (`RETIRED_PLUGINS`, in [lib/config/plugins.ts](../packages/cli/src/lib/config/plugins.ts)) no longer has a manifest, so nothing can re-render its scripts to compare bytes. The verdict comes from the file itself and who can still call it. The policy lives in [engines/shared/retired-plugin-assets.ts](../packages/cli/src/engines/shared/retired-plugin-assets.ts) and is shared by three deletion sites: the Claude sweep, the `.codex/scripts` sweep, and `render --prune`. A path is deleted only when `retiredAssetKeepReason` returns `null`; otherwise it is preserved, render warns with the reason, and `doctor` reports it.
+A retired plugin (`RETIRED_PLUGINS`, in [render/plugins.rs](../crates/navori-core/src/render/plugins.rs)) no longer has a manifest, so nothing can re-render its scripts to compare bytes. The verdict comes from the file itself and who can still call it. The policy lives in [render/retirements.rs](../crates/navori-core/src/render/retirements.rs) and is shared by three deletion sites: the Claude sweep, the `.codex/scripts` sweep, and `render --prune`. A path is deleted only when `retiredAssetKeepReason` returns `null`; otherwise it is preserved, render warns with the reason, and `doctor` reports it.
 
 **Ownership.** Evaluation is per file (a directory is traversed completely; a symlink anywhere preserves it). A file belongs to navori if it meets one of three conditions:
 
 - intact managed marker (verified hash, not sealed by a newer navori) and nothing outside the managed block;
-- no marker, but byte-for-byte equal to the pre-#637 render (legacy fingerprint, in [legacy-plugin-script-fingerprints.ts](../packages/cli/src/engines/shared/legacy-plugin-script-fingerprints.ts));
+- no marker, but byte-for-byte equal to the pre-#637 render (legacy fingerprint, in [render/plugin_scripts.rs](../crates/navori-core/src/render/plugin_scripts.rs));
 - no marker, and the registry entry declares `deleteForeign` (script remnants from before script markers, not listed in the fingerprint table).
 
 An intact marker with content outside the block is preserved as `modified`.
@@ -275,9 +287,9 @@ An intact marker with content outside the block is preserved as `modified`.
 - `settings-referenced`: a config containing hooks that this render did not rewrite (`settings.json` or `config.toml` omitted, or `.claude/settings.local.json`) names the script.
 - `hook-referenced`: a hook source names the script.
 
-Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) are in `KeepReason` in [lib/render/removable.ts](../packages/cli/src/lib/render/removable.ts). The search is a basename substring match and is conservative: a comment naming the script also preserves it.
+Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlink`) are in `KeepReason` in [render/removable.rs](../crates/navori-core/src/render/removable.rs). The search is a basename substring match and is conservative: a comment naming the script also preserves it.
 
-**Hook sources read.** `readHookSources`, in [lib/diagnose/native-hooks.ts](../packages/cli/src/lib/diagnose/native-hooks.ts), runs lazily once per render:
+**Hook sources read.** `read_hook_sources`, in [render/hook_sources.rs](../crates/navori-core/src/render/hook_sources.rs), runs lazily once per render:
 
 - the hook directory resolved by git (respects `core.hooksPath`, excludes `.sample` files) and `.husky/**`;
 - lefthook configs (`lefthook*` and `.lefthook/`, at the root and in `.config/`), `.pre-commit-config.yaml`, `.overcommit.yml`, `package.json`, `Makefile`, and `.github/workflows/*.yml|yaml`;
@@ -287,22 +299,22 @@ Other preservation reasons (`foreign`, `newer`, `modified`, `ephemeral`, `symlin
 
 **Retired blocks.** Managed blocks and sub-blocks for retired plugins are removed from `CLAUDE.md` and skills files, with a guard (#1273): a manually edited block is marked `retired-kept`, and one sealed by a newer navori is `downgrade-skipped`. Neither counts as a conflict.
 
-**`doctor`.** `scanRetiredPluginLeftovers`, in [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts), reports retired IDs still declared in the config, retired scripts on disk with their preservation reason (or without one if the next `render --apply` will delete them), retired blocks present, and references in hook sources; it sets `scriptMissing` when the script no longer exists. These are warnings only: they do not enter `computeHealthVerdict`, so they do not change `ok`, exit 2, or `--strict`.
+**`doctor`.** `scanRetiredPluginLeftovers`, in [diagnose/doctor_local.rs](../crates/navori-core/src/diagnose/doctor_local.rs), reports retired IDs still declared in the config, retired scripts on disk with their preservation reason (or without one if the next `render --apply` will delete them), retired blocks present, and references in hook sources; it sets `scriptMissing` when the script no longer exists. These are warnings only: they do not enter `computeHealthVerdict`, so they do not change `ok`, exit 2, or `--strict`.
 
 ## Key files
 
 | Component | File |
 |---|---|
-| Config + schema (Zod) | [lib/config/schema.ts](../packages/cli/src/lib/config/schema.ts) · [lib/config/config.ts](../packages/cli/src/lib/config/config.ts) |
-| Render plan (CLAUDE.md) | [lib/render-plan.ts](../packages/cli/src/lib/render/render-plan.ts) |
-| Managed markers (inject/diff/hash) | [lib/marker.ts](../packages/cli/src/lib/render/marker.ts) |
-| Claude engine | [engines/claude/index.ts](../packages/cli/src/engines/claude/index.ts) |
-| Settings deep merge | [engines/claude/build-settings.ts](../packages/cli/src/engines/claude/build-settings.ts) |
-| Agent/skill/hook rendering | [engines/shared/render-managed-file.ts](../packages/cli/src/engines/shared/render-managed-file.ts) |
-| Presets / Plugins | [lib/presets.ts](../packages/cli/src/lib/config/presets.ts) · [lib/plugins.ts](../packages/cli/src/lib/config/plugins.ts) |
-| Health check (doctor/status) | [lib/diagnose/health.ts](../packages/cli/src/lib/diagnose/health.ts) |
-| Stack detection | [lib/diagnose/detect.ts](../packages/cli/src/lib/diagnose/detect.ts) |
-| Commands | [src/commands/](../packages/cli/src/commands) |
+| Config + schema (serde) | [config.rs](../crates/navori-core/src/config.rs) |
+| Render plan (CLAUDE.md) | [render/plan.rs](../crates/navori-core/src/render/plan.rs) |
+| Managed markers (inject/diff/hash) | [markers.rs](../crates/navori-core/src/markers.rs) |
+| Claude engine | [render/claude.rs](../crates/navori-core/src/render/claude.rs) |
+| Settings deep merge | [render/claude_settings.rs](../crates/navori-core/src/render/claude_settings.rs) |
+| Agent/skill/hook rendering | [render/managed_file.rs](../crates/navori-core/src/render/managed_file.rs) |
+| Presets / Plugins | [render/presets.rs](../crates/navori-core/src/render/presets.rs) · [render/plugins.rs](../crates/navori-core/src/render/plugins.rs) |
+| Health check (doctor/status) | [diagnose/health.rs](../crates/navori-core/src/diagnose/health.rs) |
+| Stack detection | [diagnose/detect.rs](../crates/navori-core/src/diagnose/detect.rs) |
+| Commands | [navori-cli/src/](../crates/navori-cli/src) |
 | Bundled assets | [core-assets/](../packages/core/core-assets) · [plugins/](../packages/plugins) |
 
 > The release plan that produced v0.2 is in

@@ -22,7 +22,7 @@ import { exitOnHelp } from "../script-help.mjs";
  * - `kind: "cli"`: exact oracle case ids, each with the sha256 of its normalised diff. The case
  *   must still differ (else it is STALE) with exactly that diff (else it is CHANGED).
  * - `kind: "module"`: the parity tests call `support::declared("<id>")` and leave out the inputs
- *   the pinned TS answers differently; `tests` lists those files (checked by the oracle crate).
+ *   the pinned TS answers differently; `tests` lists those files (checked here and by the oracle crate).
  *
  * Every violation exits non-zero. There is no command that rewrites the registry: an entry is
  * written by hand in the PR that introduces the change, together with its Rust test.
@@ -113,6 +113,22 @@ export function rustMarkers(cratesDir) {
 }
 
 /**
+ * `(file stem, id)` of every `support::declared("<id>")` call in the oracle parity tests.
+ * @param {string} testsDir
+ * @returns {Array<{ file: string, id: string }>}
+ */
+function declaredCalls(testsDir) {
+  if (!existsSync(testsDir)) return [];
+  const found = [];
+  for (const name of readdirSync(testsDir)) {
+    if (!name.endsWith(".rs") || name === "divergences_registry.rs") continue;
+    const text = readFileSync(join(testsDir, name), "utf8");
+    for (const m of text.matchAll(/support::declared\("([^"]*)"/g)) found.push({ file: name.slice(0, -3), id: m[1] });
+  }
+  return found;
+}
+
+/**
  * Static rules of the registry. Returns every violation; empty means valid.
  * @param {Divergence[]} entries
  * @param {{ repo?: string, pin: string, cratesDir?: string, testsDir?: string }} ctx
@@ -173,6 +189,22 @@ export function validate(entries, ctx) {
       }
     }
   }
+  // Same cross-check as the oracle crate's `divergences_registry` test, without a cargo build, so
+  // `check:fast` catches it before the push (#2014).
+  const calls = declaredCalls(testsDir);
+  for (const { file, id } of calls) {
+    const entry = entries.find((e) => e.id === id);
+    if (!entry) errors.push(`${file}.rs calls declared("${id}"): no such registry entry`);
+    else if (entry.kind !== "module") errors.push(`${file}.rs calls declared("${id}"): declared() is for module entries`);
+    else if (!(entry.tests ?? []).includes(file)) errors.push(`${file}.rs calls declared("${id}") but the entry does not list it in \`tests\``);
+  }
+  for (const e of entries.filter((x) => x.kind === "module")) {
+    for (const t of e.tests ?? []) {
+      if (existsSync(join(testsDir, `${t}.rs`)) && !calls.some((c) => c.file === t && c.id === e.id)) {
+        errors.push(`divergence ${JSON.stringify(e.id)}: lists ${t}.rs, which never calls declared("${e.id}")`);
+      }
+    }
+  }
   for (const m of markers) {
     if (!ids.has(m.id)) errors.push(`Rust test ${relative(repo, m.file)}::${m.fn} cites "// Divergence: ${m.id}" but the registry has no such entry`);
   }
@@ -221,14 +253,20 @@ export function declaredCaseIds(entries) {
 
 const USAGE = `usage: node scripts/js/rust-oracle/divergences.mjs [--check] [--pin <sha>]
   Validates scripts/js/rust-oracle/divergences.json (post-pin commit, exact fingerprints,
-  every entry pinned by a Rust test and the other way round). Exit 1 on any violation.`;
+  every entry pinned by a Rust test and the other way round) and the declared patch of the frozen TS
+  (scripts/js/rust-oracle/frozen-ts-patch.json: it expires when the pin moves). Exit 1 on any violation.`;
 
 if (isMain(import.meta.url)) {
   const argv = process.argv.slice(2);
   exitOnHelp(argv, USAGE);
   const at = argv.indexOf("--pin");
-  const { readPin } = await import("../frozen-ts.mjs");
-  const errors = validate(readRegistry(), { pin: at === -1 ? readPin() : argv[at + 1] });
+  const { readPin, readPatch, validatePatch, REPO_ROOT } = await import("../frozen-ts.mjs");
+  const pin = at === -1 ? readPin() : argv[at + 1];
+  const declared = readPatch(REPO_ROOT);
+  const errors = [
+    ...validate(readRegistry(), { pin }),
+    ...(declared ? validatePatch(declared.decl, { pin, patch: declared.patch }) : []),
+  ];
   for (const err of errors) process.stderr.write(`divergences: ${err}\n`);
   process.exitCode = errors.length === 0 ? 0 : 1;
 }

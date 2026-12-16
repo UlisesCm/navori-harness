@@ -9,7 +9,7 @@ const { spawnSync } = require("node:child_process");
 const { randomBytes } = require("node:crypto");
 const fs = require("node:fs");
 const { join } = require("node:path");
-const { findBinary } = require("./launcher.js");
+const { findBinary, platformPackage } = require("./launcher.js");
 
 const BINS = ["navori", "navori-native-hook", "navori-rust"];
 
@@ -31,12 +31,14 @@ function tempName(target, kind) {
  * Replaces the three bins with `binary`, all or none: every copy is staged first under an
  * unpredictable name (created exclusively), the originals are saved, and if a rename fails the
  * bins already replaced are restored. No `*.tmp` is left behind.
- * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv, ops?: Pick<typeof fs, "copyFileSync" | "chmodSync" | "renameSync" | "rmSync" | "readFileSync"> }} options
+ * @param {{ root: string, binary?: string, env: NodeJS.ProcessEnv, platform?: string, ops?: Pick<typeof fs, "copyFileSync" | "chmodSync" | "renameSync" | "rmSync" | "readFileSync"> }} options
  * `ops` exists so tests can inject a failing filesystem.
  * @returns {string} what happened, for the install log
  */
-function linkBinary({ root, binary, env, ops = fs }) {
+function linkBinary({ root, binary, env, platform = process.platform, ops = fs }) {
   if (shimsRunNode(env)) return "kept the JS bins: pnpm runs bins through node";
+  // npm's `.cmd` shims on Windows also run `node <bin>`, and a `.exe` cannot take the extensionless bin's place.
+  if (platform === "win32") return "kept the JS bins: win32 runs bins through the Node shim";
   if (binary === undefined) return "kept the JS bins: no binary for this platform";
   const { version } = JSON.parse(ops.readFileSync(join(root, "package.json"), "utf8"));
   const probe = spawnSync(binary, ["--version"], { encoding: "utf8", timeout: 10_000 });
@@ -87,6 +89,13 @@ function postinstall(root) {
     outcome = `kept the JS bins: ${error instanceof Error ? error.message : String(error)}`;
   }
   process.stdout.write(`navori postinstall: ${outcome}\n`);
+  // Not a failure of the install: the package is still there, but `navori` will only explain itself.
+  if (platformPackage() === undefined) {
+    process.stderr.write(
+      `navori postinstall: warning: no native binary for ${process.platform}-${process.arch} ` +
+        "(supported: darwin/linux arm64/x64). On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+    );
+  }
 }
 
 module.exports = { BINS, shimsRunNode, linkBinary, postinstall };

@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   AREAS,
   PERMANENT_DELEGATION,
+  RETIRED_COMMANDS,
   PERMANENT_SHELL_HOOKS,
   TRANSITIONAL_DELEGATION,
   areaOf,
@@ -123,12 +124,14 @@ export function validateR17Debt(list) {
 export const POST_CUTOVER_BUDGET_S = 400;
 /**
  * R18: the same gate on the CI runner (GitHub's `ubuntu-latest`), the budget the gate enforces.
- * 1300 since #1972 (900 since #1928, 600 before): on 7 Dec 2026 two runs went red at 904.9 s and
- * 910.4 s with every step green (`cargo test` 652.5 s and 662.0 s), and 15 green runs of 9 Dec took
- * 467.4-839.6 s. 1300 s keeps the ~1.45x margin over the worst run measured (910.4 s), so it still
- * catches a gross regression without failing on runner variance.
+ * 1900 since #2099 (1300 since #1972, 900 since #1928, 600 before). The `post-cutover` job of the
+ * Rust workflow lands on two runner classes: 15 green jobs of 14-16 Dec 2026 took 882-906 s on one
+ * and 1162-1342 s on the other, with nothing between, and a run of #2082 went red at 1315.6 s with
+ * every step green (`cargo test` 924.9 s). The budget measured the runner class, not the suite.
+ * 1900 s keeps the ~1.45x margin over the worst run measured (1315.6 s), the rule of #1972, so it
+ * still catches a gross regression without failing on the slow class.
  */
-export const POST_CUTOVER_CI_BUDGET_S = 1300;
+export const POST_CUTOVER_CI_BUDGET_S = 1900;
 
 /**
  * The R18 budget of the host that produced a `check:post-cutover` record.
@@ -188,7 +191,7 @@ function excusedRequires(path, requires, delegation) {
  * @returns {Finding[]}
  */
 export function cutoverFindings(input) {
-  const delegation = input.delegation ?? PERMANENT_DELEGATION;
+  const delegation = input.delegation ?? [...PERMANENT_DELEGATION, ...RETIRED_COMMANDS];
   const shellHooks = input.shellHooks ?? PERMANENT_SHELL_HOOKS;
   const transitional = input.transitional ?? TRANSITIONAL_DELEGATION;
   const r17Debt = input.r17Debt ?? R17_DEBT;

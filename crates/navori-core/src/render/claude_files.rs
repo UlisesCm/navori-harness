@@ -303,8 +303,28 @@ pub fn collect_claude_files(
     enabled: &[LoadedPlugin],
     ambient_floor: Option<&str>,
 ) -> Result<ClaudeFiles, ClaudeFilesDelegate> {
+    collect_claude_files_scoped(view, config, lang, preset, enabled, ambient_floor, true)
+}
+
+/// [`collect_claude_files`] for a workspace scope: `with_progress` is `false` under
+/// `workspaceHarness: "root"`, where the root keeps the session state (spec 0043 R4). A trimmed
+/// render also passes no preset and no plugins (hooks and scripts resolve from the root).
+///
+/// # Errors
+/// [`ClaudeFilesDelegate`] where the TS throws or the paths are not modeled.
+pub fn collect_claude_files_scoped(
+    view: &dyn RepoView,
+    config: &JsValue,
+    lang: Lang,
+    preset: Option<&LoadedPreset>,
+    enabled: &[LoadedPlugin],
+    ambient_floor: Option<&str>,
+    with_progress: bool,
+) -> Result<ClaudeFiles, ClaudeFilesDelegate> {
     let mut files = ClaudeFiles::default();
-    bootstrap(view, config, &mut files)?;
+    if with_progress {
+        bootstrap(view, config, &mut files)?;
+    }
     preset_hook_files(view, preset, config, lang, ambient_floor, &mut files)?;
     for plugin in enabled {
         for placement in plugin_script_placements(plugin, ScriptEngine::Claude) {

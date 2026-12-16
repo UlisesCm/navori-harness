@@ -1,13 +1,35 @@
 "use strict";
 // Spec 0062 T6 (R22; D17 of 0057, D53): what the `navori` npm package runs when its bins are still
 // these JS files, either because the postinstall did not run (`--ignore-scripts`, scripts blocked
-// by default in bun and pnpm) or because this platform has no binary.
+// by default in bun and pnpm) or because this platform has no binary (then it only explains so).
 
 const { spawnSync } = require("node:child_process");
+const { existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
-/** The platforms with a binary package (R21); anything else runs the frozen TS. */
-const PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
+/**
+ * The platform list, `process.platform`-`process.arch` keys: `packaging/platforms.json` in the
+ * repo, a copy of it in `lib/` once assembled. It is the one place that says which platforms ship a
+ * binary: the assembler, the probe, the npm `os` field and the release matrices follow it.
+ * @returns {string[]}
+ */
+function loadPlatforms() {
+  const own = join(__dirname, "platforms.json");
+  const file = existsSync(own) ? own : join(__dirname, "..", "..", "platforms.json");
+  return JSON.parse(readFileSync(file, "utf8")).platforms;
+}
+
+/** The platforms with a binary package (R21); anything else has no binary. */
+const PLATFORMS = loadPlatforms();
+
+/**
+ * The file name of the binary inside a platform package: `navori.exe` on win32, `navori` elsewhere.
+ * @param {string} platform `process.platform`, or a `<os>-<cpu>` key
+ * @returns {string}
+ */
+function binaryName(platform = process.platform) {
+  return platform === "win32" || platform.startsWith("win32-") ? "navori.exe" : "navori";
+}
 
 /** Exit code of `navori-native-hook` and `navori-rust` without a binary: the hook prologue runs its shell body. */
 const NO_NATIVE_HOOK = 127;
@@ -28,19 +50,32 @@ function platformPackage(platform = process.platform, arch = process.arch) {
  * @param {string} root the `navori` package directory
  * @returns {string | undefined}
  */
-function findBinary(root, pkg = platformPackage()) {
+function findBinary(root, pkg = platformPackage(), platform = process.platform) {
   if (pkg === undefined) return undefined;
   try {
-    return require.resolve(`${pkg}/bin/navori`, { paths: [root] });
+    return require.resolve(`${pkg}/bin/${binaryName(platform)}`, { paths: [root] });
   } catch {
     // An optional dependency the manager skipped, or one that failed to install.
     return undefined;
   }
 }
 
-/** The frozen TS: the exact `dist/` of the last TS release, with its own `package.json`. */
-function legacyEntry(root) {
-  return join(root, "legacy", "dist", "index.js");
+/** The last release that shipped the TypeScript CLI: the way out for a platform without a binary. */
+const LAST_TS_RELEASE = "0.13.1";
+
+/**
+ * What `navori` prints when this platform has no binary.
+ * @param {string} root the `navori` package directory
+ * @param {string} platform
+ * @param {string} arch
+ * @returns {string}
+ */
+function noBinaryMessage(root, platform = process.platform, arch = process.arch) {
+  const { version } = require(join(root, "package.json"));
+  return (
+    `navori ${version} has no native binary for ${platform}-${arch}. Supported: darwin/linux arm64/x64. ` +
+    `On Windows use WSL2, or pin navori@${LAST_TS_RELEASE} exactly (last release with the TypeScript CLI).\n`
+  );
 }
 
 /**
@@ -60,21 +95,16 @@ function callerEnv(env) {
 }
 
 /**
- * What a bin runs: the binary through Node, the frozen TS, or nothing for the native hook and `navori-rust`.
+ * What a bin runs: the binary, or nothing (exit 127 for the native hook and `navori-rust`, exit 1 and an explanation for `navori`).
  * @param {"navori" | "navori-native-hook" | "navori-rust"} name
  * @param {{ root: string, binary?: string, argv: string[], env: NodeJS.ProcessEnv }} options
- * @returns {{ program: string, args: string[], env: NodeJS.ProcessEnv } | { exit: number }}
+ * @returns {{ program: string, args: string[], env: NodeJS.ProcessEnv } | { exit: number, explain?: boolean }}
  */
 function plan(name, { root, binary, argv, env }) {
-  const legacy = legacyEntry(root);
-  if (binary !== undefined) {
-    // The binary delegates what it does not port to the frozen TS shipped beside it.
-    const caller = callerEnv(env);
-    return { program: binary, args: argv, env: { ...caller, NAVORI_TS_CLI: caller.NAVORI_TS_CLI || legacy } };
-  }
+  if (binary !== undefined) return { program: binary, args: argv, env: callerEnv(env) };
   // `navori-rust` is the name the hook prologue looks up: it behaves as `navori-native-hook`.
   if (name !== "navori") return { exit: NO_NATIVE_HOOK };
-  return { program: process.execPath, args: [legacy, ...argv], env };
+  return { exit: 1, explain: true };
 }
 
 /**
@@ -86,7 +116,10 @@ function launch(name, root) {
   // Only the `navori` bin answers it; the hooks' names (`navori-rust`, `navori-native-hook`) never do.
   if (name === "navori" && process.argv[2] === "self-link") require("./self-link.js").run(root);
   const step = plan(name, { root, binary: findBinary(root), argv: process.argv.slice(2), env: process.env });
-  if ("exit" in step) process.exit(step.exit);
+  if ("exit" in step) {
+    if (step.explain === true) process.stderr.write(noBinaryMessage(root));
+    process.exit(step.exit);
+  }
   const result = spawnSync(step.program, step.args, { stdio: "inherit", env: step.env });
   if (result.error !== undefined) {
     process.stderr.write(`navori: cannot run ${step.program}: ${result.error.message}\n`);
@@ -96,4 +129,4 @@ function launch(name, root) {
   process.exit(result.status ?? 1);
 }
 
-module.exports = { PLATFORMS, NO_NATIVE_HOOK, platformPackage, findBinary, legacyEntry, callerEnv, plan, launch };
+module.exports = { PLATFORMS, NO_NATIVE_HOOK, loadPlatforms, binaryName, platformPackage, findBinary, noBinaryMessage, callerEnv, plan, launch };

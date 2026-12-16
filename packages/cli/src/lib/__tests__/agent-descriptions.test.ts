@@ -1,12 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { getFrontmatterField, splitFrontmatter } from "../render/frontmatter.ts";
-import { tc, type Lang } from "../i18n.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
-import { renderClaudeEngine } from "../../engines/claude/index.ts";
+import { minimalConfig, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 import { isInvokable, listAgentAssets, type AgentAsset } from "./helpers/agent-assets.ts";
+
+/** The languages navori renders the orchestrator catalog in. */
+type Lang = "es" | "en";
 
 /**
  * Every shipped agent declares WHEN to fire it, not only what it is.
@@ -129,9 +129,18 @@ const CATALOG_TRIGGER: Record<Lang, RegExp> = {
   es: /[úÚ]sal[ao]\s+(?:proactivamente\s+)?(?:cuando|tras|antes|despu[eé]s|en)\b/,
 };
 
-/** The catalog entries for a language, as the engine reads them. */
+/**
+ * The catalog entries for a language, as the orchestrator reads them: the `agentes-disponibles`
+ * block `navori-rust render` writes, one `- \`id\` — text` line per agent. Rendered with
+ * `scribeOwnsMarkdown` on, so every shipped agent is installed.
+ */
 function catalogWhen(lang: Lang): Record<string, string> {
-  return tc(lang).blocks.agentsIndex.when;
+  const block = renderHarness(
+    minimalConfig({ language: lang, harness: { scribeOwnsMarkdown: true } }),
+  ).read(".claude/context/20-agentes-disponibles.md");
+  return Object.fromEntries(
+    [...block.matchAll(/^- `([\w-]+)` — (.+)$/gm)].map(([, id, text]) => [id ?? "", text ?? ""]),
+  );
 }
 
 /**
@@ -346,16 +355,7 @@ describe("the rendered tree carries the triggers (what the host actually reads)"
    */
   it("every rendered agent description declares its trigger", () => {
     // Covers: R1
-    const cwd = mkdtempSync(join(tmpdir(), "navori-desc-render-"));
-    const config: NavoriConfig = NavoriConfigSchema.parse({
-      name: "desc-render",
-      engines: ["claude"],
-      preset: "custom",
-      branchBase: "main",
-      qualityGate: { fast: "pnpm test", full: "pnpm test" },
-    });
-    renderClaudeEngine(cwd, config);
-    const agentsDir = join(cwd, ".claude", "agents");
+    const agentsDir = renderHarness(minimalConfig()).path(".claude/agents");
     const rendered = readdirSync(agentsDir).filter((f) => f.endsWith(".md"));
     expect(rendered.length).toBeGreaterThanOrEqual(6);
     for (const file of rendered) {

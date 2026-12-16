@@ -1,12 +1,10 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderAgentsMdEngine } from "../../agents-md/index.ts";
-import { renderPiEngine } from "../index.ts";
-import { serializePiManifest, serializePiOrchestrator } from "../owned-file.ts";
+import { minimalConfig, renderHarness } from "../../../__tests__/helpers/rust-render.ts";
 import { load } from "./fixtures/load-extension.ts";
+import { serializePiManifest, serializePiOrchestrator } from "./helpers/pi-owned.ts";
 
 /** Spec 0064: the orchestrator doctrine reaches the parent process only, and its absence is never silent. */
 const ORCHESTRATOR = ".pi/navori/orchestrator.md";
@@ -61,21 +59,17 @@ describe("who carries the orchestrator layer with claude+pi+agents-md (spec 0064
   ];
 
   it("only the parent's file carries it; AGENTS.md, which children also read, has none", () => {
-    const config = NavoriConfigSchema.parse({
-      name: "orch",
-      engines: ["claude", "pi", "agents-md"],
-      preset: "custom",
-      branchBase: "main",
-      language: "en",
-      harness: { planTiers: true, masterPlan: true },
-    });
-    const cwd = mkdtempSync(join(tmpdir(), "navori-pi-layer-"));
-    dirs.push(cwd);
-    renderPiEngine(cwd, config);
-    renderAgentsMdEngine(cwd, config);
-
-    const orchestrator = readFileSync(join(cwd, ORCHESTRATOR), "utf-8");
-    const agents = readFileSync(join(cwd, "AGENTS.md"), "utf-8");
+    const rendered = renderHarness(
+      minimalConfig({
+        name: "orch",
+        engines: ["claude", "pi", "agents-md"],
+        branchBase: "main",
+        language: "en",
+        harness: { planTiers: true, masterPlan: true },
+      }),
+    );
+    const orchestrator = rendered.read(ORCHESTRATOR);
+    const agents = rendered.read("AGENTS.md");
     for (const heading of HEADINGS) {
       expect(orchestrator, heading).toContain(heading);
       expect(agents, heading).not.toContain(heading);

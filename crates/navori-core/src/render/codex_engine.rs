@@ -3,30 +3,40 @@
 //! hooks, then `extraFiles`), the orphan scans, the finalize steps (skill sub-blocks, hook
 //! extensions, native hooks) and the warnings, in the TS order.
 //!
-//! Not modeled, and delegated: workspaces and the `root` scope, `project.localSkills`, a plugin
-//! that declares `hooks` (enabled or disabled), a plugin script on disk navori does not own
-//! untouched, and the cases each piece module names.
+//! A [`CodexScope`] carries the workspace-skill scope (spec 0043): the skills the root hoists for
+//! its workspaces and the root dirs a previous hoist may have left, and, for a workspace under
+//! `root`, what it keeps (`codex_root_scope`).
+//!
+//! Not modeled, and delegated: a plugin that declares `hooks` (enabled or
+//! disabled), a plugin script on disk navori does not own untouched, and the cases each piece
+//! module names.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use crate::STAMP_VERSION;
 use crate::config::effective_config;
+use crate::diagnose::doctor_local::LocalSkills;
 use crate::i18n;
 use crate::js_json::JsValue;
 use crate::manifest::Hook;
 use crate::markers::{CommentStyle, InjectStatus, extract_managed_content, read_marker_attrs};
 use crate::render::claude_settings::collect_shell_permission_rules;
 use crate::render::codex_agents::{CodexDelegate, collect_codex_agents};
-use crate::render::codex_agents_md::{agents_md_body, collect_agents_md, collect_orchestrator};
+use crate::render::codex_agents_md::{agents_md_body_in, collect_agents_md, collect_orchestrator};
 use crate::render::codex_config::build_codex_config_toml;
 use crate::render::codex_hooks::{codex_hook_extension_target, codex_installed_scripts};
-use crate::render::codex_orphans::{CodexOrphans, codex_hook_extra_vars, collect_codex_orphans};
+use crate::render::codex_orphans::{
+    CodexOrphans, codex_hook_extra_vars, collect_codex_orphans_scoped,
+};
 use crate::render::codex_profile::project_codex_profiles;
+use crate::render::codex_root_scope::{
+    CodexScanScope, CodexScope, CodexUnit, build_units, hoist_placements, root_fresh,
+};
 use crate::render::codex_rules::{DropReason, build_codex_rules};
 use crate::render::codex_skills::{
-    apply_codex_skill_sub_blocks, collect_codex_skills, collect_openai_policies,
-    skill_inject_target,
+    HoistPlacement, apply_codex_skill_sub_blocks, collect_codex_skills, collect_openai_policies,
+    is_manual_only, skill_inject_target,
 };
 use crate::render::collect::{
     BodyRequest, Collected, PendingWrite, RepoView, SkippedFile, collect_body, collect_managed,
@@ -36,6 +46,10 @@ use crate::render::context::Lang;
 use crate::render::harness_files::asset_text;
 use crate::render::harness_plan::{HarnessPlan, resolve_harness_plan};
 use crate::render::library_skills::unknown_libraries;
+use crate::render::local_skill_pointer::{
+    build_local_skill_pointer_content, classify_local_skills_in_view, config_local_skill_ids,
+    local_skill_pointer_dest_rel, local_skill_pointer_marker_id, local_skill_source_rel,
+};
 use crate::render::managed_file::RenderManagedFileInput;
 use crate::render::native_hook::NativeEngine;
 use crate::render::native_hooks::{NativeHooksInput, finalize_native_hooks};
@@ -71,6 +85,11 @@ pub struct CodexEnginePlan {
     pub pending: Vec<PendingWrite>,
     /// Orphans to delete.
     pub removals: Vec<PendingRemoval>,
+    /// Paths of `removals` reported as `removed-trimmed`: the skill copies a workspace under
+    /// `root` no longer writes.
+    pub trimmed_removed: Vec<String>,
+    /// `keptOrphanCodex` of every orphan kept, which a workspace under `root` reports alone.
+    pub kept_warnings: Vec<String>,
     /// Files kept.
     pub skipped: Vec<SkippedFile>,
     /// `(relPath, overwrittenKeys)` of markerless destinations adopted by name.
@@ -86,8 +105,12 @@ pub struct CodexEnginePlan {
 pub struct CodexEngineInput<'a> {
     /// The configured config.
     pub config: &'a JsValue,
-    /// The repo root (also the render's cwd).
+    /// The repo root (also the render's cwd for a root target).
     pub repo_root: &'a Path,
+    /// The target's cwd: `repo_root` for the root, the workspace's directory otherwise.
+    pub cwd: &'a Path,
+    /// `isWorkspace`: the target is a monorepo workspace.
+    pub is_workspace: bool,
     /// `setMarkerFloorVersion`.
     pub ambient_floor: Option<&'a str>,
     /// The ported hooks (`loadNativeHooks()`).
@@ -125,10 +148,78 @@ fn declares_hooks(plugin: &LoadedPlugin) -> bool {
     }
 }
 
+/// Why the Codex engine stops on a render it does not model on purpose. Both cases are unused
+/// (no bundled plugin declares `hooks`; a plugin script nobody owns is a hand-made collision), so
+/// the CLI says what is unsupported instead of modeling them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CodexUnsupported {
+    /// An enabled or disabled plugin declares `hooks`.
+    PluginHooks,
+    /// A plugin script destination exists and is not navori's (nor a newer navori's).
+    PluginScript,
+}
+
+/// Whether any plugin of `plugins` declares `hooks`.
+#[must_use]
+pub fn any_declares_hooks(plugins: &[LoadedPlugin]) -> bool {
+    plugins.iter().any(declares_hooks)
+}
+
+/// The reason a Codex render of `config` stops as unsupported, when it does for one of the two
+/// [`CodexUnsupported`] cases; `None` when Codex is not an engine or the stop has another cause.
+#[must_use]
+pub fn codex_unsupported(view: &dyn RepoView, config: &JsValue) -> Option<CodexUnsupported> {
+    let config = effective_config(config);
+    if !strings(get(&config, "engines"))
+        .iter()
+        .any(|e| e == "codex")
+    {
+        return None;
+    }
+    let plugins_config = get(&config, "plugins").cloned();
+    let enabled = load_enabled_plugins(plugins_config.as_ref()).ok()?;
+    let disabled = load_disabled_plugins(plugins_config.as_ref()).ok()?;
+    if any_declares_hooks(&enabled.loaded) || any_declares_hooks(&disabled.loaded) {
+        return Some(CodexUnsupported::PluginHooks);
+    }
+    let installed = codex_installed_scripts(&config, &enabled.loaded)?;
+    let collisions = plugin_script_collisions(&enabled.loaded);
+    for plugin in &enabled.loaded {
+        for script in plugin_script_placements(plugin, ScriptEngine::Codex) {
+            if collisions.contains(&script.script.dest)
+                || !installed.contains(&script.dest_rel_path)
+            {
+                continue;
+            }
+            let rel = &script.dest_rel_path;
+            if view.lexists(rel)
+                && !matches!(
+                    crate::render::removable::navori_authorship(
+                        view,
+                        rel,
+                        Some(&script.managed_id),
+                        true
+                    ),
+                    Authorship::Ours | Authorship::Newer
+                )
+            {
+                return Some(CodexUnsupported::PluginScript);
+            }
+        }
+    }
+    None
+}
+
 /// The inputs the plan, the observations and the render share.
 struct Ctx<'a> {
     view: &'a dyn RepoView,
+    /// The target's directory (`cwd`).
     cwd: &'a Path,
+    /// The repo root, where shared assets and the preset resolve.
+    repo_root: &'a Path,
+    is_workspace: bool,
+    /// `wsSubpath`: `/`-separated path from the repo root to `cwd`, `""` at the root.
+    ws_subpath: String,
     config: JsValue,
     lang: Lang,
     floor: Option<&'a str>,
@@ -139,12 +230,39 @@ struct Ctx<'a> {
     catalog: Option<std::path::PathBuf>,
     preset_loaded: bool,
     warnings: Vec<String>,
+    /// The workspace-skill scope of this render.
+    scope: CodexScope<'a>,
+    /// `rootScope`: a workspace under `workspaceHarness: "root"`.
+    root_scope: bool,
+    /// What the orphan scans may judge against fresh bytes.
+    units: Vec<CodexUnit>,
+    /// `classifyLocalSkills` over `project.localSkills`.
+    local: LocalSkills,
+}
+
+/// `wsSubpath`: the target's path under the repo root, POSIX-separated (`""` at the root).
+fn ws_subpath(input: &CodexEngineInput<'_>) -> String {
+    if !input.is_workspace {
+        return String::new();
+    }
+    input
+        .cwd
+        .strip_prefix(input.repo_root)
+        .map(|rel| {
+            rel.components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default()
 }
 
 fn prepare<'a>(
     view: &'a dyn RepoView,
     input: &CodexEngineInput<'a>,
+    scope: CodexScope<'a>,
 ) -> Result<Ctx<'a>, CodexDelegate> {
+    let root_scope = scope.root_scope(input.is_workspace);
     let config = effective_config(input.config);
     let lang = Lang::resolve(text(get(&config, "language")).as_deref());
     let plugins_config = get(&config, "plugins").cloned();
@@ -156,9 +274,6 @@ fn prepare<'a>(
         .chain(&disabled.loaded)
         .any(declares_hooks)
     {
-        return Err(CodexDelegate);
-    }
-    if !strings(get(&config, "project").and_then(|p| get(p, "localSkills"))).is_empty() {
         return Err(CodexDelegate);
     }
     let mut warnings: Vec<String> = enabled
@@ -190,16 +305,40 @@ fn prepare<'a>(
             .as_ref()
             .is_some_and(|p| text(get(&p.def, "id")).as_deref() == Some(id)),
     };
-    let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("codex"));
+    let full_plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("codex"));
+    // Spec 0033 D2 (R9-R12): `project.localSkills` classified once against the full plan. `missing`
+    // is named by `render` (once per run), not here; `foreign` only matters where Codex renders.
+    let local = classify_local_skills_in_view(view, &config_local_skill_ids(&config), |id| {
+        full_plan.skills.iter().any(|skill| skill.id == id)
+    });
     let catalog = input.catalog.clone();
-    let profiles =
-        project_codex_profiles(input.repo_root, &config, catalog.as_deref(), &plan.agents)
-            .map_err(|_| CodexDelegate)?;
-    for diagnostic in profiles.iter().flat_map(|row| &row.diagnostics) {
-        if !warnings.contains(diagnostic) {
-            warnings.push(diagnostic.clone());
+    if !root_scope {
+        let profiles =
+            project_codex_profiles(input.cwd, &config, catalog.as_deref(), &full_plan.agents)
+                .map_err(|_| CodexDelegate)?;
+        for diagnostic in profiles.iter().flat_map(|row| &row.diagnostics) {
+            if !warnings.contains(diagnostic) {
+                warnings.push(diagnostic.clone());
+            }
         }
     }
+    // Spec 0043 R8: under `root` a workspace keeps no agents, no hooks and only the skills the
+    // root does not provide; everything else is the root's.
+    let units = build_units(root_scope, &full_plan.skills, &config, &scope);
+    let plan = if root_scope {
+        let omitted = scope.omitted();
+        HarnessPlan {
+            agents: Vec::new(),
+            hooks: Vec::new(),
+            skills: full_plan
+                .skills
+                .into_iter()
+                .filter(|skill| !omitted.contains(&skill.id))
+                .collect(),
+        }
+    } else {
+        full_plan
+    };
     let project = get(&config, "project");
     let mut libraries = strings(project.and_then(|p| get(p, "libraries")));
     libraries.extend(strings(project.and_then(|p| get(p, "extraLibraries"))));
@@ -209,6 +348,11 @@ fn prepare<'a>(
         } else {
             i18n::library_unknown_in_registry(lang, &id)
         });
+    }
+    for id in &local.foreign {
+        warnings.push(
+            i18n::Doctor(lang).local_skill_foreign_pointer(&local_skill_pointer_dest_rel(id)),
+        );
     }
     // A plugin skill aimed at an agent Codex neither renders nor embodies (#277).
     for plugin in &enabled.loaded {
@@ -237,10 +381,18 @@ fn prepare<'a>(
             ));
         }
     }
-    let installed = codex_installed_scripts(&config, &enabled.loaded).ok_or(CodexDelegate)?;
+    // Under `root` no script is installed in the workspace, so none is desired there.
+    let installed = if root_scope {
+        Vec::new()
+    } else {
+        codex_installed_scripts(&config, &enabled.loaded).ok_or(CodexDelegate)?
+    };
     Ok(Ctx {
         view,
-        cwd: input.repo_root,
+        cwd: input.cwd,
+        repo_root: input.repo_root,
+        is_workspace: input.is_workspace,
+        ws_subpath: ws_subpath(input),
         config,
         lang,
         floor: input.ambient_floor,
@@ -251,6 +403,10 @@ fn prepare<'a>(
         catalog,
         preset_loaded,
         warnings,
+        scope,
+        root_scope,
+        units,
+        local,
     })
 }
 
@@ -356,9 +512,10 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
     }
 
     // `extraFiles`.
-    let body = agents_md_body(
+    let body = agents_md_body_in(
         &ctx.config,
-        ctx.cwd,
+        ctx.repo_root,
+        ctx.is_workspace,
         &ctx.enabled,
         &agents.catalog,
         ctx.floor,
@@ -370,6 +527,10 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
         managed_id: "navori-agents".to_owned(),
         collected: collect_agents_md(ctx.view, &body, ctx.floor, ctx.lang)?,
     });
+    // Spec 0043 R8: under `root` the workspace holds its AGENTS file and nothing else.
+    if ctx.root_scope {
+        return Ok((out, sink));
+    }
     out.push(Request::Collected {
         rel: ".codex/orchestrator.md".to_owned(),
         managed_id: "orchestrator-codex-base".to_owned(),
@@ -399,7 +560,7 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
     let codex_config = build_codex_config_toml(
         &ctx.config,
         &ctx.enabled,
-        "",
+        &ctx.ws_subpath,
         agents_md_bytes,
         Some(ctx.cwd),
         ctx.catalog.as_deref(),
@@ -422,6 +583,42 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
         header: CODEX_RULES_HEADER,
         trailer: "",
     });
+    // One pointer per `emit` id, rendered from the SOURCE with the pointer transform.
+    let mut local_manual: Vec<String> = Vec::new();
+    for id in &ctx.local.emit {
+        let Some(source) = local_skill_source_rel(ctx.view, id) else {
+            continue;
+        };
+        let asset = ctx.view.read_regular(&source).ok_or(CodexDelegate)?;
+        if is_manual_only(&asset) {
+            local_manual.push(id.clone());
+        }
+        let rel = local_skill_pointer_dest_rel(id);
+        let managed_id = local_skill_pointer_marker_id(id);
+        let existing = read_if_exists(ctx.view, &rel).map_err(|_| CodexDelegate)?;
+        let transform = |text: &str| build_local_skill_pointer_content(text, id);
+        let input = RenderManagedFileInput {
+            asset: &asset,
+            style: CommentStyle::Html,
+            existing: existing.as_deref(),
+            managed_id: &managed_id,
+            source: CORE_SOURCE_ID,
+            version: STAMP_VERSION,
+            config: &ctx.config,
+            extra_vars: BTreeMap::new(),
+            transform: Some(&transform),
+            engine: Some("codex"),
+            force_overwrite: false,
+            ambient_floor: ctx.floor,
+        };
+        let collected =
+            collect_managed(ctx.view, &rel, &input, false, ctx.lang).map_err(|_| CodexDelegate)?;
+        out.push(Request::Collected {
+            rel,
+            managed_id,
+            collected,
+        });
+    }
     let collisions = plugin_script_collisions(&ctx.enabled);
     for plugin in &ctx.enabled {
         for script in plugin_script_placements(plugin, ScriptEngine::Codex) {
@@ -442,7 +639,7 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
             });
         }
     }
-    for id in &skills.manual_only {
+    for id in skills.manual_only.iter().chain(&local_manual) {
         let collected =
             collect_openai_policies(ctx.view, std::slice::from_ref(id), ctx.floor, ctx.lang)?;
         out.push(Request::Collected {
@@ -456,13 +653,19 @@ fn requests(ctx: &Ctx<'_>) -> Result<(Vec<Request>, Vec<String>), CodexDelegate>
 
 /// The destinations this engine observes in the shared owned-path inventory: every placement and
 /// every extension target `retainOverlay` keeps (selected, or on disk).
-fn observations(ctx: &Ctx<'_>, requests: &[Request]) -> Vec<(String, String)> {
+fn observations(
+    ctx: &Ctx<'_>,
+    requests: &[Request],
+    hoists: &[HoistPlacement],
+) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = requests
         .iter()
         .map(|r| {
             let (rel, id) = r.destination();
             (rel.to_owned(), id.to_owned())
         })
+        // The skills the root hoists are placed through the same inventory.
+        .chain(hoists.iter().map(|(rel, id, _)| (rel.clone(), id.clone())))
         .collect();
     let mut overlays: Vec<(String, String)> = Vec::new();
     for plugin in ctx.enabled.iter().chain(&ctx.disabled) {
@@ -501,9 +704,22 @@ pub fn codex_observed(
     view: &dyn RepoView,
     input: &CodexEngineInput<'_>,
 ) -> Result<Vec<(String, String)>, CodexDelegate> {
-    let ctx = prepare(view, input)?;
+    codex_observed_scoped(view, input, CodexScope::default())
+}
+
+/// [`codex_observed`] under a workspace-skill `scope`.
+///
+/// # Errors
+/// [`CodexDelegate`] where the engine delegates.
+pub fn codex_observed_scoped<'a>(
+    view: &'a dyn RepoView,
+    input: &CodexEngineInput<'a>,
+    scope: CodexScope<'a>,
+) -> Result<Vec<(String, String)>, CodexDelegate> {
+    let ctx = prepare(view, input, scope)?;
     let (requests, _) = requests(&ctx)?;
-    Ok(observations(&ctx, &requests))
+    let hoists = hoist_placements(view, &ctx.scope, ctx.floor, ctx.lang)?;
+    Ok(observations(&ctx, &requests, &hoists))
 }
 
 /// The sealed inventory over `observed`.
@@ -574,8 +790,22 @@ pub fn plan_codex_engine(
     input: &CodexEngineInput<'_>,
     owned_paths: &str,
 ) -> Result<CodexEnginePlan, CodexDelegate> {
-    let ctx = prepare(view, input)?;
+    plan_codex_engine_scoped(view, input, CodexScope::default(), owned_paths)
+}
+
+/// [`plan_codex_engine`] under a workspace-skill `scope` (spec 0043).
+///
+/// # Errors
+/// [`CodexDelegate`] where the TS throws or Rust does not model the render.
+pub fn plan_codex_engine_scoped<'a>(
+    view: &'a dyn RepoView,
+    input: &CodexEngineInput<'a>,
+    scope: CodexScope<'a>,
+    owned_paths: &str,
+) -> Result<CodexEnginePlan, CodexDelegate> {
+    let ctx = prepare(view, input, scope)?;
     let (requests, sink) = requests(&ctx)?;
+    let hoists = hoist_placements(view, &ctx.scope, ctx.floor, ctx.lang)?;
     let mut plan = CodexEnginePlan {
         warnings: ctx.warnings.clone(),
         ..CodexEnginePlan::default()
@@ -653,20 +883,76 @@ pub fn plan_codex_engine(
         plan.pending.extend(collected.write);
         plan.skipped.extend(collected.skip);
     }
-    let orphans = if ctx.preset_loaded {
-        collect_codex_orphans(
+    // `prune: presetLoadedSafely && (!rootScope || workspaceSkills.prune)` (`codex/index.ts:451`):
+    // with `prune: false` (`sync`) a workspace under `root` runs NO scan at all, so it deletes and
+    // strips nothing (`execute-plan.ts:593`).
+    // Under `root` a workspace holds no pointer: nothing local is desired there.
+    let local_desired: Vec<String> = if ctx.root_scope {
+        Vec::new()
+    } else {
+        ctx.local
+            .emit
+            .iter()
+            .chain(&ctx.local.foreign)
+            .cloned()
+            .collect()
+    };
+    let local_manual: Vec<String> = if ctx.root_scope {
+        Vec::new()
+    } else {
+        ctx.local
+            .emit
+            .iter()
+            .filter(|id| {
+                local_skill_source_rel(view, id)
+                    .and_then(|source| view.read_regular(&source))
+                    .is_some_and(|text| is_manual_only(&text))
+            })
+            .cloned()
+            .collect()
+    };
+    let orphans = if ctx.preset_loaded && (!ctx.root_scope || ctx.scope.prune()) {
+        let fresh = if ctx.root_scope {
+            Some(root_fresh(&ctx.config, ctx.floor)?)
+        } else {
+            None
+        };
+        collect_codex_orphans_scoped(
             view,
             ctx.cwd,
             &ctx.plan,
             &ctx.installed,
             &ctx.config,
             &ctx.enabled,
+            &CodexScanScope {
+                root: ctx.root_scope,
+                hoisted: ctx.scope.hoists(),
+                units: &ctx.units,
+                floor: ctx.floor,
+                root_fresh: fresh.as_ref(),
+                local: &local_desired,
+                local_manual: &local_manual,
+                config_toml_skipped: plan
+                    .skipped
+                    .iter()
+                    .any(|s| s.rel_path == ".codex/config.toml"),
+            },
         )?
     } else {
         CodexOrphans::default()
     };
     plan.removals = orphans.removals;
+    plan.trimmed_removed = orphans.trimmed_removed;
     plan.pending.extend(orphans.strips.iter().cloned());
+    // Spec 0043 R5: the skills the root writes for its workspaces, each with ITS config, after
+    // the main plan's writes (`finalize` appends them to `pending`).
+    for (_, _, collected) in hoists {
+        if let (Some(keys), Some(write)) = (&collected.collision, &collected.write) {
+            plan.collisions.push((write.rel_path.clone(), keys.clone()));
+        }
+        plan.pending.extend(collected.write);
+        plan.skipped.extend(collected.skip);
+    }
 
     // `finalize`.
     plan.warnings.extend(sink);
@@ -707,11 +993,9 @@ pub fn plan_codex_engine(
         }
     }
     for kept in &orphans.kept {
-        plan.warnings.push(i18n::kept_orphan_codex(
-            ctx.lang,
-            &kept.rel_path,
-            kept.reason.as_str(),
-        ));
+        let warning = i18n::kept_orphan_codex(ctx.lang, &kept.rel_path, kept.reason.as_str());
+        plan.kept_warnings.push(warning.clone());
+        plan.warnings.push(warning);
     }
     for strip in &orphans.strips {
         plan.warnings.push(stripped_warning(&strip.rel_path));
@@ -784,4 +1068,34 @@ pub fn plan_codex_engine(
     )
     .map_err(|_| CodexDelegate)?;
     Ok(plan)
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, reason = "test assertions")]
+
+    use super::*;
+    use crate::js_json;
+
+    fn plugin(manifest: &str) -> LoadedPlugin {
+        LoadedPlugin {
+            dir: "x".to_owned(),
+            manifest: js_json::parse(manifest).expect("manifest"),
+            native_hook_omitted: false,
+            managed_assets: Vec::new(),
+            script_assets: Vec::new(),
+            hook_extension_assets: Vec::new(),
+            skill_assets: Vec::new(),
+        }
+    }
+
+    // Divergence: codex-plugin-hooks-unmodeled
+    #[test]
+    fn a_plugin_that_declares_hooks_is_unsupported_under_codex() {
+        let with = plugin(r#"{"id":"x","hooks":[{"event":"PreToolUse"}]}"#);
+        let empty = plugin(r#"{"id":"y","hooks":[]}"#);
+        let none = plugin(r#"{"id":"z"}"#);
+        assert!(any_declares_hooks(&[none.clone(), with]));
+        assert!(!any_declares_hooks(&[none, empty]));
+    }
 }

@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "tool": "tgrep",
+  "version": "tgrep (recorded for the doctor operational-tools cases)",
+  "responses": [
+    {
+      "scenario": "stale",
+      "args": ["status", "@REPO@"],
+      "status": 0,
+      "stdout": "Index status for @REPO@\n  Files:    3\n  Updated:  1d ago\n  Server:   not running\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "serving",
+      "args": ["status", "@REPO@"],
+      "status": 0,
+      "stdout": "Server status for @REPO@\n  Files:    3\n  Updated:  1s ago\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "no-index",
+      "args": ["status", "@REPO@"],
+      "status": 0,
+      "stdout": "No index found at @REPO@\n",
+      "stderr": ""
+    },
+    {
+      "scenario": "cert",
+      "args": ["status", "@REPO@"],
+      "status": 1,
+      "stdout": "",
+      "stderr": "x509: certificate has expired CERT_HAS_EXPIRED\n"
+    },
+    {
+      "scenario": "denied",
+      "args": ["status", "@REPO@"],
+      "status": 1,
+      "stdout": "",
+      "stderr": "open index: permission denied\n"
+    },
+    {
+      "scenario": "garbage",
+      "args": ["status", "@REPO@"],
+      "status": 0,
+      "stdout": "tgrep v9: a format nobody has seen\n",
+      "stderr": ""
+    }
+  ]
+}

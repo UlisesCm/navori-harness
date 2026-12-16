@@ -19,6 +19,7 @@ use regex::Regex;
 
 use super::cache::{DAY, locked, machine_eligible, read_state, stable_version, stamp};
 use crate::atomic::{random_uuid, write_file_atomic};
+use crate::contain::Scope;
 use crate::http::{HttpClient, HttpRequest, get_json};
 use crate::js_json::{self, JsObject, JsValue};
 use crate::process::Env;
@@ -130,7 +131,12 @@ pub fn notice_text(lang: Lang, current: &str, latest: &str) -> String {
 
 fn write_json(path: &Path, value: JsObject) -> Result<(), Stop> {
     let text = JsValue::Object(value).stringify(None).ok_or(Stop::Throw)?;
-    write_file_atomic(path, text.as_bytes()).map_err(|_| Stop::Throw)
+    write_file_atomic(
+        &Scope::Unscoped("per-user update notice state"),
+        path,
+        text.as_bytes(),
+    )
+    .map_err(|_| Stop::Throw)
 }
 
 /// `Date.now()` as the JSON number the TS writes.
@@ -222,10 +228,17 @@ pub fn run_update_notice(
 /// or malformed.
 #[must_use]
 pub fn fetch_latest_version(http: &dyn HttpClient) -> Option<String> {
+    fetch_latest_version_from(http, REGISTRY)
+}
+
+/// [`fetch_latest_version`] against `url`. The TS has no such parameter: `navori update` passes
+/// `NAVORI_NPM_REGISTRY` here, a Rust-only variable that exists to test it with a fake registry.
+#[must_use]
+pub fn fetch_latest_version_from(http: &dyn HttpClient, url: &str) -> Option<String> {
     let body = get_json(
         http,
         &HttpRequest {
-            url: REGISTRY,
+            url,
             headers: &[],
             timeout: TIMEOUT,
             max_bytes: MAX_BYTES,
@@ -275,4 +288,51 @@ pub fn run_update_worker(
     latest.insert("at", number(now()));
     latest.insert("version", JsValue::string(&version));
     let _ = write_json(&dir.join("latest.json"), latest);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{REGISTRY, fetch_latest_version, fetch_latest_version_from};
+    use crate::http::{HttpResponse, RecordedHttp};
+
+    fn answer(url: &str, status: u16, body: &str) -> RecordedHttp {
+        RecordedHttp::new(vec![(
+            url.to_owned(),
+            Ok(HttpResponse {
+                status,
+                body: body.as_bytes().to_vec(),
+            }),
+        )])
+    }
+
+    #[test]
+    fn the_default_fetch_asks_the_public_registry() {
+        let http = answer(REGISTRY, 200, r#"{"version":"1.2.3"}"#);
+        assert_eq!(fetch_latest_version(&http).as_deref(), Some("1.2.3"));
+        assert_eq!(http.calls().len(), 1);
+        assert_eq!(http.calls()[0].0, REGISTRY);
+    }
+
+    #[test]
+    fn a_given_url_is_the_one_asked_and_a_bad_version_is_none() {
+        let url = "http://127.0.0.1:1/navori/latest";
+        let http = answer(url, 200, r#"{"version":"1.2.3"}"#);
+        assert_eq!(
+            fetch_latest_version_from(&http, url).as_deref(),
+            Some("1.2.3")
+        );
+        for body in [
+            r#"{"version":"1.2.3-beta.1"}"#,
+            r#"{"version":7}"#,
+            r#"{}"#,
+            "not json",
+        ] {
+            let http = answer(url, 200, body);
+            assert_eq!(fetch_latest_version_from(&http, url), None, "{body}");
+        }
+        assert_eq!(
+            fetch_latest_version_from(&answer(url, 404, r#"{"version":"1.2.3"}"#), url),
+            None
+        );
+    }
 }

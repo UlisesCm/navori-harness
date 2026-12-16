@@ -39,10 +39,11 @@ struct Cells {
 }
 
 const EXECUTION: &str = concat!(
-    r"(?m)(^|[;&|])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*",
+    r"(?m)(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*",
+    r"([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*",
     r"((sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)",
     r"([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+)*",
-    r"((bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs|python[0-9.]*|node|deno|bun|perl|ruby|osascript)([[:space:]]|$)|\.[[:space:]]|[.~]?/|\$[A-Za-z_])"
+    r"((bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__)([[:space:]]|$)|\.[[:space:]]|[.~]?/|\$[A-Za-z_])"
 );
 
 /// The partial's patterns for one locale, each compiled on first use: a short command that
@@ -303,19 +304,42 @@ fn has_expansion(text: &str, rules: &Rules) -> Result<bool, String> {
 pub fn live(cmd: &str, skeleton: &str, rules: &Rules) -> Result<String, String> {
     let whole = has_expansion(skeleton, rules)?;
     let elided = sed(rules.flags()?, skeleton, "${1}${2} ''");
-    let tell = sed(rules.command()?, &elided, "$1");
+    Ok(if whole || tell(&elided, rules)? {
+        cmd.to_owned()
+    } else {
+        elided
+    })
+}
+
+/// The execution tell of [`live`] alone, on the skeleton with flag values elided: whether a
+/// segment starts with an interpreter, a path, a variable or a substitution, i.e. runs what a
+/// heredoc body or a script wrote. Rule 6d retries on the skeleton only when this is false
+/// (#2009): a body fed to `bash` must stay visible to it.
+///
+/// A substitution where the command goes runs whatever it prints, so `$(`, `${` and a backtick
+/// become a marker word plus a space, and the marker is an interpreter of [`EXECUTION`]: same
+/// prefix coverage as a literal `bash`. One in argument position (`cat >> "$(pwd)/f"`) matches
+/// nothing. Known over-reads, which only fall back to the whole command: `echo "a; $(date)"`
+/// and a leading `v=$(node -v)`.
+///
+/// # Errors
+/// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
+pub fn executes(skeleton: &str, rules: &Rules) -> Result<bool, String> {
+    tell(&sed(rules.flags()?, skeleton, "${1}${2} ''"), rules)
+}
+
+fn tell(elided: &str, rules: &Rules) -> Result<bool, String> {
+    let marked = elided
+        .replace("$(", "__navori_subst__ ")
+        .replace("${", "__navori_subst__ ")
+        .replace('`', "__navori_subst__ ");
+    let tell = sed(rules.command()?, &marked, "$1");
     let tell = sed(rules.backslash()?, &tell, " $1");
     let tell = sed(rules.wrappers()?, &tell, " ");
     let tell = sed(rules.unquote_single()?, &tell, "$1");
     let tell = sed(rules.unquote_double()?, &tell, "$1");
     let execution = rules.execution()?;
-    Ok(
-        if whole || tell.split('\n').any(|line| execution.is_match(line)) {
-            cmd.to_owned()
-        } else {
-            elided
-        },
-    )
+    Ok(tell.split('\n').any(|line| execution.is_match(line)))
 }
 
 /// `scan` of `navori_inert_segments`: continuations joined, `command `, `\x` and `(` neutralized.

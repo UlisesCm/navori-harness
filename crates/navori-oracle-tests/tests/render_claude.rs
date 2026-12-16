@@ -115,16 +115,14 @@ fn claude_render_is_native_at_every_entry_point() -> Result<(), String> {
     let mut fs = RecordingFs::default();
     let mut store = BackupStore::new(Err("no backups in a dry run".to_owned()), 0);
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut store,
-        now: &now,
-    };
+    let mut store_fs = RealFs::unscoped("test");
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut store, &now);
     let sync = run_sync(
         &view,
         &read,
         &root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
@@ -770,16 +768,14 @@ fn compare_sync(root: &Path, config: &str, json: bool, bulk: Option<&str>) -> Re
     let mut fs = RecordingFs::default();
     let mut store = BackupStore::new(Err("no backups in a dry run".to_owned()), 0);
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut store,
-        now: &now,
-    };
+    let mut store_fs = RealFs::unscoped("test");
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut store, &now);
     let rust = run_sync(
         &DiskView(root),
         &read,
         root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
@@ -988,19 +984,17 @@ fn compare_sync_apply(
         accept_new_files: files,
         ..SyncFlags::default()
     };
-    let mut fs = RealFs::default();
+    let mut fs = RealFs::unscoped("test");
     let mut store = BackupStore::new(Ok(backups.clone()), std::process::id());
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut store,
-        now: &now,
-    };
+    let mut store_fs = RealFs::unscoped("test");
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut store, &now);
     let run = run_sync(
         &DiskView(root),
         &read,
         root,
         flags,
+        None,
         Clack { unicode: true },
         &mut apply,
     );
@@ -1139,14 +1133,11 @@ fn compare_apply(
     if plan_render(&DiskView(root), &read, root, &options).is_err() {
         return Ok(None);
     }
-    let mut fs = RealFs::default();
+    let mut fs = RealFs::unscoped("test");
     let mut store = BackupStore::new(Ok(backups.clone()), std::process::id());
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut store,
-        now: &now,
-    };
+    let mut store_fs = RealFs::unscoped("test");
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut store, &now);
     let plan = run_render(&DiskView(root), &read, root, &options, Some(&mut apply))
         .map_err(|e| format!("rust apply failed: {e:?}"))?;
     let cwd = root.to_str().ok_or("path")?;

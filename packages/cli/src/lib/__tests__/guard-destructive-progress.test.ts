@@ -43,18 +43,13 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 /**
  * Render the guard like `navori render` (includes inlined, placeholders resolved).
  * `lane` is the render-time flag: "1" = `qualityGate.fast` not declared, "0" = declared,
- * `null` = a raw copy that keeps the placeholder text. The audit recorder is swapped for
- * a stderr line so the verdict and reason the trap would record are observable.
+ * `null` = a raw copy that keeps the placeholder text.
  */
 function installGuard(lane: "0" | "1" | null, engine: Engine = "claude"): string {
   let raw = expandHookIncludes(readFileSync(GUARD_SRC, "utf-8"))
     .replace(/\{\{shq:branchBase\}\}/g, "'main'")
     .replace(/\{\{shq:piPermissionRules\}\}/g, "'-'")
-    .replace("{{navori.progressHardCapBytes}}", String(PROGRESS_HARD_CAP_BYTES))
-    .replace(
-      'navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true',
-      'printf \'AUDIT %s %s\\n\' "$navori_audit_verdict" "$navori_audit_reason" >&2',
-    );
+    .replace("{{navori.progressHardCapBytes}}", String(PROGRESS_HARD_CAP_BYTES));
   if (lane !== null) raw = raw.replace("{{navori.progressGuardLane}}", lane);
   const path = join(dir, "hooks", ENGINE_DIRS[engine], "guard-destructive.sh");
   mkdirSync(dirname(path), { recursive: true });
@@ -105,7 +100,6 @@ const blocked = (r: { status: number | null; stderr: string }) => {
   expect(r.status).toBe(2);
   expect(r.stderr).toContain("Commit BLOCKED");
   expect(r.stderr).toContain("progress/history.md");
-  expect(r.stderr).toContain("AUDIT block unspecified");
 };
 const notMeasured = (r: { status: number | null; stderr: string }) => {
   expect(r.status).toBe(0);

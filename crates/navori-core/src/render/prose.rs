@@ -88,6 +88,8 @@ pub fn prose_spec(engine: &str) -> Option<ProseSpec> {
 /// `buildHarnessProse` options.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ProseOptions<'a> {
+    /// `isWorkspace`: the target is a monorepo workspace.
+    pub is_workspace: bool,
     /// Keep the `orquestacion` block (Codex has native subagents).
     pub include_orchestration: bool,
     /// Keep plugin protocol blocks (Pi backs them with MCP).
@@ -421,6 +423,8 @@ fn rendered_plan(
         engine: Some(engine.to_owned()),
         ambient_floor: options.ambient_floor.map(str::to_owned),
         transform: options.transform,
+        // A workspace omits the root-only blocks (#70).
+        omit_root_only: options.is_workspace,
         ..PlanOptions::default()
     };
     compute_render_plan("", config, repo_root, &plan_options).map_err(|_| ProseDelegate)
@@ -438,7 +442,23 @@ pub fn build_asset_blocks(
     asset_ids: &[&str],
     transform: Option<fn(&str) -> String>,
 ) -> Result<Vec<String>, ProseDelegate> {
+    build_asset_blocks_in(config, repo_root, false, engine, asset_ids, transform)
+}
+
+/// [`build_asset_blocks`] for a target that may be a monorepo workspace (`isWorkspace`).
+///
+/// # Errors
+/// [`ProseDelegate`] wherever the TS throws or Rust does not model the plan.
+pub fn build_asset_blocks_in(
+    config: &JsValue,
+    repo_root: &Path,
+    is_workspace: bool,
+    engine: &str,
+    asset_ids: &[&str],
+    transform: Option<fn(&str) -> String>,
+) -> Result<Vec<String>, ProseDelegate> {
     let options = ProseOptions {
+        is_workspace,
         transform,
         ..ProseOptions::default()
     };
@@ -575,7 +595,12 @@ pub fn plan_prose_file(
     };
     let result = inject(false);
     let mut plan = ProsePlan {
-        warnings: omission_warnings(&config, lang),
+        // A workspace leaves the repo-level advisories to the root run.
+        warnings: if options.is_workspace {
+            Vec::new()
+        } else {
+            omission_warnings(&config, lang)
+        },
         first_render,
         ..ProsePlan::default()
     };

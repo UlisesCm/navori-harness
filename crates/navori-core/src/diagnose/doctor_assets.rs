@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use regex::Regex;
 
-use crate::collate::{compare_ascii, default_locale_modeled};
+use crate::collate::sort_by_locale;
 use crate::config::Config;
 use crate::diagnose::health::{collect_marker_files, configured_engines, list_markers, read_text};
 use crate::integrity::is_js_whitespace;
@@ -22,7 +22,6 @@ use crate::markers::{
     CommentStyle, compute_managed_hash, extract_managed_content, locate_managed_blocks,
 };
 use crate::process::{Env, ProcessRunner, Request};
-use crate::render::claude_md::has_monorepo_workspaces;
 use crate::render::collect::DiskView;
 use crate::render::context::Lang;
 use crate::render::doc_budget::{CEILINGS, COMPUTED, count_words};
@@ -31,6 +30,7 @@ use crate::render::ignore_files::{
     GITIGNORE_MANAGED_ID, PRETTIERIGNORE_MANAGED_ID, gitignore_body, plan_prettierignore,
 };
 use crate::render::interpolate::placeholder_fallback;
+use crate::render::monorepo::{enabled_workspaces, workspace_harness};
 use crate::render::nested_gitignore::{EPHEMERAL_HARNESS_PATHS, NESTED_GITIGNORE_MANAGED_ID};
 pub use crate::workspace::patterns::Unmodeled;
 
@@ -96,13 +96,14 @@ fn js_sort(items: &mut [String]) {
     items.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
 }
 
-/// `items.sort((a, b) => key(a).localeCompare(key(b)))`; [`Unmodeled`] when the locale or a key
-/// falls outside what [`compare_ascii`] reproduces.
+/// `items.sort((a, b) => key(a).localeCompare(key(b)))`: exact for ASCII under a modeled locale,
+/// the approximation of ICU root otherwise (see [`sort_by_locale`]).
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "keeps the call sites of the former fallible sort unchanged"
+)]
 fn locale_sort<T>(items: &mut [T], key: impl Fn(&T) -> &str, env: &Env) -> Result<(), Unmodeled> {
-    if !default_locale_modeled(env) || items.iter().any(|i| compare_ascii(key(i), "").is_none()) {
-        return Err(Unmodeled);
-    }
-    items.sort_by(|a, b| compare_ascii(key(a), key(b)).unwrap_or(std::cmp::Ordering::Equal));
+    sort_by_locale(items, key, env);
     Ok(())
 }
 
@@ -152,12 +153,16 @@ fn parse_json_file(path: &Path) -> Result<Option<JsValue>, Unmodeled> {
     let Some(text) = read_text(path)? else {
         return Ok(None);
     };
-    // A BOM and blank text are never valid JSON; anything else the parser declines is ambiguous
-    // between "JS throws" and "JS accepts something not modelled".
+    // A BOM and blank text are never valid JSON; text outside the JSON grammar is the TS catch.
+    // Only what `JSON.parse` may accept but the parser cannot model stays unmodeled.
     if text.starts_with('\u{feff}') || js_trim(&text).is_empty() {
         return Ok(None);
     }
-    js_json::parse(&text).map(Some).ok_or(Unmodeled)
+    match js_json::parse_checked(&text) {
+        Ok(value) => Ok(Some(value)),
+        Err(js_json::ParseFailure::Invalid(_)) => Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => Err(Unmodeled),
+    }
 }
 
 /// `Object.prototype`'s own property names: `key in {}` is true for each of them.
@@ -1286,12 +1291,22 @@ pub fn scan_nested_worktrees(cwd: &Path) -> Result<Option<NestedWorktreeConflict
 // scanStaleHarness (lib/diagnose/stale-harness.ts:157)
 // ---------------------------------------------------------------------------------------------
 
-/// `StaleHarness`. Only `undeclared-workspace` is produced natively: the trimmed-workspace
-/// leftovers need enabled monorepo workspaces, which are [`Unmodeled`].
+/// Why no render reaches a frozen directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleReason {
+    /// A `.claude/` in a subdirectory the config does not declare as a workspace.
+    UndeclaredWorkspace,
+    /// What the workspace harness mode no longer writes inside a declared workspace.
+    TrimmedWorkspace,
+}
+
+/// `StaleHarness`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaleHarness {
     /// Repo-relative path of the frozen directory.
     pub path: String,
+    /// Why no render reaches it.
+    pub reason: StaleReason,
     /// Oldest navori version stamped inside.
     pub frozen_at: Option<String>,
     /// How many files sit there.
@@ -1421,11 +1436,32 @@ fn find_nested_claude_dirs(
     Ok(())
 }
 
-/// `scanStaleHarness(cwd, config)`: `.claude/` directories below the root no render reaches,
-/// sorted by path.
+/// `join(base, tail)` for a relative `base` of non-empty segments and a plain `tail`: `.` is
+/// dropped and `..` removes the last segment (kept when none is left), as Node normalizes.
+fn js_join_rel(base: &str, tail: &str) -> String {
+    let mut parts: Vec<&str> = Vec::new();
+    for part in base.split('/').chain(tail.split('/')) {
+        match part {
+            "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.is_empty() {
+        ".".to_owned()
+    } else {
+        parts.join("/")
+    }
+}
+
+/// `scanStaleHarness(cwd, config)`: `.claude/` directories below the root no render reaches, and
+/// what a declared workspace's harness mode no longer writes, sorted by path.
 ///
 /// # Errors
-/// Enabled monorepo workspaces, a non-UTF-8 name, or a path `localeCompare` is not modelled for.
+/// A workspace path the port does not model, a non-UTF-8 name, or a path `localeCompare` is not
+/// modelled for.
 pub fn scan_stale_harness(
     cwd: &Path,
     config: &Config,
@@ -1435,22 +1471,76 @@ pub fn scan_stale_harness(
     if truthy(monorepo) && !truthy(monorepo.and_then(|m| get(m, "enabled"))) {
         return Ok(Vec::new());
     }
-    if has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
+    let workspaces = enabled_workspaces(&config.data);
+    // `join(ws.path, ".claude")` normalizes lexically; only a relative path with plain segments
+    // (and `.`/`..`, which `js_join_rel` folds) is modelled.
+    for workspace in &workspaces {
+        let plain = !workspace.path.is_empty()
+            && !workspace.path.contains('\\')
+            && !workspace.path.ends_with('/')
+            && workspace.path.split('/').all(|part| !part.is_empty());
+        if !plain {
+            return Err(Unmodeled);
+        }
     }
+    let declared: Vec<String> = workspaces
+        .iter()
+        .map(|w| js_join_rel(&w.path, ".claude"))
+        .collect();
     let mut nested = Vec::new();
     find_nested_claude_dirs(cwd, "", 0, &mut nested)?;
     let mut out = Vec::new();
     for path in nested {
+        if declared.contains(&path) {
+            continue;
+        }
         let (files, frozen_at) = survey_dir(&cwd.join(&path), 0)?;
         if files == 0 {
             continue;
         }
         out.push(StaleHarness {
             path,
+            reason: StaleReason::UndeclaredWorkspace,
             frozen_at,
             files,
         });
+    }
+    // The trimmed leftovers live inside a declared workspace: under `minimal` only
+    // `.claude/scripts` is never reconciled, under `root` nothing the workspace keeps but its
+    // context file.
+    let mode = workspace_harness(&config.data);
+    let leftovers: Vec<&str> = match mode.as_str() {
+        "root" => {
+            let mut all = vec![".claude"];
+            if configured_engines(&config.data)
+                .ok_or(Unmodeled)?
+                .iter()
+                .any(|e| e == "codex")
+            {
+                all.extend([".codex", ".agents/skills"]);
+            }
+            all
+        }
+        "minimal" => vec![".claude/scripts"],
+        _ => Vec::new(),
+    };
+    for workspace in &workspaces {
+        for leftover in &leftovers {
+            let path = js_join_rel(&workspace.path, leftover);
+            if !cwd.join(&path).exists() {
+                continue;
+            }
+            let (files, frozen_at) = survey_dir(&cwd.join(&path), 0)?;
+            if files == 0 {
+                continue;
+            }
+            out.push(StaleHarness {
+                path,
+                reason: StaleReason::TrimmedWorkspace,
+                frozen_at,
+                files,
+            });
+        }
     }
     locale_sort(&mut out, |h| h.path.as_str(), env)?;
     Ok(out)
@@ -1460,17 +1550,14 @@ pub fn scan_stale_harness(
 // scanWorkspaceFullHarness (commands/doctor.ts:4000)
 // ---------------------------------------------------------------------------------------------
 
-/// `scanWorkspaceFullHarness(config)`: always `None` natively.
-///
-/// # Errors
-/// `workspaceHarness: "full"` with enabled workspaces (their paths are not modelled).
-pub fn scan_workspace_full_harness(config: &Config) -> Result<Option<Vec<String>>, Unmodeled> {
+/// `scanWorkspaceFullHarness(config)`: the enabled workspaces' paths when they keep the full
+/// harness (spec 0043 R11), `None` otherwise.
+#[must_use]
+pub fn scan_workspace_full_harness(config: &Config) -> Option<Vec<String>> {
+    let workspaces = enabled_workspaces(&config.data);
     let mode = get(&config.data, "monorepo").and_then(|m| get(m, "workspaceHarness"));
     let full = matches!(mode, Some(JsValue::String(s)) if s.is("full"));
-    if full && has_monorepo_workspaces(&config.data) {
-        return Err(Unmodeled);
-    }
-    Ok(None)
+    (full && !workspaces.is_empty()).then(|| workspaces.into_iter().map(|w| w.path).collect())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1885,8 +1972,18 @@ fn read_mcp_servers(cwd: &Path) -> Result<Vec<DocBudgetMcpServer>, Unmodeled> {
     if !path.exists() {
         return Ok(Vec::new());
     }
-    let Some(JsValue::Object(parsed)) = parse_json_file(&path)? else {
-        return Ok(Vec::new());
+    // The TS `catch` returns `[]` for text `JSON.parse` rejects; only what Rust cannot classify
+    // delegates (a corrupt `.mcp.json` is a verdict row elsewhere, not a reason to hand over).
+    let parsed = match read_text(&path)? {
+        None => return Ok(Vec::new()),
+        Some(text) if text.starts_with('\u{feff}') || js_trim(&text).is_empty() => {
+            return Ok(Vec::new());
+        }
+        Some(text) => match js_json::parse_checked(&text) {
+            Ok(JsValue::Object(parsed)) => parsed,
+            Ok(_) | Err(js_json::ParseFailure::Invalid(_)) => return Ok(Vec::new()),
+            Err(js_json::ParseFailure::Unmodeled) => return Err(Unmodeled),
+        },
     };
     let Some(JsValue::Object(servers)) = parsed.get("mcpServers") else {
         return Ok(Vec::new());
@@ -2625,11 +2722,13 @@ mod tests {
             [
                 StaleHarness {
                     path: "app/.claude".to_owned(),
+                    reason: StaleReason::UndeclaredWorkspace,
                     frozen_at: None,
                     files: 1
                 },
                 StaleHarness {
                     path: "pkg/b/.claude".to_owned(),
+                    reason: StaleReason::UndeclaredWorkspace,
                     frozen_at: Some("0.9.10".to_owned()),
                     files: 2
                 },
@@ -2637,26 +2736,76 @@ mod tests {
         );
         let disabled = config(r#"{"monorepo":{"enabled":false}}"#);
         assert!(scan_stale_harness(&t.0, &disabled, &no_env())?.is_empty());
-        let workspaces = config(r#"{"monorepo":{"enabled":true,"workspaces":[{"path":"pkg/b"}]}}"#);
+        // A declared workspace's own `.claude` is not stale, and under `minimal` its scripts are.
+        let workspaces =
+            config(r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"b","path":"pkg/b"}]}}"#);
+        t.write("pkg/b/.claude/scripts/check.sh", "x");
+        let found = scan_stale_harness(&t.0, &workspaces, &no_env())?;
         assert_eq!(
-            scan_stale_harness(&t.0, &workspaces, &no_env()),
-            Err(Unmodeled)
+            found
+                .iter()
+                .map(|h| (h.path.as_str(), h.reason))
+                .collect::<Vec<_>>(),
+            [
+                ("app/.claude", StaleReason::UndeclaredWorkspace),
+                ("pkg/b/.claude/scripts", StaleReason::TrimmedWorkspace),
+            ]
         );
+        // `root` trims the whole `.claude`; `full` trims nothing.
+        let root = config(
+            r#"{"monorepo":{"enabled":true,"workspaceHarness":"root","workspaces":[{"name":"b","path":"pkg/b"}]}}"#,
+        );
+        let found = scan_stale_harness(&t.0, &root, &no_env())?;
+        assert!(
+            found
+                .iter()
+                .any(|h| h.path == "pkg/b/.claude" && h.reason == StaleReason::TrimmedWorkspace)
+        );
+        let full = config(
+            r#"{"monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[{"name":"b","path":"pkg/b"}]}}"#,
+        );
+        let found = scan_stale_harness(&t.0, &full, &no_env())?;
+        assert!(
+            found
+                .iter()
+                .all(|h| h.reason == StaleReason::UndeclaredWorkspace)
+        );
+        // `join` folds a leading `.`; an empty segment (a trailing or doubled slash) delegates.
+        let dotted =
+            config(r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"b","path":"./pkg/b"}]}}"#);
+        assert!(scan_stale_harness(&t.0, &dotted, &no_env()).is_ok());
+        assert_eq!(js_join_rel("./pkg/b", ".claude"), "pkg/b/.claude");
+        assert_eq!(js_join_rel("a/..", ".claude"), ".claude");
+        assert_eq!(js_join_rel("../x", ".claude"), "../x/.claude");
+        assert_eq!(js_join_rel(".", ".codex"), ".codex");
+        assert_eq!(
+            js_join_rel("./pkg/b", ".agents/skills"),
+            "pkg/b/.agents/skills"
+        );
+        let odd =
+            config(r#"{"monorepo":{"enabled":true,"workspaces":[{"name":"b","path":"pkg//b"}]}}"#);
+        assert_eq!(scan_stale_harness(&t.0, &odd, &no_env()), Err(Unmodeled));
         Ok(())
     }
 
     // Covers: R76
     #[test]
-    fn workspace_full_harness_is_none_or_delegates() {
-        assert_eq!(scan_workspace_full_harness(&config("{}")), Ok(None));
+    fn workspace_full_harness_names_the_workspaces_only_under_full() {
+        assert_eq!(scan_workspace_full_harness(&config("{}")), None);
         let minimal = config(
-            r#"{"monorepo":{"enabled":true,"workspaceHarness":"minimal","workspaces":[{"path":"a"}]}}"#,
+            r#"{"monorepo":{"enabled":true,"workspaceHarness":"minimal","workspaces":[{"name":"a","path":"a"}]}}"#,
         );
-        assert_eq!(scan_workspace_full_harness(&minimal), Ok(None));
+        assert_eq!(scan_workspace_full_harness(&minimal), None);
         let full = config(
-            r#"{"monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[{"path":"a"}]}}"#,
+            r#"{"monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[{"name":"a","path":"a"}]}}"#,
         );
-        assert_eq!(scan_workspace_full_harness(&full), Err(Unmodeled));
+        assert_eq!(
+            scan_workspace_full_harness(&full),
+            Some(vec!["a".to_owned()])
+        );
+        let empty =
+            config(r#"{"monorepo":{"enabled":true,"workspaceHarness":"full","workspaces":[]}}"#);
+        assert_eq!(scan_workspace_full_harness(&empty), None);
     }
 
     // Covers: R73
@@ -2914,5 +3063,18 @@ mod tests {
         let report = scan_git_hygiene(&t.0, &sdd_off, &git, &no_env())?.ok_or(Unmodeled)?;
         assert_eq!(report.specs_ignored, None);
         Ok(())
+    }
+
+    // Divergence: scan-locale-collation
+    #[test]
+    fn locale_sort_orders_non_ascii_keys_and_unmodeled_locales() {
+        let keys = |env: &[(std::ffi::OsString, std::ffi::OsString)]| {
+            let mut items = vec!["zeta", "ñandú", "alpha"];
+            assert_eq!(locale_sort(&mut items, |s| s, env), Ok(()));
+            items
+        };
+        assert_eq!(keys(&[]), ["alpha", "ñandú", "zeta"]);
+        let danish = vec![("LANG".into(), "da_DK.UTF-8".into())];
+        assert_eq!(keys(&danish), ["alpha", "ñandú", "zeta"]);
     }
 }

@@ -1806,7 +1806,6 @@ fn panic_in_the_lane_is_unverified_and_silent() -> TestResult {
                     verdict: Verdict::Block,
                     stdout: Vec::new(),
                     stderr: stderr(code).as_bytes().to_vec(),
-                    audit: None,
                 })
             },
         );
@@ -2007,15 +2006,13 @@ struct Seen {
 }
 
 impl Seen {
-    fn block(&self) -> Option<(&str, String)> {
+    /// The stderr of a PII-egress block, `None` for any other answer.
+    fn block(&self) -> Option<String> {
         let evaluation = self.result.as_ref().ok()?;
-        let label = evaluation.audit.as_ref()?;
-        (evaluation.verdict == Verdict::Block).then(|| {
-            (
-                label.reason.as_str(),
-                String::from_utf8_lossy(&evaluation.stderr).into_owned(),
-            )
-        })
+        let stderr = String::from_utf8_lossy(&evaluation.stderr).into_owned();
+        (evaluation.verdict == Verdict::Block
+            && stderr.starts_with("[navori] BLOCKED by pii-egress-guard:"))
+        .then_some(stderr)
     }
 }
 
@@ -2051,10 +2048,6 @@ fn wired(
     if let Ok(evaluation) = &result {
         shown.extend(&evaluation.stdout);
         shown.extend(&evaluation.stderr);
-        if let Some(label) = &evaluation.audit {
-            shown.extend(label.reason.bytes());
-            shown.extend(label.verdict.bytes());
-        }
     }
     Ok(Seen { result, shown })
 }
@@ -2079,10 +2072,7 @@ fn the_wired_lane_never_echoes_an_identifier_or_the_environment() -> TestResult 
                 &env,
                 Path::new("/usr/bin/grep"),
             )?;
-            blocks += usize::from(
-                seen.block()
-                    .is_some_and(|(reason, _)| reason == "pii-egress"),
-            );
+            blocks += usize::from(seen.block().is_some());
             assert!(
                 !contains_ci(&seen.shown, b"tok-distinct-0123456789-env"),
                 "the environment reaches a message ({})",
@@ -2103,7 +2093,7 @@ fn the_wired_lane_never_echoes_an_identifier_or_the_environment() -> TestResult 
     Ok(())
 }
 
-/// The wired verdict must be the partials': stderr, exit 2 and the audit reason.
+/// The wired verdict must be the partials': stderr and exit 2.
 fn assert_blocks_as_the_shell(seen: &Seen, code: Code, shell: &(String, u8)) -> TestResult {
     let (message, status) = expected(code);
     assert_eq!(
@@ -2111,8 +2101,8 @@ fn assert_blocks_as_the_shell(seen: &Seen, code: Code, shell: &(String, u8)) -> 
         (&shell.0, shell.1),
         "the shell disagrees"
     );
-    let (reason, native) = seen.block().ok_or("the lane must block")?;
-    assert_eq!((reason, &native), ("pii-egress", &message));
+    let native = seen.block().ok_or("the lane must block")?;
+    assert_eq!(native, message);
     assert!(seen.result.as_ref().is_ok_and(|e| e.stdout.is_empty()));
     Ok(())
 }

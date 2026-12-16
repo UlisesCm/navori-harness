@@ -101,6 +101,28 @@ pub fn utf16_prefix(text: &str, limit: usize) -> Option<&str> {
     Some(text)
 }
 
+/// [`utf16_prefix`] that keeps what a cut through a surrogate pair prints: JS keeps the lone high
+/// surrogate, which a UTF-8 stream writes as U+FFFD. The flag says the cut split a pair.
+#[must_use]
+pub fn utf16_prefix_lossy(text: &str, limit: usize) -> (String, bool) {
+    match utf16_prefix(text, limit) {
+        Some(prefix) => (prefix.to_owned(), false),
+        None => {
+            let mut units = 0;
+            let mut out = String::new();
+            for ch in text.chars() {
+                if units + ch.len_utf16() > limit {
+                    break;
+                }
+                units += ch.len_utf16();
+                out.push(ch);
+            }
+            out.push('\u{fffd}');
+            (out, true)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +146,10 @@ mod tests {
         assert_eq!(utf16_prefix("ab😀", 4), Some("ab😀"));
         assert_eq!(utf16_prefix("ab😀c", 2), Some("ab"));
         assert_eq!(utf16_prefix("ab", 60), Some("ab"));
+        assert_eq!(
+            utf16_prefix_lossy("ab😀", 3),
+            ("ab\u{fffd}".to_owned(), true)
+        );
+        assert_eq!(utf16_prefix_lossy("ab😀", 4), ("ab😀".to_owned(), false));
     }
 }

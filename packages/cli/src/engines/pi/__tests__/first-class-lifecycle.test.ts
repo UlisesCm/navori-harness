@@ -5,6 +5,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -17,9 +18,11 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+
+/** The extension navori-rust renders for a Pi-only project. */
+const PI_EXTENSION_SOURCE = renderedPiExtension();
 
 interface Child extends EventEmitter {
   pid: number | undefined;
@@ -125,13 +128,12 @@ function dirCwd(): string {
   return cwdForRun;
 }
 function freshProject(): void {
-  cwdForRun = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-"));
+  cwdForRun = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-")));
   dirs.push(cwdForRun);
-  renderPiEngine(
+  renderInto(
     cwdForRun,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-lifecycle",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },
@@ -340,16 +342,15 @@ const git = (cwd: string, ...args: string[]): string =>
 
 /** A rendered Pi project that is also a committed git repo with an origin, so worktrees can have upstreams. */
 function gitProject(verifyOnStop = false): { cwd: string; origin: string } {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-git-"));
-  const origin = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-origin-"));
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-git-")));
+  const origin = realpathSync(mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-origin-")));
   dirs.push(cwd, origin);
   git(origin, "init", "--bare", "-b", "main");
   git(cwd, "init", "-b", "main");
-  renderPiEngine(
+  renderInto(
     cwd,
-    NavoriConfigSchema.parse({
+    minimalConfig({
       name: "pi-lifecycle",
-      preset: "custom",
       engines: ["pi"],
       branchBase: "main",
       qualityGate: { fast: "bun test", full: "bun test" },
@@ -439,7 +440,7 @@ describe("Pi session close and settle reminder", () => {
     expect([safe, unpublished, ignored].every((dir) => existsSync(dir))).toBe(true);
     expect(readFileSync(recorded, "utf8")).toBe("");
 
-    // The parent's quit reclaims only the clean, pushed, merged worktree and seals the audit log.
+    // The parent's quit reclaims only the clean, pushed, merged worktree.
     await loadReal(env).get("session_shutdown")!(
       { type: "session_shutdown", reason: "quit" },
       lifecycleCtx(cwd),
@@ -447,30 +448,6 @@ describe("Pi session close and settle reminder", () => {
     expect(existsSync(safe)).toBe(false);
     expect(existsSync(unpublished)).toBe(true);
     expect(existsSync(join(ignored, ".navori/state/handoffs/impl_x.json"))).toBe(true);
-    const sealed = readFileSync(recorded, "utf8");
-    expect(sealed).toContain("--host pi");
-    expect(sealed).toContain('"event":"session-end"');
-    expect(sealed).toContain('"reason":"prompt_input_exit"');
-  });
-
-  // Divergence: pi-extension-hardening (close order)
-  it("shutdown seals the audit log before reclaiming worktrees", async () => {
-    const { cwd } = gitProject();
-    addWorktree(cwd, "safe", true);
-    const auditsRoot = mkdtempSync(join(tmpdir(), "navori-pi-lifecycle-audits-"));
-    dirs.push(auditsRoot);
-    const order = join(auditsRoot, "order.txt");
-    writeFileSync(order, "");
-    writeFileSync(join(cwd, ".pi/navori/hooks/audit-mode-close.sh"), `echo audit >> '${order}'\n`);
-    writeFileSync(
-      join(cwd, ".pi/navori/hooks/worktree-reclaim.sh"),
-      `echo reclaim >> '${order}'\n`,
-    );
-    await loadReal({ NAVORI_AUDITS_ROOT: auditsRoot }).get("session_shutdown")!(
-      { type: "session_shutdown", reason: "quit" },
-      lifecycleCtx(cwd),
-    );
-    expect(readFileSync(order, "utf8").trim().split("\n")).toEqual(["audit", "reclaim"]);
   });
 
   // Covers: R10
@@ -484,7 +461,7 @@ describe("Pi session close and settle reminder", () => {
       ),
     ).resolves.toBeUndefined();
     // A broken script and an unreadable manifest are swallowed too.
-    writeFileSync(join(cwd, ".pi/navori/hooks/audit-mode-close.sh"), "exit 1\n");
+    writeFileSync(join(cwd, ".pi/navori/hooks/worktree-reclaim.sh"), "exit 1\n");
     await expect(
       loadReal().get("session_shutdown")!(
         { type: "session_shutdown", reason: "quit" },

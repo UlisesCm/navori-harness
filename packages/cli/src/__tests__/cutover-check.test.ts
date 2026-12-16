@@ -67,6 +67,9 @@ interface PostCutover {
   postCutoverHost: (env: Record<string, string | undefined>) => "ci" | "reference";
   stepInvocations: (step: { args: string[]; sharded?: boolean }, shards: number) => string[][];
   TS_ORACLE_CRATE: string;
+  cargoTestArgs: (env: Record<string, string | undefined>) => string[];
+  SKIP_CARGO_TEST_ENV: string;
+  runSteps: (env: Record<string, string | undefined>) => PostCutover["STEPS"];
   ORACLE_SHARDS: number;
   ORACLE_MAX_SHARDS: number;
   postCutoverOk: (
@@ -78,6 +81,7 @@ interface PostCutover {
 }
 interface Areas {
   PERMANENT_DELEGATION: Delegation[];
+  RETIRED_COMMANDS: Delegation[];
   permanentlyDelegated: (path: string[], flag?: string, list?: Delegation[]) => boolean;
   validateDelegation: (list: Delegation[]) => void;
   PERMANENT_SHELL_HOOKS: ShellHook[];
@@ -94,6 +98,7 @@ const load = async <T>(name: string): Promise<T> =>
 const cutover = await load<Cutover>("cutover-check.mjs");
 const post = await load<PostCutover>("post-cutover-check.mjs");
 const areas = await load<Areas>("rust-areas.mjs");
+const frozen = await load<{ frozenRoot: () => string }>("frozen-ts.mjs");
 
 /** A cutover-ready input: everything declared, active, measured and within budget. */
 const ready = (): Input => ({
@@ -120,6 +125,25 @@ const ready = (): Input => ({
   versionMs: 3,
   postCutover: { ok: true, seconds: 200 },
 });
+
+const MASTER_RETIRED = [
+  "mode",
+  "ux",
+  "advance",
+  "part",
+  "close",
+  "delivery-slice",
+  "delivery-baseline",
+  "delivery-queue",
+  "delivery-revoke",
+  "delivery-criterion",
+  "delivery-review",
+  "delivery-present",
+  "delivery-decision",
+  "delivery-publication",
+  "delivery-check",
+  "template",
+];
 
 describe("cutover-check (spec 0062 T8)", () => {
   // Covers: R20
@@ -218,13 +242,13 @@ describe("cutover-check (spec 0062 T8)", () => {
     for (const path of ["sync", "remove"]) {
       const entry = manifest.commands.find((c) => c.path.join(" ") === path);
       expect(entry?.requires).toBeUndefined();
-      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      expect(areas.RETIRED_COMMANDS.some((e) => e.path.join(" ") === path)).toBe(false);
     }
     const sync = manifest.commands.find((c) => c.path.join(" ") === "sync");
-    expect(sync?.flags).toContain("interactive");
-    // --workspace is still debt: transitional, not permanent
+    expect(sync?.flags).toEqual(expect.arrayContaining(["interactive", "workspace"]));
+    // --workspace is native since 0078 E2: sync owes nothing to the TS.
     const debt = areas.TRANSITIONAL_DELEGATION.commands.find((c) => c.path.join(" ") === "sync");
-    expect(debt?.flags).toEqual(["workspace"]);
+    expect(debt).toBeUndefined();
   });
 
   // Covers: R20 (enmienda: hooks shell permanentes)
@@ -245,8 +269,6 @@ describe("cutover-check (spec 0062 T8)", () => {
     // kept in shell for good by the cutover's point 9 and the two deferred past 0.13 (#1701),
     // every one a real core hook with a reason.
     expect(areas.PERMANENT_SHELL_HOOKS.map((e) => e.hook).sort()).toEqual([
-      "audit-mode-close",
-      "audit-mode-trigger",
       "bash-outcome-watch",
       "critical-paths-guard",
       "engram-write-guard",
@@ -292,7 +314,7 @@ describe("cutover-check (spec 0062 T8)", () => {
       "the last bench:hooks --impl rust is not comparable",
       "pi/?/role-guard p95 6.000 ms > 5 ms",
       "navori-rust --version 11.0 ms > 10 ms",
-      "check:post-cutover took 1301 s > 1300 s",
+      "check:post-cutover took 1901 s > 1900 s",
     ]);
     const red = ready();
     red.postCutover = { ok: false, seconds: 10 };
@@ -424,19 +446,19 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R18
-  it("R18 vale 400 s en la máquina de referencia y 1300 s en CI, según el host del registro", () => {
+  it("R18 vale 400 s en la máquina de referencia y 1900 s en CI, según el host del registro", () => {
     expect(cutover.POST_CUTOVER_BUDGET_S).toBe(400);
-    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(1300);
-    expect(cutover.postCutoverBudget("ci")).toBe(1300);
+    expect(cutover.POST_CUTOVER_CI_BUDGET_S).toBe(1900);
+    expect(cutover.postCutoverBudget("ci")).toBe(1900);
     expect(cutover.postCutoverBudget("reference")).toBe(400);
     // a record without a host predates the field: the reference budget applies
     expect(cutover.postCutoverBudget(undefined)).toBe(400);
     const ci = ready();
-    ci.postCutover = { ok: true, seconds: 1299, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1899, host: "ci" };
     expect(cutover.cutoverFindings(ci)).toEqual([]);
-    ci.postCutover = { ok: true, seconds: 1301, host: "ci" };
+    ci.postCutover = { ok: true, seconds: 1901, host: "ci" };
     expect(cutover.cutoverFindings(ci).map((f) => f.detail)).toEqual([
-      "check:post-cutover took 1301 s > 1300 s",
+      "check:post-cutover took 1901 s > 1900 s",
     ]);
     const local = ready();
     // off CI the budget only warns (#1920): a green local run over 400 s is no finding
@@ -511,41 +533,74 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("la lista de delegación permanente declara master y los grupos congelados de E3 como subárboles, doctor --json por bandera, y cada entrada lleva motivo", () => {
-    for (const entry of areas.PERMANENT_DELEGATION) expect(entry.reason.trim()).not.toBe("");
-    expect(areas.PERMANENT_DELEGATION.map((e) => e.path.join(" "))).toEqual([
-      "master",
-      "codex",
-      "workspace",
+  it("la lista de delegación permanente declara los subcomandos v1 de master y los grupos congelados de E3 como subárboles, master check por bandera, y cada entrada lleva motivo", () => {
+    for (const entry of areas.RETIRED_COMMANDS) expect(entry.reason.trim()).not.toBe("");
+    expect(areas.RETIRED_COMMANDS.map((e) => e.path.join(" "))).toEqual([
+      ...MASTER_RETIRED.map((name) => `master ${name}`),
+      "master check",
+      "codex evaluation",
+      "codex profile",
+      "codex integration",
+      "workspace rename",
+      "workspace set-default",
+      "workspace show",
+      "workspace delete",
       "ticket",
+      "audit",
       "registry",
-      "doctor",
+      "tools rust-shadow",
     ]);
-    for (const entry of areas.PERMANENT_DELEGATION.slice(0, 5)) expect(entry.subtree).toBe(true);
-    expect(areas.PERMANENT_DELEGATION[5]?.flags).toEqual(["json"]);
-    expect(() => areas.validateDelegation(areas.PERMANENT_DELEGATION)).not.toThrow();
+    const byFlag = ["master check"];
+    for (const entry of areas.RETIRED_COMMANDS.filter((e) => !byFlag.includes(e.path.join(" "))))
+      expect(entry.subtree).toBe(true);
+    expect(areas.RETIRED_COMMANDS.find((e) => e.path.join(" ") === "master check")?.flags).toEqual([
+      "stage",
+      "part",
+      "fit",
+      "json",
+    ]);
+    expect(() => areas.validateDelegation(areas.RETIRED_COMMANDS)).not.toThrow();
     // the real list covers those groups and any subcommand of them, and nothing else
     expect(areas.permanentlyDelegated(["registry", "ls"])).toBe(true);
-    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(true);
+    expect(areas.permanentlyDelegated(["codex", "profile"], "yes")).toBe(true);
+    // codex trust, approval and the group itself are ported: only the three retired leaves are listed
+    expect(areas.permanentlyDelegated(["codex", "trust"], "yes")).toBe(false);
+    expect(areas.permanentlyDelegated(["codex"])).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"])).toBe(false);
-    expect(areas.permanentlyDelegated(["master"])).toBe(true);
+    // master is native: only its retired v1 subcommands are listed, the group and its six leaves are ported
+    expect(areas.permanentlyDelegated(["master"])).toBe(false);
+    expect(areas.permanentlyDelegated(["master", "status"])).toBe(false);
     expect(areas.permanentlyDelegated(["master", "close"])).toBe(true);
-    expect(areas.permanentlyDelegated(["master", "inventado"])).toBe(true);
+    expect(areas.permanentlyDelegated(["master", "delivery-queue"])).toBe(true);
+    expect(areas.permanentlyDelegated(["master", "template"])).toBe(true);
     expect(areas.permanentlyDelegated(["masterx"])).toBe(false);
     expect(areas.permanentlyDelegated(["plan", "master"])).toBe(false);
-    expect(areas.permanentlyDelegated(["audit"])).toBe(false);
-    // doctor delega solo --json: el comando y sus demás banderas siguen contando
-    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(true);
+    // audit is retired: the binary answers it (exit 1) before the manifest, so it needs no native port
+    expect(areas.permanentlyDelegated(["audit"])).toBe(true);
+    // workspace, ticket and registry are retired the same way; the five ported workspace leaves are not
+    expect(areas.permanentlyDelegated(["workspace", "rename"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "show"])).toBe(true);
+    expect(areas.permanentlyDelegated(["workspace", "link"])).toBe(false);
+    expect(areas.permanentlyDelegated(["workspace"])).toBe(false);
+    expect(areas.permanentlyDelegated(["ticket", "new"])).toBe(true);
+    // doctor --json es nativo: ni el comando ni ninguna de sus banderas siguen delegados
+    expect(areas.permanentlyDelegated(["doctor"], "json")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor"], "strict")).toBe(false);
     expect(areas.permanentlyDelegated(["doctor", "fix"], "json")).toBe(false);
   });
 
+  // Covers: R20
+  it("ningún comando delega en el TS: las listas permanente y transitoria de comandos están vacías", () => {
+    expect(areas.PERMANENT_DELEGATION).toEqual([]);
+    expect(areas.TRANSITIONAL_DELEGATION.commands).toEqual([]);
+  });
+
   // Covers: R20 (T24)
   it("ningún prompt queda delegado en tiempo de ejecución: restore, remove y sync ya preguntan nativo (0067)", () => {
-    expect(areas.PERMANENT_DELEGATION.some((e) => e.unless !== undefined)).toBe(false);
+    expect(areas.RETIRED_COMMANDS.some((e) => e.unless !== undefined)).toBe(false);
     // backup restore, migrations restore, remove and sync left the list: neither delegated nor `unless`
     for (const path of ["backup restore", "migrations restore", "remove", "sync"]) {
-      expect(areas.PERMANENT_DELEGATION.some((e) => e.path.join(" ") === path)).toBe(false);
+      expect(areas.RETIRED_COMMANDS.some((e) => e.path.join(" ") === path)).toBe(false);
       for (const flag of [undefined, "yes", "cwd"]) {
         expect(areas.permanentlyDelegated(path.split(" "), flag)).toBe(false);
       }
@@ -559,15 +614,15 @@ describe("cutover-check (spec 0062 T8)", () => {
   });
 
   // Covers: R20
-  it("un doctor portado sin --json no deja esa bandera pendiente, y las demás sí", () => {
+  it("un doctor portado con --json no deja bandera pendiente, y una sin portar sí", () => {
     const input = ready();
     delete input.delegation;
-    input.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    input.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     input.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     expect(cutover.cutoverFindings(input)).toEqual([]);
     const extra = ready();
     delete extra.delegation;
-    extra.manifest.commands.push({ path: ["doctor"], flags: ["strict"] });
+    extra.manifest.commands.push({ path: ["doctor"], flags: ["json", "strict"] });
     extra.commands.push({ path: ["doctor"], flags: ["json", "strict", "fix"] });
     expect(cutover.cutoverFindings(extra)).toEqual([{ check: "flag", detail: "doctor --fix" }]);
   });
@@ -604,7 +659,7 @@ describe("cutover-check (spec 0062 T8)", () => {
     const input = ready();
     delete input.delegation;
     input.history.push({ date: "2026-11-10", op: "unport", id: "master close" });
-    input.history.push({ date: "2026-11-10", op: "unport", id: "master" });
+    input.history.push({ date: "2026-11-10", op: "unport", id: "master delivery-queue" });
     expect(cutover.cutoverFindings(input)).toEqual([]);
     // a command outside the subtree still blocks
     input.history.push({ date: "2026-11-10", op: "unport", id: "masterx" });
@@ -664,7 +719,10 @@ describe("cutover-check (spec 0062 T8)", () => {
     for (const entry of [...list.commands, ...list.hooks]) expect(entry.reason.trim()).not.toBe("");
     expect(list.hooks.map((h) => h.hook).sort()).toEqual(["autonomy-guard"]);
     expect(() =>
-      areas.validateTransitional({ commands: [{ path: ["master"], reason: "r" }], hooks: [] }),
+      areas.validateTransitional({
+        commands: [{ path: ["master", "close"], reason: "r" }],
+        hooks: [],
+      }),
     ).toThrow(/repeats PERMANENT_DELEGATION/);
     expect(() =>
       areas.validateTransitional({ commands: [], hooks: [{ hook: "routing-watch", reason: "r" }] }),
@@ -676,7 +734,12 @@ describe("cutover-check (spec 0062 T8)", () => {
 
   // Covers: R20, R24
   it("el árbol de corte delega solo la lista permanente y no conserva la suite TS", async () => {
-    const { main } = await import("../cli.ts");
+    // The command tree of the frozen TS (target/frozen-ts), not the working tree's cli.ts.
+    const { main } = (await import(
+      /* @vite-ignore */ pathToFileURL(
+        join(frozen.frozenRoot(), "packages", "cli", "src", "cli.ts"),
+      ).href
+    )) as { main: unknown };
     const manifest = JSON.parse(
       readFileSync(join(root, "crates", "ported.json"), "utf8"),
     ) as Input["manifest"];
@@ -717,12 +780,38 @@ describe("cutover-check (spec 0062 T8)", () => {
       expect(text).not.toMatch(/test:coverage/);
     }
 
-    // (c) The required `checks` job runs the Rust gate (C1) and none of the TS-only gates (C3).
-    const checks = /\n {2}checks:\n((?:(?: {3,}.*)?\n)+)/.exec(ci)?.[1] ?? "";
-    expect(checks).toContain("run: bun run check:post-cutover");
-    expect(checks).toContain("run: bun run check:tests-preserved");
-    expect(checks).not.toMatch(/check:size|typecheck|\bbun run --filter navori lint/);
+    // (c) The required `checks` runs the Rust gate (C1) and none of the TS-only gates (C3). It
+    // aggregates `gate` (the post-cutover gate minus cargo test, and the cheap checks) and
+    // `rust-tests` (the cargo tests, in nextest partitions), failing unless both succeeded.
+    const jobText = (name: string): string =>
+      new RegExp(`\\n {2}${name}:\\n((?:(?: {3,}.*)?\\n)+)`).exec(ci)?.[1] ?? ""; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `name` is a literal CI job name written in this test
+    const checks = jobText("checks");
+    const gate = jobText("gate");
+    const rustTests = jobText("rust-tests");
+    expect(checks).toMatch(/^ {4}if: always\(\)$/m);
+    expect(checks).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    expect(checks).toContain('[ "$result" = success ] || exit 1');
+    expect(gate).toContain("run: bun run check:post-cutover");
+    expect(gate).toContain("run: bun run check:tests-preserved");
+    for (const job of [checks, gate, rustTests])
+      expect(job).not.toMatch(/check:size|typecheck|\bbun run --filter navori lint/);
     const cargoTest = post.STEPS.find((s) => s.name === "cargo test");
     expect(cargoTest?.args).toEqual(expect.arrayContaining(["test", "--workspace", "--locked"]));
+    // CI runs the same scope under nextest, split across the `rust-tests` partitions, and `gate`
+    // leaves the cargo test step out of its post-cutover run; locally nothing is skipped.
+    const nextest = post.cargoTestArgs({ NAVORI_NEXTEST: "1" });
+    expect(nextest).toEqual(["nextest", "run", ...post.cargoTestArgs({}).slice(1)]);
+    expect(rustTests).toContain(
+      `run: cargo ${nextest.join(" ")} --partition hash:\${{ matrix.partition }}/3`,
+    );
+    expect(rustTests).toContain("partition: [1, 2, 3]");
+    expect(gate).toMatch(
+      /NAVORI_POST_CUTOVER_SKIP_CARGO_TEST: "1"\n\s+run: bun run check:post-cutover/,
+    );
+    expect(post.SKIP_CARGO_TEST_ENV).toBe("NAVORI_POST_CUTOVER_SKIP_CARGO_TEST");
+    expect(post.runSteps({})).toBe(post.STEPS);
+    expect(post.runSteps({ NAVORI_POST_CUTOVER_SKIP_CARGO_TEST: "1" }).map((s) => s.name)).toEqual(
+      post.STEPS.map((s) => s.name).filter((name) => name !== "cargo test"),
+    );
   });
 });

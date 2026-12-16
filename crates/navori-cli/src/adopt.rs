@@ -1,25 +1,28 @@
 //! `navori adopt <path>` (spec 0058 T26): preview by default, `--apply` writes after a backup.
 //!
 //! Native inside the manifest entry's flags (`apply`, `cwd`) with exactly one positional, a
-//! config `readConfig` accepts (or none), a usable backup root and a colorless stdout; anything
-//! else is handed to the TS before any output or effect.
+//! config `readConfig` accepts (or none) and a usable backup root; anything else is handed to the
+//! TS before any output or effect. The output is plain text with the clack glyph painted on a
+//! terminal (`TERM=linux` draws the ASCII guides); `FORCE_COLOR`, `CI` and a terminal never route.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
-use std::io::{IsTerminal, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::adopt::{AdoptPlan, apply_adoption, plan_adoption};
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::adopt::{AdoptPlan, Adoption, apply_adoption, plan_adoption};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord, record_harness_version};
-use navori_core::fs::{RealFs, write_file_atomic};
+use navori_core::fs::write_file_atomic;
 use navori_core::i18n;
 use navori_core::manifest::Command;
 use navori_core::render::context::Lang;
 use navori_core::render::report::Clack;
 
-use crate::render::{colorless, resolve};
+use crate::clack::paint_native;
+use crate::render::resolve;
 use crate::{NativeCall, Outcome};
 
 /// The arguments of a native `adopt`.
@@ -98,30 +101,24 @@ fn read_config(cwd: &Path) -> Result<Option<Config>, ()> {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let Some(args) = parse_args(call.args, call.entry, &base) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
-    if !colorless(
-        |name| std::env::var_os(name),
-        std::io::stdout().is_terminal(),
-    ) {
-        return Outcome::Delegate;
-    }
     let Some(cwd_text) = args.cwd.to_str() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let Ok(config) = read_config(&args.cwd) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let lang = config.as_ref().map_or(Lang::Es, Config::lang);
     let Ok(plan) = plan_adoption(cwd_text, &args.path, navori_core::STAMP_VERSION) else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     };
     let root = backup_root();
     if args.apply && matches!(plan, AdoptPlan::Adopt { .. }) && root.is_err() {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Adopt);
     }
 
     let mut stderr: String = config
@@ -154,21 +151,31 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
             marker_id,
             content,
         } => {
-            let mut fs = RealFs::default();
             let mut backups = BackupStore::new(root, std::process::id());
+            let (mut fs, mut store_fs) = match repo_and_store_fs(&args.cwd, &backups) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = std::io::stdout().write_all(paint_native(&out).as_bytes());
+                    let _ = writeln!(std::io::stderr(), "{stderr}{}", error.message);
+                    return Outcome::Exit(ExitCode::FAILURE);
+                }
+            };
             let now = local_now();
             let backup = match apply_adoption(
                 &mut fs,
+                &mut store_fs,
                 &mut backups,
                 &args.cwd,
-                &path,
-                &rel_path,
-                &content,
+                Adoption {
+                    path: &path,
+                    rel_path: &rel_path,
+                    content: &content,
+                },
                 &now,
             ) {
                 Ok(backup) => backup,
                 Err(error) => {
-                    let _ = std::io::stdout().write_all(out.as_bytes());
+                    let _ = std::io::stdout().write_all(paint_native(&out).as_bytes());
                     let _ = writeln!(std::io::stderr(), "{stderr}{}", error.message);
                     return Outcome::Exit(ExitCode::FAILURE);
                 }
@@ -183,7 +190,7 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
                 match &record {
                     HarnessRecord::Recorded(text) => {
                         if let Err(error) = write_file_atomic(&mut fs, &config_path, text) {
-                            let _ = std::io::stdout().write_all(out.as_bytes());
+                            let _ = std::io::stdout().write_all(paint_native(&out).as_bytes());
                             let _ = writeln!(std::io::stderr(), "{stderr}{}", error.message);
                             return Outcome::Exit(ExitCode::FAILURE);
                         }
@@ -200,6 +207,6 @@ pub fn run(call: &NativeCall<'_>) -> Outcome {
         }
     }
     let _ = std::io::stderr().write_all(stderr.as_bytes());
-    let _ = std::io::stdout().write_all(out.as_bytes());
+    let _ = std::io::stdout().write_all(paint_native(&out).as_bytes());
     Outcome::Exit(code)
 }

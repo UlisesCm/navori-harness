@@ -580,6 +580,15 @@ pub const fn sync_markerless_backup_hint(lang: Lang) -> &'static str {
     }
 }
 
+/// `remove.engramAlwaysOn`.
+#[must_use]
+pub const fn remove_engram_always_on(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "engram es always-on con navori; no se puede quitar.",
+        Lang::En => "engram is always-on with navori; it can't be removed.",
+    }
+}
+
 /// `remove.notDeclared(id)`.
 #[must_use]
 pub fn remove_not_declared(lang: Lang, id: &str) -> String {
@@ -964,6 +973,53 @@ pub fn render_lang_fallback(lang: Lang, list: &str) -> String {
     }
 }
 
+/// `render.rootLabel`: the same word in both languages.
+pub const RENDER_ROOT_LABEL: &str = "root";
+
+/// `render.workspaceLabel`: the same word in both languages.
+pub const RENDER_WORKSPACE_LABEL: &str = "workspace";
+
+/// `render.langFallbackWs(ws, list)`.
+#[must_use]
+pub fn render_lang_fallback_ws(lang: Lang, workspace: &str, list: &str) -> String {
+    format!("[{workspace}] {}", render_lang_fallback(lang, list))
+}
+
+/// `sync.workspaceRequiresMonorepo`.
+#[must_use]
+pub const fn workspace_requires_monorepo(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "--workspace requiere un monorepo con workspaces declarados; este config no tiene. Corre 'navori scan' primero."
+        }
+        Lang::En => {
+            "--workspace requires a monorepo with declared workspaces; this config has none. Run 'navori scan' first."
+        }
+    }
+}
+
+/// `sync.workspaceNotFound(name, known)`.
+#[must_use]
+pub fn workspace_not_found(lang: Lang, name: &str, known: &str) -> String {
+    match lang {
+        Lang::Es => format!("Workspace '{name}' no encontrado. Conocidos: {known}"),
+        Lang::En => format!("Workspace '{name}' not found. Known: {known}"),
+    }
+}
+
+/// `render.orphanedWorkspaces(count, list)`.
+#[must_use]
+pub fn render_orphaned_workspaces(lang: Lang, count: usize, list: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "Workspaces declarados en config pero ausentes en disco ({count}) \u{2014} no se renderizaron (evita resucitar dirs borrados). Corre 'navori scan' o quita del config:\n{list}"
+        ),
+        Lang::En => format!(
+            "Workspaces declared in config but missing on disk ({count}) \u{2014} not rendered (avoids resurrecting deleted dirs). Run 'navori scan' or remove them from config:\n{list}"
+        ),
+    }
+}
+
 /// `render.downgradeWarning({ count, newest, ids })`.
 #[must_use]
 pub fn render_downgrade_warning(lang: Lang, count: usize, newest: &str, ids: &str) -> String {
@@ -1139,6 +1195,52 @@ pub fn render_failed_writing(lang: Lang, label: Option<&str>, path: &str, detail
         (Lang::Es, None) => format!("El render fall\u{f3} escribiendo {path}: {detail}"),
         (Lang::En, Some(label)) => format!("The {label} render failed writing {path}: {detail}"),
         (Lang::En, None) => format!("The render failed writing {path}: {detail}"),
+    }
+}
+
+/// One refused path of the containment rule (`removal`: the verb is "remove", else "write").
+#[must_use]
+pub fn containment_refused(
+    lang: Lang,
+    removal: bool,
+    rel: &str,
+    reason: crate::contain::Reason,
+) -> String {
+    use crate::contain::Reason;
+    match lang {
+        Lang::En => {
+            let verb = if removal { "remove" } else { "write" };
+            let why = match reason {
+                Reason::Outside => "the path resolves outside the repository",
+                Reason::Link => "the destination is a symbolic link",
+                Reason::GitDir => "the path is inside the git directory",
+                Reason::Unresolved => "the path could not be resolved",
+            };
+            format!("Refused to {verb} {rel}: {why}.")
+        }
+        Lang::Es => {
+            let verb = if removal { "borrar" } else { "escribir" };
+            let why = match reason {
+                Reason::Outside => "la ruta resuelve fuera del repositorio",
+                Reason::Link => "el destino es un enlace simb\u{f3}lico",
+                Reason::GitDir => "la ruta est\u{e1} dentro del directorio git",
+                Reason::Unresolved => "no se pudo resolver la ruta",
+            };
+            format!("Se rechaz\u{f3} {verb} {rel}: {why}.")
+        }
+    }
+}
+
+/// The single hint after the refused paths of the containment rule.
+#[must_use]
+pub const fn containment_hint(lang: Lang) -> &'static str {
+    match lang {
+        Lang::En => {
+            "Replace the link with a regular file or directory inside the repository (a linked .git/hooks directory is refused too) and run the command again."
+        }
+        Lang::Es => {
+            "Reemplaza el enlace por un archivo o directorio regular dentro del repositorio (un directorio .git/hooks enlazado tambi\u{e9}n se rechaza) y vuelve a ejecutar el comando."
+        }
     }
 }
 
@@ -1518,6 +1620,16 @@ pub fn common_no_config(lang: Lang, path: &str) -> String {
     match lang {
         Lang::Es => format!("No hay navori.config.json en {path}. Corre 'navori init' primero."),
         Lang::En => format!("No navori.config.json at {path}. Run 'navori init' first."),
+    }
+}
+
+/// The config at `path` is not one the native reader accepts. New in the port: the pin prints the
+/// zod message.
+#[must_use]
+pub fn common_config_invalid(lang: Lang, path: &str) -> String {
+    match lang {
+        Lang::Es => format!("{path} no es una configuraci\u{f3}n v\u{e1}lida de navori."),
+        Lang::En => format!("{path} is not a valid navori configuration."),
     }
 }
 
@@ -1932,6 +2044,55 @@ impl Doctor {
             format!(
                 "Retired plugin leftovers · {a} (warnings; they do not affect the doctor verdict)"
             )
+        }
+    }
+
+    /// `doctor.retiredPluginDeclaredRow`.
+    #[must_use]
+    pub fn retired_plugin_declared_row(self, id: &str, removed_in: &str) -> String {
+        if self.es() {
+            format!("{id}: plugin retirado de navori ({removed_in}); quítalo de navori.config.json")
+        } else {
+            format!(
+                "{id}: plugin retired from navori ({removed_in}); remove it from navori.config.json"
+            )
+        }
+    }
+
+    /// `doctor.retiredPluginAssetRow`: `reason` is why render keeps it, `None` when it removes it.
+    #[must_use]
+    pub fn retired_plugin_asset_row(self, reason: Option<&str>) -> String {
+        match (reason, self.es()) {
+            (None, true) => {
+                "— script de un plugin retirado (se borra en el próximo 'render --apply')"
+                    .to_owned()
+            }
+            (None, false) => {
+                "— retired plugin script (removed on the next 'render --apply')".to_owned()
+            }
+            (Some(reason), true) => {
+                format!("— script de un plugin retirado, se conserva: {reason}")
+            }
+            (Some(reason), false) => format!("— retired plugin script, kept: {reason}"),
+        }
+    }
+
+    /// `doctor.retiredPluginReferenceRow`.
+    #[must_use]
+    pub fn retired_plugin_reference_row(self, script: &str, script_missing: bool) -> String {
+        match (script_missing, self.es()) {
+            (true, true) => format!(
+                "— llama a {script}, que ya no existe: este hook va a fallar; quita la llamada"
+            ),
+            (true, false) => format!(
+                "— calls {script}, which no longer exists: this hook will fail; remove the call"
+            ),
+            (false, true) => format!(
+                "— llama a {script} (plugin retirado); por eso se conserva el script; apunta el hook a tu propio comando"
+            ),
+            (false, false) => format!(
+                "— calls {script} (retired plugin); that is why the script is kept; point the hook at your own command"
+            ),
         }
     }
 
@@ -2525,6 +2686,110 @@ impl Doctor {
         }
     }
 
+    /// `doctor.tgrepIndexStale`.
+    #[must_use]
+    pub fn tgrep_index_stale(self, age: &str, root_path: &str) -> String {
+        if self.es() {
+            format!(
+                "El índice de tgrep se actualizó hace {age} y no hay servidor corriendo: las búsquedas responden desde ese snapshot congelado, no desde el árbol actual. Corre 'tgrep serve {root_path}' para mantenerlo al día."
+            )
+        } else {
+            format!(
+                "The tgrep index was last updated {age} ago and no server is running: searches are answering from that frozen snapshot, not the current tree. Run 'tgrep serve {root_path}' to keep it fresh."
+            )
+        }
+    }
+
+    /// `doctor.codegraphIndexDrift`.
+    #[must_use]
+    pub fn codegraph_index_drift(self, built: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "El índice de codegraph fue construido con el motor {built}, pero el binario instalado es {current}. Corre 'codegraph index' para reconstruirlo con el motor actual."
+            )
+        } else {
+            format!(
+                "The codegraph index was built with engine {built}, but the installed binary is {current}. Run 'codegraph index' to rebuild it with the current engine."
+            )
+        }
+    }
+
+    /// `doctor.codegraphWiring`.
+    #[must_use]
+    pub fn codegraph_wiring(self, n: &str, lines: &str) -> String {
+        if self.es() {
+            format!(
+                "Cableado de codegraph incompleto ({n}) — mídelo solo cuando esté completo:\n{lines}"
+            )
+        } else {
+            format!(
+                "Codegraph wiring incomplete ({n}) — measure it only once it is complete:\n{lines}"
+            )
+        }
+    }
+
+    /// `doctor.codegraphDefaultPolicy`.
+    #[must_use]
+    pub fn codegraph_default_policy(self, evidence: &str) -> String {
+        if self.es() {
+            format!(
+                "Codegraph ya no se activa en instalaciones nuevas con --full tras T31. Tu configuración actual no cambió; es opt-in. Evidencia: {evidence}"
+            )
+        } else {
+            format!(
+                "Codegraph is no longer enabled by new --full installs after T31. Your current configuration is unchanged; it is opt-in. Evidence: {evidence}"
+            )
+        }
+    }
+
+    /// `doctor.codegraphIndexRow`.
+    #[must_use]
+    pub fn codegraph_index_row(self, state: &str) -> String {
+        if self.es() {
+            format!("— índice: {state}; corre 'codegraph init' o 'codegraph sync' tú mismo")
+        } else {
+            format!("— index: {state}; run 'codegraph init' or 'codegraph sync' yourself")
+        }
+    }
+
+    /// `doctor.codegraphNoGrantRow`.
+    #[must_use]
+    pub fn codegraph_no_grant_row(self) -> &'static str {
+        self.pick(
+            "— ningún agente tiene mcp__codegraph__codegraph_explore en sus tools",
+            "— no agent carries mcp__codegraph__codegraph_explore in its tools",
+        )
+    }
+
+    /// `doctor.codegraphUngrantedRow`.
+    #[must_use]
+    pub fn codegraph_ungranted_row(self, agents: &str) -> String {
+        if self.es() {
+            format!("— sin permiso para llamar a codegraph: {agents}")
+        } else {
+            format!("— no permission to call codegraph: {agents}")
+        }
+    }
+
+    /// `doctor.codegraphProjectPathRuleRow`.
+    #[must_use]
+    pub fn codegraph_project_path_rule_row(self) -> &'static str {
+        self.pick(
+            "— el bloque de enrutamiento inyectado no menciona la regla de projectPath",
+            "— the injected routing block does not state the projectPath rule",
+        )
+    }
+
+    /// `doctor.mcpCoherenceUnparseable`.
+    #[must_use]
+    pub fn mcp_coherence_unparseable(self, a: &str) -> String {
+        if self.es() {
+            format!("— .mcp.json no parsea: {a}")
+        } else {
+            format!("— .mcp.json doesn't parse: {a}")
+        }
+    }
+
     /// `doctor.mcpCoherenceMissingEntry`.
     #[must_use]
     pub fn mcp_coherence_missing_entry(self) -> &'static str {
@@ -2573,11 +2838,11 @@ impl Doctor {
     pub fn audit_root_open(self, a: &str, b: &str) -> String {
         if self.es() {
             format!(
-                "El audit root tiene directorios abiertos a otros usuarios; 'navori audit' los rechaza ('unsafe-audit-target'):\n{a}\nVerifica la ruta y repáralo con: {b}"
+                "El audit root tiene directorios abiertos a otros usuarios:\n{a}\nVerifica la ruta y repáralo con: {b}"
             )
         } else {
             format!(
-                "The audit root has directories open to other users; 'navori audit' refuses them ('unsafe-audit-target'):\n{a}\nVerify the path, then repair with: {b}"
+                "The audit root has directories open to other users:\n{a}\nVerify the path, then repair with: {b}"
             )
         }
     }
@@ -3510,6 +3775,110 @@ impl Doctor {
         )
     }
 
+    /// `doctor.codexConfigMalformed`.
+    #[must_use]
+    pub fn codex_config_malformed(self) -> &'static str {
+        self.pick(
+            ".codex/config.toml: bloque managed desbalanceado (corre 'navori render --apply')",
+            ".codex/config.toml: unbalanced managed block (run 'navori render --apply')",
+        )
+    }
+
+    /// `doctor.codexHookNotExecutable`.
+    #[must_use]
+    pub fn codex_hook_not_executable(self, hook: &str) -> String {
+        if self.es() {
+            format!("{hook} sin bit ejecutable — Codex no lo dispara (chmod +x)")
+        } else {
+            format!("{hook} missing executable bit — Codex won't fire it (chmod +x)")
+        }
+    }
+
+    /// `doctor.codexVersionWarning`.
+    #[must_use]
+    pub fn codex_version_warning(self, found: &str, min: &str) -> String {
+        if self.es() {
+            format!("codex {found} < {min} requerido")
+        } else {
+            format!("codex {found} < {min} required")
+        }
+    }
+
+    /// `doctor.codexVersionUnverified`.
+    #[must_use]
+    pub fn codex_version_unverified(self, found: &str, verified: &str) -> String {
+        if self.es() {
+            format!(
+                "codex {found} > {verified} (última versión verificada) — re-verifica los guards antes de confiar en ellos"
+            )
+        } else {
+            format!(
+                "codex {found} > {verified} (last verified version) — re-verify the guards before relying on them"
+            )
+        }
+    }
+
+    /// `doctor.codexWorktreeHookUnapproved`.
+    #[must_use]
+    pub fn codex_worktree_hook_unapproved(self, hook: &str, path: &str) -> String {
+        if self.es() {
+            format!(
+                "hook '{hook}' sin aprobar en el worktree {path} — corre 'cd {path} && navori codex trust'"
+            )
+        } else {
+            format!(
+                "hook '{hook}' unapproved in worktree {path} — run 'cd {path} && navori codex trust'"
+            )
+        }
+    }
+
+    /// `doctor.codexProjectUntrusted`.
+    #[must_use]
+    pub fn codex_project_untrusted(self) -> &'static str {
+        self.pick(
+            "Este proyecto no es de confianza para Codex: no carga nada del repo, ni siquiera AGENTS.md — corre 'navori codex trust'",
+            "This project isn't trusted for Codex: it loads nothing from the repo, not even AGENTS.md — run 'navori codex trust'",
+        )
+    }
+
+    /// `doctor.codexHooksUnapproved`.
+    #[must_use]
+    pub fn codex_hooks_unapproved(self, n: usize) -> String {
+        if self.es() {
+            format!("{n} hook(s) de Codex sin aprobar — corre 'navori codex trust'")
+        } else {
+            format!("{n} Codex hook(s) unapproved — run 'navori codex trust'")
+        }
+    }
+
+    /// `doctor.codexGuardNotVersioned`.
+    #[must_use]
+    pub fn codex_guard_not_versioned(self, guards: &str) -> String {
+        if self.es() {
+            format!(
+                "{guards} sin versionar en git — en una sesión Codex abierta dentro de un git worktree el guard no corre; versiona '.codex/hooks/' (o '.codex/')"
+            )
+        } else {
+            format!(
+                "{guards} not versioned in git — in a Codex session opened inside a git worktree the guard won't run; version '.codex/hooks/' (or '.codex/')"
+            )
+        }
+    }
+
+    /// `doctor.codexModelStale`.
+    #[must_use]
+    pub fn codex_model_stale(self, agent: &str, rendered: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "el agente '{agent}' renderiza el modelo {rendered}, pero su familia ya resuelve a {current} — corre 'navori render --apply'"
+            )
+        } else {
+            format!(
+                "agent '{agent}' renders model {rendered}, but its family now resolves to {current} — run 'navori render --apply'"
+            )
+        }
+    }
+
     /// `doctor.piMapMigration`.
     #[must_use]
     pub fn pi_map_migration(self) -> &'static str {
@@ -3740,8 +4109,8 @@ impl Doctor {
     #[must_use]
     pub fn workspace_drift_hint(self) -> &'static str {
         self.pick(
-            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o promuévelo al workspace con 'navori workspace set-default'.",
-            "Informational: navori never applies it for you. Adopt it with 'navori configure', or promote it to the workspace with 'navori workspace set-default'.",
+            "Informativo: navori nunca lo aplica solo. Adóptalo con 'navori configure', o cámbialo en `defaults` del workspace.json de su workspace.",
+            "Informational: navori never applies it for you. Adopt it with 'navori configure', or change it in `defaults` of its workspace.json.",
         )
     }
 
@@ -3772,6 +4141,48 @@ impl Doctor {
         self.pick(
             "Vive en un subdirectorio que el config no declara como workspace, así que el render nunca entra ahí. Decláralo en 'monorepo.workspaces' o bórralo.",
             "It lives in a subdirectory the config does not declare as a workspace, so the render never goes there. Declare it in 'monorepo.workspaces' or delete it.",
+        )
+    }
+
+    /// `staleHarnessExplanation(h, td)`.
+    #[must_use]
+    pub fn stale_harness_explanation(
+        self,
+        reason: crate::diagnose::doctor_assets::StaleReason,
+        path: &str,
+    ) -> &'static str {
+        use crate::diagnose::doctor_assets::StaleReason;
+        if reason == StaleReason::UndeclaredWorkspace {
+            return self.stale_harness_undeclared();
+        }
+        if path.ends_with("/.claude/scripts") {
+            self.pick(
+                "Sobró del recorte por workspace. navori no lo borra porque un script de plugin no lleva marca de autoría y navori nunca borra lo que no puede probar que escribió: bórralo tú una vez, no vuelve a aparecer.",
+                "Left over from the per-workspace trim. navori does not delete it because a plugin script carries no authorship mark, and navori never deletes what it cannot prove it wrote: remove it once and it will not come back.",
+            )
+        } else {
+            self.pick(
+                "Este workspace corre bajo `workspaceHarness: \"root\"`: desde la raíz nada de esto se lee. `navori render --apply` quita lo que navori escribió sin cambios; lo demás es tuyo — muévelo a la raíz o bórralo.",
+                "This workspace runs under `workspaceHarness: \"root\"`: nothing here is read from the root. `navori render --apply` removes what navori wrote untouched; the rest is yours — move it to the root or delete it.",
+            )
+        }
+    }
+
+    /// `doctor.workspaceFullTitle`.
+    #[must_use]
+    pub fn workspace_full_title(self) -> &'static str {
+        self.pick(
+            "Workspaces con harness completo:",
+            "Workspaces with the full harness:",
+        )
+    }
+
+    /// `doctor.workspaceFullNote`.
+    #[must_use]
+    pub fn workspace_full_note(self) -> &'static str {
+        self.pick(
+            "Bajo `workspaceHarness: \"full\"` cada workspace lleva hooks, agentes, settings y `.mcp.json` propios, y Claude Code no los usa si la sesión arranca en la raíz. Si arrancas siempre desde la raíz, `\"root\"` (o el default `\"minimal\"`) los quita. Es informativo: no cambia el veredicto.",
+            "Under `workspaceHarness: \"full\"` each workspace carries its own hooks, agents, settings and `.mcp.json`, and Claude Code does not use them when the session starts at the root. If you always start from the root, `\"root\"` (or the default `\"minimal\"`) removes them. Informational: it does not change the verdict.",
         )
     }
 
@@ -4021,8 +4432,8 @@ impl Doctor {
     #[must_use]
     pub fn global_layer_step_audit_always(self) -> &'static str {
         self.pick(
-            "     (si usas audit.mode: always, el bootout detiene su receptor: corre 'navori audit --collect' con tu propio supervisor)",
-            "     (if you use audit.mode: always, the bootout stops its receiver: run 'navori audit --collect' under your own supervisor)",
+            "     (si usas audit.mode: always, el bootout detiene su receptor)",
+            "     (if you use audit.mode: always, the bootout stops its receiver)",
         )
     }
 
@@ -4313,5 +4724,2773 @@ pub fn prompt_not_interactive(lang: Lang, flag: &str) -> String {
         Lang::En => format!(
             "There is no interactive terminal to ask on: use {flag} to continue without asking"
         ),
+    }
+}
+
+/// The strings of `init`'s non-interactive path (`commands/init.ts`, `commands/init-format.ts`),
+/// each one byte-identical to its `lib/i18n.ts` twin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Init(pub Lang);
+
+impl Init {
+    fn es(self) -> bool {
+        self.0 == Lang::Es
+    }
+
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.es() { es } else { en }
+    }
+
+    /// `dirNotFound`.
+    #[must_use]
+    pub fn dir_not_found(self, dir: &str) -> String {
+        if self.es() {
+            format!("Directorio no encontrado: {dir}")
+        } else {
+            format!("Directory not found: {dir}")
+        }
+    }
+
+    /// `configExists`.
+    #[must_use]
+    pub fn config_exists(self, path: &str) -> String {
+        if self.es() {
+            format!(
+                "navori.config.json ya existe en {path}. Para ponerte al día corre 'navori refresh'; para ajustar la config 'navori configure'; para re-renderizar 'navori render --apply'; para revisar el estado 'navori doctor'."
+            )
+        } else {
+            format!(
+                "navori.config.json already exists at {path}. Run 'navori refresh' to catch up; 'navori configure' to tweak config; 'navori render --apply' to re-render; 'navori doctor' to inspect state."
+            )
+        }
+    }
+
+    /// `workspaceNotFoundInit`.
+    #[must_use]
+    pub fn workspace_not_found_init(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "El workspace '{name}' no existe en esta máquina. Créalo con 'navori workspace init {name}', o corre el init sin --workspace y después 'navori workspace link {name}' para crearlo y registrar este repo."
+            )
+        } else {
+            format!(
+                "Workspace '{name}' does not exist on this machine. Create it with 'navori workspace init {name}', or run init without --workspace and then 'navori workspace link {name}' to create it and register this repo."
+            )
+        }
+    }
+
+    /// `workspaceAmbiguous`.
+    #[must_use]
+    pub fn workspace_ambiguous(self, names: &[String]) -> String {
+        let list = names.join(", ");
+        if self.es() {
+            format!(
+                "Este repo ya está registrado en más de un workspace ({list}) — no puedo elegir por ti. Pasa uno explícito con --workspace <name>."
+            )
+        } else {
+            format!(
+                "This repo is already registered in more than one workspace ({list}) — can't pick one for you. Pass one explicitly with --workspace <name>."
+            )
+        }
+    }
+
+    /// `workspaceDefaultsTitle`.
+    #[must_use]
+    pub fn workspace_defaults_title(self, name: &str) -> String {
+        if self.es() {
+            format!("Defaults del workspace · {name}")
+        } else {
+            format!("Workspace defaults · {name}")
+        }
+    }
+
+    /// `detectedTitle`.
+    #[must_use]
+    pub fn detected_title(self) -> &'static str {
+        self.pick("Detectado en este repo", "Detected from this repo")
+    }
+
+    /// `filesFoundTitle`.
+    #[must_use]
+    pub fn files_found_title(self) -> &'static str {
+        self.pick("Archivos encontrados", "Files found")
+    }
+
+    /// `presetGapNotice`.
+    #[must_use]
+    pub fn preset_gap_notice(self, stack: &str) -> String {
+        if self.es() {
+            format!(
+                "Detecté un proyecto '{stack}', pero todavía no hay un preset oficial para ese stack. Se instala el harness completo (agentes, gates, protocolo, SDD) y funciona desde ya; lo único que falta son skills específicas de '{stack}'. Quedas con el baseline (preset: custom). Para cubrir el hueco: crea tu preset local con 'navori preset init {stack}', o agrega skills sueltas en project.localSkills."
+            )
+        } else {
+            format!(
+                "Detected a '{stack}' project, but there's no official preset for that stack yet. The full harness installs (agents, gates, protocol, SDD) and works right away; the only thing missing are '{stack}'-specific skills. You stay on the baseline (preset: custom). To cover the gap: scaffold your local preset with 'navori preset init {stack}', or add individual skills via project.localSkills."
+            )
+        }
+    }
+
+    /// `placeholderNameNotice`.
+    #[must_use]
+    pub fn placeholder_name_notice(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "El name '{name}' parece un placeholder de scaffold (heredado del package.json sin renombrar). Renómbralo en package.json o edita \"name\" en navori.config.json si no es el nombre real del repo."
+            )
+        } else {
+            format!(
+                "The name '{name}' looks like a scaffold placeholder (carried over from an un-renamed package.json). Rename it in package.json or edit \"name\" in navori.config.json if it isn't the repo's real name."
+            )
+        }
+    }
+
+    /// `detectionFailedYes`.
+    #[must_use]
+    pub fn detection_failed_yes(self) -> &'static str {
+        self.pick(
+            "No detecté el nombre del proyecto. Corre sin --yes/--recommended para darlo.",
+            "Could not detect project name. Run without --yes/--recommended to provide one.",
+        )
+    }
+
+    /// `pluginsAlwaysOn`.
+    #[must_use]
+    pub fn plugins_always_on(self, list: &str) -> String {
+        if self.es() {
+            format!("Incluidos siempre con navori: {list} (no hace falta elegirlos)")
+        } else {
+            format!("Always included with navori: {list} (no need to pick them)")
+        }
+    }
+
+    /// `fullModeEnabled`.
+    #[must_use]
+    pub fn full_mode_enabled(self) -> &'static str {
+        self.pick(
+            "Modo full: plugins por defecto (codegraph es opt-in) + pre-commit hook + scan-monorepo + project block estricto (posture/reviewRigor/testsForNewCode).",
+            "Full mode: default plugins (codegraph is opt-in) + pre-commit hook + monorepo scan + strict project block (posture/reviewRigor/testsForNewCode).",
+        )
+    }
+
+    /// `recPluginsEnabled`.
+    #[must_use]
+    pub fn rec_plugins_enabled(self, list: &str) -> String {
+        if self.es() {
+            format!("Plugins recomendados activados: {list}")
+        } else {
+            format!("Recommended plugins enabled: {list}")
+        }
+    }
+
+    /// `monorepoDetectedYes`.
+    #[must_use]
+    pub fn monorepo_detected_yes(self, count: usize, list: &str) -> String {
+        if self.es() {
+            format!("Detectados {count} workspace(s) en monorepo: {list}")
+        } else {
+            format!("Detected {count} workspace(s) in monorepo: {list}")
+        }
+    }
+
+    /// `monorepoDetectedTitle`.
+    #[must_use]
+    pub fn monorepo_detected_title(self) -> &'static str {
+        self.pick(
+            "Workspaces detectados en el monorepo:",
+            "Workspaces detected in the monorepo:",
+        )
+    }
+
+    /// `monorepoAddPrompt`.
+    #[must_use]
+    pub fn monorepo_add_prompt(self, count: usize) -> String {
+        if self.es() {
+            format!("¿Agregar {count} workspace(s) a monorepo.workspaces[]?")
+        } else {
+            format!("Add {count} workspace(s) to monorepo.workspaces[]?")
+        }
+    }
+
+    /// `monorepoUseSuggested`.
+    #[must_use]
+    pub fn monorepo_use_suggested(self) -> &'static str {
+        self.pick(
+            "¿Usar el preset sugerido en cada workspace?",
+            "Use the suggested preset for every workspace?",
+        )
+    }
+
+    /// `monorepoPresetFor`.
+    #[must_use]
+    pub fn monorepo_preset_for(self, path: &str) -> String {
+        if self.es() {
+            format!("Preset para {path}")
+        } else {
+            format!("Preset for {path}")
+        }
+    }
+
+    /// `claudeEngineMissingWarning`.
+    #[must_use]
+    pub fn claude_engine_missing_warning(self) -> &'static str {
+        self.pick(
+            "Los engines elegidos no incluyen 'claude' — el harness no va a cargar en sesiones de Claude Code (CLAUDE.md/.claude/ no se generan). Agrega 'claude' a los engines si vas a usar Claude Code.",
+            "Selected engines don't include 'claude' — the harness will not load in Claude Code sessions (CLAUDE.md/.claude/ won't be generated). Add 'claude' to engines if you plan to use Claude Code.",
+        )
+    }
+
+    /// `wroteConfig`.
+    #[must_use]
+    pub fn wrote_config(self, path: &str) -> String {
+        if self.es() {
+            format!("Escribí {path}")
+        } else {
+            format!("Wrote {path}")
+        }
+    }
+
+    /// `qualityGateFallbackApplied`.
+    #[must_use]
+    pub fn quality_gate_fallback_applied(self, command: &str) -> String {
+        if self.es() {
+            format!("Quality gate fallback aplicado: {command}")
+        } else {
+            format!("Quality gate fallback applied: {command}")
+        }
+    }
+
+    /// `qualityGateNotDetected`.
+    #[must_use]
+    pub fn quality_gate_not_detected(self) -> &'static str {
+        self.pick(
+            "No detecté quality gate en package.json. El harness va a mostrar 'quality gate sin configurar' donde iría el comando y el hook pre-commit no se va a generar. Corre 'navori configure quality-gate' o agrega scripts (`typecheck`, `lint`, `test`) en package.json y re-renderea.",
+            "No quality gate detected in package.json. The harness will show 'quality gate sin configurar' where the command would go and the pre-commit hook will not be generated. Run 'navori configure quality-gate' or add scripts (`typecheck`, `lint`, `test`) to package.json and re-render.",
+        )
+    }
+
+    /// `existingInfraMerge`.
+    #[must_use]
+    pub fn existing_infra_merge(self) -> &'static str {
+        self.pick(
+            "Detecté CLAUDE.md, AGENTS.md o settings propios — navori los va a fusionar y tu contenido se conserva",
+            "Found your own CLAUDE.md, AGENTS.md or settings — navori will merge into them and your content is preserved",
+        )
+    }
+
+    /// `existingInfraYesMode`.
+    #[must_use]
+    pub fn existing_infra_yes_mode(self) -> &'static str {
+        self.pick(
+            "Detecté infraestructura Claude — uso modo 'coexist' (seguro)",
+            "Existing Claude infrastructure detected — using 'coexist' mode (safe)",
+        )
+    }
+
+    /// `doneExistingUntouched`.
+    #[must_use]
+    pub fn done_existing_untouched(self) -> &'static str {
+        self.pick(
+            "Listo — archivos existentes intactos. Corre 'navori render --apply' cuando quieras.",
+            "Done — existing files not touched. Run 'navori render --apply' when ready.",
+        )
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// `fullBinariesToInstall`.
+    #[must_use]
+    pub fn full_binaries_to_install(self, list: &str) -> String {
+        if self.es() {
+            format!(
+                "Faltan binarios de plugins activados (los hooks de esos plugins no corren hasta instalarlos; 'navori doctor' los reporta como advertencia): {list}"
+            )
+        } else {
+            format!(
+                "Enabled plugins are missing their binaries (their hooks won't run until installed; 'navori doctor' reports them as a warning): {list}"
+            )
+        }
+    }
+
+    /// `externalProviderSetupHint`.
+    #[must_use]
+    pub fn external_provider_setup_hint(self, url: &str) -> String {
+        if self.es() {
+            format!(
+                "codegraph/tgrep necesitan un paso extra después de instalar el binario (índice + aprobación del MCP): {url}"
+            )
+        } else {
+            format!(
+                "codegraph/tgrep need an extra step after the binary lands (index + MCP approval): {url}"
+            )
+        }
+    }
+
+    /// `binariesToInstall`.
+    #[must_use]
+    pub fn binaries_to_install(self, list: &str) -> String {
+        if self.es() {
+            format!(
+                "Faltan binarios de plugins habilitados (sus hooks/MCP no van a funcionar hasta instalarlos; 'navori doctor' los reporta como advertencia): {list}"
+            )
+        } else {
+            format!(
+                "Enabled plugins are missing their binaries (their hooks/MCP won't work until installed; 'navori doctor' reports them as a warning): {list}"
+            )
+        }
+    }
+
+    /// `binariesMultilineInstallHint`.
+    #[must_use]
+    pub fn binaries_multiline_install_hint(self) -> &'static str {
+        self.pick(
+            "el comando de instalación tiene varios pasos — corre 'navori doctor' para verlo completo",
+            "the install command has several steps — run 'navori doctor' to see it in full",
+        )
+    }
+
+    /// `prettierIgnoreWritten`.
+    #[must_use]
+    pub fn prettier_ignore_written(self, entries: &str) -> String {
+        if self.es() {
+            format!(
+                "Prettier detectado: agregué {entries} a .prettierignore. Si el formateador reescribe esos archivos invalida el hash de cada bloque managed y el harness se congela (#523)."
+            )
+        } else {
+            format!(
+                "Prettier detected: added {entries} to .prettierignore. If the formatter rewrites those files it invalidates every managed block's hash and freezes the harness (#523)."
+            )
+        }
+    }
+
+    /// `prettierIgnoreSkipped`.
+    #[must_use]
+    pub fn prettier_ignore_skipped(self) -> &'static str {
+        self.pick(
+            "El bloque managed de .prettierignore está editado a mano: lo conservé. Verifica que siga ignorando los archivos del harness o el formateador puede congelarlo (#523).",
+            "The managed block in .prettierignore was hand-edited: it was preserved. Check that it still ignores the harness files or the formatter can freeze it (#523).",
+        )
+    }
+
+    /// `preCommitHookWritten`.
+    #[must_use]
+    pub fn pre_commit_hook_written(self, path: &str) -> String {
+        if self.es() {
+            format!("Pre-commit hook escrito en {path} — sáltalo con 'git commit --no-verify'")
+        } else {
+            format!("Pre-commit hook written to {path} — bypass with 'git commit --no-verify'")
+        }
+    }
+
+    /// `preCommitHookExists`.
+    #[must_use]
+    pub fn pre_commit_hook_exists(self, path: &str) -> String {
+        if self.es() {
+            format!("Ya existe un pre-commit hook en {path} — no lo piso")
+        } else {
+            format!("A pre-commit hook already exists at {path} — leaving it alone")
+        }
+    }
+
+    /// `notDetectedAsk`.
+    #[must_use]
+    pub fn not_detected_ask(self) -> &'static str {
+        self.pick(
+            "(no detectado — voy a preguntar)",
+            "(not detected — will ask)",
+        )
+    }
+
+    /// `defaultNoGit`.
+    #[must_use]
+    pub fn default_no_git(self) -> &'static str {
+        self.pick("(default — no detecté git)", "(default — no git detected)")
+    }
+
+    /// `foundInRepo`.
+    #[must_use]
+    pub fn found_in_repo(self) -> &'static str {
+        self.pick("(encontrado en el repo)", "(found in repo)")
+    }
+
+    /// `defaultNothing`.
+    #[must_use]
+    pub fn default_nothing(self) -> &'static str {
+        self.pick(
+            "(default — no detecté nada)",
+            "(default — nothing detected)",
+        )
+    }
+
+    /// `suggested`.
+    #[must_use]
+    pub fn suggested(self) -> &'static str {
+        self.pick("(sugerido)", "(suggested)")
+    }
+
+    /// `assetDefaultEs`.
+    #[must_use]
+    pub fn asset_default_es(self) -> &'static str {
+        self.pick(
+            "(default — cámbialo en el wizard si necesitas 'en')",
+            "(default — change in wizard if you need 'en' fallback)",
+        )
+    }
+
+    /// `fromScripts`.
+    #[must_use]
+    pub fn from_scripts(self) -> &'static str {
+        self.pick(
+            "(de scripts en package.json)",
+            "(from package.json scripts)",
+        )
+    }
+
+    /// `from`.
+    #[must_use]
+    pub fn from(self, source: &str) -> String {
+        if self.es() {
+            format!("(de {source})")
+        } else {
+            format!("(from {source})")
+        }
+    }
+
+    /// `present`.
+    #[must_use]
+    pub fn present(self) -> &'static str {
+        self.pick("presente", "present")
+    }
+
+    /// `presentGitignored`.
+    #[must_use]
+    pub fn present_gitignored(self) -> &'static str {
+        self.pick("presente (gitignored)", "present (gitignored)")
+    }
+
+    /// `filesCount`.
+    #[must_use]
+    pub fn files_count(self, count: usize) -> String {
+        if self.es() {
+            format!("{count} archivo(s)")
+        } else {
+            format!("{count} file(s)")
+        }
+    }
+
+    /// `featuresCount`.
+    #[must_use]
+    pub fn features_count(self, count: usize) -> String {
+        format!("{count} feature(s)")
+    }
+
+    /// `wsNoDefaults`.
+    #[must_use]
+    pub fn ws_no_defaults(self) -> &'static str {
+        self.pick(
+            "(el workspace no tiene defaults configurados)",
+            "(workspace has no defaults configured)",
+        )
+    }
+
+    /// `noneEnabled`.
+    #[must_use]
+    pub fn none_enabled(self) -> &'static str {
+        self.pick("(ninguno activado)", "(none enabled)")
+    }
+}
+
+/// The strings of `init`'s interactive wizard (`commands/init.ts`, spec 0068 M3), each one
+/// byte-identical to its `lib/i18n.ts` twin.
+impl Init {
+    /// `pickLanguage`.
+    #[must_use]
+    pub fn pick_language(self) -> &'static str {
+        self.pick(
+            "¿En qué idioma quieres el wizard?",
+            "Which language do you want the wizard in?",
+        )
+    }
+
+    /// `pickLanguageEs`.
+    #[must_use]
+    pub fn pick_language_es(self) -> &'static str {
+        self.pick("Español (default)", "Español")
+    }
+
+    /// `pickLanguageEn`.
+    #[must_use]
+    pub fn pick_language_en(self) -> &'static str {
+        self.pick("English", "English (default)")
+    }
+
+    /// `useTheseValues`.
+    #[must_use]
+    pub fn use_these_values(self) -> &'static str {
+        self.pick("¿Usar estos valores?", "Use these values?")
+    }
+
+    /// `projectNameUndetectedAdjust`.
+    #[must_use]
+    pub fn project_name_undetected_adjust(self) -> &'static str {
+        self.pick(
+            "No detecté el nombre del proyecto. ¿Ajustar?",
+            "Project name could not be detected. Adjust?",
+        )
+    }
+
+    /// `whatToChange`.
+    #[must_use]
+    pub fn what_to_change(self) -> &'static str {
+        self.pick("¿Qué quieres cambiar?", "What do you want to change?")
+    }
+
+    /// `labelProjectName`.
+    #[must_use]
+    pub fn label_project_name(self) -> &'static str {
+        self.pick("Nombre del proyecto", "Project name")
+    }
+
+    /// `labelLanguage`.
+    #[must_use]
+    pub fn label_language(self) -> &'static str {
+        self.pick("Idioma", "Language")
+    }
+
+    /// `labelWorkspace`.
+    #[must_use]
+    pub fn label_workspace(self) -> &'static str {
+        "Workspace"
+    }
+
+    /// `labelEngines`.
+    #[must_use]
+    pub fn label_engines(self) -> &'static str {
+        "Engines"
+    }
+
+    /// `labelPreset`.
+    #[must_use]
+    pub fn label_preset(self) -> &'static str {
+        "Preset"
+    }
+
+    /// `labelBranchBase`.
+    #[must_use]
+    pub fn label_branch_base(self) -> &'static str {
+        self.pick("Branch base", "Base branch")
+    }
+
+    /// `labelQualityGate`.
+    #[must_use]
+    pub fn label_quality_gate(self) -> &'static str {
+        "Quality gate"
+    }
+
+    /// `notDetectedParen`.
+    #[must_use]
+    pub fn not_detected_paren(self) -> &'static str {
+        self.pick("(no detectado)", "(not detected)")
+    }
+
+    /// `defaultParen`.
+    #[must_use]
+    pub fn default_paren(self) -> &'static str {
+        "default"
+    }
+
+    /// `projectNameKebab`.
+    #[must_use]
+    pub fn project_name_kebab(self) -> &'static str {
+        self.pick(
+            "Nombre del proyecto (kebab-case)",
+            "Project name (kebab-case)",
+        )
+    }
+
+    /// `mustBeKebab`.
+    #[must_use]
+    pub fn must_be_kebab(self) -> &'static str {
+        self.pick(
+            "Debe ser kebab-case (minúsculas y guiones)",
+            "Must be kebab-case (lowercase, hyphens)",
+        )
+    }
+
+    /// `languageForAssets`.
+    #[must_use]
+    pub fn language_for_assets(self) -> &'static str {
+        self.pick(
+            "Idioma de los managed assets del core",
+            "Language for managed Core assets",
+        )
+    }
+
+    /// `assetEsLabel`.
+    #[must_use]
+    pub fn asset_es_label(self) -> &'static str {
+        self.pick(
+            "Español (default — cobertura completa)",
+            "Español (full coverage)",
+        )
+    }
+
+    /// `assetEnLabel`.
+    #[must_use]
+    pub fn asset_en_label(self) -> &'static str {
+        self.pick(
+            "English (limitado — cae a español si el asset no está localizado)",
+            "English (limited — falls back to es if asset not localized)",
+        )
+    }
+
+    /// `workspaceOptional`.
+    #[must_use]
+    pub fn workspace_optional(self) -> &'static str {
+        self.pick(
+            "Workspace (opcional, ej: bonum, navori)",
+            "Workspace (optional, e.g. bonum, navori)",
+        )
+    }
+
+    /// `leaveEmpty`.
+    #[must_use]
+    pub fn leave_empty(self) -> &'static str {
+        self.pick("vacío = ninguno", "leave empty for none")
+    }
+
+    /// `enginesToTarget`.
+    #[must_use]
+    pub fn engines_to_target(self) -> &'static str {
+        self.pick("Engines a generar", "Engines to target")
+    }
+
+    /// `stackPresetFreeText`.
+    #[must_use]
+    pub fn stack_preset_free_text(self) -> &'static str {
+        self.pick(
+            "Preset del stack (texto libre por ahora)",
+            "Stack preset (free text for v1)",
+        )
+    }
+
+    /// `baseBranch`.
+    #[must_use]
+    pub fn base_branch(self) -> &'static str {
+        self.pick("Branch base", "Base branch")
+    }
+
+    /// `qualityGateFast`.
+    #[must_use]
+    pub fn quality_gate_fast(self) -> &'static str {
+        self.pick(
+            "Quality gate (fast — corre en Stop hook)",
+            "Quality gate (fast — runs on Stop hook)",
+        )
+    }
+
+    /// `qualityGateFull`.
+    #[must_use]
+    pub fn quality_gate_full(self) -> &'static str {
+        self.pick(
+            "Quality gate (full — corre antes de cerrar sesión)",
+            "Quality gate (full — runs before close session)",
+        )
+    }
+
+    /// `pluginsToEnable`.
+    #[must_use]
+    pub fn plugins_to_enable(self) -> &'static str {
+        self.pick("Plugins a activar", "Plugins to enable")
+    }
+
+    /// `renderNow`.
+    #[must_use]
+    pub fn render_now(self) -> &'static str {
+        self.pick("¿Renderizar CLAUDE.md ahora?", "Render CLAUDE.md now?")
+    }
+
+    /// `previewTitle`.
+    #[must_use]
+    pub fn preview_title(self) -> &'static str {
+        self.pick("Resumen del config", "Config summary")
+    }
+
+    /// `previewAction`.
+    #[must_use]
+    pub fn preview_action(self) -> &'static str {
+        self.pick("¿Está bien?", "Does this look right?")
+    }
+
+    /// `saveAndContinue`.
+    #[must_use]
+    pub fn save_and_continue(self) -> &'static str {
+        self.pick("Sí, continuar", "Yes, continue")
+    }
+
+    /// `adjustSomething`.
+    #[must_use]
+    pub fn adjust_something(self) -> &'static str {
+        self.pick("Ajustar algo", "Adjust something")
+    }
+
+    /// `whatToEdit`.
+    #[must_use]
+    pub fn what_to_edit(self) -> &'static str {
+        self.pick("¿Qué quieres ajustar?", "What do you want to adjust?")
+    }
+
+    /// `backToPreview`.
+    #[must_use]
+    pub fn back_to_preview(self) -> &'static str {
+        self.pick("← volver al resumen", "← back to summary")
+    }
+
+    /// `cancelAndExit`.
+    #[must_use]
+    pub fn cancel_and_exit(self) -> &'static str {
+        self.pick("Cancelar y salir", "Cancel and exit")
+    }
+
+    /// `editField`.
+    #[must_use]
+    pub fn edit_field(self, label: &str) -> String {
+        if self.es() {
+            format!("Editar {label}")
+        } else {
+            format!("Edit {label}")
+        }
+    }
+
+    /// `pluginsNone`.
+    #[must_use]
+    pub fn plugins_none(self) -> &'static str {
+        self.pick("(ninguno)", "(none)")
+    }
+
+    /// `projectPromptsIntro`.
+    #[must_use]
+    pub fn project_prompts_intro(self) -> &'static str {
+        self.pick(
+            "Ahora unas preguntas para afinar el harness a tu repo (lo que navori no puede detectar). Las respuestas se vuelven reglas activas que los agentes siguen.",
+            "A few questions to tune the harness to your repo (what navori can't detect). Answers become active rules the agents follow.",
+        )
+    }
+
+    /// `projectPromptsAsk`.
+    #[must_use]
+    pub fn project_prompts_ask(self) -> &'static str {
+        self.pick("¿Quieres contestarlas ahora?", "Answer them now?")
+    }
+
+    /// `projectPromptsSkip`.
+    #[must_use]
+    pub fn project_prompts_skip(self) -> &'static str {
+        self.pick(
+            "Saltear (después con 'navori configure')",
+            "Skip (run 'navori configure' later)",
+        )
+    }
+
+    /// `projectPromptsRun`.
+    #[must_use]
+    pub fn project_prompts_run(self) -> &'static str {
+        self.pick("Contestar", "Answer")
+    }
+
+    /// `projectPromptsOptional`.
+    #[must_use]
+    pub fn project_prompts_optional(self) -> &'static str {
+        self.pick(
+            "(opcional — deja vacío para omitir)",
+            "(optional — leave empty to skip)",
+        )
+    }
+
+    /// `projectPromptsSkipNote`.
+    #[must_use]
+    pub fn project_prompts_skip_note(self) -> &'static str {
+        self.pick(
+            "Omití las preguntas de proyecto. Corre 'navori configure' cuando quieras llenarlas.",
+            "Skipped project prompts. Run 'navori configure' when you want to fill them.",
+        )
+    }
+
+    /// `phaseGeneral`.
+    #[must_use]
+    pub fn phase_general(self) -> &'static str {
+        self.pick(
+            "Fase 1 · general — postura del repo",
+            "Phase 1 · general — repo posture",
+        )
+    }
+
+    /// `phaseSpecific`.
+    #[must_use]
+    pub fn phase_specific(self) -> &'static str {
+        self.pick(
+            "Fase 2 · específica — reglas concretas",
+            "Phase 2 · specific — concrete rules",
+        )
+    }
+
+    /// `projectPromptSkipOption`.
+    #[must_use]
+    pub fn project_prompt_skip_option(self) -> &'static str {
+        self.pick("— sin preferencia / saltar —", "— no preference / skip —")
+    }
+
+    /// `existingInfraDetected`.
+    #[must_use]
+    pub fn existing_infra_detected(self) -> &'static str {
+        self.pick(
+            "Detecté infraestructura Claude:",
+            "Existing Claude infrastructure detected:",
+        )
+    }
+
+    /// `howToAdopt`.
+    #[must_use]
+    pub fn how_to_adopt(self) -> &'static str {
+        self.pick(
+            "¿Cómo quieres adoptar navori?",
+            "How do you want to adopt navori?",
+        )
+    }
+
+    /// `coexistLabel`.
+    #[must_use]
+    pub fn coexist_label(self) -> &'static str {
+        self.pick("Coexistir (recomendado)", "Coexist (recommended)")
+    }
+
+    /// `coexistHint`.
+    #[must_use]
+    pub fn coexist_hint(self) -> &'static str {
+        self.pick(
+            "agrega lo que falta, no modifica lo existente",
+            "add what's missing, never modify existing files",
+        )
+    }
+
+    /// `replaceLabel`.
+    #[must_use]
+    pub fn replace_label(self) -> &'static str {
+        self.pick("Reemplazar", "Replace")
+    }
+
+    /// `replaceHint`.
+    #[must_use]
+    pub fn replace_hint(self) -> &'static str {
+        self.pick(
+            "respalda todo a ~/.navori/migrations/<ts>/ y arranca limpio",
+            "backup everything to ~/.navori/migrations/<ts>/ and start fresh",
+        )
+    }
+
+    /// `replaceConfirm`.
+    #[must_use]
+    pub fn replace_confirm(self) -> &'static str {
+        self.pick(
+            "Esto moverá .claude/, CLAUDE.md, AGENTS.md, CHECKPOINTS.md, feature_list.json, progress/, specs/ a ~/.navori/migrations/. ¿Continuar?",
+            "This will move .claude/, CLAUDE.md, AGENTS.md, CHECKPOINTS.md, feature_list.json, progress/, specs/ to ~/.navori/migrations/. Continue?",
+        )
+    }
+
+    /// `backedUp`.
+    #[must_use]
+    pub fn backed_up(self, count: usize, path: &str) -> String {
+        if self.es() {
+            format!("Respaldé {count} elemento(s) en {path}")
+        } else {
+            format!("Backed up {count} item(s) to {path}")
+        }
+    }
+
+    /// `removedOriginals`.
+    #[must_use]
+    pub fn removed_originals(self, cwd: &str) -> String {
+        if self.es() {
+            format!("Borré los originales de {cwd}")
+        } else {
+            format!("Removed originals from {cwd}")
+        }
+    }
+
+    /// `doneSkippedRender`.
+    #[must_use]
+    pub fn done_skipped_render(self) -> &'static str {
+        self.pick("Listo (omití el render)", "Done (skipped render)")
+    }
+
+    /// `doneRunLater`.
+    #[must_use]
+    pub fn done_run_later(self) -> &'static str {
+        self.pick(
+            "Listo (corre 'navori render --apply' cuando quieras)",
+            "Done (run 'navori render --apply' when ready)",
+        )
+    }
+
+    /// `harnessReady`.
+    #[must_use]
+    pub fn harness_ready(self) -> &'static str {
+        self.pick("Tu harness está listo", "Your harness is ready")
+    }
+
+    /// `preCommitHookPrompt`.
+    #[must_use]
+    pub fn pre_commit_hook_prompt(self) -> &'static str {
+        self.pick(
+            "¿Scaffoldear un pre-commit hook que corra 'navori doctor --strict'? (opt-in)",
+            "Scaffold a pre-commit hook that runs 'navori doctor --strict'? (opt-in)",
+        )
+    }
+
+    /// `cancelled`.
+    #[must_use]
+    pub fn cancelled(self) -> &'static str {
+        self.pick("Cancelado", "Cancelled")
+    }
+
+    /// `monorepoNoWorkspaces`.
+    #[must_use]
+    pub fn monorepo_no_workspaces(self) -> &'static str {
+        self.pick(
+            "Monorepo detectado pero no se encontraron workspaces en pnpm-workspace.yaml/package.json#workspaces.",
+            "Monorepo detected but no workspaces found in pnpm-workspace.yaml/package.json#workspaces.",
+        )
+    }
+
+    /// The message of the native render step when the render it would run is one only the TS
+    /// reproduces (spec 0068 D2): the config is already written, so it asks for `navori render`.
+    /// New in the port: the TS renders in process.
+    #[must_use]
+    pub fn render_needs_native_command(self) -> &'static str {
+        self.pick(
+            "No pude renderizar con esta configuración desde 'init'. La config ya está escrita: corre 'navori render --apply' para renderizar el harness.",
+            "Could not render with this configuration from 'init'. The config is already written: run 'navori render --apply' to render the harness.",
+        )
+    }
+
+    /// The error of a config that does not validate after the last answer (the TS lets the zod
+    /// error escape). Nothing was written.
+    #[must_use]
+    pub fn config_does_not_validate(self) -> &'static str {
+        self.pick(
+            "navori.config.json no valida el schema; no se escribió nada.",
+            "navori.config.json does not match the schema; nothing was written.",
+        )
+    }
+}
+
+/// `common.dirNotFound(dir)`.
+#[must_use]
+pub fn common_dir_not_found(lang: Lang, dir: &str) -> String {
+    match lang {
+        Lang::Es => format!("Directorio no encontrado: {dir}"),
+        Lang::En => format!("Directory not found: {dir}"),
+    }
+}
+
+/// `tc(lang).cliUpdate`: the strings `navori update` prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CliUpdate(pub Lang);
+
+impl CliUpdate {
+    fn es(self) -> bool {
+        self.0 == Lang::Es
+    }
+
+    /// `upToDate(version)`.
+    #[must_use]
+    pub fn up_to_date(self, version: &str) -> String {
+        if self.es() {
+            format!("navori {version} está al día")
+        } else {
+            format!("navori {version} is up to date")
+        }
+    }
+
+    /// `offline`.
+    #[must_use]
+    pub fn offline(self) -> &'static str {
+        if self.es() {
+            "No pude consultar la última versión de navori; sigo con refresh."
+        } else {
+            "Could not check the latest navori version; continuing with refresh."
+        }
+    }
+
+    /// `available(current, latest)`.
+    #[must_use]
+    pub fn available(self, current: &str, latest: &str) -> String {
+        if self.es() {
+            format!("navori {latest} disponible (actual: {current})")
+        } else {
+            format!("navori {latest} available (current: {current})")
+        }
+    }
+
+    /// `willRun(command)`.
+    #[must_use]
+    pub fn will_run(self, command: &str) -> String {
+        if self.es() {
+            format!("Se ejecutará: {command}")
+        } else {
+            format!("Will run: {command}")
+        }
+    }
+
+    /// `confirm(latest)`.
+    #[must_use]
+    pub fn confirm(self, latest: &str) -> String {
+        if self.es() {
+            format!("¿Actualizar navori a {latest}?")
+        } else {
+            format!("Update navori to {latest}?")
+        }
+    }
+
+    /// `declined(command)`.
+    #[must_use]
+    pub fn declined(self, command: &str) -> String {
+        if self.es() {
+            format!("No actualicé la CLI. Cuando quieras: {command}")
+        } else {
+            format!("CLI not updated. When ready: {command}")
+        }
+    }
+
+    /// `nonInteractive(command)`.
+    #[must_use]
+    pub fn non_interactive(self, command: &str) -> String {
+        if self.es() {
+            format!("Sin terminal interactiva no instalo nada. Corre tú: {command} (o usa --yes)")
+        } else {
+            format!(
+                "No interactive terminal, so nothing is installed. Run it yourself: {command} (or pass --yes)"
+            )
+        }
+    }
+
+    /// `installFailed(command)`.
+    #[must_use]
+    pub fn install_failed(self, command: &str) -> String {
+        if self.es() {
+            format!("Falló la instalación. Corre a mano: {command}")
+        } else {
+            format!("Install failed. Run it manually: {command}")
+        }
+    }
+
+    /// `manualRefresh(command)`.
+    #[must_use]
+    pub fn manual_refresh(self, command: &str) -> String {
+        if self.es() {
+            format!(
+                "CLI actualizada. No pude ubicar el binario global con certeza; corre a mano: {command}"
+            )
+        } else {
+            format!(
+                "CLI updated. Could not locate the global binary with certainty; run it manually: {command}"
+            )
+        }
+    }
+
+    /// `reexecFailed`.
+    #[must_use]
+    pub fn reexec_failed(self) -> &'static str {
+        if self.es() {
+            "Falló 'navori refresh' con la versión nueva."
+        } else {
+            "'navori refresh' failed with the new version."
+        }
+    }
+
+    /// `cliOnlyDone`.
+    #[must_use]
+    pub fn cli_only_done(self) -> &'static str {
+        if self.es() {
+            "CLI actualizada (--cli-only: omito refresh)"
+        } else {
+            "CLI updated (--cli-only: skipping refresh)"
+        }
+    }
+}
+
+/// `tc(lang).add`: the strings `navori add` prints, `--suggest` included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Add(pub Lang);
+
+impl Add {
+    fn es(self) -> bool {
+        self.0 == Lang::Es
+    }
+
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.es() { es } else { en }
+    }
+
+    /// `pluginRequired`.
+    #[must_use]
+    pub fn plugin_required(self) -> &'static str {
+        self.pick(
+            "Pasa un plugin id (ej. 'navori add engram') o usa --suggest para ver recomendaciones.",
+            "Pass a plugin id (e.g. 'navori add engram') or use --suggest to see recommendations.",
+        )
+    }
+
+    /// `none`.
+    #[must_use]
+    pub fn none(self) -> &'static str {
+        self.pick("(ninguno)", "(none)")
+    }
+
+    /// `suggestedPreset(stack, preset, current)`.
+    #[must_use]
+    pub fn suggested_preset(self, stack: &str, preset: &str, current: &str) -> String {
+        if self.es() {
+            format!(
+                "Preset: detecté {stack} → sugerido {preset} (actual: {current}) — cámbialo con 'navori configure' o edita navori.config.json."
+            )
+        } else {
+            format!(
+                "Preset: detected {stack} → suggested {preset} (current: {current}) — change it with 'navori configure' or edit navori.config.json."
+            )
+        }
+    }
+
+    /// `suggestedEngram`.
+    #[must_use]
+    pub fn suggested_engram(self) -> &'static str {
+        self.pick(
+            "Plugin engram: memoria persistente entre sesiones — 'navori add engram'.",
+            "Plugin engram: persistent memory across sessions — 'navori add engram'.",
+        )
+    }
+
+    /// `suggestedProvider(id)`.
+    #[must_use]
+    pub fn suggested_provider(self, id: &str) -> String {
+        if self.es() {
+            format!("Proveedor externo disponible: '{id}' — 'navori add {id}'.")
+        } else {
+            format!("Available external provider: '{id}' — 'navori add {id}'.")
+        }
+    }
+
+    /// `nothingToSuggest`.
+    #[must_use]
+    pub fn nothing_to_suggest(self) -> &'static str {
+        self.pick(
+            "Nada que sugerir — el preset coincide con el stack, engram ya está habilitado y no hay proveedores externos disponibles sin habilitar.",
+            "Nothing to suggest — the preset matches the stack, engram is already enabled, and there's no available external provider left to enable.",
+        )
+    }
+
+    /// `suggestionsTitle`.
+    #[must_use]
+    pub fn suggestions_title(self) -> &'static str {
+        self.pick("Sugerencias", "Suggestions")
+    }
+
+    /// `suggestionsOutro`.
+    #[must_use]
+    pub fn suggestions_outro(self) -> &'static str {
+        self.pick(
+            "Sugerencias, no aplicadas — corre 'navori add <id>' o 'navori configure'.",
+            "Suggestions only, not applied — run 'navori add <id>' or 'navori configure'.",
+        )
+    }
+
+    /// `unknownPlugin(id, known)`.
+    #[must_use]
+    pub fn unknown_plugin(self, id: &str, known: &str) -> String {
+        if self.es() {
+            format!("Plugin desconocido '{id}'. Conocidos: {known}")
+        } else {
+            format!("Unknown plugin '{id}'. Known: {known}")
+        }
+    }
+
+    /// `retiredPlugin(id, removedIn)`.
+    #[must_use]
+    pub fn retired_plugin(self, id: &str, removed_in: &str) -> String {
+        if self.es() {
+            format!(
+                "'{id}' se retiró de navori ({removed_in}); corre la herramienta en local desde tus propios scripts."
+            )
+        } else {
+            format!(
+                "'{id}' was retired from navori ({removed_in}); run the tool locally from your own scripts."
+            )
+        }
+    }
+
+    /// `alreadyEnabled(id)`.
+    #[must_use]
+    pub fn already_enabled(self, id: &str) -> String {
+        if self.es() {
+            format!("'{id}' ya está habilitado en este config")
+        } else {
+            format!("'{id}' is already enabled in this config")
+        }
+    }
+
+    /// `added(id, path)`.
+    #[must_use]
+    pub fn added(self, id: &str, path: &str) -> String {
+        if self.es() {
+            format!("Agregué '{id}' a {path}")
+        } else {
+            format!("Added '{id}' to {path}")
+        }
+    }
+
+    /// `renderCrashed`.
+    #[must_use]
+    pub fn render_crashed(self) -> &'static str {
+        self.pick(
+            "El render falló tras registrar el plugin — quedó habilitado en el config. Corre 'navori render --apply'.",
+            "Render failed after registering the plugin — it was left enabled in the config. Run 'navori render --apply'.",
+        )
+    }
+
+    /// `renderFailedConfig`.
+    #[must_use]
+    pub fn render_failed_config(self) -> &'static str {
+        self.pick(
+            "El plugin quedó habilitado en el config pero el render falló.",
+            "The plugin was left enabled in the config but the render failed.",
+        )
+    }
+
+    /// `externalAlreadyInstalled(name)`.
+    #[must_use]
+    pub fn external_already_installed(self, name: &str) -> String {
+        if self.es() {
+            format!("La herramienta externa '{name}' ya está instalada")
+        } else {
+            format!("External tool '{name}' is already installed")
+        }
+    }
+
+    /// `externalSkipped(name)`.
+    #[must_use]
+    pub fn external_skipped(self, name: &str) -> String {
+        if self.es() {
+            format!("La herramienta externa '{name}' no está instalada. Se pidió --skip-install.")
+        } else {
+            format!("External tool '{name}' is not installed. --skip-install was requested.")
+        }
+    }
+
+    /// `doneInstallLater`.
+    #[must_use]
+    pub fn done_install_later(self) -> &'static str {
+        self.pick(
+            "Listo — instálala manualmente después.",
+            "Done — install it manually later.",
+        )
+    }
+
+    /// `noInstallCommand(platform, name)`.
+    #[must_use]
+    pub fn no_install_command(self, platform: &str, name: &str) -> String {
+        if self.es() {
+            format!(
+                "No hay comando de instalación para '{platform}'. Instala '{name}' manualmente."
+            )
+        } else {
+            format!("No install command for platform '{platform}'. Install '{name}' manually.")
+        }
+    }
+
+    /// `installDocsHint(url)`.
+    #[must_use]
+    pub fn install_docs_hint(self, url: &str) -> String {
+        if self.es() {
+            format!("Instalación oficial: {url}")
+        } else {
+            format!("Official installation: {url}")
+        }
+    }
+
+    /// `externalProviderSetupHint(url)`.
+    #[must_use]
+    pub fn external_provider_setup_hint(self, url: &str) -> String {
+        if self.es() {
+            format!(
+                "Después de instalarlo, sigue la guía de setup (índice + aprobación del MCP): {url}"
+            )
+        } else {
+            format!("Once installed, follow the setup recipe (index + MCP approval): {url}")
+        }
+    }
+
+    /// `doneNoInstall(name)`.
+    #[must_use]
+    pub fn done_no_install(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "El plugin quedó registrado, pero '{name}' NO se instaló. Instálala manualmente."
+            )
+        } else {
+            format!(
+                "The plugin was registered, but '{name}' was NOT installed. Install it manually."
+            )
+        }
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// `installPrompt(name, command)`.
+    #[must_use]
+    pub fn install_prompt(self, name: &str, command: &str) -> String {
+        if self.es() {
+            format!("¿Instalar '{name}'? Se ejecutará: {command}")
+        } else {
+            format!("Install '{name}'? This will run: {command}")
+        }
+    }
+
+    /// `postInstallPrompt(name, command)`.
+    #[must_use]
+    pub fn post_install_prompt(self, name: &str, command: &str) -> String {
+        if self.es() {
+            format!(
+                "'{name}' ya está instalado. ¿Correr su post-instalación? Se ejecutará: {command}"
+            )
+        } else {
+            format!(
+                "'{name}' is already installed. Run its post-install step? This will run: {command}"
+            )
+        }
+    }
+
+    /// `postInstallNoTty(command)`.
+    #[must_use]
+    pub fn post_install_no_tty(self, command: &str) -> String {
+        if self.es() {
+            format!(
+                "La post-instalación requiere una terminal interactiva y no hay una disponible. No se ejecutó. Córrela manualmente: {command}"
+            )
+        } else {
+            format!(
+                "Post-install requires an interactive terminal and none is available. It was not run. Run it manually: {command}"
+            )
+        }
+    }
+
+    /// `externalNotInstalled(name)`.
+    #[must_use]
+    pub fn external_not_installed(self, name: &str) -> String {
+        if self.es() {
+            format!(
+                "La herramienta externa '{name}' no se instaló. Los hooks la omitirán sin ruido."
+            )
+        } else {
+            format!("External tool '{name}' was not installed. Hooks will skip it silently.")
+        }
+    }
+
+    /// `installing(name, command)`.
+    #[must_use]
+    pub fn installing(self, name: &str, command: &str) -> String {
+        if self.es() {
+            format!("Instalando {name} — {command}")
+        } else {
+            format!("Installing {name} — {command}")
+        }
+    }
+
+    /// `postInstall(command)`.
+    #[must_use]
+    pub fn post_install(self, command: &str) -> String {
+        if self.es() {
+            format!("Post-instalación — {command}")
+        } else {
+            format!("Post-install — {command}")
+        }
+    }
+
+    /// `installed(name)`.
+    #[must_use]
+    pub fn installed(self, name: &str) -> String {
+        if self.es() {
+            format!("Instalado {name}")
+        } else {
+            format!("Installed {name}")
+        }
+    }
+
+    /// `installFailed(message)`.
+    #[must_use]
+    pub fn install_failed(self, message: &str) -> String {
+        if self.es() {
+            format!("Falló la instalación: {message}")
+        } else {
+            format!("Install failed: {message}")
+        }
+    }
+
+    /// `registeredInstallFailed`.
+    #[must_use]
+    pub fn registered_install_failed(self) -> &'static str {
+        self.pick(
+            "El plugin quedó registrado, pero falló la instalación de la herramienta externa. Instálala manualmente.",
+            "The plugin was registered, but the external tool installation failed. Install it manually.",
+        )
+    }
+
+    /// `installTimeout(seconds)`.
+    #[must_use]
+    pub fn install_timeout(self, seconds: u64) -> String {
+        if self.es() {
+            format!(
+                "El comando de instalación agotó el tiempo después de {seconds}s. Puede estar esperando entrada interactiva (ejecútalo en una TTY) o haberse colgado. Instala la herramienta manualmente y vuelve a correr navori con --skip-install."
+            )
+        } else {
+            format!(
+                "Install command timed out after {seconds}s. It may be waiting for interactive input (run it from a TTY) or be hung. Install the tool manually and re-run navori with --skip-install."
+            )
+        }
+    }
+
+    /// `commandKilled(signal)`.
+    #[must_use]
+    pub fn command_killed(self, signal: &str) -> String {
+        if self.es() {
+            format!("El comando terminó por la señal {signal}")
+        } else {
+            format!("Command killed by signal {signal}")
+        }
+    }
+
+    /// `commandExited(status)`.
+    #[must_use]
+    pub fn command_exited(self, status: i32) -> String {
+        if self.es() {
+            format!("El comando terminó con status {status}")
+        } else {
+            format!("Command exited with status {status}")
+        }
+    }
+
+    /// `commandExitedWithStderr(status, stderr)`.
+    #[must_use]
+    pub fn command_exited_with_stderr(self, status: i32, stderr: &str) -> String {
+        if self.es() {
+            format!("El comando terminó con status {status}:\n{stderr}")
+        } else {
+            format!("Command exited with status {status}:\n{stderr}")
+        }
+    }
+
+    /// `installedButUnreachable(name, cause)`.
+    #[must_use]
+    pub fn installed_but_unreachable(self, name: &str, cause: &str) -> String {
+        if self.es() {
+            format!("'{name}' se instaló (exit 0) pero el binario no quedó en el PATH — {cause}")
+        } else {
+            format!("'{name}' installed (exit 0) but the binary isn't on PATH — {cause}")
+        }
+    }
+
+    /// `causePnpmSetup`.
+    #[must_use]
+    pub fn cause_pnpm_setup(self) -> &'static str {
+        self.pick(
+            "el bin dir global de pnpm no está en tu PATH todavía. Corre 'pnpm setup' y reabre la terminal.",
+            "pnpm's global bin dir isn't on your PATH yet. Run 'pnpm setup' and reopen your terminal.",
+        )
+    }
+
+    /// `causeNpmGlobalBin`.
+    #[must_use]
+    pub fn cause_npm_global_bin(self) -> &'static str {
+        self.pick(
+            "el bin dir global de npm no está en tu PATH. Revisa 'npm config get prefix' y agrega su carpeta 'bin' al PATH.",
+            "npm's global bin dir isn't on your PATH. Check 'npm config get prefix' and add its 'bin' folder to PATH.",
+        )
+    }
+
+    /// `causeHomebrewPath`.
+    #[must_use]
+    pub fn cause_homebrew_path(self) -> &'static str {
+        self.pick(
+            "el PATH no incluye el bin de Homebrew que se usó (Apple Silicon: /opt/homebrew/bin, Intel: /usr/local/bin) — revisa tu shell profile.",
+            "PATH doesn't include the Homebrew bin that was used (Apple Silicon: /opt/homebrew/bin, Intel: /usr/local/bin) — check your shell profile.",
+        )
+    }
+
+    /// `causeLocalBin`.
+    #[must_use]
+    pub fn cause_local_bin(self) -> &'static str {
+        self.pick(
+            "$HOME/.local/bin no está en tu PATH — agrégalo a tu shell profile.",
+            "$HOME/.local/bin isn't on your PATH — add it to your shell profile.",
+        )
+    }
+
+    /// `causeUnknownPath`.
+    #[must_use]
+    pub fn cause_unknown_path(self) -> &'static str {
+        self.pick(
+            "revisa que el directorio de instalación esté en tu PATH.",
+            "check that the install directory is on your PATH.",
+        )
+    }
+}
+
+/// `blocks.monorepo.rootHeading` and `rootIntro(tool)` and `workspacesLead`.
+#[must_use]
+pub fn monorepo_root_block(lang: Lang, tool: &str) -> (&'static str, String, &'static str) {
+    match lang {
+        Lang::Es => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "Este repo es un monorepo `{tool}`. El código real vive en los workspaces, cada uno con su propio harness (`CLAUDE.md` + `.claude/`). Al orquestar, **enruta cada tarea al workspace dueño** y trabaja desde su `CLAUDE.md`, no desde aquí."
+            ),
+            "Workspaces:",
+        ),
+        Lang::En => (
+            "## Monorepo \u{2014} root",
+            format!(
+                "This repo is a `{tool}` monorepo. The real code lives in the workspaces, each with its own harness (`CLAUDE.md` + `.claude/`). When orchestrating, **route each task to the owning workspace** and work from its `CLAUDE.md`, not from here."
+            ),
+            "Workspaces:",
+        ),
+    }
+}
+
+/// `blocks.monorepo` of a workspace under `workspaceHarness: "full"`: the heading, the intro, the
+/// siblings' lead, the "only workspace" line and the scoped-task hint.
+#[must_use]
+pub fn monorepo_workspace_block(
+    lang: Lang,
+    name: &str,
+    path: &str,
+    tool: &str,
+) -> (String, String, &'static str, &'static str, String) {
+    let heading = format!("## Monorepo \u{2014} workspace `{name}`");
+    match lang {
+        Lang::Es => (
+            heading,
+            format!(
+                "Eres el workspace **`{name}`** (`{path}`) de un monorepo `{tool}`. Tienes tu propio harness (este `CLAUDE.md` + `.claude/`); la config raíz y los archivos transversales (`turbo.json`, `pnpm-workspace.yaml`, tsconfig/eslint base) viven en la raíz del repo."
+            ),
+            "Workspaces hermanos \u{2014} no los edites desde aquí; el trabajo en un hermano se hace desde su propio harness:",
+            "Por ahora es el único workspace declarado.",
+            format!(
+                "Corre tareas acotadas con `--filter={name}`. No importes el código de un hermano por ruta relativa; consúmelo como paquete (`workspace:*`)."
+            ),
+        ),
+        Lang::En => (
+            heading,
+            format!(
+                "You are the **`{name}`** workspace (`{path}`) of a `{tool}` monorepo. You have your own harness (this `CLAUDE.md` + `.claude/`); the root config and cross-cutting files (`turbo.json`, `pnpm-workspace.yaml`, base tsconfig/eslint) live at the repo root."
+            ),
+            "Sibling workspaces \u{2014} don't edit them from here; work on a sibling happens from its own harness:",
+            "For now it's the only declared workspace.",
+            format!(
+                "Run scoped tasks with `--filter={name}`. Don't import a sibling's code by relative path; consume it as a package (`workspace:*`)."
+            ),
+        ),
+    }
+}
+
+/// `workspaceTrimmed`: files a `minimal` render removed from a workspace.
+#[must_use]
+pub fn workspace_trimmed(lang: Lang, workspace: &str, removed: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} archivo(s) retirados \u{2014} el workspace hereda agentes, hooks y settings de la ra\u{ed}z"
+        ),
+        Lang::En => format!(
+            "{workspace}: {removed} file(s) removed \u{2014} the workspace inherits agents, hooks and settings from the root"
+        ),
+    }
+}
+
+/// `workspaceTrimmedKept`: files in a trimmed path that navori did not write.
+#[must_use]
+pub fn workspace_trimmed_kept(lang: Lang, workspace: &str, kept: usize) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {kept} archivo(s) conservados por no ser de navori \u{2014} rev\u{ed}salos, son tuyos"
+        ),
+        Lang::En => format!(
+            "{workspace}: {kept} file(s) kept because navori did not write them \u{2014} review them, they are yours"
+        ),
+    }
+}
+
+/// `workspaceSkillsTrimmed`: skill copies a workspace no longer writes.
+#[must_use]
+pub fn workspace_skills_trimmed(
+    lang: Lang,
+    workspace: &str,
+    removed: usize,
+    kept: usize,
+) -> String {
+    match lang {
+        Lang::Es => format!(
+            "{workspace}: {removed} skill(s) duplicadas de la ra\u{ed}z quitadas, {kept} conservadas"
+        ),
+        Lang::En => {
+            format!("{workspace}: {removed} skill(s) duplicated from the root removed, {kept} kept")
+        }
+    }
+}
+
+/// `render.hoistBlocked`: a workspace skill the root refused to hoist because the root path is not
+/// untouched navori output (`reason` is `foreign`, `modified` or `newer`).
+#[must_use]
+pub fn hoist_blocked(lang: Lang, name: &str, reason: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "no se sube a la ra\u{ed}z como `.claude/skills/{name}`: ya existe ah\u{ed} y no es de navori sin cambios ({reason}). El workspace conserva su copia; ren\u{f3}mbrala o mu\u{e9}vela y vuelve a renderizar."
+        ),
+        Lang::En => format!(
+            "not hoisted to the root as `.claude/skills/{name}`: it already exists there and is not untouched navori output ({reason}). The workspace keeps its copy; rename or move that one and render again."
+        ),
+    }
+}
+
+/// `blocks.monorepo.livesAtRoot`: the line a `root` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_lives_at_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace solo tiene su archivo de contexto: **las skills, los agentes, los hooks y la configuraci\u{f3}n viven en la ra\u{ed}z del repo** y se cargan desde ah\u{ed}, no falta nada. Arranca Claude Code desde la ra\u{ed}z. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace holds only its context file: **the skills, agents, hooks and configuration live at the repo root** and load from there, nothing is missing. Start Claude Code from the root. Don't copy them back."
+        }
+    }
+}
+
+/// `blocks.monorepo.ownGate`: the workspace's own gate commands, named when they differ.
+#[must_use]
+pub fn monorepo_own_gate(lang: Lang, fast: Option<&str>, full: Option<&str>) -> String {
+    let (lead, fast_word, full_word) = match lang {
+        Lang::Es => (
+            "El gate de calidad de este workspace difiere del de la ra\u{ed}z, y las skills de la ra\u{ed}z mencionan el de la ra\u{ed}z. Para este workspace usa: ",
+            "r\u{e1}pido",
+            "completo",
+        ),
+        Lang::En => (
+            "This workspace's quality gate differs from the root's, and the root's skills mention the root's. For this workspace use: ",
+            "fast",
+            "full",
+        ),
+    };
+    let parts: Vec<String> = [(fast_word, fast), (full_word, full)]
+        .into_iter()
+        .filter_map(|(word, cmd)| {
+            cmd.filter(|c| !c.is_empty())
+                .map(|c| format!("{word} `{c}`"))
+        })
+        .collect();
+    format!("{lead}{}.", parts.join(", "))
+}
+
+/// `blocks.monorepo.inheritsFromRoot`: the line a `minimal` workspace's `CLAUDE.md` carries.
+#[must_use]
+pub const fn monorepo_inherits_from_root(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Este workspace tiene su `CLAUDE.md` y sus skills; **los agentes, los hooks y los permisos son los de la ra\u{ed}z del repo**, no falta nada. Es deliberado: el motor los descubre hacia arriba desde donde arranca la sesi\u{f3}n, as\u{ed} que una copia aqu\u{ed} nunca se leer\u{ed}a. No los copies de vuelta."
+        }
+        Lang::En => {
+            "This workspace has its `CLAUDE.md` and its skills; **the agents, hooks and permissions are the repo root's**, nothing is missing. It is deliberate: the engine discovers them by walking up from where the session started, so a copy here would never be read. Don't copy them back."
+        }
+    }
+}
+
+/// The strings of `configure`'s setters (`commands/configure.ts`, `tc(lang).configure`), each one
+/// byte-identical to its `lib/i18n.ts` twin. `lang` is the config's language *before* the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Configure(pub Lang);
+
+impl Configure {
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.0 == Lang::Es { es } else { en }
+    }
+
+    /// `cancelled`.
+    #[must_use]
+    pub fn cancelled(self) -> &'static str {
+        self.pick("Cancelado", "Cancelled")
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// `aborted`.
+    #[must_use]
+    pub fn aborted(self) -> &'static str {
+        self.pick("Abortado", "Aborted")
+    }
+
+    /// `fastGatePrompt`.
+    #[must_use]
+    pub fn fast_gate_prompt(self) -> &'static str {
+        self.pick(
+            "Comando del gate rápido (corre en el hook Stop)",
+            "Fast gate command (runs on the Stop hook)",
+        )
+    }
+
+    /// `fullGatePrompt`.
+    #[must_use]
+    pub fn full_gate_prompt(self) -> &'static str {
+        self.pick(
+            "Comando del gate completo (corre antes de cerrar la sesión)",
+            "Full gate command (runs before closing the session)",
+        )
+    }
+
+    /// `bothGatesRequired`.
+    #[must_use]
+    pub fn both_gates_required(self) -> &'static str {
+        self.pick(
+            "Se requieren los comandos fast y full",
+            "Both fast and full commands are required",
+        )
+    }
+
+    /// `qualityGateUpdated`.
+    #[must_use]
+    pub fn quality_gate_updated(self) -> &'static str {
+        self.pick("qualityGate actualizado", "qualityGate updated")
+    }
+
+    /// `languagePrompt`.
+    #[must_use]
+    pub fn language_prompt(self) -> &'static str {
+        self.pick(
+            "Idioma de los assets Core administrados",
+            "Language for managed Core assets",
+        )
+    }
+
+    /// `languageEs`.
+    #[must_use]
+    pub fn language_es(self) -> &'static str {
+        self.pick(
+            "Español (predeterminado — cobertura completa)",
+            "Spanish (default — full coverage)",
+        )
+    }
+
+    /// `languageEn`.
+    #[must_use]
+    pub fn language_en(self) -> &'static str {
+        self.pick(
+            "Inglés (limitado — usa español como fallback)",
+            "English (limited — falls back to Spanish)",
+        )
+    }
+
+    /// `invalidLanguage(value)`.
+    #[must_use]
+    pub fn invalid_language(self, value: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Idioma inválido '{value}'. Debe ser 'es' o 'en'."),
+            Lang::En => format!("Invalid language '{value}'. Must be 'es' or 'en'."),
+        }
+    }
+
+    /// `languageUpdated(value)`.
+    #[must_use]
+    pub fn language_updated(self, value: &str) -> String {
+        format!("language → {value}")
+    }
+
+    /// `languageRenderHint`.
+    #[must_use]
+    pub fn language_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para volver a renderizar los bloques managed en el nuevo idioma.",
+            "Run 'navori render --apply' to re-render managed blocks in the new language.",
+        )
+    }
+
+    /// `branchBasePrompt`.
+    #[must_use]
+    pub fn branch_base_prompt(self) -> &'static str {
+        self.pick(
+            "Rama base contra la que comparan los gates",
+            "Base branch that gates diff against",
+        )
+    }
+
+    /// `branchRequired`.
+    #[must_use]
+    pub fn branch_required(self) -> &'static str {
+        self.pick(
+            "El nombre de la rama no puede estar vacío",
+            "Branch name cannot be empty",
+        )
+    }
+
+    /// `branchBaseUpdated(value)`.
+    #[must_use]
+    pub fn branch_base_updated(self, value: &str) -> String {
+        format!("branchBase → {value}")
+    }
+
+    /// `branchBaseRenderHint`.
+    #[must_use]
+    pub fn branch_base_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para actualizar los scripts de gates.",
+            "Run 'navori render --apply' to update the gate scripts.",
+        )
+    }
+
+    /// `prTargetPrompt`.
+    #[must_use]
+    pub fn pr_target_prompt(self) -> &'static str {
+        self.pick(
+            "Rama destino de los PR (gh pr create --base)",
+            "Branch PRs open against (gh pr create --base)",
+        )
+    }
+
+    /// `prTargetUpdated(value)`.
+    #[must_use]
+    pub fn pr_target_updated(self, value: &str) -> String {
+        format!("prTarget → {value}")
+    }
+
+    /// `prTargetSame(value)`.
+    #[must_use]
+    pub fn pr_target_same(self, value: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Igual que branchBase — los PR siguen apuntando a {value}."),
+            Lang::En => format!("Same as branchBase — PRs still target {value}."),
+        }
+    }
+
+    /// `prTargetRenderHint`.
+    #[must_use]
+    pub fn pr_target_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' para actualizar las skills de PR.",
+            "Run 'navori render --apply' to update the PR skills.",
+        )
+    }
+
+    /// `noWorkspace`.
+    #[must_use]
+    pub fn no_workspace(self) -> &'static str {
+        self.pick(
+            "No hay workspace asociado. Nada que quitar.",
+            "No workspace associated. Nothing to remove.",
+        )
+    }
+
+    /// `removeWorkspacePrompt(name)`.
+    #[must_use]
+    pub fn remove_workspace_prompt(self, name: &str) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "¿Quitar la asociación con el workspace '{name}'? Esto solo desconecta el repo de los comandos de workspace ('navori workspace render'); no afecta los archivos renderizados."
+            ),
+            Lang::En => format!(
+                "Remove workspace association '{name}'? This only detaches the repo from workspace commands ('navori workspace render'); rendered files are not affected."
+            ),
+        }
+    }
+
+    /// `workspaceRemoved`.
+    #[must_use]
+    pub fn workspace_removed(self) -> &'static str {
+        self.pick(
+            "Asociación con workspace eliminada",
+            "Workspace association removed",
+        )
+    }
+
+    /// `workspaceRemovedDone`.
+    #[must_use]
+    pub fn workspace_removed_done(self) -> &'static str {
+        self.pick(
+            "Listo. Los archivos renderizados no cambiaron.",
+            "Done. Rendered files are unaffected.",
+        )
+    }
+
+    /// `workspaceUpdated(value)`.
+    #[must_use]
+    pub fn workspace_updated(self, value: &str) -> String {
+        format!("workspace → {value}")
+    }
+
+    /// `workspaceLinkHint`.
+    #[must_use]
+    pub fn workspace_link_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori workspace link' para registrar este repo en el registro local del workspace.",
+            "Run 'navori workspace link' to register this repo in the workspace's local registry.",
+        )
+    }
+
+    /// `pluginsPrompt`.
+    #[must_use]
+    pub fn plugins_prompt(self) -> &'static str {
+        self.pick(
+            "Plugins habilitados en este repo",
+            "Plugins enabled in this repo",
+        )
+    }
+
+    /// `enabled(ids)`.
+    #[must_use]
+    pub fn enabled(self, ids: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Habilitados: {ids}"),
+            Lang::En => format!("Enabled: {ids}"),
+        }
+    }
+
+    /// `disabled(ids)`.
+    #[must_use]
+    pub fn disabled(self, ids: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Deshabilitados: {ids}"),
+            Lang::En => format!("Disabled: {ids}"),
+        }
+    }
+
+    /// `engramAlwaysOn`.
+    #[must_use]
+    pub fn engram_always_on(self) -> &'static str {
+        self.pick(
+            "engram siempre está activo con navori — se mantuvo habilitado.",
+            "engram is always on with navori — kept enabled.",
+        )
+    }
+
+    /// `noChanges`.
+    #[must_use]
+    pub fn no_changes(self) -> &'static str {
+        self.pick("Sin cambios", "No changes")
+    }
+
+    /// `renderOrSyncHint`.
+    #[must_use]
+    pub fn render_or_sync_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' o 'navori sync' para aplicar.",
+            "Run 'navori render --apply' or 'navori sync' to apply.",
+        )
+    }
+
+    /// `enginesPrompt`.
+    #[must_use]
+    pub fn engines_prompt(self) -> &'static str {
+        self.pick("Engines objetivo", "Target engines")
+    }
+
+    /// `enginesUpdated(values)`.
+    #[must_use]
+    pub fn engines_updated(self, values: &str) -> String {
+        format!("engines → {values}")
+    }
+
+    /// `blocksPrompt`.
+    #[must_use]
+    pub fn blocks_prompt(self) -> &'static str {
+        self.pick(
+            "Bloques Core managed a EXCLUIR (marcado = fuera de CLAUDE.md)",
+            "Core managed blocks to EXCLUDE (checked = omitted from CLAUDE.md)",
+        )
+    }
+
+    /// `blocksUpdated(values)`.
+    #[must_use]
+    pub fn blocks_updated(self, values: &str) -> String {
+        format!("blocks.exclude → {values}")
+    }
+
+    /// `blocksCleared`.
+    #[must_use]
+    pub fn blocks_cleared(self) -> &'static str {
+        self.pick(
+            "blocks.exclude limpio — se renderizan todos los bloques Core",
+            "blocks.exclude cleared — all Core blocks render",
+        )
+    }
+
+    /// `blocksRenderHint`.
+    #[must_use]
+    pub fn blocks_render_hint(self) -> &'static str {
+        self.pick(
+            "Corre 'navori render --apply' o 'navori sync' para aplicar (los bloques excluidos se eliminan).",
+            "Run 'navori render --apply' or 'navori sync' to apply (excluded blocks are removed).",
+        )
+    }
+
+    /// `migrateNothingToDo`.
+    #[must_use]
+    pub fn migrate_nothing_to_do(self) -> &'static str {
+        self.pick(
+            "No hay claves retiradas: el navori.config.json ya está al día.",
+            "No retired keys: navori.config.json is already up to date.",
+        )
+    }
+
+    /// `migratePlanHeader`.
+    #[must_use]
+    pub fn migrate_plan_header(self) -> &'static str {
+        self.pick(
+            "Cambios a aplicar en navori.config.json:",
+            "Changes to apply to navori.config.json:",
+        )
+    }
+
+    /// `migrateRenamedLine(from, to)`.
+    #[must_use]
+    pub fn migrate_renamed_line(self, from: &str, to: &str) -> String {
+        format!("{from} → {to}")
+    }
+
+    /// `migrateDroppedLine(from, to)`.
+    #[must_use]
+    pub fn migrate_dropped_line(self, from: &str, to: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{from} se descarta ({to} ya está puesta)"),
+            Lang::En => format!("{from} dropped ({to} is already set)"),
+        }
+    }
+
+    /// `migrateRemovedLine(path)`.
+    #[must_use]
+    pub fn migrate_removed_line(self, path: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{path} se elimina (ya no tiene efecto)"),
+            Lang::En => format!("{path} removed (no longer has effect)"),
+        }
+    }
+
+    /// `migrateScoutPrompt(target)`.
+    #[must_use]
+    pub fn migrate_scout_prompt(self, target: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("Dos claves retiradas mapean a {target}. ¿Cuál valor gana?"),
+            Lang::En => format!("Two retired keys map to {target}. Which value wins?"),
+        }
+    }
+
+    /// `migrateDecisionPending(targets)`.
+    #[must_use]
+    pub fn migrate_decision_pending(self, targets: &str) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "Falta decidir el valor de: {targets}. No se infiere (R40), así que no se escribió nada."
+            ),
+            Lang::En => format!(
+                "Still undecided: {targets}. It is not inferred (R40), so nothing was written."
+            ),
+        }
+    }
+
+    /// `migrateDecisionHint`.
+    #[must_use]
+    pub fn migrate_decision_hint(self) -> &'static str {
+        self.pick(
+            "Pásalo con --scout=<modelo> y --scout-effort=<nivel>, o corre el comando sin --yes para elegir.",
+            "Pass it with --scout=<model> and --scout-effort=<level>, or run the command without --yes to choose.",
+        )
+    }
+
+    /// `migrateConfirm(count)`.
+    #[must_use]
+    pub fn migrate_confirm(self, count: usize) -> String {
+        match self.0 {
+            Lang::Es => format!("¿Reescribir navori.config.json con {count} cambio(s)?"),
+            Lang::En => format!("Rewrite navori.config.json with {count} change(s)?"),
+        }
+    }
+
+    /// `migrateDryRun`.
+    #[must_use]
+    pub fn migrate_dry_run(self) -> &'static str {
+        self.pick(
+            "Dry-run: no se escribió nada.",
+            "Dry-run: nothing was written.",
+        )
+    }
+
+    /// `migrateApplied(count)`.
+    #[must_use]
+    pub fn migrate_applied(self, count: usize) -> String {
+        match self.0 {
+            Lang::Es => format!("navori.config.json migrado ({count} cambio(s))."),
+            Lang::En => format!("navori.config.json migrated ({count} change(s))."),
+        }
+    }
+
+    /// `migrateRenderHint`.
+    #[must_use]
+    pub fn migrate_render_hint(self) -> &'static str {
+        self.pick(
+            "Ahora corre 'navori render --apply' o 'navori sync'.",
+            "Now run 'navori render --apply' or 'navori sync'.",
+        )
+    }
+
+    /// `migrateAllHeader(count, path)`.
+    #[must_use]
+    pub fn migrate_all_header(self, count: usize, path: &str) -> String {
+        match self.0 {
+            Lang::Es => format!("{count} repo(s) del registry ({path})"),
+            Lang::En => format!("{count} repo(s) from the registry ({path})"),
+        }
+    }
+
+    /// `migrateAllPreviewHint`.
+    #[must_use]
+    pub fn migrate_all_preview_hint(self) -> &'static str {
+        self.pick(
+            "Preview (no se toca ningún archivo) — usa --apply para escribir.",
+            "Preview (no file touched) — use --apply to write.",
+        )
+    }
+
+    /// `migrateAllSummary(migrated, clean, pending, failed)`.
+    #[must_use]
+    pub fn migrate_all_summary(
+        self,
+        migrated: usize,
+        clean: usize,
+        pending: usize,
+        failed: usize,
+    ) -> String {
+        match self.0 {
+            Lang::Es => format!(
+                "{migrated} migrado(s) · {clean} al día · {pending} sin decidir · {failed} con error"
+            ),
+            Lang::En => format!(
+                "{migrated} migrated · {clean} up to date · {pending} undecided · {failed} failed"
+            ),
+        }
+    }
+}
+
+/// The R4 error of `configure migrate` when a decision has no flag that answers it (`harness.scout`
+/// exists only as a question) or a flag cannot cover every pending one. New in the port.
+#[must_use]
+pub fn migrate_needs_terminal(lang: Lang, targets: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: 'configure migrate' necesita una terminal para decidir {targets} (ningún flag lo responde)"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: 'configure migrate' needs a terminal to decide {targets} (no flag answers it)"
+        ),
+    }
+}
+
+/// The R4 error of a `configure` subcommand with no flag that answers its question (`plugins`,
+/// `engines`, `blocks`): no terminal to ask on. New in the port: the TS reads the closed input.
+#[must_use]
+pub fn configure_needs_terminal(lang: Lang, sub: &str) -> String {
+    match lang {
+        Lang::Es => format!(
+            "No hay una terminal interactiva para preguntar: 'configure {sub}' necesita una terminal (no tiene un flag que responda)"
+        ),
+        Lang::En => format!(
+            "There is no interactive terminal to ask on: 'configure {sub}' needs a terminal (it has no flag that answers)"
+        ),
+    }
+}
+
+/// The strings of `refresh` (`tc(lang).update` in `lib/i18n.ts`), each one byte-identical to its
+/// twin. `renderFailed` and `doneRenderFailed` are not here: they belong to the `ok: false` path,
+/// which cannot happen natively.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefreshText(pub Lang);
+
+impl RefreshText {
+    fn es(self) -> bool {
+        self.0 == Lang::Es
+    }
+
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.es() { es } else { en }
+    }
+
+    /// `detectedMigrationSuggestion`.
+    #[must_use]
+    pub fn detected_migration_suggestion(self, legacy: &str, preferred: &str) -> String {
+        if self.es() {
+            format!("(detección sugiere {legacy}→{preferred})")
+        } else {
+            format!("(detection suggests {legacy}→{preferred})")
+        }
+    }
+
+    /// `manualMigrationOverride`.
+    #[must_use]
+    pub fn manual_migration_override(self, detail: &str) -> String {
+        if self.es() {
+            format!(
+                "project.libraryMigrations: respeto tu override manual — {detail}. No lo sobrescribo; edítalo a mano si quieres adoptar la sugerencia."
+            )
+        } else {
+            format!(
+                "project.libraryMigrations: keeping your manual override — {detail}. It will not be overwritten; edit it manually to adopt the detected suggestion."
+            )
+        }
+    }
+
+    /// `unconfiguredEngines`.
+    #[must_use]
+    pub fn unconfigured_engines(self, list: &str) -> String {
+        if self.es() {
+            format!(
+                "engines: hay salida de {list} en disco, pero el config no los declara, así que navori no la mantiene. No lo decido yo: si quieres ese engine, agrégalo a 'engines'; si son restos de uno que quitaste, 'navori render --apply --prune' te dice cuáles puede borrar."
+            )
+        } else {
+            format!(
+                "engines: there is {list} output on disk, but the config does not declare them, so navori is not maintaining it. This is not mine to decide: to get that engine, add it to 'engines'; if these are leftovers of one you dropped, 'navori render --apply --prune' reports which it can delete."
+            )
+        }
+    }
+
+    /// `qualityGateKept`.
+    #[must_use]
+    pub fn quality_gate_kept(self, fields: &str) -> String {
+        if self.es() {
+            format!(
+                "{fields}: respeto tu valor — la detección propone otro comando y el tuyo no se queda corto. No lo sobrescribo; edítalo a mano si quieres el detectado."
+            )
+        } else {
+            format!(
+                "{fields}: keeping your value — detection proposes a different command and yours is not weaker. It will not be overwritten; edit it manually to take the detected one."
+            )
+        }
+    }
+
+    /// `upToDate`.
+    #[must_use]
+    pub fn up_to_date(self) -> &'static str {
+        self.pick(
+            "Al día — nada que actualizar",
+            "Up to date — nothing to update",
+        )
+    }
+
+    /// `configDrift`.
+    #[must_use]
+    pub fn config_drift(self, count: usize, lines: &str) -> String {
+        if self.es() {
+            format!("Drift de config detectado ({count}):\n{lines}")
+        } else {
+            format!("Config drift detected ({count}):\n{lines}")
+        }
+    }
+
+    /// `configInSync`.
+    #[must_use]
+    pub fn config_in_sync(self) -> &'static str {
+        self.pick(
+            "El config está sincronizado con el repo",
+            "Config is in sync with the repo",
+        )
+    }
+
+    /// `rehomedLibraries`.
+    #[must_use]
+    pub fn rehomed_libraries(self) -> &'static str {
+        self.pick(
+            "Moví las library skills por workspace a monorepo.workspaces[] (migración de scope)",
+            "Re-homed per-workspace library skills onto monorepo.workspaces[] (scoping migration)",
+        )
+    }
+
+    /// `deadProgressKeys`.
+    #[must_use]
+    pub fn dead_progress_keys(self, keys: &str) -> String {
+        if self.es() {
+            format!("Claves obsoletas en \"progress\" que se limpiarán: {keys}")
+        } else {
+            format!("Obsolete \"progress\" keys to remove: {keys}")
+        }
+    }
+
+    /// `filesToUpdate`.
+    #[must_use]
+    pub fn files_to_update(self, count: usize, lines: &str, more: &str) -> String {
+        if self.es() {
+            format!("Archivos que se actualizarían ({count}):\n{lines}{more}")
+        } else {
+            format!("Files that would be updated ({count}):\n{lines}{more}")
+        }
+    }
+
+    /// `moreFiles`.
+    #[must_use]
+    pub fn more_files(self, count: usize) -> String {
+        if self.es() {
+            format!("… +{count} más")
+        } else {
+            format!("… +{count} more")
+        }
+    }
+
+    /// `managedUpdates`.
+    #[must_use]
+    pub fn managed_updates(self, count: usize, lines: &str) -> String {
+        if self.es() {
+            format!("Actualizaciones de bloques managed disponibles ({count}):\n{lines}")
+        } else {
+            format!("Managed block updates available ({count}):\n{lines}")
+        }
+    }
+
+    /// `conflicts`.
+    #[must_use]
+    pub fn conflicts(self, count: usize) -> String {
+        if self.es() {
+            format!(
+                "{count} archivo(s) con ediciones tuyas — los bloques de CLAUDE.md se resuelven con 'navori sync'; los archivos completos, a mano o con 'navori render --apply' tras moverlos aparte"
+            )
+        } else {
+            format!(
+                "{count} file(s) have your edits — CLAUDE.md blocks are resolved with 'navori sync'; whole files by hand, or with 'navori render --apply' after moving them aside"
+            )
+        }
+    }
+
+    /// `libraryPreviewNote`.
+    #[must_use]
+    pub fn library_preview_note(self) -> &'static str {
+        self.pick(
+            "Nota: aplicar el diff de project.libraries materializa las library skills (el preview de arriba refleja el config actual).",
+            "Note: applying the project.libraries diff materializes library skills (the preview above reflects the current config).",
+        )
+    }
+
+    /// `dryRunComplete`.
+    #[must_use]
+    pub fn dry_run_complete(self) -> &'static str {
+        self.pick(
+            "Dry-run completo (no se escribió ningún archivo)",
+            "Dry-run complete (no files written)",
+        )
+    }
+
+    /// `applyChanges`.
+    #[must_use]
+    pub fn apply_changes(self) -> &'static str {
+        self.pick(
+            "¿Aplicar cambios de config y volver a renderizar?",
+            "Apply config changes and re-render?",
+        )
+    }
+
+    /// `configUpdated`.
+    #[must_use]
+    pub fn config_updated(self, path: &str) -> String {
+        if self.es() {
+            format!("Config actualizado: {path}")
+        } else {
+            format!("Updated {path}")
+        }
+    }
+
+    /// `configOnlyDone`.
+    #[must_use]
+    pub fn config_only_done(self) -> &'static str {
+        self.pick(
+            "Config actualizado. Corre 'navori sync' para refrescar los archivos de los engines configurados.",
+            "Config updated. Run 'navori sync' to refresh files for the configured engines.",
+        )
+    }
+
+    /// `renderAfterConfigFailed`.
+    #[must_use]
+    pub fn render_after_config_failed(self) -> &'static str {
+        self.pick(
+            "El render falló tras actualizar el config — revisa el backup y corre 'navori render --apply'",
+            "Render failed after updating the config — inspect the backup and run 'navori render --apply'",
+        )
+    }
+
+    /// `conflictsKept`.
+    #[must_use]
+    pub fn conflicts_kept(self, count: usize) -> String {
+        if self.es() {
+            format!(
+                "{count} archivo(s) con ediciones tuyas no se tocaron — resuelve los bloques de CLAUDE.md con 'navori sync'; los archivos completos, a mano o con 'navori render --apply' tras moverlos aparte"
+            )
+        } else {
+            format!(
+                "{count} file(s) with your edits were left untouched — resolve CLAUDE.md blocks with 'navori sync'; whole files by hand, or with 'navori render --apply' after moving them aside"
+            )
+        }
+    }
+
+    /// `rerendered`.
+    #[must_use]
+    pub fn rerendered(self, count: usize) -> String {
+        if self.es() {
+            format!(
+                "Volví a renderizar {count} archivo(s) de los engines configurados, incluidos workspaces"
+            )
+        } else {
+            format!("Re-rendered {count} configured-engine file(s), including workspaces")
+        }
+    }
+
+    /// `noRenderNeeded`.
+    #[must_use]
+    pub fn no_render_needed(self) -> &'static str {
+        self.pick(
+            "No fue necesario volver a renderizar",
+            "No re-render needed",
+        )
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick("Listo", "Done")
+    }
+
+    /// The cancel when the apply render, planned again after the answer and before the config
+    /// write, no longer holds: the tree changed during the question, nothing was written. New in
+    /// the port; the TS has no such seam.
+    #[must_use]
+    pub fn tree_changed(self) -> &'static str {
+        self.pick(
+            "El repo cambió mientras esperaba tu respuesta; no escribí nada. Vuelve a correr 'navori refresh'.",
+            "The repo changed while waiting for your answer; nothing was written. Run 'navori refresh' again.",
+        )
+    }
+}
+
+/// The strings of `navori codex trust` (`tc(lang).codex` in `lib/i18n.ts`), each one
+/// byte-identical to its twin, plus the ones the port adds for the aborts the TS never had
+/// (`config_unreadable`, `backup_failed`, `write_failed`, `plugin_hooks`, `config_invalid`,
+/// `plugins_failed`, `state_unreadable`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CodexTrust(pub Lang);
+
+impl CodexTrust {
+    fn pick(self, es: &'static str, en: &'static str) -> &'static str {
+        if self.0 == Lang::Es { es } else { en }
+    }
+
+    /// `noCodexEngine`.
+    #[must_use]
+    pub fn no_codex_engine(self) -> &'static str {
+        self.pick(
+            "Ningún engine 'codex' configurado en la raíz ni en un workspace.",
+            "No 'codex' engine configured at the root or in any workspace.",
+        )
+    }
+
+    /// `tableTitle(projectRoot)`.
+    #[must_use]
+    pub fn table_title(self, project_root: &str) -> String {
+        if self.0 == Lang::Es {
+            format!("Hooks de Codex \u{2014} {project_root}")
+        } else {
+            format!("Codex hooks \u{2014} {project_root}")
+        }
+    }
+
+    /// `alreadyApproved(approved, total)`.
+    #[must_use]
+    pub fn already_approved(self, approved: usize, total: usize) -> String {
+        if self.0 == Lang::Es {
+            format!("{approved}/{total} hook(s) ya aprobado(s).")
+        } else {
+            format!("{approved}/{total} hook(s) already approved.")
+        }
+    }
+
+    /// `nothingToDo`.
+    #[must_use]
+    pub fn nothing_to_do(self) -> &'static str {
+        self.pick(
+            "Todo ya est\u{e1} aprobado \u{2014} nada que escribir.",
+            "Everything is already approved \u{2014} nothing to write.",
+        )
+    }
+
+    /// `confirmPrompt`.
+    #[must_use]
+    pub fn confirm_prompt(self) -> &'static str {
+        self.pick(
+            "\u{bf}Aprobar estos hooks en ~/.codex/config.toml?",
+            "Approve these hooks in ~/.codex/config.toml?",
+        )
+    }
+
+    /// `nonInteractive`.
+    #[must_use]
+    pub fn non_interactive(self) -> &'static str {
+        self.pick(
+            "Sin TTY y sin --yes: no se escribe nada. Corre con --yes en modo no interactivo.",
+            "No TTY and no --yes: nothing was written. Run with --yes in non-interactive mode.",
+        )
+    }
+
+    /// `aborted`.
+    #[must_use]
+    pub fn aborted(self) -> &'static str {
+        self.pick(
+            "Abortado \u{2014} no se escribi\u{f3} nada.",
+            "Aborted \u{2014} nothing was written.",
+        )
+    }
+
+    /// `invalidResult`.
+    #[must_use]
+    pub fn invalid_result(self) -> &'static str {
+        self.pick(
+            "El resultado no valida como TOML \u{2014} se abort\u{f3} sin escribir.",
+            "The result doesn't validate as TOML \u{2014} aborted without writing.",
+        )
+    }
+
+    /// `changedMeanwhile`.
+    #[must_use]
+    pub fn changed_meanwhile(self) -> &'static str {
+        self.pick(
+            "~/.codex/config.toml cambi\u{f3} desde la confirmaci\u{f3}n \u{2014} se abort\u{f3} sin escribir.",
+            "~/.codex/config.toml changed since the confirmation \u{2014} aborted without writing.",
+        )
+    }
+
+    /// `written(backupPath)`.
+    #[must_use]
+    pub fn written(self, backup_path: &str) -> String {
+        if self.0 == Lang::Es {
+            format!("Escrito. Backup previo: {backup_path}")
+        } else {
+            format!("Written. Previous backup: {backup_path}")
+        }
+    }
+
+    /// `done`.
+    #[must_use]
+    pub fn done(self) -> &'static str {
+        self.pick(
+            "navori codex trust \u{2014} listo",
+            "navori codex trust \u{2014} done",
+        )
+    }
+
+    /// `verificationSkipped`.
+    #[must_use]
+    pub fn verification_skipped(self) -> &'static str {
+        self.pick(
+            "Verificaci\u{f3}n con 'codex app-server' omitida (binario ausente o sin respuesta).",
+            "Verification with 'codex app-server' skipped (binary missing or no response).",
+        )
+    }
+
+    /// `verificationOk`.
+    #[must_use]
+    pub fn verification_ok(self) -> &'static str {
+        self.pick(
+            "Codex confirma que todos los hooks de navori quedaron aprobados.",
+            "Codex confirms every navori hook is now approved.",
+        )
+    }
+
+    /// `verificationFoundUntrusted(n)`.
+    #[must_use]
+    pub fn verification_found_untrusted(self, n: usize) -> String {
+        if self.0 == Lang::Es {
+            format!("Codex reporta {n} hook(s) de navori a\u{fa}n sin aprobar tras la escritura.")
+        } else {
+            format!("Codex reports {n} navori hook(s) still unapproved after the write.")
+        }
+    }
+
+    /// The fixed Spanish abort of the pin when a project's hooks differ from the render
+    /// (the pin does not translate it).
+    #[must_use]
+    pub fn hooks_differ(config_path: &str) -> String {
+        format!(
+            "Los hooks de {config_path} difieren del render propuesto; ejecuta navori render antes de aprobar trust."
+        )
+    }
+
+    /// The fixed Spanish abort of the pin when they change during the confirmation.
+    #[must_use]
+    pub fn hooks_changed(config_path: &str) -> String {
+        format!(
+            "Los hooks de {config_path} cambiaron durante la confirmaci\u{f3}n; ejecuta navori render antes de aprobar trust."
+        )
+    }
+
+    /// `No navori.config.json at <path>` (the pin does not translate it).
+    #[must_use]
+    pub fn no_config(path: &str) -> String {
+        format!("No navori.config.json at {path}")
+    }
+
+    /// The config is not one the native reader accepts. New in the port: the pin prints the zod
+    /// message, the port never hands this command to the TS.
+    #[must_use]
+    pub fn config_invalid(self, path: &str) -> String {
+        common_config_invalid(self.0, path)
+    }
+
+    /// An enabled plugin could not be loaded. New in the port.
+    #[must_use]
+    pub fn plugins_failed(self) -> &'static str {
+        self.pick(
+            "No se pudieron cargar los plugins habilitados \u{2014} se abort\u{f3} sin escribir.",
+            "The enabled plugins could not be loaded \u{2014} aborted without writing.",
+        )
+    }
+
+    /// Plugin-provided Codex hooks the native `trust` cannot plan (D6). New in the port.
+    #[must_use]
+    pub fn plugin_hooks(self) -> &'static str {
+        self.pick(
+            "Un plugin habilitado declara hooks de Codex y 'navori codex trust' nativo no sabe aprobarlos \u{2014} se abort\u{f3} sin escribir. Apru\u{e9}balos con /hooks dentro de Codex.",
+            "An enabled plugin declares Codex hooks and the native 'navori codex trust' cannot approve them \u{2014} aborted without writing. Approve them with /hooks inside Codex.",
+        )
+    }
+
+    /// The hooks cannot be hashed (an event Codex has no key for). New in the port.
+    #[must_use]
+    pub fn state_unreadable(self) -> &'static str {
+        self.pick(
+            "No se pudo calcular el estado de confianza de los hooks \u{2014} se abort\u{f3} sin escribir.",
+            "The trust state of the hooks could not be computed \u{2014} aborted without writing.",
+        )
+    }
+
+    /// `CODEX_HOME` is relative (`HomeError`).
+    #[must_use]
+    pub fn codex_home_relative(value: &str) -> String {
+        format!("CODEX_HOME must be an absolute path (got '{value}').")
+    }
+
+    /// No usable home directory (`HomeError` of `safeHomedir`).
+    #[must_use]
+    pub fn home_unknown() -> &'static str {
+        "Could not determine home directory: HOME env var is empty or not absolute. Set HOME explicitly (e.g. 'HOME=/home/runner') before running navori."
+    }
+
+    /// `~/.codex/config.toml` cannot be read as a regular file. New in the port (D5).
+    #[must_use]
+    pub fn config_unreadable(self, path: &str, reason: &str) -> String {
+        if self.0 == Lang::Es {
+            format!("No se puede leer {path} ({reason}) \u{2014} se abort\u{f3} sin escribir.")
+        } else {
+            format!("Cannot read {path} ({reason}) \u{2014} aborted without writing.")
+        }
+    }
+
+    /// The backup could not be made, so nothing is written. New in the port.
+    #[must_use]
+    pub fn backup_failed(self, reason: &str) -> String {
+        if self.0 == Lang::Es {
+            format!("No se pudo crear el backup ({reason}) \u{2014} se abort\u{f3} sin escribir.")
+        } else {
+            format!("The backup could not be made ({reason}) \u{2014} aborted without writing.")
+        }
+    }
+
+    /// The write failed and was undone. New in the port.
+    #[must_use]
+    pub fn write_failed(self, reason: &str) -> String {
+        if self.0 == Lang::Es {
+            format!(
+                "No se pudo escribir ~/.codex/config.toml ({reason}); el archivo original sigue intacto."
+            )
+        } else {
+            format!(
+                "Could not write ~/.codex/config.toml ({reason}); the original file is untouched."
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config;
+    use crate::js_json::JsValue;
+    use crate::render::context::Lang;
+    use crate::render::interpolate::placeholder_fallback;
+
+    /// Rust twin of the three `placeholderFallback("project.criticalAreas", DEFAULT_LANG)` cases
+    /// of `repo-config-gate.test.ts` (#508.2): an undeclared `project.criticalAreas` renders the
+    /// generic placeholder (the same identifiers in every locale), this repo's own config
+    /// declares real areas instead, and those are not the placeholder's list restated.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn placeholder_fallback_fills_missing_keys_from_english() {
+        const PLACEHOLDER: &str = "auth, permissions, payments, data integrity";
+        // Anti-false-green: the comparison below only means something while this is the fallback.
+        for lang in [Lang::Es, Lang::En] {
+            assert_eq!(
+                placeholder_fallback("project.criticalAreas", lang),
+                PLACEHOLDER
+            );
+        }
+
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../navori.config.json");
+        let bytes = std::fs::read(path).expect("this repo's navori.config.json");
+        let parsed = config::read(&bytes).expect("this repo's config reads");
+        let JsValue::Object(root) = &parsed.data else {
+            panic!("config data is not an object");
+        };
+        let Some(JsValue::Object(project)) = root.get("project") else {
+            panic!("this repo's config has no `project`");
+        };
+        let Some(JsValue::Array(areas)) = project.get("criticalAreas") else {
+            panic!("this repo's config has no `project.criticalAreas`");
+        };
+        let declared: Vec<String> = areas
+            .iter()
+            .filter_map(|area| match area {
+                JsValue::String(text) => text.to_rust(),
+                _ => None,
+            })
+            .collect();
+
+        // Declared, so no asset renders the placeholder.
+        assert!(
+            !declared.is_empty(),
+            "project.criticalAreas must be declared"
+        );
+        // Not the placeholder list restated.
+        assert_ne!(declared.join(", "), PLACEHOLDER);
+        let generic: Vec<&str> = PLACEHOLDER.split(", ").collect();
+        let restated: Vec<&String> = declared
+            .iter()
+            .filter(|area| generic.contains(&area.trim().to_lowercase().as_str()))
+            .collect();
+        assert!(
+            restated.is_empty(),
+            "these are the generic placeholder's areas, not this repo's: {restated:?}"
+        );
     }
 }

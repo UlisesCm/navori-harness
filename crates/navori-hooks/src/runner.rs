@@ -68,18 +68,6 @@ pub struct Evaluation {
     pub stdout: Vec<u8>,
     /// Exact stderr bytes.
     pub stderr: Vec<u8>,
-    /// What the shell would pass to `navori_audit_log`; `None` records no event.
-    pub audit: Option<AuditLabel>,
-}
-
-/// Audit category of a decision, as the shell hook passes it to `navori_audit_log`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AuditLabel {
-    /// Closed verdict category (`allow`, `block`, `skip`, ...).
-    pub verdict: &'static str,
-    /// The shell's reason text; the recorder maps any text outside its closed list to
-    /// `unspecified`, so human content never reaches the event.
-    pub reason: String,
 }
 
 /// An expected evaluation or input failure, without embedding the input payload.
@@ -95,6 +83,67 @@ impl fmt::Display for Failure {
 impl std::error::Error for Failure {}
 
 const UNOBSERVED: &str = "shadow: the native lane reached a branch with effects (spec 0059 D40)";
+const UNMODELED: &str = "unmodeled: ";
+
+/// What a hook does with a case this version cannot decide (legacy-cut design A1). A hook never
+/// leaves such a case as exit 69/72, and never as a silent allow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The hook's own safe failure: `ask` on the Claude copy when the host shows the prompt
+    /// (`permission_mode` default, acceptEdits or auto), else exit 2 (1 for an advisory hook).
+    SafeFailure,
+    /// Exit 3 before stdin is read: the shell implementation answers, with the same rule.
+    DeferToShell,
+}
+
+/// The route of every hook with a native lane or a shell twin, by manifest id. `SafeFailure` is the
+/// default for any id not listed; `DeferToShell` is for a hook the shell answers completely and
+/// the native lane only shadows (spec 0073 E2).
+pub const ROUTES: &[(&str, Route)] = &[
+    ("subagent-no-background", Route::SafeFailure),
+    ("guard-destructive", Route::SafeFailure),
+    ("critical-paths-guard", Route::SafeFailure),
+    ("pii-egress-guard", Route::SafeFailure),
+    ("general-purpose-confirm", Route::SafeFailure),
+    ("implementer-no-markdown", Route::SafeFailure),
+    ("comment-draft-confirm", Route::SafeFailure),
+    ("pr-publisher-confirm", Route::SafeFailure),
+    ("quality-gate-pre-commit", Route::SafeFailure),
+    ("plan-gate", Route::SafeFailure),
+    ("session-start-context", Route::SafeFailure),
+    ("subagent-stop-handoff", Route::SafeFailure),
+    ("model-advisor", Route::SafeFailure),
+    ("autonomy-guard", Route::DeferToShell),
+];
+
+/// The [`Route`] of hook `id`: its table entry, else [`Route::SafeFailure`].
+#[must_use]
+pub fn route(id: &str) -> Route {
+    ROUTES
+        .iter()
+        .find(|(hook, _)| *hook == id)
+        .map_or(Route::SafeFailure, |(_, route)| *route)
+}
+
+/// Whether the host shows a hook `ask` for this `permission_mode`: default, acceptEdits and auto.
+/// bypassPermissions, dontAsk, plan, an absent or an unknown mode are "no": an ask there is
+/// undocumented or denied, and an undecidable call must never become a silent allow.
+#[must_use]
+pub fn shows_ask(permission_mode: Option<&str>) -> bool {
+    matches!(permission_mode, Some("default" | "acceptEdits" | "auto"))
+}
+
+/// `permission_mode` of a payload, when it is JSON text with a string there.
+fn permission_mode(payload: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(payload).ok()?;
+    match navori_core::js_json::parse(text)? {
+        JsValue::Object(object) => match object.get("permission_mode")? {
+            JsValue::String(mode) => mode.to_rust(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
 
 /// What a native lane answers in shadow when its next step has effects (running the quality
 /// gate): the shadow comparison records the call as not observed, never as a divergence.
@@ -104,6 +153,19 @@ pub fn unobserved() -> Failure {
 }
 
 impl Failure {
+    /// A case this version cannot decide: [`run`] answers it with the hook's safe failure by
+    /// `permission_mode` (see [`Route::SafeFailure`]).
+    #[must_use]
+    pub fn unmodeled(cause: &str) -> Self {
+        Self(format!("{UNMODELED}{cause}"))
+    }
+
+    /// Whether this is an [`Failure::unmodeled`] case.
+    #[must_use]
+    pub fn is_unmodeled(&self) -> bool {
+        self.0.starts_with(UNMODELED)
+    }
+
     /// Whether this is [`unobserved`].
     #[must_use]
     pub fn is_unobserved(&self) -> bool {
@@ -200,6 +262,7 @@ where
     H: FnOnce(&[u8]) -> Result<Evaluation, Failure>,
 {
     let _capture = Capture::start();
+    let mut mode: Option<String> = None;
     let result = panic::catch_unwind(AssertUnwindSafe(|| {
         if !integrity()? {
             return Ok(Response {
@@ -210,6 +273,7 @@ where
         }
         let mut payload = Vec::new();
         input.read_to_end(&mut payload)?;
+        mode = permission_mode(&payload);
         let output = handler(&payload)?;
         Ok::<Response, Failure>(Response {
             code: output.verdict.code(),
@@ -219,22 +283,37 @@ where
     }));
     match result {
         Ok(Ok(response)) => response,
-        Ok(Err(error)) => safe_failure(context, &error.to_string()),
+        Ok(Err(error)) if error.is_unmodeled() => {
+            let ask =
+                context.gating && context.engine == Engine::Claude && shows_ask(mode.as_deref());
+            failure_response(context, &error.to_string(), ask)
+        }
+        Ok(Err(error)) => safe_failure(context, &error.to_string(), mode.as_deref()),
         Err(_) => {
             let message = PANIC_MESSAGE
                 .with_borrow_mut(Option::take)
                 .unwrap_or_else(|| "unknown panic".to_owned());
-            safe_failure(context, &format!("panic: {message}"))
+            safe_failure(context, &format!("panic: {message}"), mode.as_deref())
         }
     }
 }
 
-fn safe_failure(context: Context<'_>, cause: &str) -> Response {
+fn safe_failure(context: Context<'_>, cause: &str, mode: Option<&str>) -> Response {
+    failure_response(
+        context,
+        cause,
+        context.gating && context.engine == Engine::Claude && shows_ask(mode),
+    )
+}
+
+/// The controlled failure of a hook: an `ask` answer (exit 0) when `ask`, else the reason on
+/// stderr with exit 2 (gating) or 1 (advisory).
+fn failure_response(context: Context<'_>, cause: &str, ask: bool) -> Response {
     let reason = format!(
         "navori: {} could not evaluate this call ({}); confirm it manually",
         context.hook, cause
     );
-    if context.gating && context.engine == Engine::Claude {
+    if ask {
         let mut verdict = JsObject::new();
         verdict.insert("hookEventName", JsValue::string("PreToolUse"));
         verdict.insert("permissionDecision", JsValue::string("ask"));

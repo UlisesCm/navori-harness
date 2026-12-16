@@ -27,6 +27,8 @@ const RM_QUOTE: &str = r#"["']?"#;
 const MANAGED_DIR: &str =
     r"\.claude/(agents|skills|hooks)|\.agents/skills|\.codex/(agents|hooks)|\.cursor/rules";
 const MANAGED_PI: &str = r"|\.pi/extensions/navori\.ts|\.pi/navori\.json|\.pi/navori/[^[:space:];&|]+|\.pi/agents/(scout|implementer|reviewer|scribe|auditor|architect|publisher)\.md";
+/// What may follow a managed target: a blank, end of input, or an operator glued to it (#2064).
+const MANAGED_END: &str = r"([[:space:];&|)<>`]|$)";
 const MANAGED_REWRITE: &str = "shell rewrite of a navori-managed file \u{2014} edit the source asset and run 'navori render --apply' (or 'navori sync'); a direct write invalidates the block hash and freezes it. If the target is outside this project (e.g. a scratchpad), write it with '>' or 'tee' and an absolute path instead";
 
 const UNPARSED_QUOTING: &str = "could not parse the quoting of this command, so it cannot rule out a write to a navori-managed file. To write a file (handoff, notes) use the Write/Edit tool; for a managed file, edit its source asset and run navori render --apply";
@@ -57,14 +59,25 @@ fn managed_path(pi: bool) -> String {
     )
 }
 
+/// The bare (rule 6) redirect target: `managed`, `./managed`, or either inside balanced quotes.
+fn bare_target(managed: &str) -> String {
+    format!(r#"((\./)?{managed}|"(\./)?{managed}"|'(\./)?{managed}')"#)
+}
+
 /// Rule 6: `>`/`>|` redirects over `scan`, `sed -i` and `tee` over segments, case-insensitive.
 /// Each pattern compiles on its own first use: a command that cannot match one never pays for it.
 struct Managed {
     locale: Locale,
     path: String,
+    /// The bare redirect target, also inside balanced quotes (never an unbalanced one).
+    bare: String,
     redirect: Lazy<Regex>,
     sed: Lazy<Regex>,
     tee: Lazy<Regex>,
+    /// A redirect-target word, captured without the operator.
+    target: Lazy<Regex>,
+    /// A target word equal to a managed path once its balanced quotes are removed.
+    unquoted: Lazy<Regex>,
 }
 
 impl Managed {
@@ -72,17 +85,43 @@ impl Managed {
         Self {
             locale,
             path: managed_path(pi),
+            bare: bare_target(&managed_path(pi)),
             redirect: OnceLock::new(),
             sed: OnceLock::new(),
             tee: OnceLock::new(),
+            target: OnceLock::new(),
+            unquoted: OnceLock::new(),
         }
+    }
+
+    /// A quote SPLICED into the redirect target (`>"CLAUDE".md`, `>CLA"UDE.md"`): the same file once
+    /// the shell drops the quotes. Each target word is read alone and compared without its quotes
+    /// only when they are balanced, so `grep -rn "> CLAUDE.md" docs` stays permitted.
+    fn spliced(&self, scan: &str) -> Result<bool, String> {
+        let target = lazy(&self.target, || {
+            self.locale
+                .ere(r"(^|[^>])>(\||&)?[[:space:]]*([^[:space:];&|)<>`]+)")
+        })?;
+        let unquoted = lazy(&self.unquoted, || {
+            self.locale.ere(&format!(r"(?i)^(\./)?{}$", self.path))
+        })?;
+        Ok(scan.split('\n').any(|line| {
+            target.captures_iter(line).any(|caps| {
+                let word = &caps[3];
+                let (dq, sq) = (word.matches('"').count(), word.matches('\'').count());
+                dq + sq > 0
+                    && dq % 2 == 0
+                    && sq % 2 == 0
+                    && unquoted.is_match(&word.replace(['"', '\''], ""))
+            })
+        }))
     }
 
     fn redirect(&self) -> Result<&Regex, String> {
         lazy(&self.redirect, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*(\./)?{}([[:space:]]|$)",
-                self.path
+                r"(?i)(^|[^>])>(\||&)?[[:space:]]*{}{MANAGED_END}",
+                self.bare
             ))
         })
     }
@@ -99,7 +138,7 @@ impl Managed {
     fn tee(&self) -> Result<&Regex, String> {
         lazy(&self.tee, || {
             self.locale.ere(&format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?{}([[:space:]]|$)",
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?(\./)?{}{MANAGED_END}",
                 self.path
             ))
         })
@@ -160,7 +199,7 @@ const RM_KILL: &str = r"-[a-zA-Z]*[rRf][a-zA-Z]*[[:space:]]+";
 const RM_REC: &str = r"-[a-zA-Z]*[rR][a-zA-Z]*[[:space:]]+";
 
 fn rm_run() -> String {
-    format!(r"(^|[[:space:]])rm[[:space:]]+({RM_ARG})*{RM_KILL}({RM_ARG})*")
+    format!(r"(^|[[:space:]`])rm[[:space:]]+({RM_ARG})*{RM_KILL}({RM_ARG})*")
 }
 
 fn rm_run_rec() -> String {
@@ -226,7 +265,7 @@ impl Patterns {
 
     fn push_force(&self) -> Result<&Regex, String> {
         self.re(&self.cells.push_force, || {
-            r"(--force([[:space:]]|$)|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+[^[:space:]])"
+            r"(--force([[:space:])&]|$)|[[:space:]]-f([[:space:])&]|$)|[[:space:]]\+[^[:space:]])"
                 .to_owned()
         })
     }
@@ -261,7 +300,7 @@ impl Patterns {
             let rm_home = r"~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?";
             let rm_root = r"/\*?|/(Applications|Library|System|Volumes|bin|boot|dev|etc|lib|lib64|mnt|opt|root|sbin|srv|sys|usr|var)(/[^[:space:]/]*)?";
             let rm_tmp = r"/private(/tmp)?|/tmp";
-            let rm_end = format!(r"/?{RM_QUOTE}([[:space:]]|$)");
+            let rm_end = format!(r"/?{RM_QUOTE}([[:space:])&`]|$)");
             format!(
                 r"{}{RM_QUOTE}(({rm_home}|{rm_root}|{rm_tmp}){rm_end})",
                 rm_run()
@@ -383,12 +422,14 @@ fn any_contains_ci(lines: &[String], literal: &str) -> bool {
 /// `"` dropped. It reads quotes only as toggles unless the text has `\`, `$` (`"$(` frames),
 /// `<` or `>` (heredocs, redirect operands) or `#` (a comment skips the rest of its line):
 /// without those, and with every `'` and `"` closed, it can set neither `bad` nor `qbad`.
+/// It also re-reads the literal of a shell's `-c`, which can hold a verb or an open quote; `sh`
+/// is a substring of every shell name it queues, so it makes the rule possible.
 fn copy_dest_possible(live: &str) -> bool {
     if live.contains(['\\', '$', '<', '>', '#']) {
         return true;
     }
     let joined: String = live.chars().filter(|c| !matches!(c, '\'' | '"')).collect();
-    if ["cp", "mv", "install", "ln", "env", "sudo", "git"]
+    if ["cp", "mv", "install", "ln", "env", "sudo", "git", "sh"]
         .iter()
         .any(|word| joined.contains(word))
     {
@@ -612,7 +653,7 @@ pub(super) fn evaluate(
         // `${base}` is spliced into the ERE. A base that is not a valid ERE makes grep fail,
         // which the `&&` chain reads as no match (BSD grep; the corpus was captured there).
         if let Ok(base) = locale.ere(&format!(
-            r"(^|[[:space:]+/]){}([[:space:]]|$)",
+            r"(^|[[:space:]+/]){}([[:space:])&]|$)",
             rendered.base
         )) && any(&pushes, &base)
         {
@@ -748,6 +789,10 @@ pub(super) fn evaluate(
     {
         return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
     }
+    // 6a. A quote spliced into the redirect target.
+    if scan_has_redirect && managed.spliced(&scan)? {
+        return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
+    }
     // 6b. The same targets spelled with this project's absolute prefix, literal or unresolved:
     // the same `>` and `tee` literals, so the project directory is read only when one is there.
     if (scan_has_redirect || has_tee) && !project.get().is_empty() {
@@ -756,7 +801,8 @@ pub(super) fn evaluate(
         let unresolved = if engine == Engine::Codex {
             r"\$\(git rev-parse --show-toplevel\)"
         } else {
-            r"\$\{?CLAUDE_PROJECT_DIR\}?"
+            // `$PWD`, `${PWD}` and `$(pwd)` (`scan` has turned its `(` into a blank).
+            r"\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)"
         };
         let absolute = format!(
             r#"["']?({}|{unresolved})["']?/{}["']?"#,
@@ -770,7 +816,7 @@ pub(super) fn evaluate(
         };
         if scan_has_redirect {
             let redirect = compile(format!(
-                r"(?i)(^|[^>])>\|?[[:space:]]*{absolute}([[:space:]]|$)"
+                r"(?i)(^|[^>])>(\||&)?[[:space:]]*{absolute}{MANAGED_END}"
             ))?;
             if any_line(&scan, &redirect) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
@@ -778,14 +824,17 @@ pub(super) fn evaluate(
         }
         if has_tee {
             let tee = compile(format!(
-                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*{absolute}([[:space:]]|$)"
+                r"(?i)(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?{absolute}{MANAGED_END}"
             ))?;
             if any(&segments, &tee) {
                 return Ok(block(MANAGED_REWRITE, "managed-rewrite", None));
             }
         }
     }
-    // 6d. Copy/move/install/link onto exact render-owned paths.
+    // 6d. Copy/move/install/link onto exact render-owned paths. The walk reads `live`. Only when
+    // it cannot parse the quoting (an apostrophe in an inert heredoc body that `live` holds
+    // because of a `$(`) and nothing runs (the tell: no body is what an interpreter executes) does
+    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009).
     if rendered.owned_paths != "-" && copy_dest_possible(&live) {
         let inputs = Inputs {
             root: project.get(),
@@ -793,7 +842,12 @@ pub(super) fn evaluate(
             pwd: &host.pwd,
             owned: &rendered.owned_paths,
         };
-        match copy_dest::verdict(&live, &inputs) {
+        let mut verdict = copy_dest::verdict(&live, &inputs);
+        if verdict == CopyDest::Unparsed && live != skeleton && !inert::executes(&skeleton, rules)?
+        {
+            verdict = copy_dest::verdict(&skeleton, &inputs);
+        }
+        match verdict {
             CopyDest::Safe => {}
             // Same verdict and reason, honest message and route: the quoting was unreadable.
             CopyDest::Unparsed => {

@@ -2,15 +2,15 @@
 //! and its `acceptance-expected.jsonl` companion, built from every workplan of the state
 //! directories (spec 0060 T11, R73).
 //!
-//! The TS skips a workplan it cannot read or parse. Rust cannot tell such a file apart from one
-//! it does not model (a JSON or zod failure, a lone surrogate, a `source` projection that needs
-//! the master delivery, a `matches:` only JS compiles), so any of them makes the whole build
-//! `None` and the command hands the invocation to the TS before writing.
+//! The TS skips a workplan it cannot parse or zod rejects; so does this. A file Rust cannot judge
+//! (a lone surrogate, a `source` projection that needs the master delivery, a `matches:` only JS
+//! compiles, bytes that are not UTF-8) makes the whole build `None` and the command stops unmodeled
+//! before writing.
 
 use std::fs;
 
-use crate::js_json::{JsObject, JsValue, parse};
-use crate::plan::check::schema;
+use crate::js_json::{JsObject, JsValue, ParseFailure, parse_checked};
+use crate::plan::check::{Parsed, parse_workplan};
 use crate::plan::expected::{Expected, parse_expected};
 
 /// The two files, as `writeAcceptanceIndex` writes them.
@@ -26,8 +26,9 @@ fn string(text: &str) -> JsValue {
     JsValue::string(text)
 }
 
-/// `JSON.stringify(spec)` of a `parseExpected` result other than `free`.
-fn spec_json(spec: &Expected) -> Option<JsValue> {
+/// `JSON.stringify(spec)` of a `parseExpected` result other than `free`; `expected` is its text,
+/// where a `matches:` that certainly compiles carries its source and flags.
+fn spec_json(spec: &Expected, expected: &str) -> Option<JsValue> {
     let mut o = JsObject::new();
     match spec {
         Expected::Exit(code) => {
@@ -42,7 +43,14 @@ fn spec_json(spec: &Expected) -> Option<JsValue> {
             o.insert("kind", string("invalid"));
             o.insert("reason", string(reason));
         }
-        Expected::Free | Expected::NeedsJs => return None,
+        Expected::NeedsJs => {
+            let rest = expected.strip_prefix("matches: /")?;
+            let end = rest.rfind('/')?;
+            o.insert("kind", string("matches"));
+            o.insert("source", string(&rest[..end]));
+            o.insert("flags", string(&rest[end + 1..]));
+        }
+        Expected::Free => return None,
     }
     Some(JsValue::Object(o))
 }
@@ -93,8 +101,18 @@ fn lines_for_dir(
             Some((written, text)) if written == path => text.to_owned(),
             _ => String::from_utf8(fs::read(&path).ok()?).ok()?,
         };
-        let raw = parse(&text)?;
-        let plan = schema(&raw)?;
+        // An unparseable or invalid workplan contributes nothing (the TS catches it); one Rust
+        // cannot judge stops the whole build.
+        let raw = match parse_checked(&text) {
+            Ok(raw) => raw,
+            Err(ParseFailure::Invalid(_)) => continue,
+            Err(ParseFailure::Unmodeled) => return None,
+        };
+        let plan = match parse_workplan(&raw) {
+            Parsed::Valid(plan) => plan,
+            Parsed::Rejected => continue,
+            Parsed::Unmodeled => return None,
+        };
         // Cumplido criteria stay indexed (#1629): a rerun after a change must record fresh
         // evidence, and a stale green never validates against a moved tree.
         for c in &plan.acceptance {
@@ -102,10 +120,7 @@ fn lines_for_dir(
             out.index
                 .push_str(&format!("{escaped}\t{}\t{}\t{dir}\n", plan.feature, c.id));
             let spec = parse_expected(&c.expected)?;
-            if spec == Expected::NeedsJs {
-                return None;
-            }
-            if let Some(spec) = spec_json(&spec) {
+            if let Some(spec) = spec_json(&spec, &c.expected) {
                 let mut o = JsObject::new();
                 o.insert("command", string(&c.command));
                 o.insert("feature", string(&plan.feature));
@@ -150,9 +165,22 @@ mod tests {
         assert!(!is_workplan_name("workplan_.json"));
         assert!(!is_workplan_name("workplan_a.md"));
         assert_eq!(
-            spec_json(&Expected::Exit(2)).and_then(|v| v.stringify(None)),
+            spec_json(&Expected::Exit(2), "exit 2").and_then(|v| v.stringify(None)),
             Some(r#"{"kind":"exit","code":2}"#.to_owned())
         );
-        assert_eq!(spec_json(&Expected::Free), None);
+        assert_eq!(spec_json(&Expected::Free, "free"), None);
+        assert_eq!(
+            spec_json(&Expected::NeedsJs, "matches: /ok \\d/i").and_then(|v| v.stringify(None)),
+            Some(r#"{"kind":"matches","source":"ok \\d","flags":"i"}"#.to_owned())
+        );
+        // A pattern the validator cannot prove valid is indexed as invalid, like the gate denies it.
+        let uncertain = parse_expected("matches: /(?<n>a)/").and_then(|s| spec_json(&s, ""));
+        assert_eq!(
+            uncertain.and_then(|v| v.stringify(None)),
+            Some(format!(
+                r#"{{"kind":"invalid","reason":"{}"}}"#,
+                crate::plan::expected::MATCHES_UNCERTAIN.replace('\\', "\\\\")
+            ))
+        );
     }
 }

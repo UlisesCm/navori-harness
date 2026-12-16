@@ -1,8 +1,10 @@
 //! `navori sync` (spec 0058 T29, R48; every engine since spec 0059 T21, R63; asks natively since
 //! spec 0067 M3).
 //!
-//! Native inside the manifest entry: its flags, `when.engines`, no enabled monorepo workspaces, a
-//! config `readConfig` accepts and a usable backup root. Presentation never decides the route:
+//! Native inside the manifest entry: its flags (`--workspace` included), `when.engines`, a
+//! config `readConfig` accepts, a monorepo with any workspace layout `workspaceHarness` allows (its
+//! questions span the root and every workspace, each conflict labelled with its target) and a
+//! usable backup root. Presentation never decides the route:
 //! `FORCE_COLOR`, `CI`, `TERM=linux` and a terminal stay native, the clack glyph painted when
 //! stdout is a colour terminal (#1965). `--accept-new` with `--keep-mine`,
 //! `--interactive` with a bulk flag (the TS's contradiction errors), a render step the engines
@@ -20,13 +22,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config};
 use navori_core::conflict_markers;
-use navori_core::fs::RealFs;
 use navori_core::i18n;
 use navori_core::manifest::Command;
-use navori_core::render::claude_md::has_monorepo_workspaces;
 use navori_core::render::collect::DiskView;
 use navori_core::render::command::{Apply, RenderError};
 use navori_core::render::report::Clack;
@@ -35,6 +35,7 @@ use navori_core::sync::{
     run_sync,
 };
 
+use crate::cause::CauseId;
 use crate::clack::{paint, stdout_colors};
 use crate::prompt::{self, Answer, Ask, PromptError, Terminal};
 use crate::render::{configured_engines, refuse_conflicts, resolve};
@@ -50,6 +51,8 @@ const NO_TERMINAL_FLAGS: &str =
 pub struct SyncArgs {
     /// `resolve(args.cwd ?? process.cwd())`.
     pub cwd: PathBuf,
+    /// `--workspace <name>`: sync only that workspace of a monorepo.
+    pub workspace: Option<String>,
     /// The boolean flags.
     pub flags: SyncFlags,
 }
@@ -65,6 +68,7 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
         _ => return None,
     }
     let mut cwd: Option<OsString> = None;
+    let mut workspace: Option<String> = None;
     let mut flags = SyncFlags::default();
     while let Some(arg) = parser.next().ok()? {
         let Arg::Long(name) = arg else {
@@ -77,6 +81,17 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
                 return None;
             }
             cwd = Some(value);
+            continue;
+        }
+        // An empty name is falsy in the TS (`if (workspaceFilter)`): the whole monorepo syncs, a
+        // run this parser leaves to it.
+        if name == "workspace" && declared("workspace") && workspace.is_none() {
+            let value = parser.value().ok()?;
+            let text = value.to_str()?;
+            if text.is_empty() || text.starts_with('-') {
+                return None;
+            }
+            workspace = Some(text.to_owned());
             continue;
         }
         let slot = match name {
@@ -107,10 +122,15 @@ pub fn parse_args(args: &[OsString], entry: &Command, base: &Path) -> Option<Syn
         Some(value) => resolve(base, Path::new(&value)),
         None => base.to_path_buf(),
     };
-    Some(SyncArgs { cwd, flags })
+    Some(SyncArgs {
+        cwd,
+        workspace,
+        flags,
+    })
 }
 
-/// A config inside the entry's subset, or `None` to delegate.
+/// A config inside the entry's subset, or `None` to delegate. A monorepo is inside it: `run_sync`
+/// decides its workspaces.
 fn admit(cwd: &Path, entry: &Command) -> Option<Config> {
     if !cwd.is_dir() {
         return None;
@@ -122,7 +142,7 @@ fn admit(cwd: &Path, entry: &Command) -> Option<Config> {
             return None;
         }
     }
-    (!has_monorepo_workspaces(&config.data)).then_some(config)
+    Some(config)
 }
 
 /// Where a run prints: the process in the binary, a buffer in the tests. Stdout is flushed on
@@ -169,7 +189,7 @@ impl Host {
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
     let Ok(base) = std::env::current_dir() else {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(CauseId::Sync);
     };
     match execute(
         call.args,
@@ -277,11 +297,11 @@ fn execute(
     sink: &mut dyn Sink,
 ) -> Result<u8, Outcome> {
     let Some(args) = parse_args(argv, entry, base) else {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     };
-    // Only after admission: a root that delegates earlier (monorepo workspaces) is the TS's.
+    // Only after admission: a root that delegates earlier is the TS's.
     let Some(config) = admit(&args.cwd, entry) else {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     };
     let conflicts = conflict_markers::scan(&args.cwd, &configured_engines(&config.data));
     if !conflicts.is_empty() {
@@ -293,25 +313,43 @@ fn execute(
         ));
     }
     if (args.flags.apply || args.flags.yes) && host.root.is_err() {
-        return Err(Outcome::Delegate);
+        return Err(Outcome::Unmodeled(CauseId::Sync));
     }
     let colors = host.colors && !args.flags.json;
     let lang = config.lang();
     let clack = Clack::from_env();
-    let mut fs = RealFs::default();
     let mut backups = BackupStore::new(host.root.clone(), std::process::id());
-    let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups: &mut backups,
-        now: &now,
+    // The repository and the backup store are separate roles; a refused store stops the command
+    // before any write.
+    let (mut fs, mut store_fs) = match repo_and_store_fs(&args.cwd, &backups) {
+        Ok(pair) => pair,
+        Err(error) => {
+            let _ = writeln!(std::io::stderr(), "{}", error.message);
+            return Err(Outcome::Exit(ExitCode::FAILURE));
+        }
     };
+    let now = local_now();
+    let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
     let view = DiskView(&args.cwd);
     // Printed once, before the first byte of stdout of a run that stays native.
     let mut warnings: String = config.warnings.iter().map(|w| format!("{w}\n")).collect();
-    let run = run_sync(&view, &config, &args.cwd, args.flags, clack, &mut apply);
+    let run = run_sync(
+        &view,
+        &config,
+        &args.cwd,
+        args.flags,
+        args.workspace.as_deref(),
+        clack,
+        &mut apply,
+    );
     let (stdout, questions, back) = match run {
-        Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => return Err(Outcome::Delegate),
+        Ok(SyncRun::Delegate) | Err(RenderError::Delegate) => {
+            return Err(Outcome::Unmodeled(crate::render::delegate_cause(
+                &args.cwd,
+                &config,
+                CauseId::Sync,
+            )));
+        }
         Ok(SyncRun::Done {
             stdout,
             stderr,
@@ -327,7 +365,9 @@ fn execute(
         }
         // A missing backup root would only show at the first write, after the questions: the
         // run is the TS's while nothing has been asked.
-        Ok(SyncRun::Ask { .. }) if host.root.is_err() => return Err(Outcome::Delegate),
+        Ok(SyncRun::Ask { .. }) if host.root.is_err() => {
+            return Err(Outcome::Unmodeled(CauseId::Sync));
+        }
         Ok(SyncRun::Ask {
             stdout,
             questions,
@@ -379,7 +419,9 @@ mod tests {
     #![allow(clippy::expect_used, reason = "test assertions")]
     use super::*;
     use crate::prompt::Scripted;
+    use navori_core::fs::RealFs;
     use navori_core::render::command::{RenderOptions, run_render};
+    use navori_core::render::monorepo::WorkspaceMode;
 
     const BLOCK_A: &str = "idioma-rol";
     const BLOCK_B: &str = "tipado-fuerte";
@@ -422,29 +464,55 @@ mod tests {
 
     impl World {
         fn new(name: &str, lang: &str) -> Self {
+            Self::with_config(
+                name,
+                &format!(
+                    r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{lang}","plugins":{{"tgrep":{{"enabled":true}}}}}}"#
+                ),
+            )
+        }
+
+        /// A rendered monorepo (`workspaceHarness: full`) of the workspaces `api` and `web`.
+        fn monorepo(name: &str) -> Self {
+            let world = Self::with_config(
+                name,
+                r#"{"name":"demo","preset":"custom","engines":["claude"],"language":"en","plugins":{"tgrep":{"enabled":true}},"monorepo":{"enabled":true,"tool":"npm","workspaces":[{"name":"api","path":"apps/api"},{"name":"web","path":"apps/web"}],"workspaceHarness":"full"}}"#,
+            );
+            for (rel, id) in [
+                ("CLAUDE.md", "idioma-rol"),
+                ("apps/web/CLAUDE.md", "contexto-monorepo"),
+            ] {
+                let close = format!("<!-- /navori:managed id=\"{id}\" -->");
+                world.edit(rel, |t| {
+                    t.replacen(&close, &format!("mine in {rel}\n{close}"), 1)
+                });
+            }
+            world
+        }
+
+        fn with_config(name: &str, config: &str) -> Self {
             let dir =
                 std::env::temp_dir().join(format!("navori-cli-sync-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             let repo = dir.join("repo");
-            std::fs::create_dir_all(&repo).expect("mkdir");
-            let bytes = format!(
-                r#"{{"name":"demo","preset":"custom","engines":["claude"],"language":"{lang}","plugins":{{"tgrep":{{"enabled":true}}}}}}"#
-            );
+            std::fs::create_dir_all(repo.join("apps/api")).expect("mkdir");
+            std::fs::create_dir_all(repo.join("apps/web")).expect("mkdir");
+            let bytes = config.to_owned();
             std::fs::write(repo.join("navori.config.json"), &bytes).expect("config");
             let config = config::read(bytes.as_bytes()).expect("read");
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
+            let mut store_fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             run_render(
                 &DiskView(&repo),
                 &config,
                 &repo,
-                &RenderOptions::default(),
+                &RenderOptions {
+                    workspaces: WorkspaceMode::Full,
+                    ..RenderOptions::default()
+                },
                 Some(&mut apply),
             )
             .expect("render");
@@ -685,6 +753,54 @@ mod tests {
         assert!(!hook.contains("# my edit"), "file accepted");
     }
 
+    // Covers: R3 (spec 0078 F5)
+    #[test]
+    fn a_monorepo_asks_every_target_labelled_and_resolves_each_in_its_own_target() {
+        let world = World::monorepo("mono-ask");
+        // Gate: resolve one by one; the root keeps its block, the workspace accepts the new one.
+        let mut ask = selects(&[
+            Answer::Picked(1),
+            Answer::Picked(KEEP),
+            Answer::Picked(ACCEPT),
+        ]);
+        let (code, out) = world.run(&[], &mut ask).expect("native");
+        assert_eq!(code, 0, "{}", out.stdout());
+        let text = out.stdout();
+        let root = text
+            .find("Conflict [root] CLAUDE.md:idioma-rol")
+            .expect("root");
+        let web = text
+            .find("Conflict [workspace:web] CLAUDE.md:contexto-monorepo")
+            .expect("web");
+        assert!(root < web, "targets in order: {text}");
+        assert_eq!(ask.asked.len(), 3);
+        assert!(ask.asked[1].contains("idioma-rol"), "{:?}", ask.asked);
+        assert!(
+            ask.asked[2].contains("contexto-monorepo"),
+            "{:?}",
+            ask.asked
+        );
+        let root_md = std::fs::read_to_string(world.repo.join("CLAUDE.md")).expect("root");
+        let web_md = std::fs::read_to_string(world.repo.join("apps/web/CLAUDE.md")).expect("web");
+        assert!(root_md.contains("mine in CLAUDE.md"), "root kept");
+        assert!(
+            !web_md.contains("mine in apps/web/CLAUDE.md"),
+            "web accepted"
+        );
+    }
+
+    // Covers: R3 (spec 0078 F5)
+    #[test]
+    fn cancelling_a_question_over_several_targets_writes_nothing() {
+        let world = World::monorepo("mono-cancel");
+        let before = world.tree();
+        let mut ask = selects(&[Answer::Picked(1), Answer::Picked(ACCEPT), Answer::Cancelled]);
+        let (code, out) = world.run(&[], &mut ask).expect("native");
+        assert_eq!(code, 0);
+        assert!(out.stdout().contains("Aborted"), "{}", out.stdout());
+        assert_eq!(before, world.tree());
+    }
+
     // Covers: R8
     #[test]
     fn the_apply_changes_gate_defaults_to_no_and_asks_in_the_config_language() {
@@ -725,7 +841,7 @@ mod tests {
         world.host.root = Err("no root".to_owned());
         let mut ask = Scripted::new(vec![]);
         let outcome = world.run(&[], &mut ask);
-        assert!(matches!(outcome, Err(Outcome::Delegate)));
+        assert!(matches!(outcome, Err(Outcome::Unmodeled(CauseId::Sync))));
         assert!(ask.asked.is_empty());
     }
 

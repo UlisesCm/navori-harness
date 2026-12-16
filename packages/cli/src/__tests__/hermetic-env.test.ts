@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createTempFile } from "../../vitest.tempLifecycle.ts";
-import { auditsRoot } from "../lib/audit/paths.ts";
 import { auditsUnderHome } from "./helpers/hermetic-env.ts";
 
 /** The worker file already runs hermetic (vitest.setup.ts); nested files test the lifecycle itself. */
@@ -53,15 +52,12 @@ describe("hermetic test environment", () => {
 
   // Covers: R5
   it("auditsUnderHome devuelve la raíz de auditoría bajo HOME", () => {
+    // navori resolves the audit root as `$HOME/.navori/audits` unless NAVORI_AUDITS_ROOT is
+    // set, so a child env with the override removed and the hermetic HOME kept lands under HOME.
     const env = auditsUnderHome({ ...process.env });
     expect("NAVORI_AUDITS_ROOT" in env).toBe(false);
-    const saved = process.env.NAVORI_AUDITS_ROOT;
-    delete process.env.NAVORI_AUDITS_ROOT;
-    try {
-      expect(auditsRoot()).toBe(join(env.HOME ?? "", ".navori", "audits"));
-    } finally {
-      process.env.NAVORI_AUDITS_ROOT = saved;
-    }
+    expect(env.HOME).toBe(process.env.HOME);
+    expect(env.HOME).toBeTruthy();
   });
 
   // Covers: R5, R6
@@ -89,5 +85,47 @@ describe("hermetic test environment", () => {
     expect(process.env.GIT_CONFIG_GLOBAL).toBe(before.cfg);
     delete process.env.GIT_INDEX_FILE;
     delete process.env.CLAUDE_PROJECT_DIR;
+  });
+
+  it("createTempFile keeps the Rust toolchain homes of the real HOME and restores them", async () => {
+    const saved = {
+      home: process.env.HOME,
+      cargo: process.env.CARGO_HOME,
+      rustup: process.env.RUSTUP_HOME,
+    };
+    const restore = (key: string, value: string | undefined): void => {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    };
+    try {
+      process.env.HOME = "/real/home";
+      delete process.env.CARGO_HOME;
+      delete process.env.RUSTUP_HOME;
+      const derived = createTempFile();
+      try {
+        expect(process.env.HOME).toBe(derived.home);
+        expect(process.env.CARGO_HOME).toBe(join("/real/home", ".cargo"));
+        expect(process.env.RUSTUP_HOME).toBe(join("/real/home", ".rustup"));
+      } finally {
+        await derived.dispose();
+      }
+      expect(process.env.CARGO_HOME).toBeUndefined();
+      expect(process.env.RUSTUP_HOME).toBeUndefined();
+
+      process.env.CARGO_HOME = "/custom/cargo";
+      process.env.RUSTUP_HOME = "/custom/rustup";
+      const explicit = createTempFile();
+      try {
+        expect(process.env.CARGO_HOME).toBe("/custom/cargo");
+        expect(process.env.RUSTUP_HOME).toBe("/custom/rustup");
+      } finally {
+        await explicit.dispose();
+      }
+      expect(process.env.CARGO_HOME).toBe("/custom/cargo");
+    } finally {
+      restore("HOME", saved.home);
+      restore("CARGO_HOME", saved.cargo);
+      restore("RUSTUP_HOME", saved.rustup);
+    }
   });
 });

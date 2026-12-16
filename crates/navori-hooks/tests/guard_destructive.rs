@@ -433,30 +433,24 @@ fn el_payload_crudo_llega_al_veredicto_del_shell_por_la_cascada_de_extraccion() 
         }
         let evaluation = entry::evaluate(input.as_bytes(), &context, &NoState)?;
         let off = &case["expected"]["off"];
-        let event = &case["expected"]["active"]["event"][0]["metadata"];
         let status = match evaluation.verdict {
             Verdict::Permit => 0,
             Verdict::Error => 1,
             Verdict::Block => 2,
         };
-        let label = evaluation.audit.ok_or("audit label")?;
-        let reason = event["reason"].as_str().unwrap_or("unspecified");
         let actual = (
             status,
             String::from_utf8(evaluation.stdout)?,
             corpus_text(&String::from_utf8(evaluation.stderr)?),
-            label.verdict,
         );
         let expected = (
             off["status"].as_i64().ok_or("status")?,
             off["stdout"].as_str().ok_or("stdout")?.to_owned(),
             off["stderr"].as_str().ok_or("stderr")?.to_owned(),
-            event["verdict"].as_str().ok_or("verdict")?,
         );
-        if actual != expected || (reason != "unspecified" && reason != label.reason) {
+        if actual != expected {
             mismatches.push(format!(
-                "case {index}: {input}\n  expected: {expected:?} {reason}\n  actual:   {actual:?} {}",
-                label.reason
+                "case {index}: {input}\n  expected: {expected:?}\n  actual:   {actual:?}"
             ));
         }
     }
@@ -575,8 +569,6 @@ fn deadline_expired_blocks_even_a_harmless_command() -> TestResult {
         String::from_utf8(evaluation.stderr)?,
         "[navori] BLOCKED by guard-destructive: inspection did not finish within 3s — nothing was approved\n"
     );
-    let label = evaluation.audit.ok_or("audit label")?;
-    assert_eq!((label.verdict, label.reason.as_str()), ("block", ""));
     Ok(())
 }
 
@@ -930,8 +922,6 @@ fn assert_stalled_block(
         String::from_utf8(evaluation.stderr)?,
         "[navori] BLOCKED by guard-destructive: inspection did not finish within 1s — nothing was approved\n"
     );
-    let label = evaluation.audit.ok_or("audit label")?;
-    assert_eq!((label.verdict, label.reason.as_str()), ("block", ""));
     Ok(())
 }
 
@@ -1513,13 +1503,12 @@ fn long_context(engine: Engine) -> Result<Context<'static>, Box<dyn Error>> {
     Ok(context)
 }
 
-/// What the host sees: verdict, the message line of stderr (the rest echoes the command) and the
-/// audit reason.
+/// What the host sees: verdict and the message line of stderr (the rest echoes the command).
 fn answer(
     context: &Context<'_>,
     repo: &dyn Repo,
     command: &str,
-) -> Result<(Verdict, String, String), Box<dyn Error>> {
+) -> Result<(Verdict, String), Box<dyn Error>> {
     let payload = serde_json::json!({
         "tool_name": "Bash",
         "cwd": "/dirty",
@@ -1528,11 +1517,9 @@ fn answer(
     .to_string();
     let evaluation = entry::evaluate(payload.as_bytes(), context, repo)?;
     let stderr = String::from_utf8(evaluation.stderr)?;
-    let reason = evaluation.audit.ok_or("audit label")?.reason;
     Ok((
         evaluation.verdict,
         stderr.lines().next().unwrap_or_default().to_owned(),
-        reason,
     ))
 }
 
@@ -1558,8 +1545,8 @@ const FILLERS: [&str; 3] = [
 ];
 
 /// Every literal prefilter of the rules (spec 0072): past the fast path (> 4096 chars) a
-/// destructive segment at the start, middle or end still blocks with the message and audit
-/// reason it has alone, and its near miss still passes.
+/// destructive segment at the start, middle or end still blocks with the message it
+/// has alone, and its near miss still passes.
 #[test]
 fn long_commands_keep_every_verdict_at_any_position() -> TestResult {
     // (engine, destructive, near miss, must block alone)
@@ -1920,5 +1907,313 @@ fn a_plain_push_to_the_base_branch_is_blocked() -> TestResult {
         assert!(push_blocked(command, "main")?, "main: {command}");
     }
     assert!(!push_blocked("git push origin feat/x", "dev")?);
+    Ok(())
+}
+
+/// #2009: the exit code of one command through the Rust port and through the rendered shell
+/// hook, both against this checkout's own render-owned paths.
+fn heredoc_quoting_verdicts(command: &str) -> Result<(Verdict, i32), Box<dyn Error>> {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let root = workspace().canonicalize()?;
+    let root = root.to_str().ok_or("workspace path")?.to_owned();
+    let script = root.clone() + "/.claude/hooks/guard-destructive.sh";
+    let source = fs::read_to_string(&script)?;
+    let context = Context {
+        engine: Engine::Claude,
+        profile: Profile {
+            extractor: Extractor::JqAndNode,
+            locale: Locale::Utf8,
+        },
+        capture: CaptureContext {
+            shell: ShellDialect::Bash3,
+            script: Path::new("guard-destructive.sh"),
+            input_line: 1,
+        },
+        rendered: Rendered::from_script(&source).ok_or("rendered assignments")?,
+        host: Host {
+            project_dir: root.clone(),
+            cwd: root.clone(),
+            pwd: root.clone(),
+            claude_project_dir: Some(root.clone()),
+            ..Host::default()
+        },
+        pii: Pii::default(),
+    };
+    let payload = serde_json::json!({
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+        "cwd": root,
+    })
+    .to_string();
+    let rust = entry::evaluate_until(
+        payload.as_bytes(),
+        &context,
+        System,
+        Deadline::from_env(None, Instant::now()),
+    )?
+    .verdict;
+    let mut child = Command::new("bash")
+        .arg(&script)
+        .env("CLAUDE_PROJECT_DIR", &root)
+        .env("NAVORI_HOOK_IMPL", "shell")
+        .current_dir(&root)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(payload.as_bytes())?;
+    let shell = child.wait()?.code().ok_or("shell hook killed")?;
+    Ok((rust, shell))
+}
+
+/// #2009: a heredoc body is data. An apostrophe in it must not read as a quote that never
+/// closes just because the command also holds a `$(` or a backtick; what the shell would run
+/// (a copy or write onto a render-owned path, however it is nested) still blocks, in the Rust
+/// port and in the shell asset alike.
+#[test]
+fn heredoc_bodies_with_apostrophes_stay_data_but_owned_writes_still_block() -> TestResult {
+    let owned = ".claude/hooks/guard-destructive.sh";
+    let note = ">> .navori/state/handoffs/s.txt";
+    let permitted = [
+        format!("cat {note} <<'EOF'\n- don't\nEOF"),
+        "cat >> \"$(pwd)/.navori/state/handoffs/s.txt\" <<'EOF'\n- don't\nEOF".to_owned(),
+        "cat >> \"$(pwd)/.navori/state/handoffs/s.txt\" <<\"EOF\"\n- don't\nEOF".to_owned(),
+        "cat >> \"$(pwd)/.navori/state/handoffs/s.txt\" <<-EOF\n\t- don't\n\tEOF".to_owned(),
+        "cat >> \"$(pwd)/.navori/state/handoffs/s.txt\" <<EOF\n- don't\nEOF".to_owned(),
+        format!("cat {note} <<'EOF'\n- don't\nEOF\necho \"$(date)\""),
+        format!("cat {note} <<'EOF'\n- don't\nEOF\necho `date`"),
+    ];
+    for command in &permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    let body = format!("cat {note} <<'EOF'\n- don't\nEOF");
+    let mut blocked = vec![
+        format!("cp x {owned}"),
+        "cat > CLAUDE.md <<'EOF'\nx\nEOF".to_owned(),
+        format!("bash <<'EOF'\ncp x {owned}\nEOF"),
+        format!("echo \"$(date)\"; bash <<'EOF'\ncp x {owned}\nEOF"),
+        "cat > CLAUDE.md <<'EOF'\n- don't\nEOF\necho \"$(date)\"".to_owned(),
+        // A substitution where the command goes is an interpreter in disguise.
+        format!("$(echo bash) <<'EOF'\ncp x {owned}\nEOF"),
+        format!("`echo bash` <<'EOF'\ncp x {owned}\nEOF"),
+        format!("\"$(which bash)\" <<'EOF'\ncp x {owned}\nEOF"),
+        format!("a=b $(echo sh) <<'EOF'\ncp x {owned}\nEOF"),
+    ];
+    // Every command-position prefix (review rounds 1-2) in front of a body that is what runs,
+    // plus the literal runners behind the keyword prefixes the tell now normalizes.
+    for prefix in [
+        "{ $(echo bash); }",
+        "( $(echo bash) )",
+        "if $(echo bash)",
+        "while $(echo bash)",
+        "then $(echo bash)",
+        "do $(echo bash)",
+        "! $(echo bash)",
+        "time $(echo bash)",
+        "nohup $(echo bash)",
+        "env $(echo bash)",
+        "command $(echo bash)",
+        "exec $(echo bash)",
+        "true && $(echo bash)",
+        "x=1 y=2 `echo bash`",
+        "$'bash'",
+        "\"bash\"",
+        "\\bash",
+        "(bash)",
+        "${SH}",
+        "if bash",
+        "! bash",
+        "while bash",
+        "until bash",
+        "else bash",
+        "elif bash",
+    ] {
+        blocked.push(format!("true\n{prefix} <<'EOF'\ncp x {owned}\nEOF"));
+    }
+    // Known over-reads, pinned so a later change of the tell does not silently flip them: a
+    // substitution after a separator inside a string, and a leading `v=$(node -v)`, count as an
+    // execution and fall back to the whole command (blocked, as before #2009).
+    blocked.push(format!("echo \"a; $(date)\"\n{body}"));
+    blocked.push(format!("v=$(node -v)\n{body}"));
+    // A parseable heredoc whose body holds a copy line keeps the verdict it always had.
+    blocked.push(format!(
+        "cat {note} <<'EOF'\ncp x {owned}\nEOF\necho \"$(date)\""
+    ));
+    let nested = format!("echo $(cp x {owned})");
+    blocked.push(nested.clone());
+    blocked.push(format!("{body}\n{nested}"));
+    blocked.push(format!("{nested}\n{body}"));
+    // `cp` inside backticks or `bash -c '…'` is not parsed by the copy walk (the declared
+    // `sh -c` limitation), with or without a heredoc: the heredoc must not change that verdict.
+    for nested in [
+        format!("echo `cp x {owned}`"),
+        format!("bash -c 'cp x {owned}'"),
+    ] {
+        let plain = heredoc_quoting_verdicts(&nested)?;
+        for command in [format!("{body}\n{nested}"), format!("{nested}\n{body}")] {
+            let with_body = heredoc_quoting_verdicts(&command)?;
+            assert!(with_body.1 >= plain.1, "shell loosened: {command}");
+            assert!(
+                plain.0 != Verdict::Block || with_body.0 == Verdict::Block,
+                "rust loosened: {command}"
+            );
+        }
+    }
+    for command in &blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    Ok(())
+}
+
+/// #2064: an operator glued to a managed target (`> CLAUDE.md; x`, `tee CLAUDE.md>/dev/null`,
+/// `(echo x > CLAUDE.md)`) or a bare target in balanced quotes is still a write onto it, in the
+/// Rust port and in the shell asset alike; the near misses (unbalanced quotes, `>>`, a longer
+/// name) stay permitted.
+#[test]
+fn glued_operators_after_a_managed_target_still_block() -> TestResult {
+    let root = workspace().canonicalize()?;
+    let root = root.to_str().ok_or("workspace path")?.to_owned();
+    let mut blocked: Vec<String> = Vec::new();
+    for target in ["CLAUDE.md", "./CLAUDE.md", &format!("{root}/CLAUDE.md")] {
+        for glue in [";", "&", "|", ")", "<", ">", "`"] {
+            blocked.push(format!("echo x > {target}{glue} echo"));
+            blocked.push(format!("echo x > {target}{glue}"));
+        }
+    }
+    blocked.extend([
+        r#"echo " > CLAUDE.md; echo ""#.to_owned(),
+        format!(r#"echo \" > {root}/CLAUDE.md; echo \""#),
+        "(echo x > CLAUDE.md)".to_owned(),
+        "echo x | tee CLAUDE.md>/dev/null".to_owned(),
+        format!("echo x | tee {root}/CLAUDE.md;ls"),
+        r#"echo x > "CLAUDE.md""#.to_owned(),
+        r#"echo x > './CLAUDE.md'"#.to_owned(),
+    ]);
+    for command in &blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    for command in [
+        r#"grep -rn "> CLAUDE.md" docs"#,
+        "echo '>CLAUDE.md'",
+        "rg 'x>AGENTS.md' .",
+        "echo x >> CLAUDE.md",
+        "echo x | tee -a CLAUDE.md",
+        "echo x > CLAUDE.md.bak",
+        "make 2>&1 | tee /tmp/x",
+    ] {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    Ok(())
+}
+
+/// #2073: the residual spellings of a managed write and of a root delete or base force-push that
+/// slipped past the glued-operator fix: `>&`, a quote spliced into the target, `tee --`, a
+/// `$PWD`-style project prefix, and a `)` / `&` / backtick right after the delete or push target.
+/// Rust port and shell asset agree; the near misses stay permitted.
+#[test]
+fn residual_forms_block_and_their_near_misses_stay_permitted() -> TestResult {
+    let blocked = [
+        "echo x >&CLAUDE.md",
+        "echo x >& CLAUDE.md",
+        "echo x >&./CLAUDE.md",
+        "echo x | tee -- CLAUDE.md",
+        "echo x >$PWD/CLAUDE.md",
+        r#"echo x >"$PWD/CLAUDE.md""#,
+        "echo x >${PWD}/CLAUDE.md",
+        "echo x >$(pwd)/CLAUDE.md",
+        r#"echo x >"$(pwd)/CLAUDE.md""#,
+        "echo x | tee $PWD/CLAUDE.md",
+        "echo x | tee -- $PWD/CLAUDE.md",
+        r#"echo x >"CLAUDE".md"#,
+        r#"echo x >CLA"UDE.md""#,
+        "echo x >'CLAUDE'.md",
+        r#"echo x >CLAUDE".md""#,
+        "(rm -rf /)",
+        "(rm -rf ~)",
+        "rm -rf /&",
+        "rm -rf ~&",
+        "echo $(rm -rf /)",
+        "echo `rm -rf /`",
+        "git push --force origin dev)",
+        "git push --force origin dev&",
+        "git push -f origin dev)",
+    ];
+    for command in blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    let permitted = [
+        "cmd >&2",
+        "cmd 2>&1",
+        "cmd >&/dev/null",
+        "cmd &>/dev/null",
+        "echo x | tee -a CLAUDE.md",
+        "echo x | tee -a -- CLAUDE.md",
+        "echo x | tee -- notes.txt",
+        r#"grep -rn "> CLAUDE.md" docs"#,
+        "echo '>CLAUDE.md'",
+        r#"echo "a >CLAUDE.md""#,
+        "echo x >CLAUDE.md.bak",
+        r#"echo x >"CLAUDE".md.bak"#,
+        r#"echo x > "my file".md"#,
+        "echo x >$OUT/CLAUDE.md",
+        "echo x >$PWD/out.txt",
+        "echo x >$PWD/CLAUDE.md.bak",
+        "(cd /tmp && rm -rf build)",
+        "(rm -rf build)",
+        "(rm -rf build/)",
+        "rm -rf /tmp/x)",
+        "rm -rf dist & ls /usr",
+        "git push origin feat/x)",
+        "(git push -f origin feat/x)",
+        "git push --force origin feat/x&",
+        "(git push --force-with-lease origin dev)",
+    ];
+    for command in permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
+    Ok(())
+}
+
+/// Rule 6d re-reads the literal `-c` argument of a shell as if typed directly, in the Rust port
+/// and in the rendered shell hook alike; a backtick substitution is read the same way (#2053),
+/// while read-only commands stay permitted.
+#[test]
+fn a_shell_dash_c_copy_onto_an_owned_path_blocks_but_reads_pass() -> TestResult {
+    let blocked = [
+        "bash -c 'cp x .claude/hooks/guard-destructive.sh'",
+        "sh -c \"cp x AGENTS.md\"",
+        "env bash -lc 'cp x AGENTS.md'",
+        "bash -c 'echo hi; cp x AGENTS.md'",
+        "echo `cp x AGENTS.md`",
+    ];
+    for command in blocked {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Block, "rust: {command}");
+        assert_eq!(shell, 2, "shell: {command}");
+    }
+    let permitted = ["bash -c 'cat AGENTS.md'", "echo `date`"];
+    for command in permitted {
+        let (rust, shell) = heredoc_quoting_verdicts(command)?;
+        assert_eq!(rust, Verdict::Permit, "rust: {command}");
+        assert_eq!(shell, 0, "shell: {command}");
+    }
     Ok(())
 }

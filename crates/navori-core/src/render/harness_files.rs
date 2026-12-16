@@ -164,6 +164,22 @@ pub fn collect_harness_files(
     ambient_floor: Option<&str>,
     owned_paths: Option<&str>,
 ) -> Result<HarnessFiles, HarnessDelegate> {
+    collect_harness_files_with(view, plan, config, lang, ambient_floor, owned_paths, None)
+}
+
+/// [`collect_harness_files`] with the asset rewrite `withSkillTransform` gives a hoisted skill.
+///
+/// # Errors
+/// [`HarnessDelegate`] where the TS throws.
+pub fn collect_harness_files_with(
+    view: &dyn RepoView,
+    plan: &HarnessPlan,
+    config: &JsValue,
+    lang: Lang,
+    ambient_floor: Option<&str>,
+    owned_paths: Option<&str>,
+    transform: Option<&dyn Fn(&str) -> String>,
+) -> Result<HarnessFiles, HarnessDelegate> {
     let mut files = HarnessFiles::default();
     for placement in claude_placements(plan) {
         let Some(extra_vars) = placement_extra_vars(&placement.dest, owned_paths) else {
@@ -180,7 +196,7 @@ pub fn collect_harness_files(
             version: STAMP_VERSION,
             config,
             extra_vars,
-            transform: None,
+            transform,
             engine: Some("claude"),
             force_overwrite: false,
             ambient_floor,

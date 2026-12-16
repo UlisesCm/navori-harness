@@ -11,18 +11,22 @@
 //! (`plan::gate::acknowledge_front` and `plan::escalation`) delegate where their cores do; the
 //! group delegates `gate`, which has its own manifest row.
 
+use navori_core::fs_write::OpenWrite as _;
 use std::ffi::OsString;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::process::ExitCode;
 
-use navori_core::config::Config;
+use crate::cause::CauseId;
+use navori_core::config::{self, Config};
 use navori_core::fs::{Fs, RealFs};
 use navori_core::js_json::{self, JsValue};
 use navori_core::plan::acceptance_index;
 use navori_core::plan::check::ProjectContext;
-use navori_core::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
+use navori_core::plan::classify::{
+    Approver, ClassifyInput, ClassifyResult, classify, declared_flags_from_signals,
+};
 use navori_core::plan::draft::{DraftShape, parse_draft_shape, workplan_draft_signals};
 use navori_core::plan::escalation;
 use navori_core::plan::expected::{Expected, parse_expected};
@@ -251,6 +255,14 @@ const RESUME: CommandDef = CommandDef {
     sub_commands: &[],
 };
 
+/// `plan gate`'s own help: citty prints it for `--help`; the hook itself has its own manifest row.
+const GATE: CommandDef = CommandDef {
+    name: "gate",
+    description: "PreToolUse(Agent) gate for harness.planTiers (R16/R17/R19) — reads the hook payload from stdin",
+    args: &[],
+    sub_commands: &[],
+};
+
 const PLAN: CommandDef = CommandDef {
     name: "plan",
     description: "Classify, render, update and check a level-1/2 workplan",
@@ -324,53 +336,84 @@ enum Row {
 /// `plan` alone: usage, `--help` and unknown subcommands.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Group))
+    outcome(call.args, Row::Group)
 }
 
 /// `plan classify`.
 #[must_use]
 pub fn run_classify(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Classify))
+    outcome(call.args, Row::Classify)
 }
 
 /// `plan check`.
 #[must_use]
 pub fn run_check(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Check))
+    outcome(call.args, Row::Check)
 }
 
 /// `plan render`.
 #[must_use]
 pub fn run_render(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Render))
+    outcome(call.args, Row::Render)
 }
 
 /// `plan update`.
 #[must_use]
 pub fn run_update(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Update))
+    outcome(call.args, Row::Update)
 }
 
 /// `plan escalation-reset`.
 #[must_use]
 pub fn run_escalation_reset(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::EscalationReset))
+    outcome(call.args, Row::EscalationReset)
 }
 
 /// `plan acknowledge`.
 #[must_use]
 pub fn run_acknowledge(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Acknowledge))
+    outcome(call.args, Row::Acknowledge)
 }
 
 /// `plan resume`.
 #[must_use]
 pub fn run_resume(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, Row::Resume))
+    outcome(call.args, Row::Resume)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+thread_local! {
+    /// Set when `plan acknowledge` stops at its front matter, so the stop names that cause.
+    static FRONT_UNMODELED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+impl Row {
+    /// The cause of a row that stops with `None`.
+    const fn cause(self) -> CauseId {
+        match self {
+            Self::Group => CauseId::PlanGroup,
+            Self::Classify => CauseId::PlanClassify,
+            Self::Check => CauseId::PlanCheck,
+            Self::Render => CauseId::PlanRender,
+            Self::Update => CauseId::PlanUpdate,
+            Self::EscalationReset => CauseId::PlanEscalationReset,
+            Self::Acknowledge => CauseId::PlanAcknowledge,
+            Self::Resume => CauseId::PlanResume,
+        }
+    }
+}
+
+/// Runs `row` and maps a `None` to its unmodeled stop.
+fn outcome(args: &[OsString], row: Row) -> Outcome {
+    run(args, row).map_or_else(
+        || {
+            Outcome::Unmodeled(if FRONT_UNMODELED.take() {
+                CauseId::PlanAcknowledgeFront
+            } else {
+                row.cause()
+            })
+        },
+        Outcome::Exit,
+    )
 }
 
 fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
@@ -400,6 +443,45 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
         "escalation-reset" => (&ESCALATION_RESET, Row::EscalationReset),
         "acknowledge" => (&ACKNOWLEDGE, Row::Acknowledge),
         "resume" => (&RESUME, Row::Resume),
+        "gate" if row == Row::Group && help && rest[at + 1..].iter().all(is_help) => {
+            return Some(Output::usage(&GATE, PLAN_PARENT, None).emit());
+        }
+        // citty looks the name up on a plain object: these are found, and what it then does with
+        // the function is the TS's (measured per key, silent or a crash).
+        name if row == Row::Group && !help && PROTOTYPE_KEYS.contains(&name) => {
+            let (stderr, code) = match name {
+                "constructor" | "toString" | "__proto__" => ("", 0),
+                "toLocaleString" => (
+                    "TypeError: Object.prototype.toLocaleString called on null or undefined\n",
+                    1,
+                ),
+                "isPrototypeOf" => {
+                    return Some(
+                        Output::usage(
+                            &PLAN,
+                            ROOT,
+                            Some(format!(
+                                "Unknown command {}",
+                                Paint {
+                                    color: !citty_no_color()
+                                }
+                                .cyan(name)
+                            )),
+                        )
+                        .emit(),
+                    );
+                }
+                _ => ("TypeError: Cannot convert undefined or null to object\n", 1),
+            };
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: stderr.to_owned(),
+                    code,
+                }
+                .emit(),
+            );
+        }
         name if row != Row::Group
             || PROTOTYPE_KEYS.contains(&name)
             || PLAN.sub_commands.iter().any(|(sub, _)| *sub == name) =>
@@ -470,7 +552,11 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     } else {
         (rest[at + 1..].to_vec(), None)
     };
-    let options = parse_leaf(&tokens, strings, booleans)?;
+    let last_wins = matches!(
+        row,
+        Row::Classify | Row::Check | Row::Render | Row::EscalationReset
+    );
+    let options = parse_leaf(&tokens, strings, booleans, last_wins)?;
     let Some(feature) = options.feature else {
         let error = "Missing required positional argument: FEATURE".to_owned();
         return Some(Output::usage(leaf, PLAN_PARENT, Some(error)).emit());
@@ -489,8 +575,22 @@ fn run(args: &[OsString], row: Row) -> Option<ExitCode> {
     }
     // `resolveStateRoot` runs outside any `try`: its throw is an uncaught stack trace.
     let cwd = options.get("cwd").unwrap_or(process_cwd);
-    let root =
-        state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir")).ok()?;
+    let root = match state_files::resolve_state_root(cwd, process_cwd, feature, options.get("dir"))
+    {
+        Ok(root) => root,
+        // The throw escapes: its message on stderr (the stack trace is the TS's), exit 1.
+        Err(Refusal::Message(message)) => {
+            return Some(
+                Output {
+                    stdout: String::new(),
+                    stderr: format!("Error: {message}\n"),
+                    code: 1,
+                }
+                .emit(),
+            );
+        }
+        Err(Refusal::Unmodeled) => return None,
+    };
     let out = match row {
         Row::Classify => match diff {
             Some(base) => classify_diff(feature, &options, &root, base)?,
@@ -513,6 +613,8 @@ struct LeafOptions<'a> {
     positionals: usize,
     strings: Vec<(&'static str, &'a str)>,
     booleans: Vec<&'static str>,
+    /// Declared booleans given as `--no-<name>`: explicitly false, which wins over a draft.
+    negated: Vec<&'static str>,
     json: bool,
 }
 
@@ -528,15 +630,21 @@ impl<'a> LeafOptions<'a> {
     fn flag(&self, camel: &str, kebab: &str) -> bool {
         self.booleans.iter().any(|b| *b == camel || *b == kebab)
     }
+
+    /// A declared boolean given as `--no-<name>` in either spelling (and not turned on after).
+    fn negated(&self, camel: &str, kebab: &str) -> bool {
+        self.negated.iter().any(|b| *b == camel || *b == kebab)
+    }
 }
 
-/// `None` for any shape whose citty reading is not certain: unknown or short options, `--no-*`,
-/// a boolean with `=`, a repeated string option, or a value that is empty or looks like an
-/// option.
+/// `None` for any shape whose citty reading is not certain: unknown or short options, a `--no-*`
+/// that is not a declared boolean's, a boolean with `=`, a repeated string option (unless
+/// `last_wins`, where citty keeps the last value) or a value that is empty or looks like an option.
 fn parse_leaf<'a>(
     tokens: &[&'a str],
     strings: &[&'static str],
     booleans: &[&'static str],
+    last_wins: bool,
 ) -> Option<LeafOptions<'a>> {
     let mut options = LeafOptions::default();
     let mut index = 0;
@@ -557,17 +665,30 @@ fn parse_leaf<'a>(
             if *name == "json" {
                 options.json = true;
             } else {
+                options.negated.retain(|n| n != name);
                 options.booleans.push(name);
             }
+            continue;
+        }
+        if let Some(name) = body
+            .strip_prefix("no-")
+            .and_then(|rest| booleans.iter().find(|b| **b == rest && **b != "json"))
+        {
+            options.booleans.retain(|b| b != name);
+            options.negated.push(name);
             continue;
         }
         let (name, inline) = body
             .split_once('=')
             .map_or((body, None), |(n, v)| (n, Some(v)));
         let name = *strings.iter().find(|known| **known == name)?;
-        // Only `--progress` repeats (`restoreRepeatedFlags`); any other repeat is the TS's.
+        // Only `--progress` repeats (`restoreRepeatedFlags`); elsewhere a repeat keeps the last
+        // value where the leaf does not restore it, and is unmodeled where it does.
         if name != "progress" && options.get(name).is_some() {
-            return None;
+            if !last_wins {
+                return None;
+            }
+            options.strings.retain(|(key, _)| *key != name);
         }
         let value = if let Some(inline) = inline {
             inline
@@ -609,8 +730,19 @@ fn string_list(value: Option<&JsValue>) -> Option<Option<Vec<String>>> {
 
 /// `projectClassifyContext(cwd)`, printing the warnings its `readConfig` writes.
 fn project_context(out: &mut Output, cwd: &str) -> Option<ProjectContext> {
-    let Some(config) = read_config(cwd)? else {
-        // `readConfig` throws on a missing file and the TS catches it.
+    let path = format!("{cwd}/navori.config.json");
+    let config = if std::path::Path::new(&path).exists() {
+        match config::read(&std::fs::read(&path).ok()?) {
+            Ok(config) => Some(config),
+            // Lossy decoding is Node's; every other `readConfig` throw is caught by the TS.
+            Err(config::Delegate::NotUtf8) => return None,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let Some(config) = config else {
+        // `readConfig` throws on a missing or invalid file and the TS catches it.
         return Some(ProjectContext::default());
     };
     print_warnings(out, &config);
@@ -672,31 +804,37 @@ fn split_list(value: &str) -> Vec<String> {
 }
 
 /// `--diff [<base>]` as `reparseBareValueFlags` reads it: a bare `--diff` (last, or before
-/// another flag) is `""`. The other tokens go to [`parse_leaf`]; a repeated `--diff` is the TS's.
+/// another flag) is `""`. The other tokens go to [`parse_leaf`].
 fn extract_diff<'a>(tokens: &[&'a str]) -> Option<(Vec<&'a str>, Option<&'a str>)> {
     let mut rest = Vec::new();
     let mut diff = None;
+    let mut all_spaced = true;
     let mut index = 0;
     while index < tokens.len() {
         let token = tokens[index];
         index += 1;
-        let value = if token == "--diff" {
+        let (value, spaced) = if token == "--diff" {
             match tokens.get(index) {
                 Some(next) if !next.starts_with('-') => {
                     index += 1;
-                    *next
+                    (*next, true)
                 }
-                _ => "",
+                _ => ("", true),
             }
         } else if let Some(value) = token.strip_prefix("--diff=") {
-            value
+            (value, false)
         } else {
             rest.push(token);
             continue;
         };
-        if diff.replace(value).is_some() {
+        // A repeated `--diff <base> --diff <base>` keeps the last one (measured on the pinned TS);
+        // a bare or `=` form in a repeat is read in ways only the TS knows.
+        if let Some(previous) = diff.replace(value)
+            && (!spaced || !all_spaced || value.is_empty() || previous.is_empty())
+        {
             return None;
         }
+        all_spaced &= spaced;
     }
     Some((rest, diff))
 }
@@ -864,6 +1002,7 @@ fn classify_diff(
         if let Some(reason) = depth.1 {
             fields.push(("depthReason", string(reason)));
         }
+        fields.extend(approval_fields(&result));
         json_line(&mut out, &object(fields));
     } else {
         let signals = if result.signals.is_empty() {
@@ -872,8 +1011,10 @@ fn classify_diff(
             result.signals.join(", ")
         };
         out.stdout.push_str(&format!(
-            "Diff vs {base}: Complexity: {}/10 · Level: {} (declared: {declared_level})\nSignals: {signals}\n",
-            result.score, result.level
+            "Diff vs {base}: Complexity: {}/10 · Level: {} (declared: {declared_level})\nSignals: {signals}\n{}",
+            result.score,
+            result.level,
+            approval_line(&result)
         ));
         out.stdout.push_str(&if exceeds {
             format!(
@@ -891,6 +1032,28 @@ fn classify_diff(
     }
     out.code = u8::from(exceeds);
     Some(out)
+}
+
+/// The `Approval:` line, printed only at level 2 (levels 0 and 1 keep their output).
+fn approval_line(result: &ClassifyResult) -> String {
+    if result.level != 2 {
+        return String::new();
+    }
+    match result.approver {
+        Approver::Coordinator => "Approval: coordinator (level 2 by score)\n".to_owned(),
+        Approver::User => format!("Approval: user (floor: {})\n", result.floors.join(", ")),
+    }
+}
+
+/// The `approval` and `floors` JSON fields, present on every result.
+fn approval_fields(result: &ClassifyResult) -> Vec<(&'static str, JsValue)> {
+    vec![
+        ("approval", string(result.approver.as_str())),
+        (
+            "floors",
+            JsValue::Array(result.floors.iter().map(|f| string(f)).collect()),
+        ),
+    ]
 }
 
 fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
@@ -925,6 +1088,9 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
         .unwrap_or_default();
     let on = |index: usize, from_draft: bool| {
         let (camel, kebab, _) = DECLARED[index];
+        if options.negated(camel, kebab) && !options.flag(camel, kebab) {
+            return false;
+        }
         options.flag(camel, kebab) || from_draft
     };
     let input = ClassifyInput {
@@ -945,15 +1111,14 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
     let result = classify(&input)?;
     if options.json {
         let signals = result.signals.iter().map(|s| string(s)).collect();
-        json_line(
-            &mut out,
-            &object(vec![
-                ("score", JsValue::Number(f64::from(result.score))),
-                ("level", JsValue::Number(f64::from(result.level))),
-                ("signals", JsValue::Array(signals)),
-                ("nonTrivialCeiling", number(result.non_trivial_ceiling)),
-            ]),
-        );
+        let mut fields = vec![
+            ("score", JsValue::Number(f64::from(result.score))),
+            ("level", JsValue::Number(f64::from(result.level))),
+            ("signals", JsValue::Array(signals)),
+            ("nonTrivialCeiling", number(result.non_trivial_ceiling)),
+        ];
+        fields.extend(approval_fields(&result));
+        json_line(&mut out, &object(fields));
     } else {
         let signals = if result.signals.is_empty() {
             "(none)".to_owned()
@@ -961,8 +1126,10 @@ fn classify_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) 
             result.signals.join(", ")
         };
         out.stdout.push_str(&format!(
-            "Complexity: {}/10 · Level: {}\nSignals: {signals}\n",
-            result.score, result.level
+            "Complexity: {}/10 · Level: {}\nSignals: {signals}\n{}",
+            result.score,
+            result.level,
+            approval_line(&result)
         ));
     }
     Some(out)
@@ -1004,6 +1171,20 @@ fn read_workplan(out: &mut Output, root: &StateRoot, feature: &str) -> Option<Re
     Some(Ok(js_json::parse(&text)?))
 }
 
+/// `readWorkplanOrExit` for a workplan the schema rejects: `invalid workplan: <path>: <reason>`
+/// per problem on stderr, exit 1. The reasons are this port's own wording, not zod's.
+fn reject_invalid_workplan(out: &mut Output, raw: &JsValue) -> bool {
+    let Some(issues) = navori_core::plan::check::schema_issues(raw) else {
+        return false;
+    };
+    for (path, reason) in issues {
+        out.stderr
+            .push_str(&format!("invalid workplan: {path}: {reason}\n"));
+    }
+    out.code = 1;
+    true
+}
+
 fn check_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
     let mut out = Output::default();
     let raw = match read_workplan(&mut out, root, feature)? {
@@ -1038,7 +1219,7 @@ impl PlanStateLock {
             .write(true)
             .create_new(true)
             .mode(0o666)
-            .open(&path)
+            .open_write(&path)
             .map_err(|e| format!("cannot take {path}: {e}"))?;
         let _ = writeln!(file, "{}", std::process::id());
         Ok(Self { path })
@@ -1047,7 +1228,7 @@ impl PlanStateLock {
 
 impl Drop for PlanStateLock {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = navori_core::fs_write::remove_file(&self.path);
     }
 }
 
@@ -1058,16 +1239,29 @@ fn plan_write(root: &StateRoot, name: &str) -> Option<StateWrite> {
         .ok()
 }
 
+/// What the writer produces once it holds the lock: the JSON (`plan update` only) and the
+/// Markdown. `Err` is a refusal the command reports as a usage error, before any write.
+type PlanContent = Result<(Option<String>, String), String>;
+
+/// How [`write_plan`] ended.
+enum Written {
+    Done,
+    /// The content was refused under the lock; nothing was written.
+    Refused(String),
+    /// A write failed after the planned checks (the TS throws uncaught there).
+    Failed(String),
+}
+
 /// Writes a workplan's files under `withPlanStateLock` as `writeWorkplanAndRender` does: the
-/// JSON (`plan update` only), the Markdown and the acceptance index. Every throw is planned
-/// before the first write: `None` hands the call to the TS, `Some(Err)` is a write that failed
-/// after them (the TS throws uncaught there).
+/// JSON (`plan update` only), the Markdown and the acceptance index. `content` runs holding the
+/// lock, so what it reads is what no other writer can change before the write. Every throw is
+/// planned before the first write: `None` is a case this port does not model.
 fn write_plan(
     root: &StateRoot,
     feature: &str,
-    json: Option<&str>,
-    markdown: &str,
-) -> Option<Result<(), String>> {
+    with_json: bool,
+    content: &dyn Fn() -> Option<PlanContent>,
+) -> Option<Written> {
     // `writeAcceptanceIndex`: the neutral directory, both legacy ones and the root's own.
     let mut dirs: Vec<String> = std::iter::once(NEUTRAL_DIR)
         .chain(LEGACY_DIRS)
@@ -1076,7 +1270,6 @@ fn write_plan(
     dirs.push(root.path.clone());
     let json_name = format!("workplan_{feature}.json");
     let json_path = state_files::artifact_path(root, &json_name).ok()?;
-    let index = acceptance_index::build(&dirs, json.map(|text| (json_path.as_str(), text)))?;
     let neutral = StateRoot {
         cwd: root.cwd.clone(),
         dir: NEUTRAL_DIR.to_owned(),
@@ -1089,26 +1282,41 @@ fn write_plan(
     if std::fs::symlink_metadata(&lock).is_ok() {
         return None;
     }
-    let json_write = match json {
-        Some(_) => Some(plan_write(root, &json_name)?),
-        None => None,
+    let json_write = if with_json {
+        Some(plan_write(root, &json_name)?)
+    } else {
+        None
     };
     let md = plan_write(root, &format!("workplan_{feature}.md"))?;
     state_files::artifact_path(&neutral, "acceptance-index").ok()?;
     let expected = plan_write(&neutral, "acceptance-expected.jsonl")?;
     let index_write = plan_write(&neutral, "acceptance-index")?;
-    let mut fs = RealFs::default();
+    let mut fs = match state_files::state_fs(root) {
+        Ok(fs) => fs,
+        Err(message) => return Some(Written::Failed(message)),
+    };
     let _lock = PlanStateLock::acquire(lock).ok()?;
+    let (json, markdown) = match content()? {
+        Ok(content) => content,
+        Err(message) => return Some(Written::Refused(message)),
+    };
+    let index = acceptance_index::build(
+        &dirs,
+        json.as_deref().map(|text| (json_path.as_str(), text)),
+    )?;
     let fs: &mut dyn Fs = &mut fs;
-    let written = match (&json_write, json) {
+    let written = match (&json_write, &json) {
         (Some(write), Some(text)) => state_files::write_state_file(fs, write, text),
         _ => Ok(()),
     }
-    .and_then(|()| state_files::write_state_file(fs, &md, markdown))
+    .and_then(|()| state_files::write_state_file(fs, &md, &markdown))
     .and_then(|()| state_files::write_state_file(fs, &expected, &index.expected))
     // `expected` created the neutral directory if it was missing.
     .and_then(|()| state_files::write_state_file(fs, &index_write, &index.index));
-    Some(written)
+    Some(match written {
+        Ok(()) => Written::Done,
+        Err(message) => Written::Failed(message),
+    })
 }
 
 fn render_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
@@ -1117,11 +1325,17 @@ fn render_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
         Ok(raw) => raw,
         Err(()) => return Some(out),
     };
-    let markdown = report::render_workplan(&raw)?;
-    if let Err(message) = write_plan(root, feature, None, &markdown)? {
-        // The TS throws uncaught here, after the checks above: only stderr reports it.
-        fail(&mut out, &format!("navori-rust: {message}"));
+    if reject_invalid_workplan(&mut out, &raw) {
         return Some(out);
+    }
+    let markdown = report::render_workplan(&raw)?;
+    match write_plan(root, feature, false, &|| Some(Ok((None, markdown.clone()))))? {
+        Written::Done => {}
+        // The TS throws uncaught here, after the checks above: only stderr reports it.
+        Written::Refused(message) | Written::Failed(message) => {
+            fail(&mut out, &format!("navori-rust: {message}"));
+            return Some(out);
+        }
     }
     if options.json {
         json_line(&mut out, &object(vec![("rendered", JsValue::Bool(true))]));
@@ -1137,27 +1351,73 @@ fn usage_error(out: &mut Output, message: &str) {
     fail(out, &format!("ERROR: {message}"));
 }
 
-/// `evidenceRequired` may be true: an identified Claude child, Pi or Codex session, where
-/// `validateEvidence` (git, D42) decides a `cumplido`.
-fn evidence_session() -> bool {
-    let var = |name: &str| std::env::var_os(name);
-    let pi = var("PI_SESSION_ID").is_some_and(|v| {
-        v.to_str().is_none_or(|v| {
+/// `evidenceRequired(cwd)`: whether an identified Claude child, Pi or Codex session must back a
+/// `cumplido` with host-recorded evidence. `None` where Rust cannot reproduce the read.
+fn evidence_required(out: &mut Output, cwd: &str) -> Option<bool> {
+    let claude_child = std::env::var_os("CLAUDE_CODE_CHILD_SESSION").is_some_and(|v| v == "1");
+    let pi_session = match std::env::var_os("PI_SESSION_ID") {
+        None => false,
+        Some(v) => {
+            let v = v.to_str()?;
             !v.is_empty()
                 && v.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-        })
-    });
-    var("CLAUDE_CODE_CHILD_SESSION").is_some_and(|v| v == "1")
-        || pi
-        || var("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty())
+        }
+    };
+    let codex_session = std::env::var_os("CODEX_THREAD_ID").is_some_and(|v| !v.is_empty());
+    if !claude_child && !pi_session && !codex_session {
+        return Some(false);
+    }
+    let path = format!("{cwd}/navori.config.json");
+    // An absent config means no navori setup (R12).
+    if !std::path::Path::new(&path).exists() {
+        return Some(false);
+    }
+    match config::read(&std::fs::read(&path).ok()?) {
+        Ok(config) => {
+            print_warnings(out, &config);
+            let engine = if claude_child {
+                "claude"
+            } else if pi_session {
+                "pi"
+            } else {
+                "codex"
+            };
+            let JsValue::Array(engines) = member(Some(&config.data), "engines")? else {
+                return None;
+            };
+            Some(
+                engines.iter().any(
+                    |e| matches!(e, JsValue::String(s) if s.to_rust().as_deref() == Some(engine)),
+                ),
+            )
+        }
+        Err(config::Delegate::NotUtf8) => None,
+        // Inside an identified session a config that exists but does not read fails closed.
+        Err(_) => Some(true),
+    }
 }
 
-/// `rejectCumplido` without its audit event (an audit session delegates).
-fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
+/// `readImplWorktree`: the `worktree` of the feature's `impl_<feature>.json`, if readable.
+fn impl_worktree(root: &StateRoot, feature: &str) -> Option<Option<String>> {
+    let path = state_files::artifact_path(root, &format!("impl_{feature}.json")).ok()?;
+    let Some(text) = read_artifact(&path)? else {
+        return Some(None);
+    };
+    // An unparsable file is `undefined` in the TS (its catch).
+    let Some(JsValue::Object(raw)) = js_json::parse(&text) else {
+        return Some(None);
+    };
+    Some(match raw.get("worktree") {
+        Some(JsValue::String(text)) => text.to_rust().filter(|t| !t.is_empty()),
+        _ => None,
+    })
+}
+
+/// `rejectCumplido`: ERROR / WHY / FIX, or the structured form with `--json`; exit 1.
+/// The TS audit event (`appendCliEvent`) is not ported: audit is retired in Rust.
+fn reject_cumplido(out: &mut Output, id: &str, command: &str, why: &str, fix: &str, json: bool) {
     let what = format!("{id} not marked cumplido — no valid evidence");
-    let why = "comparison not recorded for the current expected value";
-    let fix = "Structured expectations require host-recorded evidence; an unsupported-engine acknowledgement cannot verify them.";
     if json {
         let error = object(vec![
             ("what", string(&what)),
@@ -1180,16 +1440,14 @@ fn reject_cumplido(out: &mut Output, id: &str, command: &str, json: bool) {
 }
 
 fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // An audit session records a rejected `cumplido`; an identified session needs git evidence.
-    if crate::audit_target::audit_may_write() || evidence_session() {
-        return None;
-    }
     let mut out = Output::default();
     let raw = match read_workplan(&mut out, root, feature)? {
         Ok(raw) => raw,
         Err(()) => return Some(out),
     };
-    // A workplan zod rejects prints zod's issues: the TS's.
+    if reject_invalid_workplan(&mut out, &raw) {
+        return Some(out);
+    }
     let criteria = report::criteria(&raw)?;
     let progress: Vec<&str> = options
         .strings
@@ -1249,6 +1507,7 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
             return Some(out);
         }
     }
+    let required = evidence_required(&mut out, &root.cwd)?;
     let mut mutations = Vec::new();
     for update in updates {
         let Mutation::Progress { id, status } = &update else {
@@ -1265,8 +1524,45 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
         else {
             continue;
         };
+        if required {
+            let env = navori_core::plan::evidence::process_env();
+            let git = navori_core::plan::evidence::Git {
+                runner: &RealRunner,
+                env: &env,
+                deadline: None,
+            };
+            let worktree = impl_worktree(root, feature)?;
+            let verdict = navori_core::plan::evidence::validate_evidence(
+                &git,
+                &navori_core::plan::evidence::ValidateInput {
+                    root,
+                    feature,
+                    id: &id,
+                    command,
+                    expected,
+                    impl_worktree: worktree.as_deref().map(std::path::Path::new),
+                    delivery_binding: None,
+                    current: None,
+                },
+            )?;
+            match verdict {
+                navori_core::plan::evidence::EvidenceVerdict::Ok(evidence) => {
+                    mutations.push(Mutation::Evidence {
+                        id,
+                        value: Some(evidence),
+                    });
+                }
+                navori_core::plan::evidence::EvidenceVerdict::Failed { why, fix } => {
+                    reject_cumplido(&mut out, &id, command, &why, &fix, options.json);
+                    return Some(out);
+                }
+            }
+            continue;
+        }
         if parse_expected(expected)? != Expected::Free {
-            reject_cumplido(&mut out, &id, command, options.json);
+            let why = "comparison not recorded for the current expected value";
+            let fix = "Structured expectations require host-recorded evidence; an unsupported-engine acknowledgement cannot verify them.";
+            reject_cumplido(&mut out, &id, command, why, fix, options.json);
             return Some(out);
         }
         mutations.push(Mutation::Evidence {
@@ -1277,13 +1573,61 @@ fn update_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) ->
             "WARNING: {id} marked cumplido without evidence — this engine/session exposes no verifiable Bash success signal\n"
         ));
     }
-    let next = update::apply_mutations(&raw, &mutations)?;
-    // An update that zod would reject prints zod's message: the TS's.
-    let markdown = report::render_workplan(&next)?;
-    let json = format!("{}\n", next.stringify(Some(2))?);
-    if let Err(message) = write_plan(root, feature, Some(&json), &markdown)? {
-        fail(&mut out, &format!("navori-rust: {message}"));
-        return Some(out);
+    // Phase 2 (R11): the JSON is read again under the state lock and the mutations go over that
+    // copy, so a concurrent update stacks instead of being overwritten by what was read above.
+    let path = state_files::artifact_path(root, &format!("workplan_{feature}.json")).ok()?;
+    let content = || -> Option<PlanContent> {
+        let reread = |why: &str| Some(Err(format!("cannot re-read {path}: {why}")));
+        let Some(text) = read_artifact(&path)? else {
+            return reread("no such file");
+        };
+        let Some(fresh) = js_json::parse(&text) else {
+            return reread("it is not valid JSON");
+        };
+        let current = report::criteria(&fresh).unwrap_or_default();
+        let same = |id: &str, known: Option<(&str, &str)>| {
+            current.iter().any(|(now, command, expected)| {
+                now == id && known.is_none_or(|k| k == (command.as_str(), expected.as_str()))
+            })
+        };
+        // What was validated above must still be what the file says: the id for every status,
+        // and the command and expected value a `cumplido` was judged against.
+        let unchanged = mutations.iter().all(|mutation| match mutation {
+            Mutation::Progress { id, status } if status == "cumplido" => criteria
+                .iter()
+                .find(|(known, _, _)| known == id)
+                .is_some_and(|(_, command, expected)| same(id, Some((command, expected)))),
+            Mutation::Progress { id, .. } => same(id, None),
+            _ => true,
+        });
+        if !unchanged {
+            return Some(Err("criterion changed concurrently; rerun".to_owned()));
+        }
+        let next = update::apply_mutations(&fresh, &mutations)?;
+        if let Some(issues) = navori_core::plan::check::schema_issues(&next) {
+            let reasons: Vec<String> = issues
+                .into_iter()
+                .map(|(at, reason)| format!("{at}: {reason}"))
+                .collect();
+            return Some(Err(format!(
+                "update would write an invalid workplan: {}",
+                reasons.join("; ")
+            )));
+        }
+        let markdown = report::render_workplan(&next)?;
+        let json = format!("{}\n", next.stringify(Some(2))?);
+        Some(Ok((Some(json), markdown)))
+    };
+    match write_plan(root, feature, true, &content)? {
+        Written::Done => {}
+        Written::Refused(message) => {
+            usage_error(&mut out, &message);
+            return Some(out);
+        }
+        Written::Failed(message) => {
+            fail(&mut out, &format!("navori-rust: {message}"));
+            return Some(out);
+        }
     }
     if options.json {
         json_line(&mut out, &object(vec![("updated", JsValue::Bool(true))]));
@@ -1348,10 +1692,6 @@ fn escalation_records_absent(root: &StateRoot, feature: &str) -> Option<()> {
 }
 
 fn reset_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> Option<Output> {
-    // The reset ends with an audit event (`appendCliEvent`, T18).
-    if crate::audit_target::audit_may_write() {
-        return None;
-    }
     let mut out = Output::default();
     let path = state_files::artifact_path(root, &format!("workplan_{feature}.json")).ok()?;
     let Some(text) = read_artifact(&path)? else {
@@ -1409,7 +1749,16 @@ fn reset_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> 
     if !appends.is_empty() && !state_files::plan_state_dirs(root).ok()?.is_empty() {
         return None;
     }
-    let mut fs = RealFs::default();
+    let mut fs = match state_files::state_fs(root) {
+        Ok(fs) => fs,
+        Err(message) => {
+            fail(
+                &mut out,
+                &format!("navori-rust: cannot append {log_path}: {message}"),
+            );
+            return Some(out);
+        }
+    };
     for text in &appends {
         if let Err(error) = fs.append(std::path::Path::new(&log_path), text.as_bytes()) {
             fail(
@@ -1510,7 +1859,10 @@ fn acknowledge_command(
     };
     let cwd = options.get("cwd").unwrap_or(process_cwd);
     let scope = match acknowledge_front(cwd, feature, opening, &ctx) {
-        AckFront::Delegate => return None,
+        AckFront::Delegate => {
+            FRONT_UNMODELED.set(true);
+            return None;
+        }
         AckFront::Deny(error) => {
             acknowledge_denied(&mut out, json, &error);
             return Some(out);
@@ -1530,7 +1882,10 @@ fn acknowledge_command(
         now: &now,
     };
     let outcome = escalation::acknowledge(&scope, &request).ok()?;
-    if let Err(error) = escalation::apply(&mut RealFs::default(), &outcome.writes) {
+    let applied = RealFs::repo_at(std::path::Path::new(&scope.cwd))
+        .map_err(|error| error.to_string())
+        .and_then(|mut fs| escalation::apply(&mut fs, &outcome.writes));
+    if let Err(error) = applied {
         acknowledge_denied(&mut out, json, &error);
         return Some(out);
     }
@@ -1562,11 +1917,8 @@ fn acknowledge_command(
 /// `plan resume [--json]`: `resumePlans(process.cwd())`, compact with `--json` and indented
 /// otherwise. Anything after `resume` other than `--json` is the TS's (citty would accept it).
 fn resume_command(tokens: &[&str]) -> Option<Output> {
-    let json = match tokens {
-        [] => false,
-        ["--json"] => true,
-        _ => return None,
-    };
+    // citty ignores the positionals a command does not declare.
+    let json = parse_leaf(tokens, &[], &["json"], false)?.json;
     let process_cwd = std::env::current_dir().ok()?;
     let process_cwd = process_cwd.to_str()?;
     let warnings = std::cell::RefCell::new(Vec::new());
@@ -1614,6 +1966,16 @@ fn resume_command(tokens: &[&str]) -> Option<Output> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_repeated_spaced_diff_keeps_the_last_base_and_other_repeats_stop() {
+        assert_eq!(
+            extract_diff(&["wp", "--diff", "HEAD", "--diff", "main"]),
+            Some((vec!["wp"], Some("main")))
+        );
+        assert!(extract_diff(&["--diff", "main", "--diff"]).is_none());
+        assert!(extract_diff(&["--diff=main", "--diff", "main"]).is_none());
+    }
+
     // Covers: R73
     #[test]
     fn leaf_args_delegate_every_uncertain_shape() {
@@ -1623,6 +1985,7 @@ mod tests {
             &["x", "--critical-area", "--files=a,b", "--json"],
             strings,
             booleans,
+            false,
         );
         assert_eq!(
             ok,
@@ -1631,20 +1994,54 @@ mod tests {
                 positionals: 1,
                 strings: vec![("files", "a,b")],
                 booleans: vec!["critical-area"],
+                negated: Vec::new(),
                 json: true,
             })
         );
         for argv in [
-            &["x", "--no-critical-area"][..],
+            &["x", "--no-json"][..],
+            &["x", "--no-files"],
             &["x", "--critical-area=true"],
             &["x", "--files"],
             &["x", "--files="],
-            &["x", "--files", "a", "--files", "b"],
             &["x", "--diff"],
             &["x", "-j"],
         ] {
-            assert_eq!(parse_leaf(argv, strings, booleans), None, "{argv:?}");
+            assert_eq!(parse_leaf(argv, strings, booleans, false), None, "{argv:?}");
         }
+        // A `--no-<declared>` is an explicit false that a later `--<declared>` turns back on.
+        let off = parse_leaf(
+            &["x", "--critical-area", "--no-critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            off.as_ref()
+                .map(|o| o.negated("criticalArea", "critical-area")),
+            Some(true)
+        );
+        assert_eq!(
+            off.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(false)
+        );
+        let on = parse_leaf(
+            &["x", "--no-critical-area", "--critical-area"],
+            strings,
+            booleans,
+            false,
+        );
+        assert_eq!(
+            on.map(|o| o.flag("criticalArea", "critical-area")),
+            Some(true)
+        );
+        // A repeated string option keeps the last value only where the leaf does not restore it.
+        let repeated = ["x", "--files", "a", "--files", "b"];
+        assert_eq!(parse_leaf(&repeated, strings, booleans, false), None);
+        assert_eq!(
+            parse_leaf(&repeated, strings, booleans, true).and_then(|o| o.get("files")),
+            Some("b")
+        );
         assert_eq!(split_list(" a , ,b,"), ["a", "b"]);
     }
 }

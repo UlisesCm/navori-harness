@@ -3,10 +3,11 @@
 //! (8.6–8.7d), the units gated behind an opt-in flag (8.7f, #1484) and flat skill twins (8.8),
 //! each gated by the shared authorship test (8.7f also requires the file to be pristine).
 //!
-//! Not modeled, and delegated: a retired plugin's asset still on disk (8.5-bis needs the
-//! hook-source scan of `retiredAssetKeepReason`). Native-overlap retirement (8.7e) is inert on
-//! Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty), and the workspace
-//! prunes (8.9, 8.10) only run in workspace renders, which are delegated upstream.
+//! A retired plugin's asset still on disk (8.5-bis) is judged by [`retired_asset_keep_reason`],
+//! which reads the disk: a caller without a repo root ([`RetirementScope::root`]) delegates it.
+//! Native-overlap retirement (8.7e) is inert on Claude ([`crate::render::harness_files::CLAUDE_NATIVE_UNITS`] is empty). The workspace prunes
+//! (8.9, 8.10) live in [`crate::render::claude`]; the root hoists only reach this module as ids
+//! ([`RetirementScope`]): selected for the weak library sweep (8.6) and walked by 8.8.
 
 use std::collections::BTreeMap;
 
@@ -102,6 +103,14 @@ pub const RETIRED_HOOKS: &[Retired] = &[
         Some("pr-publisher-confirm"),
         "pr-pilot-confirm-base",
     ),
+];
+
+/// Hooks retired with the audit mode (no TS twin). Unlike [`RETIRED_HOOKS`] they leave only
+/// when the managed block still hashes to what navori stamped: a user could have enabled them
+/// through `hooks.auditMode` and edited them. A file edited anywhere stays whole, with a note.
+pub const RETIRED_HOOKS_VERIFIED: &[Retired] = &[
+    retired("audit-mode-trigger", None, "audit-mode-trigger-base"),
+    retired("audit-mode-close", None, "audit-mode-close-base"),
 ];
 
 /// `RETIRED_AGENTS`.
@@ -206,7 +215,7 @@ fn spread(base: Option<&JsValue>) -> JsObject {
 
 /// The `flagsOn` config of step 8.7f (`claude/index.ts:1535-1545`): every opt-in the gated
 /// units hang on is true, so the pristine render is what a flags-on render wrote. `hooks`
-/// is `{ verifyOnStop: false, ...config.hooks, modelAdvisor: true, auditMode: true }`.
+/// is `{ verifyOnStop: false, ...config.hooks, modelAdvisor: true }`.
 fn flags_on(config: &JsValue) -> JsValue {
     let JsValue::Object(root) = config else {
         return config.clone();
@@ -223,7 +232,6 @@ fn flags_on(config: &JsValue) -> JsValue {
         hooks.insert(key.clone(), value.clone());
     }
     hooks.insert("modelAdvisor", JsValue::Bool(true));
-    hooks.insert("auditMode", JsValue::Bool(true));
     out.insert("hooks", JsValue::Object(hooks));
     effective_config(&JsValue::Object(out))
 }
@@ -259,6 +267,12 @@ fn pristine_for(
 struct Planner<'a> {
     view: &'a dyn RepoView,
     config: &'a JsValue,
+    /// Skills a workspace render leaves to the root: their flat twin is not this render's to cut.
+    omitted: Option<&'a std::collections::BTreeSet<String>>,
+    /// Ids the root hoists or may prune (`rootHoist`), selected for the weak library sweep.
+    extra_selected: &'a [String],
+    /// Ids the root hoists: 8.8 walks them like planned skills (marker = id).
+    hoisted: &'a [String],
     out: Retirements,
 }
 
@@ -362,12 +376,47 @@ impl Planner<'_> {
             if authorship == Authorship::Ours {
                 continue;
             }
-            self.out.warnings.push(format!(
-                "kept {path} \u{2014} retired id \"{}\" (successor: {}), {} file, not navori's to remove",
-                retired.id,
-                retired.successor.unwrap_or("none"),
-                authorship.as_str(),
-            ));
+            self.kept_note(path, retired, authorship);
+        }
+    }
+
+    fn kept_note(&mut self, path: &str, retired: &Retired, authorship: Authorship) {
+        self.out.warnings.push(format!(
+            "kept {path} \u{2014} retired id \"{}\" (successor: {}), {} file, not navori's to remove",
+            retired.id,
+            retired.successor.unwrap_or("none"),
+            authorship.as_str(),
+        ));
+    }
+
+    /// A retired file that goes only when it is whole: marker, version and block hash must
+    /// verify and nothing may sit outside the block. Anything else stays untouched (never cut
+    /// around, unlike [`Planner::whole_file`]), with a note.
+    fn verified_file(&mut self, rel: String, marker: &str) {
+        if navori_authorship(self.view, &rel, Some(marker), true) != Authorship::Ours {
+            return;
+        }
+        if matches!(
+            retire_decision_of(self.view, &rel, self.config),
+            RetireDecision::Remove
+        ) {
+            self.remove(rel, false);
+        } else {
+            self.out.inspected += 1;
+            self.out
+                .warnings
+                .push(format!("kept {rel} \u{2014} modified file"));
+        }
+    }
+
+    /// [`Planner::report_kept`] for a [`Planner::verified_file`]: the hash is part of the test.
+    fn report_kept_verified(&mut self, path: &str, retired: &Retired) {
+        if !self.view.exists(path) {
+            return;
+        }
+        let authorship = navori_authorship(self.view, path, Some(retired.claude_marker), true);
+        if authorship != Authorship::Ours {
+            self.kept_note(path, retired, authorship);
         }
     }
 
@@ -410,6 +459,43 @@ impl Planner<'_> {
         }
     }
 
+    /// 8.5-bis (#314): every asset of a retired plugin still on disk goes when the policy finds
+    /// no reason to keep it; otherwise it stays with a note. The notes join the script notes,
+    /// which render before the sub-block ones (8.5-ter).
+    fn retired_plugin_assets(&mut self, input: &RetirementInput<'_>, root: &Path) {
+        let mut paths = vec![root.join(".claude/settings.local.json")];
+        if input.skipped_settings.is_some() {
+            paths.push(root.join(".claude/settings.json"));
+        }
+        let mut ctx = RetiredAssetContext::new(root, self.config, paths);
+        for (_, retired) in RETIRED_PLUGINS {
+            for asset in retired.assets {
+                if !self.view.exists(asset) {
+                    continue;
+                }
+                self.out.inspected += 1;
+                let abs = root.join(asset);
+                let Some(reason) = retired_asset_keep_reason(&abs, &mut ctx) else {
+                    let recursive = std::fs::symlink_metadata(&abs).is_ok_and(|m| m.is_dir());
+                    self.out.removals.push(PendingRemoval {
+                        rel_path: (*asset).to_owned(),
+                        recursive,
+                    });
+                    continue;
+                };
+                self.out.script_warnings.push(format!(
+                    "kept {asset} \u{2014} retired plugin asset ({})",
+                    reason.as_str()
+                ));
+                if reason == KeepReason::SettingsReferenced {
+                    self.out
+                        .script_warnings
+                        .push(i18n::claude_residual_plugin_hook(input.lang, asset));
+                }
+            }
+        }
+    }
+
     /// 8.6 to 8.8 in order.
     fn skills_hooks_agents(
         &mut self,
@@ -423,6 +509,7 @@ impl Planner<'_> {
         let mut selected = strings_at(input.config, "project", "libraries");
         selected.extend(strings_at(input.config, "project", "extraLibraries"));
         selected.extend(input.plan.skills.iter().map(|s| s.id.clone()));
+        selected.extend(self.extra_selected.iter().cloned());
         let local = strings_at(input.config, "project", "localSkills");
         if input.preset_loaded {
             for (id, _) in LIBRARY_SKILLS {
@@ -451,6 +538,11 @@ impl Planner<'_> {
             self.whole_file(path.clone(), unit.claude_marker, None);
             self.report_kept(&[path], unit.claude_marker, unit, None);
         }
+        for unit in RETIRED_HOOKS_VERIFIED {
+            let path = format!(".claude/hooks/{}.sh", unit.id);
+            self.verified_file(path.clone(), unit.claude_marker);
+            self.report_kept_verified(&path, unit);
+        }
         for unit in RETIRED_AGENTS {
             let path = format!(".claude/agents/{}.md", unit.id);
             self.whole_file(path.clone(), unit.claude_marker, None);
@@ -461,7 +553,13 @@ impl Planner<'_> {
 
         // 8.8: the flat twin of every skill this render writes in directory form.
         for skill in &input.plan.skills {
+            if self.omitted.is_some_and(|ids| ids.contains(&skill.id)) {
+                continue;
+            }
             self.flat_skill(&skill.id, &skill.managed_id, None)?;
+        }
+        for id in self.hoisted {
+            self.flat_skill(id, id, None)?;
         }
         Ok(())
     }
@@ -579,23 +677,60 @@ impl Planner<'_> {
 /// Steps 8.5 (scripts), 8.6–8.7d and 8.8 of a full Claude render.
 ///
 /// # Errors
-/// [`RetirementsDelegate`] when a retired plugin's asset is on disk (8.5-bis) or a planned
-/// skill id is not a single path segment.
+/// [`RetirementsDelegate`] when a retired plugin's asset is on disk and the scope has no repo
+/// root (8.5-bis), or a planned skill id is not a single path segment.
 pub fn plan_retirements(
     view: &dyn RepoView,
     input: &RetirementInput<'_>,
 ) -> Result<Retirements, RetirementsDelegate> {
+    plan_retirements_scoped(view, input, &RetirementScope::default())
+}
+
+/// What a render adds to the retirements besides the plan: the workspace's omissions and the
+/// root's hoists (`rootHoist`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RetirementScope<'a> {
+    /// Skills a workspace render leaves to the root (8.8 walks `harnessPlan.skills`, which those
+    /// ids are out of).
+    pub omitted: Option<&'a std::collections::BTreeSet<String>>,
+    /// Ids of the hoists and of the prune candidates: selected, so the weak library sweep (8.6)
+    /// never takes one (the pristine path of 8.10 judges them).
+    pub extra_selected: &'a [String],
+    /// Ids of the hoists: their flat twin is cut like a planned skill's (8.8).
+    pub hoisted: &'a [String],
+    /// The repo on disk, which the retired-asset policy (8.5-bis) reads. Without it a retired
+    /// plugin's asset is delegated.
+    pub root: Option<&'a Path>,
+}
+
+/// [`plan_retirements`] for a render with a [`RetirementScope`].
+///
+/// # Errors
+/// As [`plan_retirements`].
+pub fn plan_retirements_scoped(
+    view: &dyn RepoView,
+    input: &RetirementInput<'_>,
+    scope: &RetirementScope<'_>,
+) -> Result<Retirements, RetirementsDelegate> {
     let mut planner = Planner {
         view,
         config: input.config,
+        omitted: scope.omitted,
+        extra_selected: scope.extra_selected,
+        hoisted: scope.hoisted,
         out: Retirements::default(),
     };
     planner.disabled_scripts(input);
-    if RETIRED_PLUGINS
-        .iter()
-        .any(|(_, plugin)| plugin.assets.iter().any(|asset| view.exists(asset)))
-    {
-        return Err(RetirementsDelegate);
+    match scope.root {
+        Some(root) => planner.retired_plugin_assets(input, root),
+        None => {
+            if RETIRED_PLUGINS
+                .iter()
+                .any(|(_, plugin)| plugin.assets.iter().any(|asset| view.exists(asset)))
+            {
+                return Err(RetirementsDelegate);
+            }
+        }
     }
     planner.skills_hooks_agents(input)?;
     Ok(planner.out)
@@ -637,7 +772,7 @@ impl RetiredAssetContext {
     }
 
     /// Hook sources, read at most once; retired scripts are the assets judged, not callers.
-    fn hook_sources(&mut self) -> &[HookSource] {
+    pub fn hook_sources(&mut self) -> &[HookSource] {
         let cwd = &self.cwd;
         self.sources.get_or_insert_with(|| {
             read_hook_sources(cwd)
@@ -860,7 +995,7 @@ mod tests {
     #[test]
     fn flags_on_retire_nothing_gated() {
         let config = config(
-            r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"harness":{"planTiers":true,"authoring":true,"scribeOwnsMarkdown":true,"masterPlan":true},"hooks":{"modelAdvisor":true,"auditMode":true}}"#,
+            r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"harness":{"planTiers":true,"authoring":true,"scribeOwnsMarkdown":true,"masterPlan":true},"hooks":{"modelAdvisor":true}}"#,
         );
         let skill = pristine(&config, "skills/dominio.md", "dominio", CommentStyle::Html);
         let files = BTreeMap::from([(".claude/skills/dominio/SKILL.md".to_owned(), skill)]);
@@ -981,6 +1116,138 @@ mod tests {
         assert!(out.removals.is_empty());
         assert_eq!(out.warnings.len(), 1, "{:?}", out.warnings);
         assert!(out.warnings[0].contains("newer file"), "{:?}", out.warnings);
+    }
+
+    /// A rendered `audit-mode-*` hook as 0.13.1 wrote it: one managed block holding the script.
+    fn audit_hook(id: &str) -> String {
+        use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some(STAMP_VERSION.to_owned()),
+            ..MarkerMeta::default()
+        };
+        let body = format!("#!/usr/bin/env bash\n# navori \u{2014} {id}\nexit 0");
+        inject_managed_section(
+            "",
+            &format!("{id}-base"),
+            &body,
+            &meta,
+            InjectOptions {
+                shell: true,
+                ..InjectOptions::default()
+            },
+        )
+        .output
+    }
+
+    const AUDIT_HOOKS: [&str; 2] = ["audit-mode-trigger", "audit-mode-close"];
+
+    /// The configs of a repo that had the retired audit mode on.
+    const AUDIT_ON: [&str; 3] = [
+        r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"audit":{"mode":"always"}}"#,
+        r#"{"name":"d","engines":["claude"],"preset":"custom","language":"es","project":{},"hooks":{"auditMode":true}}"#,
+        OFF,
+    ];
+
+    fn audit_files(edit: impl Fn(&str, String) -> String) -> BTreeMap<String, String> {
+        AUDIT_HOOKS
+            .iter()
+            .map(|id| (format!(".claude/hooks/{id}.sh"), edit(id, audit_hook(id))))
+            .collect()
+    }
+
+    #[test]
+    fn untouched_audit_hooks_are_removed_quietly_whatever_the_retired_keys_say() {
+        for text in AUDIT_ON {
+            let out = run(audit_files(|_, content| content), &config(text));
+            let paths: Vec<&str> = out.removals.iter().map(|r| r.rel_path.as_str()).collect();
+            assert_eq!(
+                paths,
+                [
+                    ".claude/hooks/audit-mode-trigger.sh",
+                    ".claude/hooks/audit-mode-close.sh"
+                ],
+                "{text}"
+            );
+            assert!(out.warnings.is_empty(), "{text}: {:?}", out.warnings);
+            assert!(out.strips.is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_audit_hook_edited_inside_its_block_is_kept_with_a_note() {
+        let files = audit_files(|_, content| content.replace("exit 0", "exit 1"));
+        let out = run(files, &config(AUDIT_ON[0]));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.strips.is_empty());
+        assert_eq!(
+            out.warnings,
+            [
+                "kept .claude/hooks/audit-mode-trigger.sh \u{2014} retired id \"audit-mode-trigger\" (successor: none), modified file, not navori's to remove",
+                "kept .claude/hooks/audit-mode-close.sh \u{2014} retired id \"audit-mode-close\" (successor: none), modified file, not navori's to remove",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_audit_hook_edited_outside_its_block_is_kept_whole_with_a_note() {
+        let files = audit_files(|_, content| format!("{content}\n# mine\n"));
+        let out = run(files, &config(AUDIT_ON[0]));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.strips.is_empty(), "the file is not cut around");
+        assert_eq!(
+            out.warnings,
+            [
+                "kept .claude/hooks/audit-mode-trigger.sh \u{2014} modified file",
+                "kept .claude/hooks/audit-mode-close.sh \u{2014} modified file",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_newer_or_foreign_audit_hook_is_never_removed() {
+        let newer = audit_files(|_, content| {
+            content.replace(
+                &format!("version=\"{STAMP_VERSION}\""),
+                "version=\"999.0.0\"",
+            )
+        });
+        let out = run(newer, &config(OFF));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.warnings.iter().all(|w| w.contains("newer file")));
+        assert_eq!(out.warnings.len(), 2);
+
+        let foreign = audit_files(|_, _| "#!/bin/sh\necho mine\n".to_owned());
+        let out = run(foreign, &config(OFF));
+        assert!(out.removals.is_empty(), "{:?}", out.removals);
+        assert!(out.warnings.iter().all(|w| w.contains("foreign file")));
+    }
+
+    /// The hooks retired before the audit ones keep the unverified path.
+    #[test]
+    fn the_already_retired_hooks_still_go_without_a_hash_check() {
+        use crate::markers::{InjectOptions, MarkerMeta, inject_managed_section};
+        let meta = MarkerMeta {
+            source: Some("@navori/core".to_owned()),
+            version: Some(STAMP_VERSION.to_owned()),
+            ..MarkerMeta::default()
+        };
+        let block = inject_managed_section(
+            "",
+            "pr-pilot-confirm-base",
+            "#!/usr/bin/env bash\nexit 0",
+            &meta,
+            InjectOptions {
+                shell: true,
+                ..InjectOptions::default()
+            },
+        )
+        .output
+        .replace("exit 0", "exit 1");
+        let files = BTreeMap::from([(".claude/hooks/pr-pilot-confirm.sh".to_owned(), block)]);
+        let out = run(files, &config(OFF));
+        let paths: Vec<&str> = out.removals.iter().map(|r| r.rel_path.as_str()).collect();
+        assert_eq!(paths, [".claude/hooks/pr-pilot-confirm.sh"]);
     }
 
     #[test]
@@ -1406,6 +1673,25 @@ mod tests {
 
     #[allow(clippy::expect_used, reason = "test assertions")]
     #[test]
+    fn retired_script_naming_another_retired_asset_is_not_a_caller() {
+        let dir = keep_fixture("not-a-caller");
+        let jscpd = ".claude/scripts/check-jscpd.sh";
+        let cognitive = ".claude/scripts/cognitive-tool";
+        std::fs::write(dir.join(cognitive), "echo hi").expect("w");
+        // The hook calls only jscpd; jscpd's text (one hop) names cognitive-tool.
+        std::fs::create_dir_all(dir.join(".husky")).expect("mkdir");
+        std::fs::write(dir.join(".husky/pre-commit"), format!("sh {jscpd}\n")).expect("w");
+        std::fs::write(dir.join(jscpd), "echo cognitive-tool").expect("w");
+        assert_eq!(
+            reason(&dir, cognitive, "{}", &[]),
+            None,
+            "a retired script is judged, not a caller"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
     fn retired_asset_directory_with_a_symlink_is_kept_as_symlink() {
         let dir = keep_fixture("symlink");
         let tool = dir.join(".claude/scripts/cognitive-tool");
@@ -1417,5 +1703,238 @@ mod tests {
             Some(KeepReason::Symlink)
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A navori script with nothing outside its block (no shebang): what the policy calls pristine.
+    fn only_block() -> String {
+        let full = script_with("");
+        full.split_once('\n')
+            .map_or(full.clone(), |(_, rest)| rest.to_owned())
+    }
+
+    /// Step 8.5-bis over the repo at `dir`; `skipped_settings` is the content of a
+    /// `.claude/settings.json` this render left alone.
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    fn retired_assets(dir: &Path, skipped_settings: Option<&str>) -> Retirements {
+        let config = config(OFF);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        let input = RetirementInput {
+            config: &config,
+            lang: Lang::En,
+            plan: &plan,
+            preset_loaded: true,
+            disabled: &[],
+            skipped_settings,
+        };
+        let scope = RetirementScope {
+            root: Some(dir),
+            ..RetirementScope::default()
+        };
+        plan_retirements_scoped(&DiskView(dir), &input, &scope).expect("modeled")
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_pristine_retired_asset_is_queued_for_removal() {
+        let dir = keep_fixture("bis-remove");
+        std::fs::write(dir.join(".claude/scripts/check-cognitive.sh"), only_block()).expect("w");
+        let out = retired_assets(&dir, None);
+        assert_eq!(
+            out.removals,
+            vec![PendingRemoval {
+                rel_path: ".claude/scripts/check-cognitive.sh".to_owned(),
+                recursive: false,
+            }]
+        );
+        assert!(out.script_warnings.is_empty() && out.warnings.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_retired_asset_directory_is_removed_recursively() {
+        let dir = keep_fixture("bis-dir");
+        let tool = dir.join(".claude/scripts/cognitive-tool");
+        std::fs::create_dir_all(&tool).expect("mkdir");
+        std::fs::write(tool.join("a.sh"), "echo hi").expect("w");
+        let out = retired_assets(&dir, None);
+        assert_eq!(
+            out.removals,
+            vec![PendingRemoval {
+                rel_path: ".claude/scripts/cognitive-tool".to_owned(),
+                recursive: true,
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_kept_retired_asset_is_reported_and_not_removed() {
+        let dir = keep_fixture("bis-kept");
+        std::fs::write(
+            dir.join(".claude/scripts/check-cognitive.sh"),
+            script_with("my own line\n"),
+        )
+        .expect("w");
+        let out = retired_assets(&dir, None);
+        assert!(out.removals.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            vec![
+                "kept .claude/scripts/check-cognitive.sh \u{2014} retired plugin asset (modified)"
+                    .to_owned()
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn a_settings_referenced_retired_asset_adds_the_residual_hook_warning() {
+        let dir = keep_fixture("bis-settings");
+        std::fs::write(dir.join(".claude/scripts/check-cognitive.sh"), only_block()).expect("w");
+        std::fs::write(
+            dir.join(".claude/settings.json"),
+            r#"{"hooks":"check-cognitive.sh"}"#,
+        )
+        .expect("w");
+        let out = retired_assets(&dir, Some("check-cognitive.sh"));
+        assert!(out.removals.is_empty());
+        assert_eq!(
+            out.script_warnings,
+            vec![
+                "kept .claude/scripts/check-cognitive.sh \u{2014} retired plugin asset (settings-referenced)"
+                    .to_owned(),
+                i18n::claude_residual_plugin_hook(Lang::En, ".claude/scripts/check-cognitive.sh"),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tree_without_retired_assets_is_unchanged() {
+        let dir = keep_fixture("bis-none");
+        let out = retired_assets(&dir, None);
+        assert!(out.removals.is_empty());
+        assert!(out.script_warnings.is_empty());
+        assert_eq!(out.inspected, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[allow(clippy::expect_used, reason = "test assertions")]
+    #[test]
+    fn without_a_repo_root_a_retired_asset_is_delegated() {
+        let files = Files(BTreeMap::from([(
+            ".claude/scripts/check-cognitive.sh".to_owned(),
+            "x".to_owned(),
+        )]));
+        let config = config(OFF);
+        let plan = resolve_harness_plan(&config, None, true, Some("claude"));
+        let input = RetirementInput {
+            config: &config,
+            lang: Lang::En,
+            plan: &plan,
+            preset_loaded: true,
+            disabled: &[],
+            skipped_settings: None,
+        };
+        assert_eq!(
+            plan_retirements(&files, &input).expect_err("delegates"),
+            RetirementsDelegate
+        );
+    }
+
+    /// Folds the fullwidth ASCII block (U+FF01..=U+FF5E) back to plain ASCII, the part of the TS
+    /// sweep's NFKC pass that can hide a look-alike of an ASCII id. A full NFKC needs a
+    /// normalization dependency; shipped assets are ASCII-first, so this is the shortcut.
+    /// TODO(coverage): swap in real NFKC if the crate ever gains a normalization dependency.
+    fn fold_compat(text: &str) -> String {
+        text.chars()
+            .map(|c| match c {
+                '\u{ff01}'..='\u{ff5e}' => char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c),
+                other => other,
+            })
+            .collect()
+    }
+
+    /// `containsRetiredId`: `id` as a whole token, case-insensitive (`leader` is not `leadership`).
+    fn contains_retired_id(haystack: &str, id: &str) -> bool {
+        let hay = fold_compat(haystack).to_lowercase();
+        let needle = id.to_lowercase();
+        let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
+        hay.match_indices(&needle).any(|(at, _)| {
+            !word(hay[..at].chars().next_back()) && !word(hay[at + needle.len()..].chars().next())
+        })
+    }
+
+    /// Rust twin of `retired-names.test.ts` (spec 0026 T17, R43/R44): no distributed asset, by
+    /// content or by its own path, names an id of the retired registries. The swept areas are the
+    /// TS `sweepRoots()`; `core-assets/prompts.json` stays outside on purpose (never copied into
+    /// a repo, only read in-process to build the init wizard).
+    #[test]
+    fn retired_names_appear_in_no_shipped_asset() {
+        // Retired ids the sweep cannot ban (TS `SWEEP_EXEMPT_IDS`): `publisher` (spec 0075 R9)
+        // survives inside the live hook id `pr-publisher-confirm`, in prose naming the role's
+        // history, and in the kept `core-assets/agents/publisher` asset. It stays in the
+        // registry, so a stale `publisher` file is still retired; only this scan skips it.
+        const EXEMPT_IDS: [&str; 1] = ["publisher"];
+        let ids: Vec<&str> = RETIRED_AGENTS
+            .iter()
+            .chain(RETIRED_SKILLS)
+            .chain(RETIRED_HOOKS)
+            .map(|r| r.id)
+            .filter(|id| !EXEMPT_IDS.contains(id))
+            .collect();
+        assert!(ids.contains(&"leader") && ids.contains(&"ticket-audit"));
+
+        // The matcher, pinned: whole tokens only, fullwidth look-alikes folded, case ignored.
+        assert!(contains_retired_id(
+            "Delegates to the `ticket-audit` agent.",
+            "ticket-audit"
+        ));
+        assert!(contains_retired_id(
+            "The \u{ff2c}\u{ff45}\u{ff41}\u{ff44}\u{ff45}\u{ff52} decides.",
+            "leader"
+        ));
+        assert!(!contains_retired_id(
+            "Team leadership rotates every sprint.",
+            "leader"
+        ));
+
+        let roots = [
+            "packages/core/core-assets/agents/",
+            "packages/core/core-assets/skills/",
+            "packages/core/core-assets/managed/",
+            "packages/core/core-assets/hooks/",
+            "packages/core/core-assets/lib-skills/",
+            "packages/core/core-assets/settings/",
+            "packages/core/core-assets/progress/",
+            "packages/core/core-assets/presets/",
+            "packages/plugins/",
+        ];
+        let mut violations = Vec::new();
+        for root in roots {
+            let files: Vec<_> = assets::under(root).collect();
+            // A root that resolves to nothing would pass every id trivially.
+            assert!(!files.is_empty(), "the sweep did not traverse `{root}`");
+            for (path, bytes) in files {
+                let relative = &path[root.len()..];
+                let content = String::from_utf8_lossy(bytes);
+                for id in &ids {
+                    if contains_retired_id(relative, id) {
+                        violations.push(format!("{path}: `{id}` in its path"));
+                    }
+                    if contains_retired_id(&content, id) {
+                        violations.push(format!("{path}: `{id}` in its content"));
+                    }
+                }
+            }
+        }
+        assert!(
+            violations.is_empty(),
+            "shipped assets name retired ids:\n{}",
+            violations.join("\n")
+        );
     }
 }

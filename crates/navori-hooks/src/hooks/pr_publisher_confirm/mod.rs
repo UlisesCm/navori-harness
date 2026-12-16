@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::Locale;
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::draft_body::{self, DraftHost, Kind, NodePrograms, decision_json};
@@ -30,7 +30,6 @@ const COMMAND: usize = 2;
 const TOKENS: [&str; 3] = ["create", "ready", "edit"];
 /// Codex and Pi keep the `gh pr create` scope: `ready`/`edit` are not triggered there.
 const CREATE_TOKENS: [&str; 1] = ["create"];
-const SKIP: &str = "el comando no abre un PR";
 const BLOCK_END: &str = "# navori:managed end id=\"pr-publisher-confirm-base\"";
 
 const CODEX_DENY: &str = "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"[navori] this `gh pr create` opens a PR and Codex hooks cannot prompt. Show the user the title and body, and let them confirm and run the command themselves.\"}}\n";
@@ -45,8 +44,9 @@ pub struct Rendered {
     pub node: NodePrograms,
     /// The Codex arm's `node -e` program that runs `navori codex approval request`.
     pub approval: String,
-    /// `navori_pr_delivery`: the render-time `autonomy.delivery`, shell-unquoted. Unresolved (key
-    /// absent) is `<not configured: autonomy.delivery>`; unrendered, the placeholder itself.
+    /// `navori_pr_delivery`: the render-time `autonomy.delivery`, shell-unquoted. An absent key
+    /// renders `pr`; `<not configured: autonomy.delivery>` now comes only from older renders (or an
+    /// empty declared value); unrendered, the placeholder itself.
     pub delivery: String,
     /// `navori_pr_target`: the render-time PR target, shell-unquoted.
     pub target: String,
@@ -166,19 +166,22 @@ fn names_head(cmd: &str) -> bool {
 
 const UNSET_DELIVERY: &str = "<not configured: autonomy.delivery>";
 
-/// Whether a segment starts with a word that can change the target repo or the cwd for what follows
-/// (`cd`, `export`, `env`, a `VAR=` assignment, …). Any doubt asks.
-fn changes_context(segment: &str) -> bool {
-    let first = segment
+/// Whether a segment other than the one `gh pr ...` is an allowed companion: empty, `git add ...`,
+/// `git commit ...`, exactly `git push -u origin HEAD`, `git status ...`, or an output filter
+/// (`tail`, `head`, `cat`). Anything else (`cd`, `builtin cd`, `declare -x`, `if ...`) is not, so the
+/// branch asks. An allowlist: a new way to change the cwd or the repo is denied by default. Same as
+/// the script's `navori_pr_companion_ok`.
+fn companion_ok(segment: &str) -> bool {
+    let words: Vec<&str> = segment
         .split([' ', '\t'])
-        .find(|t| !t.is_empty())
-        .unwrap_or("");
+        .filter(|t| !t.is_empty())
+        .collect();
     matches!(
-        first,
-        "cd" | "pushd" | "popd" | "export" | "env" | "set" | "source" | "." | "eval" | "exec" | "{"
-    ) || first.split_once('=').is_some_and(|(name, _)| {
-        !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    })
+        words.as_slice(),
+        [] | ["git", "add" | "commit" | "status", ..]
+            | ["git", "push", "-u", "origin", "HEAD"]
+            | ["tail" | "head" | "cat", ..]
+    )
 }
 
 /// Whether the one `gh pr ready`/`gh pr edit` in `cmd` passes without asking (spec 0076 R3 ready
@@ -206,6 +209,8 @@ fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
     if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
         return false;
     }
+    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
+    let flat = flat.replace("2>&1", " ");
     let mut found: Option<&str> = None;
     for segment in flat.split([';', '&', '|', '\u{1}']) {
         if hit.is_match(segment) {
@@ -213,7 +218,7 @@ fn edit_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             found = Some(segment);
-        } else if changes_context(segment) {
+        } else if !companion_ok(segment) {
             return false;
         }
     }
@@ -292,6 +297,8 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
     if flat.contains(['"', '\'', '`', '\\', '$', '(', ')']) {
         return false;
     }
+    // A stderr merge is no companion segment: keep `2>&1` from splitting at its `&`.
+    let flat = flat.replace("2>&1", " ");
     let mut hit: Option<&str> = None;
     for segment in flat.split([';', '&', '|', '\u{1}']) {
         if anywhere.is_match(segment) {
@@ -299,7 +306,7 @@ fn draft_form(cmd: &str, rendered: &Rendered) -> bool {
                 return false;
             }
             hit = Some(segment);
-        } else if changes_context(segment) {
+        } else if !companion_ok(segment) {
             return false;
         }
     }
@@ -371,7 +378,6 @@ pub fn evaluate(
             verdict: Verdict::Permit,
             stdout: Vec::new(),
             stderr: Vec::new(),
-            audit: None,
         });
     }
     let fields = payload::extract(&captured, &FIELDS, context.profile)?;
@@ -379,14 +385,10 @@ pub fn evaluate(
         return Err(Failure("a payload field is not valid UTF-8".to_owned()));
     }
     let stderr = capture::prepend(context.capture, payload.contains(&0), Vec::new());
-    let done = |stdout: Vec<u8>, verdict: &'static str, reason: &str| Evaluation {
+    let done = |stdout: Vec<u8>| Evaluation {
         verdict: Verdict::Permit,
         stdout,
         stderr: stderr.clone(),
-        audit: Some(AuditLabel {
-            verdict,
-            reason: reason.to_owned(),
-        }),
     };
     let cmd = fields.values[COMMAND].as_str();
     let locale = context.profile.locale;
@@ -406,12 +408,12 @@ pub fn evaluate(
     if cmd.is_empty()
         || !scan(cmd, &TOKENS, trigger(locale, false)?, false, locale).map_err(Failure)?
     {
-        return Ok(done(Vec::new(), "skip", SKIP));
+        return Ok(done(Vec::new()));
     }
     if context.engine != Engine::Claude
         && !scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale).map_err(Failure)?
     {
-        return Ok(done(Vec::new(), "skip", SKIP));
+        return Ok(done(Vec::new()));
     }
     let (have_jq, have_node) = match context.profile.extractor {
         Extractor::JqAndNode => (true, true),
@@ -421,26 +423,20 @@ pub fn evaluate(
     };
     match context.engine {
         Engine::Codex => {
-            let reason = "gh pr create requires user confirmation (Codex)";
             if have_node
                 && host.on_path("navori")
                 && let Some(out) = host.request_approval(&context.rendered.approval, &captured)?
             {
-                return Ok(done(out, "deny", reason));
+                return Ok(done(out));
             }
-            Ok(done(CODEX_DENY.as_bytes().to_vec(), "deny", reason))
+            Ok(done(CODEX_DENY.as_bytes().to_vec()))
         }
         Engine::Pi => {
-            let reason = "gh pr create requires user confirmation (Pi)";
             if !have_jq && !have_node {
-                return Ok(done(
-                    format!(
+                return Ok(done(format!(
                         "{{\"hookSpecificOutput\":{{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"ask\",\"permissionDecisionReason\":\"{PI_FALLBACK}\"}}}}\n"
                     )
-                    .into_bytes(),
-                    "ask",
-                    reason,
-                ));
+                    .into_bytes()));
             }
             let draft = draft_body::draft(
                 &draft_body::Request {
@@ -457,8 +453,6 @@ pub fn evaluate(
             let files = (!draft.bound_file.is_empty()).then_some(draft.bound_file.as_str());
             Ok(done(
                 decision_json("ask", &draft.reason, files, have_jq).into_bytes(),
-                "ask",
-                reason,
             ))
         }
         _ => {
@@ -466,26 +460,14 @@ pub fn evaluate(
                 !fields.values[AGENT_ID].is_empty() || !fields.values[SUBAGENT_ID].is_empty();
             let creates = scan(cmd, &CREATE_TOKENS, trigger(locale, true)?, false, locale)
                 .map_err(Failure)?;
-            let (reason_line, reason) = if creates {
-                (CLAUDE_REASON, "PR sin verde del gate completo")
-            } else {
-                (EDIT_REASON, "gh pr ready/edit fuera de la entrega por PR")
-            };
+            let reason_line = if creates { CLAUDE_REASON } else { EDIT_REASON };
             // `gh pr ready`/`gh pr edit` (spec 0076 R9): main session, own repo, no retarget.
             if !creates && !subagent && edit_form(cmd, &context.rendered) {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "ready/edit sin cambiar base ni repo en la entrega por PR",
-                ));
+                return Ok(done(Vec::new()));
             }
             // `--head`/`-H` may name a branch whose bytes are not the local tree: never covered.
             if creates && !subagent && !names_head(cmd) && host.full_green() {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "gate completo verde para estos bytes",
-                ));
+                return Ok(done(Vec::new()));
             }
             // Spec 0076 R3: a draft into the PR target passes on the fast green.
             if creates
@@ -494,11 +476,7 @@ pub fn evaluate(
                 && draft_form(cmd, &context.rendered)
                 && host.fast_green()
             {
-                return Ok(done(
-                    Vec::new(),
-                    "allow",
-                    "borrador con gate rápido verde para estos bytes",
-                ));
+                return Ok(done(Vec::new()));
             }
             let mode = payload::extract(&captured, &["permission_mode"], context.profile)?
                 .values
@@ -511,17 +489,11 @@ pub fn evaluate(
                     verdict: Verdict::Block,
                     stdout: Vec::new(),
                     stderr: [stderr, format!("{reason_line}\n").into_bytes()].concat(),
-                    audit: Some(AuditLabel {
-                        verdict: "block",
-                        reason: reason.to_owned(),
-                    }),
                 });
             }
             // The reason is one plain line, so the output is the same with or without jq/node.
             Ok(done(
                 decision_json("ask", reason_line, None, true).into_bytes(),
-                "ask",
-                reason,
             ))
         }
     }

@@ -199,7 +199,13 @@ pub fn parse_harness_version(raw: &str) -> Result<Option<String>, Unmodeled> {
 
 /// `readNavoriOwnership(raw)?.version ?? null`.
 fn ownership_version(raw: &str) -> Result<Option<String>, Unmodeled> {
-    let Some(JsValue::Object(object)) = parse_json(raw)? else {
+    // `readNavoriOwnership` swallows a parse error: a corrupt settings file has no stamp.
+    let parsed = match js_json::parse_checked(raw) {
+        Ok(value) => Some(value),
+        Err(js_json::ParseFailure::Invalid(_)) => None,
+        Err(js_json::ParseFailure::Unmodeled) => return Err(Unmodeled),
+    };
+    let Some(JsValue::Object(object)) = parsed else {
         return Ok(None);
     };
     let Some(JsValue::Object(navori)) = object.get("$navori") else {

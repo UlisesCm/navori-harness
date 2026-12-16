@@ -12,9 +12,6 @@ import { dirname, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, beforeAll, afterAll } from "vitest";
-import { readConfig } from "../lib/config/config.ts";
-import { DEFAULT_LANG } from "../lib/i18n.ts";
-import { placeholderFallback } from "../lib/render/placeholders.ts";
 import { emptyRepo, type RepoTemplate } from "./helpers/repo-template.ts";
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
@@ -46,6 +43,16 @@ afterAll(() => {
  * until the gate covers it.
  */
 
+/** The repo's own `navori.config.json`, parsed as the fields these checks read. */
+interface RepoConfig {
+  qualityGate?: { full?: string; fast?: string };
+  project?: { criticalAreas?: string[] };
+  models?: Record<string, string | undefined>;
+  effort?: Record<string, string | undefined>;
+}
+const readConfig = (path: string): RepoConfig =>
+  JSON.parse(readFileSync(path, "utf-8")) as RepoConfig;
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..", "..", "..");
 const CI_WORKFLOW = resolve(REPO_ROOT, ".github", "workflows", "ci.yml");
@@ -71,7 +78,6 @@ interface RootPackageJson {
  */
 const EXEMPT_FROM_LOCAL_GATE = new Map<string, string>([
   ["install", "dependency install, not a check"],
-  ["ensure-dist", "`check:render` ensures dist/ through the same seal, so the gate builds anyway"],
   [
     "check:assets:ci",
     // The gate runs `check:assets`, the SAME check: `:ci` only adds `--strict`,
@@ -119,6 +125,20 @@ const EXEMPT_FROM_CI = new Map<string, string>([
     // checks: CI runs the STRICTER `:ci` variant, which is this one plus
     // `--strict`. Listing it as missing would demand CI run both.
     "CI runs `check:assets:ci`, the same check with `--strict` on top — a strict superset, not a gap",
+  ],
+]);
+
+/**
+ * `check:fast` steps that neither `qualityGate.full` nor CI's `gate` job repeat:
+ * each is a seconds-long early warning before the commit, already covered in
+ * full elsewhere. Same contract as the maps above: every entry carries a reason.
+ */
+const FAST_ONLY = new Map<string, string>([
+  [
+    "check:consistency",
+    // #2014: both halves run on every PR in rust.yml's `quality` job, and the
+    // full gate's `test:assets` runs rust-oracle.test.ts whole.
+    "rust.yml's quality job runs rust-oracle.test.ts whole and divergences.mjs --check on every PR",
   ],
 ]);
 
@@ -199,9 +219,12 @@ function rootScripts(name: string): string {
   return pkg.scripts?.[name] ?? "";
 }
 
-/** Checks across the whole CI path: the required `checks` job plus the asset suites. */
+/**
+ * Checks across the whole CI path: the jobs the required `checks` aggregates (`gate` runs every
+ * bun check; `rust-tests` only cargo) plus the asset suites.
+ */
 function ciChecks(job?: string): Set<string> {
-  const jobs = job ? [job] : ["checks", "asset-suites"];
+  const jobs = job ? [job] : ["gate", "rust-tests", "asset-suites"];
   const checks = new Set<string>();
   for (const name of jobs) {
     const runs = [...jobBody(name).matchAll(/^\s*run: (.+)$/gm)].flatMap((m) => m[1] ?? []);
@@ -439,12 +462,16 @@ describe("pre-commit and CI's dev tier run no tests", () => {
 
   it("check:fast runs the scans and the format check, no TS lint or typecheck (anti-false-green)", () => {
     expect([...fast].sort()).toEqual(
-      ["check:ast", "check:dup", "check:deps", "format:check"].sort(),
+      ["check:ast", "check:dup", "check:deps", "check:consistency", "format:check"].sort(),
     );
   });
 
   it("every check:fast step is also part of qualityGate.full", () => {
-    expect([...fast].filter((c) => !full.has(c))).toEqual([]);
+    expect([...fast].filter((c) => !full.has(c) && !FAST_ONLY.has(c))).toEqual([]);
+    const stale = [...FAST_ONLY.keys()].filter((c) => !fast.has(c));
+    expect(stale, "check:fast stopped running these — drop them from FAST_ONLY").toEqual([]);
+    const thin = [...FAST_ONLY].filter(([, why]) => why.trim().length < 30).map(([c]) => c);
+    expect(thin, "every FAST_ONLY entry needs a real reason").toEqual([]);
   });
 
   it("the versioned pre-commit runs check:fast and no tests", () => {
@@ -455,12 +482,16 @@ describe("pre-commit and CI's dev tier run no tests", () => {
   });
 
   it("CI's fast job runs only the check:fast set, no tests", () => {
-    const checks = ciChecks("checks");
-    expect([...fast].filter((c) => !checks.has(c) && !EXEMPT_FROM_CI.has(c))).toEqual([]);
+    const checks = ciChecks("gate");
+    expect(
+      [...fast].filter((c) => !checks.has(c) && !EXEMPT_FROM_CI.has(c) && !FAST_ONLY.has(c)),
+    ).toEqual([]);
     expect([...checks].some((c) => c.startsWith("test"))).toBe(false);
-    // No branch or label filter: every run, label runs included, runs it (#1562).
-    expect(jobBody("checks")).not.toMatch(/^ {4}if:/m);
-    expect(jobBody("checks")).not.toMatch(/^\s*run: .*\b(?:test|vitest)\b/m);
+    // No branch or label filter: every run, label runs included, runs it (#1562). `checks`
+    // aggregates and runs even when a needed job failed, so it never reads skipped.
+    for (const name of ["gate", "rust-tests"]) expect(jobBody(name)).not.toMatch(/^ {4}if:/m);
+    expect(jobBody("checks")).toMatch(/^ {4}if: always\(\)$/m);
+    expect(jobBody("gate")).not.toMatch(/^\s*run: .*\b(?:test|vitest)\b/m);
   });
 
   // Covers: R23 R25
@@ -476,7 +507,9 @@ describe("pre-commit and CI's dev tier run no tests", () => {
     const workflow = readFileSync(CI_WORKFLOW, "utf-8");
     expect(workflow).toContain("branches: [main, dev]");
     expect(workflow).toMatch(/^  pull_request:/m);
-    expect(jobBody("checks")).not.toMatch(/^ {4}needs:/m);
+    // `checks` waits only for the jobs it aggregates, which run in every run (no label filter).
+    expect(jobBody("checks")).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    for (const name of ["gate", "rust-tests"]) expect(jobBody(name)).not.toMatch(/^ {4}needs:/m);
     // The TS suite jobs left with the cutover; nothing in ci.yml plans or shards tests any more.
     for (const gone of ["plan", "test", "test-merge", "affected"]) {
       expect(workflow).not.toMatch(new RegExp(`^ {2}${gone}:$`, "m"));
@@ -602,21 +635,13 @@ describe("project.criticalAreas describes THIS product (#508.2)", () => {
   const config = readConfig(CONFIG_PATH);
   const declared = config.project?.criticalAreas ?? [];
 
-  it("the generic placeholder is still what an undeclared config renders (anti-false-green)", () => {
-    // The comparison below is only meaningful while this is the fallback. If
-    // the fallback text changes, this fails first and says so, instead of
-    // letting the real assertion pass against a value nothing produces.
-    expect(placeholderFallback("project.criticalAreas", DEFAULT_LANG)).toBe(
-      "auth, permissions, payments, data integrity",
-    );
-  });
-
   it("is declared, so no asset renders the placeholder", () => {
     expect(declared.length).toBeGreaterThan(0);
   });
 
   it("is not the placeholder list restated", () => {
-    const placeholder = placeholderFallback("project.criticalAreas", DEFAULT_LANG);
+    // What an undeclared config renders (placeholder_fallback in crates/navori-core/src/i18n.rs).
+    const placeholder = "auth, permissions, payments, data integrity";
     expect(declared.join(", ")).not.toBe(placeholder);
     const generic = new Set(placeholder.split(", "));
     const restated = declared.filter((area) => generic.has(area.trim().toLowerCase()));

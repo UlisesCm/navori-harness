@@ -1,32 +1,32 @@
-//! `navori doctor` in text mode, native (spec 0060 T23, R73, R76; slice 5e5a).
+//! `navori doctor`, native (spec 0060 T23, R73, R76; slice 5e5a), text and `--json`.
 //!
 //! The text report of `commands/doctor.ts`: the config and filesystem notes, the per-repo findings
 //! (retired assets and plugins, managed blocks, excluded blocks, plugins, presets, names, local
 //! skills, libraries, drift, invariants, markers, hook scripts, legacy agents, model profiles,
-//! control gaps, block order) and the next steps. `--json` is delegated for good: its report
-//! carries the entrypoint's own provenance (`PERMANENT_DELEGATION`), so the manifest does not
-//! declare it.
+//! control gaps, block order), the machine and tools sections, the closing notes and the next
+//! steps. The scans live in [`facts`]: `Facts` is the report's own scan set, `Extras` what only
+//! this text needs. `--json` ([`json`]) serializes the same facts, plus the provenance of the
+//! running binary, the engine inventory and evidence, and never delegates: where this version
+//! cannot answer it prints a JSON refusal or unmodeled body with its own exit code
+//! ([`crate::cause`]).
 //!
-//! Everything is decided before a byte is printed: the output is buffered and the TS runs instead
-//! (`Outcome::Delegate`) when ANY of these holds:
+//! In text mode everything is decided before a byte is printed: the output is buffered and the TS
+//! stops (`Outcome::Unmodeled`) when ANY of these holds:
 //! - an argv shape citty could read differently or a positional (presentation does not delegate:
 //!   a terminal gets the clack glyph painted, as in `render` and `status`, and notes wrap at the
 //!   fixed [`NOTE_COLUMNS`], not at the terminal width); `TERM=linux`, whose ASCII clack glyphs
 //!   this module's `Clack` lacks;
 //! - a config `readConfig` rejects or Rust does not model, and any scan that answers
-//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: workspaces,
-//!   Codex health, native hooks, unreadable or corrupted `settings.json`);
-//! - a scan the port does not model applies to this config ([`doctor_ts_only_scans`]: the OTel
-//!   receiver, operational tools, the codegraph wiring) or to this repo (a master plan
-//!   registry; a git checkout, where `scanNativeHooks` always prints its note);
-//! - a workspace with a full harness (`scanWorkspaceFullHarness`): its note is not rendered, so
-//!   any answer other than "none" sends the whole report to the TS. The other closing notes
-//!   (stale global CLI, harness `.gitignore` and `.prettierignore`, git hygiene, workspace drift,
-//!   frozen harness, flat skills, foreign skill indexes, permission mode, foreign harness, global
-//!   layer leftovers), the Pi health note, the hooks-in-shell warnings (native-only: printed only
-//!   when `navori-rust` or `jq` is missing from `PATH` or `NAVORI_HOOK_IMPL=shell`, never on a
-//!   delegated run) and the machine and tools sections of 5e5b are native;
-//! - user-derived text in a note that is not plain ASCII, or a note line Rust cannot wrap.
+//!   [`Unmodeled`] (including every branch [`compute_health_verdict`] delegates: a Codex scan
+//!   that cannot be read, a plugin that declares hooks, a machine `config.toml` whose TOML the
+//!   two parsers might read differently);
+//! - a config the port does not model ([`doctor_config_modeled`]);
+//! - user-derived text in a note that [`crate::clack::width`] cannot measure, or a note line Rust cannot wrap.
+//!
+//! Native-only notes (the TS has no such section, so a delegated run does not print them): the
+//! hooks-in-shell warnings (printed only when `navori-rust` or `jq` is missing from `PATH` or
+//! `NAVORI_HOOK_IMPL=shell`), the js-launcher note (also logged before a delegation), the
+//! repeated-gate, heavy-fast-gate, obsolete-publisher-key and critical-coverage warnings.
 
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt as _;
@@ -35,74 +35,66 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use navori_core::config::Config;
-use navori_core::diagnose::critical_coverage::{CriticalCoverage, scan_critical_coverage};
-use navori_core::diagnose::distribution::{DistributionReport, scan_distribution};
+use navori_core::diagnose::codex_health::CodexHealth;
+use navori_core::diagnose::critical_coverage::CriticalCoverage;
+use navori_core::diagnose::distribution::DistributionReport;
 use navori_core::diagnose::doctor_assets::{
-    ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState,
-    DEFAULT_PROGRESS_THRESHOLD_BYTES, DocBudgetLever, DocBudgetReport, EmptyUserSection, FlatSkill,
-    ForeignSkillIndex, GateBlocker, GateReadinessIssue, GitHygieneReport, IgnoreHealth,
-    InterpolationArtifact, MissingModelProfile, MissingTier, NestedWorktreeConflict,
-    ProgressSizeIssue, StaleHarness, TriggerlessSkill, doctor_skill_dirs, scan_control_gaps,
-    scan_doc_budget, scan_empty_user_sections, scan_flat_skills, scan_foreign_skill_indexes,
-    scan_git_hygiene, scan_gitignore_harness, scan_interpolation_artifacts,
-    scan_missing_model_profile, scan_nested_worktrees, scan_prettier_ignore, scan_progress_size,
-    scan_quality_gate_readiness, scan_stale_harness, scan_triggerless_local_skills,
-    scan_workspace_full_harness,
-};
-use navori_core::diagnose::doctor_assets::{
-    scan_heavy_fast_segments, scan_obsolete_publisher_keys,
+    ArtifactReason, BlockKind, ContextDelivery, ControlGap, ControlState, DocBudgetLever,
+    DocBudgetReport, EmptyUserSection, FlatSkill, ForeignSkillIndex, GateBlocker,
+    GateReadinessIssue, GitHygieneReport, IgnoreHealth, InterpolationArtifact, MissingModelProfile,
+    MissingTier, NestedWorktreeConflict, ProgressSizeIssue, StaleHarness, TriggerlessSkill,
 };
 use navori_core::diagnose::doctor_local::LocalSkills;
 use navori_core::diagnose::doctor_local::{
     ClaudeHookScripts, ExcludedBlocks, LegacyAgent, MalformedMarker, MalformedReason,
     McpCoherenceIssue, MonorepoDrift, NameMismatch, OrderReport, PermissionModeConflict,
-    RetiredAssetOnDisk, RetiredBlock, classify_local_skills, is_placeholder_name,
-    list_available_external_providers, list_context_markers, needs_external_provider_setup_hint,
-    preset_override, scan_claude_hook_scripts, scan_excluded_blocks, scan_legacy_agents,
-    scan_malformed_markers, scan_managed_order, scan_mcp_coherence, scan_monorepo_drift,
-    scan_name_mismatch, scan_permission_mode, scan_retired_assets, scan_retired_plugin_leftovers,
+    RetiredAssetOnDisk, RetiredPluginLeftovers, needs_external_provider_setup_hint,
 };
 use navori_core::diagnose::doctor_machine::{
-    AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap,
-    GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS, GlobalClaudeMdIssue, Host, MissingExternalTool,
-    MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates, VersionAdvisoryHit,
-    WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue, claude_user_dir,
-    host_platform_package, scan_audit_root_permissions, scan_disk_usage,
-    scan_external_tool_capabilities, scan_global_claude_md, scan_js_launcher_on_path,
-    scan_missing_external_tools, scan_missing_optional_tools, scan_pinned_version_drift,
-    scan_probe_extension, scan_stale_global_cli, scan_tool_updates, scan_version_advisories,
-    scan_workspace_dead_repos, scan_workspace_drift, scan_workspace_link,
+    AuditRootOpen, DiskUsageIssue, DiskUsageTarget, ExternalToolCapabilityGap, GlobalClaudeMdIssue,
+    MissingExternalTool, MissingOptionalTool, PinnedVersionDrift, StaleGlobalCli, ToolUpdates,
+    VersionAdvisoryHit, WorkspaceDeadReposIssue, WorkspaceDriftReport, WorkspaceLinkIssue,
+    host_platform_package,
 };
 use navori_core::diagnose::doctor_user_scope::{
     ConflictWinner, ForeignAssetType, ForeignHarnessReport, GlobalLeftover, GlobalLeftoverKind,
-    MIN_PI_VERSION, PiHealth, doctor_ts_only_scans, scan_foreign_harness,
-    scan_global_layer_leftovers, scan_pi_health,
+    MIN_PI_VERSION, PiHealth,
 };
 use navori_core::diagnose::health::{
-    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput, Unmodeled,
-    configured_engines, known_drift_sources, list_markers, read_text, scan_managed_drift,
-    scan_orphaned_engine_outputs, suggest_doctor_next_steps,
+    DoctorHealth, DriftKind, DriftReport, HealthState, MarkerInfo, OrphanedEngineOutput,
+    suggest_doctor_next_steps,
 };
 use navori_core::diagnose::native_hooks::{
-    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding, scan_gate_repeated,
+    FindingCode, FindingLevel, GateRepeated, NativeHookEvent, NativeHookFinding,
 };
-use navori_core::diagnose::verdict::{HealthVerdict, compute_health_verdict};
+use navori_core::diagnose::operational_tools::{
+    CodegraphIndexDrift, CodegraphWiringFinding, CodegraphWiringReport, TgrepIndexFreshness,
+    codegraph_wiring_findings,
+};
+use navori_core::diagnose::verdict::HealthVerdict;
 use navori_core::i18n::Doctor;
 use navori_core::js_json::JsValue;
-use navori_core::process::{Env, ProcessRunner, RealRunner, Request, has_binary};
+use navori_core::process::{Env, ProcessRunner, RealRunner, Request};
+use navori_core::render::codex_trust::TrustStatus;
 use navori_core::render::context::Lang;
-use navori_core::render::library_skills::unknown_libraries;
-use navori_core::render::plugins::load_enabled_plugins;
-use navori_core::tools::notice::Plugins;
 
 use crate::backup::parse_leaf;
+use crate::cause::{CauseId, Stop};
 use crate::clack::{Clack, Symbol, paint, stdout_colors};
 use crate::hook::{Mode, NATIVE_HOOKS};
 use crate::hook_facts::command_v;
-use crate::native_io::{Output, member, read_config, specs_dir};
-use crate::render::{home, pending_changes};
+use crate::native_io::{Output, member, read_config};
 use crate::status::{kv, wrap};
 use crate::{NativeCall, Outcome};
+
+thread_local! {
+    /// The cause of a text stop that names one more precise than [`CauseId::DoctorText`].
+    static TEXT_CAUSE: std::cell::Cell<Option<CauseId>> = const { std::cell::Cell::new(None) };
+}
+
+mod facts;
+mod json;
+use facts::{Extras, Facts};
 
 /// `CODEX_PROJECT_DOC_WARN_RATIO`.
 const CODEX_PROJECT_DOC_WARN_RATIO: f64 = 0.8;
@@ -119,70 +111,90 @@ const SETUP_RECIPE_URL: &str = "https://github.com/UlisesCm/navori-harness/blob/
 /// `navori doctor` (text).
 #[must_use]
 pub fn run(call: &NativeCall<'_>) -> Outcome {
-    run_args(call.args).map_or(Outcome::Delegate, Outcome::Exit)
+    match run_args(call.args) {
+        Ok(code) => Outcome::Exit(code),
+        Err(id) => Outcome::Unmodeled(id),
+    }
 }
 
-fn run_args(args: &[OsString]) -> Option<ExitCode> {
-    let argv: Vec<&str> = args.iter().map(|a| a.to_str()).collect::<Option<_>>()?;
-    let (first, rest) = argv.split_first()?;
+/// `doctor --json`: the report, or the stop (a refusal or an unmodeled case) as a JSON body with
+/// its exit code. Nothing is printed before the whole outcome is known.
+fn emit_json(cwd: &str, strict: bool, process_cwd: &Path) -> ExitCode {
+    match json::doctor(cwd, strict, process_cwd) {
+        Ok(out) => out.emit(),
+        Err(stop) => Output {
+            stdout: stop.json().stringify(None).unwrap_or_default() + "\n",
+            stderr: String::new(),
+            code: stop.code(),
+        }
+        .emit(),
+    }
+}
+
+/// The text report, or the cause of the case this version does not answer. `--json` has its own
+/// stops ([`emit_json`]); nothing is printed before the whole outcome is known.
+fn run_args(args: &[OsString]) -> Result<ExitCode, CauseId> {
+    let shape = || CauseId::DoctorTextArgs;
+    let argv: Vec<&str> = args
+        .iter()
+        .map(|a| a.to_str())
+        .collect::<Option<_>>()
+        .ok_or_else(shape)?;
+    let (first, rest) = argv.split_first().ok_or_else(shape)?;
     if *first != "doctor" || rest.contains(&"--") {
-        return None;
+        return Err(shape());
     }
-    let options = parse_leaf(rest, &["cwd"], &["strict"])?;
+    let options = parse_leaf(rest, &["cwd"], &["strict", "json"]).ok_or_else(shape)?;
     if !options.positionals.is_empty() {
-        return None;
+        return Err(shape());
     }
-    let process_cwd = std::env::current_dir().ok()?;
-    let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
+    let json = options.flag("json");
+    let process_cwd = std::env::current_dir().map_err(|_| shape())?;
+    let cwd = navori_core::posix::resolve(
+        process_cwd.to_str().ok_or_else(shape)?,
+        options.get("cwd").unwrap_or(""),
+    );
+    if json {
+        return Ok(emit_json(&cwd, options.flag("strict"), &process_cwd));
+    }
+    if let Some(out) = claude_plugins_refusal(&cwd) {
+        return Ok(out.emit());
+    }
     // Presentation never decides the route (#1966): a terminal, `FORCE_COLOR` and `CI` stay native.
-    // `TERM=linux` delegates: the TS draws clack's ASCII glyphs there and this module's `Clack`
-    // only has the Unicode ones (`doctor` is read-only, so delegating is safe).
+    // `TERM=linux` stops: the TS drew clack's ASCII glyphs there and this module's `Clack` only has
+    // the Unicode ones.
     let native = if std::env::var_os("TERM").is_some_and(|t| t == "linux") {
         None
     } else {
         doctor(&cwd, options.flag("strict"), &process_cwd)
     };
-    let Some(mut out) = native else {
-        // The frozen TS that answers instead has no such note; the binary is what knows the package.
-        let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-        let note = js_launcher_note_before_delegating(&cwd, &env, &process_cwd);
-        if !note.is_empty() {
-            let mut stderr = std::io::stderr().lock();
-            // A closed stderr must not stop the delegation.
-            let _ = std::io::Write::write_all(&mut stderr, note.as_bytes());
-        }
-        return None;
-    };
+    let mut out = native.ok_or_else(|| TEXT_CAUSE.take().unwrap_or(CauseId::DoctorText))?;
     out.stdout = paint(&out.stdout, stdout_colors());
-    Some(out.emit())
+    Ok(out.emit())
 }
 
-/// The js-launcher note, as `doctor` logs it, for a run that delegates to the frozen TS (a project
-/// with `pi`, `tgrep`, `engram` or `codegraph`, the common case): empty when no bin on `PATH` is
-/// the package's Node launcher. Language from the config, Spanish without one, as the TS does.
-fn js_launcher_note_before_delegating(
-    cwd: &str,
-    env: &[(OsString, OsString)],
-    process_cwd: &Path,
-) -> String {
-    let host = Host {
-        env,
-        process_cwd,
-        runner: &RealRunner,
-    };
-    let bins = scan_js_launcher_on_path(&host);
-    if bins.is_empty() {
-        return String::new();
+/// The TS's refusal for a config whose only schema failure is `claudePlugins`: the intro, the
+/// cancel "Validation failed for <path>" on stdout, the issues on stderr, exit 1.
+fn claude_plugins_refusal(cwd: &str) -> Option<Output> {
+    let path = format!("{cwd}/navori.config.json");
+    let issues = navori_core::config::claude_plugins_issues(&std::fs::read(&path).ok()?)?;
+    let report = navori_core::render::report::Clack::from_env();
+    let mut stderr = String::new();
+    for issue in issues {
+        stderr.push_str(&format!("  - {issue}\n"));
     }
-    let lang = read_config(cwd)
-        .flatten()
-        .map_or(Lang::Es, |config| config.lang());
-    let mut clack = Clack::default();
-    clack.log(
-        Symbol::Warn,
-        &Doctor(lang).js_launcher_on_path(&bins.join("', '"), host_platform_package()),
-    );
-    clack.out.stdout
+    Some(Output {
+        stdout: paint(
+            &format!(
+                "{}{}",
+                report.intro("navori doctor"),
+                report.cancel(&format!("Validation failed for {path}"))
+            ),
+            stdout_colors(),
+        ),
+        stderr,
+        code: 1,
+    })
 }
 
 /// `sym.fail`, `sym.update` and `sym.bullet` of a non-TTY run.
@@ -197,29 +209,31 @@ fn text(config: &JsValue, key: &str) -> Option<String> {
     }
 }
 
-/// User-derived text for a note: only plain ASCII is printed by clack unchanged and measured the
-/// way [`crate::clack::width`] does.
-fn ascii(text: &str) -> Option<&str> {
-    text.is_ascii().then_some(text)
+/// User-derived text for a note: clack prints it unchanged (no escaping or normalization) and
+/// pads by display columns, which [`crate::clack::width`] counts exactly for plain ASCII and the
+/// narrow non-ASCII blocks (Latin-1 letters, Greek, Cyrillic, arrows). `None` (delegate) for
+/// wide, combining, control or unassigned characters, whose width cannot be reproduced.
+fn measurable(text: &str) -> Option<&str> {
+    crate::clack::width(text).map(|_| text)
 }
 
-/// An optional user-derived text: `None` (delegate) when it is present and not plain ASCII, so a
+/// An optional user-derived text: `None` (delegate) when it is present and not measurable, so a
 /// value is never silently dropped from a note.
-fn ascii_opt(text: Option<&str>) -> Option<Option<&str>> {
+fn measurable_opt(text: Option<&str>) -> Option<Option<&str>> {
     match text {
-        Some(text) => ascii(text).map(Some),
+        Some(text) => measurable(text).map(Some),
         None => Some(None),
     }
 }
 
 /// The rows of the `Pi` note, one per finding (`doctor.ts`: `piHealth`); `None` delegates (a
-/// value that is not plain ASCII).
+/// value clack cannot measure).
 fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
     let mut rows = Vec::new();
     if let Some(found) = &pi.version_unverified {
         rows.push(format!(
             "  {update} {}",
-            td.pi_version_unverified(ascii(found)?, MIN_PI_VERSION)
+            td.pi_version_unverified(measurable(found)?, MIN_PI_VERSION)
         ));
     }
     if pi.powershell_default {
@@ -229,11 +243,92 @@ fn pi_rows(pi: &PiHealth, td: Doctor, update: &str) -> Option<Vec<String>> {
         let names = pi.foreign_extensions.join(", ");
         rows.push(format!(
             "  {update} {}",
-            td.pi_foreign_extensions(ascii(&names)?)
+            td.pi_foreign_extensions(measurable(&names)?)
         ));
     }
     if pi.pi_map_migration {
         rows.push(format!("  {update} {}", td.pi_map_migration()));
+    }
+    Some(rows)
+}
+
+/// The rows of the `Codex` note, in the TS's order (`doctor.ts`: `codexHealth`); `None` delegates
+/// (a value clack cannot measure).
+fn codex_rows(codex: &CodexHealth, td: Doctor, fail: &str, update: &str) -> Option<Vec<String>> {
+    let mut rows = Vec::new();
+    if codex.config_malformed {
+        rows.push(format!("  {fail} {}", td.codex_config_malformed()));
+    }
+    for hook in &codex.hooks_not_executable {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_hook_not_executable(measurable(hook)?)
+        ));
+    }
+    if let Some(warning) = &codex.version_warning {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_warning(measurable(&warning.found)?, &warning.against)
+        ));
+    }
+    if let Some(unverified) = &codex.version_unverified {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_version_unverified(measurable(&unverified.found)?, &unverified.against)
+        ));
+    }
+    for worktree in &codex.worktree_hooks_unapproved {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_worktree_hook_unapproved(
+                measurable(&worktree.hook)?,
+                measurable(&worktree.path)?
+            )
+        ));
+    }
+    // A relative CODEX_HOME: the TS doctor then throws while building the engine evidence (it
+    // reads the trust state unguarded there), so the run is the TS's.
+    if codex.trust_read_error.is_some() {
+        return None;
+    }
+    // A failed worktree scan prints a row the text port does not carry (the `--json` report models
+    // it as `worktreeScanError`).
+    if codex.worktree_scan_error.is_some() {
+        return None;
+    }
+    // An untrusted project preempts the hook count: Codex loads nothing at all from it.
+    if !codex.trust.project_trusted {
+        rows.push(format!("  {fail} {}", td.codex_project_untrusted()));
+    } else {
+        let unapproved = codex
+            .trust
+            .hooks
+            .iter()
+            .filter(|hook| hook.status != TrustStatus::Trusted)
+            .count();
+        if unapproved > 0 {
+            rows.push(format!(
+                "  {update} {}",
+                td.codex_hooks_unapproved(unapproved)
+            ));
+        }
+    }
+    if !codex.guard_not_versioned.is_empty() {
+        let guards = codex.guard_not_versioned.join(", ");
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_guard_not_versioned(measurable(&guards)?)
+        ));
+    }
+    for model in &codex.stale_models {
+        rows.push(format!(
+            "  {update} {}",
+            td.codex_model_stale(
+                measurable(&model.agent)?,
+                measurable(&model.rendered)?,
+                measurable(&model.current)?
+            )
+        ));
     }
     Some(rows)
 }
@@ -344,12 +439,6 @@ fn git_succeeds(env: &Env, process_cwd: &Path, cwd: &str, args: &[&str]) -> Opti
     }
 }
 
-/// `Some(())` when a scan that answers `T | null` found nothing (a finding, or no answer,
-/// delegates).
-fn absent<T>(scan: Result<Option<T>, Unmodeled>) -> Option<()> {
-    scan.ok()?.is_none().then_some(())
-}
-
 /// The machine and tools scans (`doctor.ts` 843-1172), gathered before any output exists.
 struct Machine {
     missing_tools: Vec<MissingExternalTool>,
@@ -359,6 +448,8 @@ struct Machine {
     capability_gaps: Vec<ExternalToolCapabilityGap>,
     mcp: Vec<McpCoherenceIssue>,
     optional_tools: Vec<MissingOptionalTool>,
+    tgrep_stale: Option<TgrepIndexFreshness>,
+    codegraph_drift: Option<CodegraphIndexDrift>,
     audit_root: Option<AuditRootOpen>,
     gate: Vec<GateReadinessIssue>,
     /// Native-only (spec 0075 R4): repo hooks that repeat the quality gate.
@@ -367,6 +458,8 @@ struct Machine {
     heavy_fast: Vec<String>,
     /// Native-only (spec 0075 R9): `publisher` config keys that no longer do anything.
     obsolete_publisher_keys: Vec<String>,
+    /// Native-only (spec 0063): a v1 master-plan stage waits for `navori master migrate`.
+    master_migrate: bool,
     /// Native-only (spec 0075 R13): critical paths covering over 25% of tracked files.
     critical_coverage: Option<CriticalCoverage>,
     empty_sections: Vec<EmptyUserSection>,
@@ -376,6 +469,7 @@ struct Machine {
     progress_size: Option<ProgressSizeIssue>,
     global_claude_md: Option<GlobalClaudeMdIssue>,
     render_pending: Option<usize>,
+    codegraph_wiring: Option<CodegraphWiringReport>,
     nested_worktrees: Option<NestedWorktreeConflict>,
     monorepo: Option<MonorepoDrift>,
     workspace_link: Option<WorkspaceLinkIssue>,
@@ -398,7 +492,7 @@ struct Report {
     markers: Vec<MarkerInfo>,
     orphans: Vec<OrphanedEngineOutput>,
     retired_assets: Vec<RetiredAssetOnDisk>,
-    retired_blocks: Vec<RetiredBlock>,
+    retired: RetiredPluginLeftovers,
     excluded: Option<ExcludedBlocks>,
     verdict: HealthVerdict,
     preset: String,
@@ -429,6 +523,7 @@ struct Report {
     git_hygiene: Option<GitHygieneReport>,
     workspace_drift: Option<WorkspaceDriftReport>,
     stale_harness: Vec<StaleHarness>,
+    workspace_full_harness: Option<Vec<String>>,
     flat_skills: Vec<FlatSkill>,
     foreign_indexes: Vec<ForeignSkillIndex>,
     permission_modes: Vec<PermissionModeConflict>,
@@ -438,231 +533,100 @@ struct Report {
     claude_settings: Option<String>,
 }
 
-/// The scans `doctor` runs for this repo; `None` delegates.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one pass per scan of `doctorCommand.run`, in its order"
-)]
-fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Option<Report> {
-    let root = Path::new(cwd);
+/// The scans `doctor` runs for this repo: the report's [`Facts`] first, then the text-only
+/// [`Extras`], merged into the renderer's view; `None` delegates.
+fn gather(cwd: &str, config: &Config, process_cwd: &Path) -> Result<Report, Stop> {
     let env: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let host = Host {
-        env: &env,
-        process_cwd,
-        runner: &RealRunner,
-    };
-    let engines = configured_engines(&config.data)?;
-    let claude_md_exists = root.join("CLAUDE.md").exists();
+    let facts = Facts::gather(cwd, config, process_cwd, &env)
+        .map_err(|stop| json::refuse_relative_env(stop, config, &env))?;
+    json::refuse_relative_codex_home(facts.verdict.codex_health.as_ref())?;
+    let extras = Extras::gather(cwd, config, process_cwd, &env, &facts)
+        .ok_or(Stop::Unmodeled(CauseId::DoctorText))?;
+    Ok(Report::new(facts, extras))
+}
 
-    // Scans the port does not model: the config or the repo makes one of them apply.
-    if !doctor_ts_only_scans(config).ok()?.is_empty() {
-        return None;
-    }
-    let specs = specs_dir(Some(config))?;
-    let master = navori_core::posix::resolve(cwd, &format!("{specs}/_master/index.json"));
-    if Path::new(&master).exists() {
-        return None;
-    }
-
-    // Native sections.
-    let claude_text = read_text(&root.join("CLAUDE.md")).ok()?.unwrap_or_default();
-    let mut markers = list_markers(&claude_text);
-    markers.extend(list_context_markers(root).ok()?);
-    let plugins = load_enabled_plugins(member(Some(&config.data), "plugins")).ok()?;
-    let verdict = compute_health_verdict(root, config, &plugins, &RealRunner, &env).ok()?;
-    let known = known_drift_sources(&plugins.loaded);
-    let drifts = scan_managed_drift(root, config, &known, navori_core::STAMP_VERSION).ok()?;
-    let order = scan_managed_order(root, config).ok()?;
-    let malformed = scan_malformed_markers(root, config).ok()?;
-    let mut github = || -> Result<bool, Unmodeled> {
-        let (found, stdout) = git_succeeds(
-            &env,
-            process_cwd,
-            cwd,
-            &["config", "--get", "remote.origin.url"],
-        )
-        .ok_or(Unmodeled)?;
-        Ok(found && stdout.to_lowercase().contains("github.com"))
-    };
-    let available_providers = list_available_external_providers(config, &mut github).ok()?;
-    let model_profile = scan_missing_model_profile(config).ok()?;
-    let control_gaps = scan_control_gaps(config).ok()?;
-    let claude_hooks = scan_claude_hook_scripts(root, config).ok()?;
-    let legacy_agents = scan_legacy_agents(root, config).ok()?;
-    let excluded = scan_excluded_blocks(config).ok()?;
-    let preset_override = preset_override(root, config).ok()?;
-    let name = text(&config.data, "name")?;
-    let name_mismatch = scan_name_mismatch(root, config).ok()?;
-    let orphans = scan_orphaned_engine_outputs(root, config).ok()?;
-    let retired_assets = scan_retired_assets(root).ok()?;
-    let retired = scan_retired_plugin_leftovers(root, config).ok()?;
-    let local_skills = classify_local_skills(root, config).ok()?;
-    let mut library_ids = project_strings(&config.data, "libraries")?;
-    library_ids.extend(project_strings(&config.data, "extraLibraries")?);
-
-    // Sections of 5e5b: every finding is kept and rendered.
-    let mut tool_plugins = Plugins::default();
-    let missing_tools = scan_missing_external_tools(&host, config, &mut tool_plugins).ok()?;
-    let pinned_drift = scan_pinned_version_drift(&host, config, &mut tool_plugins).ok()?;
-    let advisories = scan_version_advisories(&host, config, &mut tool_plugins).ok()?;
-    let updates = scan_tool_updates(&host, config, &mut tool_plugins).ok()?;
-    let capability_gaps = scan_external_tool_capabilities(&host, config, &mut tool_plugins).ok()?;
-    let mcp = scan_mcp_coherence(root, config).ok()?;
-    let optional_tools = scan_missing_optional_tools(&host);
-    let audit_root = scan_audit_root_permissions(&host, current_uid()?).ok()?;
-    let monorepo = scan_monorepo_drift(config).ok()?;
-    let workspace_link = scan_workspace_link(&host, root, config).ok()?;
-    let dead_repos = scan_workspace_dead_repos(&host, root, config).ok()?;
-    let gate = scan_quality_gate_readiness(root, config, &|binary| {
-        has_binary(&env, process_cwd, binary)
-    })
-    .ok()?;
-    // Native-only warnings (spec 0075 R4, R5, R13); a text clack cannot reproduce delegates.
-    let gate_repeated = match &verdict.native_hooks {
-        Some(hooks) => scan_gate_repeated(config, &hooks.detection).ok()?,
-        None => Vec::new(),
-    };
-    let heavy_fast = scan_heavy_fast_segments(config).ok()?;
-    let obsolete_publisher_keys = scan_obsolete_publisher_keys(config);
-    let critical_coverage = scan_critical_coverage(root, config, &RealRunner, &env).ok()?;
-    if gate_repeated.iter().any(|g| !g.path.is_ascii())
-        || heavy_fast.iter().any(|s| !s.is_ascii())
-        || critical_coverage
-            .as_ref()
-            .is_some_and(|c| c.top.iter().any(|(entry, _)| !entry.is_ascii()))
-    {
-        return None;
-    }
-    let skill_dirs = doctor_skill_dirs(config).ok()?;
-    let empty_sections = scan_empty_user_sections(root, &skill_dirs, &env).ok()?;
-    let triggerless = scan_triggerless_local_skills(root, config, &env).ok()?;
-    let interpolation = scan_interpolation_artifacts(root, config).ok()?;
-    let backups = navori_core::backup::backup_root().ok()?;
-    let disk = scan_disk_usage(&host, root, &backups).ok()?;
-    let progress_size = scan_progress_size(root, DEFAULT_PROGRESS_THRESHOLD_BYTES);
-    let global_claude_md = if engines.iter().any(|e| e == "claude") {
-        scan_global_claude_md(&host, GLOBAL_CLAUDE_MD_SOFT_CAP_CHARS).ok()?
-    } else {
-        None
-    };
-    let render_pending = if claude_md_exists {
-        Some(pending_changes(root, config)?)
-    } else {
-        None
-    };
-    let nested_worktrees = scan_nested_worktrees(root).ok()?;
-    let machine = Machine {
-        missing_tools,
-        pinned_drift,
-        advisories,
-        updates,
-        capability_gaps,
-        mcp,
-        optional_tools,
-        audit_root,
-        gate,
-        gate_repeated,
-        heavy_fast,
-        obsolete_publisher_keys,
-        critical_coverage,
-        empty_sections,
-        triggerless,
-        interpolation,
-        disk,
-        progress_size,
-        global_claude_md,
-        render_pending,
-        nested_worktrees,
-        monorepo,
-        workspace_link,
-        dead_repos,
-        probe_extension: scan_probe_extension(&host).ok()?,
-    };
-
-    // Closing notes (5e5c, part 1): rendered here.
-    let stale_global_cli =
-        scan_stale_global_cli(&host, root, config, navori_core::STAMP_VERSION).ok()?;
-    let js_launchers = scan_js_launcher_on_path(&host);
-    let hooks = hooks_in_shell(&env, process_cwd);
-    let pi_health = scan_pi_health(&host, cwd, config).ok()?;
-    let gitignore = scan_gitignore_harness(root, config).ok()?;
-    let prettier_ignore = scan_prettier_ignore(root, config).ok()?;
-    let git_hygiene = scan_git_hygiene(root, config, &RealRunner, &env).ok()?;
-    let doc_budget = scan_doc_budget(root, config, navori_core::STAMP_VERSION).ok()?;
-    let distribution = scan_distribution(root, &config.data, &RealRunner, &env).ok()?;
-    let workspace_drift = scan_workspace_drift(&host, root, config).ok()?;
-    let stale_harness = scan_stale_harness(root, config, &env).ok()?;
-    absent(scan_workspace_full_harness(config))?;
-    let flat_skills = scan_flat_skills(root, &home()?, &env).ok()?;
-    let foreign_indexes = scan_foreign_skill_indexes(root).ok()?;
-    let permission_modes = scan_permission_mode(root).ok()?;
-    let foreign_harness = scan_foreign_harness(&host, cwd, config, None).ok()?;
-    let global_leftovers = scan_global_layer_leftovers(&host).ok()?;
-    let claude_settings = if global_leftovers.is_empty() {
-        None
-    } else {
-        Some(format!("{}/settings.json", claude_user_dir(&host).ok()??))
-    };
-
-    let progress = if member(member(Some(&config.data), "harness"), "sessionState")
-        == Some(&JsValue::Bool(false))
-    {
-        None
-    } else {
-        let dir = match member(member(Some(&config.data), "progress"), "dir") {
-            None | Some(JsValue::Undefined) => "progress".to_owned(),
-            Some(JsValue::String(dir)) => dir.to_rust()?,
-            Some(_) => return None,
+impl Report {
+    /// Merges the facts and the text-only extras into what the renderer reads.
+    fn new(facts: Facts, extras: Extras) -> Self {
+        let machine = Machine {
+            missing_tools: facts.missing_tools,
+            pinned_drift: facts.pinned_drift,
+            advisories: facts.advisories,
+            updates: facts.updates,
+            capability_gaps: facts.capability_gaps,
+            mcp: facts.mcp,
+            optional_tools: facts.optional_tools,
+            tgrep_stale: facts.operational.tgrep.and_then(|t| t.stale_index),
+            codegraph_drift: facts.operational.codegraph.and_then(|c| c.index_drift),
+            audit_root: extras.audit_root,
+            gate: facts.gate,
+            gate_repeated: extras.gate_repeated,
+            heavy_fast: extras.heavy_fast,
+            obsolete_publisher_keys: extras.obsolete_publisher_keys,
+            master_migrate: extras.master_migrate,
+            critical_coverage: extras.critical_coverage,
+            empty_sections: facts.empty_sections,
+            triggerless: facts.triggerless,
+            interpolation: facts.interpolation,
+            disk: facts.disk,
+            progress_size: facts.progress_size,
+            global_claude_md: facts.global_claude_md,
+            render_pending: facts.render_pending,
+            codegraph_wiring: facts.codegraph_wiring,
+            nested_worktrees: facts.nested_worktrees,
+            monorepo: facts.monorepo,
+            workspace_link: facts.workspace_link,
+            dead_repos: facts.dead_repos,
+            probe_extension: extras.probe_extension,
         };
-        let exists = Path::new(&format!("{cwd}/{dir}")).exists();
-        Some((dir, exists))
-    };
-    Some(Report {
-        machine,
-        lang: config.lang(),
-        agents_md: root.join("AGENTS.md").exists(),
-        claude_dir: root.join(".claude").exists(),
-        configured_engines: engines,
-        claude_md: claude_md_exists,
-        progress,
-        markers,
-        orphans,
-        retired_assets,
-        retired_blocks: retired.blocks,
-        excluded,
-        verdict,
-        preset: text(&config.data, "preset")?,
-        preset_override,
-        placeholder_name: is_placeholder_name(&name).then_some(name),
-        name_mismatch,
-        local_skills,
-        stale_libraries: unknown_libraries(&library_ids),
-        drifts,
-        malformed,
-        claude_hooks,
-        legacy_agents,
-        available_providers,
-        model_profile,
-        control_gaps,
-        order,
-        doc_budget,
-        distribution,
-        stale_global_cli,
-        js_launchers,
-        hooks,
-        pi_health,
-        gitignore,
-        prettier_ignore,
-        git_hygiene,
-        workspace_drift,
-        stale_harness,
-        flat_skills,
-        foreign_indexes,
-        permission_modes,
-        foreign_harness,
-        global_leftovers,
-        claude_settings,
-    })
+        Self {
+            machine,
+            lang: facts.lang,
+            configured_engines: facts.configured_engines,
+            claude_md: facts.claude_md,
+            agents_md: facts.agents_md,
+            claude_dir: facts.claude_dir,
+            progress: facts.progress,
+            markers: facts.markers,
+            orphans: facts.orphans,
+            retired_assets: facts.retired_assets,
+            retired: facts.retired,
+            excluded: facts.excluded,
+            verdict: facts.verdict,
+            preset: facts.preset,
+            preset_override: facts.preset_override,
+            placeholder_name: facts.placeholder_name,
+            name_mismatch: facts.name_mismatch,
+            local_skills: extras.local_skills,
+            stale_libraries: extras.stale_libraries,
+            drifts: facts.drifts,
+            malformed: facts.malformed,
+            claude_hooks: facts.claude_hooks,
+            legacy_agents: facts.legacy_agents,
+            available_providers: facts.available_providers,
+            model_profile: facts.model_profile,
+            control_gaps: facts.control_gaps,
+            order: facts.order,
+            doc_budget: facts.doc_budget,
+            distribution: facts.distribution,
+            stale_global_cli: extras.stale_global_cli,
+            js_launchers: extras.js_launchers,
+            hooks: extras.hooks,
+            pi_health: extras.pi_health,
+            gitignore: facts.gitignore,
+            prettier_ignore: facts.prettier_ignore,
+            git_hygiene: facts.git_hygiene,
+            workspace_drift: facts.workspace_drift,
+            stale_harness: facts.stale_harness,
+            workspace_full_harness: facts.workspace_full_harness,
+            flat_skills: facts.flat_skills,
+            foreign_indexes: facts.foreign_indexes,
+            permission_modes: extras.permission_modes,
+            foreign_harness: extras.foreign_harness,
+            global_leftovers: facts.global_leftovers,
+            claude_settings: extras.claude_settings,
+        }
+    }
 }
 
 /// A `p.log.warn`/`error`/`info` body: `<title>(n)…:\n<rows>`.
@@ -688,7 +652,22 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         return Some(clack.out);
     }
     let config = read_config(cwd)??;
-    let report = gather(cwd, &config, process_cwd)?;
+    let report = match gather(cwd, &config, process_cwd) {
+        Ok(report) => report,
+        // A relative `CODEX_HOME` makes the TS throw after the intro: its stack trace is not
+        // reproducible, so the refusal names the variable on stderr, exit 1.
+        Err(stop @ Stop::Refused(_)) => {
+            clack.out.stderr.push_str(&stop.stderr());
+            clack.out.code = stop.code();
+            return Some(clack.out);
+        }
+        Err(Stop::Unmodeled(cause)) => {
+            if cause == CauseId::DoctorCodexHomeConfig {
+                TEXT_CAUSE.set(Some(cause));
+            }
+            return None;
+        }
+    };
     let td = Doctor(report.lang);
     let lang = report.lang;
 
@@ -709,10 +688,10 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     // Config and filesystem checks.
     let workspace = match member(Some(&config.data), "workspace") {
         None | Some(JsValue::Undefined) => "(none)".to_owned(),
-        Some(JsValue::String(w)) => ascii(&w.to_rust()?)?.to_owned(),
+        Some(JsValue::String(w)) => measurable(&w.to_rust()?)?.to_owned(),
         Some(_) => return None,
     };
-    let field = |key: &str| text(&config.data, key).and_then(|v| ascii(&v).map(str::to_owned));
+    let field = |key: &str| text(&config.data, key).and_then(|v| measurable(&v).map(str::to_owned));
     let rows: Vec<(&str, String)> = vec![
         ("name", field("name")?),
         ("version", field("version")?),
@@ -721,7 +700,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             report
                 .configured_engines
                 .iter()
-                .map(|e| ascii(e).map(str::to_owned))
+                .map(|e| measurable(e).map(str::to_owned))
                 .collect::<Option<Vec<_>>>()?
                 .join(", ")
         }),
@@ -733,7 +712,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     note(
         &mut clack,
         &kv(&rows),
-        &td.config_note_title(ascii(&config_path)?),
+        &td.config_note_title(measurable(&config_path)?),
     )?;
     let check = |ok: bool| if ok { "\u{2713}" } else { "\u{25cb}" };
     let agents_row = report
@@ -746,7 +725,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     }
     checks.push(format!("  {} .claude/", check(report.claude_dir)));
     if let Some((dir, exists)) = &report.progress {
-        checks.push(format!("  {} {}/", check(*exists), ascii(dir)?));
+        checks.push(format!("  {} {}/", check(*exists), measurable(dir)?));
     }
     note(&mut clack, &checks.join("\n"), td.fs_checks_title())?;
 
@@ -757,7 +736,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             for path in &orphan.paths {
                 rows.push(format!(
                     "  {bullet} {}  {}",
-                    ascii(path)?,
+                    measurable(path)?,
                     td.orphaned_engine_output_row(&orphan.engine)
                 ));
             }
@@ -772,7 +751,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.retired_assets.is_empty() {
         let mut rows = Vec::new();
         for asset in &report.retired_assets {
-            let successor = ascii(asset.successor.as_deref().unwrap_or(match lang {
+            let successor = measurable(asset.successor.as_deref().unwrap_or(match lang {
                 Lang::Es => "ninguno",
                 Lang::En => "none",
             }))?;
@@ -782,7 +761,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
                 Some("modified") => td.retired_asset_row_modified(successor),
                 Some(_) => td.retired_asset_row_foreign(successor),
             };
-            rows.push(format!("  {update} {}  {row}", ascii(&asset.path)?));
+            rows.push(format!("  {update} {}  {row}", measurable(&asset.path)?));
         }
         note(
             &mut clack,
@@ -791,34 +770,66 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         )?;
     }
 
-    if !report.retired_blocks.is_empty() {
+    {
+        let retired = &report.retired;
         let mut rows = Vec::new();
-        for block in &report.retired_blocks {
+        for declared in &retired.declared {
+            rows.push(format!(
+                "  {update} {}  {}",
+                measurable(&declared.id)?,
+                td.retired_plugin_declared_row(&declared.id, declared.removed_in)
+            ));
+        }
+        for asset in &retired.assets {
+            let reason = asset
+                .reason
+                .map(|reason| navori_core::i18n::kept_engine_output_reason(lang, reason));
+            rows.push(format!(
+                "  {update} {}  {}",
+                measurable(&asset.path)?,
+                td.retired_plugin_asset_row(reason)
+            ));
+        }
+        for block in &retired.blocks {
             rows.push(format!(
                 "  {update} {}#{}  {}",
-                ascii(&block.path)?,
-                ascii(&block.id)?,
+                measurable(&block.path)?,
+                measurable(&block.id)?,
                 td.retired_plugin_block_row(&block.id)
             ));
         }
-        let title = td.retired_plugins_title(&rows.len().to_string());
-        note(&mut clack, &lines(rows), &title)?;
+        for reference in &retired.references {
+            let mark = if reference.script_missing {
+                fail
+            } else {
+                update
+            };
+            rows.push(format!(
+                "  {mark} {}  {}",
+                measurable(&reference.source)?,
+                td.retired_plugin_reference_row(&reference.script, reference.script_missing)
+            ));
+        }
+        if !rows.is_empty() {
+            let title = td.retired_plugins_title(&rows.len().to_string());
+            note(&mut clack, &lines(rows), &title)?;
+        }
     }
 
     if !report.markers.is_empty() {
         let mut rows = Vec::new();
         for marker in &report.markers {
             let version = match marker.version.as_deref() {
-                Some(v) => format!(" v{}", ascii(v)?),
+                Some(v) => format!(" v{}", measurable(v)?),
                 None => format!(" {}", td.no_version()),
             };
             let source = match marker.source.as_deref() {
-                Some(s) => ascii(s)?.to_owned(),
+                Some(s) => measurable(s)?.to_owned(),
                 None => td.unknown_source().to_owned(),
             };
             rows.push(format!(
                 "  {bullet} {}  \u{2190}  {source}{version}",
-                ascii(&marker.id)?
+                measurable(&marker.id)?
             ));
         }
         note(
@@ -834,7 +845,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             for id in &excluded.excluded {
                 rows.push(format!(
                     "  {bullet} {}  {}",
-                    ascii(id)?,
+                    measurable(id)?,
                     td.excluded_block_row()
                 ));
             }
@@ -903,13 +914,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         let rows = verdict
             .missing_preset_files
             .iter()
-            .map(|f| {
-                format!(
-                    "  {fail} {}  {}",
-                    f.id,
-                    td.missing_preset_file_row(&f.rel_path)
-                )
-            })
+            .map(|f| format!("  {fail} {}  {}", f.id, td.missing_preset_file_row(&f.path)))
             .collect();
         clack.log(
             Symbol::Warn,
@@ -978,8 +983,24 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         );
     }
 
-    // `corruptedSettings` is always empty here: `compute_health_verdict` delegates on a
-    // `settings.json` it cannot read or parse.
+    if !verdict.corrupted_settings.is_empty() {
+        let rows = verdict
+            .corrupted_settings
+            .iter()
+            .map(|c| {
+                format!(
+                    "  {fail} {}  {}",
+                    c.path,
+                    td.corrupted_settings_row(&c.error)
+                )
+            })
+            .collect();
+        clack.log(
+            Symbol::Error,
+            &td.corrupted_settings(&verdict.corrupted_settings.len().to_string(), &lines(rows)),
+        );
+    }
+
     if !verdict.missing_invariants.is_empty() {
         let rows = verdict
             .missing_invariants
@@ -1110,15 +1131,18 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     for (symbol, message) in coherence_logs(&report.machine, td)? {
         clack.log(symbol, &message);
     }
-    // The tgrep and codegraph reports are empty here (their scans delegate above), so the
-    // missing tools and the available providers are what can raise the hint.
     let missing_ids: Vec<&str> = report
         .machine
         .missing_tools
         .iter()
         .map(|t| t.plugin_id.as_str())
         .collect();
-    if needs_external_provider_setup_hint(&missing_ids, &report.available_providers, false, false) {
+    if needs_external_provider_setup_hint(
+        &missing_ids,
+        &report.available_providers,
+        report.machine.tgrep_stale.is_some(),
+        report.machine.codegraph_drift.is_some(),
+    ) {
         clack.log(
             Symbol::Info,
             &td.external_provider_setup_hint(SETUP_RECIPE_URL),
@@ -1203,13 +1227,19 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             });
         let current = order.current.join(", ");
         let expected = order.expected.join(", ");
+        // The workspace's own file is named first, so the warning points at the right one.
+        let wher = order
+            .workspace_path
+            .as_ref()
+            .map_or_else(String::new, |path| format!("{path}/CLAUDE.md\n"));
         clack.log(
             Symbol::Warn,
-            &if order.interleaved {
-                td.order_interleaved(&current, &expected, &spotlight)
-            } else {
-                td.order_reorderable(&current, &expected, &spotlight)
-            },
+            &(wher
+                + &if order.interleaved {
+                    td.order_interleaved(&current, &expected, &spotlight)
+                } else {
+                    td.order_reorderable(&current, &expected, &spotlight)
+                }),
         );
     }
 
@@ -1233,6 +1263,14 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     .collect();
     note(&mut clack, &steps.join("\n"), td.next_steps_title())?;
 
+    // Spec 0007 M5: Codex health. A malformed block and an untrusted project flip `ok`.
+    if let Some(codex) = &verdict.codex_health {
+        let rows = codex_rows(codex, td, fail, update)?;
+        if !rows.is_empty() {
+            note(&mut clack, &lines(rows), "Codex")?;
+        }
+    }
+
     // Spec 0048 D4/D10: advisory Pi runtime findings; never flips `ok` or `--strict`.
     if let Some(pi) = &report.pi_health {
         let rows = pi_rows(pi, td, update)?;
@@ -1244,7 +1282,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if let Some(stale) = &report.stale_global_cli {
         clack.log(
             Symbol::Warn,
-            &td.global_cli_stale(ascii(&stale.global)?, ascii(&stale.current)?),
+            &td.global_cli_stale(measurable(&stale.global)?, measurable(&stale.current)?),
         );
     }
     if !report.js_launchers.is_empty() {
@@ -1284,7 +1322,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         if let Some(dir) = &hygiene.specs_ignored {
             rows.push(format!(
                 "  {update} {}",
-                td.git_hygiene_specs_ignored(ascii(dir)?)
+                td.git_hygiene_specs_ignored(measurable(dir)?)
             ));
         }
         for path in &hygiene.ephemeral_not_ignored {
@@ -1355,9 +1393,9 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}",
                 td.workspace_drift_default_row(
-                    ascii(&d.key)?,
-                    ascii(&d.local)?,
-                    ascii(&d.expected)?
+                    measurable(&d.key)?,
+                    measurable(&d.local)?,
+                    measurable(&d.expected)?
                 )
             ));
         }
@@ -1365,9 +1403,9 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             rows.push(format!(
                 "  {update} {}",
                 td.workspace_drift_sibling_row(
-                    ascii(&d.key)?,
-                    ascii(&d.local)?,
-                    ascii(&d.expected)?,
+                    measurable(&d.key)?,
+                    measurable(&d.local)?,
+                    measurable(&d.expected)?,
                     d.agree,
                     d.total
                 )
@@ -1377,7 +1415,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         note(
             &mut clack,
             &lines(rows),
-            &td.workspace_drift_title(ascii(&drift.workspace)?, drift.siblings_read),
+            &td.workspace_drift_title(measurable(&drift.workspace)?, drift.siblings_read),
         )?;
     }
     if !report.stale_harness.is_empty() {
@@ -1385,20 +1423,31 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
         for h in &report.stale_harness {
             rows.push(format!(
                 "  {update} {}\n      {}",
-                td.stale_harness_row(ascii(&h.path)?, h.files, ascii_opt(h.frozen_at.as_deref())?),
-                td.stale_harness_undeclared()
+                td.stale_harness_row(
+                    measurable(&h.path)?,
+                    h.files,
+                    measurable_opt(h.frozen_at.as_deref())?
+                ),
+                td.stale_harness_explanation(h.reason, &h.path)
             ));
         }
         note(&mut clack, &lines(rows), td.stale_harness_title())?;
     }
 
-    // `workspaceFullHarness` is always empty here (it delegates in `gather`).
+    // Spec 0043 R11: informative, it does not change the verdict.
+    if report.workspace_full_harness.is_some() {
+        note(
+            &mut clack,
+            &format!("  {bullet} {}", td.workspace_full_note()),
+            td.workspace_full_title(),
+        )?;
+    }
     if !report.flat_skills.is_empty() {
         let mut rows = Vec::new();
         for f in &report.flat_skills {
             rows.push(format!(
                 "  {update} {}",
-                td.flat_skills_row(ascii(&f.path)?, ascii(&f.suggested)?)
+                td.flat_skills_row(measurable(&f.path)?, measurable(&f.suggested)?)
             ));
         }
         rows.push(format!("  {bullet} {}", td.flat_skills_hint()));
@@ -1407,7 +1456,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if !report.foreign_indexes.is_empty() {
         let mut rows = Vec::new();
         for idx in &report.foreign_indexes {
-            let frozen = match ascii_opt(idx.frozen_at.as_deref())? {
+            let frozen = match measurable_opt(idx.frozen_at.as_deref())? {
                 None => String::new(),
                 Some(date) => format!(" ({})", td.foreign_skill_index_frozen(date)),
             };
@@ -1425,8 +1474,8 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
             &format!(
                 "  {update} {}",
                 td.permission_mode_unsupported(
-                    ascii(&conflict.mode)?,
-                    ascii(&conflict.path)?,
+                    measurable(&conflict.mode)?,
+                    measurable(&conflict.path)?,
                     &conflict.missing.join(", ")
                 )
             ),
@@ -1470,7 +1519,7 @@ fn doctor(cwd: &str, strict: bool, process_cwd: &Path) -> Option<Output> {
     if let Some(settings) = &report.claude_settings {
         clack.log(
             Symbol::Warn,
-            &global_layer_message(&report.global_leftovers, ascii(settings)?, td)?,
+            &global_layer_message(&report.global_leftovers, measurable(settings)?, td)?,
         );
     }
 
@@ -1502,9 +1551,9 @@ fn foreign_harness_lines(
             ForeignAssetType::Skill => td.foreign_harness_skill_word(),
         };
         let (name, foreign, navori) = (
-            ascii(&c.name)?,
-            ascii(&c.foreign_path)?,
-            ascii(&c.navori_path)?,
+            measurable(&c.name)?,
+            measurable(&c.foreign_path)?,
+            measurable(&c.navori_path)?,
         );
         let row = match c.winner {
             ConflictWinner::Undecided => td.foreign_harness_undecided(what, name, navori, foreign),
@@ -1522,20 +1571,20 @@ fn foreign_harness_lines(
             if c.adoptable {
                 td.foreign_harness_adopt_hint(foreign)
             } else {
-                td.foreign_harness_ack_hint(ascii(&c.id)?)
+                td.foreign_harness_ack_hint(measurable(&c.id)?)
             }
         ));
     }
     for p in &report.permissions {
         out.push(format!(
             "  {update} {}",
-            td.foreign_harness_permission(ascii(&p.rule)?, ascii(&p.path)?)
+            td.foreign_harness_permission(measurable(&p.rule)?, measurable(&p.path)?)
         ));
     }
     for id in &report.stale_acknowledged {
         out.push(format!(
             "  {update} {}",
-            td.foreign_harness_stale_ack(ascii(id)?)
+            td.foreign_harness_stale_ack(measurable(id)?)
         ));
     }
     Some(out)
@@ -1552,7 +1601,7 @@ fn global_layer_message(
         leftovers
             .iter()
             .find(|l| l.kind == kind)
-            .map(|l| ascii(&l.path))
+            .map(|l| measurable(&l.path))
             .map_or(Some(None), |p| p.map(Some))
     };
     let plist = by(GlobalLeftoverKind::LaunchAgent)?;
@@ -1576,7 +1625,7 @@ fn global_layer_message(
     }
     let mut rows = Vec::new();
     for l in leftovers {
-        rows.push(td.global_layer_leftover_row(l.kind.as_str(), ascii(&l.path)?));
+        rows.push(td.global_layer_leftover_row(l.kind.as_str(), measurable(&l.path)?));
     }
     rows.extend(steps);
     Some(td.global_layer_leftovers(&rows))
@@ -1741,6 +1790,9 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
             .mcp
             .iter()
             .map(|issue| match issue {
+                McpCoherenceIssue::Unparseable { plugin_id, detail } => {
+                    row(FAIL, plugin_id, &td.mcp_coherence_unparseable(detail))
+                }
                 McpCoherenceIssue::MissingEntry { plugin_id } => {
                     row(FAIL, plugin_id, td.mcp_coherence_missing_entry())
                 }
@@ -1793,6 +1845,18 @@ fn coherence_logs(m: &Machine, td: Doctor) -> Option<Logs> {
         let command = audit_root_repair_command(open.root.to_str()?);
         out.push((Symbol::Warn, td.audit_root_open(&rows, &command)));
     }
+    if let Some(stale) = &m.tgrep_stale {
+        out.push((
+            Symbol::Warn,
+            td.tgrep_index_stale(&stale.age, &stale.root_path),
+        ));
+    }
+    if let Some(drift) = &m.codegraph_drift {
+        out.push((
+            Symbol::Warn,
+            td.codegraph_index_drift(&drift.built_with_version, &drift.current_version),
+        ));
+    }
     Some(out)
 }
 
@@ -1809,6 +1873,19 @@ const MAX_ARTIFACT_ROWS: usize = 10;
 
 /// The quality gate, empty user sections, triggerless skills and interpolation leftovers
 /// (`doctor.ts` 990-1049).
+/// The note for a v1 master-plan stage that has no plan file (or whose registry cannot be read).
+/// The v1 commands that used to manage it are retired; `migrate` is the way out.
+const fn master_migrate_note(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Hay una etapa v1 del plan maestro sin PLAN.md (o su registro _master/index.json no se puede leer): corre `navori master migrate` para ver cómo pasa al plan v2."
+        }
+        Lang::En => {
+            "A v1 master-plan stage has no PLAN.md (or its _master/index.json registry cannot be read): run `navori master migrate` to see how it moves to the v2 plan."
+        }
+    }
+}
+
 fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
     let mut out: Logs = Vec::new();
     if !m.gate.is_empty() {
@@ -1847,6 +1924,9 @@ fn readiness_logs(m: &Machine, td: Doctor) -> Logs {
             Symbol::Warn,
             td.obsolete_publisher_keys(&m.obsolete_publisher_keys.join(", ")),
         ));
+    }
+    if m.master_migrate {
+        out.push((Symbol::Warn, master_migrate_note(td.0).to_owned()));
     }
     if let Some(coverage) = &m.critical_coverage {
         let top = coverage
@@ -1974,6 +2054,37 @@ fn host_logs(m: &Machine, td: Doctor) -> Option<Logs> {
     if let Some(pending) = m.render_pending.filter(|p| *p > 0) {
         out.push((Symbol::Warn, td.render_pending(&pending.to_string())));
     }
+    if let Some(wiring) = &m.codegraph_wiring {
+        let findings = codegraph_wiring_findings(wiring);
+        if !findings.is_empty() {
+            let rows: Vec<String> = findings
+                .iter()
+                .map(|finding| {
+                    let why = match finding {
+                        CodegraphWiringFinding::Index(state) => {
+                            td.codegraph_index_row(&state.label())
+                        }
+                        CodegraphWiringFinding::NoGrant => td.codegraph_no_grant_row().to_owned(),
+                        CodegraphWiringFinding::UngrantedAgents(agents) => {
+                            td.codegraph_ungranted_row(&agents.join(", "))
+                        }
+                        CodegraphWiringFinding::ProjectPathRuleMissing => {
+                            td.codegraph_project_path_rule_row().to_owned()
+                        }
+                    };
+                    row(UPDATE, "codegraph", &why)
+                })
+                .collect();
+            out.push((
+                Symbol::Warn,
+                td.codegraph_wiring(&rows.len().to_string(), &lines(rows)),
+            ));
+        }
+        out.push((
+            Symbol::Info,
+            td.codegraph_default_policy("docs/research/codegraph-costo-neto.md"),
+        ));
+    }
     if let Some(nested) = &m.nested_worktrees {
         let rows: Vec<String> = nested
             .worktrees
@@ -2048,7 +2159,7 @@ fn workspace_link_warning(issue: &WorkspaceLinkIssue, td: Doctor) -> String {
 fn native_hook_text(f: &NativeHookFinding, td: Doctor) -> Option<String> {
     let path = |p: &Option<String>| -> Option<Option<String>> {
         match p {
-            Some(p) => ascii(p).map(|p| Some(p.to_owned())),
+            Some(p) => measurable(p).map(|p| Some(p.to_owned())),
             None => Some(None),
         }
     };
@@ -2065,20 +2176,23 @@ fn native_hook_text(f: &NativeHookFinding, td: Doctor) -> Option<String> {
         FindingCode::GateDeclaredMissing { state, git_version } => td.native_hooks_gate_missing(
             state.manager.map(|m| m.as_str()),
             state.absence.map(|a| a.as_str()),
-            ascii_opt(git_version.as_deref())?,
+            measurable_opt(git_version.as_deref())?,
         ),
         FindingCode::PluginDeclaredMissing {
             plugin,
             git_version,
-        } => td.native_hooks_plugin_missing(ascii(plugin)?, ascii_opt(git_version.as_deref())?),
+        } => td.native_hooks_plugin_missing(
+            measurable(plugin)?,
+            measurable_opt(git_version.as_deref())?,
+        ),
         FindingCode::PluginOnlyGuarantee(plugin) => {
-            td.native_hooks_plugin_only_guarantee(ascii(plugin)?)
+            td.native_hooks_plugin_only_guarantee(measurable(plugin)?)
         }
         FindingCode::Duplicate(state) => td.native_hooks_duplicate(
             state.manager.map(|m| m.as_str()),
             path(&state.path)?.as_deref(),
         ),
-        FindingCode::WorktreeMissing(path) => td.native_hooks_worktree_missing(ascii(path)?),
+        FindingCode::WorktreeMissing(path) => td.native_hooks_worktree_missing(measurable(path)?),
     })
 }
 
@@ -2107,7 +2221,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
         let ids = r
             .mcp_servers
             .iter()
-            .map(|s| ascii(&s.id))
+            .map(|s| measurable(&s.id))
             .collect::<Option<Vec<_>>>()?
             .join(", ");
         out.push(format!(
@@ -2118,7 +2232,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             .mcp_servers
             .iter()
             .filter(|s| s.always_load)
-            .map(|s| ascii(&s.id))
+            .map(|s| measurable(&s.id))
             .collect::<Option<_>>()?;
         if !always.is_empty() {
             out.push(format!(
@@ -2132,7 +2246,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             .blocks
             .iter()
             .filter(|b| b.kind == BlockKind::Unbudgeted)
-            .map(|b| ascii(&b.id))
+            .map(|b| measurable(&b.id))
             .collect::<Option<Vec<_>>>()?
             .join(", ");
         out.push(format!(
@@ -2158,7 +2272,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
             out.push(format!(
                 "  {update} {}",
                 td.doc_budget_context_pointer(
-                    ascii(&f.file.path)?,
+                    measurable(&f.file.path)?,
                     &n(f.ctx_chars_before),
                     &n(r.context_delivery_budget),
                 )
@@ -2228,7 +2342,7 @@ fn doc_budget_lines(r: &DocBudgetReport, td: Doctor) -> Option<Vec<String>> {
         out.push(format!(
             "  {update} {}",
             td.doc_budget_over_block(
-                ascii(&block.id)?,
+                measurable(&block.id)?,
                 &n(block.words),
                 &n(block.ceiling.unwrap_or(0)),
                 lever,
@@ -2247,7 +2361,7 @@ fn distribution_lines(r: &DistributionReport, td: Doctor) -> Option<Vec<String>>
             .uncommitted
             .iter()
             .take(MAX_DISTRIBUTION_SAMPLE)
-            .map(|p| ascii(p))
+            .map(|p| measurable(p))
             .collect::<Option<_>>()?;
         let rest = r.uncommitted.len() - shown.len();
         let sample = if rest > 0 {
@@ -2263,19 +2377,22 @@ fn distribution_lines(r: &DistributionReport, td: Doctor) -> Option<Vec<String>>
     if let Some(unpushed) = &r.unpushed {
         out.push(format!(
             "  {update} {}",
-            td.distribution_unpushed(&unpushed.commits.to_string(), ascii(&unpushed.upstream)?)
+            td.distribution_unpushed(
+                &unpushed.commits.to_string(),
+                measurable(&unpushed.upstream)?
+            )
         ));
     }
     if let Some(base) = &r.base {
-        let base_ref = ascii(&base.base_ref)?;
+        let base_ref = measurable(&base.base_ref)?;
         if base.files > 0 {
             out.push(format!(
                 "  {update} {}",
                 td.distribution_vs_base(
                     base_ref,
                     &base.files.to_string(),
-                    ascii(base.local_version.as_deref().unwrap_or("?"))?,
-                    ascii(base.base_version.as_deref().unwrap_or("?"))?,
+                    measurable(base.local_version.as_deref().unwrap_or("?"))?,
+                    measurable(base.base_version.as_deref().unwrap_or("?"))?,
                 )
             ));
         }
@@ -2317,48 +2434,11 @@ fn drift_row(d: &DriftReport, td: Doctor, update: &str) -> String {
 mod tests {
     use super::*;
 
-    // Covers: R76
+    // Divergence: master-v1-registry-doctor-note
     #[test]
-    fn the_js_launcher_note_survives_a_delegated_doctor() {
-        use std::os::unix::fs::PermissionsExt as _;
-        let dir =
-            std::env::temp_dir().join(format!("navori-doctor-launcher-{}", std::process::id()));
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).ok();
-        let launcher = bin.join("navori-rust");
-        std::fs::write(
-            &launcher,
-            "#!/usr/bin/env node\nrequire(\"../lib/launcher.js\").launch(\"navori-rust\", \"/p\");\n",
-        )
-        .ok();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).ok();
-        let project = dir.join("project");
-        std::fs::create_dir_all(&project).ok();
-        let cwd = project.to_str().unwrap_or_default();
-        let env = |path: &Path| vec![(OsString::from("PATH"), path.as_os_str().to_owned())];
-
-        // No config: Spanish, as the TS.
-        let es = js_launcher_note_before_delegating(cwd, &env(&bin), &dir);
-        assert!(
-            es.starts_with("│\n▲  'navori-rust' en el PATH es el lanzador de Node del paquete")
-        );
-        // The config's language.
-        std::fs::write(
-            project.join("navori.config.json"),
-            r#"{"name":"p","engines":["claude","pi"],"preset":"custom","language":"en"}"#,
-        )
-        .ok();
-        let en = js_launcher_note_before_delegating(cwd, &env(&bin), &dir);
-        assert!(
-            en.contains("'navori-rust' on PATH is the package's Node launcher"),
-            "{en}"
-        );
-        // Nothing when no bin on PATH is the launcher.
-        assert_eq!(
-            js_launcher_note_before_delegating(cwd, &env(&project), &dir),
-            ""
-        );
-        std::fs::remove_dir_all(&dir).ok();
+    fn the_v1_master_stage_note_points_to_migrate_in_both_languages() {
+        assert!(master_migrate_note(Lang::Es).contains("navori master migrate"));
+        assert!(master_migrate_note(Lang::En).contains("navori master migrate"));
     }
 
     fn drift(kind: DriftKind) -> DriftReport {
@@ -2392,9 +2472,42 @@ mod tests {
 
     // Covers: R73
     #[test]
-    fn user_derived_note_text_must_be_ascii() {
-        assert_eq!(ascii("plain"), Some("plain"));
-        assert_eq!(ascii("ni\u{f1}o"), None);
+    fn user_derived_note_text_must_be_measurable() {
+        assert_eq!(measurable("plain"), Some("plain"));
+        assert_eq!(measurable("A\u{f1}o-caf\u{e9}"), Some("A\u{f1}o-caf\u{e9}"));
+        assert_eq!(measurable("\u{1f680}"), None);
+        assert_eq!(measurable("\u{4e2d}"), None);
+        assert_eq!(measurable("e\u{301}"), None);
+        assert_eq!(measurable_opt(Some("\u{4e2d}")), None);
+        assert_eq!(measurable_opt(None), Some(None));
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_non_ascii_value_pads_by_columns_not_bytes() {
+        let mut clack = crate::clack::Clack {
+            out: crate::native_io::Output::default(),
+        };
+        let value = "Ni\u{f1}o-caf\u{e9}";
+        assert!(value.len() > value.chars().count());
+        assert!(
+            clack
+                .note(&format!("  {value}\n  plain-ascii"), "t")
+                .is_some()
+        );
+        let rows: Vec<usize> = clack
+            .out
+            .stdout
+            .lines()
+            .filter(|l| {
+                l.chars().count() > 1 && l.starts_with('\u{2502}') && l.ends_with('\u{2502}')
+            })
+            .map(|l| l.chars().count())
+            .collect();
+        assert!(
+            rows.len() >= 2 && rows.windows(2).all(|w| w[0] == w[1]),
+            "{rows:?}"
+        );
     }
 
     // Covers: R73
@@ -2434,12 +2547,94 @@ mod tests {
             pi_rows(&clean, Doctor(Lang::En), "\u{21e1}"),
             Some(Vec::new())
         );
-        // Text a note cannot carry unchanged delegates.
+        // Narrow non-ASCII text is carried; text clack cannot measure delegates.
         let accented = PiHealth {
             foreign_extensions: vec!["npm:\u{f1}".to_owned()],
+            ..clean.clone()
+        };
+        assert!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}").is_some());
+        let wide = PiHealth {
+            foreign_extensions: vec!["npm:\u{1f680}".to_owned()],
             ..clean
         };
-        assert_eq!(pi_rows(&accented, Doctor(Lang::En), "\u{21e1}"), None);
+        assert_eq!(pi_rows(&wide, Doctor(Lang::En), "\u{21e1}"), None);
+    }
+
+    // Covers: R73
+    #[test]
+    fn the_codex_note_rows_follow_the_ts_order_and_the_untrusted_project_preempts_the_count() {
+        use navori_core::diagnose::codex_health::{StaleCodexModel, VersionFinding, WorktreeHook};
+        use navori_core::render::codex_trust::{CodexTrustState, HookTrust};
+        let hook = |status| HookTrust {
+            script: "guard".to_owned(),
+            event: "PreToolUse".to_owned(),
+            matcher: None,
+            key: "k".to_owned(),
+            expected_hash: "h".to_owned(),
+            status,
+        };
+        let mut health = CodexHealth {
+            config_malformed: true,
+            hooks_not_executable: vec![".codex/hooks/a.sh".to_owned()],
+            version_warning: Some(VersionFinding {
+                found: "0.100.0".to_owned(),
+                against: "0.162.1".to_owned(),
+            }),
+            version_unverified: Some(VersionFinding {
+                found: "1.0.0".to_owned(),
+                against: "0.160.0".to_owned(),
+            }),
+            trust: CodexTrustState {
+                project_trusted: false,
+                hooks: vec![hook(TrustStatus::Untrusted), hook(TrustStatus::Trusted)],
+            },
+            trust_read_error: None,
+            worktree_scan_error: None,
+            worktree_hooks_unapproved: vec![WorktreeHook {
+                hook: "guard".to_owned(),
+                path: "/w/other".to_owned(),
+            }],
+            guard_not_versioned: vec![
+                ".codex/hooks/a.sh".to_owned(),
+                ".codex/hooks/b.sh".to_owned(),
+            ],
+            stale_models: vec![StaleCodexModel {
+                agent: "implementer".to_owned(),
+                rendered: "gpt-6-luna".to_owned(),
+                current: "gpt-6.1-luna".to_owned(),
+            }],
+        };
+        let (fail, update) = ("\u{2717}", "\u{21e1}");
+        let en = codex_rows(&health, Doctor(Lang::En), fail, update).unwrap_or_default();
+        assert_eq!(en.len(), 8);
+        assert!(en[0].starts_with("  \u{2717} .codex/config.toml: unbalanced managed block"));
+        assert!(en[1].starts_with("  \u{21e1} .codex/hooks/a.sh missing executable bit"));
+        assert_eq!(en[2], "  \u{21e1} codex 0.100.0 < 0.162.1 required");
+        assert!(en[3].contains("codex 1.0.0 > 0.160.0 (last verified version)"));
+        assert!(en[4].contains("hook 'guard' unapproved in worktree /w/other"));
+        // An untrusted project is the error; the unapproved count is not shown beside it.
+        assert!(en[5].starts_with("  \u{2717} This project isn't trusted for Codex"));
+        assert!(en[6].contains(".codex/hooks/a.sh, .codex/hooks/b.sh not versioned in git"));
+        assert!(en[7].contains("agent 'implementer' renders model gpt-6-luna"));
+        // Trusted project: the unapproved hooks are counted; an unreadable trust state wins.
+        health.trust.project_trusted = true;
+        let counted = codex_rows(&health, Doctor(Lang::Es), fail, update).unwrap_or_default();
+        assert_eq!(
+            counted[5],
+            "  \u{21e1} 1 hook(s) de Codex sin aprobar \u{2014} corre 'navori codex trust'"
+        );
+        health.trust_read_error = Some("CODEX_HOME must be an absolute path (got 'x').".to_owned());
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        // A failed worktree scan prints a row the text port lacks: the TS answers.
+        health.trust_read_error = None;
+        health.worktree_scan_error = Some("Command failed: git worktree list".to_owned());
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
+        health.worktree_scan_error = None;
+        // Narrow non-ASCII text is carried; text clack cannot measure delegates.
+        health.worktree_hooks_unapproved[0].path = "/w/\u{f1}".to_owned();
+        assert!(codex_rows(&health, Doctor(Lang::En), fail, update).is_some());
+        health.worktree_hooks_unapproved[0].path = "/w/\u{1f680}".to_owned();
+        assert_eq!(codex_rows(&health, Doctor(Lang::En), fail, update), None);
     }
 
     // Covers: R73
@@ -2507,10 +2702,10 @@ mod tests {
     #[test]
     fn argv_shapes_citty_could_read_differently_delegate() {
         let args = |list: &[&str]| -> Vec<OsString> { list.iter().map(OsString::from).collect() };
-        assert!(run_args(&args(&["doctor", "--json"])).is_none());
-        assert!(run_args(&args(&["doctor", "extra"])).is_none());
-        assert!(run_args(&args(&["doctor", "--", "x"])).is_none());
-        assert!(run_args(&args(&["doctor", "--cwd"])).is_none());
+        assert!(run_args(&args(&["doctor", "--json", "extra"])).is_err());
+        assert!(run_args(&args(&["doctor", "extra"])).is_err());
+        assert!(run_args(&args(&["doctor", "--", "x"])).is_err());
+        assert!(run_args(&args(&["doctor", "--cwd"])).is_err());
     }
 
     fn machine() -> Machine {
@@ -2522,11 +2717,14 @@ mod tests {
             capability_gaps: Vec::new(),
             mcp: Vec::new(),
             optional_tools: Vec::new(),
+            tgrep_stale: None,
+            codegraph_drift: None,
             audit_root: None,
             gate: Vec::new(),
             gate_repeated: Vec::new(),
             heavy_fast: Vec::new(),
             obsolete_publisher_keys: Vec::new(),
+            master_migrate: false,
             critical_coverage: None,
             empty_sections: Vec::new(),
             triggerless: Vec::new(),
@@ -2535,11 +2733,29 @@ mod tests {
             progress_size: None,
             global_claude_md: None,
             render_pending: None,
+            codegraph_wiring: None,
             nested_worktrees: None,
             monorepo: None,
             workspace_link: None,
             dead_repos: Vec::new(),
             probe_extension: None,
+        }
+    }
+
+    // Covers: R73
+    #[test]
+    fn a_pending_v1_stage_adds_one_migrate_note_in_both_languages() {
+        let mut m = machine();
+        assert!(readiness_logs(&m, Doctor(Lang::En)).is_empty());
+        m.master_migrate = true;
+        for (lang, said) in [(Lang::En, "has no PLAN.md"), (Lang::Es, "sin PLAN.md")] {
+            let notes = readiness_logs(&m, Doctor(lang));
+            assert_eq!(notes.len(), 1);
+            assert!(
+                notes[0].1.contains("navori master migrate") && notes[0].1.contains(said),
+                "{}",
+                notes[0].1
+            );
         }
     }
 

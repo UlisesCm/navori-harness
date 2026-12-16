@@ -8,6 +8,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -15,7 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { computeManagedHash } from "../lib/render/marker.ts";
+import { createHash } from "node:crypto";
 
 /**
  * Spec 0057 R8-R10 / D5 - the differential oracle (`scripts/js/rust-oracle.mjs`). The real
@@ -69,6 +70,24 @@ interface Oracle {
     ctx: { tsVersion: string; rustVersion: string; tsCli: string; selfCheck?: boolean },
     where: { stream: "stdout" | "stderr" | "file"; mask: string[] },
   ) => string;
+  compareOutcomes: (
+    ts: {
+      status: number | null;
+      signal: string | null;
+      stdout: Buffer;
+      stderr: Buffer;
+      trees: Record<string, never>;
+    },
+    rust: {
+      status: number | null;
+      signal: string | null;
+      stdout: Buffer;
+      stderr: Buffer;
+      trees: Record<string, never>;
+    },
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string },
+    mask?: string[],
+  ) => Difference[];
   loadCases: () => OracleCase[];
   copyFixture: (from: string, to: string) => void;
   applyFixtureManifest: (fixtureDir: string, work: string, now: number) => void;
@@ -79,6 +98,8 @@ interface Oracle {
     skip?: (rel: string, type: "file" | "dir" | "symlink") => boolean,
   ) => Map<string, unknown>;
   dropEmptyCodexDir: (home: Map<string, unknown>) => Map<string, unknown>;
+  skipHomeNoise: (rel: string) => boolean;
+  dropEmptyHomeDirs: (home: Map<string, unknown>) => Map<string, unknown>;
   antiRollbackCases: (cliVersion: string) => OracleCase[];
   ANTI_ROLLBACK_LEVELS: string[];
   ANTI_ROLLBACK_OPS: string[];
@@ -102,6 +123,16 @@ interface Oracle {
       base: string;
     },
   ) => { id: string; exit: number | null; differences: Difference[] };
+  isSmallRun: (argv: string[], cases?: OracleCase[]) => boolean;
+  SMALL_RUN_CASES: number;
+  withWorktreeLock: <T>(
+    fn: () => Promise<T> | T,
+    opts?: { file?: string; cwd?: string; env?: NodeJS.ProcessEnv; wait?: () => Promise<void> },
+  ) => Promise<T>;
+  runCases: (
+    cases: OracleCase[],
+    opts: { ts: Runner; rust: Runner; tsCli: string; tmpRoot?: string },
+  ) => Array<{ id: string; exit: number | null; differences: Difference[] }>;
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -128,6 +159,100 @@ function stub(dir: string, name: string, body: string): Runner {
   return { cmd: path, args: [], version: "1.0.0" };
 }
 
+/** The 8-hex managed-block hash of a body: sha1 over CRLF-normalised text without trailing whitespace. */
+function computeManagedHash(body: string): string {
+  return createHash("sha1")
+    .update(body.replace(/\r\n?/g, "\n").replace(/\s+$/, ""), "utf-8")
+    .digest("hex")
+    .slice(0, 8);
+}
+
+describe("rust oracle: small runs skip the heavy lock (#2019)", () => {
+  const cases = Array.from({ length: 12 }, (_, n) => ({
+    id: `area:case-${n}`,
+    fixture: "f",
+    args: [],
+  }));
+
+  it("is small only with --only selecting 1 to SMALL_RUN_CASES cases", () => {
+    expect(oracle.SMALL_RUN_CASES).toBe(10);
+    expect(oracle.isSmallRun(["--only", "case-1,case-2"], cases)).toBe(true);
+    // case-1 also matches case-10 and case-11: three cases.
+    expect(oracle.isSmallRun(["--only", "case-1"], cases)).toBe(true);
+    expect(oracle.isSmallRun([], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "area:"], cases)).toBe(false);
+    expect(oracle.isSmallRun(["--only", "nothing"], cases)).toBe(false);
+  });
+
+  // Two runs of one worktree share target/frozen-ts and the cargo target: the worktree lock keeps
+  // them one at a time even without the machine-wide lock; other worktrees never wait on it.
+  const tick = (): Promise<void> => new Promise((done) => setImmediate(done));
+
+  it("runs two concurrent runs of one worktree one after the other", async () => {
+    const file = join(tmp(), "navori-oracle.lock");
+    const order: string[] = [];
+    let finishFirst = (): void => {};
+    let waits = 0;
+    const first = oracle.withWorktreeLock(
+      async () => {
+        order.push("first:start");
+        await new Promise<void>((done) => (finishFirst = done));
+        order.push("first:end");
+      },
+      { file, cwd: root, env: {} },
+    );
+    await tick();
+    const second = oracle.withWorktreeLock(
+      () => {
+        order.push("second");
+      },
+      {
+        file,
+        cwd: root,
+        env: {},
+        wait: () => {
+          waits += 1;
+          if (waits === 1) finishFirst();
+          return tick();
+        },
+      },
+    );
+    await Promise.all([first, second]);
+    expect(order).toEqual(["first:start", "first:end", "second"]);
+    expect(waits).toBeGreaterThan(0);
+  });
+
+  it("lets runs of different worktrees hold their locks at the same time", async () => {
+    const order: string[] = [];
+    let finishFirst = (): void => {};
+    const first = oracle.withWorktreeLock(
+      async () => {
+        order.push("a:start");
+        await new Promise<void>((done) => (finishFirst = done));
+        order.push("a:end");
+      },
+      { file: join(tmp(), "navori-oracle.lock"), cwd: root, env: {} },
+    );
+    await tick();
+    await oracle.withWorktreeLock(
+      () => {
+        order.push("b");
+      },
+      {
+        file: join(tmp(), "navori-oracle.lock"),
+        cwd: root,
+        env: {},
+        wait: () => {
+          throw new Error("must not wait");
+        },
+      },
+    );
+    finishFirst();
+    await first;
+    expect(order).toEqual(["a:start", "b", "a:end"]);
+  });
+});
+
 describe("rust oracle", () => {
   const homeSnapshot = (home: string): string[] =>
     [
@@ -146,6 +271,27 @@ describe("rust oracle", () => {
     mkdirSync(join(home, ".codex", "tmp"), { recursive: true });
     writeFileSync(join(home, ".codex", "config.toml"), "model = 'x'\n");
     expect(homeSnapshot(home)).toEqual([".codex", ".codex/config.toml"]);
+  });
+
+  it("un HOME con solo el estado de gh no deja .local en el snapshot", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ];
+    expect(keys).toEqual([]);
+  });
+
+  it("un HOME con otro archivo bajo .local/state lo sigue comparando", () => {
+    const home = tmp();
+    mkdirSync(join(home, ".local", "state", "gh"), { recursive: true });
+    writeFileSync(join(home, ".local", "state", "gh", "device-id"), "abc");
+    writeFileSync(join(home, ".local", "state", "navori.log"), "x");
+    const keys = [
+      ...oracle.dropEmptyHomeDirs(oracle.snapshotTree(home, oracle.skipHomeNoise)).keys(),
+    ].sort();
+    expect(keys).toEqual([".local", ".local/state", ".local/state/navori.log"]);
   });
 
   it("una falla de setup es una diferencia de ese caso y el siguiente caso corre", () => {
@@ -173,6 +319,32 @@ describe("rust oracle", () => {
       opts,
     );
     expect(next.differences).toEqual([]);
+  });
+
+  // Covers: #2032
+  it("cada caso corre en un HOME propio: lo que un proceso rezagado escribe no llega al siguiente", () => {
+    const dir = tmp();
+    const tmpRoot = tmp();
+    // The Rust side of the first case leaves a detached process that writes into its HOME after
+    // the case ends; the TS side of the second case is still running when it does. Each case has
+    // its own dir, so the second never sees it (with a shared dir its TS HOME gained the file).
+    const ts = stub(dir, "ts.sh", `[ "$1" = slow ] && sleep 1\nprintf 'out\\n'`);
+    const rust = stub(
+      dir,
+      "rust.sh",
+      `if [ "$1" = leave ]; then (sleep 0.3; printf x > "$HOME/straggler") </dev/null >/dev/null 2>&1 & fi\nprintf 'out\\n'`,
+    );
+    const results = oracle.runCases(
+      [
+        { id: "deja-un-proceso", fixture: "empty", args: ["leave"] },
+        { id: "siguiente", fixture: "empty", args: ["slow"] },
+      ],
+      { ts, rust, tsCli: "/unused/index.js", tmpRoot },
+    );
+    expect(results.map((r) => [r.id, r.differences])).toEqual([
+      ["deja-un-proceso", []],
+      ["siguiente", []],
+    ]);
   });
 
   it("los dos lados ven primero en el PATH el directorio del binario medido, antes del heredado", () => {
@@ -641,6 +813,166 @@ describe("rust oracle", () => {
     expect(oracle.maskSide(other, "rust", ctx, where)).toBe(other);
   });
 
+  describe("máscara config-invalid-detail (texto de un config-invalid de render)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stdout" as const, mask: ["config-invalid-detail"] };
+    const json = (detail: string): string =>
+      `${JSON.stringify({ command: "render", ok: false, reason: "config-invalid", detail })}\n`;
+    const human = (detail: string): string => `┌  navori render\n└  ${detail}\n\n`;
+
+    it("iguala solo el detalle, en JSON y en texto, en los dos lados", () => {
+      const ts = 'Validation failed for /w/navori.config.json\n  - engines: Too small "x"';
+      const rust = "/w/navori.config.json no es una configuración válida de navori.";
+      for (const make of [json, human]) {
+        expect(oracle.maskSide(make(ts), "ts", ctx, where)).toBe(
+          oracle.maskSide(make(rust), "rust", ctx, where),
+        );
+      }
+      expect(oracle.maskSide(human(ts), "ts", ctx, where)).toContain("┌  navori render\n");
+    });
+
+    it("deja a la vista otro reason, otro orden de claves y el stderr", () => {
+      const other = `${JSON.stringify({ command: "render", ok: false, reason: "config-missing", detail: "x" })}\n`;
+      expect(oracle.maskSide(other, "ts", ctx, where)).toBe(other);
+      const swapped = `${JSON.stringify({ command: "render", reason: "config-invalid", ok: false, detail: "x" })}\n`;
+      expect(oracle.maskSide(swapped, "ts", ctx, where)).toBe(swapped);
+      expect(oracle.maskSide(json("x"), "ts", ctx, { ...where, stream: "stderr" })).toBe(json("x"));
+    });
+  });
+
+  describe("máscara node-stack (pila V8 de una excepción no capturada)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stderr" as const, mask: ["node-stack"] };
+    const stack =
+      "Error: Pi resource parent is a symlink: .pi\n    at preparePiEngine (file:///w/dist/index.js:1:2)\n    at async main (file:///w/dist/index.js:3:4)\n\nNode.js v22.1.0\n";
+
+    it("quita solo las líneas `at` y el pie de Node en el lado TS", () => {
+      expect(oracle.maskSide(stack, "ts", ctx, where)).toBe(
+        "Error: Pi resource parent is a symlink: .pi\n",
+      );
+      expect(oracle.maskSide("Error: a\nsecond line\n", "ts", ctx, where)).toBe(
+        "Error: a\nsecond line\n",
+      );
+    });
+
+    it("no toca el lado Rust, ni stdout, y un mensaje distinto sigue siendo diferencia", () => {
+      expect(oracle.maskSide(stack, "rust", ctx, where)).toBe(stack);
+      expect(oracle.maskSide(stack, "ts", ctx, { ...where, stream: "stdout" })).toBe(stack);
+      const out = (
+        text: string,
+      ): { status: number; signal: null; stdout: Buffer; stderr: Buffer; trees: object } => ({
+        status: 1,
+        signal: null,
+        stdout: Buffer.alloc(0),
+        stderr: Buffer.from(text),
+        trees: {},
+      });
+      const same = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: Pi resource parent is a symlink: .pi\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(same).toEqual([]);
+      const other = oracle.compareOutcomes(
+        out(stack) as never,
+        out("Error: another\n") as never,
+        ctx,
+        ["node-stack"],
+      );
+      expect(other.map((d: { kind: string }) => d.kind)).toEqual(["stderr"]);
+    });
+  });
+
+  // Covers: R8
+  describe("máscara parse-error (mensaje de error de parseo JSON)", () => {
+    const ctx = { tsVersion: "0.12.2", rustVersion: "0.13.0-rust.1", tsCli: "/w/dist/index.js" };
+    const where = { stream: "stdout" as const, mask: ["parse-error"] };
+    const settings = (message: string, label = "JSON inválido"): string =>
+      `■  Settings.json corrupto (1) — corre 'navori render --force --apply':\n│    ✗ .claude/settings.json  — ${label}: ${message}\n│\n`;
+    const mcp = (message: string): string =>
+      `■  .mcp.json incoherente (1):\n│    ✗ engram  — .mcp.json no parsea: ${message}\n│\n`;
+    const mask = (
+      text: string,
+      side: "ts" | "rust" = "ts",
+      at: { stream: "stdout" | "stderr" | "file"; mask: string[] } = where,
+    ): string => oracle.maskSide(text, side, ctx, at);
+
+    it("oculta solo el mensaje, en las dos lados y en los dos idiomas", () => {
+      const v8 = "Expected property name or '}' in JSON at position 2 (line 1 column 3)";
+      const serde = "key must be a string at line 1 column 3";
+      for (const label of ["JSON inválido", "invalid JSON"]) {
+        expect(mask(settings(v8, label), "ts")).toBe(mask(settings(serde, label), "rust"));
+        expect(mask(settings(v8, label))).toContain(`${label}: @PARSE-ERROR@\n`);
+      }
+      expect(mask(mcp(v8), "ts")).toBe(mask(mcp(serde), "rust"));
+      expect(mask(mcp(v8).replace("no parsea", "doesn't parse"))).toContain("@PARSE-ERROR@");
+    });
+
+    it("una línea vecina distinta, otra ruta o otra etiqueta siguen siendo diferencia", () => {
+      const a = settings("x");
+      // neighbouring line
+      expect(mask(a.replace("Settings.json corrupto (1)", "Settings.json corrupto (2)"))).not.toBe(
+        mask(a),
+      );
+      expect(mask(a.replace("\n│\n", "\n│ extra\n"))).not.toBe(mask(a));
+      // the row itself: path, symbol, label
+      expect(mask(a.replace(".claude/settings.json", ".claude/settings.local.json"))).not.toBe(
+        mask(a),
+      );
+      expect(mask(a.replace("✗", "✓"))).not.toBe(mask(a));
+      expect(mask(a.replace("JSON inválido", "JSON válido"))).toBe(
+        a.replace("JSON inválido", "JSON válido"),
+      );
+      expect(mask(mcp("x").replace("engram", "engram two"))).toBe(
+        mcp("x").replace("engram", "engram two"),
+      );
+      // a message that spans lines leaves its tail visible
+      expect(mask(settings("first\nsecond"))).toContain("second");
+    });
+
+    it("solo stdout y solo los casos que la piden", () => {
+      const text = settings("x");
+      expect(mask(text, "ts", { stream: "stderr", mask: ["parse-error"] })).toBe(text);
+      expect(mask(text, "rust", { stream: "stderr", mask: ["parse-error"] })).toBe(text);
+      expect(mask(text, "ts", { stream: "stdout", mask: [] })).toBe(text);
+      expect(mask(text, "rust", { stream: "stdout", mask: ["version"] })).toBe(text);
+    });
+
+    it("un código de salida distinto o una línea vecina distinta siguen en rojo en la comparación", () => {
+      const outcome = (stdout: string, status: number) => ({
+        status,
+        signal: null,
+        stdout: Buffer.from(stdout),
+        stderr: Buffer.alloc(0),
+        trees: {},
+      });
+      const compare = (ts: ReturnType<typeof outcome>, rust: ReturnType<typeof outcome>) =>
+        oracle.compareOutcomes(ts, rust, ctx, ["parse-error"]);
+      const ts = outcome(settings("V8 text"), 2);
+      // same row, different message, same exit: green
+      expect(compare(ts, outcome(settings("serde text"), 2))).toEqual([]);
+      // the exit code is still compared
+      expect(compare(ts, outcome(settings("serde text"), 0)).map((d) => d.kind)).toEqual(["exit"]);
+      // so is any other line
+      const other = settings("serde text").replace("corrupto (1)", "corrupto (2)");
+      expect(compare(ts, outcome(other, 2)).map((d) => d.kind)).toEqual(["stdout"]);
+    });
+
+    it("solo la declaran los casos nativos de doctor con una fila de error", () => {
+      const declared = oracle.loadCases().filter((c) => c.mask?.includes("parse-error"));
+      expect(declared.length).toBeGreaterThan(0);
+      for (const c of declared) {
+        expect(c.id, c.id).toMatch(/^doctor:/);
+        expect(c.native, c.id).toBe(true);
+        expect(c.mask, c.id).toContain("parse-error");
+        // a `doctor --json` case adds the closed JSON masks (see json-compare.mjs)
+        for (const name of c.mask ?? [])
+          expect(["parse-error", "doctor-provenance", "version"], c.id).toContain(name);
+      }
+    });
+  });
+
   // Covers: R41, R49
   it("cada comando portado tiene caso en cada fixture aplicable", () => {
     const manifest = JSON.parse(
@@ -660,7 +992,9 @@ describe("rust oracle", () => {
         if (!existsSync(configPath)) continue;
         // The fixtures of the `spec`, `master`, `handoff` and `gate` (`gate-symlink`) commands exist to exercise those
         // commands: they carry a config because every command reads one, not to cover `render`.
-        if (/^(spec|master|chk|handoff|gate)-/.test(fixture)) continue;
+        // `pi-symlink-*` exist only for the `render` refusal of a symlinked Pi parent;
+        // `containment-*` only for the `render --apply` refusal of a link at a destination.
+        if (/^(spec|master|chk|handoff|gate|pi-symlink|containment)-/.test(fixture)) continue;
         const config = JSON.parse(readFileSync(configPath, "utf8")) as {
           engines?: string[];
           language?: string;
@@ -1069,7 +1403,10 @@ describe("rust oracle", () => {
       readFileSync(resolve(here, "fixtures", "cli-surface.golden.json"), "utf8"),
     ) as { cases: Array<{ args: string[] }> };
     const surface = cases.filter((c) => c.id.startsWith("surface:"));
-    expect(surface.map((c) => c.args)).toEqual(golden.cases.map((c) => c.args));
+    // minus the entries retired in `retiredOracleCases` (the TS rejects them, Rust stops unmodeled)
+    expect(surface.map((c) => c.args)).toEqual(
+      golden.cases.filter((c) => c.args.join("_") !== "no-such-command").map((c) => c.args),
+    );
     // natively ported commands mask the Rust version; delegated ones mask nothing
     expect(surface.find((c) => c.id === "surface:--version")?.mask).toEqual(["version"]);
     expect(surface.find((c) => c.id === "surface:init_--help")?.mask).toBeUndefined();
@@ -1222,13 +1559,14 @@ describe("rust oracle", () => {
       expect(diff.some((c) => c.args.includes("--json") === json && c.native)).toBe(true);
     }
     expect(diff.find((c) => c.id === "plan-diff:base-inexistente")?.native).toBeUndefined();
-    // Git evidence, audit events, escalation records and acknowledge's zod and citty errors stay
-    // with the TS.
+    // An audit session in the environment no longer sends update or escalation-reset to the TS.
+    for (const id of ["update-audit-env-native", "reset-audit-env-native"]) {
+      expect(cases.find((c) => c.id === `plan-cmd:${id}`)?.native, id).toBe(true);
+    }
+    // Git evidence, escalation records and acknowledge's zod and citty errors stay with the TS.
     for (const id of [
       "update-evidence-session-delegates",
-      "update-audit-delegates",
       "reset-escalation-record-delegates",
-      "reset-audit-delegates",
       "acknowledge-invalid-reference-delegates",
       "acknowledge-extra-positional-delegates",
       "acknowledge-missing-opening-delegates",
@@ -1351,5 +1689,205 @@ describe("rust oracle", () => {
     expect(oracle.selectsNative(manifest, ["audit", "--disarm", "--host", "pi"])).toBe(false);
     expect(oracle.selectsNative(manifest, ["audit", "--arm", "--disarm"])).toBe(false);
     expect(oracle.selectsNative(manifest, ["audit", "--start", "s"])).toBe(false);
+  });
+});
+
+interface JsonCompare {
+  compareDoctorJson: (
+    ts: string,
+    rust: string,
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; rustCli?: string },
+    mask: string[],
+  ) => Difference[];
+}
+const jsonCompare = (await import(
+  pathToFileURL(resolve(root, "scripts", "js", "rust-oracle", "json-compare.mjs")).href
+)) as JsonCompare;
+
+describe("rust oracle: doctor --json comparison", () => {
+  const sha = (file: string): string =>
+    createHash("sha256").update(readFileSync(file)).digest("hex");
+
+  /** Two entrypoints, a TS script and a Rust binary, and the reports each side would print. */
+  function sides(): {
+    ctx: { tsVersion: string; rustVersion: string; tsCli: string; rustCli: string };
+    ts: Record<string, unknown>;
+    rust: Record<string, unknown>;
+    other: string;
+  } {
+    const dir = tmp();
+    const tsCli = join(dir, "index.js");
+    const rustCli = join(dir, "navori-rust");
+    const other = join(dir, "other-bin");
+    writeFileSync(tsCli, "ts entrypoint");
+    writeFileSync(rustCli, "rust binary");
+    writeFileSync(other, "some other file");
+    const provenance = (cli: string, host: Record<string, unknown>, version: string) => ({
+      cwd: "@WORK@/w",
+      checkoutSha: null,
+      invokedCli: cli,
+      resolvedCli: realpathSync(cli),
+      cliVersion: version,
+      entrypointSha256: sha(cli),
+      host,
+    });
+    const common = {
+      ok: true,
+      corruptedSettings: [{ path: ".claude/settings.json", error: "V8 text" }],
+      mcpCoherenceIssues: [{ pluginId: "engram", kind: "unparseable", detail: "V8 text" }],
+      codexHealth: {
+        trust: {
+          hooks: [
+            { key: "a", status: "Trusted" },
+            { key: "b", status: "Untrusted" },
+          ],
+        },
+      },
+      engineInventory: { claude: { agents: ["a", "b"], skills: [] } },
+    };
+    return {
+      ctx: { tsVersion: "0.13.1", rustVersion: "0.13.2", tsCli, rustCli },
+      ts: {
+        ...common,
+        provenance: provenance(
+          tsCli,
+          { platform: "darwin", arch: "arm64", node: "v22.1.0", bun: null },
+          "0.13.1",
+        ),
+      },
+      rust: {
+        ...structuredClone(common),
+        corruptedSettings: [{ path: ".claude/settings.json", error: "serde text" }],
+        mcpCoherenceIssues: [{ pluginId: "engram", kind: "unparseable", detail: "serde text" }],
+        provenance: provenance(rustCli, { platform: "darwin", arch: "arm64" }, "0.13.2"),
+      },
+      other,
+    };
+  }
+  const mask = ["doctor-provenance", "parse-error", "version"];
+  const text = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
+  const kinds = (ds: Difference[]): string[] => ds.map((d) => d.kind);
+
+  it("hides only the host versions, the entrypoint identity, the version and the parse text", () => {
+    const { ctx, ts, rust } = sides();
+    expect(jsonCompare.compareDoctorJson(text(ts), text(rust), ctx, mask)).toEqual([]);
+  });
+
+  it("a side that hashes the wrong file goes red, and so does a wrong resolved path", () => {
+    const { ctx, ts, rust, other } = sides();
+    const wrongHash = structuredClone(rust) as { provenance: Record<string, unknown> };
+    wrongHash.provenance.entrypointSha256 = sha(other);
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(wrongHash), ctx, mask))).toContain(
+      "json-mask",
+    );
+    // reports and hashes some other file, consistently: resolvedCli is asserted first
+    const wrongFile = structuredClone(rust) as { provenance: Record<string, unknown> };
+    wrongFile.provenance.resolvedCli = realpathSync(other);
+    wrongFile.provenance.entrypointSha256 = sha(other);
+    const diffs = jsonCompare.compareDoctorJson(text(ts), text(wrongFile), ctx, mask);
+    expect(diffs.map((d) => d.detail).join("\n")).toContain("provenance.resolvedCli");
+    expect(diffs.map((d) => d.detail).join("\n")).toContain("provenance.entrypointSha256");
+  });
+
+  it("any other field, a key order, a missing row or a host.node on the Rust side stays red", () => {
+    const { ctx, ts, rust } = sides();
+    const run = (mutate: (r: Record<string, any>) => void): string[] => {
+      const copy = structuredClone(rust) as Record<string, any>;
+      mutate(copy);
+      return kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask));
+    };
+    expect(run((r) => (r.ok = false))).toEqual(["json:ok"]);
+    expect(run((r) => (r.provenance.cwd = "@WORK@/x"))).toEqual(["json:provenance.cwd"]);
+    expect(
+      run((r) => {
+        const { ok, ...rest } = r;
+        for (const key of Object.keys(r)) delete r[key];
+        Object.assign(r, rest, { ok });
+      }),
+    ).toContain("json-keys:(root)");
+    expect(run((r) => r.codexHealth.trust.hooks.pop())).toEqual([
+      "json-row:codexHealth.trust.hooks#b",
+    ]);
+    expect(run((r) => r.codexHealth.trust.hooks.reverse())).toEqual([
+      "json-order:codexHealth.trust.hooks",
+    ]);
+    expect(run((r) => r.engineInventory.claude.agents.pop())).toEqual([
+      "json-row:engineInventory.claude.agents#b",
+    ]);
+    expect(run((r) => (r.provenance.host.node = "v22.1.0"))).toEqual(["json-keys:provenance.host"]);
+  });
+
+  it("reports every difference by path, and the TS host.node must be a version", () => {
+    const { ctx, ts, rust } = sides();
+    const copy = structuredClone(rust) as Record<string, any>;
+    copy.ok = false;
+    copy.checks = 1;
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask))).toEqual([
+      "json-keys:(root)",
+      "json:ok",
+    ]);
+    const badNode = structuredClone(ts) as Record<string, any>;
+    badNode.provenance.host.node = "22";
+    expect(kinds(jsonCompare.compareDoctorJson(text(badNode), text(rust), ctx, mask))).toContain(
+      "json-mask",
+    );
+  });
+
+  it("the parse-error and version masks are scoped to their paths", () => {
+    const { ctx, ts, rust } = sides();
+    const copy = structuredClone(rust) as Record<string, any>;
+    copy.codexHealth.trust.hooks[0].status = "serde text";
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(copy), ctx, mask))).toEqual([
+      "json:codexHealth.trust.hooks#a.status",
+    ]);
+    const version = structuredClone(rust) as Record<string, any>;
+    version.provenance.cliVersion = "9.9.9";
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(version), ctx, mask))).toEqual([
+      "json:provenance.cliVersion",
+    ]);
+    // without the mask a real difference in the same field is not hidden either
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), text(rust), ctx, []))).toContain(
+      "json:corruptedSettings[0].error",
+    );
+  });
+
+  it("hides the parser's message of a corrupt registration file, never an errno code", () => {
+    const { ctx, ts, rust } = sides();
+    const row = (reason: string, reference = "/w/.claude/settings.json") => ({
+      engine: "claude",
+      location: ".",
+      kind: "hook",
+      id: "h",
+      registered: { status: "unverified", reason, reference },
+    });
+    const withRow = (base: Record<string, unknown>, r: unknown) => ({
+      ...base,
+      engineEvidence: [r],
+    });
+    const compare = (a: unknown, b: unknown) =>
+      kinds(jsonCompare.compareDoctorJson(text(a), text(b), ctx, mask));
+    expect(compare(withRow(ts, row("V8 says no")), withRow(rust, row("serde says no")))).toEqual(
+      [],
+    );
+    // an errno code is a contract value, and so is any other file
+    expect(compare(withRow(ts, row("EACCES")), withRow(rust, row("ENOTDIR")))).toEqual([
+      "json:engineEvidence#claude|.|hook|h.registered.reason",
+    ]);
+    expect(
+      compare(
+        withRow(ts, row("V8 says no", "/w/notes.txt")),
+        withRow(rust, row("serde says no", "/w/notes.txt")),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("a stdout that is not JSON.stringify's formatting is a difference of its own", () => {
+    const { ctx, ts, rust } = sides();
+    const compact = `${JSON.stringify(rust)}\n`;
+    expect(kinds(jsonCompare.compareDoctorJson(text(ts), compact, ctx, mask))).toEqual([
+      "json-format",
+    ]);
+    const body = `${JSON.stringify({ ok: false, error: "config-missing" })}\n`;
+    expect(jsonCompare.compareDoctorJson(body, body, ctx, [])).toEqual([]);
   });
 });

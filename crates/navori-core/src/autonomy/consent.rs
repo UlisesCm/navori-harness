@@ -24,6 +24,7 @@ use super::{
     identity, known_reds_of_base, sha256_hex, store_root,
 };
 use crate::atomic;
+use crate::contain::Scope;
 
 /// File name inside the repo's store directory.
 pub const CONSENT_FILE: &str = "consent.json";
@@ -313,7 +314,7 @@ pub fn reconcile(checkout: &Path, home: &Path, exe: &Path) -> Reconciled {
     let effective = effective(checkout, home, exe);
     let mut deletion_error = None;
     if let (State::Stale(_), Some(path)) = (effective.state, &effective.consent_path)
-        && let Err(error) = std::fs::remove_file(path)
+        && let Err(error) = crate::fs_write::remove_file(path)
         && error.kind() != std::io::ErrorKind::NotFound
     {
         deletion_error = Some(format!("cannot delete {}: {error}", path.display()));
@@ -482,7 +483,7 @@ impl Prepared {
         let dir = consent_dir(home, &self.identity.repo_id());
         for dir in [store_root(home), dir.clone()] {
             if let Some(parent) = dir.parent() {
-                std::fs::create_dir_all(parent)?;
+                crate::fs_write::create_dir_all(parent)?;
             }
             match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
                 Ok(()) => {}
@@ -493,7 +494,11 @@ impl Prepared {
         let target = dir.join(CONSENT_FILE);
         let text =
             serde_json::to_string_pretty(&consent.to_json()).map_err(std::io::Error::other)?;
-        atomic::write_file_atomic(&target, format!("{text}\n").as_bytes())?;
+        atomic::write_file_atomic(
+            &Scope::Unscoped("per-user autonomy consent"),
+            &target,
+            format!("{text}\n").as_bytes(),
+        )?;
         Ok(target)
     }
 }

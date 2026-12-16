@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::{Project, Rendered, decide_in};
-use crate::runner::{AuditLabel, Engine, Evaluation, Failure, Verdict};
+use crate::runner::{Engine, Evaluation, Failure, Verdict};
 use crate::shell::capture::{self, CaptureContext};
 use crate::shell::hook_input::Host;
 use crate::shell::payload::{self, Profile};
@@ -109,10 +109,6 @@ impl Deadline {
                 self.seconds
             )
             .into_bytes(),
-            audit: Some(AuditLabel {
-                verdict: "block",
-                reason: String::new(),
-            }),
         }
     }
 }
@@ -326,9 +322,5 @@ fn evaluate_with(
         },
         stdout: decision.stdout.into_bytes(),
         stderr: capture::prepend(context.capture, payload.contains(&0), decision.stderr),
-        audit: Some(AuditLabel {
-            verdict: decision.verdict,
-            reason: decision.reason,
-        }),
     })
 }

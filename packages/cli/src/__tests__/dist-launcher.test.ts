@@ -24,12 +24,14 @@ import { afterEach, describe, expect, it } from "vitest";
 /** Spec 0062 T6 (R21, R22): the `navori` npm package's launcher, postinstall and assembly. */
 
 type Env = Record<string, string | undefined>;
-type Step = { program: string; args: string[]; env: Env } | { exit: number };
+type Step = { program: string; args: string[]; env: Env } | { exit: number; explain?: boolean };
 interface Launcher {
   PLATFORMS: string[];
+  binaryName: (platform?: string) => string;
   NO_NATIVE_HOOK: number;
   platformPackage: (platform?: string, arch?: string) => string | undefined;
   callerEnv: (env: Env) => Env;
+  noBinaryMessage: (root: string, platform: string, arch: string) => string;
   plan: (
     name: "navori" | "navori-native-hook" | "navori-rust",
     options: { root: string; binary?: string; argv: string[]; env: Env },
@@ -40,6 +42,7 @@ interface Install {
     root: string;
     binary?: string;
     env: Env;
+    platform?: string;
     ops?: Record<string, unknown>;
   }) => string;
 }
@@ -54,46 +57,22 @@ interface SelfLink {
 }
 interface Assemble {
   PLATFORMS: string[];
-  LEGACY_PACKAGE: string;
-  LEGACY_SHIM: string;
-  integrityOf: (file: string) => string;
-  unpackLegacy: (
-    tarball: string,
-    pin: { version: string; integrity: string | null },
-    target: string,
-    ported?: string,
-    stamp?: string,
-  ) => void;
-  legacySource: (
-    pin: { version: string; commit?: string | null },
-    tree: { hasTsSources: boolean },
-  ) => { from: string; version: string | undefined };
-  assertCleanCheckout: (porcelain: string, dir: string) => void;
-  assertCommitSha: (commit: unknown) => void;
-  assertRebuiltIntegrity: (pin: { integrity?: string | null }, integrity: string) => void;
-  assertPublishablePin: (
-    pin: { version?: string; integrity?: string | null; commit?: string | null },
-    stamp: string,
-  ) => void;
-  assertReleaseVersions: (workspace: string, stamp: string) => void;
-  assertPinReachable: (commit: string, git?: (args: string[]) => { status: number | null }) => void;
-  assertPrivateCli: (manifest: { private?: unknown }) => void;
-  legacyManifest: (
-    version: string,
-    ts: Record<string, unknown>,
-  ) => {
-    name: string;
+  binaryName: (platform?: string) => string;
+  npmOs: (platforms: string[]) => string[];
+  assemble: (options: {
+    out: string;
+    binaries: Record<string, string>;
     version: string;
-    bin: Record<string, string>;
-    files: string[];
-    engines: unknown;
-    scripts?: unknown;
-  };
-  nestedManifest: (version: string, ts: Record<string, unknown>) => Record<string, unknown>;
+    platforms?: string[];
+  }) => { main: string; platforms: Record<string, string> };
+  assertReleaseVersions: (workspace: string, stamp: string) => void;
+  assertPrivateCli: (manifest: { private?: unknown }) => void;
   mainManifest: (
     version: string,
     ts: Record<string, unknown>,
+    platforms?: string[],
   ) => {
+    os: string[];
     bin: Record<string, string>;
     optionalDependencies: Record<string, string>;
     scripts: Record<string, string>;
@@ -108,6 +87,7 @@ interface Assemble {
 
 const repo = resolve(import.meta.dirname, "..", "..", "..", "..");
 const npmDir = join(repo, "packaging", "npm");
+const platformsFile = join(repo, "packaging", "platforms.json");
 const require = createRequire(import.meta.url);
 const launcher = require(join(npmDir, "lib", "launcher.js")) as Launcher;
 const install = require(join(npmDir, "lib", "install.js")) as Install;
@@ -115,9 +95,6 @@ const selfLinkLib = require(join(npmDir, "lib", "self-link.js")) as SelfLink;
 const assemble = (await import(
   pathToFileURL(join(repo, "scripts", "js", "dist-assemble.mjs")).href
 )) as Assemble;
-const cutover = (await import(
-  pathToFileURL(join(repo, "scripts", "js", "dist-legacy-cutover.mjs")).href
-)) as { jobArgs: (workflow: string) => string[] };
 
 const host = `${process.platform}-${process.arch}`;
 const dirs: string[] = [];
@@ -137,18 +114,15 @@ function executable(path: string, body: string): void {
   chmodSync(path, 0o755);
 }
 
-/** An installed `navori` package: the real JS bins, a fake frozen TS and, optionally, a binary. */
+/** An installed `navori` package: the real JS bins and, optionally, a binary. */
 function installed(binaryBody?: string): string {
   const root = join(scratch(), "node_modules", "navori");
   cpSync(npmDir, root, { recursive: true });
+  // What the assembler adds: the launcher reads the platform list next to itself.
+  copyFileSync(platformsFile, join(root, "lib", "platforms.json"));
   writeFileSync(
     join(root, "package.json"),
     `${JSON.stringify({ name: "navori", version: "9.9.9" })}\n`,
-  );
-  mkdirSync(join(root, "legacy", "dist"), { recursive: true });
-  writeFileSync(
-    join(root, "legacy", "dist", "index.js"),
-    "console.log(['legacy', ...process.argv.slice(2)].join(' ')); process.exitCode = 3;\n",
   );
   const pkg = launcher.platformPackage();
   if (binaryBody !== undefined && pkg !== undefined) {
@@ -177,8 +151,7 @@ function bin(
 
 describe("lanzador del paquete navori", () => {
   // Covers: R22
-  it("sin binario corre legacy y sin postinstall corre el binario por Node", () => {
-    const legacy = (root: string): string => join(root, "legacy", "dist", "index.js");
+  it("con binario lo corre sin tocar NAVORI_TS_CLI y sin binario `navori` explica y sale 1", () => {
     const env = {
       PATH: "/usr/bin",
       NODE_PATH: "/p/node_modules/.bin/../.pnpm/x/node_modules:/mine",
@@ -188,20 +161,11 @@ describe("lanzador del paquete navori", () => {
       program: "/bin/nv",
       args: ["a"],
       // pnpm's shim prefix is dropped; the caller's own entry stays
-      env: { PATH: "/usr/bin", NODE_PATH: "/mine", NAVORI_TS_CLI: legacy("/pkg") },
+      env: { PATH: "/usr/bin", NODE_PATH: "/mine" },
     });
-    expect(
-      launcher.plan("navori", {
-        root: "/pkg",
-        binary: "/bin/nv",
-        argv: [],
-        env: { NAVORI_TS_CLI: "/x.js" },
-      }),
-    ).toMatchObject({ env: { NAVORI_TS_CLI: "/x.js" } });
     expect(launcher.plan("navori", { root: "/pkg", argv: ["a"], env })).toEqual({
-      program: process.execPath,
-      args: [legacy("/pkg"), "a"],
-      env,
+      exit: 1,
+      explain: true,
     });
     expect(launcher.plan("navori-native-hook", { root: "/pkg", argv: [], env })).toEqual({
       exit: 127,
@@ -218,12 +182,12 @@ describe("lanzador del paquete navori", () => {
 
   // Covers: R22
   it.runIf(launcher.PLATFORMS.includes(host))(
-    "los bins JS ejecutan el binario, el TS congelado o salen con 127, y reproducen su salida",
+    "los bins JS ejecutan el binario o salen (1 con mensaje, 127 los hooks), y reproducen su salida",
     () => {
       const withBinary = installed('echo "binary $* ts=$NAVORI_TS_CLI"; exit 7');
       const run = bin(withBinary, "navori", ["x", "y"]);
       expect(run.status).toBe(7);
-      expect(run.stdout).toBe(`binary x y ts=${join(withBinary, "legacy", "dist", "index.js")}\n`);
+      expect(run.stdout).toBe("binary x y ts=\n");
       expect(bin(withBinary, "navori-native-hook", ["hook"]).stdout).toMatch(/^binary hook /);
       expect(bin(withBinary, "navori-rust", ["hook"]).stdout).toMatch(/^binary hook /);
 
@@ -231,13 +195,23 @@ describe("lanzador del paquete navori", () => {
       expect(bin(killed, "navori").signal).toBe("SIGTERM");
 
       const without = installed();
-      const legacy = bin(without, "navori", ["--version"]);
-      expect(legacy.stdout).toBe("legacy --version\n");
-      expect(legacy.status).toBe(3);
+      const none = bin(without, "navori", ["--version"]);
+      expect(none.status).toBe(1);
+      expect(none.stderr).toBe(launcher.noBinaryMessage(without, process.platform, process.arch));
       expect(bin(without, "navori-native-hook", ["hook"]).status).toBe(launcher.NO_NATIVE_HOOK);
       expect(bin(without, "navori-rust", ["hook"]).status).toBe(launcher.NO_NATIVE_HOOK);
     },
   );
+});
+
+describe("mensaje sin binario", () => {
+  it("nombra la plataforma, las soportadas y la salida WSL2 / navori@0.13.1", () => {
+    const root = installed();
+    expect(launcher.noBinaryMessage(root, "win32", "x64")).toBe(
+      "navori 9.9.9 has no native binary for win32-x64. Supported: darwin/linux arm64/x64. " +
+        "On Windows use WSL2, or pin navori@0.13.1 exactly (last release with the TypeScript CLI).\n",
+    );
+  });
 });
 
 describe("postinstall", () => {
@@ -267,12 +241,16 @@ describe("postinstall", () => {
     const run = spawnSync(process.execPath, [join(root, "postinstall.js")], { encoding: "utf8" });
     expect(run.status).toBe(0);
     expect(run.stdout).toMatch(/^navori postinstall: /);
+    // it warns only where no binary exists
+    expect(run.stderr.includes("warning: no native binary")).toBe(
+      !launcher.PLATFORMS.includes(host),
+    );
   });
 });
 
 describe("ensamblado", () => {
   // Covers: R21, R22
-  it("declara los cuatro paquetes navori-<os>-<cpu> y rechaza un legacy que no coincide con su integrity", () => {
+  it("declara los cuatro paquetes navori-<os>-<cpu> y no empaca TS alguno", () => {
     const ts = { license: "MIT", engines: { node: ">=22.12" } };
     const main = assemble.mainManifest("1.2.3", ts);
     expect(main.optionalDependencies).toEqual({
@@ -281,13 +259,14 @@ describe("ensamblado", () => {
       "navori-linux-arm64": "1.2.3",
       "navori-linux-x64": "1.2.3",
     });
+    expect(main.os).toEqual(["darwin", "linux"]);
     expect(main.bin).toEqual({
       navori: "bin/navori",
       "navori-native-hook": "bin/navori-native-hook",
       "navori-rust": "bin/navori-rust",
     });
     expect(main.scripts).toEqual({ postinstall: "node postinstall.js" });
-    expect(main.files).toContain("legacy");
+    expect(main.files).toEqual(["bin", "lib", "postinstall.js", "README.md"]);
     expect(assemble.platformManifest("linux-arm64", "1.2.3", ts)).toMatchObject({
       name: "navori-linux-arm64",
       os: ["linux"],
@@ -295,229 +274,74 @@ describe("ensamblado", () => {
     });
   });
 
-  // Covers: R22
-  it("el manifest del legacy usa el nombre de la constante, no trae scripts y expone navori-legacy", () => {
-    const ts = {
-      license: "MIT",
-      engines: { node: ">=22.12" },
-      scripts: { build: "x" },
-      devDependencies: { a: "1" },
-    };
-    const legacy = assemble.legacyManifest("1.2.3", ts);
-    expect(legacy.name).toBe(assemble.LEGACY_PACKAGE);
-    expect(legacy.version).toBe("1.2.3");
-    expect(legacy.bin).toEqual({ "navori-legacy": "navori/dist/index.js" });
-    expect(legacy.files).toEqual(["navori"]);
-    expect(legacy.engines).toEqual({ node: ">=22.12" });
-    expect(legacy).not.toHaveProperty("scripts");
-    // the bin target runs on its own (npx, an installed navori-legacy), not only through node
-    expect(assemble.LEGACY_SHIM.startsWith("#!/usr/bin/env node\n")).toBe(true);
-
-    const nested = assemble.nestedManifest("1.2.3", ts);
-    expect(nested).toMatchObject({ name: "navori", version: "1.2.3", license: "MIT" });
-    expect(nested).not.toHaveProperty("scripts");
-    expect(nested).not.toHaveProperty("devDependencies");
-  });
-
-  // Covers: R22
-  describe("unpackLegacy", () => {
-    interface Fixture {
-      outer?: Record<string, unknown>;
-      inner?: Record<string, unknown>;
-      omit?: "ported";
+  // One list: W-main adds win32 by editing packaging/platforms.json alone.
+  it("packaging/platforms.json, el campo os de npm y los paquetes por plataforma coinciden", () => {
+    const listed = (JSON.parse(readFileSync(platformsFile, "utf8")) as { platforms: string[] })
+      .platforms;
+    expect(listed.length).toBeGreaterThan(0);
+    expect(launcher.PLATFORMS).toEqual(listed);
+    expect(assemble.PLATFORMS).toEqual(listed);
+    const main = assemble.mainManifest("1.2.3", {});
+    expect(new Set(main.os)).toEqual(new Set(listed.map((p) => p.split("-")[0])));
+    expect(Object.keys(main.optionalDependencies)).toEqual(listed.map((p) => `navori-${p}`));
+    for (const platform of listed) {
+      const [os, cpu] = platform.split("-");
+      expect(assemble.platformManifest(platform, "1.2.3", {})).toMatchObject({
+        os: [os],
+        cpu: [cpu],
+      });
     }
-    /** A legacy tarball: the outer manifest and the nested frozen TS. */
-    function legacyTarball(fixture: Fixture = {}): {
-      dir: string;
-      tarball: string;
-      pin: { version: string; integrity: string };
-    } {
-      const dir = scratch();
-      const nested = join(dir, "package", "navori");
-      mkdirSync(join(nested, "dist"), { recursive: true });
-      mkdirSync(join(nested, "packages", "cli"), { recursive: true });
-      mkdirSync(join(nested, "crates"), { recursive: true });
-      if (fixture.omit !== "ported") writeFileSync(join(nested, "crates", "ported.json"), "{}\n");
-      const outer = fixture.outer ?? { name: assemble.LEGACY_PACKAGE, version: "0.12.3" };
-      const inner = fixture.inner ?? { name: "navori", version: "0.12.3" };
-      writeFileSync(join(dir, "package", "package.json"), `${JSON.stringify(outer)}\n`);
-      writeFileSync(join(nested, "packages", "cli", "package.json"), `${JSON.stringify(inner)}\n`);
-      writeFileSync(join(nested, "dist", "index.js"), "// frozen\n");
-      const tarball = join(dir, "legacy-0.12.3.tgz");
-      expect(spawnSync("tar", ["-czf", tarball, "-C", dir, "package"]).status).toBe(0);
-      return { dir, tarball, pin: { version: "0.12.3", integrity: assemble.integrityOf(tarball) } };
-    }
+    // Today the list has no win32, so neither does the field.
+    expect(main.os).toEqual(["darwin", "linux"]);
+  });
 
-    it("deja el TS congelado en legacy con el layout del checkout y ported.json", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      assemble.unpackLegacy(tarball, pin, join(dir, "legacy"));
-      expect(readFileSync(join(dir, "legacy", "dist", "index.js"), "utf8")).toBe("// frozen\n");
-      const manifest = JSON.parse(
-        readFileSync(join(dir, "legacy", "packages", "cli", "package.json"), "utf8"),
-      ) as { name: string; version: string };
-      expect(manifest).toEqual({ name: "navori", version: "0.12.3" });
-      expect(existsSync(join(dir, "legacy", "crates", "ported.json"))).toBe(true);
+  it("una entrada win32 en la lista añade win32 a os y nombra el binario navori.exe", () => {
+    const withWin = [...launcher.PLATFORMS, "win32-x64"];
+    const main = assemble.mainManifest("1.2.3", {}, withWin);
+    expect(main.os).toEqual(["darwin", "linux", "win32"]);
+    expect(main.optionalDependencies["navori-win32-x64"]).toBe("1.2.3");
+    expect(launcher.binaryName("win32")).toBe("navori.exe");
+    expect(assemble.binaryName("win32-x64")).toBe("navori.exe");
+    expect(assemble.binaryName("linux-x64")).toBe("navori");
+    const out = scratch();
+    const exe = join(out, "src.exe");
+    writeFileSync(exe, "MZ");
+    const dirs = assemble.assemble({
+      out,
+      binaries: { "win32-x64": exe },
+      version: "1.2.3",
+      platforms: withWin,
     });
-
-    it("rechaza integrity distinta, nula, nombre externo, versión, ported.json ajeno y nombre anidado incorrectos", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      const target = join(dir, "out");
-      expect(() =>
-        assemble.unpackLegacy(tarball, { ...pin, integrity: "sha512-AAAA" }, target),
-      ).toThrow("does not match the pinned");
-      expect(() => assemble.unpackLegacy(tarball, { ...pin, integrity: null }, target)).toThrow(
-        "has no integrity yet",
-      );
-      expect(() => assemble.unpackLegacy(tarball, { ...pin, version: "0.12.2" }, target)).toThrow(
-        `expected ${assemble.LEGACY_PACKAGE}@0.12.2`,
-      );
-
-      const wrongOuter = legacyTarball({ outer: { name: "navori", version: "0.12.3" } });
-      expect(() => assemble.unpackLegacy(wrongOuter.tarball, wrongOuter.pin, target)).toThrow(
-        `expected ${assemble.LEGACY_PACKAGE}@`,
-      );
-
-      const noPorted = legacyTarball({ omit: "ported" });
-      expect(() => assemble.unpackLegacy(noPorted.tarball, noPorted.pin, target)).toThrow(
-        "navori/crates/ported.json",
-      );
-
-      const ported = join(dir, "ported.json");
-      writeFileSync(ported, '{"schema":2}\n');
-      expect(() => assemble.unpackLegacy(tarball, pin, target, ported)).toThrow("differs from");
-      writeFileSync(ported, "{}\n");
-      expect(() => assemble.unpackLegacy(tarball, pin, join(dir, "same"), ported)).not.toThrow();
-
-      const wrongInner = legacyTarball({ inner: { name: "other", version: "0.12.3" } });
-      expect(() => assemble.unpackLegacy(wrongInner.tarball, wrongInner.pin, target)).toThrow(
-        "expected navori",
-      );
-
-      // the frozen TS reports the nested version, not the outer one
-      const innerVersion = legacyTarball({ inner: { name: "navori", version: "0.12.2" } });
-      expect(() => assemble.unpackLegacy(innerVersion.tarball, innerVersion.pin, target)).toThrow(
-        "inside the legacy tarball is 0.12.2, expected 0.12.3",
-      );
-    });
-
-    it("exige que el pin lleve la versión que estampan los binarios", () => {
-      const { dir, tarball, pin } = legacyTarball();
-      expect(() =>
-        assemble.unpackLegacy(tarball, pin, join(dir, "stamp"), undefined, "0.13.0"),
-      ).toThrow("the binaries stamp 0.13.0");
-      expect(() =>
-        assemble.unpackLegacy(tarball, pin, join(dir, "same"), undefined, "0.12.3"),
-      ).not.toThrow();
-    });
+    expect(existsSync(join(dirs.platforms["win32-x64"] ?? "", "bin", "navori.exe"))).toBe(true);
+    // The JS shim stays: the bins of the main package are not replaced on win32.
+    expect(readFileSync(join(dirs.main, "bin", "navori"), "utf8")).toContain("launcher.js");
+    expect(readFileSync(join(dirs.main, "lib", "platforms.json"), "utf8")).toBe(
+      readFileSync(platformsFile, "utf8"),
+    );
+    expect(
+      install.linkBinary({ root: dirs.main, binary: exe, env: {}, platform: "win32" }),
+    ).toMatch(/kept the JS bins: win32/);
   });
 
   // Covers: R22
-  it("--from-pin construye el commit fijado y, sin pin, HEAD solo antes del corte", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const pinned = { version: "0.13.0", commit: sha };
-    expect(assemble.legacySource(pinned, { hasTsSources: false })).toEqual({
-      from: sha,
-      version: "0.13.0",
-    });
-    expect(assemble.legacySource(pinned, { hasTsSources: true })).toEqual({
-      from: sha,
-      version: "0.13.0",
-    });
-    for (const commit of ["abc123", "HEAD", "--output=/tmp/x", sha.toUpperCase()]) {
-      expect(() =>
-        assemble.legacySource({ version: "0.13.0", commit }, { hasTsSources: true }),
-      ).toThrow("expected a 40-hex commit SHA");
-    }
-    const empty = { version: "0.13.0", commit: null };
-    expect(assemble.legacySource(empty, { hasTsSources: true })).toEqual({
-      from: "HEAD",
-      version: undefined,
-    });
-    expect(() => assemble.legacySource(empty, { hasTsSources: false })).toThrow("pins no commit");
-  });
-
-  // Covers: R22
-  it("--from-pin exige que el legacy reconstruido tenga la integrity fijada", () => {
-    expect(() => assemble.assertRebuiltIntegrity({ integrity: null }, "sha512-A")).not.toThrow();
-    expect(() =>
-      assemble.assertRebuiltIntegrity({ integrity: "sha512-A" }, "sha512-A"),
-    ).not.toThrow();
-    expect(() => assemble.assertRebuiltIntegrity({ integrity: "sha512-A" }, "sha512-B")).toThrow(
-      "the rebuilt legacy is sha512-B, but packaging/legacy.json pins sha512-A",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza un pin incompleto antes de publicar", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const full = { version: "0.13.0", integrity: "sha512-AAAA", commit: sha };
-    expect(() => assemble.assertPublishablePin(full, "0.13.0")).not.toThrow();
-    expect(() => assemble.assertPublishablePin({ ...full, commit: null }, "0.13.0")).toThrow(
-      "40-hex",
-    );
-    expect(() => assemble.assertPublishablePin({ ...full, integrity: null }, "0.13.0")).toThrow(
-      "expected the sha512",
-    );
-    expect(() => assemble.assertPublishablePin(full, "0.13.1")).toThrow(
-      "packages/cli/package.json is 0.13.1",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza publicar si la versión de Cargo no es la de packages/cli", () => {
+  it("check-release exige la misma versión en Cargo y packages/cli, y packages/cli privado", () => {
     expect(() => assemble.assertReleaseVersions("0.13.0", "0.13.0")).not.toThrow();
     expect(() => assemble.assertReleaseVersions("0.13.0-rust.1", "0.12.5")).toThrow(
       "Cargo.toml is 0.13.0-rust.1 but packages/cli/package.json is 0.12.5",
     );
-    expect(() => assemble.assertReleaseVersions("0.13.0-rust.1", "0.12.5")).toThrow(
-      "in-process lane would never run",
-    );
-  });
-
-  // Covers: R22
-  it("check-pin rechaza un pin que no es ancestro de HEAD y distingue el historial incompleto", () => {
-    const sha = "0123456789abcdef0123456789abcdef01234567";
-    const calls: string[][] = [];
-    const git = (status: number | null) => (args: string[]) => {
-      calls.push(args);
-      return { status };
-    };
-    expect(() => assemble.assertPinReachable(sha, git(0))).not.toThrow();
-    expect(calls[0]).toEqual(["merge-base", "--is-ancestor", sha, "HEAD"]);
-    expect(() => assemble.assertPinReachable(sha, git(1))).toThrow("never squash");
-    expect(() => assemble.assertPinReachable(sha, git(128))).toThrow("fetch the full history");
-    expect(() => assemble.assertPinReachable(sha, git(null))).toThrow("fetch the full history");
-  });
-
-  // Covers: R22
-  it("check-pin exige packages/cli privado para que npm publish no saque el TS como navori", () => {
     expect(() => assemble.assertPrivateCli({ private: true })).not.toThrow();
     expect(() => assemble.assertPrivateCli({})).toThrow("must be private: true");
     expect(() => assemble.assertPrivateCli({ private: "true" })).toThrow("must be private: true");
-    const cli = JSON.parse(readFileSync(join(repo, "packages", "cli", "package.json"), "utf8")) as {
-      private?: unknown;
-    };
-    expect(() => assemble.assertPrivateCli(cli)).not.toThrow();
-  });
-
-  // Covers: R22
-  it("el ensayo del corte corre el comando del job legacy tal como lo trae el workflow", () => {
-    const workflow = readFileSync(join(repo, ".github", "workflows", "rust-release.yml"), "utf8");
-    const args = cutover.jobArgs(workflow);
-    expect(args.slice(0, 3)).toEqual(["scripts/js/dist-assemble.mjs", "legacy", "--from-pin"]);
-    expect(() =>
-      cutover.jobArgs(
-        `${workflow}\n      - run: node scripts/js/dist-assemble.mjs legacy --from HEAD\n`,
-      ),
-    ).toThrow("exactly once, found 2");
-  });
-
-  // Covers: R22
-  it("--from-dir rechaza un checkout con cambios sin guardar", () => {
-    expect(() => assemble.assertCleanCheckout("", "/repo")).not.toThrow();
-    expect(() => assemble.assertCleanCheckout(" M packages/cli/src/a.ts\n", "/repo")).toThrow(
-      "/repo has uncommitted changes",
+    // the command itself, on this checkout
+    const run = spawnSync(
+      process.execPath,
+      [join(repo, "scripts", "js", "dist-assemble.mjs"), "check-release"],
+      {
+        encoding: "utf8",
+      },
     );
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain("release guards hold");
   });
 });
 

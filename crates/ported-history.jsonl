@@ -76,3 +76,38 @@
 {"date":"2026-12-05","op":"port","id":"director release","reason":"director release nativo y sin equivalente en el TS: el dueño libera el lease, exige TTY (0073 E4)","pr":1936}
 {"date":"2026-12-07","op":"resign","id":"session-start-context","reason":"latencia R17: acepta el marco de tools session-context sin el salto final (como $()) y lee los tres git en paralelo (0072)","pr":1979}
 {"date":"2026-12-07","op":"resign","id":"guard-destructive","reason":"latencia R17: prefiltros literales por regla y project_dir solo cuando una regla lo lee (0072)","pr":1979}
+{"date":"2026-12-10","op":"port","id":"init","reason":"init --yes, --recommended y --full nativos; el wizard, --no-render y --pre-commit-hook siguen delegando (0068 M2)","pr":2005}
+{"date":"2026-12-10","op":"port","id":"init","reason":"init interactivo nativo (wizard, adopcion coexist/replace con backup, --no-render, --render y --pre-commit-hook); delega solo un monorepo con workspaces hasta 0078 (0068 M3)","pr":2011}
+{"date":"2026-12-10","op":"port","id":"refresh","reason":"refresh nativo (--yes, --dry-run, --config-only, --cwd): re-detecta, muestra el diff de config, pregunta una vez y escribe config y render; sin terminal la pregunta falla nombrando --yes; delega un monorepo con workspaces hasta 0078 (0068 M4)","pr":2017}
+{"date":"2026-12-10","op":"port","id":"tools","reason":"tools sin subcomando, --help y subcomando desconocido nativos, y las formas --flag=valor y --help de notice y session-context; rust-shadow sigue en el TS","pr":2018}
+{"date":"2026-12-10","op":"resign","id":"plan-gate","reason":"retiro de audit: el gate decide nativo con identidad de sesión y log viejo, sin delegar al TS","pr":2029}
+{"date":"2026-12-10","op":"unport","id":"audit","reason":"audit retirado: navori audit con cualquier argv responde nativo (exit 1, una linea en stderr) antes del manifiesto y ya no delega al TS","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"comment-draft-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"general-purpose-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"guard-destructive","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"implementer-no-markdown","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"model-advisor","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"pii-egress-guard","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"plan-gate","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"pr-publisher-confirm","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"quality-gate-pre-commit","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"session-start-context","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"subagent-no-background","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"resign","id":"subagent-stop-handoff","reason":"retiro de audit: el hook ya no construye ni registra eventos de audit","pr":2029}
+{"date":"2026-12-11","op":"port","id":"workspace init","reason":"workspace init nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace ls","reason":"workspace ls nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace add-repo","reason":"workspace add-repo nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace link","reason":"workspace link nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace render","reason":"workspace render nativo: el grupo workspace se responde antes del manifiesto, sin delegar al TS (3d)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"workspace","reason":"el grupo workspace se responde nativo con cualquier argv; rename, set-default, show y delete se retiran junto con todo ticket y registry (exit 1 con el reemplazo, antes del manifiesto)","pr":2033}
+{"date":"2026-12-11","op":"port","id":"codex trust","reason":"codex trust nativo: el grupo codex se responde antes del manifiesto, sin delegar al TS (3d). PR #2037","pr":2037}
+{"date":"2026-12-11","op":"port","id":"codex approval","reason":"codex approval request|relay nativo (siempre exit 0 y una linea JSON, nunca concede). PR #2037","pr":2037}
+{"date":"2026-12-11","op":"port","id":"codex","reason":"el grupo codex se responde nativo con cualquier argv; evaluation, profile e integration se retiran (exit 1 con el reemplazo, antes del manifiesto). PR #2037","pr":2037}
+{"date":"2026-12-11","op":"resign","id":"model-advisor","reason":"retiro de codex profile e integration: el hook ya no tiene el modo codex-pretool-profile ni el bloque que ejecutaba navori codex profile hook. PR #2037","pr":2037}
+{"date":"2026-12-11","op":"port","id":"master init","reason":"master init nativo: el grupo master se responde antes del manifiesto, sin delegar al TS (3d); init se niega con una etapa v1 activa. PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master migrate","reason":"master migrate nativo: lector v1 tolerante, nunca escribe _master/ ni sobrescribe el plan. PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master check","reason":"master check nativo (plan y --incoming), con fetch salvo --no-fetch. PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master accept","reason":"master accept nativo: exige harness.masterPlan y ningun token entre master y la hoja; registro en navori/acceptance con CAS. PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master reject","reason":"master reject nativo: igual que accept, con --notes obligatorio. PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master status","reason":"master status nativo (tabla, detalle, --qa, --json, --line). PR #2040","pr":2040}
+{"date":"2026-12-11","op":"port","id":"master","reason":"el grupo master se responde nativo con cualquier argv; los subcomandos v1 (mode, ux, advance, part, close, delivery-*, template) se retiran (exit 1 con el reemplazo, antes del manifiesto). PR #2040","pr":2040}

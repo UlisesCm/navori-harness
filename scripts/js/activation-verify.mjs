@@ -28,14 +28,14 @@
  * Calls run in a scratch copy of the hook trees (bench-hooks sandbox), never in `<root>`.
  *
  * Registrations: Claude from `<root>/.claude/settings.json`; Pi from the rendered
- * `<root>/.pi/navori.json`, else from `packages/cli/src/engines/pi/hook-bindings.ts` (this repo).
+ * `<root>/.pi/navori.json`.
  * A registration whose script is missing is kept, so the hook fails on it instead of skipping
  * that engine. `--engine` (repeatable) makes a hook without a registration in that engine fail;
  * without it, a hook missing from an engine is reported as a note.
  * A call that does not finish (`--call-timeout`, default 30 s, or a signal) fails the hook: a hung
  * native must not read as an empty "pass".
- * `--manifest` points at another `ported.json` (an installed package ships it under
- * `node_modules/navori/legacy/crates/ported.json`). Without `navori-rust` on PATH every hook
+ * `--manifest` points at another `ported.json` (the checkout's `crates/ported.json`, the one the
+ * binary was built from, when it runs inside the dist-e2e container). Without `navori-rust` on PATH every hook
  * fails with that cause, and the calls still run (dist-e2e documents that state).
  *
  * Usage: node scripts/js/activation-verify.mjs [--root DIR] [--manifest FILE] [--hook ID ...] [--engine claude|pi ...]
@@ -43,10 +43,11 @@
  * Exit: 0 all hooks pass, 1 a hook fails, 2 usage or setup error.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { resolve, join } from "node:path";
-import { createSandbox, parseClaudeRegistrations, parsePiRegistrations, writePayload } from "./bench-hooks.mjs";
+import { dirname, resolve, join } from "node:path";
+import { createSandbox, parseClaudeRegistrations, piRuntimeRegistrations, writePayload } from "./bench-hooks.mjs";
 import { isMain } from "./is-main.mjs";
 
 /** R17 p95 cap for a short command (decisiones-ulises/2026-11-19); informative here. */
@@ -127,24 +128,7 @@ export function wrapperProblems(text, label) {
   return problems;
 }
 
-/** Pi events of the rendered bindings (`.pi/navori.json`), as bench-hooks names them. */
-const PI_EVENTS = { tool_call: "PreToolUse", tool_result: "PostToolUse", session_shutdown: "SessionEnd" };
-const PI_TOOLS = { bash: "Bash", edit: "Edit", write: "Write" };
-
-/**
- * Pi registrations of a rendered `.pi/navori.json`.
- *
- * @param {{ hooks?: Array<{ script?: string, path?: string, on?: string, tools?: string[] }> }} runtime
- * @returns {import("./bench-hooks.mjs").Registration[]}
- */
-export function piRuntimeRegistrations(runtime) {
-  return (runtime.hooks ?? []).flatMap((row) => {
-    const event = PI_EVENTS[/** @type {keyof typeof PI_EVENTS} */ (row.on ?? "")];
-    if (event === undefined || typeof row.path !== "string") return [];
-    const tools = (row.tools ?? []).map((t) => PI_TOOLS[/** @type {keyof typeof PI_TOOLS} */ (t)] ?? t);
-    return [{ engine: "pi", event, matcher: tools.length > 0 ? tools.join("|") : null, command: `bash "${row.path}"` }];
-  });
-}
+export { piRuntimeRegistrations };
 
 /**
  * Claude and Pi registrations of a checkout or an installed project.
@@ -154,14 +138,9 @@ export function piRuntimeRegistrations(runtime) {
 export function registrationsOf(root) {
   const settings = join(root, ".claude", "settings.json");
   const runtime = join(root, ".pi", "navori.json");
-  const bindings = join(root, "packages", "cli", "src", "engines", "pi", "hook-bindings.ts");
   return [
     ...(existsSync(settings) ? parseClaudeRegistrations(JSON.parse(readFileSync(settings, "utf8"))) : []),
-    ...(existsSync(runtime)
-      ? piRuntimeRegistrations(JSON.parse(readFileSync(runtime, "utf8")))
-      : existsSync(bindings)
-        ? parsePiRegistrations(readFileSync(bindings, "utf8"))
-        : []),
+    ...(existsSync(runtime) ? piRuntimeRegistrations(JSON.parse(readFileSync(runtime, "utf8"))) : []),
   ];
 }
 
@@ -288,6 +267,32 @@ function timeOnce(command, payload, cwd, env, timeoutMs) {
 }
 
 /**
+ * The file that answers as `navori-rust`: the entry on PATH, or, when that entry is the npm JS
+ * launcher (`packaging/npm/bin/navori-rust`, left in place when the manager skipped the
+ * postinstall), the platform binary the launcher itself would run (`findBinary`), or null when it
+ * finds none.
+ * @param {string} entry the `navori-rust` found on PATH
+ * @returns {{ file: string | null, viaLauncher: boolean }}
+ */
+export function answeringBinary(entry) {
+  let real = realpathSync(entry);
+  // pnpm's `.bin` entries are shell shims, not symlinks: `exec node "$basedir/<rel>/bin/navori-rust"`.
+  const shim = /"\$basedir\/([^"]*\/bin\/navori-rust)"/.exec(readFileSync(real).subarray(0, 4096).toString("utf8"));
+  if (shim !== null) {
+    const target = resolve(dirname(entry), shim[1]);
+    if (existsSync(target)) real = realpathSync(target);
+  }
+  const head = readFileSync(real).subarray(0, 512).toString("utf8");
+  if (!head.startsWith("#!") || !head.includes("lib/launcher.js")) return { file: real, viaLauncher: false };
+  const root = resolve(dirname(real), "..");
+  const launcherPath = join(root, "lib", "launcher.js");
+  if (!existsSync(launcherPath)) return { file: null, viaLauncher: true };
+  /** @type {{ findBinary: (root: string) => string | undefined }} */
+  const launcher = createRequire(launcherPath)(launcherPath);
+  return { file: launcher.findBinary(root) ?? null, viaLauncher: true };
+}
+
+/**
  * @param {ReturnType<typeof parseArgs>} args
  */
 export function verify(args) {
@@ -302,7 +307,8 @@ export function verify(args) {
   const binary = which.status === 0 && found !== "" ? found : null;
   const probe = binary === null ? null : bashBounded('"$VERIFY_BIN" --version', args.root, { ...process.env, VERIFY_BIN: binary }, args.callTimeoutMs);
   const version = probe === null ? null : probe.unfinished === null ? probe.stdout.trim() : `unknown: --version ${probe.unfinished}`;
-  const embedsManifest = binary !== null && readFileSync(binary).includes(manifestBytes);
+  const answering = binary === null ? null : answeringBinary(binary);
+  const embedsManifest = answering?.file != null && readFileSync(answering.file).includes(manifestBytes);
 
   const registrations = registrationsOf(args.root);
   const sandbox = createSandbox(args.root);
@@ -329,6 +335,7 @@ export function verify(args) {
         const problems = [];
         if (ported[hook]?.mode !== "active") problems.push(`ported.json mode is ${ported[hook]?.mode ?? "missing"}, not active`);
         if (binary === null) problems.push("navori-rust is not on PATH");
+        else if (answering?.file == null) problems.push("navori-rust on PATH is the npm launcher and its platform package has no binary");
         else if (!embedsManifest) problems.push("navori-rust does not embed this crates/ported.json: reinstall the binary");
         const script = reg.engine === "claude" ? `.claude/hooks/${hook}.sh` : `.pi/navori/hooks/${hook}.sh`;
         const scriptPath = join(args.root, script);
@@ -380,7 +387,7 @@ export function verify(args) {
   } finally {
     sandbox.cleanup();
   }
-  return { binary, version, embedsManifest, root: args.root, rows };
+  return { binary, answering: answering?.file ?? null, version, embedsManifest, root: args.root, rows };
 }
 
 /**

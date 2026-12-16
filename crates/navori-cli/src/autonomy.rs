@@ -89,7 +89,7 @@ pub fn run_group(call: &NativeCall<'_>) -> Outcome {
         .iter()
         .any(|(name, _)| Some(*name) == sub)
     {
-        return Outcome::Delegate;
+        return Outcome::Unmodeled(crate::cause::CauseId::AutonomyGroup);
     }
     dispatch(call.args, Row::Group)
 }

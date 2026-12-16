@@ -878,6 +878,8 @@ fn pi_render(root: &Path, mode: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let input = PiEngineInput {
         config: &read.data,
         repo_root: root,
+        cwd: root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
     };

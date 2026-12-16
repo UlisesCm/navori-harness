@@ -59,7 +59,7 @@ use crate::render::plugin_scripts::{
 use crate::render::plugins::{LoadedPlugin, load_disabled_plugins, load_enabled_plugins};
 use crate::render::presets::load_preset;
 use crate::render::prose::{
-    AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks, plan_prose_file,
+    AGENTS_MD, ProseOptions, ProsePlan, ProseSpec, build_asset_blocks_in, plan_prose_file,
 };
 use crate::render::removable::{
     Authorship, RetireDecision, navori_authorship, retire_decision_of, strip_write,
@@ -93,8 +93,12 @@ pub struct PiEnginePlan {
 pub struct PiEngineInput<'a> {
     /// The configured config.
     pub config: &'a JsValue,
-    /// The repo root (the render's cwd).
+    /// The repo root (the render's cwd for a root target).
     pub repo_root: &'a Path,
+    /// The target's cwd: `repo_root` for the root, the workspace's directory otherwise.
+    pub cwd: &'a Path,
+    /// `isWorkspace`: Pi renders a workspace target.
+    pub is_workspace: bool,
     /// `setMarkerFloorVersion`.
     pub ambient_floor: Option<&'a str>,
     /// The ported hooks (`loadNativeHooks()`).
@@ -152,7 +156,6 @@ struct Request {
 
 /// The shared prepare of `pi_observed` and `plan_pi_engine`.
 struct Prepared<'a> {
-    cwd: &'a Path,
     config: JsValue,
     lang: Lang,
     floor: Option<&'a str>,
@@ -255,14 +258,16 @@ fn orchestrator_layer_ids() -> Vec<&'static str> {
 fn build_orchestrator_doctrine(
     config: &JsValue,
     repo_root: &Path,
+    is_workspace: bool,
     plugins: &[LoadedPlugin],
     descriptions: &[(String, String)],
     floor: Option<&str>,
     lang: Lang,
 ) -> Result<String, PiDelegate> {
-    let mut blocks = build_asset_blocks(
+    let mut blocks = build_asset_blocks_in(
         config,
         repo_root,
+        is_workspace,
         "pi",
         &orchestrator_layer_ids(),
         Some(adapt_harness_text_for_pi),
@@ -285,7 +290,7 @@ fn prepare<'a>(
 ) -> Result<Prepared<'a>, PiDelegate> {
     let config = effective_config(input.config);
     let lang = Lang::resolve(text(get(&config, "language")).as_deref());
-    let cwd = input.repo_root;
+    let cwd = input.cwd;
     let bindings = active_pi_hook_bindings(&config);
     let plugins_config = get(&config, "plugins").cloned();
     let loaded = load_enabled_plugins(plugins_config.as_ref()).map_err(|_| PiDelegate)?;
@@ -302,7 +307,7 @@ fn prepare<'a>(
     let grants = pi_knowledge_grants(&enabled).ok_or(PiDelegate)?;
     let preset = match text(get(&config, "preset")).as_deref() {
         None | Some("" | "custom") => None,
-        Some(id) => load_preset(id, cwd).map_err(|_| PiDelegate)?,
+        Some(id) => load_preset(id, input.repo_root).map_err(|_| PiDelegate)?,
     };
     let plan = resolve_harness_plan(&config, preset.as_ref(), false, Some("pi"));
     let codex = engines(&config).iter().any(|e| e == "codex");
@@ -537,8 +542,7 @@ fn prepare<'a>(
             plan_tiers: flag(&config, "harness", "planTiers"),
             master_plan: flag(&config, "harness", "masterPlan"),
             scribe_owns_markdown: scribe,
-            audit_always: text(get(&config, "audit").and_then(|a| get(a, "mode"))).as_deref()
-                == Some("always"),
+            audit_always: false,
             session_state_off: !session_state_on(&config),
         }),
         hooks,
@@ -602,7 +606,8 @@ fn prepare<'a>(
     if writes_orchestrator {
         let doctrine = build_orchestrator_doctrine(
             &config,
-            cwd,
+            input.repo_root,
+            input.is_workspace,
             &enabled,
             &descriptions,
             input.ambient_floor,
@@ -772,7 +777,6 @@ fn prepare<'a>(
         ));
     }
     Ok(Prepared {
-        cwd,
         config,
         lang,
         floor: input.ambient_floor,
@@ -890,6 +894,22 @@ fn keep_note(warnings: &mut Vec<String>, native: bool, rel: &str) {
     if native {
         warnings.push(format!("kept {rel} \u{2014} modified file"));
     }
+}
+
+/// The Pi parent directories that `lstat` as symlinks are refused by `preparePiEngine` with
+/// `Pi resource parent is a symlink: <rel>`, before any write. Returns the first one, in the TS
+/// order; a path that cannot be read stays with [`plan_pi_engine`], which delegates.
+#[must_use]
+pub fn pi_symlinked_parent(view: &dyn RepoView) -> Option<&'static str> {
+    [
+        ".pi",
+        ".pi/extensions",
+        ".pi/agents",
+        ".pi/navori",
+        ".pi/navori/hooks",
+    ]
+    .into_iter()
+    .find(|rel| view.symlink(rel) == Some(true))
 }
 
 /// `preparePiEngine(...)` then `finalize()`, with `owned_paths` the sealed target inventory.
@@ -1140,12 +1160,13 @@ pub fn plan_pi_engine(
             plan_prose_file(
                 view,
                 input.config,
-                p.cwd,
+                input.repo_root,
                 ProseSpec {
                     engine: "pi",
                     ..AGENTS_MD
                 },
                 ProseOptions {
+                    is_workspace: input.is_workspace,
                     include_plugin_blocks: true,
                     omit_skills_index: true,
                     omit_asset_ids: &orchestrator_ids,
@@ -1275,6 +1296,15 @@ mod orphan_tests {
         let queue = scan_ghost(&block());
         assert_eq!(queue.removals.len(), 1);
         assert!(queue.strips.is_empty());
+    }
+
+    /// The retired `audit-mode-close` Pi hook is an orphan the generic scan retires: an
+    /// untouched one goes, one edited inside its block (hash mismatch) stays.
+    #[test]
+    fn pi_engine_orphan_audit_close_hook_is_hash_verified() {
+        assert_eq!(scan_ghost(&block()).removals.len(), 1);
+        let edited = scan_ghost(&block().replace("Body.", "Body, edited."));
+        assert!(edited.removals.is_empty() && edited.strips.is_empty());
     }
 
     #[test]

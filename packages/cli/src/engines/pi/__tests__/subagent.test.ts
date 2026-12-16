@@ -7,12 +7,10 @@ import { PassThrough } from "node:stream";
 import { runInNewContext } from "node:vm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PINNED_PI_VERSION } from "./fixtures/pinned-pi-version.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderPiEngine } from "../index.ts";
-import { ownsPiAgent, ownsPiSource } from "../owned-file.ts";
-import { PI_EXTENSION_SOURCE } from "../extension-source.ts";
-import { serializeAnonymousFunction } from "../runtime-version.ts";
-import { redactSecrets } from "../../../lib/audit/parse.ts";
+import { renderWithRust } from "../../../__tests__/helpers/rust-bin.ts";
+import { minimalConfig, renderInto } from "../../../__tests__/helpers/rust-render.ts";
+import { renderedPiExtension } from "./helpers/pi-extension.ts";
+import { piSkipped, piWritten } from "./helpers/pi-run.ts";
 
 interface ChildStub extends EventEmitter {
   pid: number;
@@ -84,7 +82,7 @@ function loadRuntime(depth?: string): {
     },
   };
   const exports: Record<string, unknown> = {};
-  const compiled = stripTypeScriptTypes(PI_EXTENSION_SOURCE)
+  const compiled = stripTypeScriptTypes(renderedPiExtension())
     .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
     .replace("export default function", "exports.default = function");
   runInNewContext(compiled, {
@@ -142,18 +140,16 @@ function settle(child: ChildStub, answer = "done"): void {
 }
 
 const dirs: string[] = [];
-/** A secret-shaped token `redactSecrets` must hide from a child's stderr tail. */
+/** A secret-shaped token the extension must hide from a child's stderr tail. */
 const FAKE_TOKEN = "sk-abcdefghijklmnopqrstuvwxyz";
 function freshDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "navori-pi-subagent-"));
   dirs.push(dir);
   return dir;
 }
-const config = NavoriConfigSchema.parse({
+const config = minimalConfig({
   name: "pi-roles",
-  preset: "custom",
   engines: ["pi"],
-  branchBase: "main",
   qualityGate: { fast: "bun test", full: "bun test" },
   models: { scout: "haiku", piMap: { haiku: "openai-codex/gpt-5" } },
 });
@@ -166,11 +162,8 @@ describe("Pi subagent resources", () => {
   // Covers: R32
   it("ignores codexMap: a Pi role without a piMap entry inherits the parent model", () => {
     const dir = freshDir();
-    const family = NavoriConfigSchema.parse({
-      ...config,
-      models: { scout: "haiku", codexMap: { haiku: "luna" } },
-    });
-    renderPiEngine(dir, family);
+    const family = { ...config, models: { scout: "haiku", codexMap: { haiku: "luna" } } };
+    renderInto(dir, family);
     const scout = readFileSync(join(dir, ".pi/agents/scout.md"), "utf8");
     expect(scout).not.toContain("model:");
   });
@@ -178,9 +171,9 @@ describe("Pi subagent resources", () => {
   // Covers: R2, R8
   it("renders owned roles with descriptions, instructions, concrete model and explicit tools", () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const scout = readFileSync(join(dir, ".pi/agents/scout.md"), "utf8");
-    expect(ownsPiAgent(scout, "scout")).toBe(true);
+    expect(scout).toMatch(/^---\n# navori:managed-file id="pi-agent-scout" hash="[0-9a-f]{64}"\n/);
     expect(scout).toContain('model: "openai-codex/gpt-5"');
     expect(scout).toContain('tools: ["read","grep","find","ls","write"]');
     expect(scout).toContain("Read-only reconnaissance");
@@ -194,19 +187,22 @@ describe("Pi subagent resources", () => {
   // Covers: R2, R8
   it("keeps an edited role file and validates extension ownership and policy", () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const path = join(dir, ".pi/agents/scout.md");
     const edited = readFileSync(path, "utf8") + "local edit\n";
     writeFileSync(path, edited);
-    const result = renderPiEngine(dir, config);
-    expect(result.skipped).toEqual(
+    const result = renderWithRust(dir);
+    expect(piSkipped(result)).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ path: ".pi/agents/scout.md", status: "user-modified-skipped" }),
+        expect.objectContaining({
+          path: ".pi/agents/scout.md",
+          reason: "Pi resource ownership mismatch; preserved user file.",
+        }),
       ]),
     );
     expect(readFileSync(path, "utf8")).toBe(edited);
     const extension = readFileSync(join(dir, ".pi/extensions/navori.ts"), "utf8");
-    expect(ownsPiSource(extension)).toBe(true);
+    expect(extension).toMatch(/^\/\/ navori:managed-file id="pi-extension" hash="[0-9a-f]{64}"\n/);
     expect(extension).toContain('args.push("--no-tools")');
     expect(extension).toContain('args.push("--tools", role.tools.join(","))');
     expect(extension).toContain("const MAX_CHILDREN = 3");
@@ -219,15 +215,14 @@ describe("Pi subagent resources", () => {
   // Covers: R2, R8
   it("does not publish a new generation when one role collides", () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const path = join(dir, ".pi/agents/scout.md");
     const manifestPath = join(dir, ".pi/navori.json");
     const previousManifest = readFileSync(manifestPath, "utf8");
     writeFileSync(path, readFileSync(path, "utf8") + "user note\n");
-    const changed = NavoriConfigSchema.parse({ ...config, harness: { scout: false } });
-    const result = renderPiEngine(dir, changed);
+    const result = renderInto(dir, { ...config, harness: { scout: false } });
     // AGENTS.md is the shared marker lane, outside the vetoed whole-file generation (#1512).
-    expect(result.written.filter((w) => w.path.startsWith(".pi/"))).toEqual([]);
+    expect(piWritten(result.run).filter((w) => w.path.startsWith(".pi/"))).toEqual([]);
     expect(result.warnings).toContain(
       "Pi generation was not committed because at least one owned destination collides or was edited.",
     );
@@ -239,7 +234,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R2, R8, R9
   it("passes role instructions, model and exact tools to Pi, then returns a settled result", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     expect(runtime.tool).toBeDefined();
     const result = execute(runtime.tool!, dir, "scout");
@@ -269,7 +264,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R2, R8
   it("fails closed when role tools are widened, unknown, or missing; empty uses --no-tools", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const path = join(dir, ".pi/agents/scout.md");
     const original = readFileSync(path, "utf8");
     const runtime = loadRuntime();
@@ -303,7 +298,7 @@ describe("Pi extension executable policy", () => {
   it("limits concurrency and removes recursive registration in a child", async () => {
     expect(loadRuntime("1").tool).toBeUndefined();
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = Array.from({ length: 3 }, () => execute(runtime.tool!, dir, "reviewer"));
     await expect(execute(runtime.tool!, dir, "reviewer")).rejects.toThrow(
@@ -325,7 +320,7 @@ describe("Pi extension executable policy", () => {
     vi.useFakeTimers();
     try {
       const dir = freshDir();
-      renderPiEngine(dir, config);
+      renderInto(dir, config);
       const runtime = loadRuntime();
       const controller = new AbortController();
       const pending = execute(runtime.tool!, dir, "scout", controller.signal);
@@ -353,7 +348,7 @@ describe("Pi extension executable policy", () => {
     vi.useFakeTimers();
     try {
       const dir = freshDir();
-      renderPiEngine(dir, config);
+      renderInto(dir, config);
       const runtime = loadRuntime();
       const pending = execute(runtime.tool!, dir, "scout");
       const child = runtime.calls[0]!.child;
@@ -403,7 +398,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R4, R8, R9
   it("bounds a settled assistant result and rejects oversized child records", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const truncated = execute(runtime.tool!, dir, "scout");
     settle(runtime.calls[0]!.child, "x".repeat(70_000));
@@ -426,7 +421,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R4
   it("rejects a single oversized raw-byte record before buffering it", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
     const child = runtime.calls[0]!.child;
@@ -443,7 +438,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R4
   it("bounds joined blocks and resets truncation for a newer snapshot", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
     const child = runtime.calls[0]!.child;
@@ -480,7 +475,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R4
   it("accepts large cumulative output without retaining deltas or tool events", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
     const child = runtime.calls[0]!.child;
@@ -498,7 +493,7 @@ describe("Pi extension executable policy", () => {
   // Covers: R4
   it("preserves UTF8 across every byte split and joins only the latest snapshot text blocks", async () => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
     const child = runtime.calls[0]!.child;
@@ -546,7 +541,7 @@ describe("Pi extension executable policy", () => {
     ],
   ])("rejects %s", async (_name: string, output: string, code: number, error: string) => {
     const dir = freshDir();
-    renderPiEngine(dir, config);
+    renderInto(dir, config);
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
     const child = runtime.calls[0]!.child;
@@ -571,7 +566,7 @@ describe("Pi extension executable policy", () => {
     "reports byte-accurate truncation (case %#)",
     async (answer: string, expected: string, truncated: boolean) => {
       const dir = freshDir();
-      renderPiEngine(dir, config);
+      renderInto(dir, config);
       const runtime = loadRuntime();
       const pending = execute(runtime.tool!, dir, "scout");
       settle(runtime.calls[0]!.child, answer);
@@ -596,14 +591,9 @@ describe("Pi child failure diagnostics", () => {
     { stderr = "", code = 0, model }: { stderr?: string; code?: number; model?: string } = {},
   ): Promise<Outcome> {
     const dir = freshDir();
-    renderPiEngine(
+    renderInto(
       dir,
-      model
-        ? NavoriConfigSchema.parse({
-            ...config,
-            models: { scout: "haiku", piMap: { haiku: model } },
-          })
-        : config,
+      model ? { ...config, models: { scout: "haiku", piMap: { haiku: model } } } : config,
     );
     const runtime = loadRuntime();
     const pending = execute(runtime.tool!, dir, "scout");
@@ -748,12 +738,183 @@ describe("Pi child failure diagnostics", () => {
   });
 
   // Covers: R7
-  it("embeds the audit parser's redactSecrets verbatim", () => {
-    expect(PI_EXTENSION_SOURCE).toContain(
-      `const redactSecrets = ${serializeAnonymousFunction(redactSecrets)}`,
+  it("embeds the audit parser's redactSecrets verbatim", async () => {
+    // The extension carries its own copy of the redactor: its behaviour is what the parent sees.
+    const result = await runScout(
+      [assistant({ stopReason: "error", errorMessage: "boom" }), settled],
+      { stderr: "Bearer abcdefgh12345678 sk-abcdefghijk\nlast line\n" },
     );
-    expect(redactSecrets("Bearer abcdefgh12345678 sk-abcdefghijk")).toBe(
-      "Bearer [redacted] [redacted]",
-    );
+    const text = result.content[0]!.text;
+    expect(text).toContain("Bearer [redacted] [redacted]\nlast line");
+    expect(text).not.toContain("abcdefgh12345678");
+    expect(text).not.toContain("sk-abcdefghijk");
+  });
+});
+
+describe("Pi child usage and identity", () => {
+  type UsageTool = {
+    execute: (
+      ...args: unknown[]
+    ) => Promise<{ isError?: boolean; details: unknown; usage?: unknown }>;
+  };
+  const PARENT = "0197-pi-parent";
+  const usage = (input: number, output: number): Record<string, unknown> => ({
+    input,
+    output,
+    cacheRead: 5,
+    cacheWrite: 1,
+    totalTokens: input + output + 6,
+    cost: { input: 0.1, output: 0.2, cacheRead: 0, cacheWrite: 0, total: 0.3 },
+  });
+  const jsonl = (value: unknown): string => `${JSON.stringify(value)}\n`;
+
+  // Covers: R12
+  it("the extension returns the summed child usage, and none when a message lacks it", async () => {
+    const roles = freshDir();
+    renderInto(roles, config);
+    const environments: NodeJS.ProcessEnv[] = [];
+    const run = async (
+      messages: unknown[],
+      exitCode = 0,
+      callId = "1",
+    ): Promise<Awaited<ReturnType<UsageTool["execute"]>>> => {
+      let tool: UsageTool | undefined;
+      const spawn = (
+        _program: string,
+        _args: string[],
+        options: { env: NodeJS.ProcessEnv },
+      ): unknown => {
+        environments.push(options.env);
+        const child = Object.assign(new EventEmitter(), {
+          pid: 1,
+          stdin: new PassThrough(),
+          stdout: new PassThrough(),
+          stderr: new PassThrough(),
+        });
+        setImmediate(() => {
+          for (const message of messages)
+            child.stdout.write(
+              jsonl({
+                type: "message_end",
+                message: { role: "assistant", content: [], ...(message as object) },
+              }),
+            );
+          child.stdout.write(jsonl({ type: "agent_settled" }));
+          child.emit("close", exitCode);
+        });
+        return child;
+      };
+      const exports: Record<string, unknown> = {};
+      const modules: Record<string, unknown> = {
+        "node:child_process": { spawn },
+        "node:fs": { existsSync, readFileSync, statSync },
+        "node:path": { join },
+        "node:url": { fileURLToPath: (url: string | URL): string => new URL(url).pathname },
+        "@earendil-works/pi-ai": { Type: new Proxy({}, { get: () => () => ({}) }) },
+        "@earendil-works/pi-coding-agent": {
+          VERSION: PINNED_PI_VERSION,
+          defineTool: (value: unknown) => value,
+        },
+      };
+      const code = stripTypeScriptTypes(renderedPiExtension())
+        .replace(/^import \{ (.+) \} from "(.+)";$/gm, 'const { $1 } = require("$2");')
+        .replace("export default function", "exports.default = function");
+      runInNewContext(code, {
+        exports,
+        require: (id: string) => modules[id],
+        process: {
+          env: {
+            CODEX_SESSION_ID: "outer-session",
+            CODEX_THREAD_ID: "outer-session",
+            CLAUDE_CODE_SESSION_ID: "outer-claude",
+            CLAUDE_CODE_CHILD_SESSION: "1",
+          },
+          platform: "win32",
+          versions: { node: "22.19.0" },
+          stderr: { write: () => true },
+        },
+        Buffer,
+        setTimeout,
+        clearTimeout,
+      });
+      (exports.default as (pi: unknown) => void)({
+        on: () => {},
+        registerTool: (value: UsageTool) => (tool = value),
+      });
+      return tool!.execute(
+        callId,
+        { role: "scout", task: "t" },
+        new AbortController().signal,
+        () => {},
+        {
+          cwd: roles,
+          isProjectTrusted: () => true,
+          model: { provider: "p", id: "m" },
+          sessionManager: { getSessionId: () => PARENT },
+        },
+      );
+    };
+    const summed = await run([{ usage: usage(10, 2) }, { usage: usage(5, 1) }]);
+    expect(summed.usage).toMatchObject({
+      input: 15,
+      output: 3,
+      cacheRead: 10,
+      totalTokens: 30,
+      cost: { total: 0.6 },
+    });
+    expect(summed.details).toEqual({
+      role: "scout",
+      truncated: false,
+      agentId: "pi-scout-1",
+      parentSession: PARENT,
+      outcome: "completed",
+      head: null,
+      worktreeTree: null,
+      handoff: "none",
+    });
+    expect((await run([{ usage: usage(10, 2) }, {}])).usage).toBeUndefined();
+    const failed = await run([], 2);
+    expect(failed.isError).toBe(true);
+    expect(failed.details).toEqual({
+      role: "scout",
+      agentId: "pi-scout-1",
+      parentSession: PARENT,
+      head: null,
+      worktreeTree: null,
+      truncated: false,
+      outcome: "failed",
+      failure: "Pi child exited 2 on openai-codex/gpt-5; inspect Pi auth with /login openai-codex",
+      handoff: "none",
+    });
+    // The spawned environment and the K2 identity share one parent/invocation identity.
+    const concurrent = await Promise.all([
+      run([], 0, "first"),
+      run([], 0, "second"),
+      run([], 2, "failed"),
+    ]);
+    for (const [index, call] of ["first", "second", "failed"].entries()) {
+      const env = environments.at(index - 3)!;
+      expect(env).toMatchObject({
+        NAVORI_PI_PARENT_SESSION: PARENT,
+        NAVORI_PI_CHILD_ID: "pi-scout-" + call,
+      });
+      for (const key of [
+        "CODEX_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CODE_CHILD_SESSION",
+      ])
+        expect(env).not.toHaveProperty(key);
+      expect(concurrent[index]!.details).toMatchObject({
+        agentId: env.NAVORI_PI_CHILD_ID,
+        parentSession: PARENT,
+      });
+    }
+    const native = await run([], 2, "tool:1:native");
+    expect(native.details).toMatchObject({
+      outcome: "failed",
+      agentId: "pi-scout-tool:1:native",
+      parentSession: PARENT,
+    });
   });
 });

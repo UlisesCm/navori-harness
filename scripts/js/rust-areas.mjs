@@ -1,6 +1,7 @@
 import { readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 /**
  * Spec 0060 D40/D41 (R77, R78): the one inventory of CLI subcommands, flags and hooks, and the
@@ -30,13 +31,7 @@ export const AREAS = {
   E2: {
     // `bench` left the default CLI behind a flag in `dev` (#1502) and stays with the TS (#1503).
     commands: ["audit", "receipt", "gate", "tools"],
-    hooks: [
-      "audit-mode-trigger",
-      "audit-mode-close",
-      "bash-outcome-watch",
-      "routing-watch",
-      "stop-verify-reminder",
-    ],
+    hooks: ["bash-outcome-watch", "routing-watch", "stop-verify-reminder"],
   },
   E3: {
     commands: [
@@ -107,21 +102,123 @@ export function validateDelegation(list) {
   }
 }
 
-/** @type {ReadonlyArray<Delegation>} */
-export const PERMANENT_DELEGATION = [
-  { path: ["master"], subtree: true, reason: "master plan v2 vive en TS por diseño (#1503, 0063)" },
-  { path: ["codex"], subtree: true, reason: "Codex queda en TS por delegación y no bloquea el corte (#1503)" },
-  { path: ["workspace"], subtree: true, reason: "workspace congelado en TS (#1503)" },
-  { path: ["ticket"], subtree: true, reason: "ticket congelado en TS (#1503)" },
-  { path: ["registry"], subtree: true, reason: "registry congelado en TS; su port de #1473 no entra (#1503)" },
+/**
+ * The v1 subcommands of `master`, retired in the master v2 port (0063): `retired.rs` answers them.
+ * @type {ReadonlyArray<string>}
+ */
+const RETIRED_MASTER_V1 = [
+  "mode",
+  "ux",
+  "advance",
+  "part",
+  "close",
+  "delivery-slice",
+  "delivery-baseline",
+  "delivery-queue",
+  "delivery-revoke",
+  "delivery-criterion",
+  "delivery-review",
+  "delivery-present",
+  "delivery-decision",
+  "delivery-publication",
+  "delivery-check",
+  "template",
+];
+
+/**
+ * Commands the binary answers itself, before the manifest (`retired.rs`: exit 1 with the
+ * replacement, or the unknown-command usage). They are retirements, not delegations: there is no
+ * TS to delegate to, so `--check-delegation-empty` does not count them, but `cutover:check` still
+ * treats them as needing no native port.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const RETIRED_COMMANDS = [
+  ...RETIRED_MASTER_V1.map((name) => ({
+    path: ["master", name],
+    subtree: true,
+    reason: `master ${name} retirado con la v1 del plan maestro: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS`,
+  })),
   {
-    path: ["doctor"],
-    flags: ["json"],
+    path: ["master", "check"],
+    flags: ["stage", "part", "fit", "json"],
     reason:
-      "el JSON de doctor incluye datos de origen del entrypoint de Node (invokedCli, entrypointSha256, host.node/host.bun) que el binario no puede reproducir sin falsearlos; --json se queda en TS por decisión de Ulises (17 nov)",
+      "flags v1 de master check: el plan v2 ya las ignoraba y la v1 se retiró; el binario no las declara (D9) y las ignora como citty",
+  },
+  {
+    path: ["codex", "evaluation"],
+    subtree: true,
+    reason:
+      "codex evaluation retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "profile"],
+    subtree: true,
+    reason:
+      "codex profile retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["codex", "integration"],
+    subtree: true,
+    reason:
+      "codex integration retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "rename"],
+    subtree: true,
+    reason:
+      "workspace rename retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "set-default"],
+    subtree: true,
+    reason:
+      "workspace set-default retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "show"],
+    subtree: true,
+    reason:
+      "workspace show retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["workspace", "delete"],
+    subtree: true,
+    reason:
+      "workspace delete retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["ticket"],
+    subtree: true,
+    reason:
+      "ticket retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["audit"],
+    subtree: true,
+    reason:
+      "audit retirado: lo responde retired.rs antes del manifiesto (exit 1), no delega en el TS",
+  },
+  {
+    path: ["registry"],
+    subtree: true,
+    reason:
+      "registry retirado: lo responde retired.rs antes del manifiesto (exit 1 con el reemplazo), no delega en el TS",
+  },
+  {
+    path: ["tools", "rust-shadow"],
+    subtree: true,
+    reason:
+      "tools rust-shadow retirado con el journal de la sombra: el grupo tools lo responde como comando desconocido (exit 1), no delega en el TS",
   },
 ];
-validateDelegation(PERMANENT_DELEGATION);
+validateDelegation(RETIRED_COMMANDS);
+
+/**
+ * Legacy-cut C4: no command delegates to the TS any more (there is no TS CLI). Kept, empty, as the
+ * list the checks and `permanentlyDelegated` accept.
+ * @type {ReadonlyArray<Delegation>}
+ */
+export const PERMANENT_DELEGATION = [];
 
 /**
  * Amendment of R20 (0062): hooks that keep their shell body in every engine after the cutover,
@@ -131,16 +228,23 @@ validateDelegation(PERMANENT_DELEGATION);
  * @type {ReadonlyArray<{ hook: string, reason: string }>}
  */
 export const PERMANENT_SHELL_HOOKS = [
-  { hook: "master-plan-context", reason: "master plan frozen in dev; permanent delegation (#1503)" },
-  { hook: "master-accept-confirm", reason: "master plan frozen in dev; permanent delegation (#1503)" },
-  { hook: "audit-mode-trigger", reason: "audit frozen in dev; permanent delegation (#1503)" },
-  { hook: "audit-mode-close", reason: "audit frozen in dev; permanent delegation (#1503)" },
+  {
+    hook: "master-plan-context",
+    reason:
+      "shell only (0063): the master plan is native, this hook stays shell as a confirmation guard with no native port planned",
+  },
+  {
+    hook: "master-accept-confirm",
+    reason:
+      "shell only (0063): the master plan is native, this hook stays shell as a confirmation guard with no native port planned",
+  },
   { hook: "stop-verify-reminder", reason: "frozen behind its flag in dev (#1503)" },
   { hook: "role-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   { hook: "engram-write-guard", reason: "Codex only, frozen; its Rust leaves the binary (#1503)" },
   {
     hook: "critical-paths-guard",
-    reason: "shell only (spec 0076): a path guard on edit tools with no native port planned; a port is risk without gain in a critical area",
+    reason:
+      "shell only (spec 0076): a path guard on edit tools with no native port planned; a port is risk without gain in a critical area",
   },
   {
     hook: "managed-drift-watch",
@@ -164,9 +268,6 @@ export const PERMANENT_SHELL_HOOKS = [
   },
 ];
 
-/** Reason shared by the commands the 0.13.0 cutover leaves on the frozen TS until they are ported. */
-const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-0.13)";
-
 /**
  * Amendment of R20 and T10 (0062; decision of 23 Nov 2026, 16:30): what the 0.13.0 cutover leaves
  * on the frozen TS (`commands`, with the semantics of {@link Delegation}) or in shadow (`hooks`)
@@ -178,63 +279,7 @@ const NOT_PORTED = "sin portar en 0.13.0; se porta por demanda (inventario post-
  * @type {{ commands: ReadonlyArray<Delegation>, hooks: ReadonlyArray<{ hook: string, reason: string }> }}
  */
 export const TRANSITIONAL_DELEGATION = {
-  commands: [
-    { path: ["add"], reason: NOT_PORTED },
-    { path: ["configure"], subtree: true, reason: NOT_PORTED },
-    { path: ["init"], reason: NOT_PORTED },
-    { path: ["refresh"], reason: NOT_PORTED },
-    { path: ["update"], reason: NOT_PORTED },
-    { path: ["tools"], reason: `${NOT_PORTED}; notice y session-context ya son nativos` },
-    {
-      path: ["tools", "rust-shadow"],
-      subtree: true,
-      reason: "journal de la sombra; se borra cuando ningún hook quede en sombra (hoy autonomy-guard). routing-watch y bash-outcome-watch quedan en shell (#1701)",
-    },
-    {
-      path: ["audit"],
-      unless: ["arm", "disarm"],
-      reason:
-        "solo --arm y --disarm son nativos; el resto de audit no entra en 0.13 (decisión del 22 nov) y sus cuatro modos de hooks se portan con los hooks que los llaman (inventario post-0.13)",
-    },
-    {
-      path: ["audit"],
-      flags: [
-        "all-repos",
-        "by-engine",
-        "capture-child",
-        "collect",
-        "compare",
-        "consume-arm",
-        "copy-to",
-        "days",
-        "include-human-content",
-        "out",
-        "published-from",
-        "record-metadata",
-        "repo",
-        "rollout",
-        "root",
-        "root-session",
-        "session",
-        "since",
-        "snapshot",
-        "start",
-        "stop",
-        "until",
-      ],
-      reason: "modos de audit sin portar (decisión del 22 nov; inventario post-0.13)",
-    },
-    {
-      path: ["render"],
-      flags: ["workspace"],
-      reason: "render --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
-    },
-    {
-      path: ["sync"],
-      flags: ["workspace"],
-      reason: "sync --workspace delega al TS hasta la spec 0078 (render y sync por workspace)",
-    },
-  ],
+  commands: [],
   // Batch C (plan-gate, general-purpose-confirm, session-start-context, model-advisor and
   // pii-egress-guard) left this list when #1811 activated it; subagent-stop-handoff, the last
   // one, left with its activation (Ulises, 24 Nov). autonomy-guard (spec 0073 E2) ships in
@@ -263,7 +308,8 @@ export function validateTransitional(list) {
       entry.flags === undefined
         ? entry.unless === undefined && permanentlyDelegated(entry.path, undefined)
         : entry.flags.some((flag) => permanentlyDelegated(entry.path, flag));
-    if (repeated) throw new Error(`TRANSITIONAL_DELEGATION entry "${key}" repeats PERMANENT_DELEGATION`);
+    if (repeated)
+      throw new Error(`TRANSITIONAL_DELEGATION entry "${key}" repeats PERMANENT_DELEGATION`);
   }
   for (const entry of list.hooks) {
     if (typeof entry.reason !== "string" || entry.reason.trim() === "")
@@ -289,7 +335,7 @@ export function permanentShellHook(id, list = PERMANENT_SHELL_HOOKS) {
  * @param {string} [flag]
  * @param {ReadonlyArray<Delegation>} [list]
  */
-export function permanentlyDelegated(path, flag, list = PERMANENT_DELEGATION) {
+export function permanentlyDelegated(path, flag, list = RETIRED_COMMANDS) {
   validateDelegation(list);
   const key = path.join(" ");
   return list.some(
@@ -373,7 +419,9 @@ export function withoutAreas(manifest, areas) {
       (entry) => !areas.some((area) => AREAS[area].commands.includes(entry.path[0])),
     ),
     hooks: Object.fromEntries(
-      Object.entries(manifest.hooks).filter(([id]) => !areas.some((area) => AREAS[area].hooks.includes(id))),
+      Object.entries(manifest.hooks).filter(
+        ([id]) => !areas.some((area) => AREAS[area].hooks.includes(id)),
+      ),
     ),
   };
 }
@@ -386,14 +434,56 @@ export function withoutAreas(manifest, areas) {
  * @param {string[]} hooks
  */
 export function areaInventoryCheck(area, manifest, commands, hooks) {
-  const declared = new Map(manifest.commands.map((entry) => [entry.path.join(" "), entry.flags ?? []]));
+  const declared = new Map(
+    manifest.commands.map((entry) => [entry.path.join(" "), entry.flags ?? []]),
+  );
   const mine = commands.filter((entry) => areaOf({ command: entry.path }) === area);
   return {
-    commands: mine.filter((entry) => !declared.has(entry.path.join(" "))).map((entry) => entry.path.join(" ")),
+    commands: mine
+      .filter((entry) => !declared.has(entry.path.join(" ")))
+      .map((entry) => entry.path.join(" ")),
     flags: mine.flatMap((entry) => {
       const flags = declared.get(entry.path.join(" "));
-      return flags === undefined ? [] : entry.flags.filter((flag) => !flags.includes(flag)).map((flag) => `${entry.path.join(" ")} --${flag}`);
+      return flags === undefined
+        ? []
+        : entry.flags
+            .filter((flag) => !flags.includes(flag))
+            .map((flag) => `${entry.path.join(" ")} --${flag}`);
     }),
     hooks: hooks.filter((id) => areaOf({ hook: id }) === area && !(id in manifest.hooks)),
   };
+}
+
+/**
+ * Legacy-cut C4: the delegation entries PR A itself removes (its P5/P9 delete `configure` without
+ * subcommand and `tools rust-shadow`). Anything else left in the lists is another PR's debt.
+ */
+export const REMOVED_BY_LEGACY_CUT_A = ["configure", "tools rust-shadow"];
+
+/**
+ * Command delegation entries (permanent and transitional) outside `allowed`.
+ * @param {ReadonlyArray<string>} allowed space-joined command paths still tolerated.
+ * @returns {{ remaining: string[], unexpected: string[] }} every entry, and those not allowed.
+ */
+export function delegationEntries(allowed) {
+  const remaining = [
+    ...PERMANENT_DELEGATION.map((entry) => entry.path.join(" ")),
+    ...TRANSITIONAL_DELEGATION.commands.map((entry) => entry.path.join(" ")),
+  ];
+  return { remaining, unexpected: remaining.filter((path) => !allowed.includes(path)) };
+}
+
+if (isMain(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  if (argv.includes("--check-delegation-empty")) {
+    // `--final` is the check after PR A's P9: nothing may remain.
+    const { remaining, unexpected } = delegationEntries(
+      argv.includes("--final") ? [] : REMOVED_BY_LEGACY_CUT_A,
+    );
+    process.stdout.write(`delegation entries left: ${remaining.join(", ") || "(none)"}\n`);
+    for (const path of unexpected) {
+      process.stdout.write(`  not removed by this PR: ${path}\n`);
+    }
+    process.exit(unexpected.length === 0 ? 0 : 1);
+  }
 }

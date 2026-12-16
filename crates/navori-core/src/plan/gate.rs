@@ -2,9 +2,10 @@
 //! R57): the decision on an `Agent`/`spawn_agent` payload, the Codex dispatch marker selection
 //! and its atomic claim.
 //!
-//! Every branch whose output Rust would not reproduce byte for byte — a JS error message, a zod
-//! issue, a rejection history, an escalation, a possible audit target — stops with
-//! [`Outcome::Delegate`] **before any write**, and the command hands the same stdin to the TS.
+//! Every branch whose output Rust would not reproduce byte for byte — a Node error message, a zod
+//! issue outside the modelled classes, an escalation burn interleaved with a Codex claim — stops
+//! with [`Outcome::Delegate`] **before any write**, and the command denies (a hook fails closed).
+//! The delegating sites are classified in `navori-cli/tests/plan_gate.rs` (`KEPT_SITES`).
 //! The only write is the claim of the dispatch marker, after the decision is final.
 
 use std::fs;
@@ -18,7 +19,7 @@ use regex::Regex;
 use crate::config::{self, Config};
 use crate::js_json::{self, JsValue};
 use crate::js_re::{DOT, non_ws, ws};
-use crate::plan::check::{Checked, ProjectContext, check_workplan};
+use crate::plan::check::{CheckReport, ProjectContext, check_workplan_report};
 use crate::plan::classify::{
     ClassifyInput, classify, declared_flags_from_signals, matches_critical_paths,
     normalize_repo_path,
@@ -30,7 +31,7 @@ use crate::posix::js_trim;
 use crate::process::Env;
 use crate::spec::locate::locate_spec_dir;
 use crate::spec::tasks::parse_tasks;
-use crate::state_root::{checkout_root, contained_dir, has_symlink_ancestor};
+use crate::state_root::{Refused, checkout_root, contained_dir, has_symlink_ancestor};
 
 /// How long a dispatch marker stays valid after `createdAt`.
 pub const DISPATCH_TTL_MS: f64 = 10.0 * 60.0 * 1000.0;
@@ -121,7 +122,6 @@ struct Patterns {
     dispatch_file: Regex,
     verify_tail: Regex,
     verify_head: Regex,
-    final_verdict: Regex,
     receipt: Regex,
     created_at: Regex,
 }
@@ -143,7 +143,6 @@ static PATTERNS: LazyLock<Option<Patterns>> = LazyLock::new(|| {
         dispatch_file: Regex::new(r"^dispatch_([a-z0-9][a-z0-9._-]*)\.json$").ok()?,
         verify_head: Regex::new(&format!("^verify:{s}+")).ok()?,
         verify_tail: Regex::new(&format!("^{s}+(?:→|->){s}+({ns}{DOT}*)$")).ok()?,
-        final_verdict: Regex::new(&format!(r"\*\*Final verdict:\*\*{s}*([A-Z_]+)")).ok()?,
         receipt: Regex::new(&format!(r"^# navori-receipt v[0-9]+ feature=({ns}+)")).ok()?,
         created_at: Regex::new(
             r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?(?:(Z)|([+-])([0-9]{2}):([0-9]{2}))$",
@@ -231,26 +230,47 @@ fn is_implementer_spawn(role: Option<&str>, codex: bool, p: &Patterns) -> bool {
 // ---------------------------------------------------------------------------------------------
 // Filesystem helpers with the TS's failure split: a JS throw becomes a delegation.
 
-/// `readPlanSnapshot`: `None` on `ENOENT`, delegation on anything the TS would throw.
-fn read_snapshot(path: &Path) -> R<Option<String>> {
+/// Why `readPlanSnapshot` throws.
+enum Unreadable {
+    /// Not a regular file, or over the size limit: the TS's `unsafe or oversized plan state`.
+    Unsafe,
+    /// A Node error message or a race this port does not reproduce.
+    Other(&'static str),
+}
+
+/// `readPlanSnapshot`: `None` on `ENOENT`, the failure kind on anything the TS would throw.
+fn snapshot(path: &Path) -> Result<Option<String>, Unreadable> {
     let mut file = match fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(_) => return delegate("unreadable plan state"),
+        Err(_) => return Err(Unreadable::Other("unreadable plan state")),
     };
     let Ok(meta) = file.metadata() else {
-        return delegate("unreadable plan state");
+        return Err(Unreadable::Other("unreadable plan state"));
     };
     if !meta.is_file() || meta.len() > MAX_BYTES {
-        return delegate("unsafe or oversized plan state");
+        return Err(Unreadable::Unsafe);
     }
     let mut bytes = Vec::new();
     if file.read_to_end(&mut bytes).is_err() || bytes.len() as u64 > meta.len() {
-        return delegate("plan state changed during read");
+        return Err(Unreadable::Other("plan state changed during read"));
     }
-    match String::from_utf8(bytes) {
-        Ok(text) => Ok(Some(text)),
-        Err(_) => delegate("plan state is not UTF-8"),
+    String::from_utf8(bytes)
+        .map(Some)
+        .map_err(|_| Unreadable::Other("plan state is not UTF-8"))
+}
+
+/// The message `readPlanSnapshot` throws for an unsafe file.
+fn unsafe_state_message(path: &Path) -> String {
+    format!("unsafe or oversized plan state: {}", path.display())
+}
+
+/// [`snapshot`] where a TS throw ends the gate with its message (a deny).
+fn read_snapshot(path: &Path) -> R<Option<String>> {
+    match snapshot(path) {
+        Ok(text) => Ok(text),
+        Err(Unreadable::Unsafe) => deny(unsafe_state_message(path)),
+        Err(Unreadable::Other(why)) => delegate(why),
     }
 }
 
@@ -267,11 +287,17 @@ fn read_draft_signals(path: &Path) -> R<Option<Vec<String>>> {
     if !exists(path) {
         return Ok(Some(Vec::new()));
     }
-    let Some(text) = read_snapshot(path)? else {
-        return delegate("workplan vanished");
+    // The TS catches every failure of the read and the parse: the file keeps blocking `nivel-0:`.
+    let Ok(Some(text)) = snapshot(path) else {
+        return Ok(None);
     };
-    let Some(raw) = js_json::parse(&text) else {
-        return delegate("workplan JSON error message");
+    let raw = match js_json::parse_checked(&text) {
+        Ok(raw) => raw,
+        // A file the TS cannot parse keeps blocking `nivel-0:`, like a full workplan.
+        Err(js_json::ParseFailure::Invalid(_)) => return Ok(None),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("workplan JSON the port cannot model");
+        }
     };
     match workplan_draft_signals(&raw) {
         Some(signals) => Ok(signals),
@@ -291,18 +317,26 @@ impl StateRoot {
         let path = self.path.join(name);
         match has_symlink_ancestor(&self.cwd, &path) {
             Ok(false) => Ok(path),
-            _ => delegate("state artifact escapes checkout"),
+            Ok(true) => deny(format!("state artifact escapes checkout: {name}")),
+            Err(_) => delegate("state artifact lstat failed"),
         }
     }
 }
 
 fn checkout(cwd: &str, ctx: &Context<'_>) -> R<PathBuf> {
-    checkout_root(Path::new(cwd), ctx.process_cwd, ctx.env)
-        .or_else(|_| delegate("checkout refused"))
+    checkout_root(Path::new(cwd), ctx.process_cwd, ctx.env).or_else(|refused| {
+        match refused.checkout_message(cwd) {
+            Some(message) => deny(message),
+            None => delegate("checkout refused"),
+        }
+    })
 }
 
 fn contained(cwd: &Path, dir: &str) -> R<PathBuf> {
-    contained_dir(cwd, dir).or_else(|_| delegate("state directory refused"))
+    contained_dir(cwd, dir).or_else(|refused| match refused {
+        Refused::SymlinkedDir => deny(format!("state directory contains a symlink: {dir}")),
+        _ => delegate("state directory refused"),
+    })
 }
 
 /// `resolveStateRoot` for a slug already validated by the caller's regex.
@@ -342,7 +376,9 @@ fn resolve_state_root(
     match legacy.len() {
         0 => Ok(neutral),
         1 => Ok(legacy.remove(0)),
-        _ => delegate("several legacy state roots"),
+        _ => deny(format!(
+            "multiple legacy state roots match feature \"{feature}\"; pass --dir explicitly"
+        )),
     }
 }
 
@@ -422,7 +458,11 @@ fn dispatch_schema(json: &JsValue, p: &Patterns) -> Option<Result<Dispatch, ()>>
         Ok(Some(s)) if p.spawn_id.is_match(&s) => Some(s),
         _ => return Some(Err(())),
     };
-    // Only the ISO shape both zod and `Date.parse` agree on is judged; anything else goes to TS.
+    // `createdAt` is `z.string().datetime({ offset: true })`: what that rejects is malformed.
+    if !crate::plan::escalation::datetime_offset(&created) {
+        return Some(Err(()));
+    }
+    // A date-time zod accepts must also be one `Date.parse` agrees on; anything else goes to TS.
     let ms = iso_ms(&created, p)?;
     Some(Ok((feature, opening, ms, session)))
 }
@@ -537,9 +577,13 @@ fn read_dispatch(
         let content = read_snapshot(&file)?;
         let json = match &content {
             None => JsValue::Undefined,
-            Some(text) => match js_json::parse(text) {
-                Some(value) => value,
-                None => return delegate("dispatch JSON outside the ported model"),
+            Some(text) => match js_json::parse_checked(text) {
+                Ok(value) => value,
+                // `JSON.parse` threw: the TS goes on with `undefined`, which no schema accepts.
+                Err(js_json::ParseFailure::Invalid(_)) => JsValue::Undefined,
+                Err(js_json::ParseFailure::Unmodeled) => {
+                    return delegate("dispatch JSON outside the ported model");
+                }
             },
         };
         if let (Some(session), JsValue::Object(o)) = (session, &json) {
@@ -652,10 +696,17 @@ fn read_dispatch(
     deny(format!("{lead}{fix}."))
 }
 
-/// `claimDispatch` without an escalation burn: `Ok(None)` when the claim spent this exact
-/// marker. A failed rename other than `ENOENT` quotes a Node error message: delegated, since
+/// `claimDispatch(file, raw, now, burn)`: `Ok(None)` when the claim spent this exact marker. The
+/// acknowledged escalation `binding`, if any, is burned between the claim and its removal, the
+/// way the TS interleaves them; a burn failure is the denial the TS throws, after the claim is
+/// cleaned up. A failed rename other than `ENOENT` quotes a Node error message: delegated, since
 /// nothing moved.
-fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>> {
+fn claim_dispatch(
+    file: &Path,
+    raw: &str,
+    binding: Option<&crate::plan::escalation::Binding>,
+    ctx: &Context<'_>,
+) -> R<Option<String>> {
     let base = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -666,7 +717,7 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
         ctx.pid,
         js_json::number_to_js(ctx.now_ms)
     ));
-    if let Err(error) = fs::rename(file, &claim) {
+    if let Err(error) = crate::fs_write::rename(file, &claim) {
         return if error.kind() == ErrorKind::NotFound {
             Ok(Some(
                 "dispatch already claimed by a concurrent spawn.".to_owned(),
@@ -676,79 +727,147 @@ fn claim_dispatch(file: &Path, raw: &str, ctx: &Context<'_>) -> R<Option<String>
         };
     }
     let unchanged = || matches!(read_snapshot(&claim), Ok(Some(text)) if text == raw);
-    let verdict = if !unchanged() {
-        Some("dispatch changed during evaluation; rewrite it and retry.".to_owned())
-    } else if !unchanged() {
-        Some("dispatch changed during consumption; attempt stays spent.".to_owned())
+    let verdict: R<Option<String>> = if !unchanged() {
+        Ok(Some(
+            "dispatch changed during evaluation; rewrite it and retry.".to_owned(),
+        ))
     } else {
-        None
+        let burned = match binding {
+            Some(binding) => burn_escalation(binding, &unchanged),
+            None => Ok(()),
+        };
+        match burned {
+            Err(stop) => Err(stop),
+            Ok(()) if !unchanged() => Ok(Some(
+                "dispatch changed during consumption; attempt stays spent.".to_owned(),
+            )),
+            Ok(()) => Ok(None),
+        }
     };
     // Only the selected bytes are deleted; anything else returns to its public name when free.
-    if unchanged() || fs::hard_link(&claim, file).is_ok() {
-        let _ = fs::remove_file(&claim);
+    if unchanged() || crate::fs_write::hard_link(&claim, file).is_ok() {
+        let _ = crate::fs_write::remove_file(&claim);
     }
-    Ok(verdict)
+    verdict
+}
+
+/// The filesystem the escalation state is written through: the checkout, nothing outside it.
+fn checkout_fs(cwd: &Path) -> Result<crate::fs::RealFs, String> {
+    crate::contain::RepoRoot::new(cwd)
+        .map(|repo| crate::fs::RealFs::repo(&repo))
+        .map_err(|error| format!("cannot resolve the checkout {}: {error}", cwd.display()))
+}
+
+/// `consumeEscalation(binding, dispatchUnchanged)` with its failures as gate stops.
+fn burn_escalation(
+    binding: &crate::plan::escalation::Binding,
+    dispatch_unchanged: &dyn Fn() -> bool,
+) -> R<()> {
+    let mut fs = match checkout_fs(Path::new(&binding.cwd)) {
+        Ok(fs) => fs,
+        Err(message) => return deny(message),
+    };
+    match crate::plan::escalation::consume_for_gate(&mut fs, binding, dispatch_unchanged) {
+        Ok(()) => Ok(()),
+        Err(crate::plan::escalation::Stop::Message(message)) => deny(message),
+        Err(crate::plan::escalation::Stop::Unmodeled) => {
+            delegate("escalation consumption the port does not model")
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Escalation: only the "no rejection on record" fast path is native.
 
-/// `evaluateEscalation(...) === null` without writing, or delegation when the history, the
-/// review's last verdict or any escalation state could change the answer or append a line.
-fn no_rejections(root: &StateRoot, feature: &str, ctx: &Context<'_>, p: &Patterns) -> R<()> {
-    let log = root.artifact(&format!("workplan_{feature}.gate.jsonl"))?;
-    match fs::metadata(&log) {
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        _ => return delegate("rejection history present"),
-    }
-    let review = root.artifact(&format!("review_{feature}.md"))?;
-    if let Some(text) = read_snapshot(&review)? {
-        let last = p
-            .final_verdict
-            .captures_iter(&text)
-            .last()
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str().to_owned());
-        if last.as_deref() == Some("CHANGES_REQUESTED") {
-            return delegate("review requests changes");
-        }
-    }
-    let handoffs = resolve_state_root(
-        &root.cwd.to_string_lossy(),
-        feature,
-        Some(NEUTRAL_DIR),
-        ctx,
-        p,
-    )?;
-    if !exists(&handoffs.path) {
-        return Ok(());
-    }
-    let Ok(entries) = fs::read_dir(&handoffs.path) else {
-        return delegate("unreadable escalation directory");
-    };
-    for entry in entries {
-        let Ok(entry) = entry else {
-            return delegate("unreadable escalation directory");
-        };
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with("escalation_") && !is_private_temporary(&name) {
-            return delegate("escalation state present");
-        }
-    }
-    Ok(())
+/// What a gate run reads and decides, shared with the evaluators (`RecoveryContext`): `files` are
+/// `context.files` in the order read, `opening` the dispatch line, and `binding` the acknowledged
+/// escalation the allow must burn.
+#[derive(Debug, Default)]
+struct Cap {
+    files: Vec<(String, Option<String>)>,
+    opening: String,
+    /// `navori plan acknowledge`: the rejection history is read, not recorded or enforced.
+    acknowledging: bool,
+    binding: Option<crate::plan::escalation::Binding>,
 }
 
-/// `^escalation_private_[a-f0-9-]{36}\.tmp$`.
-fn is_private_temporary(name: &str) -> bool {
-    name.strip_prefix("escalation_private_")
-        .and_then(|rest| rest.strip_suffix(".tmp"))
-        .is_some_and(|id| {
-            id.len() == 36
-                && id
-                    .bytes()
-                    .all(|b| matches!(b, b'a'..=b'f' | b'0'..=b'9' | b'-'))
-        })
+/// `evaluateEscalation(root, feature, level, ...) ?? ALLOW`: records the current review's
+/// rejection in the gate log (through [`crate::fs_write`]), then allows below two rejections. At
+/// two or more, a level under 2 needs a solution and its challenge written after the latest
+/// rejection pair; level 2 and above need the bound acknowledgement of `navori plan acknowledge`
+/// (recorded in `cap.binding` for the allow to burn).
+fn no_rejections(
+    root: &StateRoot,
+    feature: &str,
+    level: u8,
+    cap: Option<&mut Cap>,
+    _ctx: &Context<'_>,
+    _p: &Patterns,
+) -> R<()> {
+    use crate::plan::escalation::{self, Stop as Escalation};
+    let now = crate::handoff::review::iso_now();
+    let mut fs = match checkout_fs(&root.cwd) {
+        Ok(fs) => fs,
+        Err(message) => return deny(message),
+    };
+    let (files, opening) = cap.as_deref().map_or((Vec::new(), String::new()), |c| {
+        (c.files.clone(), c.opening.clone())
+    });
+    let scope = AckScope {
+        cwd: root.cwd.to_string_lossy().into_owned(),
+        state: root.path.to_string_lossy().into_owned(),
+        level,
+        files,
+    };
+    let state = match escalation::gate_state(&mut fs, &scope, feature, &opening, &now) {
+        Ok(state) => state,
+        Err(Escalation::Message(message)) => return deny(message),
+        Err(Escalation::Unmodeled) => {
+            // The TS prints zod's raw issue dump for a malformed line: the gate words its own.
+            if escalation::history_is_malformed(&scope.state, feature) {
+                return deny(format!(
+                    "the rejection history of \"{feature}\" (workplan_{feature}.gate.jsonl) has an entry that is neither a rejection ({{ts, reviewHash, verdict}}) nor a reset record — fix or remove that line."
+                ));
+            }
+            return delegate("rejection history the port does not model");
+        }
+    };
+    let active = state.active;
+    let rejections = active.len();
+    if rejections < 2 {
+        return Ok(());
+    }
+    if level >= 2 {
+        // An acknowledged escalation allows, and the allow burns it (`consumeEscalation`).
+        match (state.binding, cap) {
+            (Some(binding), Some(cap)) => cap.binding = Some(binding),
+            _ => return delegate("escalation acknowledgement"),
+        }
+        return Ok(());
+    }
+    let pair = active
+        .get(2 * (rejections / 2) - 1)
+        .and_then(|ts| iso_date_ms(ts));
+    let is_fresh = |path: &Path| -> bool {
+        let Ok(meta) = fs::metadata(path) else {
+            return false;
+        };
+        let Some(pair) = pair else {
+            return true;
+        };
+        meta.modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .is_some_and(|d| d.as_secs_f64() * 1000.0 >= pair)
+    };
+    let solution = root.artifact(&format!("solution_{feature}.md"))?;
+    let challenge = root.artifact(&format!("solution_review_{feature}.md"))?;
+    if !is_fresh(&solution) || !is_fresh(&challenge) {
+        return deny(format!(
+            "feature \"{feature}\" has {rejections} recorded CHANGES_REQUESTED — produce a NEW solution_{feature}.md and its challenge (solution_review_{feature}.md), written after the latest rejection pair, before the next dispatch, skill `plan-advanced`."
+        ));
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -840,7 +959,7 @@ fn evaluate_nivel0(
         ));
     };
     match parse_expected(&expected) {
-        None | Some(Expected::NeedsJs) => return delegate("matches: needs a JS RegExp"),
+        None => return delegate("expected clause the port cannot parse"),
         Some(Expected::Invalid(reason)) => {
             return deny(format!(
                 "`nivel-0:` invalid structured expected — {reason}."
@@ -894,7 +1013,7 @@ fn evaluate_nivel0(
             result.level, result.score
         ));
     }
-    no_rejections(&root, feature, ctx, p)
+    no_rejections(&root, feature, 0, None, ctx, p)
 }
 
 /// `evaluateWorkplan`.
@@ -910,7 +1029,7 @@ fn evaluate_workplan(
     warnings: &mut Vec<String>,
     ctx: &Context<'_>,
     p: &Patterns,
-    ack: Option<&mut Vec<(String, Option<String>)>>,
+    mut ack: Option<&mut Cap>,
 ) -> R<u8> {
     let path = root.artifact(&format!("workplan_{feature}.json"))?;
     if !exists(&path) {
@@ -919,26 +1038,56 @@ fn evaluate_workplan(
             path.display()
         ));
     }
-    let Some(text) = read_snapshot(&path)? else {
-        return delegate("workplan vanished");
+    let text = match snapshot(&path) {
+        Ok(Some(text)) => text,
+        Ok(None) => return delegate("workplan vanished"),
+        // The TS reads and parses in one `try`: a throw becomes the "not valid JSON" denial.
+        Err(Unreadable::Unsafe) => {
+            return deny(format!(
+                "{} is not valid JSON ({}) — fix it and run `navori plan check {feature}`.",
+                path.display(),
+                unsafe_state_message(&path)
+            ));
+        }
+        Err(Unreadable::Other(why)) => return delegate(why),
     };
-    let acknowledging = ack.is_some();
-    if let Some(files) = ack {
-        files.push((path.to_string_lossy().into_owned(), Some(text.clone())));
+    let acknowledging = ack.as_deref().is_some_and(|cap| cap.acknowledging);
+    if let Some(cap) = ack.as_deref_mut() {
+        cap.files
+            .push((path.to_string_lossy().into_owned(), Some(text.clone())));
     }
-    let Some(raw) = js_json::parse(&text) else {
-        return delegate("workplan JSON error message");
+    let raw = match js_json::parse_checked(&text) {
+        Ok(raw) => raw,
+        Err(js_json::ParseFailure::Invalid(_)) => {
+            let Some(message) = crate::v8_json::error_message(&text) else {
+                return delegate("workplan JSON error message");
+            };
+            return deny(format!(
+                "{} is not valid JSON ({message}) — fix it and run `navori plan check {feature}`.",
+                path.display()
+            ));
+        }
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("workplan JSON the port cannot model");
+        }
     };
     let project = ProjectContext {
         critical_paths: config_strings(config, "project", "criticalPaths"),
         local_skill_ids: config_strings(config, "project", "localSkills"),
     };
-    let Checked::Ok {
-        level,
-        feature: declared,
-    } = check_workplan(&raw, feature, &project)
-    else {
-        return delegate("workplan check fails");
+    let (level, declared) = match check_workplan_report(&raw, feature, &project) {
+        CheckReport::Ok { level, feature } => (level, feature),
+        CheckReport::Failed(findings) => {
+            let lines: Vec<String> = findings
+                .iter()
+                .map(|(rule, message)| format!("{rule}: {message}"))
+                .collect();
+            return deny(format!(
+                "`navori plan check {feature}` fails:\n{}\nFix it, then re-run `navori plan check {feature}` — skill `plan-simple`/`plan-advanced`.",
+                lines.join("\n")
+            ));
+        }
+        CheckReport::NeedsTs => return delegate("workplan check output the port cannot model"),
     };
     // `checkLevel` re-reads the config through `projectClassifyContext`, warnings included.
     warnings.extend(config.warnings.iter().cloned());
@@ -951,7 +1100,7 @@ fn evaluate_workplan(
         return deny("workplan feature does not match opening");
     }
     if !acknowledging {
-        no_rejections(root, feature, ctx, p)?;
+        no_rejections(root, feature, level, ack, ctx, p)?;
     }
     Ok(level)
 }
@@ -968,7 +1117,7 @@ fn evaluate_spec(
     warnings: &mut Vec<String>,
     ctx: &Context<'_>,
     p: &Patterns,
-    mut ack: Option<&mut Vec<(String, Option<String>)>>,
+    mut ack: Option<&mut Cap>,
 ) -> R<u8> {
     let specs_dir = match member(&config.data, "sdd").and_then(|s| member(s, "specsDir")) {
         Some(JsValue::String(s)) => match s.to_rust() {
@@ -986,8 +1135,8 @@ fn evaluate_spec(
     };
     let tasks_path = format!("{dir}/tasks.md");
     let snapshot = read_snapshot(Path::new(&tasks_path))?;
-    if let Some(files) = ack.as_deref_mut() {
-        files.push((tasks_path.clone(), snapshot.clone()));
+    if let Some(cap) = ack.as_deref_mut() {
+        cap.files.push((tasks_path.clone(), snapshot.clone()));
     }
     let text = snapshot.unwrap_or_default();
     let Some(tasks) = parse_tasks(&text) else {
@@ -1081,7 +1230,12 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
         if opening != format!("workplan: {feature}") && spec_feature.as_deref() != Some(feature) {
             return deny("exact normal dispatch opening required");
         }
-        let mut files = vec![(config_path.to_string_lossy().into_owned(), snapshot)];
+        let mut cap = Cap {
+            files: vec![(config_path.to_string_lossy().into_owned(), snapshot)],
+            opening: opening.to_owned(),
+            acknowledging: true,
+            binding: None,
+        };
         let mut warnings = Vec::new();
         let level = match &spec {
             Some(s) => {
@@ -1097,7 +1251,7 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
                     &mut warnings,
                     ctx,
                     p,
-                    Some(&mut files),
+                    Some(&mut cap),
                 )?
             }
             None => evaluate_workplan(
@@ -1108,14 +1262,14 @@ pub fn acknowledge_front(cwd: &str, feature: &str, opening: &str, ctx: &Context<
                 &mut warnings,
                 ctx,
                 p,
-                Some(&mut files),
+                Some(&mut cap),
             )?,
         };
         Ok(AckScope {
             cwd: root.cwd.to_string_lossy().into_owned(),
             state: root.path.to_string_lossy().into_owned(),
             level,
-            files,
+            files: cap.files,
         })
     };
     match run() {
@@ -1134,6 +1288,19 @@ pub fn iso_date_ms(text: &str) -> Option<f64> {
 // ---------------------------------------------------------------------------------------------
 // Entry
 
+/// What `readConfig` throws for text `JSON.parse` rejects, with the gate's fix hint.
+fn invalid_config_json(path: &Path, bytes: &[u8]) -> R<String> {
+    let text = std::str::from_utf8(bytes).unwrap_or_default();
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let Some(message) = crate::v8_json::error_message(text) else {
+        return delegate("config JSON error message");
+    };
+    Ok(format!(
+        "Invalid JSON in {}: {message} — fix navori.config.json, or update navori if the config is newer than the binary.",
+        path.display()
+    ))
+}
+
 /// `configRoot`: the Git toplevel of `cwd`, or `cwd` outside a checkout.
 fn config_root(cwd: &str, ctx: &Context<'_>) -> String {
     let output = Command::new("git")
@@ -1151,58 +1318,6 @@ fn config_root(cwd: &str, ctx: &Context<'_>) -> String {
         }
         _ => cwd.to_owned(),
     }
-}
-
-/// Whether the environment carries an audit session identity `contextFromEnv` could read.
-#[must_use]
-pub fn audit_identity_in_env(env: &Env) -> bool {
-    [
-        "NAVORI_AUDIT_HOST",
-        "NAVORI_AUDIT_SESSION_ID",
-        "CLAUDE_CODE_SESSION_ID",
-        "CODEX_SESSION_ID",
-        "CODEX_THREAD_ID",
-    ]
-    .iter()
-    .any(|name| {
-        env.iter()
-            .find(|(k, _)| k == name)
-            .and_then(|(_, v)| v.to_str())
-            .is_some_and(|v| !js_trim(v).is_empty())
-    })
-}
-
-/// Whether the audit directory of `cwd`'s repo holds a regular `session-*.log`, under
-/// `NAVORI_AUDITS_ROOT` or `~/.navori/audits` (both are checked: a superset of `auditsRoot()`).
-/// A repo name the port cannot derive counts as present.
-#[must_use]
-pub fn audit_log_present(cwd: &str, env: &Env) -> bool {
-    let var = |name: &str| {
-        env.iter()
-            .find(|(k, _)| k == name)
-            .and_then(|(_, v)| v.to_str().map(str::to_owned))
-    };
-    let Some(repo) = crate::audit::repo_from_cwd(cwd) else {
-        return true;
-    };
-    let mut roots = Vec::new();
-    if let Some(root) = var("NAVORI_AUDITS_ROOT").filter(|r| !r.is_empty()) {
-        roots.push(PathBuf::from(root));
-    }
-    if let Some(home) = var("HOME").filter(|h| !h.is_empty()) {
-        roots.push(Path::new(&home).join(".navori/audits"));
-    }
-    roots.iter().any(|root| {
-        let Ok(entries) = fs::read_dir(root.join(&repo)) else {
-            return root.join(&repo).exists();
-        };
-        entries.flatten().any(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            name.starts_with("session-")
-                && name.ends_with(".log")
-                && e.file_type().is_ok_and(|t| t.is_file())
-        })
-    })
 }
 
 /// `evaluatePlanGate` over the raw stdin bytes, with the Codex claim on an allow.
@@ -1225,20 +1340,22 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
     let Ok(text) = std::str::from_utf8(stdin) else {
         return delegate("stdin is not UTF-8");
     };
-    // An unparsable payload (UNREADABLE_PAYLOAD) is rare, and js_json cannot tell it from JSON
-    // it does not model: both go to the TS.
-    let Some(raw) = js_json::parse(text) else {
-        return delegate("payload is not JSON the port models");
+    // `UNREADABLE_PAYLOAD`: text `JSON.parse` rejects. A text only this parser rejects is not
+    // that, and stops unmodeled.
+    let (raw, parsed) = match js_json::parse_checked(text) {
+        Ok(raw) => {
+            let parsed = parse_payload(&raw, force_codex)?;
+            (raw, parsed)
+        }
+        Err(js_json::ParseFailure::Invalid(_)) => (JsValue::Null, Err("payload is not valid JSON")),
+        Err(js_json::ParseFailure::Unmodeled) => {
+            return delegate("payload is not JSON the port models");
+        }
     };
-    let parsed = parse_payload(&raw, force_codex)?;
-    if let Ok(payload) = &parsed {
-        // JS and Rust case mappings agree on ASCII; any other role goes to the TS.
-        if !payload.role.as_deref().unwrap_or("").is_ascii() {
-            return delegate("non-ASCII role");
-        }
-        if !is_implementer_spawn(payload.role.as_deref(), payload.codex, p) {
-            return Ok(());
-        }
+    if let Ok(payload) = &parsed
+        && !is_implementer_spawn(payload.role.as_deref(), payload.codex, p)
+    {
+        return Ok(());
     }
     let cwd = match string_member(&raw, "cwd")? {
         Some(cwd) if !cwd.is_empty() => cwd,
@@ -1253,7 +1370,11 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
     let Ok(bytes) = fs::read(&config_path) else {
         return delegate("unreadable config");
     };
-    let config = config::read(&bytes).or_else(|_| delegate("config outside the ported model"))?;
+    let config = match config::read(&bytes) {
+        Ok(config) => config,
+        Err(config::Delegate::Json) => return deny(invalid_config_json(&config_path, &bytes)?),
+        Err(_) => return delegate("config outside the ported model"),
+    };
     warnings.extend(config.warnings.iter().cloned());
     if read_snapshot(&snapshot_path)? != snapshot {
         return deny("configuration changed during validation");
@@ -1282,6 +1403,15 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
         consume = Some((hit.file, hit.raw));
         dispatch_feature = Some(hit.feature);
     }
+    let mut cap = Cap {
+        files: vec![(
+            snapshot_path.to_string_lossy().into_owned(),
+            snapshot.clone(),
+        )],
+        opening: first_line.clone(),
+        acknowledging: false,
+        binding: None,
+    };
     let workplan = p.workplan.captures(&first_line);
     let nivel0 = p.nivel0.captures(&first_line);
     let spec = p.spec.captures(&first_line);
@@ -1323,21 +1453,43 @@ fn run(stdin: &[u8], force_codex: bool, ctx: &Context<'_>, warnings: &mut Vec<St
             let milestone = format!("M{}", group(s, 3).unwrap_or_default());
             let name = group(s, 1).unwrap_or_default();
             let target = (name.as_str(), delivery.as_str(), milestone.as_str());
-            evaluate_spec(&root, &config, target, &feature, warnings, ctx, p, None)?;
+            evaluate_spec(
+                &root,
+                &config,
+                target,
+                &feature,
+                warnings,
+                ctx,
+                p,
+                Some(&mut cap),
+            )?;
         } else {
-            evaluate_workplan(&root, &feature, &config, false, warnings, ctx, p, None)?;
+            evaluate_workplan(
+                &root,
+                &feature,
+                &config,
+                false,
+                warnings,
+                ctx,
+                p,
+                Some(&mut cap),
+            )?;
         }
     }
-    // An allow with a feature reports a dispatch outcome; only the TS writes audit events. The
-    // payload's own session is an explicit identity, so it counts even without the environment.
-    let identity = payload.session_id.is_some() || audit_identity_in_env(ctx.env);
-    if feature.is_some() && identity && audit_log_present(&cwd, ctx.env) {
-        return delegate("possible audit target");
-    }
-    if let Some((file, raw)) = consume
-        && let Some(reason) = claim_dispatch(&file, &raw, ctx)?
-    {
-        return deny(reason);
+    let binding = cap.binding.take();
+    match consume {
+        // `claimDispatch(.., burn)`: a Codex dispatch burns the escalation between the claim and
+        // the removal of the marker.
+        Some((file, raw)) => {
+            if let Some(reason) = claim_dispatch(&file, &raw, binding.as_ref(), ctx)? {
+                return deny(reason);
+            }
+        }
+        None => {
+            if let Some(binding) = &binding {
+                burn_escalation(binding, &|| true)?;
+            }
+        }
     }
     Ok(())
 }
@@ -1386,5 +1538,158 @@ mod tests {
         assert_eq!(v("verify:`a` → x"), None);
         assert_eq!(v("verify: `a` →"), None);
         assert_eq!(v("verify: `` → x"), None);
+    }
+
+    use super::{Context, Outcome, evaluate};
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::process::Command;
+
+    const CONFIG: &str =
+        r#"{"name":"x","engines":["claude"],"preset":"custom","harness":{"planTiers":true}}"#;
+
+    /// A `git init` checkout with `planTiers` on, under the system temp dir.
+    fn repo(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("navori-gate-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_default();
+        let dir = fs::canonicalize(&dir).unwrap_or(dir);
+        let git = Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(&dir)
+            .status();
+        assert!(git.is_ok_and(|s| s.success()), "git init");
+        fs::write(dir.join("navori.config.json"), CONFIG).unwrap_or_default();
+        dir
+    }
+
+    fn denial(root: &Path, role: &str, prompt: &str, codex: bool) -> Option<String> {
+        let payload = serde_json::json!({
+            "cwd": root.to_string_lossy(),
+            "tool_input": { "subagent_type": role, "prompt": prompt },
+        });
+        let env: Vec<_> = std::env::vars_os().collect();
+        let ctx = Context {
+            process_cwd: root,
+            env: &env,
+            now_ms: 1.0e12,
+            pid: std::process::id(),
+        };
+        match evaluate(payload.to_string().as_bytes(), codex, &ctx).outcome {
+            Outcome::Deny(reason) => Some(reason),
+            Outcome::Allow => None,
+            Outcome::Delegate(why) => Some(format!("DELEGATE {why}")),
+        }
+    }
+
+    const WORKPLAN: &str = r#"{"feature":"demo","level":1,"classification":{"score":0,"level":0,"signals":[]},"objective":"o","acceptance":[{"id":"A1","description":"d","command":"c","expected":"exit 0"}],"progress":{"A1":"pendiente"}}"#;
+
+    #[test]
+    fn two_legacy_roots_for_one_feature_are_the_ts_denial() {
+        let root = repo("legacy2");
+        for dir in [".claude/progress", ".codex/progress"] {
+            fs::create_dir_all(root.join(dir)).unwrap_or_default();
+            fs::write(root.join(dir).join("workplan_demo.json"), WORKPLAN).unwrap_or_default();
+        }
+        assert_eq!(
+            denial(&root, "implementer", "workplan: demo", false).as_deref(),
+            Some("multiple legacy state roots match feature \"demo\"; pass --dir explicitly")
+        );
+    }
+
+    #[test]
+    fn a_symlinked_state_directory_is_the_ts_denial() {
+        let root = repo("symlinked-dir");
+        let elsewhere = repo("symlinked-dir-target");
+        std::os::unix::fs::symlink(&elsewhere, root.join(".claude")).unwrap_or_default();
+        assert_eq!(
+            denial(&root, "implementer", "workplan: demo", false).as_deref(),
+            Some("state directory contains a symlink: .claude/progress")
+        );
+    }
+
+    #[test]
+    fn a_symlinked_artifact_is_the_ts_denial() {
+        let root = repo("symlinked-artifact");
+        let handoffs = root.join(".navori/state/handoffs");
+        fs::create_dir_all(&handoffs).unwrap_or_default();
+        let target = root.join("elsewhere.json");
+        fs::write(&target, WORKPLAN).unwrap_or_default();
+        std::os::unix::fs::symlink(&target, handoffs.join("workplan_demo.json"))
+            .unwrap_or_default();
+        assert_eq!(
+            denial(&root, "implementer", "workplan: demo", false).as_deref(),
+            Some("state artifact escapes checkout: workplan_demo.json")
+        );
+    }
+
+    #[test]
+    fn an_unsafe_workplan_is_denied_as_invalid_json_with_the_state_message() {
+        let root = repo("unsafe-workplan");
+        let handoffs = root.join(".navori/state/handoffs");
+        fs::create_dir_all(handoffs.join("workplan_demo.json")).unwrap_or_default();
+        let path = handoffs.join("workplan_demo.json");
+        assert_eq!(
+            denial(&root, "implementer", "workplan: demo", false),
+            Some(format!(
+                "{p} is not valid JSON (unsafe or oversized plan state: {p}) — fix it and run `navori plan check demo`.",
+                p = path.display()
+            ))
+        );
+    }
+
+    #[test]
+    fn the_role_is_lowercased_like_js_for_any_script() {
+        let root = repo("role");
+        // A non-ASCII role is never `implementer` on Claude: not gated, no stop.
+        assert_eq!(denial(&root, "Épico", "no opening", false), None);
+        assert_eq!(denial(&root, "İMPLEMENTER", "no opening", false), None);
+        // Codex gates every role outside the read-only list, so a Spanish role reaches the gate.
+        assert!(
+            denial(&root, "Revisión", "no opening", true)
+                .is_some_and(|reason| reason.starts_with("the encargo does not open with"))
+        );
+        // ASCII casing still maps to the implementer role.
+        assert!(denial(&root, "IMPLEMENTER", "no opening", false).is_some());
+    }
+
+    #[test]
+    fn an_invalid_config_is_the_ts_denial_with_the_v8_message() {
+        let root = repo("config-json");
+        fs::write(root.join("navori.config.json"), "{ not json").unwrap_or_default();
+        assert_eq!(
+            denial(&root, "implementer", "x", false),
+            Some(format!(
+                "Invalid JSON in {}: Expected property name or '}}' in JSON at position 2 (line 1 column 3) — fix navori.config.json, or update navori if the config is newer than the binary.",
+                root.join("navori.config.json").display()
+            ))
+        );
+    }
+
+    #[test]
+    fn a_checkout_refusal_carries_the_ts_text() {
+        let root = repo("checkout");
+        let alias = std::env::temp_dir().join(format!("navori-gate-alias-{}", std::process::id()));
+        let _ = fs::remove_file(&alias);
+        std::os::unix::fs::symlink(&root, &alias).unwrap_or_default();
+        let payload = serde_json::json!({
+            "cwd": alias.to_string_lossy(),
+            "tool_input": { "subagent_type": "implementer", "prompt": "workplan: demo" },
+        });
+        let env: Vec<_> = std::env::vars_os().collect();
+        let ctx = Context {
+            process_cwd: &root,
+            env: &env,
+            now_ms: 1.0e12,
+            pid: std::process::id(),
+        };
+        assert_eq!(
+            evaluate(payload.to_string().as_bytes(), false, &ctx).outcome,
+            Outcome::Deny(format!(
+                "symlinked --cwd is not allowed: {}",
+                alias.display()
+            ))
+        );
+        let _ = fs::remove_file(&alias);
     }
 }

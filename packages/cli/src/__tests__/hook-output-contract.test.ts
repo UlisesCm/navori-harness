@@ -1,12 +1,8 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildClaudeSettings } from "../engines/claude/build-settings.ts";
-import { resolveCodexHooks } from "../engines/codex/hook-registrations.ts";
 import { getCoreRoot } from "../lib/render/bundled-assets.ts";
-import { listKnownPluginIds, loadPlugin } from "../lib/config/plugins.ts";
-import type { LoadedPlugin } from "../lib/config/plugins.ts";
-import type { NavoriConfig } from "../lib/config/config.ts";
+import { minimalConfig, pluginHookScripts, renderedClaudeHooks } from "./helpers/rust-render.ts";
 
 /**
  * The OUTPUT-CONTRACT invariant: every JSON field a hook prints to stdout has to
@@ -32,8 +28,8 @@ import type { NavoriConfig } from "../lib/config/config.ts";
  *
  * DERIVED, NOT RESTATED — the same rule `hook-matcher-wiring.test.ts` sets for
  * the input side. The fields are read off the scripts (their own object
- * literals) and the event is read off the registration (`buildClaudeSettings`
- * and each `plugin.json`). The one thing that CANNOT be derived is the host's
+ * literals) and the event is read off the registration (the settings
+ * `navori-rust render` writes, and each `plugin.json`). The one thing that CANNOT be derived is the host's
  * contract, so the table below carries it — with the verbatim citation per row,
  * which is what makes it auditable instead of a second copy free to drift.
  *
@@ -51,19 +47,11 @@ const PARTIALS_ROOT = resolve(HOOKS_ROOT, "_partials");
  * one of the two this issue fixed. A config that left it out would drop it from
  * this file's scope without a word.
  */
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-  qualityGate: { fast: "pnpm lint" },
+const MINIMAL_CONFIG = minimalConfig({
   // #1484: routing-watch (planTiers), model-advisor and audit-mode are opt-in; keep them in scope.
   harness: { planTiers: true },
   hooks: { verifyOnStop: true, modelAdvisor: true, auditMode: true },
-} as unknown as NavoriConfig;
+});
 
 /* ────────────────────────────────────────────────────────────────────────────
  * The contract, verbatim from `code.claude.com/docs/en/hooks`.
@@ -423,25 +411,19 @@ function violations(event: string, emitted: Emitted): string[] {
  * The registrations: which event each script is actually wired to.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-interface HookBucket {
-  matcher?: string;
-  hooks: Array<{ command?: string }>;
-}
-
 interface WiredHook {
   /** `core`, or `plugin:<id>` — the registration this hook was read from. */
   source: string;
   event: string;
   script: string;
   command: string;
+  /** Absolute path of the script the registration runs. */
+  path: string;
   emissions: Emitted[];
 }
 
 function coreWiredHooks(): WiredHook[] {
-  const settings = buildClaudeSettings(MINIMAL_CONFIG, []).hooks as Record<
-    string,
-    HookBucket[] | undefined
-  >;
+  const settings = renderedClaudeHooks(MINIMAL_CONFIG);
   const wired: WiredHook[] = [];
 
   for (const [event, buckets] of Object.entries(settings)) {
@@ -459,6 +441,7 @@ function coreWiredHooks(): WiredHook[] {
           event,
           script: name,
           command: entry.command ?? "",
+          path,
           emissions: emittedLiterals(readFileSync(path, "utf-8"), commandMode(entry.command ?? "")),
         });
       }
@@ -468,30 +451,14 @@ function coreWiredHooks(): WiredHook[] {
 }
 
 function pluginWiredHooks(): WiredHook[] {
-  const wired: WiredHook[] = [];
-
-  for (const id of listKnownPluginIds()) {
-    let plugin: LoadedPlugin;
-    try {
-      plugin = loadPlugin(id);
-    } catch {
-      continue; // not bundled in this build; `plugins.test.ts` owns that check
-    }
-    for (const hook of plugin.manifest.hooks ?? []) {
-      const name = /([\w-]+\.sh)/.exec(hook.command)?.[1];
-      if (!name) continue;
-      const asset = plugin.scriptAssets.find((s) => s.dest === name);
-      if (!asset || !existsSync(asset.src)) continue;
-      wired.push({
-        source: `plugin:${id}`,
-        event: hook.event,
-        script: name,
-        command: hook.command,
-        emissions: emittedLiterals(readFileSync(asset.src, "utf-8"), commandMode(hook.command)),
-      });
-    }
-  }
-  return wired;
+  return pluginHookScripts().map((h) => ({
+    source: `plugin:${h.plugin}`,
+    event: h.event,
+    script: h.script,
+    command: h.command,
+    path: h.src,
+    emissions: emittedLiterals(readFileSync(h.src, "utf-8"), commandMode(h.command)),
+  }));
 }
 
 function wiredHooks(): WiredHook[] {
@@ -526,18 +493,7 @@ describe("contrato JSON de salida — por evento, con cita (#774)", () => {
     // A script whose CODE names an output field has to yield an emission. This
     // is the check that catches a producer pattern the parser stopped matching.
     const named = hooks.filter((h) =>
-      /hookSpecificOutput|systemMessage/.test(
-        codeOf(
-          readFileSync(
-            h.source === "core"
-              ? resolve(HOOKS_ROOT, h.script)
-              : (loadPlugin(h.source.slice("plugin:".length)).scriptAssets.find(
-                  (s) => s.dest === h.script,
-                )?.src ?? ""),
-            "utf-8",
-          ),
-        ),
-      ),
+      /hookSpecificOutput|systemMessage/.test(codeOf(readFileSync(h.path, "utf-8"))),
     );
     expect(named.length).toBeGreaterThan(0);
     expect(named.filter((h) => h.emissions.length === 0)).toEqual([]);
@@ -571,10 +527,7 @@ describe("contrato JSON de salida — por evento, con cita (#774)", () => {
    */
   it("los hooks de SessionEnd no emiten JSON, porque el host lo descarta", () => {
     const sessionEnd = hooks.filter((h) => h.event === "SessionEnd");
-    expect(sessionEnd.map((h) => h.script).sort()).toEqual([
-      "audit-mode-close.sh",
-      "worktree-reclaim.sh",
-    ]);
+    expect(sessionEnd.map((h) => h.script).sort()).toEqual(["worktree-reclaim.sh"]);
     for (const hook of sessionEnd) {
       expect(hook.emissions, `${hook.script} — ${CITE.sessionEndDiscards}`).toEqual([]);
     }
@@ -605,31 +558,6 @@ describe("contrato JSON de salida — por evento, con cita (#774)", () => {
  * only worth running if it rejects them.
  */
 describe("el checker rechaza los canales que el evento descarta", () => {
-  // Covers: R13
-  it("checks the native profile branch on its real opt-in PreToolUse registration", () => {
-    const config = {
-      ...MINIMAL_CONFIG,
-      engines: ["codex"],
-      harness: { codexIntegration: true },
-    } as NavoriConfig;
-    const rows = resolveCodexHooks(config).filter((row) => row.args === "codex-pretool-profile");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.event).toBe("PreToolUse");
-    const script = readFileSync(resolve(HOOKS_ROOT, `${rows[0]!.script}.sh`), "utf-8");
-    const emissions = emittedLiterals(script, rows[0]!.args);
-    expect(emissions.length).toBeGreaterThanOrEqual(2);
-    for (const emitted of emissions) {
-      expect(emitted.eventName).toBe("PreToolUse");
-      expect(emitted.hookSpecific).toContain("permissionDecision");
-      expect(violations(rows[0]!.event, emitted)).toEqual([]);
-    }
-    for (const hook of coreWiredHooks().filter((row) => row.script === "model-advisor.sh")) {
-      expect(commandMode(hook.command)).toMatch(/^claude-/);
-      expect(hook.emissions).toHaveLength(1);
-      expect(hook.emissions[0]?.topLevel).toEqual(["systemMessage"]);
-    }
-  });
-
   // Covers: R13
   it("keeps invalid emissions in the active mode and common code visible", () => {
     const invalid = `printf '%s' '{"status":"pending"}'`;

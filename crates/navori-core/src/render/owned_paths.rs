@@ -183,13 +183,28 @@ pub fn claude_owned_paths(
     view: &dyn RepoView,
     input: &ClaudeOwnedInput<'_>,
 ) -> Result<String, OwnedPathsDelegate> {
+    claude_owned_paths_scoped(view, input, false)
+}
+
+/// [`claude_owned_paths`] of a render whose harness is `trimmed`: `settings.json`, `.mcp.json`
+/// and the plugin scripts are not this render's, so they are not observed (0018 R2).
+///
+/// # Errors
+/// [`OwnedPathsDelegate`] where `observe` throws.
+pub fn claude_owned_paths_scoped(
+    view: &dyn RepoView,
+    input: &ClaudeOwnedInput<'_>,
+    trimmed: bool,
+) -> Result<String, OwnedPathsDelegate> {
     let mut owned = OwnedPaths::default();
     for (rel, id) in input.claude_md {
         owned.observe(view, rel, id, Classify::Marker)?;
     }
-    owned.observe(view, ".claude/settings.json", "", Classify::Settings)?;
-    if input.enabled.iter().any(has_mcp_server) || view.exists(".mcp.json") {
-        owned.observe(view, ".mcp.json", "", Classify::Mcp)?;
+    if !trimmed {
+        owned.observe(view, ".claude/settings.json", "", Classify::Settings)?;
+        if input.enabled.iter().any(has_mcp_server) || view.exists(".mcp.json") {
+            owned.observe(view, ".mcp.json", "", Classify::Mcp)?;
+        }
     }
     for placement in claude_placements(input.plan) {
         owned.observe(
@@ -202,7 +217,7 @@ pub fn claude_owned_paths(
     for hook in input.preset_hooks {
         owned.observe(view, &hook.dest, &hook.managed_id, Classify::Marker)?;
     }
-    for plugin in input.enabled {
+    for plugin in input.enabled.iter().filter(|_| !trimmed) {
         for script in plugin_script_placements(plugin, ScriptEngine::Claude) {
             owned.observe(
                 view,

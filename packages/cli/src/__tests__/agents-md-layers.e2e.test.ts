@@ -1,20 +1,25 @@
 import { describe, it, expect, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { RUST_BIN, runRust } from "./helpers/rust-bin.ts";
 
 /**
- * Spec 0064 (4a) happy path against the BUILT binary: the layered `AGENTS.md`, the
+ * Spec 0064 (4a) happy path against the Rust binary (`render` is retired from the TS): the layered `AGENTS.md`, the
  * `claude-apendice` block in `CLAUDE.md`, Pi's parent-only `.pi/navori/orchestrator.md`, and the
  * guarantee that the user's own text survives render, prune and restore.
  *
  * Assertions use stable markers (file contents, `--json` shape), never full stdout snapshots.
  */
-
-const __dirname = dirname(fileURLToPath(import.meta.url));
-const CLI = resolve(__dirname, "..", "..", "dist", "index.js");
 
 /** Throwaway HOME: keeps the registry AND the backup store away from the developer's real ones. */
 const E2E_HOME = mkdtempSync(join(tmpdir(), "navori-layers-home-"));
@@ -33,7 +38,7 @@ interface CliResult {
 }
 
 function run(args: string[]): CliResult {
-  const r = spawnSync("node", [CLI, ...args], {
+  const r = spawnSync(RUST_BIN, args, {
     encoding: "utf-8",
     env: { ...process.env, HOME: E2E_HOME, NO_COLOR: "1", NAVORI_BACKUP_ROOT: BACKUP_ROOT },
   });
@@ -77,7 +82,12 @@ function makeRepo(engines: string[], seed: Record<string, string> = {}): string 
   const repo = mkdtempSync(join(tmpdir(), "navori-layers-"));
   dirs.push(repo);
   writeFileSync(join(repo, "package.json"), JSON.stringify({ name: "layers-fixture" }), "utf-8");
-  const init = run(["init", "--yes", "--no-render", "--cwd", repo]);
+  const init = runRust(["init", "--yes", "--no-render", "--cwd", repo], {
+    ...process.env,
+    HOME: E2E_HOME,
+    NO_COLOR: "1",
+    NAVORI_BACKUP_ROOT: BACKUP_ROOT,
+  });
   expect(init.status).toBe(0);
   const cfgPath = join(repo, "navori.config.json");
   const cfg = JSON.parse(readFileSync(cfgPath, "utf-8")) as Record<string, unknown>;
@@ -141,8 +151,8 @@ describe("AGENTS.md layers e2e (spec 0064 4a)", () => {
     const backupPath = apply.combined.match(new RegExp(`${BACKUP_ROOT}/\\S+`))?.[0];
     expect(backupPath).toBeTruthy();
     const id = (backupPath as string).replace(/\/+$/, "").split("/").pop() as string;
-    const restore = run(["backup", "restore", id, "--yes", "--cwd", repo]);
-    expect(restore.status).toBe(0);
+    // `backup restore --yes` left this package; it copied the snapshot over the repo, so do the same.
+    cpSync(join(BACKUP_ROOT, id), repo, { recursive: true });
     expect(readFileSync(claudePath, "utf-8")).toBe(beforePreview);
   });
 

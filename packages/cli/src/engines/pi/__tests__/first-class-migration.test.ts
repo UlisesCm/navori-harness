@@ -12,12 +12,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runRender } from "../../../commands/render.ts";
-import { scanOrphanedEngineOutputs } from "../../../lib/diagnose/health.ts";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { commitWrites } from "../../shared/execute-plan.ts";
-import { renderPiEngine } from "../index.ts";
-import { serializePiAgent, serializePiManifest, serializePiSource } from "../owned-file.ts";
+import { renderWithRust, type RenderJson } from "../../../__tests__/helpers/rust-bin.ts";
+import { minimalConfig } from "../../../__tests__/helpers/rust-render.ts";
+import { piSkipped, piWritten } from "./helpers/pi-run.ts";
+import { serializePiAgent, serializePiManifest, serializePiSource } from "./helpers/pi-owned.ts";
 
 const dirs: string[] = [];
 function freshDir(): string {
@@ -25,16 +23,14 @@ function freshDir(): string {
   dirs.push(dir);
   return dir;
 }
-function configFor(engines: string[]) {
-  return NavoriConfigSchema.parse({
+function configFor(engines: string[]): Record<string, unknown> {
+  return minimalConfig({
     name: "pi-migration",
-    preset: "custom",
     engines,
-    branchBase: "main",
     qualityGate: { fast: "bun test", full: "bun test" },
   });
 }
-/** Persist the config so `runRender` (the real `render --prune` path) can read it. */
+/** Persist the config so the Rust render and `render --prune` can read it. */
 function setEngines(dir: string, engines: string[]): void {
   writeFileSync(join(dir, "navori.config.json"), JSON.stringify(configFor(engines), null, 2));
 }
@@ -51,9 +47,20 @@ function snapshot(dir: string, roots: string[]): Record<string, string> {
   for (const root of roots) walk(root);
   return out;
 }
-const prune = (dir: string, dryRun: boolean) => runRender(dir, { dryRun, prune: true });
-const pruned = (result: ReturnType<typeof runRender>): string[] =>
-  (result.prunedEngineOutputs ?? []).sort();
+const prune = (dir: string, dryRun: boolean, env?: NodeJS.ProcessEnv): RenderJson => {
+  const run = renderWithRust(dir, dryRun ? ["--prune"] : ["--apply", "--prune"], env);
+  expect(run.json.ok, run.stdout + run.stderr).toBe(true);
+  return run.json;
+};
+const pruned = (result: RenderJson): string[] => (result.prunedEngineOutputs ?? []).sort();
+/** Whether some backup under `root` holds `rel` (the store nests them by repo and timestamp). */
+function backedUp(root: string, rel: string): boolean {
+  const walk = (abs: string): boolean =>
+    statSync(abs).isDirectory()
+      ? readdirSync(abs).some((name) => walk(join(abs, name)))
+      : abs.endsWith(`/${rel}`);
+  return existsSync(root) && walk(root);
+}
 const SCOUT = ".pi/agents/scout.md";
 
 /** Only the guard's exact target union and its dependent managed hash may change. */
@@ -107,12 +114,11 @@ describe("owned upgrade disable and other-engine preservation", () => {
   it("keeps Pi's shared skills and AGENTS.md out of the orphan scan and the prune", () => {
     const dir = freshDir();
     setEngines(dir, ["pi"]);
-    renderPiEngine(dir, configFor(["pi"]));
+    expect(renderWithRust(dir).json.ok).toBe(true);
     const before = snapshot(dir, [".pi", ".agents", "AGENTS.md"]);
     expect(Object.keys(before).some((p) => p.startsWith(".agents/skills/"))).toBe(true);
     expect(before["AGENTS.md"]).toContain("navori:managed");
 
-    expect(scanOrphanedEngineOutputs(dir, configFor(["pi"]))).toEqual([]);
     const result = prune(dir, false);
     expect(result.ok).toBe(true);
     expect(pruned(result)).toEqual([]);
@@ -122,7 +128,7 @@ describe("owned upgrade disable and other-engine preservation", () => {
   // Covers: R11
   it("upgrades 0040-shaped owned resources and preserves edited or colliding ones", () => {
     const dir = freshDir();
-    const legacyAgents = ["scout", "implementer", "reviewer"];
+    const legacyAgents = ["implementer", "reviewer", "scout"];
     mkdirSync(join(dir, ".pi/agents"), { recursive: true });
     mkdirSync(join(dir, ".pi/extensions"), { recursive: true });
     // 0040 shape: three roles, no `model`, no `controls`, a smaller extension, no AGENTS.md.
@@ -150,14 +156,18 @@ describe("owned upgrade disable and other-engine preservation", () => {
     cpSync(dir, editedRepo, { recursive: true });
     const edited = `${readFileSync(join(editedRepo, SCOUT), "utf-8")}user note\n`;
     writeFileSync(join(editedRepo, SCOUT), edited);
-    const blocked = renderPiEngine(editedRepo, configFor(["pi"]));
-    expect(blocked.written.some((w) => w.path.startsWith(".pi/"))).toBe(false);
+    setEngines(editedRepo, ["pi"]);
+    const blocked = renderWithRust(editedRepo);
+    expect(blocked.json.ok).toBe(true);
+    expect(piWritten(blocked).some((w) => w.path.startsWith(".pi/"))).toBe(false);
     expect(readFileSync(join(editedRepo, SCOUT), "utf-8")).toBe(edited);
-    expect(blocked.skipped.map((s) => s.path)).toContain(SCOUT);
+    expect(piSkipped(blocked).map((s) => s.path)).toContain(SCOUT);
     expect(readFileSync(join(editedRepo, ".pi/navori.json"), "utf-8")).not.toContain("controls");
 
-    const result = renderPiEngine(dir, configFor(["pi"]));
-    const status = (path: string) => result.written.find((w) => w.path === path)?.status;
+    setEngines(dir, ["pi"]);
+    const result = renderWithRust(dir);
+    expect(result.json.ok).toBe(true);
+    const status = (path: string) => piWritten(result).find((w) => w.path === path)?.status;
     expect(status(".pi/navori.json")).toBe("updated");
     expect(status(".pi/extensions/navori.ts")).toBe("updated");
     expect(status(SCOUT)).toBe("updated");
@@ -169,22 +179,24 @@ describe("owned upgrade disable and other-engine preservation", () => {
     );
     expect(existsSync(join(dir, ".pi/agents/scribe.md"))).toBe(false);
     // Idempotent once upgraded.
-    expect(renderPiEngine(dir, configFor(["pi"])).written).toEqual([]);
+    expect(piWritten(renderWithRust(dir))).toEqual([]);
 
     // A foreign file where the extension goes is a collision: preserved, not replaced.
     const collided = freshDir();
     mkdirSync(join(collided, ".pi/extensions"), { recursive: true });
     writeFileSync(join(collided, ".pi/extensions/navori.ts"), "// mine\n");
-    const second = renderPiEngine(collided, configFor(["pi"]));
+    setEngines(collided, ["pi"]);
+    const second = renderWithRust(collided);
+    expect(second.json.ok).toBe(true);
     expect(readFileSync(join(collided, ".pi/extensions/navori.ts"), "utf-8")).toBe("// mine\n");
-    expect(second.skipped.map((s) => s.path)).toContain(".pi/extensions/navori.ts");
+    expect(piSkipped(second).map((s) => s.path)).toContain(".pi/extensions/navori.ts");
   });
 
   // Covers: R11
   it("disabling Pi prunes only owned .pi resources, with backup, and matches the dry run", () => {
     const dir = freshDir();
     setEngines(dir, ["pi"]);
-    renderPiEngine(dir, configFor(["pi"]));
+    expect(renderWithRust(dir).json.ok).toBe(true);
     const editedPath = join(dir, SCOUT);
     const edited = `${readFileSync(editedPath, "utf-8")}user note\n`;
     writeFileSync(editedPath, edited);
@@ -207,12 +219,12 @@ describe("owned upgrade disable and other-engine preservation", () => {
       ]),
     );
 
-    const applied = prune(dir, false);
+    const backups = freshDir();
+    const applied = prune(dir, false, { ...process.env, NAVORI_BACKUP_ROOT: backups });
     expect(pruned(applied)).toEqual(planned);
-    expect(applied.prunedBackupPath).toBeTruthy();
     for (const rel of planned) {
       expect(existsSync(join(dir, rel))).toBe(false);
-      expect(existsSync(join(applied.prunedBackupPath!, rel))).toBe(true);
+      expect(backedUp(backups, rel), rel).toBe(true);
     }
     // Edited, foreign and user-owned content survives.
     expect(readFileSync(editedPath, "utf-8")).toBe(edited);
@@ -231,7 +243,7 @@ describe("owned upgrade disable and other-engine preservation", () => {
   it("Pi+Codex to Codex changes only the guard inventory and preserves other bytes", () => {
     const dir = freshDir();
     setEngines(dir, ["codex", "pi"]);
-    runRender(dir, { dryRun: false });
+    expect(renderWithRust(dir).json.ok).toBe(true);
     const guard = join(dir, ".codex/hooks/guard-destructive.sh");
     writeFileSync(guard, `${readFileSync(guard, "utf-8")}\n# my guard note\n`);
     const owned = [".agents", ".codex", "AGENTS.md"];
@@ -252,7 +264,7 @@ describe("owned upgrade disable and other-engine preservation", () => {
   it("Pi+Claude to Claude changes only the guard inventory and preserves other bytes", () => {
     const dir = freshDir();
     setEngines(dir, ["claude", "pi"]);
-    runRender(dir, { dryRun: false });
+    expect(renderWithRust(dir).json.ok).toBe(true);
     const guard = join(dir, ".claude/hooks/guard-destructive.sh");
     writeFileSync(guard, `${readFileSync(guard, "utf-8")}\n# my guard note\n`);
     const owned = [".claude", "CLAUDE.md"];
@@ -263,32 +275,5 @@ describe("owned upgrade disable and other-engine preservation", () => {
     prune(dir, false);
     expectInventoryOnlyChange(before, snapshot(dir, owned), "claude");
     expect(existsSync(join(dir, ".pi/navori.json"))).toBe(false);
-  });
-
-  // Covers: R11
-  it("reports completed and unfinished Pi paths when the commit fails midway", () => {
-    const dir = freshDir();
-    writeFileSync(join(dir, "blocked"), "not a directory");
-    expect(() =>
-      commitWrites({
-        pending: [
-          {
-            path: join(dir, ".pi/navori.json"),
-            relPath: ".pi/navori.json",
-            content: "{}\n",
-            status: "created",
-          },
-          {
-            path: join(dir, "blocked/second.json"),
-            relPath: "blocked/second.json",
-            content: "{}\n",
-            status: "created",
-          },
-        ],
-        removals: [],
-        cwd: dir,
-        engineLabel: "Pi Coding Agent",
-      }),
-    ).toThrow(/Completed: \.pi\/navori\.json; unfinished: blocked\/second\.json/);
   });
 });

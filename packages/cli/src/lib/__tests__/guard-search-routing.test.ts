@@ -5,19 +5,13 @@ import {
   copyFileSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
 import { existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, resolve, join } from "node:path";
-import { isHookReason } from "../audit/model.ts";
-import { getCoreRoot } from "../render/bundled-assets.ts";
-import { injectManagedSection } from "../render/marker.ts";
-import { renderManagedFile } from "../../engines/shared/render-managed-file.ts";
-import { NavoriConfigSchema, type NavoriConfig } from "../config/schema.ts";
-import { renderClaudeEngine } from "../../engines/claude/index.ts";
+import { resolve, join } from "node:path";
+import { minimalConfig, renderHarness, renderInto } from "../../__tests__/helpers/rust-render.ts";
 import { acrossShells } from "./helpers/shells.ts";
 import {
   createExecShims,
@@ -60,6 +54,15 @@ interface Fixture {
   path: string;
 }
 
+/** A Claude repo with the tgrep plugin on or off. */
+function searchLaneConfig(tgrepEnabled: boolean): Record<string, unknown> {
+  return minimalConfig({
+    name: "search-lane",
+    qualityGate: { fast: "true", full: "true" },
+    plugins: { tgrep: { enabled: tgrepEnabled } },
+  });
+}
+
 /** A repo with the hook, the sub-block, the script and (optionally) a stub tgrep. */
 function buildFixture(stub: TgrepStub, scriptOverride?: string): Fixture {
   const repo = mkdtempSync(join(tmpdir(), "navori-search-lane-"));
@@ -67,29 +70,15 @@ function buildFixture(stub: TgrepStub, scriptOverride?: string): Fixture {
   mkdirSync(join(repo, ".claude/scripts"), { recursive: true });
   mkdirSync(join(repo, "bin"), { recursive: true });
 
-  // Render the hook the way the engine does, so the base block carries its
-  // markers and the sub-block lands where a real render puts it.
-  const rendered = renderManagedFile({
-    assetPath: resolve(getCoreRoot(), "core-assets/hooks/guard-destructive.sh"),
-    existingContent: null,
-    managedId: "guard-destructive-base",
-    meta: { source: "@navori/core", version: "0.0.0" },
-    config: NavoriConfigSchema.parse({
-      name: "search-lane",
-      engines: ["claude"],
-      preset: "custom",
-      branchBase: "main",
-      qualityGate: { fast: "true", full: "true" },
-    }),
-  }).content;
-  const body = readFileSync(join(pluginRoot, "managed/guard-destructive-search-lane.sh"), "utf-8");
-  const withLane = injectManagedSection(
-    rendered,
-    SUB_BLOCK_ID,
-    body,
-    { source: "@navori/plugin-tgrep", version: "0.0.0" },
-    "shell",
-  ).output;
+  // The hook exactly as `navori-rust render` installs it with the plugin on: the base
+  // block with its markers and the sub-block where a real render puts it.
+  // The owned-path inventory is reset to `-` (no inventory), as guard-destructive's own suite
+  // does: with one, the base block denies quoting it cannot parse before the lane runs, and
+  // these cases pin what the lane itself decides.
+  const withLane = renderHarness(searchLaneConfig(true))
+    .read(".claude/hooks/guard-destructive.sh")
+    .replace(/^nv_owned_paths='[^']*'$/m, "nv_owned_paths='-'");
+  expect(withLane).toContain("nv_owned_paths='-'");
   const hook = join(repo, ".claude/hooks/guard-destructive.sh");
   writeFileSync(hook, withLane);
   chmodSync(hook, 0o755);
@@ -530,49 +519,6 @@ describe.runIf(runsBash)("guard-search-routing: D6 composition", () => {
       expect(runGuard('grep -rn "foo" src/', fixtures["no-index"])).toBe(0);
     });
 
-    // #1533: the fail-open used to be recorded as verdict "unknown" / reason "unspecified".
-    it("records the fail-open as verdict fail-open, reason search-index-unavailable", () => {
-      const f = fixtures["no-index"];
-      const auditRoot = mkdtempSync(join(tmpdir(), "navori-search-audit-"));
-      const repoName = basename(f.repo);
-      mkdirSync(join(auditRoot, repoName, "spool-s1"), { recursive: true });
-      writeFileSync(join(auditRoot, repoName, "session-s1.log"), "{}\n");
-      try {
-        const payload = JSON.stringify({
-          tool_input: { command: 'grep -R "foo" src/' },
-          session_id: "s1",
-          cwd: f.repo,
-          hook_event_name: "PreToolUse",
-        });
-        acrossShells((shell) => {
-          const spool = join(auditRoot, repoName, "spool-s1");
-          for (const name of readdirSync(spool)) rmSync(join(spool, name));
-          const r = spawnSync(resolveBin(shell), [f.hook], {
-            input: payload,
-            env: { ...envFor(f), NAVORI_AUDITS_ROOT: auditRoot },
-            cwd: f.repo,
-          });
-          expect(r.status).toBe(0);
-          const events = readdirSync(spool).map(
-            (name): Record<string, unknown> =>
-              (
-                JSON.parse(readFileSync(join(spool, name), "utf-8")) as {
-                  metadata: Record<string, unknown>;
-                }
-              ).metadata,
-          );
-          const event = events.find((e) => e.name === "guard-destructive");
-          expect(event).toMatchObject({
-            verdict: "fail-open",
-            reason: "search-index-unavailable",
-          });
-          expect(isHookReason(event?.reason)).toBe(true);
-        });
-      } finally {
-        rmSync(auditRoot, { recursive: true, force: true });
-      }
-    });
-
     it("runs `tgrep status` only on the branch that blocks", () => {
       // An absent binary would fail open on the very first call if it ran early.
       expect(runGuard("cat f.txt | grep foo", fixtures.absent)).toBe(0);
@@ -598,22 +544,11 @@ describe.runIf(runsBash)("guard-search-routing: D6 composition", () => {
 });
 
 describe.runIf(runsBash)("guard-search-routing: render wiring", () => {
-  function config(tgrepEnabled: boolean): NavoriConfig {
-    return NavoriConfigSchema.parse({
-      name: "search-lane",
-      engines: ["claude"],
-      preset: "custom",
-      branchBase: "main",
-      qualityGate: { fast: "true", full: "true" },
-      plugins: { tgrep: { enabled: tgrepEnabled } },
-    });
-  }
-
   // Covers: R29
   it("installs the sub-block before the closing `exit 0` and the script beside it", () => {
     const cwd = mkdtempSync(join(tmpdir(), "navori-search-lane-render-"));
     try {
-      renderClaudeEngine(cwd, config(true), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(true));
       const hook = readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8");
       expect(hook).toContain(`navori:managed start id="${SUB_BLOCK_ID}"`);
       // The sub-block runs after the base block and before the hook's final `exit 0`.
@@ -625,11 +560,11 @@ describe.runIf(runsBash)("guard-search-routing: render wiring", () => {
       expect(existsSync(join(cwd, ".claude/scripts/guard-search-routing.sh"))).toBe(true);
 
       // A second render over the result is a no-op for the sub-block.
-      renderClaudeEngine(cwd, config(true), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(true));
       expect(readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8")).toBe(hook);
 
       // Disabling the plugin strips the sub-block and the script.
-      renderClaudeEngine(cwd, config(false), { dryRun: false });
+      renderInto(cwd, searchLaneConfig(false));
       const after = readFileSync(join(cwd, ".claude/hooks/guard-destructive.sh"), "utf-8");
       expect(after).not.toContain(SUB_BLOCK_ID);
       expect(existsSync(join(cwd, ".claude/scripts/guard-search-routing.sh"))).toBe(false);

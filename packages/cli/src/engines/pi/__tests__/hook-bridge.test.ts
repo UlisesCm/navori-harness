@@ -12,13 +12,41 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi, beforeAll, afterAll } from "vitest";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
 import { BASH, load, type Shell } from "./fixtures/load-extension.ts";
-import { PI_HOOK_BINDINGS, type PiHookBinding } from "../hook-bindings.ts";
-import { renderPiEngine } from "../index.ts";
-import { serializePiManifest, type PiManifestHook } from "../owned-file.ts";
+import { serializePiManifest } from "./helpers/pi-owned.ts";
 import { emptyRepo, type RepoTemplate } from "../../../__tests__/helpers/repo-template.ts";
-import { nativeRunnerShell } from "../../../lib/render/native-hook.ts";
+import {
+  minimalConfig,
+  renderHarness,
+  renderInto,
+} from "../../../__tests__/helpers/rust-render.ts";
+
+/** One hook entry of `.pi/navori.json`, as the bridge reads it. */
+interface PiManifestHook {
+  script: string;
+  path: string;
+  on: string;
+  tools?: string[];
+  scope: string;
+  class: string;
+  interactive: boolean;
+  timeoutMs: number;
+  skipOnError?: boolean;
+}
+
+/** The rendered `.pi/navori.json` hook rows of a Pi project the Rust render wrote. */
+const renderedHooks = (cwd: string): PiManifestHook[] =>
+  (JSON.parse(readFileSync(join(cwd, ".pi/navori.json"), "utf8")) as { hooks: PiManifestHook[] })
+    .hooks;
+
+/** The Pi config every rendered project of this suite uses; `overrides` go on top. */
+const piConfig = (name: string, overrides: Record<string, unknown> = {}): Record<string, unknown> =>
+  minimalConfig({
+    name,
+    engines: ["pi"],
+    qualityGate: { fast: "bun test", full: "bun test" },
+    ...overrides,
+  });
 
 /** Repos built once per file and copied per case (spec 0055 D7). */
 let repoTplMaster: RepoTemplate;
@@ -43,6 +71,21 @@ afterEach(() => {
 
 type Spec = Partial<PiManifestHook> & { script: string; body: string };
 
+/** A manifest hook row with its keys in the writer's order, as the Rust render emits them. */
+function manifestHook(spec: Omit<Spec, "body">): PiManifestHook {
+  return {
+    script: spec.script,
+    path: spec.path ?? `.pi/navori/hooks/${spec.script}.sh`,
+    on: spec.on ?? "tool_call",
+    ...(spec.tools === undefined && "tools" in spec ? {} : { tools: spec.tools ?? ["bash"] }),
+    scope: spec.scope ?? "all",
+    class: spec.class ?? "enforced",
+    interactive: spec.interactive ?? false,
+    timeoutMs: spec.timeoutMs ?? 10_000,
+    ...(spec.skipOnError === undefined ? {} : { skipOnError: spec.skipOnError }),
+  };
+}
+
 /** A project with a v2 manifest and the given hook scripts under `.pi/navori/hooks/`. */
 function project(specs: Spec[]): string {
   const cwd = mkdtempSync(join(tmpdir(), "navori-pi-bridge-"));
@@ -50,16 +93,7 @@ function project(specs: Spec[]): string {
   mkdirSync(join(cwd, ".pi/navori/hooks"), { recursive: true });
   const hooks: PiManifestHook[] = specs.map(({ body, ...spec }) => {
     writeFileSync(join(cwd, `.pi/navori/hooks/${spec.script}.sh`), body);
-    return {
-      path: `.pi/navori/hooks/${spec.script}.sh`,
-      on: "tool_call",
-      tools: ["bash"],
-      scope: "all",
-      class: "enforced",
-      interactive: false,
-      timeoutMs: 10_000,
-      ...spec,
-    };
+    return manifestHook(spec);
   });
   writeFileSync(
     join(cwd, ".pi/navori.json"),
@@ -515,26 +549,7 @@ describe("hook bridge verdict contract", () => {
   it("runs the shared guard copy rendered for Pi through the bridge", async () => {
     const dir = mkdtempSync(join(tmpdir(), "navori-pi-bridge-real-"));
     dirs.push(dir);
-    const binding: PiHookBinding = {
-      script: "guard-destructive",
-      on: "tool_call",
-      tools: ["bash"],
-      scope: "all",
-      class: "enforced",
-      interactive: true,
-      timeoutMs: 30_000,
-    };
-    renderPiEngine(
-      dir,
-      NavoriConfigSchema.parse({
-        name: "pi-bridge-real",
-        preset: "custom",
-        engines: ["pi"],
-        branchBase: "main",
-        qualityGate: { fast: "bun test", full: "bun test" },
-      }),
-      { hookBindings: [binding] },
-    );
+    renderInto(dir, piConfig("pi-bridge-real"));
     const script = readFileSync(join(dir, ".pi/navori/hooks/guard-destructive.sh"), "utf8");
     expect(script).toContain('*"/.pi/navori/"*) nv_engine=pi ;;');
     const tool_call = load().get("tool_call")!;
@@ -559,18 +574,9 @@ describe("hook bridge: managed drift", () => {
     const dir = mkdtempSync(join(tmpdir(), "navori-pi-drift-"));
     dirs.push(dir);
     repoTplMaster.copyInto(dir);
-    const drift = PI_HOOK_BINDINGS.filter((binding) => binding.script === "managed-drift-watch");
-    expect(drift).toHaveLength(1);
-    renderPiEngine(
-      dir,
-      NavoriConfigSchema.parse({
-        name: "pi-drift",
-        preset: "custom",
-        engines: ["pi"],
-        branchBase: "main",
-        qualityGate: { fast: "bun test", full: "bun test" },
-      }),
-      { hookBindings: drift },
+    renderInto(dir, piConfig("pi-drift"));
+    expect(renderedHooks(dir).filter((hook) => hook.script === "managed-drift-watch")).toHaveLength(
+      1,
     );
     const tool_result = load().get("tool_result")!;
     const event = (toolName: string): Record<string, unknown> => ({
@@ -613,7 +619,10 @@ describe("hook bridge: managed drift", () => {
 });
 
 describe("hook bridge: routing-watch", () => {
-  const binding = PI_HOOK_BINDINGS.filter((row) => row.script === "routing-watch");
+  /** The routing-watch row the Rust render declares in the manifest of a plan-tiers project. */
+  const binding = renderedHooks(
+    renderHarness(piConfig("pi-routing", { harness: { planTiers: true } })).cwd,
+  ).filter((row) => row.script === "routing-watch");
 
   /** A rendered Pi project that is its own git toplevel (the script is inert elsewhere). */
   function routingProject(): string {
@@ -621,18 +630,7 @@ describe("hook bridge: routing-watch", () => {
     dirs.push(dir);
     repoTplMaster.copyInto(dir);
     execFileSync("git", ["init", "-q"], { cwd: dir });
-    renderPiEngine(
-      dir,
-      NavoriConfigSchema.parse({
-        name: "pi-routing",
-        preset: "custom",
-        engines: ["pi"],
-        branchBase: "main",
-        harness: { planTiers: true },
-        qualityGate: { fast: "bun test", full: "bun test" },
-      }),
-      { hookBindings: binding },
-    );
+    renderInto(dir, piConfig("pi-routing", { harness: { planTiers: true } }));
     // Pi's cwd is physical and the bridge sends absolute paths: the script compares them with the git toplevel.
     return realpathSync(dir);
   }
@@ -677,6 +675,30 @@ describe("hook bridge: routing-watch", () => {
     const fourth = notes[3] as Note;
     expect(fourth.content[0]!.text).toBe("out");
     expect(fourth.content[1]!.text).toContain("routing check");
+  });
+
+  it("counts a write when a sibling hook wins the state mkdir race", () => {
+    // Deterministic at script level: a `mkdir` shim creates the directory and then reports
+    // failure, which is exactly what a concurrent managed-drift-watch causes between the
+    // script's `-e` test and its own mkdir. The write must still be stamped.
+    const dir = routingProject();
+    const shims = mkdtempSync(join(tmpdir(), "navori-mkdir-shim-"));
+    dirs.push(shims);
+    const shim = join(shims, "mkdir");
+    writeFileSync(shim, '#!/bin/sh\n/bin/mkdir "$@"\n[ "$1" = "-p" ] && exit 0\nexit 1\n');
+    chmodSync(shim, 0o755);
+    const script = join(dir, binding[0]!.path);
+    const payload = JSON.stringify({
+      session_id: "race",
+      tool_name: "Edit",
+      tool_input: { file_path: join(dir, "src/a.ts") },
+    });
+    execFileSync("bash", [script], {
+      cwd: dir,
+      input: payload,
+      env: { ...process.env, PATH: `${shims}:${process.env.PATH ?? ""}` },
+    });
+    expect(existsSync(join(dir, ".navori/state/hooks/routing-watch/race"))).toBe(true);
   });
 
   it("is suppressed once a navori_subagent result delegated the work", async () => {
@@ -783,21 +805,35 @@ describe("hook bridge: direct native call", () => {
       : [];
   /** A hook script with the renderer's Pi native block; `twin` breaks one space so the bridge keeps bash. */
   function wrapped(mode: "shadow" | "active", gating = true, twin = false): string {
-    const block = nativeRunnerShell({
-      engine: "pi",
-      hook: "probe",
-      descriptor: {
-        mode,
-        gating,
-        blocks: {},
-        deps: {},
-        optionalBlocks: {},
-        impl: `sha256:${"0".repeat(64)}`,
-      },
-      invocation: '--via-script "$0"',
-      args: '"$@"',
-    });
-    return `#!/usr/bin/env bash\n${twin ? block.replace("      0|1|2) ", "      0|1|2)  ") : block}\n${SHELL_BODY}`;
+    const block = nativeBlock(mode, gating);
+    return `#!/usr/bin/env bash\n${twin ? edit(block, "      0|1|2) ", "      0|1|2)  ") : block}\n${SHELL_BODY}`;
+  }
+  /**
+   * The native block of the guard script the Rust render writes for Pi (an active, gating hook),
+   * renamed for the `probe` script. No rendered Pi hook is in shadow or non-gating today, so those
+   * two variants are derived with the two edits the renderer makes for them: `--shadow` after the
+   * script argument, and exit 1 instead of 2 on the answer and failure lines.
+   */
+  function nativeBlock(mode: "shadow" | "active", gating: boolean): string {
+    const script = renderHarness(piConfig("pi-native-block")).read(
+      ".pi/navori/hooks/guard-destructive.sh",
+    );
+    const start = script.indexOf("# navori:native-runtime start\n");
+    const endMarker = "# navori:native-runtime end";
+    const rendered = script.slice(start, script.indexOf(endMarker, start) + endMarker.length);
+    expect(rendered.startsWith("# navori:native-runtime start")).toBe(true);
+    let block = rendered.split("guard-destructive").join("probe");
+    if (mode === "shadow") block = edit(block, '--via-script "$0"', '--via-script "$0" --shadow');
+    if (!gating) {
+      block = edit(block, ">&1 || exit 2;", ">&1 || exit 1;");
+      block = edit(block, ">&2 || :; exit 2 ;;", ">&2 || :; exit 1 ;;");
+    }
+    return block;
+  }
+  /** Replaces `from` once, failing when the rendered block no longer contains it. */
+  function edit(block: string, from: string, to: string): string {
+    expect(block).toContain(from);
+    return block.replace(from, to);
   }
   async function decideWith(
     body: string,

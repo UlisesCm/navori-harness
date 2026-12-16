@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeDeps, signNativeScript } from "../../packages/cli/src/lib/render/native-hook.ts";
+import { activeDeps, signNativeScript } from "./hook-assets.mjs";
 import { corpusAsset } from "./corpus-asset.mjs";
 import { assetSources } from "./rust-manifest-check.mjs";
 
@@ -29,19 +29,16 @@ export function writeSignedAssets(dir, manifestPath = join(REPO_ROOT, "crates", 
     const script = corpusAsset(core, `${id}.sh`);
     // Only the deps that apply to these bytes: a dep bound to an optional block (the tgrep lane)
     // is neither signed nor written for the core asset, which carries no such block.
-    const active = activeDeps(
-      { deps: hook.deps ?? {}, optionalBlocks: hook.optionalBlocks ?? {} },
-      script,
-    );
+    const active = activeDeps(manifestPath, id, script);
     const deps = active.map((name) => {
       const source = sources.get(name);
       if (source === undefined) throw new Error(`${id}: unknown dependency ${name}`);
-      return { name, bytes: readFileSync(source) };
+      return { name, source, bytes: readFileSync(source) };
     });
     const signed = signNativeScript(
       script,
       hook.impl,
-      deps.map((dep) => dep.bytes),
+      deps.map((dep) => dep.source),
     );
     for (const engine of Object.values(ENGINE_DIRS)) {
       for (const dep of deps) {

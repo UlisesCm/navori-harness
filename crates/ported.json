@@ -5,16 +5,25 @@
     { "path": ["--help"] },
     {
       "path": ["render"],
-      "flags": ["cwd", "dry-run", "json", "apply", "force", "all", "prune", "verbose"],
+      "flags": ["cwd", "dry-run", "json", "apply", "force", "all", "prune", "verbose", "workspace"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     { "path": ["adopt"], "flags": ["apply", "cwd"] },
     { "path": ["scan"], "flags": ["cwd", "yes"] },
+    {
+      "path": ["init"],
+      "flags": ["yes", "recommended", "full", "lang", "workspace", "scan-monorepo", "cwd", "render", "pre-commit-hook"]
+    },
+    {
+      "path": ["refresh"],
+      "flags": ["config-only", "cwd", "dry-run", "yes"],
+      "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
+    },
     { "path": ["status"], "flags": ["cwd", "json"] },
-    { "path": ["doctor"], "flags": ["cwd", "strict"] },
+    { "path": ["doctor"], "flags": ["cwd", "strict", "json"] },
     {
       "path": ["sync"],
-      "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive"],
+      "flags": ["cwd", "dry-run", "apply", "yes", "json", "accept-new", "keep-mine", "accept-new-files", "interactive", "workspace"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
     {
@@ -22,12 +31,26 @@
       "flags": ["cwd", "yes"],
       "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
     },
-    { "path": ["audit"], "flags": ["arm", "cwd", "host", "json"], "requires": [["arm"]] },
-    { "path": ["audit"], "flags": ["disarm", "cwd", "json"], "requires": [["disarm"]] },
+    { "path": ["configure", "quality-gate"], "flags": ["cwd", "fast", "full"] },
+    { "path": ["configure", "language"], "flags": ["cwd"] },
+    { "path": ["configure", "branch-base"], "flags": ["cwd"] },
+    { "path": ["configure", "pr-target"], "flags": ["cwd"] },
+    { "path": ["configure", "workspace"], "flags": ["cwd", "yes"] },
+    { "path": ["configure", "plugins"], "flags": ["cwd"] },
+    { "path": ["configure", "engines"], "flags": ["cwd"] },
+    { "path": ["configure", "blocks"], "flags": ["cwd"] },
+    { "path": ["configure", "migrate"], "flags": ["cwd", "all", "apply", "dry-run", "yes", "scout", "scout-effort"] },
+    { "path": ["configure"], "flags": ["h", "help"] },
+    {
+      "path": ["add"],
+      "flags": ["cwd", "yes", "skip-install", "suggest"],
+      "when": { "engines": ["claude", "agents-md", "cursor", "copilot", "codex", "pi"] }
+    },
+    { "path": ["update"], "flags": ["cwd", "yes", "dry-run", "config-only", "cli-only"] },
     { "path": ["gate", "fast"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["gate", "full"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["gate", "foreign"], "flags": ["cwd"] },
-    { "path": ["gate", "probe"], "flags": ["index", "clean", "cwd"] },
+    { "path": ["gate", "probe"], "flags": ["index", "clean", "cwd", "full"] },
     { "path": ["gate"], "flags": ["cwd", "clean", "dir", "force", "h", "help", "index", "review-feature", "review-nonce", "target"] },
     { "path": ["receipt", "sign"], "flags": ["cwd", "dir", "feature", "gate-ran", "h", "help", "json", "milestone", "phase", "spec", "target"] },
     { "path": ["receipt", "check"], "flags": ["cwd", "dir", "feature", "h", "help", "include-consumed", "json", "milestone", "phase", "spec", "target"] },
@@ -93,6 +116,22 @@
     { "path": ["dominio", "reindex"], "flags": ["h", "help", "workspace"] },
     { "path": ["dominio", "doctor"], "flags": ["h", "help", "workspace"] },
     { "path": ["dominio"], "flags": ["h", "help"] },
+    { "path": ["workspace", "init"], "flags": ["description", "h", "help", "yes"] },
+    { "path": ["workspace", "ls"], "flags": ["h", "help", "json"] },
+    { "path": ["workspace", "add-repo"], "flags": ["description", "h", "help", "name", "path", "stack"] },
+    { "path": ["workspace", "link"], "flags": ["cwd", "h", "help"] },
+    { "path": ["workspace", "render"], "flags": ["apply", "force", "h", "help", "verbose"] },
+    { "path": ["workspace"], "flags": ["h", "help"] },
+    { "path": ["master", "init"], "flags": ["cwd", "h", "help", "workflow"] },
+    { "path": ["master", "migrate"], "flags": ["cwd", "h", "help", "stage", "write"] },
+    { "path": ["master", "check"], "flags": ["base", "branch", "cwd", "fetch", "h", "help", "incoming", "title"] },
+    { "path": ["master", "accept"], "flags": ["approved-by", "cwd", "evidence", "fetch", "h", "help", "notes"] },
+    { "path": ["master", "reject"], "flags": ["approved-by", "cwd", "evidence", "fetch", "h", "help", "notes"] },
+    { "path": ["master", "status"], "flags": ["cwd", "fetch", "h", "help", "json", "line", "qa"] },
+    { "path": ["master"], "flags": ["h", "help"] },
+    { "path": ["codex", "trust"], "flags": ["cwd", "h", "help", "yes"] },
+    { "path": ["codex", "approval"], "flags": ["cwd", "h", "help"] },
+    { "path": ["codex"], "flags": ["h", "help"] },
     { "path": ["backup", "list"], "flags": ["h", "help", "json", "limit"] },
     { "path": ["backup", "restore"], "flags": ["cwd", "h", "help", "yes"] },
     { "path": ["backup", "prune"], "flags": ["days", "h", "help", "max-mb"] },
@@ -102,8 +141,9 @@
     { "path": ["migrations"], "flags": ["h", "help", "json", "limit"] },
     { "path": ["preset", "init"], "flags": ["cwd", "h", "help"] },
     { "path": ["preset"], "flags": ["h", "help"] },
-    { "path": ["tools", "notice"], "flags": ["ack"] },
-    { "path": ["tools", "session-context"], "flags": ["notice-reserve"] },
+    { "path": ["tools", "notice"], "flags": ["ack", "h", "help"] },
+    { "path": ["tools", "session-context"], "flags": ["h", "help", "notice-reserve"] },
+    { "path": ["tools"], "flags": ["h", "help"] },
     { "path": ["spec", "classify"], "flags": ["cwd", "h", "help", "json"] },
     { "path": ["spec", "check"], "flags": ["cwd", "h", "help", "json"] },
     { "path": ["spec"], "flags": ["h", "help"] },
@@ -137,8 +177,8 @@
       "mode": "active",
       "gating": true,
       "blocks": {
-        "guard-destructive-base": "sha256:00caac106e1426b5d512d2ff0b821d0dbfb0c79271f3ed67f29b7879515c2f7c",
-        "tgrep-search-lane": "sha256:40c5028ff66f79e674daa948e7ad0c5e5a21fe1001cdcd8054179b3a66d0d484"
+        "guard-destructive-base": "sha256:553bdf34f649cea3cebede602c8eddc0496901dafcd2c4553c972b05b9a65b4c",
+        "tgrep-search-lane": "sha256:e51fd9e175e913ea598a6765c34fd45716f272ad0e631c8317f5365037bc00fe"
       },
       "deps": {
         "scripts/guard-search-routing.sh": "sha256:ae09f92a67ec3e6c796fbcf64fb59828f040ae71f57334341f9d1bdb90116b21"
@@ -146,103 +186,103 @@
       "optionalBlocks": {
         "tgrep-search-lane": ["scripts/guard-search-routing.sh"]
       },
-      "impl": "sha256:5a69336ced4ffc9a762a010e124a84b0c02f338de41040680fc32ec0c0a9d269"
+      "impl": "sha256:88d3af72551f5f0f09b2603203e5ce7a081cc7bded3330ea48828c347a5801c5"
     },
     "subagent-no-background": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "subagent-no-background-base": "sha256:98eac8766dd6c26279027b2a1915b421d225a70750e6398207214b71e3e81c82"
+        "subagent-no-background-base": "sha256:ede31423d39e1773f866a3d9bf4f2a729baef865e0783ab479adcf440e21e241"
       },
-      "impl": "sha256:1025e3d247028525e8bdd2fecb49d30732675ff4084dbfaf06dc015e6ed77a52"
+      "impl": "sha256:12854402bbbd01fa6ce384999462b8859bcdc30b3e54936d8553fdf7ad7aecaa"
     },
     "quality-gate-pre-commit": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "qg-pre-commit-base": "sha256:2bfe8a3920d54d46e65e2178f3df01207c47d1e6b81fa768bcc431e361b557b5"
+        "qg-pre-commit-base": "sha256:97b039dfb16994f86b9462a32e1a365068b07b1bfb2764ec94ebfedfd11385f5"
       },
-      "impl": "sha256:78f1256bb598618fe26dc9664b8a166c90cfcbccc8e9bf8fd5f26f1666b34b5f"
+      "impl": "sha256:6a47ec5baf14eb9b4bfa181d8af357393fa0f55ea43f592da190151be074d130"
     },
     "plan-gate": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "plan-gate-base": "sha256:f3a775d476c7aab60a07f74ee2a809b56506794f9744aea0ef80e6df239efd54"
+        "plan-gate-base": "sha256:6bcdd8232ea7554a8d6b74ef74ed87434888976055fb70ea5f3f668cad2e1a0f"
       },
-      "impl": "sha256:94526c40e653b0a606c579f42c1f781fd959b3a612f7483f501af04102593b68"
+      "impl": "sha256:979688c8754bd46e5549aa3526bf914f890aac01d7c57c7f46bbc58ff8c5e7f8"
     },
     "session-start-context": {
       "mode": "active",
       "gating": false,
       "blocks": {
-        "session-start-context-base": "sha256:51365aff5922a0f5ac8d9ac2d2a1b5ceef9a636f7c536d2c9fefef43cd0976e5"
+        "session-start-context-base": "sha256:5859c896b546d3255b5d3965c21aa55498c8531d094ea7ec9b882530c95e3cd3"
       },
-      "impl": "sha256:4ebb9ab2c666b4f20dc6132490d89ecd14e05aae9864d297c76473a4ac5189e6"
+      "impl": "sha256:c940ba5f17968ac422b331f603c22caa3f832adb68255d97640e8769401b5a2f"
     },
     "subagent-stop-handoff": {
       "mode": "active",
       "gating": false,
       "blocks": {
-        "subagent-stop-handoff-base": "sha256:26c620ddc2736c3dd5f991c6bc66318ca7c41d5c85cab374c1ca192a20f93818"
+        "subagent-stop-handoff-base": "sha256:b432df405b1da12e8b1c10d41549e4cade69f2d2b900ab813dca2927c98c1357"
       },
-      "impl": "sha256:7c2b0ba3d27738b78c5c4ede840030bf6c00a628b53cd6d5a2ba56c283d3dfc0"
+      "impl": "sha256:4a97af6808926495476064ae40ba45791d34c21610ad1af12ec52564583418bb"
     },
     "model-advisor": {
       "mode": "active",
       "gating": false,
       "blocks": {
-        "model-advisor-base": "sha256:78153b48446ab514850b7a5a3822ee07f81911bea292c08d808d30e8f27dd6d4"
+        "model-advisor-base": "sha256:47c577b1855b6fb75d34fc34405687df8777d0f01d378997069fce6ce3b9c2d0"
       },
-      "impl": "sha256:9d698474dac22483c6135808464223621b74d82d708e9800e4e7b7d7a07e82d5"
+      "impl": "sha256:b95014e8a6d2908aba043b5cfddf4efa6eb32216ec046337536644dc65880e9c"
     },
     "general-purpose-confirm": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "general-purpose-confirm-base": "sha256:2290e9553345d12c2c56af5dff383523c03981e547d6c52b070960449063fd44"
+        "general-purpose-confirm-base": "sha256:75bcba2d4f994b8032b408b084d3d2917b76cc009cf17e0ae37d703460e670de"
       },
-      "impl": "sha256:0e16c74d0163fcf929bc1688a67a66b7e2d828a8192b05f8e8b10a92f7fc8d95"
+      "impl": "sha256:0da7fb4c023fc47a885a726b9a425099f5c7e2f625d91801d608637be1f79aec"
     },
     "implementer-no-markdown": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "implementer-no-markdown-base": "sha256:bc06429845dec42219efb2abc51bd0b82259619dc697b2898a9e577341cef427"
+        "implementer-no-markdown-base": "sha256:671fda1a6db1b0f7dcb361293fb83e697675228b66f67b70d1dd0ecd14aa34b0"
       },
-      "impl": "sha256:7cf97e39cd1717ed954ca33feb4bfb0922fe58e3c397897b2bd1508bdcdfb737"
+      "impl": "sha256:f5721e8acc2294fbc1f0c0852b9d5b373dcaaf97d7f6a0f745ab5e026ac2a230"
     },
     "comment-draft-confirm": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "comment-draft-confirm-base": "sha256:853c0317cfe69344bc8552fcb6038551815183c02e9d115d4f2c4994d6671312"
+        "comment-draft-confirm-base": "sha256:0ee76dfb1a7fb3b0ef93b43c27eb66afd43c4831b0a5777f1fe803ff1463725e"
       },
-      "impl": "sha256:7efd01d4abfc1be6e87dd928860a6c2f7c5c5184b6927e2972342dc5e9163010"
+      "impl": "sha256:79ebf0cff37925540a33cad215314f04d3aed44316afb3e54c40bcf9b4c1b690"
     },
     "pr-publisher-confirm": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pr-publisher-confirm-base": "sha256:c36222e512a9aa5309e01269938eb46f0327b05440681fd0fb2fe55288b62367"
+        "pr-publisher-confirm-base": "sha256:cb5fa33d59d31f7b220cab17c7d307613393e02b56cc1022b63ce6250afa782c"
       },
-      "impl": "sha256:2605ab7bb8308ccf47150db87828e25ad51e44ae4a4e7b22bff207d5dd6dd78e"
+      "impl": "sha256:4e63f2c4fb8ba4132e5da805980c58553742126d6d1dcafdeddb1420d0f339b7"
     },
     "autonomy-guard": {
       "mode": "shadow",
       "gating": true,
       "blocks": {
-        "autonomy-guard-base": "sha256:bd453b99ad960b69a5add334400223e207fefc9cd2ab5de5c82c8be127c69f70"
+        "autonomy-guard-base": "sha256:b4754451db6a62db404a460df69b75b352070e2d84edf6d40975a71d88771c65"
       },
-      "impl": "sha256:0a2570aab999b3e9dfd3041e25b15645314bec17acbaab286d0a28823322daca"
+      "impl": "sha256:8999248ef684ed366cb9184de9d21d894d0898bafe3c5acc16b5261f6c2b08a5"
     },
     "pii-egress-guard": {
       "mode": "active",
       "gating": true,
       "blocks": {
-        "pii-egress-guard-base": "sha256:7b6ac8ab27ee4b27e836de0e3273c87508ec07c12497a4f29bb9dc2c79756045"
+        "pii-egress-guard-base": "sha256:2b45b5d5c9c0b7a82c2e263a08cc6f8da7e8c4546c064e3f5a71fc824380d8d5"
       },
-      "impl": "sha256:c0a9b7d865844b3a33b6c782e1c7b0d025f2ca613140446f85477e8e07ad6029"
+      "impl": "sha256:51b5c14585b8cb25b4f134db3e1f6133e4ecf249d4667b3a00d8f92f0e4f2fab"
     }
   }
 }

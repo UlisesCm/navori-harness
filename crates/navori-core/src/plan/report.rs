@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use crate::js_json::{JsValue, number_to_js};
-use crate::plan::check::{Criterion, Evidence, Plan, ProjectContext, schema};
+use crate::plan::check::{
+    Criterion, Evidence, Plan, ProjectContext, level_gate_findings, schema, schema_issues,
+};
 use crate::plan::classify::{ClassifyInput, classify, declared_flags_from_signals};
 use crate::plan::expected::{Expected, parse_expected};
 use crate::posix::js_trim;
@@ -151,8 +153,7 @@ fn structural(plan: &Plan, feature: &str) -> Option<Vec<Finding>> {
                 "acceptance-expected-invalid",
                 format!("{}: {reason}", c.id),
             )),
-            Expected::NeedsJs => return None,
-            Expected::Free | Expected::Exit(_) | Expected::Contains(_) => {}
+            Expected::Free | Expected::Exit(_) | Expected::Contains(_) | Expected::NeedsJs => {}
         }
     }
     for (id, _) in &plan.progress {
@@ -173,25 +174,8 @@ fn structural(plan: &Plan, feature: &str) -> Option<Vec<Finding>> {
             }
         }
     }
-    if plan.level >= 2 {
-        if plan.solution.is_none() {
-            findings.push(finding(
-                "level2-solution",
-                "level 2 requires a solution section".to_owned(),
-            ));
-        }
-        if plan.phases.as_ref().is_none_or(Vec::is_empty) {
-            findings.push(finding(
-                "level2-phases",
-                "level 2 requires at least one phase".to_owned(),
-            ));
-        }
-        if plan.risks.as_ref().is_none_or(Vec::is_empty) {
-            findings.push(finding(
-                "level2-risks",
-                "level 2 requires at least one risk with rollback".to_owned(),
-            ));
-        }
+    for (rule, message) in level_gate_findings(plan) {
+        findings.push(finding(rule, message));
     }
     Some(findings)
 }
@@ -231,6 +215,18 @@ fn level_finding(plan: &Plan, project: &ProjectContext) -> Option<Option<Finding
 /// `None` where only the TS can answer.
 #[must_use]
 pub fn check_report(raw: &JsValue, feature: &str, project: &ProjectContext) -> Option<Report> {
+    // A schema rejection is a verdict: one `schema` finding per problem (zod's paths, this
+    // port's wording: see `schema_issues`).
+    if let Some(issues) = schema_issues(raw) {
+        return Some(Report {
+            ok: false,
+            findings: issues
+                .into_iter()
+                .map(|(path, reason)| finding("schema", format!("{path}: {reason}")))
+                .collect(),
+            warnings: Vec::new(),
+        });
+    }
     let plan = schema(raw)?;
     let mut findings = structural(&plan, feature)?;
     findings.extend(level_finding(&plan, project)?);
@@ -488,11 +484,75 @@ mod tests {
                 "progress-unevidenced"
             ]
         );
-        let needs_js = plan(
+        // A `matches:` the validator proves valid passes; one it cannot prove is a finding.
+        let compiles = plan(
             r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"matches: /a/"}]"#,
         );
-        assert_eq!(check_report(&needs_js, "f", &project), None);
-        assert_eq!(check_report(&plan(r#","level":7"#), "f", &project), None);
+        assert_eq!(
+            check_report(&compiles, "f", &project)
+                .map(|r| format_report(&r))
+                .as_deref(),
+            Some("OK")
+        );
+        let needs_js = plan(
+            r#","acceptance":[{"id":"A1","description":"d","command":"c","expected":"matches: /(?<n>a)/"}]"#,
+        );
+        assert_eq!(
+            check_report(&needs_js, "f", &project).map(|r| (r.ok, r.findings.len())),
+            Some((false, 1))
+        );
+        // A schema rejection is a verdict: a `schema` finding naming the path.
+        let rejected = check_report(&plan(r#","level":7"#), "f", &project);
+        assert_eq!(
+            rejected.map(|r| (r.ok, r.findings)),
+            Some((
+                false,
+                vec![finding("schema", "level: has an invalid value".to_owned())]
+            ))
+        );
+    }
+
+    const SECTIONS: &str =
+        r#","phases":[{"name":"p","acceptance":["A1"]}],"risks":[{"risk":"r","rollback":"b"}]"#;
+
+    fn level_findings(extra: &str) -> Vec<(&'static str, String)> {
+        check_report(&plan(extra), "f", &ProjectContext::default())
+            .map(|r| {
+                r.findings
+                    .into_iter()
+                    .map(|f| (f.rule, f.message))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    // Covers: R73
+    #[test]
+    fn level_three_needs_phases_and_risks_but_no_solution() {
+        let ok = format!(r#","level":3{SECTIONS}"#);
+        assert_eq!(level_findings(&ok), []);
+        assert_eq!(
+            level_findings(r#","level":3,"risks":[{"risk":"r","rollback":"b"}]"#),
+            [(
+                "level2-phases",
+                "level 3 requires at least one phase".to_owned()
+            )]
+        );
+        assert_eq!(
+            level_findings(r#","level":3,"phases":[{"name":"p","acceptance":["A1"]}]"#),
+            [(
+                "level2-risks",
+                "level 3 requires at least one risk with rollback".to_owned()
+            )]
+        );
+        let at_two = format!(r#","level":2{SECTIONS}"#);
+        assert_eq!(
+            level_findings(&at_two),
+            [(
+                "level2-solution",
+                "level 2 requires a solution section".to_owned()
+            )]
+        );
     }
 
     // Covers: R73
@@ -530,5 +590,20 @@ mod tests {
             text.ends_with("## Decisiones\n- 2026-01-01 — t\n"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_rejected_workplan_always_gets_a_named_problem_and_a_valid_one_none() {
+        let project = ProjectContext::default();
+        let valid = plan("");
+        assert!(crate::plan::check::schema_issues(&valid).is_none());
+        for text in ["[]", "{}", r#"{"feature":"f","source":{}}"#] {
+            let raw = crate::js_json::parse(text).unwrap_or(JsValue::Null);
+            let report = check_report(&raw, "f", &project);
+            assert!(
+                report.is_some_and(|r| !r.ok && !r.findings.is_empty()),
+                "{text}"
+            );
+        }
     }
 }

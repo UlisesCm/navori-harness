@@ -7,14 +7,16 @@ Pi is an opt-in Navori engine. It renders Navori-owned project resources for Pi 
 provider authentication, and its user-level agent resources.
 
 This guide documents the verified state only. The machine-checked contract (versions, support matrix,
-runtime admissions) is parsed by `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts`.
+runtime admissions) is parsed by the Pi first-class e2e test (retired with the TS cut).
+
+The extension's single source is `crates/navori-core/assets/pi/extension.ts.in`, edited by hand; there is no generator. Its syntax is checked by `rendered_pi_extension_parses_as_typescript` in `crates/navori-oracle-tests/tests/pi_engine_parity.rs`.
 
 ## Requirements and setup
 
 - Minimum supported Pi version: **1.4.0**
 - Tested Pi version: **1.8.0**
 
-The floor is `MIN_PI_VERSION` (`packages/cli/src/engines/pi/runtime-version.ts`). The tested version is
+The floor is `MIN_PI_VERSION` (`crates/navori-core/src/diagnose/doctor_user_scope.rs`). The tested version is
 the pinned `@earendil-works/pi-coding-agent` devDependency of `packages/cli`. The floor also covers
 acceptance evidence, which reads Pi's built-in bash `structuredContent.exit_code`, and the admitted child
 runtime capabilities (see [Runtime admissions](#runtime-admissions)), which are verified from 1.4.0.
@@ -80,7 +82,7 @@ would, in Pi's vocabulary:
   It also carries the `project.*` rules, critical areas included, that risk routing reads. The orchestrator
   layer (planning tiers, role, session startup, agent roster) goes to `.pi/navori/orchestrator.md`; see
   the "Orchestrator doctrine" bullet above.
-- `.agents/skills` includes `master-plan` and `context-intake`. The `master-plan-context` hook still does not run on Pi.
+- `.agents/skills` includes `master-plan` and `context-intake` (now only a notice that points to `navori master migrate`). The `master-plan-context` hook still does not run on Pi.
 - Delegation is `navori_subagent`, a manual skill is `/skill:<name>`, and skills live under `.agents/skills/`.
 - Codex-only lines (dispatch markers, execution checkpoints, `spawn_agent`) and Claude-only ones
   (`SendMessage`, `AskUserQuestion`, `TaskCreate`) are left out.
@@ -107,11 +109,8 @@ These run only in the parent session; children do nothing. All failures are sile
 
 - **Quit or `/new`** (`session_shutdown` with reason `quit` or `new`):
   1. `worktree-reclaim` runs with a 12 s deadline, only if `.claude/worktrees` exists. The Pi arm keeps any worktree that has unpublished work or ignored files under `.navori/state/`.
-  2. `audit-mode-close` runs with a 3 s deadline and seals only an existing audit log.
 - **Reload, resume and fork**: nothing runs.
 - **Verification reminder** (`agent_before_settle`, only when `hooks.verifyOnStop` is set): if the tree has uncommitted changes, a fixed Spanish reminder to run the quality gate and commit is appended as a visible `custom_message`. It never triggers another model request.
-
-**Audit-mode start.** On `session_start` (`startup` or `new`) and on a user `before_agent_start`, the parent consumes a pending `navori audit --arm` (untagged or `--host pi`) and starts its audit log. With `audit.mode: always` (emitted as the optional `controls.auditMode` in `.pi/navori.json` after `navori render`), the log starts on the first user prompt instead. The model gets a one-time notice. Children never start a log. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first.
 
 **Session state off.** With `harness.sessionState: false`, `navori render` emits the optional `controls.sessionState: false` in `.pi/navori.json` (the field is omitted when the key is on), and Pi skips injecting `progress/` at startup. An older CLI treats a manifest carrying that field as foreign and won't write Pi resources; turning the key back on removes the field.
 
@@ -128,7 +127,7 @@ The trusted extension runs the shared Navori hook scripts through a bridge. The 
   - `subagent-no-background`: `tool_call`, bash, `enforced`, children only.
   - `implementer-no-markdown`: `tool_call`, bash, edit and write, `enforced`, children only; installed with `harness.scribeOwnsMarkdown`. Missing, partial or downgraded bindings block guarded tools until re-rendered.
   - `managed-drift-watch`: `tool_result`, bash, edit and write, `advisory`, parent and children.
-  - `worktree-reclaim` and `audit-mode-close`: `session_shutdown`, parent only, `lifecycle`.
+  - `worktree-reclaim`: `session_shutdown`, parent only, `lifecycle`.
   - `stop-verify-reminder`: `agent_before_settle`, parent only, `advisory`, installed only with `hooks.verifyOnStop`.
 
   The [Guards](#guards) section describes what each one blocks.
@@ -162,13 +161,13 @@ removes it from the active tools at `session_start` with `setActiveTools`, and b
 
 ## Latency
 
-Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`.
+Per bash call through the bridge, with all bound scripts running concurrently: p50 26.7 ms, p95 31.1 ms, max 34.6 ms (macOS, n=60). Measured by the Pi latency test (retired with the TS cut).
 
 ## Plugins
 
 `claudePlugins` is Claude Code only: Pi ignores it.
 
-An enabled plugin reaches Pi through `renderPiEngine` (`packages/cli/src/engines/pi/index.ts`) and
+An enabled plugin reaches Pi through `renderPiEngine` (`crates/navori-core/src/render/pi_engine.rs`) and
 `plugin-projection.ts`. A plugin the overlap matrix marks native on Pi is skipped. What an enabled plugin
 projects:
 
@@ -295,7 +294,7 @@ call in the parent and in a child. A gate whose runner is missing blocks in a ch
 parent with UI it asks instead. The script exists only when `qualityGate.fast` is set. The progress-file
 size ratchet (`progress/current.md`) also applies on push, not only on commit. Role deadlines must outlive
 the gate: every role with `bash` has a deadline of at least gate + 10 min (20 min). The per-role deadlines
-are `PI_ROLE_TIMEOUT_MS` in `packages/cli/src/engines/pi/role-tools.ts`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
+are `PI_ROLE_TIMEOUT_MS`: `implementer` and `reviewer` 30 min each (the reviewer runs the full gate on the round it approves), `scribe`, `auditor` and `architect` 20 min each. `scout` has no `bash` and keeps 10 min.
 
 **Publishing confirmations.** These scripts ask before any publishing operation, and the ask shows the body:
 
@@ -363,7 +362,7 @@ nothing to check, not an error.
 ## Navori subagents
 
 Once the trusted project extension is loaded, Pi exposes the `navori_subagent` tool. Admitted roles and
-their Pi tool lists (from `packages/cli/src/engines/pi/role-tools.ts`):
+their Pi tool lists (from `crates/navori-core/src/render/pi_roles.rs`):
 
 - `scout`: `read, grep, find, ls, write`
 - `implementer`: `read, grep, find, ls, bash, edit, write`
@@ -451,9 +450,9 @@ gate cache, and a branch switch in one moves the other. Rule: **one session, one
   evidence.
 - `worktree-reclaim` removes a worktree only when it is clean, pushed and its PR is merged (see
   [Session lifecycle](#session-lifecycle)); the next task starts in a new one.
-- A global `navori` linked to a checkout's `packages/cli/dist` (as in navori's own repo) runs that build
-  from every worktree. Rebuild it after each pull of `<base>` in that checkout:
-  `bun run --filter navori build`.
+- The global `navori` is `navori-rust`, installed with `cargo install --path crates/navori-cli --locked`.
+  A `navori` on `PATH` can be a symlink to that installed binary, so it runs the build from the last install.
+  After changing the Rust sources, reinstall it from the checkout.
 
 ## Limits and headless runs
 
@@ -503,75 +502,9 @@ Limits, stated plainly:
 - A user-installed `gentle-engram` package still loads in children. Its native `mem_*` tools are filtered out by
   `--tools`, but its hooks still run. Navori does not pass `--no-extensions`; that is the user's choice.
 
-## Live comparison with Claude
-
-The M5 reader links confirmed Pi children to their invocation IDs and preserves failures after spawn.
-M6 adds `navori audit --by-engine --published-from <bare>`: unavailable Git or transcript evidence stays
-unavailable, and missing minimum observations produce `inconclusive`. Correlation is descriptive;
-it does not grant actor authority or establish an independent reviewer.
-
-The repository's developer-only driver is [scripts/bench/run-live.ts](../scripts/bench/run-live.ts).
-It prepares two real Git checkouts from the same fixture, 60 search files, one local bare remote,
-and a local `gh` test double. Its `auth status` preflight explains that local publication requires no
-GitHub authentication; it neither reads credentials nor authenticates against GitHub. Unsupported
-commands still exit with status 64. The fixture uses `npm test` as the safe gate command; the package's test
-script runs `node --test` without dependencies. Published refs are `claude/benchmark` and `pi/benchmark`.
-The Git configuration and templates are local to the fixture. Native engines still retain their normal
-filesystem/network access and native permissions; this driver is not an OS sandbox.
-
-Preparation does not start a model:
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-Copy the returned physical `root` into `NAVORI_BENCH_ROOT`. After obtaining separate authorization for
-the accounts, models and spending budget, launch one engine from the operator's own POSIX terminal:
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-Run them sequentially. The driver requires native `--session-id` support (observed in Claude Code
-2.1.309 and Pi 1.3.0); this observation does not expand the runtime admissions verified by the pinned
-SDK tests. Claude's fixture roles use Sonnet; Pi inherits the explicit selected provider/model.
-The execution flag is not a monetary cap. The operator controls native approvals and the authorized
-spending limit. MCP tools are disabled for this comparison; native security settings remain active.
-
-While the parent is open, use another terminal to obtain the next exact prompt:
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-Repeat for tasks 3–5 and for Pi, pasting each returned prompt into that engine. Task 2 activates the
-existing failing pagination test in **tracked bytes**, invalidating task 1's cached gate. During task 5,
-run `/compact` when the parent pauses, then send another turn. Exit each parent after its five tasks.
-The driver never supplies approval responses and never uses a permission-bypass flag.
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-Collection runs `navori audit --by-engine --published-from` against this run's private audits directory
-(`NAVORI_AUDITS_ROOT`), without `--all-repos`, because the audit reader rejects that flag together with
-`--by-engine`. The scoped cohort admits only the session headers allocated to this run. Native source
-verification remains with the audit reader.
-Partial observations retain their metrics and failures; missing stage labels cannot earn `pass`.
-Labels do not prove task execution. `comparisonVerification: unverified` keeps operator verification
-of the five real tasks and actual models separate from the K1 metric result.
-No launched models or missing sources yield `inconclusive`.
-Record the real result, native versions, actual resolved models and scripted parity results in
-`specs/0053-pi-igualar-claude/evals.md`. The comparison has n = 1, permits different models, and does
-not equate correlated approval with independent review. Local preparation is not the live acceptance.
-
-The partial live result (Claude Code only, Pi not run, `inconclusive`, no parity claim) is recorded in
-[evals.md](../specs/0053-pi-igualar-claude/evals.md).
-
 ## Parity inventory
 
-`PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`) lists every unit Navori emits for other
+`PI_PARITY` lists every unit Navori emits for other
 engines (core hooks, shared permission rules, plugin manifest pieces) and what Pi gives for it today.
 Each row has one state:
 
@@ -585,7 +518,7 @@ A unit without a row fails the inventory test (`pi-parity.test.ts`), which names
 `unsupported` until the change that implements it flips it together with its code and tests.
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandbox):
 
@@ -597,8 +530,6 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 
 | Unit | State | Class | Boundary |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | seals only a log that already exists (opened by `audit-mode-trigger`), so it is a no-op until one is started. Failures are silent |
-| `hook:audit-mode-trigger` | advisory | — | the shared hook script is not run: the extension calls `navori audit --start` itself. An untagged arm is repo-wide, so a concurrent Claude or Codex session may consume it first. Children never start a log; failures are silent |
 | `hook:bash-outcome-watch` | advisory | control `repeat-failure-advice` | — |
 | `hook:comment-draft-confirm` | enforced | seatbelt (bypass classes above) | a body that is inline or unreadable is shown only as the command; stdin (`-F -`) bodies and a path built by the shell (`$VAR`, `$(…)`) are not shown. A window remains between the check and the exec. Indirect shell forms bypass it |
 | `hook:critical-paths-guard` | n/a | — | Claude-only (HOOK_ENGINES, spec 0076 R7): it asks before an edit or write to a `project.criticalPaths` entry; Pi gets that rule as doctrine only, no hook |
@@ -607,7 +538,7 @@ Bypass classes of every seatbelt row (a seatbelt is a textual check, not a sandb
 | `hook:guard-destructive` | enforced | seatbelt (bypass classes above) | textual policy over the command string: the destructive rules of the shared script, its PII-egress lane (a `curl`/`wget` request to an external host that carries the git email or a `NAVORI_PERSONAL_IDS` entry; never echoes either), the shared `deny` permission rules, writes to the Pi control plane (`.pi/navori/**`, `.pi/extensions/**`, `.pi/settings.json`, `.pi/navori.json`) and `pi --no-extensions`. The shared `ask` rules answer `ask` (their own row) |
 | `hook:implementer-no-markdown` | enforced | control `markdown-ownership` | Shared script via tool_call for child bash/edit/write when scribeOwnsMarkdown is enabled. Edit/write retain AI-doctrine exceptions; Bash is a textual seatbelt, not a sandbox: dynamic destinations, external scripts, ambient writes and unrecognized runners remain outside it. |
 | `hook:managed-drift-watch` | advisory | — | never blocks, and only sees blocks with a hash marker (AGENTS.md, skills, hook copies); the extension, manifest and role files have no per-block hash and are protected by the guard and the edit/write lane instead. A drift it cannot evaluate is silent |
-| `hook:master-accept-confirm` | enforced | seatbelt (bypass classes above) | covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 write forms no longer write; indirect shell forms (`sh -c`, a script on disk) bypass it. The confirmation is a seatbelt, not a sandbox |
+| `hook:master-accept-confirm` | enforced | seatbelt (bypass classes above) | covers `navori master accept` and `master reject`, and direct writes to `navori/acceptance`; the v1 subcommands are retired; a script on disk is outside it. The confirmation is a seatbelt, not a sandbox |
 | `hook:master-plan-context` | advisory | control `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | A Pi port needs a Pi mode in the script and a binding; not planned (the model is chosen with `/model` and passed to children, spec 0047 R17) |
 | `hook:pii-egress-guard` | n/a | — | Claude-only: it guards WebFetch and WebSearch, which Pi does not have. Pi's `bash` is covered by the PII-egress lane inside guard-destructive (its row) |
@@ -756,7 +687,7 @@ The verified cycle, in order:
 
 ## Credential-free e2e result
 
-Executed by automation with `bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`
+Executed by automation with `bun run test:assets`
 on the pinned Pi 1.8.0 runtime. The test runs the compiled CLI (render, approved plan, `plan update`), the
 real Pi SDK agent loop and tool pipeline in process, real `pi` child processes spawned by the rendered
 extension, Pi's built-in bash and write tools, git, and the filesystem. It covers install, approval

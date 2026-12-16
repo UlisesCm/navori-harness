@@ -81,7 +81,7 @@ fn config() -> BoxedStrategy<String> {
         prop::collection::vec(0u8..3, 4),
         prop::option::of(pick(&[
             r#"{"publisher":false}"#,
-            r#"{"codexIntegration":true,"planTiers":true}"#,
+            r#"{"planTiers":true,"authoring":true}"#,
             r#"{"masterPlan":true,"scribeOwnsMarkdown":true}"#,
         ])),
         prop::option::of(pick(&[r#"{"full":"bun check","fast":"bun run check:fast"}"#])),
@@ -120,6 +120,8 @@ fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
     let input = CodexEngineInput {
         config: &read.data,
         repo_root: root,
+        cwd: root,
+        is_workspace: false,
         ambient_floor: None,
         native_manifest: &manifest,
         catalog: Some(home.join("models_cache.json")),
@@ -150,6 +152,13 @@ fn rust_engine(root: &Path, home: &Path, text: &str) -> Option<Value> {
         "skipped": plan.skipped.iter().map(|s| json!([s.rel_path, s.reason, s.status.map(|st| st.as_str())])).collect::<Vec<_>>(),
         "warnings": warnings,
     }))
+}
+
+// A plugin that declares `hooks` under Codex is the TS's alone: Rust stops it with its own cause
+// (`render-codex-plugin-hooks`), declared so the proptest generator may leave it out.
+#[test]
+fn plugin_hooks_under_codex_are_a_declared_divergence() {
+    assert!(support::declared("codex-plugin-hooks-unmodeled"));
 }
 
 // Covers: R62

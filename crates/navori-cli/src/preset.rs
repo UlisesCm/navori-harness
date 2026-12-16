@@ -4,6 +4,7 @@
 //! repo's config at it, as `commands/preset.ts` does, with the clack output of [`crate::clack`].
 //! A config Rust does not model (for the language or the rewrite) stays with the TS.
 
+use crate::cause::CauseId;
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
@@ -14,7 +15,7 @@ use navori_core::js_json::{JsObject, JsValue};
 use navori_core::render::context::Lang;
 
 use crate::backup::{PROTOTYPE_KEYS, parse_leaf};
-use crate::clack::{Clack, Symbol, plain_output};
+use crate::clack::{Clack, Symbol, paint_native};
 use crate::help::{ArgDef, ArgKind, CommandDef, Paint, Parent, citty_no_color};
 use crate::native_io::{Output, read_config};
 use crate::{NativeCall, Outcome};
@@ -60,17 +61,17 @@ const PRESET_SCHEMA_URL: &str =
 /// `preset` alone.
 #[must_use]
 pub fn run_group(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, false))
+    outcome(run(call.args, false), CauseId::PresetGroup)
 }
 
 /// `preset init`.
 #[must_use]
 pub fn run_init(call: &NativeCall<'_>) -> Outcome {
-    outcome(run(call.args, true))
+    outcome(run(call.args, true), CauseId::PresetInit)
 }
 
-fn outcome(code: Option<ExitCode>) -> Outcome {
-    code.map_or(Outcome::Delegate, Outcome::Exit)
+fn outcome(code: Option<ExitCode>, id: CauseId) -> Outcome {
+    code.map_or(Outcome::Unmodeled(id), Outcome::Exit)
 }
 
 fn run(args: &[OsString], init_row: bool) -> Option<ExitCode> {
@@ -114,12 +115,11 @@ fn run(args: &[OsString], init_row: bool) -> Option<ExitCode> {
         let error = "Missing required positional argument: ID".to_owned();
         return Some(Output::usage(&INIT, PARENT, Some(error)).emit());
     };
-    if !plain_output() {
-        return None;
-    }
     let process_cwd = std::env::current_dir().ok()?;
     let cwd = navori_core::posix::resolve(process_cwd.to_str()?, options.get("cwd").unwrap_or(""));
-    Some(init(id, &cwd)?.emit())
+    let mut out = init(id, &cwd)?;
+    out.stdout = paint_native(&out.stdout);
+    Some(out.emit())
 }
 
 fn is_preset_id(id: &str) -> bool {
@@ -230,11 +230,28 @@ fn manifest(id: &str, skill: &str) -> Option<String> {
     Some(format!("{}\n", JsValue::Object(doc).stringify(Some(2))?))
 }
 
+/// V8's message for a config whose text `JSON.parse` rejects; `None` for any other reason the
+/// config is not modeled.
+fn invalid_json_message(config_path: &str) -> Option<String> {
+    let text = String::from_utf8(std::fs::read(config_path).ok()?).ok()?;
+    match navori_core::js_json::parse_checked(&text) {
+        Err(navori_core::js_json::ParseFailure::Invalid(_)) => {
+            navori_core::v8_json::error_message(&text)
+        }
+        _ => None,
+    }
+}
+
 fn init(id: &str, cwd: &str) -> Option<Output> {
     let config_path = format!("{cwd}/navori.config.json");
     // `repoLang`: a config `readConfig` rejects reads as Spanish, but one Rust does not model is
     // the TS's.
-    let first = read_config(cwd)?;
+    // A config that is not JSON reads as absent for the language (`repoLang` catches), and the
+    // second read, after the scaffold is written, throws uncaught.
+    let (first, invalid_json) = match read_config(cwd) {
+        Some(first) => (first, None),
+        None => (None, Some(invalid_json_message(&config_path)?)),
+    };
     let lang = first.as_ref().map_or(Lang::resolve(None), |c| c.lang());
     let es = lang == Lang::Es;
     let mut clack = Clack::default();
@@ -282,25 +299,23 @@ fn init(id: &str, cwd: &str) -> Option<Output> {
         }
         None => None,
     };
-    let mut fs = RealFs::default();
+    // The preset lives in the repository: a repo write, refused when its path leaves the repo.
+    let mut fs = RealFs::repo_at(Path::new(cwd)).ok();
     let dir = Path::new(&preset_dir);
-    let written = fs
-        .mkdir_all(&dir.join("managed"))
-        .and_then(|()| fs.mkdir_all(&dir.join("skills")))
-        .is_ok()
-        && write_file_atomic(&mut fs, &dir.join(format!("{id}.json")), &manifest).is_ok()
-        && write_file_atomic(
-            &mut fs,
-            &dir.join("managed/stack.md"),
-            &stack_template(lang, id),
-        )
-        .is_ok()
-        && write_file_atomic(
-            &mut fs,
-            &dir.join(format!("skills/{skill}.md")),
-            &skill_template(lang, &skill),
-        )
-        .is_ok();
+    let written = fs.as_mut().is_some_and(|fs| {
+        fs.mkdir_all(&dir.join("managed"))
+            .and_then(|()| fs.mkdir_all(&dir.join("skills")))
+            .is_ok()
+            && write_file_atomic(fs, &dir.join(format!("{id}.json")), &manifest).is_ok()
+            && write_file_atomic(fs, &dir.join("managed/stack.md"), &stack_template(lang, id))
+                .is_ok()
+            && write_file_atomic(
+                fs,
+                &dir.join(format!("skills/{skill}.md")),
+                &skill_template(lang, &skill),
+            )
+            .is_ok()
+    });
     if !written {
         clack
             .out
@@ -321,12 +336,22 @@ fn init(id: &str, cwd: &str) -> Option<Output> {
         Symbol::Bar,
         &format!("  · {id}.json\n  · managed/stack.md\n  · skills/{skill}.md"),
     );
+    if let Some(message) = invalid_json {
+        clack.out.stderr.push_str(&format!(
+            "Error: Invalid JSON in {config_path}: {message}\n"
+        ));
+        clack.out.code = 1;
+        return Some(clack.out);
+    }
     match (rewrite, &first) {
         (Some(text), Some(config)) => {
             for warning in &config.warnings {
                 clack.out.stderr.push_str(&format!("{warning}\n"));
             }
-            if write_file_atomic(&mut fs, Path::new(&config_path), &text).is_err() {
+            let wrote = fs
+                .as_mut()
+                .is_some_and(|fs| write_file_atomic(fs, Path::new(&config_path), &text).is_ok());
+            if !wrote {
                 clack
                     .out
                     .stderr

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use super::{Delegate, Entry, Refresh, RepoRegistry};
+use super::{Delegate, Entry, Refresh, Register, RepoRegistry};
 use crate::lockfile::LockOptions;
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -175,36 +175,57 @@ fn repo_registry_prune_emptying_the_registry_writes_an_empty_array() {
     assert_eq!(home.text(), "{\n  \"repos\": []\n}\n");
 }
 
+// Divergence: scan-locale-collation
 #[test]
-fn repo_registry_non_ascii_path_delegates_before_writing() {
+fn repo_registry_non_ascii_path_is_ordered_not_delegated() {
     let home = Home::new(None);
     let gone = home.repo("gone", false);
+    let zeta = home.repo("zeta", true);
     let accented = home.repo("ñandú", true);
-    let seed = format!(r#"{{"repos":[{{"path":"{gone}"}},{{"path":"{accented}"}}]}}"#);
+    let alpha = home.repo("alpha", true);
+    let seed = format!(
+        r#"{{"repos":[{{"path":"{zeta}"}},{{"path":"{gone}"}},{{"path":"{accented}"}},{{"path":"{alpha}"}}]}}"#
+    );
     fs::create_dir_all(home.0.join(".navori")).expect("dir");
     fs::write(home.registry(), &seed).expect("seed");
     let env = no_env();
-    let ran = RepoRegistry::new(&home.0, &env).prune();
-    assert_eq!(ran, Err(Delegate("non-ASCII registry path")));
-    assert_eq!(home.text(), seed, "nothing was written");
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert!(registry.prune().is_ok());
+    let paths: Vec<String> = registry
+        .read()
+        .expect("read")
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    // ñ sorts as n (alpha < ñandú < zeta); the ASCII entries keep their exact relative order.
+    assert_eq!(paths, [alpha, accented, zeta]);
     assert!(!home.lock().exists());
 }
 
+// Divergence: scan-locale-collation
 #[test]
-fn repo_registry_uncovered_locale_delegates_before_writing() {
+fn repo_registry_uncovered_locale_orders_like_the_approximation() {
     let home = Home::new(None);
     let gone = home.repo("gone", false);
-    let seed = format!(r#"{{"repos":[{{"path":"{gone}"}}]}}"#);
+    let b = home.repo("b", true);
+    let a = home.repo("a", true);
+    let seed = format!(r#"{{"repos":[{{"path":"{b}"}},{{"path":"{gone}"}},{{"path":"{a}"}}]}}"#);
     fs::create_dir_all(home.0.join(".navori")).expect("dir");
     fs::write(home.registry(), &seed).expect("seed");
     let env = vec![(OsString::from("LANG"), OsString::from("da_DK.UTF-8"))];
-    let ran = RepoRegistry::new(&home.0, &env).prune();
-    assert_eq!(ran, Err(Delegate("locale not modeled")));
-    assert_eq!(home.text(), seed);
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert!(registry.prune().is_ok());
+    let paths: Vec<String> = registry
+        .read()
+        .expect("read")
+        .into_iter()
+        .map(|e| e.path)
+        .collect();
+    assert_eq!(paths, [a, b]);
 }
 
 #[test]
-fn repo_registry_unreadable_or_misshaped_registry_delegates_never_empty() {
+fn repo_registry_corrupt_or_misshaped_registry_is_empty_like_the_ts() {
     let env = no_env();
     for text in [
         "not json",
@@ -216,12 +237,13 @@ fn repo_registry_unreadable_or_misshaped_registry_delegates_never_empty() {
     ] {
         let home = Home::new(Some(text));
         let registry = RepoRegistry::new(&home.0, &env);
-        assert_eq!(
-            registry.prune(),
-            Err(Delegate("registry shape not modeled")),
+        assert_eq!(registry.read(), Ok(Vec::new()), "{text}");
+        let pruned = registry.prune().expect("prune");
+        assert!(
+            pruned.kept.is_empty() && pruned.removed.is_empty(),
             "{text}"
         );
-        assert_eq!(home.text(), text, "{text}");
+        assert_eq!(home.text(), text, "pruning nothing writes nothing: {text}");
     }
     // A directory where the file should be cannot be read at all.
     let home = Home::new(None);
@@ -322,4 +344,52 @@ fn repo_registry_write_goes_through_a_symlinked_registry_like_write_file_sync() 
             .expect("target text")
             .contains(&a)
     );
+}
+
+#[test]
+fn register_adds_updates_and_leaves_an_unchanged_entry_alone() {
+    let home = Home::new(None);
+    let (a, b) = (home.repo("a", true), home.repo("b", true));
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.plan_register(&b, "b"), Ok(Register::Added));
+    assert_eq!(registry.register(&b, "b"), Ok(Register::Added));
+    assert_eq!(registry.register(&a, "a"), Ok(Register::Added));
+    let before = home.text();
+    assert_eq!(registry.register(&a, "a"), Ok(Register::Unchanged));
+    assert_eq!(home.text(), before);
+    assert_eq!(registry.register(&a, "renamed"), Ok(Register::Updated));
+    let text = home.text();
+    assert!(
+        text.find(&a).expect("a") < text.find(&b).expect("b"),
+        "sorted: {text}"
+    );
+    assert!(text.contains("renamed"));
+    assert!(!home.lock().exists());
+}
+
+#[test]
+fn a_corrupt_registry_is_planned_empty_and_register_overwrites_it() {
+    let home = Home::new(Some("{not json"));
+    let repo = home.repo("r", true);
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.plan_register(&repo, "r"), Ok(Register::Added));
+    assert_eq!(home.text(), "{not json", "the plan writes nothing");
+    assert_eq!(registry.register(&repo, "r"), Ok(Register::Added));
+    assert!(home.text().contains("\"name\": \"r\""), "{}", home.text());
+}
+
+#[test]
+fn a_register_that_fails_after_a_good_plan_is_silent_for_the_caller() {
+    // `registerRepoSafe`: the plan passed, then the registry became unreadable; `register` errs and the
+    // caller ignores it, so init still exits 0 without a line.
+    let home = Home::new(None);
+    let repo = home.repo("r", true);
+    let env = no_env();
+    let registry = RepoRegistry::new(&home.0, &env);
+    assert_eq!(registry.plan_register(&repo, "r"), Ok(Register::Added));
+    fs::create_dir_all(home.0.join(".navori")).expect("dir");
+    fs::create_dir_all(home.registry()).expect("a directory where the file was");
+    assert!(registry.register(&repo, "r").is_err());
 }

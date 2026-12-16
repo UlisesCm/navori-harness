@@ -3,6 +3,11 @@
 //! main checkout that consented, a lease, and a linked worktree whose review and receipt are
 //! produced by the real `navori receipt` commands.
 
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
+
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;

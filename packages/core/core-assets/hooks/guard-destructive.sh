@@ -16,8 +16,11 @@
 # `git commit` in one segment from being paired with a flag in another.
 # Multi-line continuations, git global options (`git -C … commit`), and simple
 # wrappers (`command`/`\git`/parens) ARE normalized before matching now, and a
-# quoted skip-flag (`git commit "--no-verify"`) is still caught. Still unhandled:
-# `sh -c`, `eval`, base64/printf obfuscation, and escaped-quote edge cases inside
+# quoted skip-flag (`git commit "--no-verify"`) is still caught. Only rule 6d (owned
+# copy/move destinations) re-reads the literal `-c` argument of a shell
+# (bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh) as if typed directly; it does NOT read
+# backticks. The other rules do not read `sh -c` or `eval`. Still unhandled: `eval`,
+# backticks, base64/printf obfuscation, and escaped-quote edge cases inside
 # quoted spans. This guard is a SEATBELT against accidental
 # destructive commands, NOT a sandbox against a deliberate adversary.
 #
@@ -50,37 +53,25 @@ cmd=$(extract_cmd)
 # identical to what this guard read before) and the git toplevel resolved
 # from the payload's `cwd` under Codex — see the absolute-prefix arm below.
 # navori:include hook-input
-
-navori_audit_name="guard-destructive"
-navori_audit_phase="PreToolUse"
-navori_audit_tool="Bash"
-# Fallback no-ops, overwritten by the real definitions the include brings in.
-# They exist because this hook is FAIL-OPEN: if the file ever runs WITHOUT its
-# includes expanded — a raw copy of the asset, a render that half-finished — an
-# undefined function would be exit 127, and under `set -e` that KILLS the hook.
-# A recorder that can kill the thing it observes is the one bug this partial may
-# never have.
+# Compatibility for user sections written against the retired audit recorder: a call to
+# navori_audit_begin/_log or a read of its variables must not turn a block (exit 2) into 127 or a `set -u` exit 1.
 navori_audit_begin() { :; }
 navori_audit_log() { :; }
-# navori:include audit-repo
-# navori:include audit-log
-navori_audit_begin
-
-# The verdict is resolved in a trap, NOT by a call at the end of the file.
-#
-# This hook's managed block ends before its `navori:user-section`, and the render
-# only syncs what is INSIDE the block — so a call placed after it lives in the
-# user's own territory and never reaches the mirror. That is exactly how the most
-# critical hook in the harness ended up being the only one not recording.
-#
-# The trap also covers the extra guards a user writes in that section: whatever
-# they add, the exit code still tells the truth about what happened.
-navori_audit_verdict="allow"
+navori_audit_name=""
+navori_audit_phase=""
+navori_audit_tool=""
+navori_audit_verdict=""
 navori_audit_reason=""
+navori_audit_code=""
+
+# The exit trap answers a remembered Pi `ask` rule and reaps the watchdog. It is a trap, NOT a
+# call at the end of the file: this hook's managed block ends before its `navori:user-section`,
+# and the render only syncs what is INSIDE the block. The trap also covers the extra guards a
+# user writes in that section.
 # Spec 0048 T11: the shared `ask` rule a Pi copy remembered (rule 6c iv); empty everywhere else.
 navori_pi_ask=""
-navori_audit_on_exit() {
-  navori_audit_code=$?
+navori_on_exit() {
+  navori_exit_code=$?
   # KILL, then reap right here: bash 5.2 can report a background child that ends while a later
   # command substitution waits (`wait_for: No record of process N`), on the stderr of a call it
   # approved (#1708). Reaping it now leaves no such child; KILL cannot be lost like the TERM of a
@@ -92,16 +83,13 @@ navori_audit_on_exit() {
   # A command every block rule let through but an `ask` rule matched is answered here, after the
   # whole script (user section included) had its say. The prefix comes from rendered config; quotes,
   # backslashes and control characters are dropped so the JSON below needs no escaping step.
-  if [ "$navori_audit_code" -eq 0 ] && [ -n "$navori_pi_ask" ]; then
+  if [ "$navori_exit_code" -eq 0 ] && [ -n "$navori_pi_ask" ]; then
     navori_pi_ask_text=$(printf '%s' "$navori_pi_ask" | tr -d '"\\[:cntrl:]')
-    navori_audit_verdict="ask"
-    navori_audit_reason="shared permission ask rule '${navori_pi_ask_text}'"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"[navori] shared permission ask rule %s: this command needs your confirmation before it runs (the same rule asks in Claude and Codex)."}}\n' "$navori_pi_ask_text"
   fi
-  navori_audit_log "$navori_audit_verdict" "$navori_audit_reason" || true
   return 0
 }
-trap navori_audit_on_exit EXIT
+trap navori_on_exit EXIT
 
 # UTF-8 BOUNDARY (#1874) — never evaluate a command whose bytes are not valid UTF-8. Every
 # byte-sensitive tool below misbehaves on them: BSD `grep` returns 1 on an invalid line (the rule
@@ -115,14 +103,10 @@ trap navori_audit_on_exit EXIT
 if ! nv_utf8_valid "$cmd"; then
   nv_utf8_reason="navori: guard-destructive could not evaluate this call (command is not valid UTF-8); confirm it manually"
   if [ "$nv_engine" = claude ]; then
-    navori_audit_verdict="ask"
-    navori_audit_reason=""
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_utf8_reason"
     exit 0
   fi
   echo "$nv_utf8_reason" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason=""
   exit 2
 fi
 
@@ -133,20 +117,15 @@ fi
 # `payload::unreadable_evaluation` answers byte for byte like this.
 if [ -z "$cmd" ] && payload_unreadable tool_input.command; then
   nv_safe_failure_plan guard-destructive "tool_input.command could not be read without jq or node" 1
-  navori_audit_reason=""
   if [ "$nv_sf_ask" = 1 ]; then
-    navori_audit_verdict="ask"
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"%s"}}\n' "$nv_sf_reason"
     exit 0
   fi
   echo "$nv_sf_reason" >&2
-  navori_audit_verdict="block"
   exit 2
 fi
 
 if [ -z "$cmd" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="sin comando que inspeccionar"
   exit 0
 fi
 
@@ -161,7 +140,7 @@ fi
 # The watchdog is a separate `$BASH -c` process (not a subshell: bash 3.2 has no $BASHPID),
 # detached from stdin/stdout/stderr so the host never waits for it. A `sleep` that cannot run
 # (a stripped PATH) disarms the watchdog instead of firing at once: the rules still evaluate.
-# It starts after the recorder's EXIT trap (bash keeps ONE EXIT trap, R5), which kills it with
+# It starts after the exit trap (bash keeps ONE EXIT trap, R5), which kills it with
 # KILL and reaps it; what runs before this point is the linear payload extraction. A TERM could
 # be lost when this shell exits within milliseconds of the launch (measured on bash 3.2), which
 # is why the trap sends KILL; the watchdog still sleeps in 1s steps and leaves as soon as this
@@ -172,12 +151,9 @@ nv_deadline=8
 case "${NAVORI_GUARD_DEADLINE:-}" in
   [1-8]) nv_deadline="$NAVORI_GUARD_DEADLINE" ;;
 esac
-# Works before block() exists; the EXIT trap records the verdict. No reason code: the audit
-# allowlist (_partials/audit-log.sh, HOOK_REASON_CODES) has none for a deadline yet.
+# Works before block() exists.
 nv_on_deadline() {
   echo "[navori] BLOCKED by guard-destructive: inspection did not finish within ${nv_deadline}s — nothing was approved" >&2
-  navori_audit_verdict="block"
-  navori_audit_reason=""
   exit 2
 }
 trap nv_on_deadline USR1
@@ -218,12 +194,8 @@ block() {
   # $3: the route that gets the same intent through, when one exists. Rules
   # with no safe route (root delete, fork bomb, ...) pass none and say nothing.
   [ -z "${3:-}" ] || echo "[navori] route: $3" >&2
-  # Only ASSIGNMENTS here: this is the one place the guard says no, and nothing
-  # may come between the decision and `exit 2`. The recording happens in the
-  # trap, after the exit is already committed.
-  navori_audit_verdict="block"
-  # $2: allowlisted audit reason code; user-section callers pass none.
-  navori_audit_reason="${2:-unspecified}"
+  # This is the one place the guard says no, and nothing may come between the decision and
+  # `exit 2`. $2 is the rule's reason code, kept for the callers' readability.
   exit 2
 }
 
@@ -373,7 +345,6 @@ nv_pi_candidate() {
   done <<< "$nv_pi_rules"
   return 1
 }
-nv_copy_only=0
 if [ "${#cmd}" -le "$FAST_MAX" ]; then
   _fast=${cmd//\'/}
   _fast=${_fast//\"/}
@@ -385,13 +356,9 @@ if [ "${#cmd}" -le "$FAST_MAX" ]; then
     # lane (tgrep's search routing, spec 0039 D6) inspects them, and this early exit
     # would never let it run. `rg` needs a word edge: `*rg*` would match `merge`.
     *grep*|*rg\ *|*rg) ;;
-    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*)
-      if ! nv_pi_candidate; then nv_copy_only=1; fi
-      ;;
+    *cp[[:space:]]*|*mv[[:space:]]*|*install[[:space:]]*|*ln[[:space:]]*) ;;
     *)
       if ! nv_pi_candidate; then
-        navori_audit_verdict="skip"
-        navori_audit_reason="no rule token in the command"
         exit 0
       fi
       ;;
@@ -466,8 +433,6 @@ if [ "$navori_pg_lane" = 1 ] \
   if [ "$navori_landing" != foreign ] && ! ( cd "${navori_pg_root:-${nv_project_dir:-.}}" && navori_progress_ratchet_lane ); then
     # The lane already printed the verdict text; only the recording is left, and it
     # happens in the EXIT trap.
-    navori_audit_verdict="block"
-    navori_audit_reason="unspecified"
     exit 2
   fi
 fi
@@ -488,9 +453,9 @@ push_seg=$(printf '%s' "$segments" \
   || true)
 
 if [ -n "$push_seg" ] \
-  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:]]|$)|[[:space:]]-f([[:space:]]|$)|[[:space:]]\+[^[:space:]])' \
+  && printf '%s' "$push_seg" | grep -qE '(--force([[:space:])&]|$)|[[:space:]]-f([[:space:])&]|$)|[[:space:]]\+[^[:space:]])' \
   && ! printf '%s' "$push_seg" | grep -qE 'force-with-lease' \
-  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:]]|\$)"; then
+  && printf '%s' "$push_seg" | grep -qE "(^|[[:space:]+/])${base}([[:space:])&]|\$)"; then
   block "force-push to the base branch '${base}'" force-push-base "push a feature branch, or use --force-with-lease on it."
 fi
 
@@ -687,7 +652,7 @@ segments_rm=$(printf '%s' "$segments_rm" | sed -E \
   -e "/--cached/ s/(^|[[:space:]])git([[:space:]]+(${_git_opt})*)rm([[:space:]])/\1git\2git-rm\4/g")
 rm_arg='[^<>&[:space:]]+[[:space:]]+'           # any option OR operand token
 rm_kill='-[a-zA-Z]*[rRf][a-zA-Z]*[[:space:]]+'  # a short option carrying r/R/f
-rm_run="(^|[[:space:]])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
+rm_run="(^|[[:space:]\`])rm[[:space:]]+(${rm_arg})*${rm_kill}(${rm_arg})*"
 rm_quote="[\"']?"                     # ONE optional quote, either flavour
 rm_var='\$'                           # `$VAR`, `${VAR}` — any variable
 rm_home='~(/[^[:space:]/]*)?|/(Users|home)(/[^[:space:]/]+(/[^[:space:]/]*)?)?'
@@ -696,7 +661,7 @@ rm_tmp='/private(/tmp)?|/tmp'         # scratch root: the root itself, never a c
 # The CLOSING quote is part of the ending, not an afterthought: without it the
 # rule read `rm -rf "/"` as "root, then a character that is not the end of the
 # segment" and returned 0. `rm_quote` appears on BOTH sides of the target below.
-rm_end="/?${rm_quote}([[:space:]]|\$)"  # optional trailing `/`, closing quote, end
+rm_end="/?${rm_quote}([[:space:])&\`]|\$)"  # optional trailing `/`, closing quote, blank / `)` / `&` / backtick, or end
 #    A VARIABLE target blocks only with a RECURSIVE flag (spec 0039 R23/R24): a
 #    plain `rm -f "$TMPDIR/x"` deletes one file and is everyday cleanup, while
 #    `rm -rf "$X"` can erase a tree. `rm_rec` is `rm_kill` narrowed to r/R (the
@@ -804,6 +769,12 @@ if [ "$nv_engine" = pi ]; then
   managed_pi='|\.pi/extensions/navori\.ts|\.pi/navori\.json|\.pi/navori/[^[:space:];&|]+|\.pi/agents/(scout|implementer|reviewer|scribe|auditor|architect|publisher)\.md'
 fi
 managed_path="(CLAUDE\.md|AGENTS\.md|\.claude/settings\.json|\.codex/config\.toml|(${managed_dir})/[^[:space:];&|]+${managed_pi})"
+# What may follow a managed target: a blank, end of input, or an operator glued to it
+# (`> CLAUDE.md; x`, `tee CLAUDE.md>/dev/null`, `(echo x > CLAUDE.md)`, #2064).
+managed_end='([[:space:];&|)<>`]|$)'
+# The bare target of a redirect, also inside BALANCED quotes (`> "CLAUDE.md"`). No optional
+# unbalanced quote: `grep -rn "> CLAUDE.md" docs` and `echo '>CLAUDE.md'` stay permitted.
+managed_bare="((\./)?${managed_path}|\"(\./)?${managed_path}\"|'(\./)?${managed_path}')"
 managed_rewrite_msg="shell rewrite of a navori-managed file — edit the source asset and run 'navori render --apply' (or 'navori sync'); a direct write invalidates the block hash and freezes it. If the target is outside this project (e.g. a scratchpad), write it with '>' or 'tee' and an absolute path instead"
 unparsed_quoting_msg="could not parse the quoting of this command, so it cannot rule out a write to a navori-managed file. To write a file (handoff, notes) use the Write/Edit tool; for a managed file, edit its source asset and run navori render --apply"
 # The redirect check reads `scan`, NOT `segments`: the split rewrites every `|`
@@ -819,10 +790,30 @@ unparsed_quoting_msg="could not parse the quoting of this command, so it cannot 
 # above (~line 319): APFS is case-insensitive by default, so `> .CLAUDE/AGENTS/a.md`
 # writes the same file as `.claude/agents/a.md` and must not slip past a
 # case-sensitive match.
-if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*(\./)?${managed_path}([[:space:]]|\$)" \
+if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${managed_bare}${managed_end}" \
   || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])sed[[:space:]]+(-[a-zA-Z]*i[a-zA-Z]*[^[:space:]]*|--in-place)([[:space:]]|=).*${managed_path}" \
-  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(\./)?${managed_path}([[:space:]]|\$)"; then
+  || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?(\./)?${managed_path}${managed_end}"; then
   block "$managed_rewrite_msg" managed-rewrite
+fi
+# 6a. A quote SPLICED into the redirect target (`>"CLAUDE".md`, `>CLA"UDE.md"`, `>'CLAUDE'.md`): the
+#     word is the same file once the shell removes the quotes, but `managed_bare` only knows a fully
+#     quoted path. No global quote strip: it would re-open `grep -rn "> CLAUDE.md" docs`. Instead each
+#     redirect-target word is read on its own and, only when its quotes are BALANCED (an odd count
+#     means the quote belongs to a string that merely contains the `>`), compared without them.
+if printf '%s' "$scan" | grep -q '>'; then
+  while IFS= read -r _rt; do
+    case "$_rt" in *[\"\']*) ;; *) continue ;; esac
+    _dq=${_rt//[^\"]/}
+    _sq=${_rt//[^\']/}
+    if [ $(( ${#_dq} % 2 )) = 0 ] && [ $(( ${#_sq} % 2 )) = 0 ]; then
+      _rt=${_rt//\"/}
+      _rt=${_rt//\'/}
+      if printf '%s' "$_rt" | grep -qiE "^(\./)?${managed_path}\$"; then
+        block "$managed_rewrite_msg" managed-rewrite
+      fi
+    fi
+  done < <(printf '%s' "$scan" | { grep -oE '(^|[^>])>(\||&)?[[:space:]]*[^[:space:];&|)<>`]+' || true; } \
+    | sed -E 's/^[^>]*>(\||&)?[[:space:]]*//')
 fi
 
 # 6b (#1034). The `>`/`>|`/`tee` arms above only ever match a BARE or
@@ -878,11 +869,13 @@ if [ -n "${nv_project_dir:-}" ]; then
     # — which an agent can compose into a redirect without ever expanding it.
     unresolved_prefix='\$\(git rev-parse --show-toplevel\)'
   else
-    unresolved_prefix='\$\{?CLAUDE_PROJECT_DIR\}?'
+    # `$PWD`, `${PWD}` and `$(pwd)` (scan has already turned its `(` into a blank): the project root
+    # when the command runs from it. Any other variable prefix stays out of reach, by design.
+    unresolved_prefix='\$\{?(CLAUDE_PROJECT_DIR|PWD)\}?|\$(\(|[[:space:]])pwd\)'
   fi
   abs_managed_path="[\"']?(${cpd_literal}|${unresolved_prefix})[\"']?/${managed_path}[\"']?"
-  if printf '%s' "$scan" | grep -qiE "(^|[^>])>\|?[[:space:]]*${abs_managed_path}([[:space:]]|\$)" \
-    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*${abs_managed_path}([[:space:]]|\$)"; then
+  if printf '%s' "$scan" | grep -qiE "(^|[^>])>(\||&)?[[:space:]]*${abs_managed_path}${managed_end}" \
+    || printf '%s' "$segments" | grep -qiE "(^|[[:space:]])tee[[:space:]]+([^-][^[:space:]]*[[:space:]]+)*(--[[:space:]]+)?${abs_managed_path}${managed_end}"; then
     block "$managed_rewrite_msg" managed-rewrite
   fi
 fi
@@ -890,10 +883,19 @@ fi
 # 6d. Copy/move/install/link protection uses exact render ownership, not the
 # directory-wide legacy redirect rules. Keep Pi 6c below: copy-out from its
 # control plane remains forbidden even when this destination-only lane allows.
+# This rule re-reads the literal `-c` argument of a shell (bash|sh|zsh|ksh|dash|ash|fish|
+# tcsh|csh) as if typed directly; it does NOT read backticks, and the other rules read
+# neither `sh -c` nor `eval`.
 # navori:include copy-dest
 if [ "$nv_owned_paths" != "-" ]; then
   nv_cd_rc=0
   navori_copy_dest_safe || nv_cd_rc=$?
+  # Unparseable and nothing runs (the tell): retry once on the skeleton, inert heredoc bodies
+  # elided, so a body's apostrophe is not paired as a quote (#2009). Its verdict replaces the first.
+  if [ "$nv_cd_rc" = 3 ] && [ "$_hd_copy_retry" = 1 ] && [ "$live" != "$live_copy" ]; then
+    nv_cd_rc=0
+    live="$live_copy" navori_copy_dest_safe || nv_cd_rc=$?
+  fi
   if [ "$nv_cd_rc" = 3 ]; then
     # Same verdict, honest reason: the quoting was unparseable (#1557), not a confirmed rewrite.
     # The route differs too: agents follow the route line, and render is only right for managed files.
@@ -1166,13 +1168,6 @@ if [ -n "$_dsc_cands" ]; then
       block "$_dsc_msg" unspecified "$_dsc_route"
     fi
   done <<< "$segments_dq"
-fi
-
-# A copy-only probe must reach the exact inventory and all later rules first.
-# Preserve its former skip audit classification only after every guard passed.
-if [ "$nv_copy_only" = 1 ] && [ -z "$navori_pi_ask" ]; then
-  navori_audit_verdict="skip"
-  navori_audit_reason="no rule token in the command"
 fi
 
 # navori:user-section

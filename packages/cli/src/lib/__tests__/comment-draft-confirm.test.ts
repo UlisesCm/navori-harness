@@ -13,9 +13,7 @@ import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import { resolveHarnessPlan } from "../../engines/shared/harness-plan.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import { hookRegistration, minimalConfig } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Behavioral tests for core-assets/hooks/comment-draft-confirm.sh (spec 0026
@@ -363,78 +361,6 @@ describe.runIf(runsBash && hasJq)("comment-draft-confirm.sh — R11 (forma del c
   });
 });
 
-describe.runIf(runsBash && hasJq)(
-  "comment-draft-confirm.sh — R52 (fixture para la consulta del criterio 3)",
-  () => {
-    /**
-     * "Comentarios" (design.md, Criterios pre-registrados #3): every command
-     * of the hook's table present in the audit log has a hook verdict. The
-     * query that decides that criterion is the EXISTING generic hook-event
-     * parser (`attachHookEvents`, `lib/audit/parse.ts`) — no per-hook code —
-     * so this is a positive-control fixture proving comment-draft-confirm's
-     * own audit record is a shape that parser actually counts, not a new
-     * counting mechanism of its own.
-     */
-    // Covers: R52
-    it("un log de audit fixture con un comentario produce un veredicto contado por la consulta del criterio 3", async () => {
-      const { attachHookEvents, parseSession } = await import("../audit/parse.ts");
-      const auditsRoot = mkdtempSync(join(tmpdir(), "navori-cdc-audits-"));
-      const repo = mkdtempSync(join(tmpdir(), "navori-cdc-audit-repo-"));
-      // The recorder derives the audit sub-directory from `basename(cwd)`
-      // (`navori_audit_repo_from_cwd`) — it has to match the repo the payload
-      // names, not an arbitrary label, or the log write silently misses.
-      const repoName = repo.split("/").pop() as string;
-      mkdirSync(join(auditsRoot, repoName), { recursive: true, mode: 0o700 });
-      writeFileSync(
-        join(auditsRoot, "navori"),
-        `#!/bin/sh\nexec '${process.execPath}' '${resolve("dist/index.js")}' "$@"\n`,
-        { mode: 0o700 },
-      );
-      const logPath = join(auditsRoot, repoName, `session-${SESSION}.log`);
-      writeFileSync(
-        logPath,
-        `${JSON.stringify({ event: "start", sessionId: SESSION, cwd: repo })}\n`,
-        { mode: 0o600 },
-      );
-
-      const file = writeBody("audit fixture body");
-      const r = spawnSync("bash", [hookPath], {
-        input: JSON.stringify({ ...bash(`gh pr comment 5 --body-file ${file}`), cwd: repo }),
-        encoding: "utf-8",
-        env: {
-          ...process.env,
-          CLAUDE_PROJECT_DIR: repo,
-          NAVORI_AUDITS_ROOT: auditsRoot,
-          PATH: `${auditsRoot}:${process.env.PATH ?? ""}`,
-        },
-      });
-      expect(r.status).toBe(0);
-      expect(JSON.parse(r.stdout).hookSpecificOutput.permissionDecision).toBe("ask");
-
-      const emptySession = parseSession(
-        (() => {
-          const dir = mkdtempSync(join(tmpdir(), "navori-cdc-empty-jsonl-"));
-          const p = join(dir, "empty.jsonl");
-          writeFileSync(
-            p,
-            `${JSON.stringify({ type: "user", sessionId: SESSION, cwd: repo, message: { role: "user", content: "" } })}\n`,
-            { mode: 0o600 },
-          );
-          return p;
-        })(),
-      );
-      attachHookEvents(emptySession, logPath);
-      const events =
-        emptySession.orchestrator.hookEvents.length > 0
-          ? emptySession.orchestrator.hookEvents
-          : emptySession.agents.flatMap((a) => a.hookEvents);
-      const cdcEvent = events.find((e) => e.name === "comment-draft-confirm");
-      expect(cdcEvent).toBeDefined();
-      expect(cdcEvent?.verdict).toBe("ask");
-    });
-  },
-);
-
 describe.runIf(runsBash)("comment-draft-confirm.sh — comando ajeno, sin salida", () => {
   it.each([
     ["git status", "no toca gh ni acli"],
@@ -543,29 +469,14 @@ describe.runIf(runsBash)("comment-draft-confirm.sh — R13 instalado bajo .codex
 });
 
 describe("comment-draft-confirm — wiring (spec 0026 E1)", () => {
-  const MINIMAL_CONFIG = {
-    name: "test",
-    engines: ["claude"],
-    preset: "custom",
-    version: "1.0.0",
-    language: "es",
-    branchBase: "main",
-    commits: "conventional-es",
-  } as unknown as NavoriConfig;
-
   it("queda registrado en PreToolUse(Bash) sin condición y se materializa en cada repo", () => {
-    const pre = (
-      buildClaudeSettings(MINIMAL_CONFIG, []).hooks as {
-        PreToolUse?: Array<{ matcher?: string; hooks: Array<{ command: string }> }>;
-      }
-    ).PreToolUse;
-    const bucket = pre?.find((b) =>
-      b.hooks.some((h) => h.command.includes("comment-draft-confirm.sh")),
+    const registration = hookRegistration(
+      minimalConfig(),
+      "PreToolUse",
+      "comment-draft-confirm.sh",
     );
-    expect(bucket).toBeDefined();
-    expect(bucket?.matcher).toBe("Bash");
-
-    const plan = resolveHarnessPlan(MINIMAL_CONFIG, resolve(getCoreRoot(), "core-assets"), null);
-    expect(plan.hooks.map((h) => h.id)).toContain("comment-draft-confirm");
+    expect(registration).toBeDefined();
+    expect(registration?.matcher).toBe("Bash");
+    expect(registration?.installed).toBe(true);
   });
 });

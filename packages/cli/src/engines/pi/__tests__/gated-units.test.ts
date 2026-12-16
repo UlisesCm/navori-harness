@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { NavoriConfigSchema } from "../../../lib/config/schema.ts";
-import { renderClaudeEngine } from "../../claude/index.ts";
-import { renderPiEngine } from "../index.ts";
+import {
+  minimalConfig,
+  renderFresh,
+  renderHarness,
+  type RenderedHarness,
+} from "../../../__tests__/helpers/rust-render.ts";
 
 /**
  * #1484: the Pi bindings that ride an opt-in flag carry a real `when`, so
@@ -16,17 +18,12 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function render(extra: Record<string, unknown> = {}): { cwd: string; warnings: string[] } {
-  const cwd = mkdtempSync(join(tmpdir(), "navori-pi-gated-"));
-  dirs.push(cwd);
-  const config = NavoriConfigSchema.parse({
-    name: "pi-gated",
-    engines: ["pi"],
-    preset: "custom",
-    branchBase: "main",
-    ...extra,
-  });
-  return { cwd, warnings: renderPiEngine(cwd, config).warnings };
+function render(extra: Record<string, unknown> = {}): RenderedHarness {
+  const rendered = renderFresh(
+    minimalConfig({ name: "pi-gated", engines: ["pi"], branchBase: "main", ...extra }),
+  );
+  dirs.push(rendered.cwd);
+  return rendered;
 }
 
 function manifestScripts(cwd: string): string[] {
@@ -36,7 +33,7 @@ function manifestScripts(cwd: string): string[] {
   return manifest.hooks.map((h) => h.script);
 }
 
-const GATED = ["master-accept-confirm", "routing-watch", "audit-mode-close"];
+const GATED = ["master-accept-confirm", "routing-watch"];
 
 describe("Pi hook bindings behind an opt-in flag", () => {
   it("omits the script and the manifest binding by default", () => {
@@ -51,7 +48,6 @@ describe("Pi hook bindings behind an opt-in flag", () => {
   it("writes both once each flag is on", () => {
     const { cwd } = render({
       harness: { masterPlan: true, planTiers: true },
-      hooks: { auditMode: true },
     });
     const scripts = manifestScripts(cwd);
     for (const id of GATED) {
@@ -60,9 +56,9 @@ describe("Pi hook bindings behind an opt-in flag", () => {
     }
   });
 
-  it("audit.mode always keeps audit-mode-close without hooks.auditMode", () => {
-    const { cwd } = render({ audit: { mode: "always" } });
-    expect(manifestScripts(cwd)).toContain("audit-mode-close");
+  it("audit.mode always and hooks.auditMode no longer bind audit-mode-close", () => {
+    const { cwd } = render({ audit: { mode: "always" }, hooks: { auditMode: true } });
+    expect(manifestScripts(cwd)).not.toContain("audit-mode-close");
   });
 
   it("still warns when scribeOwnsMarkdown is on but the scribe role is disabled", () => {
@@ -76,13 +72,9 @@ describe("Pi hook bindings behind an opt-in flag", () => {
 
 describe("agents index follows the scribe gate (Claude)", () => {
   function indexOf(harness: Record<string, unknown>): string {
-    const cwd = mkdtempSync(join(tmpdir(), "navori-agents-index-"));
-    dirs.push(cwd);
-    renderClaudeEngine(
-      cwd,
-      NavoriConfigSchema.parse({ name: "idx", engines: ["claude"], preset: "custom", harness }),
+    return renderHarness(minimalConfig({ name: "idx", engines: ["claude"], harness })).read(
+      ".claude/context/20-agentes-disponibles.md",
     );
-    return readFileSync(join(cwd, ".claude/context/20-agentes-disponibles.md"), "utf8");
   }
 
   it("lists the scribe only with scribeOwnsMarkdown", () => {

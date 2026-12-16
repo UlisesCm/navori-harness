@@ -4,11 +4,10 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { LEGACY_PACKAGE, PLATFORMS, assemble, fetchLegacy, integrityOf, legacyPin, pack, workspaceVersion } from "./dist-assemble.mjs";
+import { PLATFORMS, assemble, binaryName, pack, workspaceVersion } from "./dist-assemble.mjs";
 import { readCorpus } from "./hook-verdict-replay.mjs";
 import { runRustHook } from "./rust-hook-adapter.mjs";
 import { writeSignedAssets } from "./rust-replay-assets.mjs";
-import { PERMANENT_DELEGATION } from "./rust-areas.mjs";
 import { isMain } from "./is-main.mjs";
 
 /**
@@ -19,21 +18,14 @@ import { isMain } from "./is-main.mjs";
  *     postinstall linked it, or through the JS launcher and Node when it did not;
  *   - `navori-native-hook` blocks a destructive command (a `guard-destructive` case of the corpus
  *     whose recorded verdict is a block);
- *   - a delegated subcommand reaches the frozen TS shipped in `legacy/`;
  *   - (npm) a global install whose postinstall npm blocked: doctor names the fix and `navori self-link`
  *     links the binary, or refuses clearly when `bin/` is read-only;
- *   - the binary, not the frozen TS, answered: with `NAVORI_TS_CLI` set to a stub, a delegated
- *     subcommand reaches the stub (`--version` alone cannot tell them apart in a release, where
- *     Cargo and the legacy carry the same version).
  *
- * One more scenario installs without the platform package (`--omit=optional`): `navori` is then the
- * frozen TS and `navori-native-hook` exits 127 so the hook prologue runs its shell body (R22).
+ * One more scenario installs without the platform package (`--omit=optional`): `navori` then says it
+ * has no native binary and exits 1, and `navori-native-hook` exits 127 so the hook prologue runs its
+ * shell body (R22).
  *
  *   node scripts/js/dist-probe.mjs [--binary <path>] [--managers npm,pnpm,bun] [--keep] [--npm <npm that blocks install scripts>]
- *                                  [--legacy-tarball <tgz> --legacy-pin <json>]
- *
- * The legacy package is the pinned one (`packaging/legacy.json`), downloaded from npm; a rehearsal
- * passes the tarball it just built with its pin, and the probe asserts the integrity matches.
  *
  * The binary defaults to NAVORI_RUST_BIN, else `target/debug/navori-rust`. Without pnpm on PATH it
  * runs the pinned `pnpm@PNPM_VERSION` through npx.
@@ -143,46 +135,6 @@ export function isScript(file) {
   }
 }
 
-/** What the stub TS of the lane check prints. */
-export const STUB_MARK = "navori-dist-probe-stub-ts";
-
-/**
- * Writes a stand-in TS CLI that only prints {@link STUB_MARK}, for `NAVORI_TS_CLI`.
- * @param {string} dir
- * @returns {string} the script path
- */
-export function writeStubCli(dir) {
-  const file = join(dir, "stub-ts.js");
-  writeFileSync(file, `process.stdout.write(${JSON.stringify(`${STUB_MARK}\n`)});\n`);
-  return file;
-}
-
-/**
- * Who answered a delegated subcommand run with `NAVORI_TS_CLI` set to the stub, independent of the
- * versions (which are equal in a release): the binary delegates to `NAVORI_TS_CLI` (the launcher
- * keeps a value the caller set), while the launcher without a binary runs the packaged frozen TS
- * directly and never reads it.
- * @param {boolean} native whether this install has the binary
- * @param {string} output stdout and stderr of that run
- * @returns {string | undefined} the failure, if the wrong lane answered
- */
-export function laneFailure(native, output) {
-  const stub = output.includes(STUB_MARK);
-  if (native && !stub) {
-    return "a delegated subcommand ignored NAVORI_TS_CLI: the frozen TS answered instead of the binary";
-  }
-  if (!native && stub) {
-    return "without a binary, a delegated subcommand ran NAVORI_TS_CLI instead of the packaged frozen TS";
-  }
-  return undefined;
-}
-
-/** The subcommand that must delegate: a permanent delegation entry, else an unknown one (F45). */
-export function delegationProbe(list = PERMANENT_DELEGATION) {
-  const entry = list[0];
-  return entry === undefined ? ["__navori-dist-probe"] : [...entry.path, "--help"];
-}
-
 /** A corpus case the binary must block: `guard-destructive`, Claude, outside a repo, exit 2. */
 export function blockingCase(corpus = readCorpus()) {
   const found = corpus.find(
@@ -280,7 +232,7 @@ function onPath(name) {
 }
 
 /**
- * The platform binary the launcher runs: `<pkg>/bin/navori` resolved from the real `navori`
+ * The platform binary the launcher runs: `<pkg>/bin/navori` (`navori.exe` on win32) resolved from the real `navori`
  * directory, as `packaging/npm/lib/launcher.js` does. Undefined when it does not resolve.
  * @param {string} project
  * @param {string} platformPackage
@@ -289,7 +241,7 @@ function onPath(name) {
 export function resolvedBinary(project, platformPackage) {
   try {
     const root = realpathSync(join(project, "node_modules", "navori"));
-    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/navori`);
+    return createRequire(join(root, "package.json")).resolve(`${platformPackage}/bin/${binaryName(platformPackage.slice("navori-".length))}`);
   } catch {
     return undefined;
   }
@@ -297,9 +249,9 @@ export function resolvedBinary(project, platformPackage) {
 
 /**
  * Checks one installed project. Returns the failures (empty when it answers as expected).
- * @param {{ project: string, version: string, legacyVersion: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
+ * @param {{ project: string, version: string, native: boolean, linked: boolean, hooks: string, binary?: string, platformPackage?: string }} s
  */
-export function checkInstall({ project, version, legacyVersion, native, linked, hooks, binary, platformPackage, timings = [] }) {
+export function checkInstall({ project, version, native, linked, hooks, binary, platformPackage, timings = [] }) {
   const failures = [];
   if (native && binary !== undefined && platformPackage !== undefined) {
     const found = resolvedBinary(project, platformPackage);
@@ -308,32 +260,15 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
     }
   }
   const bins = join(project, "node_modules", ".bin");
-  // The installed package alone decides where delegation goes.
   const env = { ...process.env };
-  delete env.NAVORI_TS_CLI;
-  delete env.NAVORI_DELEGATED;
-  const run = (bin, args) =>
-    spawnSync(join(bins, bin), args, { cwd: project, encoding: "utf8", env, timeout: 60_000 });
-
-  const own = run("navori", ["--version"]);
-  const expected = native ? version : legacyVersion;
-  // The frozen TS prints through consola, which prefixes `[log] ` under CI: its last word counts.
-  if (own.status !== 0 || own.stdout.trim().split(/\s+/).at(-1) !== expected) {
-    failures.push(`navori --version answered ${JSON.stringify(own.stdout.trim())} (exit ${own.status}), expected ${expected}`);
-  }
-  // `--version` cannot tell the binary from the frozen TS once both carry the release version.
-  const stubDir = mkdtempSync(join(tmpdir(), "navori-probe-stub-"));
-  try {
-    const lane = spawnSync(join(bins, "navori"), delegationProbe(), {
-      cwd: project,
-      encoding: "utf8",
-      env: { ...env, NAVORI_TS_CLI: writeStubCli(stubDir) },
-      timeout: 60_000,
-    });
-    const wrong = laneFailure(native, `${lane.stdout}${lane.stderr}`);
-    if (wrong !== undefined) failures.push(wrong);
-  } finally {
-    rmSync(stubDir, { recursive: true, force: true });
+  const own = spawnSync(join(bins, "navori"), ["--version"], { cwd: project, encoding: "utf8", env, timeout: 60_000 });
+  if (native) {
+    if (own.status !== 0 || own.stdout.trim().split(/\s+/).at(-1) !== version) {
+      failures.push(`navori --version answered ${JSON.stringify(own.stdout.trim())} (exit ${own.status}), expected ${version}`);
+    }
+  } else if (own.status !== 1 || !own.stderr.includes("has no native binary") || !own.stderr.includes("navori@0.13.1")) {
+    // No platform package: the launcher explains and exits 1, it never runs anything else.
+    failures.push(`navori without a binary answered exit ${own.status}, stderr ${JSON.stringify(own.stderr.trim().slice(0, 200))}; expected the no-native-binary message (exit 1)`);
   }
   // Linked (npm/bun with scripts): every bin, `navori-rust` included, IS the binary, not a script.
   for (const name of ["navori", "navori-native-hook", "navori-rust"]) {
@@ -375,11 +310,6 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
     const prologue = hookPrologue({ bins, script: join(hooks, ".claude", "hooks", c.hook), input: c.input });
     failures.push(...prologue.failures);
     timings.push(`${prologue.ms.toFixed(1)} ms per rendered hook`);
-    const delegated = run("navori", delegationProbe());
-    const text = `${delegated.stdout}${delegated.stderr}`;
-    if ([69, 70].includes(delegated.status ?? -1) || !text.includes(`v${legacyVersion}`)) {
-      failures.push(`a delegated subcommand did not reach the frozen TS v${legacyVersion} (exit ${delegated.status})`);
-    }
   } else {
     for (const name of ["navori-native-hook", "navori-rust"]) {
       const result = spawnSync(join(bins, name), ["hook"], { cwd: project, input: "", encoding: "utf8" });
@@ -393,17 +323,15 @@ export function checkInstall({ project, version, legacyVersion, native, linked, 
  * Checks a global install whose postinstall npm blocked: doctor names the cause and the fix, then
  * `navori self-link` turns the three bins into the binary (a rerun changes nothing), or, with a
  * read-only `bin/`, refuses clearly and leaves every bin the JS launcher. Returns the failures.
- * @param {{ prefix: string, platform: string, installOutput: string, legacyVersion: string, readOnly: boolean }} s
+ * @param {{ prefix: string, platform: string, installOutput: string, readOnly: boolean }} s
  * @returns {string[]}
  */
-export function checkBlocked({ prefix, platform, installOutput, legacyVersion, readOnly, npm }) {
+export function checkBlocked({ prefix, platform, installOutput, readOnly, npm }) {
   const failures = [];
   const pkgBin = join(prefix, "lib", "node_modules", "navori", "bin");
   const names = ["navori", "navori-native-hook", "navori-rust"];
   const scripts = () => names.map((n) => isScript(join(pkgBin, n)));
   const env = { ...process.env, PATH: [join(prefix, "bin"), process.env.PATH ?? "", hookPath()].join(delimiter) };
-  delete env.NAVORI_TS_CLI;
-  delete env.NAVORI_DELEGATED;
   const cwd = mkdtempSync(join(tmpdir(), "navori-probe-blocked-"));
   const run = (args) => spawnSync(args[0], args.slice(1), { cwd, encoding: "utf8", env, timeout: 120_000 });
   try {
@@ -428,9 +356,9 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
 
     let restore = () => {};
     if (readOnly) {
-      if (process.getuid?.() === 0) {
-        // Root ignores the mode, so there is nothing to refuse: say so instead of passing silently.
-        console.warn("npm-allow-scripts-blocked (read-only): skipped, running as root ignores the read-only bin/");
+      if (process.getuid?.() === 0 || process.platform === "win32") {
+        // Root ignores the mode and win32 has no chmod on directories, so there is nothing to refuse: say so instead of passing silently.
+        console.warn("npm-allow-scripts-blocked (read-only): skipped, this host cannot make bin/ read-only (root, or win32)");
         return failures;
       }
       chmodSync(pkgBin, 0o555);
@@ -450,10 +378,6 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
       if (found === "" || isScript(found)) failures.push(`navori-rust on PATH is not the binary: ${found || "absent"}`);
       const stray = readdirSync(pkgBin).filter((entry) => entry.endsWith(".tmp"));
       if (stray.length > 0) failures.push(`self-link left ${stray.join(", ")}`);
-      const delegated = run(["navori", ...delegationProbe()]);
-      if ([69, 70].includes(delegated.status ?? -1) || !`${delegated.stdout}${delegated.stderr}`.includes(`v${legacyVersion}`)) {
-        failures.push(`after self-link a delegated subcommand did not reach the frozen TS v${legacyVersion} (exit ${delegated.status})`);
-      }
       const stamp = () => names.map((n) => statSync(join(pkgBin, n)).mtimeMs).join(",");
       const stamped = stamp();
       const again = run(["navori", "self-link"]);
@@ -471,7 +395,7 @@ export function checkBlocked({ prefix, platform, installOutput, legacyVersion, r
 }
 
 function parseArgs(argv) {
-  const options = { npm: blockingNpm(), binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false, legacyTarball: undefined, legacyPin: undefined };
+  const options = { npm: blockingNpm(), binary: process.env.NAVORI_RUST_BIN || join(REPO_ROOT, "target", "debug", "navori-rust"), managers: MANAGERS, keep: false };
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i];
     if (flag === "--keep") {
@@ -481,8 +405,6 @@ function parseArgs(argv) {
     const value = argv[++i];
     if (value === undefined || value.startsWith("--")) throw new Error(`${flag} needs a value`);
     if (flag === "--binary") options.binary = resolve(value);
-    else if (flag === "--legacy-tarball") options.legacyTarball = resolve(value);
-    else if (flag === "--legacy-pin") options.legacyPin = resolve(value);
     else if (flag === "--npm") options.npm = value.includes("/") ? resolve(value) : value;
     else if (flag === "--managers") {
       options.managers = value.split(",");
@@ -497,18 +419,12 @@ function main(argv) {
   const options = parseArgs(argv);
   const platform = `${process.platform}-${process.arch}`;
   if (!PLATFORMS.includes(platform)) throw new Error(`${platform} has no binary package; run the probe on ${PLATFORMS.join(", ")}`);
-  if ((options.legacyTarball === undefined) !== (options.legacyPin === undefined)) {
-    throw new Error("--legacy-tarball and --legacy-pin go together");
-  }
-  const pin = legacyPin(options.legacyPin);
   const version = workspaceVersion();
   const root = mkdtempSync(join(tmpdir(), "navori-dist-probe-"));
   try {
     const dist = join(root, "dist");
     mkdirSync(dist);
-    const legacyTarball = options.legacyTarball ?? fetchLegacy(pin, dist);
-    const legacyIntegrity = integrityOf(legacyTarball);
-    const dirs = assemble({ out: dist, binaries: { [platform]: options.binary }, legacyTarball, pin, version });
+    const dirs = assemble({ out: dist, binaries: { [platform]: options.binary }, version });
     const main = pack(dirs.main, dist);
     const plat = pack(dirs.platforms[platform], dist);
     const hooks = writeSignedAssets(join(root, "hooks"));
@@ -534,7 +450,7 @@ function main(argv) {
           `${manager}-${scripts ? "scripts" : "no-scripts"}`,
           plan.argv,
           plan.manifest,
-          (project) => checkInstall({ project, version, legacyVersion: pin.version, native: true, linked: plan.linked, hooks, binary: options.binary, platformPackage, timings: (timingsBy[`${manager}-${scripts ? "scripts" : "no-scripts"}`] ??= []) }),
+          (project) => checkInstall({ project, version, native: true, linked: plan.linked, hooks, binary: options.binary, platformPackage, timings: (timingsBy[`${manager}-${scripts ? "scripts" : "no-scripts"}`] ??= []) }),
           plan.env,
           plan.files,
         );
@@ -551,12 +467,12 @@ function main(argv) {
         name,
         blockedInstallArgv(options.npm, prefix, [main, plat]),
         { name: "navori-dist-probe", version: "1.0.0", private: true },
-        (_project, installOutput) => checkBlocked({ prefix, platform, installOutput, legacyVersion: pin.version, readOnly: name.endsWith("-readonly"), npm: options.npm }),
+        (_project, installOutput) => checkBlocked({ prefix, platform, installOutput, readOnly: name.endsWith("-readonly"), npm: options.npm }),
         { npm_config_userconfig: noConfig, npm_config_globalconfig: noGlobal },
       );
     }
     scenario("npm-no-binary", ["npm", "install", "--no-audit", "--no-fund", "--omit=optional", main], { name: "navori-dist-probe", version: "1.0.0", private: true }, (project) =>
-      checkInstall({ project, version, legacyVersion: pin.version, native: false, linked: false, hooks }),
+      checkInstall({ project, version, native: false, linked: false, hooks }),
     );
 
     for (const r of results) {
@@ -564,12 +480,6 @@ function main(argv) {
       for (const f of r.failures) process.stdout.write(`       ${f}\n`);
       for (const t of timingsBy[r.name] ?? []) process.stdout.write(`       ${t}\n`);
     }
-    // assemble() already refuses a mismatch; the report states it.
-    results.push({
-      name: `legacy ${LEGACY_PACKAGE}@${pin.version} integrity matches the pin`,
-      failures: legacyIntegrity === pin.integrity ? [] : [`integrity ${legacyIntegrity} != pinned ${pin.integrity}`],
-    });
-    process.stdout.write(`  ${results.at(-1).failures.length === 0 ? "ok  " : "FAIL"} ${results.at(-1).name}\n`);
     const ok = results.every((r) => r.failures.length === 0);
     process.stdout.write(`dist-probe: ${platform} ${ok ? "green" : "red"} (${results.length} installs)\n`);
     return ok ? 0 : 1;

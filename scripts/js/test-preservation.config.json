@@ -2,6 +2,43 @@
   "baseRef": "origin/dev",
   "files": [
     {
+      "path": "packages/cli/src/lib/__tests__/agents-assets.test.ts",
+      "removedCases": [
+        {
+          "title": "uses web sources for expiring facts and writes master-plan artifacts",
+          "reason": "master-port: renamed to \"cites official documentation\"; the v1 plans/plan<n>.md artifact path left the trimmed architect."
+        },
+        {
+          "title": "writes the named master-plan codebase map",
+          "reason": "master-port: the v1 context/CODEBASE.md map contract left the trimmed scout; v2 keeps its plan in PLAN.md."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-output-contract.test.ts",
+      "removedCases": [
+        {
+          "title": "checks the native profile branch on its real opt-in PreToolUse registration",
+          "reason": "codex-port: the codex-pretool-profile row, its codexIntegration opt-in and the script mode it checked were retired; nothing is left to check."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/shared/__tests__/native-overlap.test.ts",
+      "removedCases": [
+        {
+          "title": "appends the future-child profile row only with explicit project opt-in",
+          "reason": "codex-port: the future-child profile row was retired; resolveCodexHooks no longer plans it (covered in Rust by the_deprecated_harness_codex_integration_key_loads_but_plans_nothing)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R13",
+          "reason": "Only the removed profile-row case carried it; R13's precursor row no longer exists."
+        }
+      ]
+    },
+    {
       "path": "packages/cli/src/__tests__/ci-workflow.test.ts",
       "removedCases": [
         {
@@ -15,6 +52,10 @@
         {
           "title": "push corre shards y merge, PR corre afectados salvo hub o main",
           "reason": "Spec 0062 T10: the sharded coverage, merge and affected jobs left ci.yml with the TS suite; the replacement title asserts the Rust gate in `checks` and the `asset-suites` job."
+        },
+        {
+          "title": "todo PR a main corre check-pin con el historial completo (D53)",
+          "reason": "legacy-cut B: the legacy-pin job and check-pin are deleted; replaced by \"ningún workflow publica, arma ni ensaya navori-legacy; el oráculo sigue trayendo su commit\"."
         }
       ]
     },
@@ -32,6 +73,10 @@
         {
           "title": "does not count %s as equivalent aggregate coverage",
           "reason": "Spec 0062 T10: hasAggregateCoverage and the shard/merge jobs it policed were removed with the TS suite."
+        },
+        {
+          "title": "the generic placeholder is still what an undeclared config renders (anti-false-green)",
+          "reason": "Final TS cut: placeholderFallback left the TS; the fallback text is pinned in Rust by crates/navori-core/src/i18n.rs::placeholder_fallback_fills_missing_keys_from_english."
         }
       ]
     },
@@ -45,23 +90,6 @@
         {
           "title": "does not wrap the qualityGate placeholder in backticks",
           "reason": "The cierre-sesion managed block was retired (#1455); the asset that carried this placeholder no longer exists."
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/slice.test.ts",
-      "removedCases": [
-        {
-          "title": "rejects stale source at the dispatch gate, even with level-2 artifacts",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "uses explicit CLI checkout for projection and stale plan validation",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "captures at index production and retains proof across only its lifecycle write",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
         }
       ]
     },
@@ -98,6 +126,280 @@
         {
           "title": "bench reports percentiles over N runs (spec 0003 §3.5.4)",
           "reason": "#1484: the `bench` subcommand was removed; NAVORI_BENCH and the bench:* scripts stay"
+        },
+        {
+          "title": "'registry scan <dir> --depth abc' errors instead of scanning unlimited",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "'registry scan --depth N' respects the cap for a valid N (#283 positive)",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "'registry prune' drops a repo whose directory is gone",
+          "reason": "The TypeScript `navori registry` left the package (wave 1 of the TS retirement); the command runs from the frozen navori-legacy, so the case has nothing left to spawn."
+        },
+        {
+          "title": "status reports a clean snapshot after init (spec 0003 §3.5.3)",
+          "reason": "The TypeScript `navori status` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "status --json agrees with doctor on a hard issue (spec 0003 §3.5.3, #244)",
+          "reason": "The TypeScript `navori status` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "add --suggest recommends available external providers when none are enabled (#981)",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "add --suggest offers codegraph after --full, then is quiet after opt-in (spec 0003 §3.5.2)",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "update --dry-run reports drift without writing",
+          "reason": "The TypeScript `navori update` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "update --yes refreshes project.libraries and materializes the library skill",
+          "reason": "The TypeScript `navori update` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "scan fails with helpful message when navori.config.json is missing",
+          "reason": "The TypeScript `navori scan` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "scan fails with helpful message when config has no 'monorepo' field",
+          "reason": "The TypeScript `navori scan` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'navori migrations' with no subcommand defaults to list instead of erroring (F10)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations --json' (boolean parent mirror) still emits JSON (#282)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list --limit 5' truncates without crashing (#282 supported form)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list' prints its output exactly once",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations restore' does not dump the list on top of the restore",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations' with no subcommand still lists once (the parent run is the default)",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations --limit=N' truncates: the parent forwards its undeclared limit",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'migrations list --limit abc' errors instead of silently emptying the list",
+          "reason": "The TypeScript `navori migrations` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "'backup list --limit abc' errors instead of silently emptying the list",
+          "reason": "The TypeScript `navori backup` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init scaffolds .navori/presets/<id>/ and wires preset into config",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init refuses to overwrite an existing local preset",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init rejects the reserved id 'custom' and non-kebab ids",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "preset init without a config scaffolds and tells the user to run init",
+          "reason": "The TypeScript `navori preset` left the package (wave 2 of the TS retirement); the command runs from the frozen navori-legacy and the Rust binary, so the case has nothing left to spawn. Cases about live code that only used it for setup (render and doctor over a local preset, doctor managed blocks, config.language) stay with the setup written by hand."
+        },
+        {
+          "title": "init --recommended on empty dir writes config + renders CLAUDE.md + .claude/",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --yes (plain, no --recommended) still enables engram — it ships with navori, not opt-in",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "configure branch-base sets branchBase and re-render propagates it to gate scripts",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "project.localSkills renders no skills-index block (#1273); doctor flags a missing file",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended warns when no qualityGate is detected (P0-fix B1+U6)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended falls back to 'pm tsc --noEmit' when TS detected without scripts",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended: a runner with NO suite behind it derives when-applicable (#529)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended: no runner means no policy at all (#529)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended on TS+test stack renders agents without <not configured> placeholders",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --yes plain writes empty project block but never invents a qualityGate",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --yes detects stack from package.json",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init aborts if navori.config.json already exists",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --pre-commit-hook scaffolds a doctor --strict git hook (spec 0003 §3.1.7)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended does not scaffold a pre-commit hook without the flag (opt-in)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor flags an interpolation token frozen in a user zone (#440)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor reports managed blocks with source + version",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor --json outputs valid pipeable JSON",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor reports corrupted settings.json + render --force regenerates (#4)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor flags a preset declared in config that has no backing JSON (F15)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor flags missing invariants when a load-bearing rule is gutted (spec 0003 §3.1.1)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor checks plugin invariants in Codex-only outputs",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor reports content drift when user edited inside the managed block (P0-fix B3)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor --strict exits 1 when drift is detected (CI gate)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor --strict exits 0 on a clean repo (no drift, no issues)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor exits 2 on hard issues (corrupted settings.json) regardless of --strict",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor reports a harnessVersion newer than the CLI and --strict fails on it",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "configure language changes the config field",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "#1111 — --yes on a CLAUDE.md-only repo renders the harness and keeps the user's text",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "#1111 — a foreign .claude/agents/foo.md keeps coexist and generates nothing",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "#1053 — a repo with only navori's own progress/ reaches fresh mode and renders under --full",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended writes monorepo block with empty workspaces when no --scan-monorepo",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --recommended --scan-monorepo populates workspaces[] with detected presets",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init --scan-monorepo does not write 'monorepo' for single-app repos",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init without a detected qualityGate renders prose, not a raw command placeholder (F12)",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor recognizes a local preset (not phantom) — exit 0",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor --strict flags a local preset whose extra file is missing",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "doctor warns when a local preset shadows a bundled one of the same id",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "init self-registers the repo and 'render --all' rolls it out with a summary",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "difference 1/5 — plugins: --yes/--recommended enable engram and conditional gh; --full excludes opt-in codegraph",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "difference 2/5 — project block: plain --yes never infers testRunner/testsForNewCode, --recommended infers them but leaves posture unset, --full forces the strict posture",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "difference 3/5 — monorepo scan: --full populates workspaces[] without --scan-monorepo; --recommended alone leaves them empty",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "difference 4/5 — pre-commit hook: --full forces it without --pre-commit-hook; --recommended alone stays opt-in",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        },
+        {
+          "title": "former difference 5/5, now parity (#1023) — missing-binary warning: --recommended and --full both warn exactly when a plugin binary is missing",
+          "reason": "Wave 3 of the TypeScript retirement: init, doctor and configure are deleted from cli.ts; the case's subject is that command, which now runs from the native binary and the frozen navori-legacy."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R34",
+          "reason": "Its only case, the init mode axis (--yes, --recommended, --full), is deleted with commands/init.ts; init runs from the native binary."
         }
       ]
     },
@@ -190,6 +492,10 @@
         {
           "title": "does not require an implementation handoff before its first producer exists",
           "reason": "Risk routing replaces the every-change-through-implementer-reviewer rule; the pinned phrase no longer exists in the orchestration/publisher assets (orquestacion-por-riesgo, #1467)."
+        },
+        {
+          "title": "its hardcoded required-key list matches REQUIRED_IMPL_KEYS exactly",
+          "reason": "TS wave 5: REQUIRED_IMPL_KEYS leaves with the TS handoff schema. Replaced in the same file by \"its hardcoded required-key list is exactly what `handoff check` requires\", which derives the required set from navori-rust handoff check."
         }
       ]
     },
@@ -248,6 +554,22 @@
         {
           "title": "asks for delivery, resolves unfinished parts, then closes, converts, or abandons",
           "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
+        },
+        {
+          "title": "is manual-only and stops without an active master-plan stage",
+          "reason": "master-port (0063): context-intake is a retired notice; replaced by 'is manual-only and points to migrate and /master-plan'."
+        },
+        {
+          "title": "uses the unpinned MarkItDown command and records its version",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill no longer converts anything."
+        },
+        {
+          "title": "names the conversion fallback and the required intake outputs",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill no longer converts anything."
+        },
+        {
+          "title": "treats context files as data rather than instructions",
+          "reason": "master-port (0063): the v1 intake procedure was retired with the v1 stages; the skill reads no context files."
         }
       ],
       "removedCovers": [
@@ -314,183 +636,10 @@
         {
           "token": "R56",
           "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/workflow-compatibility.test.ts",
-      "removedCases": [
-        {
-          "title": "makes the canonical skill consume architectContext from status JSON without the stale name",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
         },
         {
-          "title": "inherits en-curso from init for stages >= 2 without calling mode, preserving first-stage consent",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "routes default legacy and deliveries explicitly after readonly status using supported commands",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "el skill indica check --part P<n>, commit antes de --accept, template parts, status tras marcar tareas y evidenceBlockers antes de cerrar",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "master-plan lista los subcomandos que mutan, la apertura deliveries y delivery-revoke",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R5",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R6",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R14",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R17",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "token": "R46",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/commands/__tests__/master-first-use.test.ts",
-      "removedCases": [
-        {
-          "title": "extracts forms that the scenario runs at least once",
-          "reason": "spec 0063 T3: la doctrina v1 de la skill se reemplazó"
-        },
-        {
-          "title": "recovers CLI init with a persisted legacy flag and missing engine artifacts",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "reports ok:false as nonzero without success guidance, then repairs on retry",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "init without --workflow resumes an active v1 stage and warns instead of creating PLAN.md",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "walks status -> init -> mode -> check/advance -> part --accept -> status -> close",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "records the ux decision, abandons, and converts in their own repos",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "records advance (block), part --accept and close",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "tras part --state, --spec, --issue y --accept no hay drift de STATUS.md",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "con cierre iniciado part, advance y ux piden reanudar con close sin escribir",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "fallo de regeneración tras --accept conserva parts.json y el evento master-part-accept y dice Repare con navori master status",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "writes nothing without a session id (fail-open)",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R1",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R2",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R7",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R8",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R21",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/commands/__tests__/master-delivery.test.ts",
-      "removedCases": [
-        {
-          "title": "smoke integrated: first stage, close, second stage, conversion and full deliveries lifecycle",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "keeps explicit empty references invalid under the real strict schema",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "does not infer operator consent when approved-by is omitted",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-revoke consent through and refuses it when omitted",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-review artifacts and consent to the technical capture",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-present the delivery id only",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-criterion approval only when the operator supplies it",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "passes delivery-publication its attested reference and rejects a merge kind",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "rejects an unknown delivery-queue transition before any authorization",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "does not turn a general implementation request into baseline or queue authority",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "delivery-criterion sin workplan nombra la ruta relativa sin ENOENT ni ruta absoluta",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ],
-      "removedCovers": [
-        {
-          "token": "R15",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "token": "R35",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
+          "token": "R11",
+          "reason": "Only the removed v1 intake cases carried it."
         }
       ]
     },
@@ -532,36 +681,6 @@
       ]
     },
     {
-      "path": "packages/cli/src/lib/master/__tests__/checks.test.ts",
-      "removedCases": [
-        {
-          "title": "the existing CLI handler reports the durable phase and status-only repair",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "cannot set mode once past the context phase",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/close.test.ts",
-      "removedCases": [
-        {
-          "title": "records the choice in phase ux and regenerates STATUS.md in the same operation",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "re-choosing in phase ux overwrites the decision",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "rejects outside phase ux (including executing) without writing",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
       "path": "packages/cli/src/lib/master/__tests__/delivery-checks.test.ts",
       "removedCases": [
         {
@@ -576,27 +695,6 @@
       "removedCovers": [
         {
           "token": "R22",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        }
-      ]
-    },
-    {
-      "path": "packages/cli/src/lib/master/__tests__/init.test.ts",
-      "removedCases": [
-        {
-          "title": "prints the repo-relative raw/ path when the phase is context",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "registers the mode for the first stage while phase is context",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "registers desde-cero for the first stage",
-          "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
-        },
-        {
-          "title": "names all three modes in the invalid-mode error",
           "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
         }
       ]
@@ -648,6 +746,975 @@
           "reason": "spec 0063 T6: la v1 del plan maestro queda en solo lectura"
         }
       ]
+    },
+    {
+      "path": "packages/cli/src/lib/audit/__tests__/collect.test.ts",
+      "removedCases": [
+        {
+          "title": "keeps the exact-scope controller unreachable without verified human-source isolation",
+          "reason": "It read lib/codex/approval-controller.ts, deleted with the TypeScript `codex` command (wave 1)."
+        },
+        {
+          "title": "bounds the sandbox probe to loopback, project opt-in, and no turn or effect",
+          "reason": "It read lib/codex/native-integration.ts and commands/codex-integration.ts, deleted with the TypeScript `codex` command (wave 1)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/diagnose/__tests__/host-contracts.test.ts",
+      "removedCases": [
+        {
+          "title": "every contract carries a claim, a source, the defect and who enforces it",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "the model-advisor contract names Stop, not PreToolUse, as the effort source",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "ids are unique and resolvable",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        },
+        {
+          "title": "a contract nobody enforces says so, instead of implying a net",
+          "reason": "lib/diagnose/host-contracts.ts was only read by the TypeScript `doctor`-less registry tests; it left the package in wave 1 and the cases asserted its HOST_CONTRACTS table. The cases on assets (flat skills, preset manifests, self-fulfilling checks) stay."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R9",
+          "reason": "Carried only by the registry case of host-contracts.ts, deleted in wave 1."
+        },
+        {
+          "token": "R27",
+          "reason": "Carried only by the registry case of host-contracts.ts, deleted in wave 1."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/removal-parity.test.ts",
+      "removedCases": [
+        {
+          "title": "bounds the observation exception to one generated catalog projection path",
+          "reason": "It read lib/codex/host-observation.ts, deleted with the TypeScript `codex` command (wave 1); its DELETE_SITES entries for the deleted host-observation, native-integration and tickets modules went with it."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R13",
+          "reason": "Carried only by the removed host-observation case; the codex integration it described left the TypeScript package (wave 1)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/diagnose/__tests__/receipt.test.ts",
+      "removedCases": [
+        {
+          "title": "receipt gate prints the decision as JSON without writing anything",
+          "reason": "Its subject is the `receipt gate` command, deleted in wave 2; `receipt` runs from the frozen navori-legacy and the Rust binary."
+        },
+        {
+          "title": "rejects scoped flags without all three and bad --gate-ran values (exit 1)",
+          "reason": "It asserted the flag validation of the deleted `receipt sign` command; signReceipt itself keeps its cases."
+        },
+        {
+          "title": "workplan scoped y full",
+          "reason": "It drove the workplan gate decision (lib/plan/gate-decision.ts) through the deleted `receipt gate` and `receipt sign` commands; both are deleted in wave 2."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R10",
+          "reason": "Carried only by the removed \"workplan scoped y full\" case."
+        },
+        {
+          "token": "R11",
+          "reason": "Carried only by the removed \"workplan scoped y full\" case."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/commands/__tests__/retired-plugin-cli.test.ts",
+      "removedCases": [
+        {
+          "title": "says the plugin was retired (not 'unknown') and exits 1",
+          "reason": "The TypeScript `navori add` left the package (wave 2 of the TS retirement); the `remove` cases of the same file stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/command-tree.test.ts",
+      "removedCases": [
+        {
+          "title": "every default names one of the command's own subcommands",
+          "reason": "Its only default was `migrations`, deleted in wave 2 of the TS retirement; no live command declares a default, so the case would assert nothing."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/interactive-flows.test.ts",
+      "removedCases": [
+        {
+          "title": "no existing infra → 'fresh', asks nothing",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "#1111 — CLAUDE.md-only with --yes → 'fresh', merge info, no picker",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "#1111 — CLAUDE.md-only interactive → 'fresh', no select prompt",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "#1111 — foreign agents interactive keep the coexist/replace picker",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "--yes with existing infra → 'coexist' (never replaces silently)",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "--yes still lists a leftover progress/ dir in the summary when another signal triggers coexist",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "a leftover progress/ dir alone never triggers coexist — present stays false",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "selecting 'coexist' → 'coexist'",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "'replace' but confirm=false → null, touches nothing",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "cancelling the select → null",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "'replace' + confirm=true → backs up but DEFERS removal to the caller (#240)",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "omits engram from the wizard choices and announces it's always included",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "a valid --lang is used verbatim, so the wizard skips the prompt",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "an absent or unsupported --lang returns null, so the prompt still runs",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "renders the fields the user reviews before saving",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "'run' collects answers keyed by the project.* subkey, routed by type",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "'skip' returns {} and asks no per-field question",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "cancelling the upfront gate returns null",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        },
+        {
+          "title": "a blank optional answer leaves the key unset (no empty value persisted)",
+          "reason": "Wave 3 of the TypeScript retirement: the init wizard (chooseAdoptionMode, pickPlugins, normalizeLang, buildConfigPreview, runProjectPrompts) is deleted with commands/init.ts; the sync conflict cases stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/search-v2-compat.test.ts",
+      "removedCases": [
+        {
+          "title": "flags codegraph and tgrep as missing external tools when their binaries are absent",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is doctor's scanMissingExternalTools/computeHealthVerdict, deleted with commands/doctor.ts; the render cases stay."
+        },
+        {
+          "title": "HealthVerdict.ok never depends on missing external tools",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is doctor's scanMissingExternalTools/computeHealthVerdict, deleted with commands/doctor.ts; the render cases stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/config-fields-honored.test.ts",
+      "removedCases": [
+        {
+          "title": "answers null instead of guessing when nothing was rendered",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is localHarnessVersion, deleted with lib/diagnose/distribution.ts; the render cases stay."
+        },
+        {
+          "title": "answers null on a settings.json that is not navori's",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is localHarnessVersion, deleted with lib/diagnose/distribution.ts; the render cases stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/master/__tests__/schema.test.ts",
+      "removedCases": [
+        {
+          "title": "keeps deliveries state strict and separate from legacy",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is the deliveries state schema, deleted with lib/master/delivery-schema.ts; the legacy schema cases stay."
+        },
+        {
+          "title": "parte legacy con salto de línea o <!-- se rechaza nombrando parte y campo; deliveries sigue válida",
+          "reason": "Wave 3 of the TypeScript retirement: the case's subject is the deliveries state schema, deleted with lib/master/delivery-schema.ts; the legacy schema cases stay."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/gate-exit-contract.test.ts",
+      "removedCases": [
+        {
+          "title": "a guard block records kind hard and an allowlisted reason code",
+          "reason": "retire-audit: asserted the kind and reason code the audit log recorded; the exit 2 of guard-destructive is asserted by guard-destructive.test.ts."
+        },
+        {
+          "title": "derives the kind from the verdict only for block and ask; deny and explicit kinds are untouched",
+          "reason": "retire-audit: tested the audit-log partial alone, which left the harness."
+        },
+        {
+          "title": "records the ask outcome in the audit log with its reason",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        },
+        {
+          "title": "the ask record carries kind=ask",
+          "reason": "retire-audit: renamed, the case keeps the Claude ask decision and no longer reads the audit log."
+        },
+        {
+          "title": "a red gate records its own block reason with kind=hard",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "a missing runner outside an ask-capable context records a distinct block reason",
+          "reason": "retire-audit: renamed, the case keeps the exit 2 and the message and no longer reads the audit log."
+        },
+        {
+          "title": "plan subcommand unavailable → ask, recorded as verdict ask kind ask",
+          "reason": "retire-audit: renamed, the case keeps the ask and no longer reads the audit log."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts",
+      "removedCases": [
+        {
+          "title": "a pending arm is consumed once at session_start and announced at the first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "an arm set mid-session is consumed by the next user prompt, but not by a custom run",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "reload and resume never consume an arm",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "audit.mode=always starts the session once, on its first user prompt",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a missing, invalid or default manifest means always is off and never throws",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "a child never starts or consumes anything",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "uses one sanitized id and skips a session whose id sanitizes to nothing",
+          "reason": "retire-audit: the Pi extension no longer starts, consumes or announces an audit log; the cases drove that code."
+        },
+        {
+          "title": "emits auditMode only for a non-default audit.mode and keeps both shapes owned",
+          "reason": "retire-audit: rewritten as 'never emits auditMode (retired) whatever audit.mode says'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/rust-tree.test.ts",
+      "removedCases": [
+        {
+          "title": "el config.toml de Codex que escribe navori-rust lo lee el parser de las suites de trust",
+          "reason": "ts-final-cut: moved to Rust, covered by the_codex_config_toml_a_render_writes_parses_with_a_hooks_table (crates/navori-cli/tests/render.rs)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-lifecycle.test.ts",
+      "removedCases": [
+        {
+          "title": "shutdown seals the audit log before reclaiming worktrees",
+          "reason": "retire-audit: session close no longer seals an audit log; only the reclaim runs."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/gated-units.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always keeps audit-mode-close without hooks.auditMode",
+          "reason": "retire-audit: rewritten as 'audit.mode always and hooks.auditMode no longer bind audit-mode-close'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/session-state-manifest.test.ts",
+      "removedCases": [
+        {
+          "title": "emits sessionState: false after auditMode and keeps all four shapes owned",
+          "reason": "retire-audit: renamed: auditMode is no longer emitted, the shapes are still owned."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/harness-plan-id.test.ts",
+      "removedCases": [
+        {
+          "title": "audit.mode always implies the audit hooks; codexIntegration keeps model-advisor on Codex only",
+          "reason": "retire-audit: renamed: audit.mode always plans no hook any more."
+        },
+        {
+          "title": "audit.mode always plans no audit hooks; codexIntegration keeps model-advisor on Codex only",
+          "reason": "codex-port: renamed: codexIntegration is retired and no longer keeps model-advisor on Codex."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/claude/__tests__/render-engine.test.ts",
+      "removedCases": [
+        {
+          "title": "emite el entorno OTel con audit.mode always",
+          "reason": "retire-audit: rewritten: the OTLP environment is no longer emitted."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/codex/__tests__/render-codex.test.ts",
+      "removedCases": [
+        {
+          "title": "registers model-advisor, routing-watch and audit-mode only behind their flags (#1484)",
+          "reason": "retire-audit: renamed: audit-mode is never registered."
+        },
+        {
+          "title": "keeps the trusted_hash of the four pre-existing registrations",
+          "reason": "Wave 4 of the TypeScript retirement: the case pinned codexHookHash of lib/codex/trust.ts, deleted with `render`; crates/navori-core/src/render/codex_hooks.rs and the codex_hooks_parity oracle suite pin the same hashes."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-context-noise.test.ts",
+      "removedCases": [
+        {
+          "title": "sin señal no hay additionalContext",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        },
+        {
+          "title": "pins the always policy in the sandbox hook and keeps the activation signal",
+          "reason": "retire-audit: both cases drove the deleted audit-mode-trigger hook."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/audit-log-owner.test.ts",
+      "removedCases": [
+        {
+          "title": "el hilo principal se nombra a sí mismo, NO con el cwd",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "dentro de un subagente registra el id real que manda el host",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "acepta `subagent_id` como el alias que ya contemplaba",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "un `agent_id` vacío es el hilo principal, no una ruta",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "conserva el tool_use_id para correlacionar el inicio y fin de un gate",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "dentro de un worktree de agente normaliza el repo al repo padre (#764)",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "el partial escribe exactamente lo que `ORCHESTRATOR_OWNER` declara",
+          "reason": "retire-audit: asserted what the audit-log partial wrote to the session log (owner, agent id, tool_use_id, repo name), which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/audit-log-spool.test.ts",
+      "removedCases": [
+        {
+          "title": "parquea el evento cuando el log todavía no existe",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "no parquea fases posteriores al primer prompt — ahí 'sin log' significa 'sin marcar'",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "no crea nada en un repo que nunca usó audit-mode",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "con log presente escribe ahí, no en el spool",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "es fail-open en los cuatro casos: exit 0 y ni un byte a stdout",
+          "reason": "retire-audit: asserted the audit-log partial's spool/log write decisions, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/hook-audit-instrumentation.test.ts",
+      "removedCases": [
+        {
+          "title": "exits capture-start before the historical handoff recorder and stamp",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title, minus the audit trap and audit_root assertions."
+        },
+        {
+          "title": "registers the hooks this harness is known to wire",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title (plus: no audit-mode hook is wired)."
+        },
+        {
+          "title": "resolves every registered hook to a source asset",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title."
+        },
+        {
+          "title": "has the include in every registered hook that is not the recorder itself",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "keeps the exemption list honest — a recorder that is no longer registered",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "plan-gate records a block verdict and keeps exit 2",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts as \"plan-gate keeps exit 2 when the gate blocks\" (exit code only)."
+        },
+        {
+          "title": "plan-gate records an allow verdict and keeps exit 0",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts as \"plan-gate keeps exit 0 when the gate allows\" (exit code only)."
+        },
+        {
+          "title": "subagent-stop-handoff warns once per (path, content) and again when content changes",
+          "reason": "retire-audit: kept in packages/cli/src/__tests__/hook-registry-behavior.test.ts with the same title, without the audit log."
+        },
+        {
+          "title": "the partial's reason allowlist equals HOOK_REASON_CODES",
+          "reason": "retire-audit: asserted the audit-log include rule, its recorder exemption list or the reason allowlist, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "managed-drift-watch records its dirty verdict as advisory",
+          "reason": "retire-audit: asserted only that the source called navori_audit_log with the advisory class; the hook's exit 2 on a drifted block is asserted by managed-drift-watch.test.ts 'reports the block, the declared hash and the real one when a body is rewritten'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/gate-hook-kill.test.ts",
+      "removedCases": [
+        {
+          "title": "records allow only when nothing killed it",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        },
+        {
+          "title": "leaves only the start marker when SIGKILL gives the handler no chance",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        },
+        {
+          "title": "records the kill only after the gate finishes",
+          "reason": "retire-audit: asserted the gate-started/gate-killed/allow records of audit-signal; the surviving property (a gate killed by TERM/INT/HUP never exits 0 before the gate finished) is asserted by packages/cli/src/lib/__tests__/gate-hook-signal.test.ts."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/audit-gating.test.ts",
+      "removedCases": [
+        {
+          "title": "lee session_id (${position}) con 132 KB sin agotar el deadline en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "conserva ids válidos y rechaza duplicados o formas dudosas en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "sin log activo y sin EPOCHREALTIME no hay execs de perl ni date en ${shell} (${hook.name})",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "control: con log activo el mismo camino sí paga el timestamp en ${shell} (${hook.name})",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "log activo escribe el mismo evento y el repo .foo se audita en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "ids dudosos (duplicado, ausente, con comillas escapadas) mantienen el camino de hoy en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        },
+        {
+          "title": "el log que nace durante el hook registra el evento con ms 0 en ${shell}",
+          "reason": "retire-audit: asserted how the audit-log partial reads session_id, its perl/date gating and the events it appended, which is gone with the recorder partials (audit-log, audit-repo, audit-arm, audit-signal)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/comment-draft-confirm.test.ts",
+      "removedCases": [
+        {
+          "title": "un log de audit fixture con un comentario produce un veredicto contado por la consulta del criterio 3",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R52",
+          "reason": "retire-audit: asserted that the hook's event is parsed from the session log, which no hook writes anymore; the `ask` decision keeps its other cases."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/guard-search-routing.test.ts",
+      "removedCases": [
+        {
+          "title": "records the fail-open as verdict fail-open, reason search-index-unavailable",
+          "reason": "retire-audit: asserted the recorded event; the fail-open itself stays in 'without an index, the search is allowed'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/session-start-hook.test.ts",
+      "removedCases": [
+        {
+          "title": "delivers the exact Codex audit CLI pair in session context",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R9",
+          "reason": "retire-audit: the context line is gone; rewritten as 'never mentions the retired audit CLI in session context'."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/quality-gate-foreign.test.ts",
+      "removedCases": [
+        {
+          "title": "registered destination, green gate: runs there (not the anchor's), passes, audits foreign-gate",
+          "reason": "retire-audit: renamed without 'audits foreign-gate'; only the recorded event assertion left."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/master/__tests__/templates.test.ts",
+      "removedCases": [
+        {
+          "title": "prints the shipped delivery contract and slice templates in %s without language fallback",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (these two read the shipped delivery-master and slice templates)."
+        },
+        {
+          "title": "bundled es and en templates expose the same ux-kind set, all required kinds",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "puts the checklist before the Heron handoff, which ends the document",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "`navori master template ux` prints the sections in es and en without the markers",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped ux template is gone)."
+        },
+        {
+          "title": "el JSON de template parts valida con PartsSchema en es y en",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped parts template is gone)."
+        },
+        {
+          "title": "template intake imprime la tabla; template master igual que la base",
+          "reason": "master-port (0063): the v1 master templates were retired with the v1 stages; `navori master template` exits 1 and only plan-v2 stays in core-assets/master-plan (the shipped intake and master templates are gone)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "A3",
+          "reason": "Only the removed ux template cases carried it."
+        },
+        {
+          "token": "R13",
+          "reason": "Only the removed intake and master template case carried it."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/ensure-dist.test.ts",
+      "removedCases": [
+        {
+          "title": "check:render reutiliza dist con sello vigente",
+          "reason": "Wave 4 of the TypeScript retirement: check:render renders with the Rust binary (`cargo build` then check-render.mjs), so it no longer takes the dist lock or reads dist/; check-render-locked.ts is deleted."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R6",
+          "reason": "Spec 0054 R6 was check:render reusing a sealed dist/; check:render no longer reads dist/. The lock and the seal keep their own cases in this file."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/__tests__/owned-path-inventory.test.ts",
+      "removedCases": [
+        {
+          "title": "retains the anti-rollback floor during late Pi context writes and clears it afterward",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "finalizes all three guards with one exact union before the first engine writes",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "does not commit Claude if a later Pi destination changed after selection",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "keeps edited Pi whole files protected while vetoing their generation",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "refuses stale accepted preview bytes before any forced or ordinary write",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        },
+        {
+          "title": "seals accepted acquisitions before the first guard write (interactive=%s)",
+          "reason": "Wave 4 of the TypeScript retirement: the case drove the TS `render`/`sync` seams (prepareRenderTarget, prepareSyncApply, collectTargetConflicts, syncCommand), which are deleted; the Rust binary owns that orchestration and its oracle suites cover it. The engine-level owner cases stay in this file."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/i18n.test.ts",
+      "removedCases": [
+        {
+          "title": "returns null when there is nothing to warn about",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        },
+        {
+          "title": "localizes to the repo language (was hardcoded to DEFAULT_LANG in update)",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        },
+        {
+          "title": "defaults to Spanish (DEFAULT_LANG) when no lang is passed",
+          "reason": "Wave 4 of the TypeScript retirement: formatDowngradeWarning lived in commands/render.ts and is deleted with it; the Rust render owns the downgrade warning copy."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/doc-budgets-check.test.ts",
+      "removedCases": [
+        {
+          "title": "ships the ceilings inside the published bundle",
+          "reason": "Wave 4 of the TypeScript retirement: the case asserted that `dist/index.js` carries the doc-budget ceilings because `doctor` and `render` imported them; both commands left the TypeScript, so the bundle no longer includes them. The Rust binary embeds and enforces the same ceilings (crates/navori-core/src/render/doc_budget.rs)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-launcher.test.ts",
+      "removedCases": [
+        {
+          "title": "sin binario corre legacy y sin postinstall corre el binario por Node",
+          "reason": "legacy-cut B: replaced by \"con binario lo corre sin tocar NAVORI_TS_CLI y sin binario `navori` explica y sale 1\": without a binary the launcher explains and exits 1 instead of running the frozen TS."
+        },
+        {
+          "title": "declara los cuatro paquetes navori-<os>-<cpu> y rechaza un legacy que no coincide con su integrity",
+          "reason": "legacy-cut B: renamed to \"declara los cuatro paquetes navori-<os>-<cpu> y no empaca TS alguno\"; the integrity half left with the legacy unpack."
+        },
+        {
+          "title": "el manifest del legacy usa el nombre de la constante, no trae scripts y expone navori-legacy",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "deja el TS congelado en legacy con el layout del checkout y ported.json",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "rechaza integrity distinta, nula, nombre externo, versión, ported.json ajeno y nombre anidado incorrectos",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "exige que el pin lleve la versión que estampan los binarios",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-pin construye el commit fijado y, sin pin, HEAD solo antes del corte",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-pin exige que el legacy reconstruido tenga la integrity fijada",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "check-pin rechaza un pin incompleto antes de publicar",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. packaging/legacy.json is now {commit, purpose}: it has no version or integrity to check."
+        },
+        {
+          "title": "check-pin rechaza publicar si la versión de Cargo no es la de packages/cli",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "check-pin rechaza un pin que no es ancestro de HEAD y distingue el historial incompleto",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. The oracle's frozen-ts fails naming the oracle-ref tag when the commit is missing (frozen-ts.test.ts)."
+        },
+        {
+          "title": "check-pin exige packages/cli privado para que npm publish no saque el TS como navori",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "el ensayo del corte corre el comando del job legacy tal como lo trae el workflow",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it. dist-legacy-cutover.mjs and the legacy job are deleted."
+        },
+        {
+          "title": "--from-frozen empaca el TS fijado, no publica y excluye los otros --from",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "el workflow usa --from-frozen solo en pull_request y conserva la corrida --from-pin literal",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        },
+        {
+          "title": "--from-dir rechaza un checkout con cambios sin guardar",
+          "reason": "legacy-cut B: the npm package no longer ships or builds navori-legacy (0.13.2), so dist-assemble lost its `legacy` subcommand, check-pin, the integrity unpack and the legacy manifest; the Rust binary needs no TS beside it."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-probe.test.ts",
+      "removedCases": [
+        {
+          "title": "cada gestor responde con el binario, el binario por Node o legacy",
+          "reason": "legacy-cut B: renamed to \"cada gestor responde con el binario o por el lanzador de Node\"; the delegationProbe expectations left with the stub lane."
+        },
+        {
+          "title": "distingue el binario del TS congelado sin depender de la versión",
+          "reason": "legacy-cut B: the stub-TS lane check (writeStubCli, laneFailure) is deleted; no frozen TS ships beside the binary, so there is no lane to tell apart."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/frozen-ts.test.ts",
+      "removedCases": [
+        {
+          "title": "gives the tree the version of the pin, as the shipped legacy package has",
+          "reason": "legacy-cut B: renamed to \"gives the tree the workspace version of Cargo.toml\"; legacy.json no longer carries a version."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/dist-e2e.test.ts",
+      "removedCases": [
+        {
+          "title": "exige binario, legacy y pin en el modo host",
+          "reason": "legacy-cut B: renamed to \"exige binario en el modo host\"; dist-e2e no longer takes --legacy-tarball or --legacy-pin."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/scripts-help.test.ts",
+      "removedCases": [
+        {
+          "title": "hook-shadow-report -h keeps printing its usage",
+          "reason": "final TS cut: hook-shadow-report is oracle-only tooling and is retired (retired[] entry for its suite)"
+        },
+        {
+          "title": "%s exits 2, names the argument and writes nothing",
+          "reason": "final TS cut: gen-pi-extension-asset.mjs is deleted (D2: crates/navori-core/assets/pi/extension.ts.in is the single source; the Pi extension syntax is checked by crates/navori-oracle-tests/tests/pi_engine_parity.rs::rendered_pi_extension_parses_as_typescript)"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/toolchain-pins.test.ts",
+      "removedCases": [
+        {
+          "title": "smoke-tests the built CLI on the Node floor the published package declares",
+          "reason": "final TS cut: there is no built TS CLI to smoke-test; the published package ships the Rust binary (the node-floor job and smoke-node-floor.mjs are deleted)"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/bench-scripts.test.ts",
+      "removedCases": [
+        {
+          "title": "probe de carga perezosa y grafo de imports sobre fixtures",
+          "reason": "final TS cut: probe-lazy-load.mjs measured the lazy loading of the TS CLI bundle and is deleted with the bundle; the import-graph half stays under a new title"
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/denials.test.ts",
+      "removedCases": [
+        {
+          "title": "ignores unrelated or malformed failure %#",
+          "reason": "retire-audit: it.each of 7 cases on classifyPiExtensionDenial, whose only consumer was the audit reader retired in #2029 (retired_audit); the rendered PI_EXTENSION_DENIALS table stays pinned by the 2 remaining cases."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/runtime-version.test.ts",
+      "removedCases": [
+        {
+          "title": "serializes independently of the function identifier",
+          "reason": "pi-suites: it tested serializeAnonymousFunction, a TS bundler internal that renders the runtime check; the Rust render embeds a static template with no serializer (the embedded check and its 1.4.0 floor are covered by this suite and pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/bash-outcome-watch.test.ts",
+      "removedCases": [
+        {
+          "title": "agrees with the TypeScript tree on every file kind under %s",
+          "reason": "TS wave 5: the reference reader is Rust now. The same file kinds (clean, dirty, deleted, untracked, odd names, gitlink, leading-dash symlink and the documented group-only divergence) run against fingerprint_tree in crates/navori-core/tests/tree_fingerprint_shell.rs::shell_fingerprint_agrees_with_rust_on_every_file_kind."
+        },
+        {
+          "title": "tolerates inherited git env and never touches the real index in %s",
+          "reason": "TS wave 5: moved with its reference to Rust, crates/navori-core/tests/tree_fingerprint_shell.rs::shell_fingerprint_tolerates_inherited_git_env_and_keeps_the_index (bogus GIT_INDEX_FILE, explicit GIT_DIR, index bytes and mtime unchanged)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-migration.test.ts",
+      "removedCases": [
+        {
+          "title": "reports completed and unfinished Pi paths when the commit fails midway",
+          "reason": "TS wave 5: the commit is Rust now. The Completed/unfinished report after a failure midway is asserted by crates/navori-core/tests/fs.rs::injected_failures_after_the_backup_keep_every_unwritten_original (builds the text at fs.rs:957) over the production code in crates/navori-core/src/commit.rs:170-192."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/render.test.ts",
+      "removedCases": [
+        {
+          "title": "reports completed and unfinished paths after a non-transactional commit failure",
+          "reason": "TS wave 5: the commit is Rust now. The Completed/unfinished report after a failure midway is asserted by crates/navori-core/tests/fs.rs::injected_failures_after_the_backup_keep_every_unwritten_original (builds the text at fs.rs:957) over the production code in crates/navori-core/src/commit.rs:170-192."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-evidence.test.ts",
+      "removedCases": [
+        {
+          "title": "the extension port yields the same tree as fingerprintTree on a mixed fixture repo",
+          "reason": "TS wave 5: fingerprintTree leaves the TS. Moved to crates/navori-core/tests/pi_extension_fingerprint.rs::the_extension_port_yields_the_same_tree_as_fingerprint_tree_on_a_mixed_fixture_repo, which runs the rendered extension under node on the same fixture (tracked, deleted, untracked, executable, symlink, nested path) and compares the line it records with navori_core::plan::evidence::fingerprint_tree."
+        },
+        {
+          "title": "concurrent fingerprints agree and leave no navori-fp-index* behind",
+          "reason": "TS wave 5: fingerprintTree leaves the TS. Moved to crates/navori-core/tests/pi_extension_fingerprint.rs::concurrent_extension_fingerprints_agree_and_leave_no_scratch_index_behind (two loads in one process: distinct scratch index names, the recorded trees equal fingerprint_tree, no navori-fp-index* left in the git dir)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-plugins.test.ts",
+      "removedCases": [
+        {
+          "title": "the tgrep lane is projected, executed by the bridge, and its parity rows match",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin (no crates/ file carries the parity table), so its rows plugin-script:tgrep/guard-search-routing.sh and plugin-hook-extension:tgrep/tgrep-search-lane stay static in the Pi docs table and the TS constant dies with the cut. The projection and bridge-execution assertions stay, against the Rust render, in the case \"the tgrep lane is projected and executed by the bridge\"."
+        },
+        {
+          "title": "acli and gh comment contracts land in the rendered publish skill, as their rows say",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin, so its rows plugin-skill:acli/acli-comment-channel-publisher and plugin-skill:gh/gh-comment-channel-publisher stay static in the Pi docs table and the TS constant dies with the cut. The rendered publish skill assertions stay, against the Rust render, in the case \"acli and gh comment contracts land in the rendered publish skill\"."
+        },
+        {
+          "title": "prose of a plugin without an MCP server is appended to the role file",
+          "reason": "Director decision, 13 Dec: no bundled plugin reaches the non-MCP branch of rolePluginProse and the Rust render takes no synthetic plugin, so the TS case could only be skipped. The branch (a user local plugin) is pinned in Rust by crates/navori-core/src/render/pi_projection.rs::tests::prose_of_a_plugin_without_an_mcp_server_is_appended_to_the_role_file, with the same three assertions (prose appended to the targeted role, nothing for another role, nothing for the MCP variant without a grant)."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts",
+      "removedCases": [
+        {
+          "title": "documented support matches admitted runtime controls",
+          "reason": "Director decision (c), 13 Dec: no Rust twin carries ENGINE_CAPABILITIES.pi.controls or runtimeAdmissions (the render emits no control-state or admission table), so the rows of the Support matrix and Runtime admissions tables stay static in the Pi docs and the TS constant dies with the cut. The version half stays, renamed to \"documented versions match the floor the rendered extension enforces and the pinned runtime\": the documented minimum is read from the PI_MIN_VERSION the Rust render embeds (pinned in pi_extension.rs::the_embedded_runtime_check_pins_the_1_4_0_floor) and the tested version is the pinned devDependency."
+        },
+        {
+          "title": "support matrix matches PI_PARITY",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin (no crates/ file carries the parity table), so the generated parity table stays static in the Pi docs and the TS constant (with renderPiParityDoc) dies with the cut. The behaviour its rows describe stays asserted in the guard, gate, publishing and plugin suites against the Rust render."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/engines/pi/__tests__/first-class-guards.test.ts",
+      "removedCases": [
+        {
+          "title": "a script with a binding is never declared unsupported, and an unbound one is",
+          "reason": "Director decision (c), 13 Dec: PI_PARITY has no Rust twin, so its hook rows are static in the Pi docs and nobody can compare them with the bindings. The binding half stays against the Rust render in \"the guard, background and drift scripts are bound in the manifest and copied to the project\" (the three scripts are bound in .pi/navori.json and their copies exist); their verdicts are asserted by the other cases of this file."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/native-hook-failclosed.test.ts",
+      "removedCases": [
+        {
+          "title": "argumentos con expansiones shell conservan el comando legacy sin doble evaluación",
+          "reason": "Final TS cut: claudeHookCommand left the TS; the native arm is dropped for non-plain args in claude_hook_command and compared with the real TS by native_hook_parity.rs::native_pieces_match (shell-expanding args)."
+        },
+        {
+          "title": "coincide con el golden de wiring independiente revisado a mano",
+          "reason": "Final TS cut: the golden wiring.snap is compared with the Rust wrapper and command in native_hook_parity.rs::wiring_matches_the_golden and crates/navori-hooks/tests/golden_wiring.rs."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/lib/__tests__/codex-hook-payloads.test.ts",
+      "removedCases": [
+        {
+          "title": "does not mistake the observed Codex 0.158.0 delegation shape for a typed implementer",
+          "reason": "Final TS cut: evaluatePlanGate left the TS; the Rust gate decides every payload shape and its cases are the 367 recorded TS verdicts of plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared."
+        },
+        {
+          "title": "denies dispatch with no opening line under both payload shapes",
+          "reason": "Final TS cut: same verdict check moved to plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared (Claude and Codex payloads)."
+        },
+        {
+          "title": "allows a valid workplan under both payload shapes from the neutral state root",
+          "reason": "Final TS cut: same verdict check moved to plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared (Claude and Codex payloads)."
+        }
+      ],
+      "removedCovers": [
+        {
+          "token": "R4",
+          "reason": "Only the removed plan-gate payload case carried it; the Rust gate verdicts for both payload shapes are in plan_gate_ts_parity.rs."
+        }
+      ]
+    },
+    {
+      "path": "packages/cli/src/__tests__/session-start-hook.test.ts",
+      "removedCases": [
+        {
+          "title": "uses exact UTF-8 reservation for %j",
+          "reason": "Final TS cut: sessionContextOutput left the TS; renamed \"uses exact UTF-8 reservation for the notice body\" and driven through navori-rust tools session-context with the real Spanish notice (non-ASCII bytes)."
+        },
+        {
+          "title": "rejects malformed notice %j without consuming it",
+          "reason": "Final TS cut: the notice was injected into the TS function; the binary frames its own notice, so a malformed one cannot be fed to it end to end. The same three malformed notices are rejected before any ACK by crates/navori-core/src/tools/mod.rs::tests::a_malformed_notice_has_no_frame_and_is_never_acked (parse_notice_frame, which session_context calls before notice::ack)."
+        }
+      ]
     }
   ],
   "merges": [
@@ -668,6 +1735,1933 @@
         "equivalenceCase": "cada token afirmado antes de la fusión sigue afirmado"
       },
       "removedCases": []
+    }
+  ],
+  "retired": [
+    {
+      "reason": "Wave 1 of the TypeScript retirement (owner decision of 2 Dec 2026): the `codex` command and the native-integration, approval and profile libraries under lib/codex only that command reached are deleted; `navori codex` runs from the frozen navori-legacy and the Rust binary.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/codex-integration.test.ts",
+        "packages/cli/src/commands/__tests__/codex-trust.test.ts",
+        "packages/cli/src/lib/__tests__/codex-approval-route.test.ts",
+        "packages/cli/src/lib/codex/__tests__/approval-controller.test.ts",
+        "packages/cli/src/lib/codex/__tests__/approval-ui.test.ts",
+        "packages/cli/src/lib/codex/__tests__/host-observation.test.ts",
+        "packages/cli/src/lib/codex/__tests__/native-integration.test.ts",
+        "packages/cli/src/lib/codex/__tests__/outcome-evaluation.test.ts",
+        "packages/cli/src/lib/codex/__tests__/profile-dispatch.test.ts",
+        "packages/cli/src/lib/codex/__tests__/profile-tool-inventory.test.ts"
+      ],
+      "uncovered": [
+        "R6",
+        "R7",
+        "R16",
+        "R20",
+        "R14",
+        "R15",
+        "R13",
+        "R8",
+        "R12",
+        "R18",
+        "R17"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: the `master` command and the lib/master modules only it reached (init, slice, status, checks, close, delivery, part, signal, fit, check-part) are deleted; the live schema, stages, templates, ux and delivery-checks modules keep their own tests. `navori master` runs from the frozen navori-legacy.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/master-delivery.test.ts",
+        "packages/cli/src/commands/__tests__/master-first-use.test.ts",
+        "packages/cli/src/lib/master/__tests__/check-part.test.ts",
+        "packages/cli/src/lib/master/__tests__/checks.test.ts",
+        "packages/cli/src/lib/master/__tests__/close.test.ts",
+        "packages/cli/src/lib/master/__tests__/delivery.test.ts",
+        "packages/cli/src/lib/master/__tests__/fit.test.ts",
+        "packages/cli/src/lib/master/__tests__/init.test.ts",
+        "packages/cli/src/lib/master/__tests__/part.test.ts",
+        "packages/cli/src/lib/master/__tests__/signal.test.ts",
+        "packages/cli/src/lib/master/__tests__/slice.test.ts",
+        "packages/cli/src/lib/master/__tests__/status.test.ts",
+        "packages/cli/src/lib/master/__tests__/workflow-compatibility.test.ts"
+      ],
+      "uncovered": [
+        "R52",
+        "R53",
+        "R54",
+        "R55",
+        "R59",
+        "R70",
+        "0063:R15",
+        "R14",
+        "R15",
+        "R35",
+        "R60",
+        "R3",
+        "R8",
+        "R10",
+        "R11",
+        "R12",
+        "R16",
+        "R21",
+        "R22",
+        "R23",
+        "R29",
+        "R30",
+        "R31",
+        "R32",
+        "R50",
+        "R2",
+        "R4",
+        "R36",
+        "R9",
+        "R1",
+        "R47",
+        "R49",
+        "R57",
+        "R58",
+        "R63",
+        "A1",
+        "A2",
+        "R6",
+        "R13",
+        "R33",
+        "R5",
+        "R25",
+        "R44",
+        "R48",
+        "R61",
+        "R62",
+        "R19",
+        "R7",
+        "R40",
+        "R46",
+        "R24",
+        "R26",
+        "R27"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: masterplan accept, init and migrate were reachable only from the `master` command and are deleted; plan, report and state stay with their tests. The one case about live canonical slice IDs moved to state.test.ts.",
+      "paths": [
+        "packages/cli/src/lib/masterplan/__tests__/accept.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/init.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/migrate.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 1 of the TypeScript retirement: the `workspace` and `ticket` commands and lib/workspace/tickets.ts and workspace-defaults.ts are deleted; the registry, dominio and monorepo modules stay with their tests.",
+      "paths": [
+        "packages/cli/src/lib/workspace/__tests__/tickets.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace-defaults.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement (owner decision of 2 Dec 2026): the add, update, scan, status and backup commands are deleted from cli.ts with their modules; they run from the frozen navori-legacy and the Rust binary. Their tests asserted only those commands.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/add.test.ts",
+        "packages/cli/src/commands/__tests__/update.test.ts",
+        "packages/cli/src/commands/__tests__/scan.test.ts",
+        "packages/cli/src/commands/__tests__/status-render-pending.test.ts",
+        "packages/cli/src/commands/__tests__/backup-restore.test.ts"
+      ],
+      "uncovered": [
+        "R3",
+        "A1",
+        "A2",
+        "R9",
+        "R4"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement: the plan, spec, handoff and receipt commands are deleted from cli.ts with the modules only they reached (receipt-ci, review-check, plan gate-decision and resume); they run from the frozen navori-legacy and the Rust binary. Their tests asserted only those commands and modules.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/plan.test.ts",
+        "packages/cli/src/commands/__tests__/spec.test.ts",
+        "packages/cli/src/commands/__tests__/receipt-review-preflight.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/receipt-ci.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-check.test.ts",
+        "packages/cli/src/lib/plan/__tests__/codex-resume.test.ts",
+        "packages/cli/src/lib/plan/__tests__/gate-decision.test.ts"
+      ],
+      "uncovered": [
+        "R1",
+        "R11",
+        "R12",
+        "R15",
+        "R6",
+        "#1067",
+        "R17",
+        "R21",
+        "R18",
+        "R29",
+        "0045:R15",
+        "R10",
+        "R16",
+        "R7",
+        "R8",
+        "R9",
+        "0045:R20",
+        "R20",
+        "R19",
+        "R4",
+        "R3"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 2 of the TypeScript retirement: the `handoff` command is deleted from cli.ts; its parallel-worker boundary (help, request JSON, run binding) is the command itself and runs from the frozen navori-legacy and the Rust binary.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/handoff-parallel.test.ts"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 3 of the TypeScript retirement: the `init` command is deleted from cli.ts with commands/init.ts and init-format.ts; `navori init` is native (Rust, #2017, #2026) and the frozen navori-legacy covers what still delegates. These tests asserted only the init wizard and its engine and workspace inference.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/engine-options.test.ts",
+        "packages/cli/src/commands/__tests__/init-engine-detection.test.ts",
+        "packages/cli/src/commands/__tests__/init-missing-binaries.test.ts",
+        "packages/cli/src/commands/__tests__/init-workspace-inference.test.ts"
+      ],
+      "uncovered": [
+        "R34",
+        "A2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 3 of the TypeScript retirement: the `refresh` and `configure` commands are deleted from cli.ts with their modules; `navori refresh` is native (Rust, #2026) and `configure` runs from the frozen navori-legacy. These tests asserted only those two commands.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/configure-migrate.test.ts",
+        "packages/cli/src/commands/__tests__/configure-quality-gate.test.ts",
+        "packages/cli/src/commands/__tests__/refresh.test.ts"
+      ],
+      "uncovered": [
+        "R4",
+        "A3",
+        "A1"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 3 of the TypeScript retirement: the `doctor` command is deleted from cli.ts with commands/doctor.ts; `navori doctor` runs from the native binary and the frozen navori-legacy. Each test asserted one doctor check or its plugin and workspace invariants.",
+      "paths": [
+        "packages/cli/src/__tests__/doctor-duplicate-markers.e2e.test.ts",
+        "packages/cli/src/__tests__/doctor-json-checks.e2e.test.ts",
+        "packages/cli/src/commands/__tests__/capability-probe-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/claude-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/codex-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/doc-budget-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-audit-root.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-foreign-harness.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-guard-without-tgrep.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-invariant-scan-scope.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-native-hooks.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-retired-plugins.test.ts",
+        "packages/cli/src/commands/__tests__/doctor-workspace-harness.test.ts",
+        "packages/cli/src/commands/__tests__/external-tools.test.ts",
+        "packages/cli/src/commands/__tests__/git-hygiene-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/mcp-coherence.test.ts",
+        "packages/cli/src/commands/__tests__/model-profile-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/monorepo-drift.test.ts",
+        "packages/cli/src/commands/__tests__/monorepo-plugin-invariants.test.ts",
+        "packages/cli/src/commands/__tests__/name-mismatch-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/otel-receiver-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/pinned-version-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/prose-plugin-invariants.test.ts",
+        "packages/cli/src/commands/__tests__/search-index-freshness-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/tool-updates-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/version-advisory-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/workspace-link-doctor.test.ts"
+      ],
+      "uncovered": [
+        "#1270",
+        "R3",
+        "R18",
+        "R16",
+        "R17",
+        "R32",
+        "R4",
+        "R23",
+        "R27",
+        "R19",
+        "R1",
+        "R2",
+        "R20",
+        "R9",
+        "A3",
+        "#1880",
+        "R5",
+        "R6",
+        "R7",
+        "R10",
+        "R11",
+        "R8",
+        "R12",
+        "R14",
+        "R34",
+        "R35"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Wave 3 of the TypeScript retirement: the libraries only init, refresh, configure and doctor reached are deleted (diagnose scans, flat-skills, skill triggers, external providers, gate readiness, deliveries checks, workspace drift, user scope). Their tests asserted only those modules.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/user-scope.test.ts",
+        "packages/cli/src/lib/assets/__tests__/flat-skills.test.ts",
+        "packages/cli/src/lib/assets/__tests__/foreign-skill-index.test.ts",
+        "packages/cli/src/lib/assets/__tests__/skill-triggers.test.ts",
+        "packages/cli/src/lib/assets/__tests__/skill-user-section.test.ts",
+        "packages/cli/src/lib/config/__tests__/external-providers.test.ts",
+        "packages/cli/src/lib/config/__tests__/gate-readiness.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/codegraph-wiring.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/control-gaps.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/disk-usage.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/distribution.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/foreign-harness.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/global-claude-md.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/global-leftovers.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/master-plan.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/migrate.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/progress-size.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/recommended.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/scan.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/stale-harness.test.ts",
+        "packages/cli/src/lib/master/__tests__/delivery-checks.test.ts",
+        "packages/cli/src/lib/master/__tests__/delivery-schema.test.ts",
+        "packages/cli/src/lib/render/__tests__/interpolation-artifacts.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/nested-worktrees.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace-drift.test.ts"
+      ],
+      "uncovered": [
+        "R4",
+        "R32",
+        "R21",
+        "R41",
+        "R20",
+        "A3",
+        "#1270",
+        "R6",
+        "R7",
+        "R49",
+        "R50",
+        "R34",
+        "R35",
+        "R42",
+        "R10",
+        "R28"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "retire-audit: the audit-mode hooks, their recorder partials and the Codex child capture row left the harness; the suite asserted those scripts plus the live subagent-stop-handoff cases (once per problem, 48h window, other session, no session_id, stale file, raw hook without includes), which moved to hook-registry-behavior.test.ts.",
+      "paths": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/audit-hooks.test.ts"
+      ],
+      "uncovered": [
+        "R4",
+        "R5",
+        "R8",
+        "R9",
+        "R3",
+        "R10",
+        "R11",
+        "R6",
+        "R22",
+        "R7",
+        "R21",
+        "R1",
+        "R26"
+      ]
+    },
+    {
+      "reason": "codex-port: the codex-pretool-profile hook row, its script mode and harness.codexIntegration were retired; the file only exercised that mode of model-advisor.sh.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/codex-profile.test.ts"
+      ],
+      "uncovered": [
+        "R12",
+        "R13",
+        "R18"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the suite spawned the TS dist `render` to assert stale-dist detection (staleCore, coreRoot, bundled) of a build-time copy of the core; the Rust binary embeds the core, so that logic stops existing with the TS render. The Rust side keeps its own stale-core code in crates/navori-core/src/render/command.rs.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "wasInCi": [
+        "packages/cli/src/commands/__tests__/render-provenance.test.ts"
+      ],
+      "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `audit` command is deleted from cli.ts with lib/audit/collect.ts, lib/audit/snapshot.ts and lib/primitives/args.ts, which only it reached; `navori audit` runs from the frozen navori-legacy and the Rust binary. The rest of lib/audit stays with its tests (Pi first-class-audit reaches it).",
+      "paths": [
+        "packages/cli/src/commands/__tests__/audit.test.ts",
+        "packages/cli/src/commands/__tests__/audit-collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/collect.test.ts",
+        "packages/cli/src/lib/audit/__tests__/snapshot.test.ts",
+        "packages/cli/src/lib/audit/__tests__/cross-host-regression.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/args.test.ts"
+      ],
+      "uncovered": [
+        "#763",
+        "0053:R2",
+        "R1",
+        "R10",
+        "R11",
+        "R13",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R19",
+        "R2",
+        "R20",
+        "R21",
+        "R22",
+        "R3",
+        "R4",
+        "R43",
+        "R5",
+        "R6",
+        "R61",
+        "R62",
+        "R68",
+        "R69",
+        "R7",
+        "R71",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `remove`, `adopt` and `sync` commands are deleted from cli.ts with the modules only they reached (lib/config/cli-config.ts, lib/primitives/diff.ts); the Rust binary ships them and the oracle suites (crates/navori-oracle-tests) cover the same behavior against the frozen TS.",
+      "paths": [
+        "packages/cli/src/__tests__/interactive-flows.test.ts",
+        "packages/cli/src/commands/__tests__/adopt.test.ts",
+        "packages/cli/src/commands/__tests__/sync-bulk-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-conflicts.test.ts",
+        "packages/cli/src/commands/__tests__/sync-file-conflicts.test.ts",
+        "packages/cli/src/commands/__tests__/sync-file-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-resolve.test.ts",
+        "packages/cli/src/commands/__tests__/sync-workspace-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-writes-backed-up.test.ts",
+        "packages/cli/src/lib/config/__tests__/cli-config.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/diff.test.ts"
+      ],
+      "uncovered": [
+        "#1245",
+        "A2",
+        "A3",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: the `render` command and its exclusive modules (engines/{claude,codex}/workspace-decision.ts, engines/shared/{workspace-engine-decision,gitignore-harness,nested-gitignore-harness,prettierignore-harness}.ts, lib/codex/trust.ts, lib/workspace/registry.ts) are deleted from the TypeScript; the Rust binary ships `render` and crates/navori-core/tests (render_monorepo.rs, render_*.rs) plus the oracle suites cover the same behavior. The live suites that used render only as setup now render with the binary.",
+      "paths": [
+        "packages/cli/src/__tests__/cli.e2e.test.ts",
+        "packages/cli/src/commands/__tests__/codex-render-next-step.test.ts",
+        "packages/cli/src/commands/__tests__/gitignore-doctor.test.ts",
+        "packages/cli/src/commands/__tests__/idempotency.test.ts",
+        "packages/cli/src/commands/__tests__/plugin-lifecycle.test.ts",
+        "packages/cli/src/commands/__tests__/render-all-rollup.test.ts",
+        "packages/cli/src/commands/__tests__/render-all-warnings.test.ts",
+        "packages/cli/src/commands/__tests__/render-batch-corrupt-config.test.ts",
+        "packages/cli/src/commands/__tests__/render-gitignore-backup.test.ts",
+        "packages/cli/src/commands/__tests__/render-gitignore.test.ts",
+        "packages/cli/src/commands/__tests__/render-local-skills.test.ts",
+        "packages/cli/src/commands/__tests__/render-monorepo.test.ts",
+        "packages/cli/src/commands/__tests__/render-prettierignore.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-pi.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-preview.test.ts",
+        "packages/cli/src/commands/__tests__/render-prune-retired.test.ts",
+        "packages/cli/src/commands/__tests__/render-skipped-outro.test.ts",
+        "packages/cli/src/commands/__tests__/render-summary-totals.test.ts",
+        "packages/cli/src/commands/__tests__/render-unclosed-fence.test.ts",
+        "packages/cli/src/commands/__tests__/render-workspace-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/gitignore-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/nested-gitignore.test.ts",
+        "packages/cli/src/engines/shared/__tests__/prettierignore-harness.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-writes-backed-up.test.ts",
+        "packages/cli/src/lib/__tests__/codex-trust.test.ts",
+        "packages/cli/src/lib/__tests__/removal-parity.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/registry.test.ts"
+      ],
+      "uncovered": [
+        "A1",
+        "A2",
+        "A3",
+        "R10",
+        "R11",
+        "R12",
+        "R14",
+        "R15",
+        "R16",
+        "R17",
+        "R18",
+        "R2",
+        "R20",
+        "R23",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9"
+      ]
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: orphans left by earlier waves, imported by nothing but their own tests: lib/masterplan/{plan,report,state}.ts, lib/spec/onepage.ts and lib/primitives/log.ts are deleted; the Rust crates carry the live logic (crates/navori-core/src/spec/onepage.rs, the oracle parity suites).",
+      "paths": [
+        "packages/cli/src/lib/masterplan/__tests__/plan.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/report.test.ts",
+        "packages/cli/src/lib/masterplan/__tests__/state.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/log.test.ts",
+        "packages/cli/src/lib/spec/__tests__/onepage.test.ts"
+      ],
+      "uncovered": []
+    },
+    {
+      "reason": "Wave 4 of the TypeScript retirement: with the TS render gone, nothing in dist imports the Pi bridge or extension render data, so the tsdown plugin that encoded it (scripts/bundle-render-data.ts) and its test are deleted. The Rust binary embeds the Pi extension itself (crates/navori-core/build.rs).",
+      "paths": [
+        "packages/cli/src/lib/__tests__/bundle-render-data.test.ts"
+      ],
+      "uncovered": [
+        "R16"
+      ]
+    },
+    {
+      "reason": "Final TS cut: the TS CLI entry (cli.ts, index.ts) and its dist build are deleted (tsdown, copy-assets, ensure-dist, the vitest dist lock, bundle-comments, the Node-floor smoke). Nothing spawns dist any more: the suites that did run the navori-rust binary. The CLI surface golden stays and is replayed by the Rust parser.",
+      "paths": [
+        "packages/cli/src/__tests__/cli-lazy-load.test.ts",
+        "packages/cli/src/__tests__/cli-surface.test.ts",
+        "packages/cli/src/__tests__/command-tree.test.ts",
+        "packages/cli/src/lib/__tests__/bundle-comments.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/parser.rs::root_help_matches_cli_surface_golden",
+        "crates/navori-cli/tests/parser.rs::extracts_path_and_normalized_flags",
+        "crates/navori-cli/tests/version.rs"
+      ],
+      "uncovered": [
+        "R14",
+        "R15",
+        "R4"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: ensure-dist (dist freshness seal) and the vitest dist lock existed only to build and guard packages/cli/dist; the TS build is deleted, so the behavior is retired, not ported.",
+      "paths": [
+        "packages/cli/src/__tests__/ensure-dist.test.ts",
+        "packages/cli/src/__tests__/vitest-dist-lock.test.ts"
+      ],
+      "noRust": "behavior retired with dist/ (14 Dec 2026): there is no TS build to seal or lock",
+      "uncovered": [
+        "R5",
+        "#1159",
+        "1159:A2",
+        "1159:A1"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/ensure-dist.test.ts",
+        "packages/cli/src/__tests__/vitest-dist-lock.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut: the TS `navori gate` command and its dead suite; `navori gate` is native. Its three cases (sentinel first, unknown kind exits 2, missing qualityGate exits 2) are pinned by gate_contract.rs.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/gate_contract.rs::the_sentinel_is_the_first_stdout_line_and_carries_the_exit_code",
+        "crates/navori-cli/tests/gate_contract.rs::an_unknown_kind_exits_2_with_the_one_line_usage",
+        "crates/navori-cli/tests/gate_contract.rs::a_missing_quality_gate_is_a_refusal_with_exit_2"
+      ],
+      "uncovered": [
+        "A1"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: dead TS render suite for the Claude engine (not in any CI list since the cutover); the Rust render owns it.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/render-engine.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/render.rs",
+        "crates/navori-oracle-tests/tests/render_claude.rs"
+      ],
+      "uncovered": [
+        "R10",
+        "R15",
+        "R23",
+        "R16",
+        "R17",
+        "R26",
+        "R1",
+        "R21",
+        "R11"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the audit analysis libraries (engine benchmark, publications) were retired with `audit` in #2029; their dead suites go with the modules. The retired audit stub keeps its Rust test.",
+      "paths": [
+        "packages/cli/src/lib/audit/__tests__/engine-benchmark.test.ts",
+        "packages/cli/src/lib/audit/__tests__/publications.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/retired_audit.rs::any_argv_exits_one_with_one_stderr_line_and_touches_nothing"
+      ],
+      "uncovered": [
+        "0053:R1",
+        "0053:R2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the live benchmark harness (scripts/bench/run-live.ts, lib/bench/live*) is oracle-only tooling and is retired with the TS, not ported.",
+      "paths": [
+        "packages/cli/src/lib/bench/__tests__/live.test.ts"
+      ],
+      "noRust": "feature retired by decision (14 Dec 2026): the live bench ran the TS CLI; nothing ships it",
+      "uncovered": [
+        "0053:R2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "the two remove-of-a-retired-plugin cases are ported to Rust (#2069): crates/navori-cli/tests/remove_retired_plugin.rs",
+      "paths": [
+        "packages/cli/src/commands/__tests__/retired-plugin-cli.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/remove_retired_plugin.rs::cleans_up_a_retired_plugins_leftovers_and_drops_the_config_key",
+        "crates/navori-cli/tests/remove_retired_plugin.rs::phase_one_preserves_native_hook_so_the_script_survives_that_render"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: hook-shadow-report read the shadow journal the TS `tools rust-shadow` wrote; the report is oracle-only and retired (the native shadow runner keeps its Rust tests).",
+      "paths": [
+        "packages/cli/src/__tests__/hook-shadow-report.test.ts"
+      ],
+      "uncovered": [
+        "R81",
+        "R82",
+        "1763:R82",
+        "#1763",
+        "1774:R81",
+        "#1774"
+      ],
+      "wasInCi": [
+        "packages/cli/src/__tests__/hook-shadow-report.test.ts"
+      ],
+      "noRust": "the report (scripts/js/hook-shadow-report.mjs: journal aggregation, windows, verdict table) is oracle-only tooling deleted with its suite; the native shadow runner keeps its own tests in shadow.rs"
+    },
+    {
+      "reason": "Final TS cut: receipt sign/check, the handoff check, review gate and parallel handoff libraries have native twins; the TS modules that only the TS CLI reached (handoff/check) are deleted and their dead suites retire. The scribe-parallel live probe (scripts/js/check-scribe-parallel-live.mjs) that kept receipt.ts, review-evidence, review-schema, parallel and gate/run alive is deleted in the second batch.",
+      "paths": [
+        "packages/cli/src/lib/diagnose/__tests__/receipt.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/check.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/parallel.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/diagnose/receipt.rs::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr",
+        "crates/navori-core/src/diagnose/receipt_sign.rs::scope_flags_follow_sign_spec_flags",
+        "crates/navori-core/src/handoff/implementation.rs::parse_accepts_what_zod_accepts_and_render_fills_the_template",
+        "crates/navori-core/src/handoff/implementation.rs::request_paths_follow_the_r16_rules",
+        "crates/navori-core/src/handoff/review_check.rs::the_verdict_needs_word_boundaries",
+        "crates/navori-core/src/handoff/parallel.rs::checkboxes_reset_at_every_line_start",
+        "crates/navori-core/src/handoff/review_gate.rs::review_gate_runs_after_a_neutral_base_advance",
+        "crates/navori-core/src/handoff/review_gate.rs::review_gate_refuses_an_advance_that_touches_the_pr_or_a_lockfile"
+      ],
+      "uncovered": [
+        "R1",
+        "R3",
+        "R4",
+        "R6",
+        "#1038",
+        "#1292",
+        "R2",
+        "R5",
+        "R7",
+        "R16",
+        "R25",
+        "R17",
+        "R15",
+        "R21",
+        "R13",
+        "R14",
+        "R18",
+        "R24"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: master plan v1 libraries (markers, schema, stages, templates, ux) were reached only by the retired TS `master` command; `navori master` is native.",
+      "paths": [
+        "packages/cli/src/lib/master/__tests__/markers.test.ts",
+        "packages/cli/src/lib/master/__tests__/schema.test.ts",
+        "packages/cli/src/lib/master/__tests__/stages.test.ts",
+        "packages/cli/src/lib/master/__tests__/templates.test.ts",
+        "packages/cli/src/lib/master/__tests__/ux.test.ts",
+        "packages/cli/src/lib/master/__tests__/test-utils.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/master.rs::status_and_check_report_the_plan",
+        "crates/navori-cli/tests/master.rs::accept_records_publishes_and_closes_the_slice",
+        "crates/navori-core/src/masterplan/v1.rs::slugs_are_kebab"
+      ],
+      "uncovered": [
+        "R31",
+        "R6",
+        "R16",
+        "R48",
+        "R54",
+        "R59",
+        "R20",
+        "R3",
+        "R5",
+        "R50",
+        "R52",
+        "R53",
+        "R34",
+        "R12",
+        "R18",
+        "R21",
+        "R29",
+        "R30",
+        "R42",
+        "R55",
+        "R1",
+        "A1",
+        "A2",
+        "A3"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: the update notice, its remote-version cache and the eol helper were reached only by the deleted TS entry; the notice is native.",
+      "paths": [
+        "packages/cli/src/lib/primitives/__tests__/eol.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/remote-version-cache.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/update-notice.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/tools/update_notice.rs::the_default_fetch_asks_the_public_registry",
+        "crates/navori-core/src/tools/update_notice.rs::a_given_url_is_the_one_asked_and_a_bad_version_is_none",
+        "crates/navori-cli/tests/notices.rs",
+        "crates/navori-cli/tests/update.rs::a_current_cli_says_so_and_refreshes_in_this_process"
+      ],
+      "uncovered": [
+        "R1"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut: spec classify (split/merge thresholds, warnings) and its dead suite; spec/gate.ts is deleted, classification is native (decideGateFromDisk).",
+      "paths": [
+        "packages/cli/src/lib/spec/__tests__/classify.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/spec/gate.rs::scoped_only_with_pending_later_work",
+        "crates/navori-core/src/spec/gate.rs::a_missing_spec_is_unreadable"
+      ],
+      "uncovered": [
+        "R5",
+        "R6",
+        "R7",
+        "R25"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Guard catalog port: guard-catalog-parity.test.ts (81 s, imported the TS render and the Pi extension bridge) and fixtures/guard-catalog.ts become crates/navori-hooks/tests/guard_catalog.rs, which runs the rendered guard-destructive and implementer-no-markdown scripts of the Claude, Codex and Pi copies under bash and zsh. Row mapping, all ported (none has an equivalent named case in guard_destructive/guard_copy_dest/guard_payload/critical_paths_guard, which are corpus and differential loops): destructive-*, owned-copy-*, allowed-*, markdown-*, markdown-read, doctrine-write, markdown-edit, reviewer-markdown, pi-control-copy-out, search-routing-*, search-extraction-*, pi-disable-extension, recursive-remove-ask -> rows of catalog() run by catalog_{claude,codex,pi}_{bash,zsh}; recursive-remove-ask's Claude settings layer -> claude_settings_ask_for_a_recursive_remove; the safe-copy test (cp x /tmp/out; pi --no-extensions | git branch -D | mkfs) -> safe_copies, run by the same six tests; the macOS physical-alias test -> owned-copy-7 and allowed-7; the Codex apply_patch test -> codex_apply_patch_stays_in_the_edit_lane_under_{bash,zsh}. Not decidable by the shell guard, so not ported: approved-by-question (the Pi extension asks on --approved-by, extension-source.ts) and pi-managed-write (the Pi extension blocks writes to .pi/navori.json; denials.test.ts keeps asserting it). Its test-budget entry goes with the file.",
+      "paths": [
+        "packages/cli/src/engines/shared/__tests__/guard-catalog-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/fixtures/guard-catalog.ts"
+      ],
+      "uncovered": [
+        "R2",
+        "R6",
+        "R7",
+        "R8"
+      ],
+      "wasInCi": [],
+      "rust": [
+        "crates/navori-hooks/tests/guard_catalog.rs",
+        "crates/navori-hooks/tests/guard_catalog.rs::claude_settings_ask_for_a_recursive_remove"
+      ]
+    },
+    {
+      "reason": "Director decision (b), 13 Dec: Pi session audit is retired with the audit reader (retired_audit, frozen-ts.patch); first-class-audit.test.ts tested the TS Pi-session parser, correlation and report (parsePiSession, inspectPiSession, resolvePiSession, buildReport, publishReport), which are not ported. Its non-audit case \"the extension returns the summed child usage, and none when a message lacks it\" moved to engines/pi/__tests__/subagent.test.ts with the same title, against the Rust render: it keeps the summed usage, the none-when-missing rule, the exact details of a completed and of a failed child (outcome, failure text, agentId, parentSession) and the spawned environment identity (NAVORI_PI_PARENT_SESSION, NAVORI_PI_CHILD_ID, no CODEX_*/CLAUDE_* leak); only its audit-reader assertions (parse().agents, publishReport) are dropped. The two Pi manifest auditMode cases (\"never emits auditMode (retired) whatever audit.mode says\", \"rejects an unknown auditMode value\") are covered by crates/navori-core/src/render/pi_owned.rs::the_retired_audit_mode_control_is_still_accepted_by_the_reader.",
+      "paths": [
+        "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts"
+      ],
+      "uncovered": [
+        "0053:R1",
+        "A2",
+        "R12",
+        "R3"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/pi/__tests__/first-class-audit.test.ts"
+      ],
+      "noRust": "Pi session audit is retired with the audit reader (director decision (b), 13 Dec; crates/navori-cli/tests/retired_audit.rs pins the retired stub); the non-audit case moved to engines/pi/__tests__/subagent.test.ts."
+    },
+    {
+      "reason": "Director decision, 13 Dec: TS syntax validation before writing a Pi resource was removed by design. Rust owns a Pi source by its digest only, without parsing it (crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing, declared divergence pi-source-hash-ownership), so \"rejects correctly hashed invalid source/agent before any write\", the Node fallback validator cases and the Bun validation case have nothing to check. That the rendered extension is valid and loads is covered by extension-load.test.ts, which loads the Rust render in Pi.",
+      "paths": [
+        "packages/cli/src/engines/pi/__tests__/render-syntax.test.ts"
+      ],
+      "uncovered": [
+        "R6"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/pi/__tests__/render-syntax.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/pi_owned.rs::pi_source_ownership_is_the_hash_without_parsing"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the audit command and its readers are retired by decision (retired-audit); these suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/lib/audit/__tests__/harness.test.ts",
+        "packages/cli/src/lib/audit/__tests__/miners.test.ts",
+        "packages/cli/src/lib/audit/__tests__/parse.test.ts",
+        "packages/cli/src/lib/audit/__tests__/range-metrics.test.ts",
+        "packages/cli/src/lib/audit/__tests__/report.test.ts",
+        "packages/cli/src/lib/audit/__tests__/reviewer-lifecycle.test.ts",
+        "packages/cli/src/lib/audit/__tests__/routing-parity.test.ts",
+        "packages/cli/src/lib/audit/__tests__/signals.test.ts"
+      ],
+      "noRust": "feature retired by decision: audit (navori-cli/tests/retired_audit.rs asserts the command is gone); the TS miners, parser and report have no Rust port",
+      "uncovered": [
+        "R11",
+        "R21",
+        "R4",
+        "R5",
+        "R8",
+        "R10",
+        "R6",
+        "R7",
+        "R18",
+        "R41",
+        "R42",
+        "R9",
+        "0053:R1",
+        "A2",
+        "R12",
+        "R13",
+        "R14",
+        "R2",
+        "R64",
+        "R66",
+        "R70",
+        "R16",
+        "R3",
+        "R17",
+        "R24",
+        "R15",
+        "R65",
+        "R48",
+        "R49",
+        "R71",
+        "R43",
+        "R19",
+        "R20",
+        "R46",
+        "R47",
+        "R63",
+        "A3",
+        "R53",
+        "R54",
+        "R67",
+        "R44"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS Codex engine renderer and its parity checks are deleted; the Rust render ships the Codex tree and is held against the frozen TS by the oracle. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/__tests__/codex-rules.test.ts",
+        "packages/cli/src/engines/codex/__tests__/local-skills.test.ts",
+        "packages/cli/src/engines/codex/__tests__/orphan-strip.test.ts",
+        "packages/cli/src/engines/codex/__tests__/profile-render.test.ts",
+        "packages/cli/src/engines/codex/__tests__/render-codex.test.ts",
+        "packages/cli/src/engines/codex/__tests__/render-read-only-agent.test.ts",
+        "packages/cli/src/engines/codex/__tests__/retired-orphans.test.ts",
+        "packages/cli/src/engines/codex/__tests__/retired-plugin-assets.test.ts",
+        "packages/cli/src/engines/codex/__tests__/vocabulary-alive.test.ts",
+        "packages/cli/src/engines/shared/__tests__/codex-guard-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/codex-parity.test.ts",
+        "packages/cli/src/lib/codex/__tests__/profile-selection.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/codex_engine_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_config_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_hooks_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_agents_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_skills_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_orphans_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_profile_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_rules_parity.rs",
+        "crates/navori-oracle-tests/tests/codex_policies_parity.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs"
+      ],
+      "uncovered": [
+        "R9",
+        "R5",
+        "R10",
+        "R14",
+        "R15",
+        "R36",
+        "R17",
+        "R11",
+        "R12",
+        "R18",
+        "R16",
+        "R8",
+        "R20",
+        "R21",
+        "R23",
+        "R19",
+        "R3",
+        "R4",
+        "R6",
+        "R7",
+        "R27",
+        "R1",
+        "R41",
+        "R2",
+        "R13",
+        "R32",
+        "0035:R11",
+        "0035:R12",
+        "R50",
+        "R28",
+        "R30",
+        "R29",
+        "0041:R6",
+        "0041:R7",
+        "0041:R17",
+        "R26",
+        "R39",
+        "A2",
+        "A4",
+        "R22",
+        "R25"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS Pi engine renderer, health check and parity tables are deleted; the Rust Pi render is held by the oracle. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/shared/__tests__/pi-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/pi-policy-parity.test.ts",
+        "packages/cli/src/lib/__tests__/pi-health.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/pi_engine_parity.rs",
+        "crates/navori-oracle-tests/tests/pi_owned_parity.rs",
+        "crates/navori-oracle-tests/tests/pi_file_rules.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs"
+      ],
+      "uncovered": [
+        "R1",
+        "R7",
+        "R2",
+        "R8",
+        "R16",
+        "R18",
+        "R15"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS AGENTS.md, Copilot and Cursor renderers are deleted; the Rust render writes them and the oracle compares them with the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/agents-md/__tests__/render-agents-md.test.ts",
+        "packages/cli/src/engines/agents-md/__tests__/shared-layer.test.ts",
+        "packages/cli/src/engines/copilot/__tests__/render-copilot.test.ts",
+        "packages/cli/src/engines/cursor/__tests__/render-cursor.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/render_engines.rs",
+        "crates/navori-oracle-tests/tests/codex_agents_md_parity.rs"
+      ],
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS native-hook renderer and the doc-budget render step are deleted; Rust owns both (the wrapper, signature and deps; the budget table). These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/__tests__/native-hook.test.ts",
+        "packages/cli/src/commands/__tests__/doc-budget-render.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/native_hook_parity.rs::native_pieces_match",
+        "crates/navori-oracle-tests/tests/native_hook_parity.rs::wiring_matches_the_golden",
+        "crates/navori-oracle-tests/tests/doc_budget_parity.rs"
+      ],
+      "uncovered": [
+        "R13",
+        "R11",
+        "1880:R13",
+        "#1880",
+        "R48"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS doctor health checks, model profile, plugin loader and master delivery parity are deleted with their commands; the Rust twins are held by the oracle. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/health.test.ts",
+        "packages/cli/src/lib/assets/__tests__/model-profile.test.ts",
+        "packages/cli/src/lib/config/__tests__/plugins.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/permission-modes.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/retired-assets-codex.test.ts",
+        "packages/cli/src/lib/master/__tests__/delivery-engine-parity.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_machine_parity.rs",
+        "crates/navori-oracle-tests/tests/plugins_parity.rs",
+        "crates/navori-oracle-tests/tests/masterplan_parity.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs"
+      ],
+      "uncovered": [
+        "A3",
+        "R41",
+        "R39",
+        "R38",
+        "R12",
+        "R32",
+        "R9",
+        "R11",
+        "R16",
+        "0017:R7",
+        "R7",
+        "0017:R13",
+        "R28",
+        "R4",
+        "R20",
+        "R62",
+        "R58"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS Claude renderer, render plan, executor and their helpers (build-settings, execute-plan, harness-plan, owned paths, workspace skills, marker/interpolate users) are deleted; the Rust render is the product and the oracle holds it against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/__tests__/cited-paths-exist.test.ts",
+        "packages/cli/src/engines/__tests__/compact-interaction.test.ts",
+        "packages/cli/src/engines/__tests__/control-inventory.test.ts",
+        "packages/cli/src/engines/__tests__/empty-placeholder-render.test.ts",
+        "packages/cli/src/engines/__tests__/engine-parity.test.ts",
+        "packages/cli/src/engines/__tests__/functional-delivery.test.ts",
+        "packages/cli/src/engines/__tests__/golden-render-tree.test.ts",
+        "packages/cli/src/engines/__tests__/harness-plan-id.test.ts",
+        "packages/cli/src/engines/__tests__/owned-path-inventory.test.ts",
+        "packages/cli/src/engines/__tests__/search-v2-compat.test.ts",
+        "packages/cli/src/engines/__tests__/unknown-library-warning.test.ts",
+        "packages/cli/src/engines/claude/__tests__/audience-routing.test.ts",
+        "packages/cli/src/engines/claude/__tests__/build-settings.test.ts",
+        "packages/cli/src/engines/claude/__tests__/claude-apendice.test.ts",
+        "packages/cli/src/engines/claude/__tests__/claude-md-budget.test.ts",
+        "packages/cli/src/engines/claude/__tests__/extra-libraries.test.ts",
+        "packages/cli/src/engines/claude/__tests__/frontmatter-merge.test.ts",
+        "packages/cli/src/engines/claude/__tests__/gated-off-prune.test.ts",
+        "packages/cli/src/engines/claude/__tests__/hook-command-guard.test.ts",
+        "packages/cli/src/engines/claude/__tests__/inject-notice-scope.test.ts",
+        "packages/cli/src/engines/claude/__tests__/master-plan-render.test.ts",
+        "packages/cli/src/engines/claude/__tests__/mcp-always-load.test.ts",
+        "packages/cli/src/engines/claude/__tests__/mcp-host-keys.test.ts",
+        "packages/cli/src/engines/claude/__tests__/ola3-fixes.test.ts",
+        "packages/cli/src/engines/claude/__tests__/plugin-scripts-managed.test.ts",
+        "packages/cli/src/engines/claude/__tests__/preset-extras.test.ts",
+        "packages/cli/src/engines/claude/__tests__/render-backup-exclude.test.ts",
+        "packages/cli/src/engines/claude/__tests__/render-native-overlap.test.ts",
+        "packages/cli/src/engines/claude/__tests__/retired-assets.test.ts",
+        "packages/cli/src/engines/claude/__tests__/retired-hooks.test.ts",
+        "packages/cli/src/engines/claude/__tests__/retired-plugin-assets.test.ts",
+        "packages/cli/src/engines/claude/__tests__/retired-plugin-sub-blocks.test.ts",
+        "packages/cli/src/engines/claude/__tests__/retired-skills.test.ts",
+        "packages/cli/src/engines/claude/__tests__/search-v2-render.test.ts",
+        "packages/cli/src/engines/claude/__tests__/session-start-budget.test.ts",
+        "packages/cli/src/engines/claude/__tests__/workspace-root-scope.test.ts",
+        "packages/cli/src/engines/claude/__tests__/workspace-skill-dedup.test.ts",
+        "packages/cli/src/engines/shared/__tests__/backup-proportional.test.ts",
+        "packages/cli/src/engines/shared/__tests__/engine-capabilities.test.ts",
+        "packages/cli/src/engines/shared/__tests__/execute-plan-orphan-scans.test.ts",
+        "packages/cli/src/engines/shared/__tests__/frontmatter-propagation.test.ts",
+        "packages/cli/src/engines/shared/__tests__/i18n-engine-warnings.test.ts",
+        "packages/cli/src/engines/shared/__tests__/native-overlap.test.ts",
+        "packages/cli/src/engines/shared/__tests__/owned-path-inventory.test.ts",
+        "packages/cli/src/engines/shared/__tests__/plugin-extra-vars.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-collision-warning.test.ts",
+        "packages/cli/src/engines/shared/__tests__/render-managed-file.test.ts",
+        "packages/cli/src/engines/shared/__tests__/skip-resolution.test.ts",
+        "packages/cli/src/engines/shared/__tests__/workspace-skills.test.ts",
+        "packages/cli/src/lib/__tests__/config-fields-honored.test.ts",
+        "packages/cli/src/lib/__tests__/dependent-assets.test.ts",
+        "packages/cli/src/lib/__tests__/hooks-per-bash.test.ts",
+        "packages/cli/src/lib/__tests__/mcp-capability-wiring.test.ts",
+        "packages/cli/src/lib/__tests__/plugin-block-retirement.test.ts",
+        "packages/cli/src/lib/__tests__/protocol-coherence.test.ts",
+        "packages/cli/src/lib/__tests__/render-plan-exclude.test.ts",
+        "packages/cli/src/lib/__tests__/render-plan-force.test.ts",
+        "packages/cli/src/lib/__tests__/render-plan-language.test.ts",
+        "packages/cli/src/lib/__tests__/render-plan-retired-plugin.test.ts",
+        "packages/cli/src/lib/__tests__/reviewer-gate-ownership.test.ts",
+        "packages/cli/src/lib/__tests__/skill-caps-composed.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-edit-binding.test.ts",
+        "packages/cli/src/lib/render/__tests__/condition-tokens.test.ts",
+        "packages/cli/src/lib/render/__tests__/removable-normalize.test.ts",
+        "packages/cli/src/lib/render/__tests__/session-state-identity.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/render_claude.rs",
+        "crates/navori-oracle-tests/tests/claude_settings_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_files_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_md_parity.rs",
+        "crates/navori-oracle-tests/tests/harness_plan_parity.rs",
+        "crates/navori-oracle-tests/tests/harness_files_parity.rs",
+        "crates/navori-oracle-tests/tests/owned_paths_parity.rs",
+        "crates/navori-oracle-tests/tests/block_plan_parity.rs",
+        "crates/navori-oracle-tests/tests/workspace_skills_parity.rs",
+        "crates/navori-oracle-tests/tests/managed_file_parity.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs",
+        "crates/navori-oracle-tests/tests/sub_blocks_parity.rs",
+        "crates/navori-oracle-tests/tests/ignore_files_parity.rs"
+      ],
+      "uncovered": [
+        "R22",
+        "R23",
+        "R6",
+        "R7",
+        "R8",
+        "R20",
+        "R21",
+        "R13",
+        "R14",
+        "R9",
+        "R10",
+        "R11",
+        "R16",
+        "R60",
+        "R41",
+        "R1",
+        "R2",
+        "R3",
+        "R18",
+        "R52",
+        "R5",
+        "R19",
+        "R48",
+        "R27",
+        "R4",
+        "A2",
+        "R36",
+        "R37",
+        "R39",
+        "R62",
+        "0017:R13",
+        "A3",
+        "#1245",
+        "R29",
+        "A4",
+        "A1",
+        "R38",
+        "R26",
+        "R12",
+        "R40",
+        "R70",
+        "R30",
+        "R51",
+        "R34",
+        "R35",
+        "R57",
+        "R15",
+        "R24",
+        "R28",
+        "R17",
+        "R47",
+        "R25",
+        "R31",
+        "R32",
+        "R33",
+        "R53",
+        "R54"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS plan gate (evaluatePlanGate, applyPlanGate, escalation, shared check rules, render) is deleted; navori plan gate runs from the Rust binary. The 75 TS gate cases are the recorded verdicts of plan_gate_ts_parity.rs; the shell half of plan-gate.sh (R24, R34) moved to src/lib/__tests__/plan-gate-hook.test.ts, which runs over the Rust-rendered hook.",
+      "paths": [
+        "packages/cli/src/lib/plan/__tests__/check.test.ts",
+        "packages/cli/src/lib/plan/__tests__/escalation.test.ts",
+        "packages/cli/src/lib/plan/__tests__/render.test.ts",
+        "packages/cli/src/lib/plan/__tests__/plan-gate.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/plan_gate_ts_parity.rs::every_recorded_case_matches_the_ts_or_is_declared",
+        "crates/navori-core/tests/plan_gate_ts_parity.rs::the_escalation_cases_are_exactly_the_ones_recorded_at_a_fixed_root",
+        "crates/navori-cli/tests/plan_gate.rs::an_acknowledged_escalation_on_a_codex_dispatch_is_burned_with_the_claim",
+        "crates/navori-cli/tests/plan_gate.rs::an_allowed_dispatch_logs_no_audit_event",
+        "crates/navori-core/src/plan/check.rs",
+        "crates/navori-core/src/plan/escalation.rs",
+        "crates/navori-core/src/plan/gate.rs",
+        "crates/navori-oracle-tests/tests/plan_gate_parity.rs",
+        "crates/navori-oracle-tests/tests/plan_acknowledge_parity.rs"
+      ],
+      "uncovered": [
+        "R15",
+        "R11",
+        "R20",
+        "R9",
+        "R19",
+        "R1",
+        "R2",
+        "R4",
+        "R16",
+        "R17",
+        "R7",
+        "R6",
+        "R5",
+        "R28",
+        "R12",
+        "1286:R19",
+        "#1286",
+        "R8",
+        "#1331",
+        "R3",
+        "R34",
+        "R24",
+        "0045:R15",
+        "0045:R17"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/plan/__tests__/plan-gate.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS native-actor provenance, review-evidence correlation and receipt libraries are deleted; the Rust handoff and receipt twins are held by the oracle.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/engine-neutral-state-integration.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/actor-provenance.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-evidence.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/handoff/review_evidence.rs",
+        "crates/navori-core/src/diagnose/receipt.rs::receipt_check_refuses_a_branch_behind_when_dev_touched_a_file_of_the_pr",
+        "crates/navori-oracle-tests/tests/receipt_sign_parity.rs",
+        "crates/navori-oracle-tests/tests/review_gate_parity.rs"
+      ],
+      "uncovered": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R6",
+        "R7",
+        "R8",
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "R13",
+        "R16"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the audit command and its readers are retired by decision (retired-audit).",
+      "paths": [
+        "packages/cli/src/__tests__/pi-audit-close.test.ts",
+        "packages/cli/src/lib/audit/__tests__/cli-event.test.ts"
+      ],
+      "noRust": "feature retired by decision: audit (navori-cli/tests/retired_audit.rs asserts the command is gone)",
+      "uncovered": [
+        "R10",
+        "R11",
+        "R5",
+        "R8",
+        "R9",
+        "R4",
+        "R3",
+        "R16",
+        "R17",
+        "R55",
+        "R70",
+        "R21",
+        "R26"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS acceptance index, evidence log and fingerprint, workplan schema, content identity and state-root resolution are deleted; routing-watch and expected-capture now seed and check their fixtures through navori-rust plan. The Rust twins are held against the frozen TS by the oracle.",
+      "paths": [
+        "packages/cli/src/lib/plan/__tests__/acceptance-index.test.ts",
+        "packages/cli/src/lib/plan/__tests__/evidence.test.ts",
+        "packages/cli/src/lib/plan/__tests__/schema.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/content-identity.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/state-root.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/plan/acceptance_index.rs",
+        "crates/navori-core/src/state_files.rs",
+        "crates/navori-core/src/content_identity.rs",
+        "crates/navori-core/src/plan/check.rs",
+        "crates/navori-oracle-tests/tests/plan_evidence_parity.rs",
+        "crates/navori-oracle-tests/tests/plan_validate_evidence_parity.rs",
+        "crates/navori-oracle-tests/tests/plan_parity.rs"
+      ],
+      "uncovered": [
+        "R6",
+        "0063:R6",
+        "0063:R7",
+        "0063:R8",
+        "R7",
+        "R8",
+        "R9",
+        "1611:R7",
+        "R35",
+        "R14",
+        "R19",
+        "R20",
+        "R10",
+        "R13",
+        "0045:R15",
+        "R16",
+        "R17",
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R11"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS gate runner, its cache, the handoff render and the review sidecar schema are deleted; navori gate and navori handoff run from the Rust binary.",
+      "paths": [
+        "packages/cli/src/__tests__/repo-config.test.ts",
+        "packages/cli/src/lib/gate/__tests__/cache.test.ts",
+        "packages/cli/src/lib/gate/__tests__/run.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/handoff-render.test.ts",
+        "packages/cli/src/lib/handoff/__tests__/review-schema.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/gate/run/tests.rs",
+        "crates/navori-oracle-tests/tests/gate_run_parity.rs",
+        "crates/navori-core/src/handoff/implementation.rs",
+        "crates/navori-core/src/handoff/review.rs",
+        "crates/navori-oracle-tests/tests/review_check_parity.rs"
+      ],
+      "uncovered": [
+        "R13",
+        "R12",
+        "R14",
+        "R17",
+        "A1",
+        "#1307",
+        "R30",
+        "R21",
+        "R16"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS tools command (notice, session-context) and the tool-version notice, probe, cache and which libraries are deleted; navori tools runs from the Rust binary, and session-start-hook.test.ts now drives that binary for the reserved delivery.",
+      "paths": [
+        "packages/cli/src/commands/__tests__/tools-notice.test.ts",
+        "packages/cli/src/commands/__tests__/tools-session-context.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/tool-version-notice.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/which.test.ts"
+      ],
+      "rust": [
+        "crates/navori-cli/tests/tools.rs",
+        "crates/navori-cli/tests/session_start_git.rs",
+        "crates/navori-hooks/tests/session_start.rs",
+        "crates/navori-core/src/tools/update_notice.rs",
+        "crates/navori-oracle-tests/tests/notices_parity.rs"
+      ],
+      "uncovered": [
+        "#1244",
+        "R25",
+        "R11"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS rust-shadow journal and report and the audit readers they shared (parse, discovery, paths, outcomes, task metrics, recommend) are deleted; both features are retired by decision.",
+      "paths": [
+        "packages/cli/src/lib/audit/__tests__/attribution-skill.test.ts",
+        "packages/cli/src/lib/audit/__tests__/discovery.test.ts",
+        "packages/cli/src/lib/audit/__tests__/outcomes.test.ts",
+        "packages/cli/src/lib/audit/__tests__/paths.test.ts",
+        "packages/cli/src/lib/audit/__tests__/recommend.test.ts",
+        "packages/cli/src/lib/audit/__tests__/task-metrics.test.ts",
+        "packages/cli/src/lib/rust-shadow/__tests__/command.test.ts",
+        "packages/cli/src/lib/rust-shadow/__tests__/journal.test.ts"
+      ],
+      "noRust": "features retired by decision: tools rust-shadow (navori-cli/tests/tools.rs::the_tools_usage_no_longer_lists_the_retired_rust_shadow) and audit (navori-cli/tests/retired_audit.rs); the journal, the shadow report and the audit miners have no Rust port",
+      "uncovered": [
+        "R4",
+        "R5",
+        "R9",
+        "R10",
+        "R8",
+        "R21",
+        "R61",
+        "R62",
+        "R24",
+        "R2",
+        "R3",
+        "R16",
+        "R17",
+        "R18",
+        "R11",
+        "R15",
+        "R20",
+        "R12",
+        "R13",
+        "R19",
+        "R50"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/rust-shadow/__tests__/journal.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS dominio and workspace libraries (manifest, registry, link, monorepo discovery), the lockfile primitive and the Codex model catalog are deleted; navori dominio, workspace and the lockfile run from the Rust binary.",
+      "paths": [
+        "packages/cli/src/lib/codex/__tests__/model-catalog.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/lockfile.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace-link.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/dominio.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/workspace/manifest/tests.rs",
+        "crates/navori-core/src/workspace/registry/tests.rs",
+        "crates/navori-core/src/workspace/repo_registry/tests.rs",
+        "crates/navori-cli/src/workspace/tests.rs",
+        "crates/navori-cli/tests/workspace.rs",
+        "crates/navori-cli/src/dominio.rs",
+        "crates/navori-core/src/lockfile.rs",
+        "crates/navori-core/src/render/codex_catalog.rs"
+      ],
+      "uncovered": [
+        "R32",
+        "R10",
+        "R11",
+        "R15",
+        "#1269",
+        "A1",
+        "1054:A1"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/workspace/__tests__/dominio.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/workspace.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS complexity classifier, expected-clause parser, plan signals, one-page spec tasks/check/classify/requirements and the source classifier are deleted; navori plan classify, spec check and the doctor source rules run from the Rust binary, whose tables are pinned to the frozen TS.",
+      "paths": [
+        "packages/cli/src/lib/spec/__tests__/check.test.ts",
+        "packages/cli/src/lib/spec/__tests__/real-specs.test.ts",
+        "packages/cli/src/lib/plan/__tests__/classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/expected.test.ts",
+        "packages/cli/src/lib/spec/__tests__/tasks.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/source-classify.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/plan/expected.rs",
+        "crates/navori-core/tests/plan_tables.rs",
+        "crates/navori-oracle-tests/tests/plan_parity.rs",
+        "crates/navori-core/src/spec/tasks.rs",
+        "crates/navori-core/src/spec/mod.rs",
+        "crates/navori-oracle-tests/tests/onepage_parity.rs",
+        "crates/navori-core/tests/source_classify_artifacts.rs"
+      ],
+      "uncovered": [
+        "R1",
+        "R2",
+        "R3",
+        "R4",
+        "R5",
+        "R9",
+        "R21",
+        "R19",
+        "0045:R17",
+        "R11",
+        "R10",
+        "R8",
+        "R7",
+        "R12",
+        "R13",
+        "R14"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/diagnose/__tests__/source-classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/classify.test.ts",
+        "packages/cli/src/lib/plan/__tests__/expected.test.ts",
+        "packages/cli/src/lib/spec/__tests__/tasks.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS retired-plugin-asset tables, legacy plugin script fingerprints, native-hook doctor check, backup store and home resolution are deleted; the Rust twins hold them against the frozen TS. home-isolation and rust-oracle keep their cases with the env lookup and the managed hash inlined.",
+      "paths": [
+        "packages/cli/src/lib/diagnose/__tests__/native-hooks.test.ts",
+        "packages/cli/src/lib/render/__tests__/backup.test.ts",
+        "packages/cli/src/engines/shared/__tests__/retired-plugin-assets.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/diagnose/native_hooks.rs",
+        "crates/navori-core/src/render/removable.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs",
+        "crates/navori-oracle-tests/tests/native_hooks_parity.rs",
+        "crates/navori-core/src/backup.rs"
+      ],
+      "uncovered": [
+        "R5",
+        "R6"
+      ],
+      "wasInCi": [
+        "packages/cli/src/engines/shared/__tests__/retired-plugin-assets.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS skill index, preset catalog, project detection and the roster/harness-assets lists are deleted; the Rust render owns them (skill lists pinned to the asset suites by harness_plan.rs::skill_lists_match_the_test_helper, presets and detection held by the oracle). These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/shared/__tests__/roster-parity.test.ts",
+        "packages/cli/src/engines/shared/__tests__/skills-index.test.ts",
+        "packages/cli/src/lib/__tests__/search-v2-manifests.test.ts",
+        "packages/cli/src/lib/config/__tests__/presets.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/detect.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/tests-policy.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/harness_plan.rs::skill_lists_match_the_test_helper",
+        "crates/navori-oracle-tests/tests/harness_plan_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-core/src/diagnose/detect.rs"
+      ],
+      "uncovered": [
+        "R38",
+        "R42",
+        "R29",
+        "R1",
+        "R2",
+        "R3",
+        "A4",
+        "A1",
+        "A2"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS activation-alias table is deleted with gen-schemas; scripts/py/activation-aliases.json stays as a versioned file.",
+      "paths": [
+        "packages/cli/src/lib/assets/__tests__/activation-aliases.test.ts"
+      ],
+      "noRust": "the retired-to-successor mapping is compared with the Rust retirements by schema_json_parity.rs; the side, reasons and role aliases are data read only by scripts/py/mine-activation.py and have no Rust source",
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS bench primitives are deleted; the live bench ran the TS CLI and nothing ships it.",
+      "paths": [
+        "packages/cli/src/lib/primitives/__tests__/bench.test.ts"
+      ],
+      "noRust": "feature retired by decision (14 Dec 2026): the live bench ran the TS CLI; nothing ships it",
+      "uncovered": [],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS agent MCP tool grants, settings coexistence, prompt loader, Claude infra and legacy agent tables and the dependency-usage probe are deleted; the Rust render and doctor own them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/agent-mcp-tools.test.ts",
+        "packages/cli/src/engines/claude/__tests__/coexist-settings.test.ts",
+        "packages/cli/src/engines/claude/__tests__/prompts-loader.test.ts",
+        "packages/cli/src/lib/assets/__tests__/claude-infra.test.ts",
+        "packages/cli/src/lib/assets/__tests__/legacy-agents.test.ts",
+        "packages/cli/src/lib/diagnose/__tests__/dep-usage.test.ts"
+      ],
+      "rust": [
+        "crates/navori-oracle-tests/tests/settings_file_parity.rs",
+        "crates/navori-oracle-tests/tests/plugins_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_assets_parity.rs",
+        "crates/navori-oracle-tests/tests/doctor_local_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_settings_parity.rs"
+      ],
+      "uncovered": [
+        "R36",
+        "R37",
+        "R42"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS Codex local-skill pointer and workspace monorepo discovery are deleted; the Rust twins are held by the oracle. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/codex/__tests__/local-skill-pointer.test.ts",
+        "packages/cli/src/lib/workspace/__tests__/monorepo.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/local_skill_pointer.rs",
+        "crates/navori-core/src/render/monorepo.rs"
+      ],
+      "uncovered": [
+        "R9",
+        "R10",
+        "R11",
+        "R12",
+        "A3"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS sweep of every shipped asset for retired ids (R43/R44) and its roster/retired-name tables are deleted; the same sweep runs in Rust over core-assets and the plugins.",
+      "paths": [
+        "packages/cli/src/lib/assets/__tests__/retired-names.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/src/render/retirements.rs::retired_names_appear_in_no_shipped_asset"
+      ],
+      "uncovered": [
+        "R43",
+        "R44"
+      ],
+      "wasInCi": [
+        "packages/cli/src/lib/assets/__tests__/retired-names.test.ts"
+      ]
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS config reader, zod schema, schema URL, plugin loader and the schema-publish drift test are deleted; the published JSON schemas are versioned files and schema_json_parity.rs holds them against the Rust config model. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/codex/__tests__/codex-root-scope.test.ts",
+        "packages/cli/src/lib/__tests__/schema-publish.test.ts",
+        "packages/cli/src/lib/config/__tests__/config-key-rule.test.ts",
+        "packages/cli/src/lib/config/__tests__/config.test.ts",
+        "packages/cli/src/lib/config/__tests__/deliveries.test.ts",
+        "packages/cli/src/lib/config/__tests__/schema-url.test.ts",
+        "packages/cli/src/lib/config/__tests__/schema.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/schema_json_parity.rs",
+        "crates/navori-core/tests/config.rs",
+        "crates/navori-oracle-tests/tests/config_parity.rs",
+        "crates/navori-oracle-tests/tests/effective_config_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs"
+      ],
+      "uncovered": [
+        "R8",
+        "R5",
+        "R9",
+        "R4",
+        "R25",
+        "R1",
+        "R40",
+        "R42",
+        "R33",
+        "A2",
+        "R2",
+        "R3",
+        "R44",
+        "R70",
+        "R13",
+        "R21",
+        "R11",
+        "R12",
+        "R16",
+        "R6"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS i18n catalog, interpolate, placeholders, marker, removable and scaffold modules are deleted; Rust owns them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/lib/__tests__/i18n.test.ts",
+        "packages/cli/src/lib/render/__tests__/interpolate.test.ts",
+        "packages/cli/src/lib/render/__tests__/marker.test.ts",
+        "packages/cli/src/lib/render/__tests__/placeholders.test.ts",
+        "packages/cli/src/lib/render/__tests__/removable-native-signature.test.ts",
+        "packages/cli/src/lib/render/__tests__/retire-decision.test.ts",
+        "packages/cli/src/lib/render/__tests__/scaffold.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/markers.rs",
+        "crates/navori-oracle-tests/tests/marker_parity.rs",
+        "crates/navori-oracle-tests/tests/interpolate_parity.rs",
+        "crates/navori-oracle-tests/tests/presets_parity.rs",
+        "crates/navori-core/src/render/removable.rs",
+        "crates/navori-oracle-tests/tests/retirements_parity.rs"
+      ],
+      "uncovered": [
+        "R8",
+        "R25",
+        "R24",
+        "0045:R16",
+        "0045:R24",
+        "R9",
+        "#1544",
+        "#1590",
+        "A1",
+        "R34"
+      ],
+      "wasInCi": []
+    },
+    {
+      "reason": "Final TS cut (batch 2): the TS asset parser, deep merge and the atomic-write, error, JSON-ownership and semver primitives are deleted; Rust owns them and the oracle holds them against the frozen TS. These suites were in no CI list.",
+      "paths": [
+        "packages/cli/src/engines/claude/__tests__/deep-merge.test.ts",
+        "packages/cli/src/engines/claude/__tests__/parse-asset.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/atomic.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/errors.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/json-ownership.test.ts",
+        "packages/cli/src/lib/primitives/__tests__/semver.test.ts"
+      ],
+      "rust": [
+        "crates/navori-core/tests/semver.rs",
+        "crates/navori-oracle-tests/tests/semver_parity.rs",
+        "crates/navori-oracle-tests/tests/ownership_parity.rs",
+        "crates/navori-oracle-tests/tests/claude_files_parity.rs",
+        "crates/navori-oracle-tests/tests/settings_file_parity.rs",
+        "crates/navori-core/tests/fs.rs"
+      ],
+      "uncovered": [
+        "A2"
+      ],
+      "wasInCi": []
+    }
+  ],
+  "retiredOracleCases": [
+    {
+      "id": "all:invalid-config-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "claude-en:configure-migrate-all-invalid-json-repo-preview",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "claude-en:configure-migrate-all-migrated-repo-fails-the-schema-apply",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "delegation:ported-command-unported-flag",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "empty:configure-migrate-clash-scout-invalid-value",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "empty:configure-migrate-invalid-json",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "empty:configure-migrate-migrated-config-fails-the-schema",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "empty:configure-migrate-top-level-null",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "gate-fast:config-no-legible",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "gate-foreign:config-schema-invalida-registrado",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 64); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "gate-probe:aviso-de-config",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "init-delegates:husky-file",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-extra-positional-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-invalid-reference-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:acknowledge-missing-opening-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:check-source-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 2); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:classify-draft-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-bad-json-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:render-locked-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-bad-history-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-escalation-record-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:reset-incomplete-history-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-bad-schema-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-locked-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-cmd:update-repeated-decision-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-diff:base-inexistente",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-diff:borrador-mal-formado",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "plan-diff:workplan-invalido",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "render-delegates:no-config",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "spec-bad-config:check-delegates",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "spec-bad-config:configure-invalid-config",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "surface:no-such-command",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 naming the cause and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:accept-new-files-keep-mine",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:bulk-conflict",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:prose-accept-new-files",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "sync-delegates:prose-accept-new-files-json",
+      "disposition": "unmodeled-stop",
+      "reason": "legacy-cut: the pinned TS rejected this input (exit 1); the Rust binary now stops at exit 69 (or 72 if it may have written) naming the cause, and never hands the invocation to the TS."
+    },
+    {
+      "id": "tools:rust-shadow-no-command-delegates",
+      "disposition": "obsolete",
+      "reason": "legacy-cut: the `tools rust-shadow` command and the shadow mode it drove are deleted with the TS delegation; nothing is left to check."
     }
   ]
 }

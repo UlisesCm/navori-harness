@@ -1,14 +1,24 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
 import { expandHookIncludes } from "../render/hook-includes.ts";
 import { acrossShells, type HookShell } from "./helpers/shells.ts";
-import { buildClaudeSettings } from "../../engines/claude/build-settings.ts";
-import { resolveHarnessPlan } from "../../engines/shared/harness-plan.ts";
-import type { NavoriConfig } from "../config/config.ts";
+import {
+  minimalConfig,
+  renderedClaudeHooks,
+  renderHarness,
+  type ClaudeHookBucket,
+} from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Behavioral tests for core-assets/hooks/general-purpose-confirm.sh (spec 0039 R40).
@@ -145,49 +155,36 @@ describe.runIf(runsBash)("general-purpose-confirm.sh — Codex copy (spec 0041 R
   });
 });
 
-const MINIMAL_CONFIG = {
-  name: "test",
-  engines: ["claude"],
-  preset: "custom",
-  version: "1.0.0",
-  language: "es",
-  branchBase: "main",
-  commits: "conventional-es",
-} as unknown as NavoriConfig;
+const MINIMAL_CONFIG = minimalConfig();
+const WITHOUT_SCOUT = minimalConfig({ harness: { scout: false } });
 
 describe("general-purpose-confirm — wiring", () => {
-  type Bucket = {
-    matcher?: string;
-    hooks: Array<{ command: string; if?: string }>;
-  };
-  const preToolUse = (config: NavoriConfig): Bucket[] =>
-    (buildClaudeSettings(config, []).hooks as { PreToolUse?: Bucket[] }).PreToolUse ?? [];
+  const preToolUse = (config: Record<string, unknown>): ClaudeHookBucket[] =>
+    renderedClaudeHooks(config).PreToolUse ?? [];
 
   // Covers: R40, R70
   it("queda en PreToolUse(Agent) sin `if` (el filtro vive en el script)", () => {
     const hook = preToolUse(MINIMAL_CONFIG)
       .filter((b) => b.matcher === "Agent")
       .flatMap((b) => b.hooks)
-      .find((h) => h.command.includes("general-purpose-confirm.sh"));
+      .find((h) => h.command?.includes("general-purpose-confirm.sh"));
+    expect(hook).toBeDefined();
     expect(hook?.if).toBeUndefined();
   });
 
   // Covers: R40
   it("desaparece con el scout deshabilitado", () => {
-    const commands = preToolUse({ ...MINIMAL_CONFIG, harness: { scout: false } } as NavoriConfig)
+    const commands = preToolUse(WITHOUT_SCOUT)
       .flatMap((b) => b.hooks)
-      .map((h) => h.command);
+      .map((h) => h.command ?? "");
     expect(commands.some((c) => c.includes("general-purpose-confirm.sh"))).toBe(false);
   });
 
   // Covers: R40
-  it("el plan lo materializa solo con el scout habilitado", () => {
-    const core = resolve(getCoreRoot(), "core-assets");
-    const ids = (config: NavoriConfig): string[] =>
-      resolveHarnessPlan(config, core, null).hooks.map((h) => h.id);
-    expect(ids(MINIMAL_CONFIG)).toContain("general-purpose-confirm");
-    expect(ids({ ...MINIMAL_CONFIG, harness: { scout: false } } as NavoriConfig)).not.toContain(
-      "general-purpose-confirm",
-    );
+  it("el render lo instala solo con el scout habilitado", () => {
+    const installed = (config: Record<string, unknown>): boolean =>
+      existsSync(renderHarness(config).path(".claude/hooks/general-purpose-confirm.sh"));
+    expect(installed(MINIMAL_CONFIG)).toBe(true);
+    expect(installed(WITHOUT_SCOUT)).toBe(false);
   });
 });

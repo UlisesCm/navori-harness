@@ -1,0 +1,6 @@
+[project]
+name = "pyapp"
+version = "0.1.0"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

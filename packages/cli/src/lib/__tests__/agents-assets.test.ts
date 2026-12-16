@@ -2,8 +2,7 @@ import { describe, it, expect } from "vitest";
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { getCoreRoot } from "../render/bundled-assets.ts";
-import { conditionOrchestration } from "../render/render-plan.ts";
-import { NavoriConfigSchema } from "../config/schema.ts";
+import { minimalConfig, renderHarness } from "../../__tests__/helpers/rust-render.ts";
 
 /**
  * Sanity checks for the agent assets shipped with @navori/core.
@@ -443,15 +442,13 @@ describe("architect never issues a verdict nor decomposes and stays under 700 wo
 
   // Covers: R36, R37
   it("can dispatch scout and scribe through a parenthesised Agent entry", () => {
-    const toolsWith = (scribeOwnsMarkdown: boolean): string | undefined => {
-      const config = NavoriConfigSchema.parse({
-        name: "architect-tools",
-        engines: ["claude"],
-        preset: "custom",
-        harness: { scribeOwnsMarkdown },
-      });
-      return parseAsset(conditionOrchestration(raw, config)).frontmatter.tools;
-    };
+    // The architect as `navori-rust render` installs it, with and without the scribe.
+    const toolsWith = (scribeOwnsMarkdown: boolean): string | undefined =>
+      parseAsset(
+        renderHarness(minimalConfig({ harness: { scribeOwnsMarkdown } })).read(
+          ".claude/agents/architect.md",
+        ),
+      ).frontmatter.tools;
     expect(toolsWith(true)).toContain("Agent(scout, scribe)");
     // #1525: scribe is not installed without harness.scribeOwnsMarkdown.
     expect(toolsWith(false)).toContain("Agent(scout)");
@@ -489,22 +486,13 @@ describe("architect never issues a verdict nor decomposes and stays under 700 wo
     expect(parsed.frontmatter.description).toMatch(/what to build and why/i);
   });
 
-  it("uses web sources for expiring facts and writes master-plan artifacts", () => {
+  it("uses web sources for expiring facts and cites official documentation", () => {
     const tools = (parsed.frontmatter.tools ?? "").split(",").map((tool) => tool.trim());
     expect(tools).toContain("WebFetch");
     expect(tools).toContain("WebSearch");
     expect(managed).toContain("[SIN VERIFICAR]");
-    expect(managed).toContain("<etapa>/plans/plan<n>.md");
     expect(managed).toMatch(/documentaci[oó]n oficial/i);
     expect(managed).toMatch(/fecha de consulta/i);
-  });
-});
-
-// Covers: R14
-describe("scout master-plan map contract (spec 0034 T15)", () => {
-  it("writes the named master-plan codebase map", () => {
-    const body = readAgent("scout");
-    expect(body).toContain("context/CODEBASE.md");
   });
 });
 

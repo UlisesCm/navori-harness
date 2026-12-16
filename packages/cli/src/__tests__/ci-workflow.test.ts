@@ -26,14 +26,20 @@ const stepRuns = (body: string): string[] =>
 describe("ci workflow", () => {
   // Covers: R18 R23
   it("quality corre hacia dev y main y compila una vez", () => {
-    const checks = job("checks");
-    // No branch or label filter: a skipped `checks` would pass a required check (#1562).
-    expect(checks).not.toMatch(/^ {4}if:/m);
+    // A skipped `checks` would pass a required check (#1562): it runs always and is green only
+    // when every job it needs succeeded; those jobs have no branch or label filter.
+    const required = job("checks");
+    expect(required).toMatch(/^ {4}if: always\(\)$/m);
+    expect(required).toMatch(/^ {4}needs: \[gate, rust-tests\]$/m);
+    expect(required).toContain("RESULTS: ${{ join(needs.*.result, ' ') }}");
+    expect(required).toContain('[ "$result" = success ] || exit 1');
+    for (const name of ["gate", "rust-tests"]) expect(job(name)).not.toMatch(/^ {4}if:/m);
+    const checks = job("gate");
     const runs = stepRuns(checks);
-    expect(runs.filter((r) => /ensure-dist|\bbuild\b/.test(r) && !r.includes("website"))).toEqual([
-      "bun run ensure-dist",
-    ]);
-    expect(runs.indexOf("bun run ensure-dist")).toBeLessThan(runs.indexOf("bun run check:render"));
+    // No TypeScript build any more: nothing builds a `dist/` the suites would need.
+    expect(runs.filter((r) => /ensure-dist|\bbuild\b/.test(r) && !r.includes("website"))).toEqual(
+      [],
+    );
     expect(checks).not.toContain("test:coverage");
     expect(checks).toContain("check:tests-preserved");
     // A PR to dev compares against the event's base SHA, not the live tip of origin/dev (#1566).
@@ -48,18 +54,25 @@ describe("ci workflow", () => {
 
   // Covers: R23 R24 R25
   it("checks corre el gate Rust y deja la suite TS a asset-suites (C1, C2, C3)", () => {
-    const checks = job("checks");
+    // C1: `checks` needs `gate` (the post-cutover gate minus cargo test) and `rust-tests` (the
+    // cargo tests, every nextest partition), so the required status runs the whole Rust gate.
+    const checks = job("gate");
     const runs = stepRuns(checks);
     expect(checks).toContain("- run: rustup show active-toolchain");
     expect(checks).toContain("hashFiles('rust-toolchain.toml', 'Cargo.lock')");
     expect(runs).toContain("bun run check:post-cutover");
-    expect(runs.indexOf("bun run ensure-dist")).toBeLessThan(
-      runs.indexOf("bun run check:post-cutover"),
+    const tests = job("rust-tests");
+    expect(tests).toContain("partition: [1, 2, 3]");
+    expect(tests).toContain("- run: rustup show active-toolchain");
+    expect(tests).toContain(
+      "run: cargo nextest run --workspace --exclude navori-oracle-tests --locked --no-fail-fast --partition hash:${{ matrix.partition }}/3",
     );
+    expect(tests).toContain("fail-fast: false");
     // C3: neither the TS lint/typecheck nor the bundle size of the frozen TS gate `dev` any more.
-    expect(checks).not.toMatch(/\b(?:lint|typecheck|check:size)\b/);
-    // C2: the Node floor job stays.
-    expect(job("node-floor")).toContain("smoke-node-floor.mjs");
+    for (const body of [job("checks"), checks, tests])
+      expect(body).not.toMatch(/\b(?:lint|typecheck|check:size)\b/);
+    // C2: no Node floor job: the published package ships the Rust binary, not a TS bundle.
+    expect(workflow).not.toMatch(/^ {2}node-floor:$/m);
     const assets = job("asset-suites");
     expect(assets).toContain(LABEL_FILTER);
     expect(stepRuns(assets)).toContain("bun run test:assets");
@@ -69,14 +82,21 @@ describe("ci workflow", () => {
   });
 
   // Covers: R22
-  it("todo PR a main corre check-pin con el historial completo (D53)", () => {
-    const pin = job("legacy-pin");
-    expect(pin).toContain("github.base_ref == 'main'");
-    expect(pin).toContain(LABEL_FILTER);
-    expect(pin).toContain("fetch-depth: 0");
-    expect(pin).toContain("node scripts/js/dist-assemble.mjs check-pin");
-    // ci.yml has no `paths:` filter, so a dev → main PR that touches no release file still runs it.
+  it("ningún workflow publica, arma ni ensaya navori-legacy; el oráculo sigue trayendo su commit", () => {
+    const workflows = join(import.meta.dirname, "../../../../.github/workflows");
+    expect(workflow).not.toMatch(/^ {2}legacy-pin:$/m);
+    for (const name of ["ci.yml", "rust-release.yml", "rust.yml"]) {
+      expect(readFileSync(join(workflows, name), "utf8")).not.toMatch(
+        /navori-legacy|dist-legacy|check-pin|^ {2}legacy(?:-cutover|-smoke)?:$/m,
+      );
+    }
+    // ci.yml has no `paths:` filter, so every PR runs its jobs.
     expect(workflow).not.toMatch(/^\s+paths:/m);
+    // The shallow jobs that build the frozen TS fetch the pinned commit themselves (ensureCommit),
+    // so none of them depends on `fetch-depth: 0` or on the oracle-ref tag existing.
+    expect(
+      readFileSync(join(import.meta.dirname, "../../../../scripts/js/frozen-ts.mjs"), "utf8"),
+    ).toContain('"fetch", "--no-tags", "--depth=1", "origin", commit');
   });
 
   it("a full label added after opening starts the suite and other labels only repeat checks (#1551, #1562)", () => {

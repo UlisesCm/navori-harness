@@ -23,8 +23,20 @@ interface Preservation {
     changes: { modified: string[]; deleted: string[] };
     readBase: (path: string) => string | null;
     readNow: (path: string) => string | null;
+    survivors?: string[];
+    suites?: string[];
+    baseSuites?: string[] | null;
+    notes?: string[];
   }) => string[];
   parseNameStatus: (output: string) => { modified: string[]; deleted: string[] };
+  rustTestExists: (spec: string) => boolean;
+  rustTestFns: (text: string) => Set<string>;
+  retiredOracleViolations: (
+    entries: unknown[],
+    liveIds: Set<string> | null,
+    surfaceIds?: Set<string> | null,
+  ) => string[];
+  baseSuiteLists: (readBase: (path: string) => string | null) => string[] | null;
   compareLiteralBaseline: (input: {
     baseline: { positive?: unknown[]; negative?: unknown[] };
     expected: { positive: number; negative: number; equivalenceCase: string };
@@ -44,9 +56,16 @@ const SCRIPT = resolve(
   "check-test-preservation.mjs",
 );
 // Loaded by computed URL: a static import would pull the root script under this package's rootDir.
-const { compareFile, compareLiteralBaseline, checkPreservation, parseNameStatus } = (await import(
-  pathToFileURL(SCRIPT).href
-)) as Preservation;
+const {
+  compareFile,
+  compareLiteralBaseline,
+  checkPreservation,
+  parseNameStatus,
+  rustTestExists,
+  rustTestFns,
+  baseSuiteLists,
+  retiredOracleViolations,
+} = (await import(pathToFileURL(SCRIPT).href)) as Preservation;
 
 const BASE = [
   "// Covers: R1, R2",
@@ -138,6 +157,7 @@ describe("check-test-preservation", () => {
         JSON.stringify({
           baseRef: real.baseRef,
           files: real.files,
+          retired: real.retired ?? [],
           merges: [
             { ...real.merges[0], from: ["packages/cli/src/__tests__/ya-no-existe.test.ts"] },
           ],
@@ -229,5 +249,226 @@ describe("check-test-preservation", () => {
     expect(run({ merges: [merge] }, absorbed)).toEqual([]);
     const noReason = { into: "into.test.ts", from: ["old.test.ts"] };
     expect(run({ merges: [noReason] }, absorbed)).toContain("into.test.ts: merge has no reason");
+  });
+  describe("retired areas", () => {
+    const AREA = "packages/cli/src/lib/master/";
+    const OLD = `packages/cli/src/lib/master/__tests__/close.test.ts`;
+    const OLD_TEXT = [
+      "// Covers: R1 — spec 0054",
+      "// Covers: R2",
+      'it("a", () => {});',
+      "it.each(ROWS)(`$id`, () => {});",
+    ].join("\n");
+    const KEPT = "packages/cli/src/__tests__/kept.test.ts";
+    const KEPT_TEXT = ["// Covers: R1 — spec 0054", 'it("k", () => {});'].join("\n");
+    const entry = {
+      reason: "master moved to Rust",
+      paths: [AREA],
+      uncovered: ["R2"],
+      rust: ["crates/navori-core/src/spec/gate.rs::scoped_only_with_pending_later_work"],
+    };
+    const run = (
+      retired: unknown[],
+      over: {
+        survivors?: string[];
+        suites?: string[];
+        baseSuites?: string[] | null;
+        now?: Record<string, string>;
+      } = {},
+      notes?: string[],
+    ) =>
+      checkPreservation({
+        config: { retired },
+        changes: { modified: [], deleted: [OLD] },
+        readBase: files({ [OLD]: OLD_TEXT }),
+        readNow: files(over.now ?? { [KEPT]: KEPT_TEXT }),
+        survivors: over.survivors ?? [KEPT],
+        suites: over.suites ?? ["src/__tests__/kept.test.ts"],
+        baseSuites: over.baseSuites === undefined ? [] : over.baseSuites,
+        notes,
+      });
+
+    // Covers: R21
+    it("a deletion names the Rust test that replaces it, or says the feature was retired, not ported", () => {
+      const { rust: _rust, ...bare } = entry;
+      expect(run([bare]).join("\n")).toContain('names no Rust test in "rust"');
+      expect(run([{ ...bare, noRust: "retired by decision" }])).toEqual([]);
+      expect(run([{ ...entry, noRust: "retired by decision" }]).join("\n")).toContain(
+        "alternatives",
+      );
+      const missing = run([
+        { ...entry, rust: ["crates/navori-core/src/spec/gate.rs::no_such_test"] },
+      ]);
+      expect(missing.join("\n")).toContain("is not an existing .rs file or test fn");
+      const escaping = run([{ ...entry, rust: ["../outside.rs"] }]);
+      expect(escaping.join("\n")).toContain("is not an existing .rs file or test fn");
+    });
+
+    // Covers: R21
+    it("a Rust coverage name is an exact test fn: never a pattern, a comment or a helper", () => {
+      const file = "crates/navori-cli/tests/gate_contract.rs";
+      expect(rustTestExists(`${file}::an_unknown_kind_exits_2_with_the_one_line_usage`)).toBe(true);
+      expect(rustTestExists(file)).toBe(true);
+      // Regex metacharacters and prefixes of a real name are not names.
+      expect(rustTestExists(`${file}::foo|.*`)).toBe(false);
+      expect(rustTestExists(`${file}::.*`)).toBe(false);
+      expect(rustTestExists(`${file}::an_unknown_kind`)).toBe(false);
+      // Non-test fns (here the fixture helper) and missing files do not count.
+      expect(rustTestExists(`${file}::repo`)).toBe(false);
+      expect(rustTestExists("crates/navori-cli/tests/no_such_file.rs")).toBe(false);
+      const source = [
+        "// fn commented() {}",
+        "/// fn doc_comment() {}",
+        "fn helper() {}",
+        "#[test]",
+        "fn real() {}",
+        "#[tokio::test]",
+        "/// doc between",
+        "async fn async_real() {}",
+        "#[derive(Debug)]",
+        "fn derived() {}",
+      ].join("\n");
+      expect([...rustTestFns(source)].sort()).toEqual(["async_real", "real"]);
+    });
+
+    // Covers: R21
+    it("a declared retirement passes with a non-literal case and names the file and the uncovered token", () => {
+      const notes: string[] = [];
+      expect(run([entry], {}, notes)).toEqual([]);
+      expect(notes).toContain(`retired ${OLD}`);
+      expect(notes).toContain("uncovered by any surviving test: R2");
+      expect(notes).not.toContain("uncovered by any surviving test: 0054:R1");
+      // The same deletion without a declaration still fails.
+      expect(run([]).join("\n")).toContain("file deleted without removedCases");
+    });
+
+    // Covers: R21
+    it("rejects a retirement without reason, outside packages/cli/src or with a glob", () => {
+      expect(run([{ ...entry, reason: " " }])).toContain("retired[0]: retired area has no reason");
+      for (const path of ["packages/core/x/", "packages/cli/src/../../x/", "packages/cli/src/*/"])
+        expect(run([{ ...entry, paths: [AREA, path] }]).join("\n")).toContain(
+          `is not a literal path under packages/cli/src/`,
+        );
+    });
+
+    // Covers: R21
+    it("rejects a retirement that leaves a test under the path or in the CI suites", () => {
+      const survivor = `${AREA}__tests__/open.test.ts`;
+      expect(run([entry], { survivors: [survivor, KEPT] }).join("\n")).toContain(
+        `${survivor} still exists under a retired path`,
+      );
+      const listed = run([entry], { suites: ["src/lib/master/__tests__/close.test.ts"] });
+      expect(listed.join("\n")).toContain("is still listed in the CI suites");
+      const artifact = run([entry], { suites: ["src/lib/master/__tests__/close-"] });
+      expect(artifact.join("\n")).toContain("is still listed in the CI suites");
+    });
+
+    // Covers: R21
+    it("does not excuse an edited test", () => {
+      const out = checkPreservation({
+        config: { retired: [entry] },
+        changes: { modified: [`${AREA}x.test.ts`], deleted: [] },
+        readBase: files({ [`${AREA}x.test.ts`]: TWO }),
+        readNow: files({ [`${AREA}x.test.ts`]: ONE }),
+        survivors: [],
+        suites: [],
+      });
+      expect(out.join("\n")).toContain(`${AREA}x.test.ts: 1 cases, baseline 2`);
+    });
+
+    // Covers: R21
+    it("fails unless uncovered names exactly the Covers tokens no surviving test carries", () => {
+      expect(run([{ ...entry, uncovered: [] }])).toContain(
+        'retired[0]: Covers "R2" has no surviving CI-run test and is not in uncovered',
+      );
+      expect(run([{ ...entry, uncovered: ["R2", "0054:R1"] }])).toContain(
+        'retired[0]: uncovered lists "0054:R1" but a surviving CI-run test covers it or no retired file carried it',
+      );
+    });
+
+    // Covers: R21
+    it("another spec's R<n> does not cover a lost one, and a bare token is always uncovered", () => {
+      const other = ["// Covers: R1 — spec 0099", 'it("k", () => {});'].join("\n");
+      const out = run([entry], { now: { [KEPT]: other } }).join("\n");
+      expect(out).toContain('Covers "0054:R1" has no surviving CI-run test');
+      // The bare R2 stays uncovered even when a surviving test names a bare R2 too.
+      const bare = ["// Covers: R1 — spec 0054, R2", 'it("k", () => {});'].join("\n");
+      expect(run([entry], { now: { [KEPT]: bare } })).toEqual([]);
+      const bareKept = ["// Covers: R2", "// Covers: R1 — spec 0054"].join("\n");
+      expect(
+        run([{ ...entry, uncovered: [] }], { now: { [KEPT]: bareKept } }).join("\n"),
+      ).toContain('Covers "R2" has no surviving CI-run test');
+    });
+
+    // Covers: R21
+    it("a surviving test that CI does not run is not coverage", () => {
+      const unlisted = "packages/cli/src/__tests__/unlisted.test.ts";
+      const now = { [KEPT]: "it('k', () => {});", [unlisted]: KEPT_TEXT };
+      const out = run([entry], { survivors: [KEPT, unlisted], now }).join("\n");
+      expect(out).toContain('Covers "0054:R1" has no surviving CI-run test');
+      // The same test, once a CI suite lists it, covers the token.
+      const listed = run([entry], {
+        survivors: [KEPT, unlisted],
+        now,
+        suites: ["src/__tests__/unlisted.test.ts"],
+      });
+      expect(listed).toEqual([]);
+    });
+
+    // Covers: R21
+    it("reads the suite lists of the base from asset-suites.mjs and post-cutover-check.mjs", () => {
+      const root = resolve(SCRIPT, "..");
+      const lists = baseSuiteLists((path) => readFileSync(resolve(root, "..", "..", path), "utf8"));
+      expect(lists).toContain("src/__tests__/check-test-preservation.test.ts");
+      expect(lists).toContain("src/__tests__/hook-verdict-replay.test.ts");
+      expect(lists).toContain("src/engines/pi/__tests__/first-class-e2e.test.ts");
+      expect(baseSuiteLists(() => null)).toBeNull();
+      expect(baseSuiteLists(() => "export const ASSET_SUITES = [];")).toBeNull();
+    });
+
+    // Covers: R21
+    it("a retired file the base's suites ran must be declared in wasInCi", () => {
+      const baseSuites = ["src/lib/master/__tests__/close.test.ts"];
+      const notes: string[] = [];
+      expect(run([entry], { baseSuites }, notes).join("\n")).toContain(
+        `${OLD} ran in CI at the merge-base and is not in wasInCi`,
+      );
+      expect(run([{ ...entry, wasInCi: [OLD] }], { baseSuites }, notes)).toEqual([]);
+      expect(notes).toContain(`was in CI: ${OLD}`);
+      expect(run([{ ...entry, wasInCi: [OLD] }]).join("\n")).toContain(
+        `wasInCi lists "${OLD}" but it did not run in CI at the merge-base`,
+      );
+      expect(run([entry], { baseSuites: null }).join("\n")).toContain(
+        "cannot read the CI suite lists at the merge-base",
+      );
+    });
+  });
+});
+
+describe("retiredOracleCases", () => {
+  it("rejects a retired surface: id that is not a case of the surface golden", () => {
+    const entry = (id: string) => ({ id, disposition: "unmodeled-stop", reason: "rejected" });
+    const golden = new Set(["surface:no-such-command"]);
+    expect(retiredOracleViolations([entry("surface:no-such-command")], null, golden)).toEqual([]);
+    expect(retiredOracleViolations([entry("surface:no-such-comand")], null, golden)).toEqual([
+      "retiredOracleCases[0]: surface:no-such-comand is not a case of the CLI surface golden",
+    ]);
+    // other ids are not checked against the golden
+    expect(retiredOracleViolations([entry("plan:x")], null, golden)).toEqual([]);
+  });
+
+  it("wants an id, a disposition and a reason, and no retired id left in the cases", () => {
+    const ok = { id: "a:b", disposition: "unmodeled-stop", reason: "the TS rejected it" };
+    expect(retiredOracleViolations([ok], new Set(["other"]))).toEqual([]);
+    expect(retiredOracleViolations([ok], new Set(["a:b"]))).toEqual([
+      "retiredOracleCases[0]: a:b is retired but still an oracle case",
+    ]);
+    expect(
+      retiredOracleViolations([{ id: "x", disposition: "nope", reason: " " }, ok, ok], null),
+    ).toEqual([
+      "retiredOracleCases[0]: x needs a disposition (unmodeled-stop | obsolete | modeled)",
+      "retiredOracleCases[0]: x has no reason",
+      "retiredOracleCases[2]: a:b is declared twice",
+    ]);
   });
 });

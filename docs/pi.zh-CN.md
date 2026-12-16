@@ -4,14 +4,16 @@
 
 Pi 是 Navori 的可选引擎。它会为 Pi 渲染由 Navori 管理的项目资源，并为获准的角色添加 `navori_subagent` 扩展工具。项目的信任设置、MCP、提供方身份验证以及用户级代理资源仍由 Pi 管理。
 
-本指南只记录已经验证的状态。机器检查的契约（版本、支持矩阵和运行时准入项）由 `packages/cli/src/engines/pi/__tests__/first-class-e2e.test.ts` 解析。
+本指南只记录已经验证的状态。机器检查的契约（版本、支持矩阵和运行时准入项）由 Pi 的 first-class e2e 测试解析（已随 TS 切换退役）。
+
+扩展的唯一源文件是 `crates/navori-core/assets/pi/extension.ts.in`，由人工编辑；没有生成器。其语法由 `crates/navori-oracle-tests/tests/pi_engine_parity.rs` 中的 `rendered_pi_extension_parses_as_typescript` 检查。
 
 ## 要求与设置
 
 - 最低支持的 Pi 版本：**1.4.0**
 - 已测试的 Pi 版本：**1.8.0**
 
-最低版本由 `MIN_PI_VERSION`（`packages/cli/src/engines/pi/runtime-version.ts`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
+最低版本由 `MIN_PI_VERSION`（`crates/navori-core/src/diagnose/doctor_user_scope.rs`）定义。已测试版本是 `packages/cli` 中固定版本的开发依赖 `@earendil-works/pi-coding-agent`。最低版本也适用于验收证据：该证据读取 Pi 内置 bash 的 `structuredContent.exit_code`；它还适用于获准的子进程运行时能力（见[运行时准入项](#运行时准入项)），这些能力自 1.4.0 起经过验证。
 
 以下情况会将 Pi 视为**未经验证**：版本低于最低版本、属于预发布版本（例如 `1.2.0-rc.1`），或报告的版本无法解析。未经验证的 Pi 只会以写入阻止模式加载扩展：`bash`、`edit`、`write` 和 `powershell` 会被阻止；`read`、`grep`、`find` 和 `ls` 保持可用；每个进程首次遇到被阻止的调用时会显示一条提示；并且不会注册 `navori_subagent`。高于最低版本的稳定版仍获准使用；目前没有声明最高版本，因此若后续版本出现不兼容，会通过发布新版本处理。
 
@@ -57,7 +59,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 当 Pi 自己写入共享文件时（未启用 Codex 和 `agents-md`），它会写入与 Codex 相同的规范内容，并使用 Pi 的术语：
 
 - `AGENTS.md` 只包含共享文案，不包含技能索引（Pi 会原生列出 `.agents/skills`）。它还包含风险路由所读取的 `project.*` 规则，包括关键领域。orchestrator 层（计划层级、角色、会话启动、代理名册）写入 `.pi/navori/orchestrator.md`；见上文「Orchestrator 指令」条目。
-- `.agents/skills` 包含 `master-plan` 和 `context-intake`。`master-plan-context` hook 仍不会在 Pi 上运行。
+- `.agents/skills` 包含 `master-plan` 和 `context-intake`（现仅为指向 `navori master migrate` 的提示）。`master-plan-context` hook 仍不会在 Pi 上运行。
 - 委派使用 `navori_subagent`，手动调用技能使用 `/skill:<name>`，技能位于 `.agents/skills/`。
 - 不包含仅属于 Codex 的内容（派发标记、执行检查点、`spawn_agent`）和仅属于 Claude 的内容（`SendMessage`、`AskUserQuestion`、`TaskCreate`）。
 
@@ -82,11 +84,8 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 - **退出或 `/new`**（原因是 `quit` 或 `new` 的 `session_shutdown`）：
   1. `worktree-reclaim` 会在 12 s 截止时间内运行，且仅当 `.claude/worktrees` 存在时运行。Pi 分支会保留有未发布工作或 `.navori/state/` 下存在忽略文件的 worktree。
-  2. `audit-mode-close` 会在 3 s 截止时间内运行，并且只封存现有审计日志。
 - **重新加载、恢复和分叉**：不运行任何操作。
 - **验证提醒**（仅在设置了 `hooks.verifyOnStop` 时触发的 `agent_before_settle`）：如果工作树存在未提交更改，会附加一条固定的西班牙语提醒，提示运行质量门禁并提交更改；该提醒以可见的 `custom_message` 显示。它不会触发另一条模型请求。
-
-**audit-mode 启动。** 在 `session_start`（`startup` 或 `new`）以及用户的 `before_agent_start` 时，父会话会消费待处理的 `navori audit --arm`（无标签或 `--host pi`）并启动其审计日志。若设置 `audit.mode: always`（`navori render` 之后会在 `.pi/navori.json` 中生成可选的 `controls.auditMode`），则改为在用户第一次提示时启动日志。模型会收到一次性通知。子会话从不启动日志。无标签的 arm 作用于整个仓库，因此并发的 Claude 或 Codex 会话可能先将其消费。
 
 **关闭会话状态。** 设置 `harness.sessionState: false` 时，`navori render` 会在 `.pi/navori.json` 中生成可选的 `controls.sessionState: false`（该键开启时省略此字段），Pi 在启动时不再注入 `progress/`。旧版 CLI 会将带有该字段的 manifest 视为外来格式，并拒绝写入 Pi 资源；重新开启该键即可移除此字段。
 
@@ -102,7 +101,7 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
   - `guard-destructive`：`tool_call`、bash、`enforced`，父会话和子会话。
   - `subagent-no-background`：`tool_call`、bash、`enforced`，仅子会话。
   - `managed-drift-watch`：`tool_result`、bash、edit 和 write、`advisory`，父会话和子会话。
-  - `worktree-reclaim` 和 `audit-mode-close`：`session_shutdown`，仅父会话，`lifecycle`。
+  - `worktree-reclaim`：`session_shutdown`，仅父会话，`lifecycle`。
   - `stop-verify-reminder`：`agent_before_settle`，仅父会话，`advisory`；仅在设置了 `hooks.verifyOnStop` 时安装。
 
   [防护规则](#防护规则)一节说明每项规则会阻止什么。
@@ -131,13 +130,13 @@ Pi 也会原生发现 `.agents/skills/` 中受信任的项目技能。如果同�
 
 ### 延迟
 
-每次通过桥接执行 bash 调用时，所有已绑定脚本都会并发运行：p50 为 26.7 ms，p95 为 31.1 ms，最大值为 34.6 ms（macOS，n=60）。测量方式见 `packages/cli/src/engines/pi/__tests__/first-class-latency.test.ts`。
+每次通过桥接执行 bash 调用时，所有已绑定脚本都会并发运行：p50 为 26.7 ms，p95 为 31.1 ms，最大值为 34.6 ms（macOS，n=60）。测量方式见 Pi 延迟测试（已随 TS 切换退役）。
 
 ## 插件
 
 `claudePlugins` 仅适用于 Claude Code：Pi 会忽略它。
 
-启用的插件通过 `renderPiEngine`（`packages/cli/src/engines/pi/index.ts`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
+启用的插件通过 `renderPiEngine`（`crates/navori-core/src/render/pi_engine.rs`）和 `plugin-projection.ts` 接入 Pi。重叠矩阵标记为 Pi 原生支持的插件会被跳过。启用的插件会投影以下内容：
 
 - **技能写入技能目录。** 插件技能的 `injectInto: .claude/skills/<id>/SKILL.md` 会成为 `.agents/skills/<id>/SKILL.md` 中由 Navori 管理的子区块。仅当 `engines` 中没有 Codex 时，Pi 才会写入它；启用 Codex 后，由 Codex 写入该技能，Pi 不会重复写入。
 - **角色说明。** 插件技能的 `injectInto: .claude/agents/<role>.md` 会插入变量并按 Pi 的条件处理后，附加到 `.pi/agents/<role>.md`。声明了 `mcpServer` 的插件只会为持有其 `navori_*` 知识工具的角色提供角色说明（见 [子进程中的知识工具](#子进程中的知识工具)），说明中使用这些工具名，而不是无前缀的 MCP 名称。Pi 子进程仍以 `--no-mcp` 运行。
@@ -197,7 +196,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 **检查顺序（`tool_call`）。** 对每次调用，扩展依次执行：(1) 阻止 `powershell` 调用；(2) 读取 manifest；若无法读取或版本不是 v2，则阻止 `bash`、`edit` 和 `write`；(3) `edit` 或 `write` 进入受管理文件通道；(4) 运行桥接脚本，若 `enforced` 脚本阻止操作，则停止调用；(5) 针对 `--approved-by` 声明以及每个 `ask` 判定结果，一并请求一次确认。确认绑定到用户看到的确切输入；输入发生变化时会拒绝操作。
 
-**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `packages/cli/src/engines/pi/role-tools.ts` 中的 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
+**提交和推送门禁（`quality-gate-pre-commit`）。** Pi 没有原生 git hooks，因此 Pi 副本会同时对 `git commit` 和 `git push` 实施门禁。它会运行 `qualityGate.fast`，截止时间为 600 s。门禁失败时会在父会话和子会话中阻止调用。找不到门禁运行器时，会在子会话或没有 UI 的情况下阻止调用；在有 UI 的父会话中则会询问。只有设置了 `qualityGate.fast` 才会存在该脚本。进度文件大小限制（`progress/current.md`）也适用于 push，不仅适用于 commit。角色截止时间必须长于门禁时间：每个带有 `bash` 的角色，其截止时间至少为门禁 + 10 min（20 min）。各角色的截止时间由 `PI_ROLE_TIMEOUT_MS` 定义：`implementer` 和 `reviewer` 各为 30 min（reviewer 会在其批准的那一轮运行完整门禁），`scribe`、`auditor` 和 `architect` 各为 20 min。`scout` 没有 `bash`，保持 10 min。
 
 **发布确认。** 在任何发布操作前，这些脚本都会询问，并在询问中显示正文：
 
@@ -235,7 +234,7 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
 
 ## Navori 子代理
 
-加载受信任的项目扩展后，Pi 会提供 `navori_subagent` 工具。获准角色及其 Pi 工具列表（来源：`packages/cli/src/engines/pi/role-tools.ts`）如下：
+加载受信任的项目扩展后，Pi 会提供 `navori_subagent` 工具。获准角色及其 Pi 工具列表（来源：`crates/navori-core/src/render/pi_roles.rs`）如下：
 
 - `scout`：`read, grep, find, ls, write`
 - `implementer`：`read, grep, find, ls, bash, edit, write`
@@ -305,8 +304,9 @@ Pi 副本额外增加三条仅适用于 Pi 的规则：
   `cd <worktree 绝对根路径> && <完全相同的命令>` 运行验收标准；其他形式都不会记录证据。
 - `worktree-reclaim` 只会删除干净、已推送且其 PR 已合并的 worktree（见[会话生命周期](#会话生命周期)）；
   下一项任务从新的 worktree 开始。
-- 链接到某个检出 `packages/cli/dist` 的全局 `navori`（如 navori 自身的仓库）会在所有 worktree 中运行该构建。
-  在该检出每次 pull `<base>` 之后重新构建：`bun run --filter navori build`。
+- 全局 `navori` 是通过 `cargo install --path crates/navori-cli --locked` 安装的 `navori-rust`。
+  `PATH` 中的 `navori` 可能是指向该已安装二进制程序的符号链接，因此运行的是上次安装的构建。
+  修改 Rust 源码后，请从该检出重新安装。
 
 ## 限制与无头运行
 
@@ -339,70 +339,9 @@ scribe 不获得任何工具。任何角色都不会获得 `mem_save` 或其他�
 - 工作树中没有自己的 `.codegraph/` 时，服务器会从上级目录解析索引。
 - 用户安装的 `gentle-engram` 包仍会在子进程中加载。它的原生 `mem_*` 工具会被 `--tools` 过滤掉，但其 hooks 仍会运行。Navori 不传 `--no-extensions`，这由用户决定。
 
-## 与 Claude 的实时比较
-
-M5 读取器会把已确认的 Pi 子进程与其调用 ID 关联，并在派生之后保留失败记录。
-M6 新增 `navori audit --by-engine --published-from <bare>`：不可用的 Git 或转录证据保持不可用，缺少最低观测数量时输出 `inconclusive`。关联是描述性的；它不授予行为者权限，也不构成独立审查者。
-
-仓库中仅供开发者使用的驱动是 [scripts/bench/run-live.ts](../scripts/bench/run-live.ts)。
-它从同一个 fixture 准备两个真实的 Git 检出副本、60 个搜索文件、一个本地裸远程仓库，以及一个本地 `gh` 测试替身。
-其 `auth status` 预检说明本地发布不需要 GitHub 认证；它既不读取凭据，也不对 GitHub 进行认证。
-不受支持的命令仍以状态码 64 退出。fixture 使用 `npm test` 作为安全的 gate 命令；包的测试脚本
-无依赖地运行 `node --test`。发布的引用为 `claude/benchmark` 和 `pi/benchmark`。
-Git 配置和模板仅限于 fixture 本地。原生引擎仍保留其正常的
-文件系统/网络访问权限和原生权限；此驱动不是操作系统沙箱。
-
-准备阶段不会启动模型：
-
-```bash
-bun scripts/bench/run-live.ts prepare
-```
-
-将返回的物理 `root` 复制到 `NAVORI_BENCH_ROOT`。在取得账户、模型和支出预算的单独授权后，从操作员自己的 POSIX 终端启动一个引擎：
-
-```bash
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine claude --model sonnet
-NAVORI_LIVE_BENCH=1 bun scripts/bench/run-live.ts launch --root "$NAVORI_BENCH_ROOT" --engine pi --model provider/model
-```
-
-按顺序运行它们。驱动要求原生支持 `--session-id`（在 Claude Code
-2.1.309 和 Pi 1.3.0 中观察到）；此观察不会扩展固定 SDK 测试所验证的运行时准入范围。
-Claude 的 fixture 角色使用 Sonnet；Pi 继承明确选定的 provider/model。
-执行标志不是金额上限。操作员控制原生审批和经授权的支出限额。
-本次比较中禁用了 MCP 工具；原生安全设置仍然生效。
-
-父进程打开期间，在另一个终端获取下一条精确提示：
-
-```bash
-bun scripts/bench/run-live.ts task --root "$NAVORI_BENCH_ROOT" --engine claude --task 2
-```
-
-对任务 3–5 以及 Pi 重复此操作，将每条返回的提示粘贴到对应引擎中。任务 2 会在**已跟踪的字节**中激活
-已存在且失败的分页测试，从而使任务 1 的缓存 gate 失效。在任务 5 期间，
-父进程暂停时运行 `/compact`，然后发送另一轮。每个父进程在完成其五个任务后退出。
-驱动从不提供审批响应，也从不使用权限绕过标志。
-
-```bash
-bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
-```
-
-收集阶段针对本次运行的私有审计根目录（`NAVORI_AUDITS_ROOT`）执行 `navori audit --by-engine --published-from`，
-不带 `--all-repos`，因为审计读取器会拒绝与 `--by-engine` 同时使用该标志。
-作用域队列仅接纳分配给本次运行的会话头。原生来源验证仍由审计读取器负责。
-部分观测会保留其指标和失败记录；缺失的阶段标签无法获得 `pass`。
-标签并不证明任务已执行。`comparisonVerification: unverified` 使操作员对五个真实任务和实际模型的验证
-与 K1 指标结果保持分离。
-未启动任何模型或缺少来源时，结果为 `inconclusive`。
-将真实结果、原生版本、实际解析的模型以及脚本化的一致性结果记录到
-`specs/0053-pi-igualar-claude/evals.md`。该比较的 n = 1，允许使用不同的模型，并且不等同于相关审批或独立审查。
-本地准备不构成实时验收。
-
-部分实时结果（仅 Claude Code，未运行 Pi，`inconclusive`，无一致性声明）记录于
-[evals.md](../specs/0053-pi-igualar-claude/evals.md)。
-
 ## 兼容性清单
 
-`PI_PARITY`（`packages/cli/src/engines/shared/pi-parity.ts`）列出 Navori 为其他引擎输出的每个单元（核心 hooks、共享权限规则、插件 manifest 片段），以及 Pi 当前对每个单元提供的能力。
+`PI_PARITY` 列出 Navori 为其他引擎输出的每个单元（核心 hooks、共享权限规则、插件 manifest 片段），以及 Pi 当前对每个单元提供的能力。
 每行有一种状态：
 
 - `enforced`：会阻止或要求某些 Pi 无法自行绕过的操作。阻止操作的文本策略行属于安全带，而不是沙箱（Pi 没有权限系统），并且必须列出其绕过方式类别。
@@ -413,7 +352,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 缺少对应行的单元会导致清单测试失败（`pi-parity.test.ts`），并指出缺失项。某行会一直保持 `unsupported`，直到实现该功能的更改同时更新状态、代码和测试。
 
 <!-- pi-parity:start -->
-<!-- Generated from `PI_PARITY` (`packages/cli/src/engines/shared/pi-parity.ts`). Do not edit by hand: `first-class-e2e.test.ts` pins it. -->
+<!-- Static table, maintained by hand (the TS generator was retired in the TS cut). -->
 
 每个安全带行的绕过方式类别（安全带是文本检查，不是沙箱）：
 
@@ -425,16 +364,14 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 
 | 单元 | 状态 | 类别 | 边界 |
 |---|---|---|---|
-| `hook:audit-mode-close` | advisory | — | 只封存已经存在的日志（由 audit-mode-trigger 打开），因此在日志启动前它不起作用。失败会静默处理。 |
-| `hook:audit-mode-trigger` | advisory | — | 扩展的 `session_start` 和 `before_agent_start` 处理器（仅父会话）消费待处理的 `navori audit --arm`（无标签或 `--host pi`），或在 `audit.mode=always` 时于用户首次提示时启动日志；随后通知模型。不运行共享脚本：扩展自行调用 `navori audit --start`。无标签的 arm 作用于整个仓库，因此并发的 Claude 或 Codex 会话可能先将其消费。子会话从不启动日志；失败会静默处理。 |
 | `hook:bash-outcome-watch` | advisory | 控制项 `repeat-failure-advice` | — |
-| `hook:comment-draft-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示；stdin 正文（`-F -`）和由 shell 构建的路径（`$VAR`、`$(…)`）不会显示。检查与执行之间仍有一个时间窗口。间接 shell 形式可以绕过它。 |
+| `hook:comment-draft-confirm` | enforced | 安全带（上述绕过方式类别） | 内联正文或无法读取的正文只会作为命令显示；stdin 正文（`-F -`）和由 shell 构建的路径（`$VAR`、`$(…)`）不会显示。检查与执行之间仍有一个时间窗口。磁盘上的脚本不在其覆盖范围内它。 |
 | `hook:engram-write-guard` | n/a | — | 仅适用于 Codex：Pi 子进程以 `--no-mcp` 运行，且从不获得 engram 写入工具（只有只读的 `navori_mem_*`；见 engram 的 `plugin-skill` 行）；`bash` 仍可访问 engram CLI，Pi 没有任何控制对此设防 |
 | `hook:general-purpose-confirm` | unsupported | 控制项 `general-purpose-confirm` | — |
 | `hook:guard-destructive` | enforced | 安全带（上述绕过方式类别） | 对命令字符串实施文本策略：共享脚本中的破坏性规则、其 PII 外泄通道（发往外部主机且携带 git 邮箱或 `NAVORI_PERSONAL_IDS` 条目的 `curl`/`wget` 请求；从不回显两者中的任何一个）、共享 `deny` 权限规则、对 Pi 控制平面（`.pi/navori/**`、`.pi/extensions/**`、`.pi/settings.json`、`.pi/navori.json`）的写入，以及 `pi --no-extensions`。共享 `ask` 规则会给出 `ask`（见对应行）。 |
 | `hook:implementer-no-markdown` | advisory | 控制项 `markdown-ownership` | — |
 | `hook:managed-drift-watch` | advisory | — | 不会阻止操作；只会检查带有哈希标记的区块（AGENTS.md、skills、hook 副本）。扩展、manifest 和角色文件没有逐区块哈希，因此改由防护规则和 edit/write 通道保护。无法评估的漂移会静默处理。 |
-| `hook:master-accept-confirm` | enforced | 安全带（上述绕过方式类别） | 覆盖 `navori master accept` 和 `master reject`，以及对 `navori/acceptance` 的直接写入；v1 写入形式已不再写入；间接 shell 形式（`sh -c`、磁盘上的脚本）可以绕过。该确认是安全带，不是沙箱。 |
+| `hook:master-accept-confirm` | enforced | 安全带（上述绕过方式类别） | 覆盖 `navori master accept` 和 `master reject`，以及对 `navori/acceptance` 的直接写入；v1 子命令已退役；间接 shell 形式（`sh -c`、磁盘上的脚本）可以绕过。该确认是安全带，不是沙箱。 |
 | `hook:master-plan-context` | advisory | 控制项 `master-plan` | — |
 | `hook:model-advisor` | unsupported | — | 移植到 Pi 需要脚本提供 Pi 模式并添加绑定；目前没有计划（模型通过 `/model` 选择并传给子进程，spec 0047 R17）。 |
 | `hook:pii-egress-guard` | n/a | — | 仅 Claude：它防护 WebFetch 和 WebSearch，而 Pi 没有这些工具。Pi 的 `bash` 由 guard-destructive 中的 PII 外泄通道覆盖（见其所在行） |
@@ -577,7 +514,7 @@ bun scripts/bench/run-live.ts collect --root "$NAVORI_BENCH_ROOT"
 
 ## 无凭据端到端测试结果
 
-自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run --cwd packages/cli test src/engines/pi/__tests__/first-class-e2e.test.ts`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
+自动化通过以下命令在固定版本的 Pi 1.8.0 运行时上执行测试：`bun run test:assets`。测试在进程内运行已编译的 CLI（render、已批准的计划、`plan update`）、真实 Pi SDK 代理循环和工具流水线、渲染扩展派生的真实 `pi` 子进程、Pi 内置 bash 和 write 工具、git 以及文件系统。测试涵盖安装、无 UI 时的批准、拒绝、大于 256 KiB 的子进程流、使用父进程所选模型派发 implementer/scribe/reviewer、证据记录、回执、升级和禁用。
 
 明确列出的限制：
 

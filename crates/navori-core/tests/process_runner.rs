@@ -1,4 +1,9 @@
 //! Injectable transport for external processes (spec 0060 D42, T18).
+
+#![allow(
+    clippy::disallowed_methods,
+    reason = "test fixtures mutate the filesystem directly"
+)]
 use navori_core::process::{Call, Failure, ProcessRunner, RealRunner, RecordedRunner, Request};
 use std::error::Error;
 use std::ffi::OsString;
@@ -42,7 +47,8 @@ fn la_respuesta_grabada_se_sirve_por_argv_y_registra_la_llamada() -> TestResult 
         temp.0.join("gh.json"),
         r#"{ "schema": 1, "tool": "gh", "version": "gh version 2.0.0 (2026-01-01)", "responses": [
             { "args": ["auth", "status"], "status": 0, "stdout": "Logged in\n" },
-            { "args": ["api", "user"], "status": 4, "stdout": "", "stderr": "HTTP 401\n" }
+            { "args": ["api", "user"], "status": 4, "stdout": "", "stderr": "HTTP 401\n" },
+            { "args": ["auth"], "status": 0, "stdout": "", "scenario": "only-for-the-stubs" }
         ] }"#,
     )?;
     std::fs::write(temp.0.join("notes.txt"), "not a recording")?;

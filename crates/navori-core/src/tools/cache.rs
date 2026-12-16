@@ -94,7 +94,7 @@ pub fn locked<T>(dir: &Path, action: impl FnOnce() -> Result<T, Stop>) -> Result
         .recursive(true)
         .mode(0o700)
         .create(dir)
-        .and_then(|()| fs::create_dir(&lock));
+        .and_then(|()| crate::fs_write::create_dir(&lock));
     if acquired.is_err() {
         // A lock mtime in the future (clock rewound) counts as fresh.
         let stale = fs::metadata(&lock)
@@ -103,12 +103,12 @@ pub fn locked<T>(dir: &Path, action: impl FnOnce() -> Result<T, Stop>) -> Result
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
             .is_some_and(|age| age > LOCK_STALE);
         if stale {
-            let _ = fs::remove_dir(&lock);
+            let _ = crate::fs_write::remove_dir(&lock);
         }
         return Ok(None);
     }
     let result = action();
-    fs::remove_dir(&lock).map_err(|_| Stop::Throw)?;
+    crate::fs_write::remove_dir(&lock).map_err(|_| Stop::Throw)?;
     result.map(Some)
 }
 

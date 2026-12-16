@@ -1,0 +1,6 @@
+{
+  "name": "foreign-app",
+  "version": "1.0.0",
+  "scripts": { "test": "vitest run", "lint": "eslint ." },
+  "devDependencies": { "vitest": "2.0.0", "typescript": "5.0.0", "prettier": "3.0.0" }
+}

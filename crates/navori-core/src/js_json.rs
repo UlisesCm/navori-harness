@@ -308,6 +308,49 @@ pub fn parse(text: &str) -> Option<JsValue> {
     Some(parsed.0)
 }
 
+/// Why [`parse_checked`] has no value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ParseFailure {
+    /// `JSON.parse` throws on this text too; the message is this parser's, not V8's.
+    Invalid(String),
+    /// `JSON.parse` may accept it, but this parser cannot reproduce it: the caller delegates.
+    Unmodeled,
+}
+
+/// [`parse`] that tells a text `JSON.parse` rejects from one Rust cannot model.
+///
+/// # Errors
+/// [`ParseFailure::Invalid`] for text outside the JSON grammar; [`ParseFailure::Unmodeled`] for the
+/// rest of what [`parse`] answers `None` to (lone surrogate escapes, nesting past serde's limit,
+/// numbers that overflow, a `__proto__` key).
+pub fn parse_checked(text: &str) -> Result<JsValue, ParseFailure> {
+    if let Some(value) = parse(text) {
+        return Ok(value);
+    }
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(_) => Err(ParseFailure::Unmodeled),
+        Err(error) => {
+            let message = error.to_string();
+            // serde rejects what JS accepts (surrogate escapes, deep nesting, huge numbers): not
+            // "invalid JSON".
+            if [
+                "surrogate",
+                "hex escape",
+                "unicode code point",
+                "recursion limit",
+                "out of range",
+            ]
+            .iter()
+            .any(|marker| message.contains(marker))
+            {
+                Err(ParseFailure::Unmodeled)
+            } else {
+                Err(ParseFailure::Invalid(message))
+            }
+        }
+    }
+}
+
 struct Parsed(JsValue);
 
 /// serde_json's private marker for a number under `arbitrary_precision`.

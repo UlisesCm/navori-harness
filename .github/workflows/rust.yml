@@ -31,16 +31,70 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       # rustup reads the pinned toolchain, components and targets from rust-toolchain.toml.
       - run: rustup show active-toolchain
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo clippy -p navori-core --all-targets --features fault-injection --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
+      # nextest runs every test binary at once (`cargo test` ran them one after another: 24 of the
+      # 27 minutes of this job). Config: .config/nextest.toml. The workspace has no doctests.
+      - uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-nextest
+      - run: cargo nextest run --workspace --locked --no-fail-fast
       # A7 (spec 0058): the `Fs` tests need the fault-injection layer, off in every other build.
       - run: cargo test -p navori-core --features fault-injection --test fs --locked
+
+  # Windows port, report-only (solution_windows, W-pre P1): NOT a required check
+  # (`continue-on-error`; never add it to a branch-protection list until W-main makes it blocking).
+  # It prints how many errors `cargo check` finds so the count can only go down while the call
+  # sites move into `platform/`, and the eol state of the index and the working tree.
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 60
+    steps:
+      # autocrlf off first: the eol report must see the bytes git stores, not a converted checkout.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-windows-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-windows-
+      - run: rustup show active-toolchain
+      - name: eol report
+        shell: bash
+        run: |
+          node scripts/js/check-eol.mjs | tee eol.log
+          {
+            echo "### windows eol report"
+            echo '```'
+            head -n 40 eol.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: cargo check (error count)
+        shell: bash
+        run: |
+          set +e
+          cargo check --workspace --all-targets --locked 2> check.log
+          status=$?
+          errors=$(grep -c '^error' check.log)
+          echo "windows cargo check: exit ${status}, ${errors} error lines"
+          echo "### windows cargo check: exit ${status}, ${errors} error lines" >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 check.log
+          # Report-only until W-main migrates the remaining sites: a red check here would read as a
+          # regression on every PR. W-main ends with `exit "$status"` and drops continue-on-error.
+          exit 0
 
   # The shell hooks must behave the same on Bash 5.2 as on 5.3 (#1699): ubuntu-latest ships 5.3,
   # ubuntu-24.04 ships glibc Bash 5.2. These targets need neither bun nor node.
@@ -74,21 +128,18 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run oracle:rust
-      # A6 (spec 0059): the oracle left `navori-rust` built, and the working tree's `dist/` is built
-      # here for the Pi tree smoke; the Rust tree smoke is mandatory instead of skipped.
-      - run: bun run ensure-dist
+      # A6 (spec 0059): the oracle left `navori-rust` built; the Rust tree smoke is mandatory
+      # instead of skipped.
       - run: bun run vitest run src/__tests__/rust-oracle.test.ts src/engines/pi/__tests__/rust-tree.test.ts
         working-directory: packages/cli
         env:
           NAVORI_RUST_TREE: "1"
       - run: node scripts/js/rust-oracle/plan-tables.mjs --check
       - run: node scripts/js/rust-oracle/tools-tables.mjs --check
-      # The Pi asset derives from the checkout's dist (built by ensure-dist above), not from the pin.
-      - run: NAVORI_TS_CLI= node scripts/js/gen-pi-extension-asset.mjs --check
 
   # R18 (spec 0062 T8): the post-cutover gate, timed on the CI runner, with its record kept.
   post-cutover:
@@ -114,13 +165,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-post-cutover-
       - run: bun install --frozen-lockfile
-      - run: bun run ensure-dist
       # The cargo tests import the frozen TS (target/frozen-ts, the pin of packaging/legacy.json),
       # prepared before check:post-cutover so its R18 timing does not include it. Cold: ~30 s.
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/frozen-ts
-          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json') }}-bun1.4.4
+          key: frozen-ts-${{ runner.os }}-${{ hashFiles('packaging/legacy.json', 'scripts/js/rust-oracle/frozen-ts.patch') }}-bun1.4.4
       - run: node scripts/js/frozen-ts.mjs --env >> "$GITHUB_ENV"
       - run: rustup show active-toolchain
       - run: bun run check:post-cutover
@@ -150,6 +200,9 @@ jobs:
           node-version-file: .nvmrc
       - run: rustup show active-toolchain
       - run: cargo test --locked -p navori-core --test manifest
+      # Release guards (spec 0062 D53): Cargo and packages/cli share one version, and packages/cli
+      # stays private so `npm publish` there cannot ship it as `navori`.
+      - run: node scripts/js/dist-assemble.mjs check-release
       # Declared divergences: post-pin commit, one Rust test each (a violation names the entry id).
       - run: node scripts/js/rust-oracle/divergences.mjs --check
       - name: Verify hashes and append-only unport history

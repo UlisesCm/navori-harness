@@ -4,6 +4,17 @@
 //! including its quirks: tokens of an earlier segment stay readable past the current count, the
 //! substitution stack and quote state persist across input lines, and paths are normalized
 //! lexically with no filesystem access.
+//!
+//! The literal argument of a shell's `-c` (`bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh`, at any token
+//! of a segment) is queued and re-read after the main pass, from a fully reset reading state
+//! (quote, escape, frame stack and undo log, word buffer, token store), as if typed directly.
+//! The queue holds at most [`QUEUE_MAX`] texts and [`QUEUE_BYTES_MAX`] bytes in total (the
+//! partial's 64 and 131072); going over either is `qbad`.
+//!
+//! Unquoted `$(...)` and backtick substitutions are read like `"$(...)"` (#2053), and a word made
+//! only of unquoted expansions (`$(...)`, backticks, `$VAR`, `${...}`) is tagged [`DYN`]: it can
+//! expand to no word, so the last literal operand before such a trailing run is blocked when it
+//! is render-owned.
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -11,6 +22,11 @@ use std::rc::Rc;
 const PROJECT_BRACED: &[u8] = b"${CLAUDE_PROJECT_DIR}";
 const PROJECT_PLAIN: &[u8] = b"$CLAUDE_PROJECT_DIR";
 const TOPLEVEL: &[u8] = b"$(git rev-parse --show-toplevel)";
+/// Most `-c` literals re-read per command.
+pub const QUEUE_MAX: usize = 64;
+/// Most bytes re-read in total, equal to the guard's `CMD_MAX`: the re-reads cost at most one
+/// more full pass over a command.
+pub const QUEUE_BYTES_MAX: usize = 131_072;
 
 /// Inputs the partial reads from its environment.
 pub struct Inputs<'a> {
@@ -42,7 +58,17 @@ struct Frame {
     snt: usize,
     /// Start of this frame's section of `Program::undo`.
     log_start: usize,
+    /// `b'('` for `$(...)`, backtick for a backtick substitution (awk `stype[sd]`).
+    typ: u8,
+    /// Quote state of the enclosing word (awk `sq[sd]`).
+    quote: Option<u8>,
+    /// `dyn`/`stat` of the enclosing word (awk `sdyn[sd]`, `sstat[sd]`).
+    dynamic: bool,
+    literal: bool,
 }
+
+/// Marks a token that is only expansions (awk `"\001"`): it can expand to no word at all.
+const DYN: u8 = 1;
 
 fn starts_with(p: &[u8], prefix: &[u8]) -> bool {
     p.len() >= prefix.len() && &p[..prefix.len()] == prefix
@@ -81,8 +107,16 @@ struct Program {
     qbad: bool,
     quote: Option<u8>,
     escape: bool,
+    // Word flags (awk `dyn`, `stat`): an unquoted expansion was read / a literal byte was read.
+    dynamic: bool,
+    literal: bool,
+    // Per copy operand: is it only expansions (awk `adyn[]`).
+    adyn: Vec<bool>,
     // Lives across records, like the awk's `sd`/`subp`/`sbuf`/`snt`/`stok` globals.
     stack: Vec<Frame>,
+    // `-c` literals awaiting a re-read, and their total size (awk `q[]`, `qbytes`).
+    queue: Vec<Vec<u8>>,
+    queue_bytes: usize,
     // Copy-on-write undo log: `(slot, previous value)` for every slot overwritten while a frame is
     // open, so `enter` is O(1) and `leave` restores only what the interior clobbered.
     undo: Vec<(usize, Rc<[u8]>)>,
@@ -170,7 +204,11 @@ impl Program {
     fn word(&mut self) {
         if self.have {
             self.nt += 1;
-            let buf: Rc<[u8]> = Rc::from(std::mem::take(&mut self.buf));
+            let mut word = std::mem::take(&mut self.buf);
+            if self.dynamic && !self.literal {
+                word.insert(0, DYN);
+            }
+            let buf: Rc<[u8]> = Rc::from(word);
             #[cfg(test)]
             {
                 if self.ref_tok.len() < self.nt {
@@ -192,6 +230,95 @@ impl Program {
         }
         self.buf.clear();
         self.have = false;
+        self.dynamic = false;
+        self.literal = false;
+    }
+
+    /// Awk `shell_lit()`: queue the literal of `<shell> [options] -c <literal>` found at any
+    /// token of the segment. Bounded by `nt`, so stale tokens are never read.
+    fn shell_lit(&mut self) {
+        for j in 1..=self.nt {
+            let shell = base(self.token(j));
+            if !matches!(
+                shell.as_slice(),
+                b"bash" | b"sh" | b"zsh" | b"ksh" | b"dash" | b"ash" | b"fish" | b"tcsh" | b"csh"
+            ) {
+                continue;
+            }
+            let mut cm = false;
+            let mut m = j + 1;
+            while m <= self.nt {
+                let x = self.token(m);
+                if x == b"--" {
+                    m += 1;
+                    break;
+                }
+                if x.len() >= 2
+                    && matches!(x[0], b'-' | b'+')
+                    && x[1..].iter().all(u8::is_ascii_alphabetic)
+                {
+                    let minus = x[0] == b'-';
+                    let mut skip = 0;
+                    for c in &x[1..] {
+                        if *c == b'c' && minus {
+                            cm = true;
+                        } else if matches!(c, b'o' | b'O') {
+                            skip += 1;
+                        }
+                    }
+                    m += 1 + skip;
+                    continue;
+                }
+                if x == b"--rcfile" || x == b"--init-file" {
+                    m += 2;
+                    continue;
+                }
+                if x.starts_with(b"--") {
+                    m += 1;
+                    continue;
+                }
+                break;
+            }
+            if cm && m <= self.nt {
+                let text = self.token(m);
+                let text = text.strip_prefix(&[DYN][..]).unwrap_or(text).to_vec();
+                if self.queue.len() >= QUEUE_MAX || self.queue_bytes + text.len() > QUEUE_BYTES_MAX
+                {
+                    self.qbad = true;
+                } else {
+                    self.queue_bytes += text.len();
+                    self.queue.push(text);
+                }
+            }
+        }
+    }
+
+    /// Awk `close_reading()`: what `END` does once a text is exhausted.
+    fn close_reading(&mut self) {
+        if self.quote.is_some() || self.escape || !self.stack.is_empty() {
+            self.qbad = true;
+        }
+        self.segment();
+    }
+
+    /// Reset every piece of reading state before a queued text: the token store and the undo log
+    /// included, so no token of an earlier text stays readable.
+    fn reset_reading(&mut self) {
+        self.quote = None;
+        self.escape = false;
+        self.stack.clear();
+        self.undo.clear();
+        self.buf.clear();
+        self.have = false;
+        self.dynamic = false;
+        self.literal = false;
+        self.nt = 0;
+        self.tok.clear();
+        #[cfg(test)]
+        {
+            self.ref_tok.clear();
+            self.ref_stack.clear();
+        }
     }
 
     fn segment(&mut self) {
@@ -200,8 +327,8 @@ impl Program {
         self.nt = 0;
     }
 
-    /// awk `enter(text)`: park the outer word and its tokens for a `"$(` substitution.
-    fn enter(&mut self, text: Vec<u8>) {
+    /// awk `enter(text, typ)`: park the outer word and its tokens for a substitution.
+    fn enter(&mut self, text: Vec<u8>, typ: u8) {
         #[cfg(test)]
         self.ref_stack.push(self.ref_tok[..self.nt].to_vec());
         self.stack.push(Frame {
@@ -209,10 +336,17 @@ impl Program {
             sbuf: text,
             snt: self.nt,
             log_start: self.undo.len(),
+            typ,
+            quote: self.quote,
+            dynamic: self.dynamic,
+            literal: self.literal,
         });
         self.buf.clear();
         self.have = false;
         self.nt = 0;
+        self.dynamic = false;
+        self.literal = false;
+        self.quote = None;
     }
 
     /// awk `leave()`: restore the parked tokens (only `tok[..snt]`; later entries persist).
@@ -243,6 +377,9 @@ impl Program {
         }
         self.buf = frame.sbuf;
         self.have = true;
+        self.quote = frame.quote;
+        self.literal = frame.literal;
+        self.dynamic = frame.dynamic || frame.quote.is_none();
         #[cfg(test)]
         {
             let saved = self.ref_stack.pop().unwrap_or_default();
@@ -291,6 +428,7 @@ impl Program {
         if self.nt == 0 {
             return;
         }
+        self.shell_lit();
         let nt = self.nt;
         let mut i = 1;
         let mut context = self.cwd.clone();
@@ -515,16 +653,35 @@ impl Program {
                 return;
             }
             argc += 1;
+            let vanishes = x.first() == Some(&DYN);
+            let x = if vanishes { x[1..].to_vec() } else { x };
             if self.args.len() < argc {
                 self.args.push(x);
+                self.adyn.push(vanishes);
             } else {
                 self.args[argc - 1] = x;
+                self.adyn[argc - 1] = vanishes;
             }
             i += 1;
         }
         let dir = if target.is_empty() {
             if argc < 2 {
                 return;
+            }
+            // Trailing run of vanishable words: the last literal before it may become the
+            // destination.
+            if self.adyn[argc - 1] {
+                let mut j = argc;
+                while j > 0 && self.adyn[j - 1] {
+                    j -= 1;
+                }
+                if j > 0 {
+                    let last = self.args[j - 1].clone();
+                    if self.owned(&self.norm(&last, &context), true) {
+                        self.bad = true;
+                        return;
+                    }
+                }
             }
             target = self.args[argc - 1].clone();
             argc -= 1;
@@ -569,6 +726,7 @@ impl Program {
             if self.escape {
                 self.buf.push(c);
                 self.have = true;
+                self.literal = true;
                 self.escape = false;
                 pos += 1;
                 continue;
@@ -578,6 +736,7 @@ impl Program {
                 {
                     self.buf.push(c);
                     self.have = true;
+                    self.literal = true;
                     pos += 1;
                     continue;
                 }
@@ -588,14 +747,20 @@ impl Program {
             if self.quote == Some(b'"') && line[pos..].starts_with(TOPLEVEL) {
                 self.buf.extend_from_slice(TOPLEVEL);
                 self.have = true;
+                self.literal = true;
                 pos += TOPLEVEL.len();
                 continue;
             }
             if self.quote == Some(b'"') && c == b'$' && line.get(pos + 1) == Some(&b'(') {
                 let text = [self.buf.as_slice(), b"$("].concat();
-                self.enter(text);
-                self.quote = None;
+                self.enter(text, b'(');
                 pos += 2;
+                continue;
+            }
+            if self.quote == Some(b'"') && c == b'`' {
+                let text = [self.buf.as_slice(), b"`"].concat();
+                self.enter(text, b'`');
+                pos += 1;
                 continue;
             }
             if let Some(q) = self.quote {
@@ -605,6 +770,7 @@ impl Program {
                     self.buf.push(c);
                 }
                 self.have = true;
+                self.literal = true;
                 pos += 1;
                 continue;
             }
@@ -616,13 +782,21 @@ impl Program {
                     while !self.stack.is_empty() {
                         self.leave();
                     }
-                    self.quote = Some(b'"');
                     self.buf.push(c);
                     self.have = true;
                     pos += 1;
                     continue;
                 }
-                if c == b'(' {
+                if self.stack.last().is_some_and(|f| f.typ == b'`') {
+                    if c == b'`' {
+                        self.segment();
+                        self.leave();
+                        self.buf.push(c);
+                        self.have = true;
+                        pos += 1;
+                        continue;
+                    }
+                } else if c == b'(' {
                     // Falls through: `(` still ends a segment below.
                     if let Some(frame) = self.stack.last_mut() {
                         frame.subp += 1;
@@ -634,7 +808,6 @@ impl Program {
                         _ => {
                             self.segment();
                             self.leave();
-                            self.quote = Some(b'"');
                             self.buf.push(c);
                             self.have = true;
                             pos += 1;
@@ -646,20 +819,76 @@ impl Program {
             if c == b'\'' || c == b'"' {
                 self.quote = Some(c);
                 self.have = true;
+                self.literal = true;
                 pos += 1;
                 continue;
             }
             if line[pos..].starts_with(PROJECT_BRACED) {
                 self.buf.extend_from_slice(PROJECT_BRACED);
                 self.have = true;
+                self.literal = true;
                 pos += PROJECT_BRACED.len();
                 continue;
             }
             if line[pos..].starts_with(TOPLEVEL) {
                 self.buf.extend_from_slice(TOPLEVEL);
                 self.have = true;
+                self.literal = true;
                 pos += TOPLEVEL.len();
                 continue;
+            }
+            if c == b'`' {
+                let text = [self.buf.as_slice(), b"`"].concat();
+                self.enter(text, b'`');
+                pos += 1;
+                continue;
+            }
+            if c == b'$' {
+                let next = line.get(pos + 1).copied().unwrap_or(0);
+                if next == b'(' {
+                    let text = [self.buf.as_slice(), b"$("].concat();
+                    self.enter(text, b'(');
+                    pos += 2;
+                    continue;
+                }
+                let rest = &line[pos..];
+                if rest.starts_with(PROJECT_PLAIN)
+                    && !rest
+                        .get(PROJECT_PLAIN.len())
+                        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                {
+                    self.buf.extend_from_slice(PROJECT_PLAIN);
+                    self.have = true;
+                    self.literal = true;
+                    pos += PROJECT_PLAIN.len();
+                    continue;
+                }
+                // An unquoted `$VAR` / `${...}` can expand to nothing.
+                let end = if next.is_ascii_alphabetic() || next == b'_' {
+                    let mut e = pos + 1;
+                    while e < len && (line[e].is_ascii_alphanumeric() || line[e] == b'_') {
+                        e += 1;
+                    }
+                    Some(e)
+                } else if next != 0 && b"0123456789@*#?!$-".contains(&next) {
+                    Some(pos + 2)
+                } else if next == b'{' {
+                    Some(
+                        line[pos..]
+                            .iter()
+                            .position(|b| *b == b'}')
+                            .map_or(len, |e| pos + e + 1),
+                    )
+                } else {
+                    None
+                };
+                if let Some(end) = end {
+                    self.buf.extend_from_slice(&line[pos..end]);
+                    self.have = true;
+                    self.dynamic = true;
+                    pos = end;
+                    continue;
+                }
             }
             if c == b'#' && !self.have {
                 break;
@@ -668,6 +897,8 @@ impl Program {
                 if self.have && digits(&self.buf) {
                     self.buf.clear();
                     self.have = false;
+                    self.dynamic = false;
+                    self.literal = false;
                 } else {
                     self.word();
                 }
@@ -716,6 +947,7 @@ impl Program {
             }
             self.buf.push(c);
             self.have = true;
+            self.literal = true;
             pos += 1;
         }
         // awk: the escape is dropped at the end of a record, so a dangling `\` is exit 0.
@@ -724,6 +956,7 @@ impl Program {
         } else if self.quote.is_some() {
             self.buf.push(b'\n');
             self.have = true;
+            self.literal = true;
         } else {
             self.segment();
         }
@@ -768,7 +1001,12 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
         qbad: false,
         quote: None,
         escape: false,
+        dynamic: false,
+        literal: false,
+        adyn: Vec::new(),
         stack: Vec::new(),
+        queue: Vec::new(),
+        queue_bytes: 0,
         undo: Vec::new(),
         stamp: Vec::new(),
         epoch: 0,
@@ -810,16 +1048,24 @@ fn execute(live: &str, inputs: &Inputs<'_>) -> Program {
     for line in body.split(|b| *b == b'\n') {
         program.line(line);
     }
-    if program.quote.is_some() || program.escape || !program.stack.is_empty() {
-        program.qbad = true;
+    program.close_reading();
+    // The queue can grow while it is drained (a shell literal that holds another shell call).
+    let mut next = 0;
+    while next < program.queue.len() {
+        let text = std::mem::take(&mut program.queue[next]);
+        next += 1;
+        program.reset_reading();
+        for record in text.split(|b| *b == b'\n') {
+            program.line(record);
+        }
+        program.close_reading();
     }
-    program.segment();
     program
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{CopyDest, Inputs, verdict};
+    use super::{CopyDest, Inputs, QUEUE_BYTES_MAX, QUEUE_MAX, verdict};
 
     fn run(live: &str) -> CopyDest {
         verdict(
@@ -843,6 +1089,28 @@ mod tests {
     fn the_substitution_stack_lives_across_lines() {
         assert_eq!(run("echo \"$(cp -Q a b\n)\""), CopyDest::ManagedRewrite);
         assert_eq!(run("echo \"$(echo hi\n"), CopyDest::Unparsed);
+    }
+
+    #[test]
+    fn a_shell_literal_is_re_read_from_a_clean_state() {
+        assert_eq!(run("bash -c 'cp x owned.txt'"), CopyDest::ManagedRewrite);
+        assert_eq!(run("bash -c 'cat owned.txt'"), CopyDest::Safe);
+        assert_eq!(run("bash -c \"echo 'x\""), CopyDest::Unparsed);
+        assert_eq!(
+            run("bash -c \"sh -c 'cp x owned.txt'\""),
+            CopyDest::ManagedRewrite
+        );
+    }
+
+    #[test]
+    fn the_queue_is_capped_in_texts_and_bytes() {
+        let many = "bash -c ':'; ".repeat(QUEUE_MAX);
+        assert_eq!(run(&many), CopyDest::Safe);
+        assert_eq!(run(&format!("{many}bash -c ':'")), CopyDest::Unparsed);
+        let fits = format!("bash -c '{}'", ":".repeat(QUEUE_BYTES_MAX));
+        assert_eq!(run(&fits), CopyDest::Safe);
+        let over = format!("bash -c '{}'", ":".repeat(QUEUE_BYTES_MAX + 1));
+        assert_eq!(run(&over), CopyDest::Unparsed);
     }
 
     #[test]

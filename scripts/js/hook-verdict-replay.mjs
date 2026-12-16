@@ -20,7 +20,7 @@ import { prepareRustReplay, runRustHook } from "./rust-hook-adapter.mjs";
 import { frozenRoot } from "./frozen-ts.mjs";
 import { exitOnHelp } from "./script-help.mjs";
 import { isMain } from "./is-main.mjs";
-import { withHeavyLock } from "../../packages/cli/src/lib/primitives/heavy-lock.ts";
+import { withHeavyLock } from "./heavy-lock.mjs";
 
 /**
  * Spec 0055 R13 / D2 — hook verdict corpus: generation, replay and coverage.
@@ -177,7 +177,9 @@ function maskShellLines(value) {
  * @returns {{ field: string, expected: unknown, actual: unknown } | null}
  */
 export function firstDifference(expected, actual) {
-  for (const field of ["status", "stdout", "stderr", "event"]) {
+  // Audit is retired: the recorded `event` halves stay in the corpus as history but no hook writes
+  // one any more, so only the verdict streams are compared.
+  for (const field of ["status", "stdout", "stderr"]) {
     if (!(field in expected) && !(field in actual)) continue;
     const text = field === "stderr";
     const [e, a] = text
