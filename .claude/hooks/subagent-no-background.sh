@@ -1,5 +1,5 @@
-# navori:native-hook v=1 file=sha256:05831f5c4ef13e5475271f6189be9725589efbc776d39183e6393c071642deb7 impl=sha256:33c169c157fab517cfe70fea2adfc5ec5241fc86598ed4189d886f2a0842a5df
-# navori:managed start id="subagent-no-background-base" hash="79eead0c" version="0.13.2" source="@navori/core"
+# navori:native-hook v=1 file=sha256:40613033d95932c2b95d6ee0567aabf94cd51137cbe1143ae226f98fd473e548 impl=sha256:33c169c157fab517cfe70fea2adfc5ec5241fc86598ed4189d886f2a0842a5df
+# navori:managed start id="subagent-no-background-base" hash="ca065e7c" version="0.13.2" source="@navori/core"
 #!/usr/bin/env bash
 # navori:native-runtime start
 if [ "${NAVORI_HOOK_IMPL:-}" != shell ]; then
@@ -529,8 +529,7 @@ while [ "$_hd_scan" = 1 ] && LC_ALL=C IFS= read -r _line; do
   # Writing a SCRIPT is not documenting: keep `cat > run.sh <<'EOF'` visible.
   # Case-INSENSITIVE (`-i`): macOS ships a case-insensitive filesystem, so
   # `cat > /tmp/p.SH` writes and runs the same file as `p.sh`.
-  if printf '%s' "$_line" \
-    | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+  if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_line")"; then
     _hd_inert=0
   fi
 done <<< "$cmd"
@@ -587,7 +586,7 @@ _hd_body_free() {
   _bf_el=$(printf '%s' "$_bf_all" | sed -E \
     -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)'[^']*'/\1\2 ''/g" \
     -e "s/(^|[[:space:]])(${_hd_flags})([[:space:]]+|=)\"[^\"]*\"/\1\2 \"\"/g")
-  if _hd_tell_text "$_bf_el" | grep -qE "$_hd_exec_shell"; then
+  if grep -qE "$_hd_exec_shell" <<<"$(_hd_tell_text "$_bf_el")"; then
     return 1
   fi
   _hd_bf="$_bf_el"
@@ -727,8 +726,7 @@ _hd_bf_scan() {
       if [ "$_bf_mode" != t ]; then echo 0; return; fi
       _bf_inbody=1
       _bf_keep=0
-      if printf '%s' "$_l" \
-        | grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)"; then
+      if grep -qiE "\.(sh|bash|zsh|ksh|fish|py|rb|pl|js|jsx|mjs|cjs|ts|tsx|command|bat|ps1|scpt)([[:space:]]|[\"'\`]|\$)" <<<"$(printf '%s' "$_l")"; then
         _bf_keep=1
       fi
     fi
@@ -739,15 +737,13 @@ _hd_bf_scan() {
   while [ "${_bf_ks%"$_nl"}" != "$_bf_ks" ]; do _bf_ks="${_bf_ks%"$_nl"}"; done
   _bf_ks="${_bf_ks}${_nl}"
   if [ "$_bf_ks" != "$_hd_raw" ]; then echo 0; return; fi
-  if printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n' \
-    | grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess'; then
+  if grep -qxE 'sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs|system|popen|Popen|execSync|spawnSync|spawn|execFileSync|child_process|subprocess' <<<"$(printf '%s' "$cmd" | tr -d "'\"\\\\" | tr -c 'A-Za-z0-9_' '\n')"; then
     echo 0; return
   fi
   if [ "${1:-}" = guard ]; then
     _bf_j=$(printf '%s' "$_bf_bodies" | sed -e :a -e '/\\$/N' -e 's/\\\n//' -e ta)
-    if printf '%s' "$_bf_j" | grep -qE "\\\$[A-Za-z_{('\"]"; then echo 0; return; fi
-    if printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n' \
-      | grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs'; then
+    if grep -qE "\\\$[A-Za-z_{('\"]" <<<"$(printf '%s' "$_bf_j")"; then echo 0; return; fi
+    if grep -qxE 'cp|mv|install|ln|rsync|dd|tee|git|sh|bash|zsh|ksh|dash|ash|fish|csh|tcsh|eval|source|exec|xargs' <<<"$(printf '%s' "$_bf_j" | tr -d "'\"\\\\" | tr -s '[:space:];&|()<>`=/' '\n')"; then
       echo 0; return
     fi
   fi
