@@ -514,6 +514,58 @@ fn complete_inert_and_prefix_frontier_matches_the_real_partial() -> TestResult {
     Ok(())
 }
 
+// Covers: 0081 R1. A heredoc body fed to an interpreter that is not a shell is data for the `&`
+// rule, once an independent read confirms the body extents and nothing names a shell; every
+// shape that could still run the body as shell, and the nohup rule, keep today's verdict. The
+// native port and the real partial must agree on each.
+#[test]
+fn body_free_interpreter_heredocs_are_data_and_every_bypass_stays_blocked() -> TestResult {
+    let permitted = [
+        "python3 - <<'EOF'\nfn f(x: &str) -> &str { x }\nit's fine\nEOF",
+        "python3 - <<'EOF'\nprint(\"a & b\")\nEOF\necho done",
+        "node - <<'EOF'\nconst s = a && b; foo() &\nEOF",
+        "python3 - <<\"EOF\"\nx = 1 &\nEOF",
+        "python3 - <<\\EOF\nx = 1 &\nEOF",
+        "python3 -c 1 <<-'EOF'\n\tx = 1 &\n\tEOF",
+    ];
+    let blocked = [
+        // A shell reads the body.
+        "bash <<'EOF'\nsleep 30 &\nEOF",
+        "sh <<'EOF'\nsleep 30 &\nEOF",
+        "cat <<'A' | bash\nsleep 30 &\nA\npython3 - <<'B'\nx\nB",
+        // The body is written, then something names a shell or a loader.
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\nsh f",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(\"sh f\")'",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\nperl -e \"system(qq(sh f))\"",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(\"s\"\"h f\")'",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\nsource f",
+        "cat > f <<'EOF'\nsleep 30 &\nEOF\npython3 -c 'import os; os.system(open(\"f\").read())'",
+        // Extents the second read does not confirm, an unquoted delimiter, an expansion.
+        "python3 - <<EOF\nx = 1 &\nEOF",
+        "python3 - <<'EOF' <<'B'\nx = 1 &\nEOF\nB",
+        "echo \"python3 <<'EOF'\"\nsleep 30 &\nEOF",
+        "python3 - <<'EOF'\nx\nEOF\nsleep 30 &",
+        "python3 - <<'EOF'\nx\n EOF\nsleep 30 &",
+        "python3 - <<'EOF'; sleep 30 &\nx\nEOF",
+        "python3 - <<'EOF' $(echo)\nx = 1 &\nEOF",
+        "python3 - <<<'x &'\nsleep 30 &",
+        // nohup/setsid/disown keep reading the whole command.
+        "python3 - <<'EOF'\nx\nEOF\nnohup job",
+        "nohup python3 - <<'EOF'\nx\nEOF",
+    ];
+    for command in permitted {
+        let actual = evaluate(&payload(command), Engine::Claude, host_profile())?;
+        assert_eq!(code(actual.verdict), 0, "permit: {command}");
+        compare_shell(&payload(command), host_profile())?;
+    }
+    for command in blocked {
+        let actual = evaluate(&payload(command), Engine::Claude, host_profile())?;
+        assert_eq!(code(actual.verdict), 2, "block: {command}");
+        compare_shell(&payload(command), host_profile())?;
+    }
+    Ok(())
+}
+
 // Covers: R11, R12
 #[test]
 fn original_work_limits_and_locale_character_counts_are_preserved() -> TestResult {
