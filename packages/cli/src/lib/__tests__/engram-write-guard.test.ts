@@ -150,7 +150,7 @@ describe("engram grant parity with Claude", () => {
     const hook = harness.read(".codex/hooks/engram-write-guard.sh");
     /** The tools the policy's `case` arm for `role` prints; `undefined` when it has no arm. */
     const codexGrants = (role: string): string[] | undefined => {
-      const arm = new RegExp(`^\\s*${role}\\) (.*) ;;$`, "m").exec(hook);
+      const arm = new RegExp(`^\\s*${role}\\) (.*) ;;$`, "m").exec(hook); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `role` is a literal role name written in this test
       if (!arm) return undefined;
       return Array.from(arm[1]!.matchAll(/'(mem_\w+)'/g), (m) => m[1]!).sort();
     };

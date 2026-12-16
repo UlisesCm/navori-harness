@@ -407,6 +407,10 @@
       "path": "packages/cli/src/lib/__tests__/guard-destructive.test.ts",
       "removedCases": [
         {
+          "title": "still allows `git push --force feature` (not the base branch, exit 0)",
+          "reason": "#2123: renamed to \"still allows `git push --force origin feature`\"; the refspec-less form pushes the current branch, which is the base on main's CI."
+        },
+        {
           "title": "still BLOCKS the destructive tail of a 2000-segment command, in budget",
           "reason": "Merged into \"evaluates a 2000-segment command inside the time budget\" (now also asserts the destructive tail): same input class (2000 segments), both verdicts and both budgets still asserted. Spec 0055 R18, #511."
         },

@@ -141,6 +141,9 @@ export function validate(entries, ctx) {
   const errors = [];
   const ids = new Set();
   const markers = rustMarkers(cratesDir);
+  // While a merge is being concluded (the pre-commit hook of a conflicted merge), the commit
+  // being made also descends from MERGE_HEAD, which HEAD does not reach yet.
+  const heads = gitStatus(["rev-parse", "-q", "--verify", "MERGE_HEAD"], repo) === 0 ? ["HEAD", "MERGE_HEAD"] : ["HEAD"];
   for (const e of entries) {
     const at = `divergence ${JSON.stringify(e.id)}`;
     if (typeof e.id !== "string" || !/^[a-z0-9][a-z0-9-]*$/.test(e.id)) {
@@ -155,7 +158,7 @@ export function validate(entries, ctx) {
     if (!KINDS.includes(e.kind)) errors.push(`${at}: kind must be one of ${KINDS.join(", ")}`);
     if (!SHA.test(e.introducedBy ?? "")) {
       errors.push(`${at}: introducedBy must be a 40-hex commit`);
-    } else if (gitStatus(["merge-base", "--is-ancestor", e.introducedBy, "HEAD"], repo) !== 0) {
+    } else if (!heads.some((h) => gitStatus(["merge-base", "--is-ancestor", e.introducedBy, h], repo) === 0)) {
       errors.push(`${at}: introducedBy ${e.introducedBy} is not an ancestor of HEAD (shallow clone?)`);
     } else if (e.rustOnly !== true && gitStatus(["merge-base", "--is-ancestor", e.introducedBy, ctx.pin], repo) === 0) {
       errors.push(`${at}: introducedBy ${e.introducedBy} is already in the pin ${ctx.pin}; a pre-pin change cannot be declared (remove the entry after a re-pin)`);

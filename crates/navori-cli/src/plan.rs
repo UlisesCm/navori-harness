@@ -1291,7 +1291,10 @@ fn write_plan(
     state_files::artifact_path(&neutral, "acceptance-index").ok()?;
     let expected = plan_write(&neutral, "acceptance-expected.jsonl")?;
     let index_write = plan_write(&neutral, "acceptance-index")?;
-    let mut fs = RealFs::default();
+    let mut fs = match state_files::state_fs(root) {
+        Ok(fs) => fs,
+        Err(message) => return Some(Written::Failed(message)),
+    };
     let _lock = PlanStateLock::acquire(lock).ok()?;
     let (json, markdown) = match content()? {
         Ok(content) => content,
@@ -1746,7 +1749,16 @@ fn reset_command(feature: &str, options: &LeafOptions<'_>, root: &StateRoot) -> 
     if !appends.is_empty() && !state_files::plan_state_dirs(root).ok()?.is_empty() {
         return None;
     }
-    let mut fs = RealFs::default();
+    let mut fs = match state_files::state_fs(root) {
+        Ok(fs) => fs,
+        Err(message) => {
+            fail(
+                &mut out,
+                &format!("navori-rust: cannot append {log_path}: {message}"),
+            );
+            return Some(out);
+        }
+    };
     for text in &appends {
         if let Err(error) = fs.append(std::path::Path::new(&log_path), text.as_bytes()) {
             fail(
@@ -1870,7 +1882,10 @@ fn acknowledge_command(
         now: &now,
     };
     let outcome = escalation::acknowledge(&scope, &request).ok()?;
-    if let Err(error) = escalation::apply(&mut RealFs::default(), &outcome.writes) {
+    let applied = RealFs::repo_at(std::path::Path::new(&scope.cwd))
+        .map_err(|error| error.to_string())
+        .and_then(|mut fs| escalation::apply(&mut fs, &outcome.writes));
+    if let Err(error) = applied {
         acknowledge_denied(&mut out, json, &error);
         return Some(out);
     }

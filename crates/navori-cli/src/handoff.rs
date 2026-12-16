@@ -17,7 +17,7 @@ use std::process::{Command, ExitCode, Stdio};
 
 use crate::cause::CauseId;
 use navori_core::config::Config;
-use navori_core::fs::{Fs, RealFs};
+use navori_core::fs::Fs;
 use navori_core::handoff::attest::{Attest, AttestInput, plan_attest};
 use navori_core::handoff::implementation::{self, ImplHandoff};
 use navori_core::handoff::review::{self, FINDINGS_LOG_NAME};
@@ -1145,7 +1145,9 @@ fn producer(
             status,
             run_id,
             writes,
-        } => match parallel::apply(&mut RealFs::default(), &root, &writes) {
+        } => match state_files::state_fs(&root)
+            .and_then(|mut fs| parallel::apply(&mut fs, &root, &writes))
+        {
             Ok(()) => Ok((status, run_id)),
             Err(message) => Err(message),
         },
@@ -1198,9 +1200,9 @@ fn attest(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option
             let name = format!("ownership_{feature}.json");
             match state_files::plan_state_write(&root, &name, std::process::id()).ok()? {
                 Err(message) => Some(message),
-                Ok(write) => {
-                    state_files::write_state_file(&mut RealFs::default(), &write, &text).err()
-                }
+                Ok(write) => state_files::state_fs(&root)
+                    .and_then(|mut fs| state_files::write_state_file(&mut fs, &write, &text))
+                    .err(),
             }
         }
     };
@@ -1309,7 +1311,10 @@ fn render_handoff(
         Ok(write) => write,
         Err(message) => return Some(Err(message)),
     };
-    let mut fs = RealFs::default();
+    let mut fs = match state_files::state_fs(&root) {
+        Ok(fs) => fs,
+        Err(message) => return Some(Err(message)),
+    };
     if let Err(message) = state_files::write_state_file(&mut fs, &write, &content) {
         return Some(Err(message));
     }
@@ -1369,7 +1374,6 @@ fn log_review_result(
     feature: &str,
     options: &LeafOptions<'_>,
     process_cwd: &str,
-    fs: &mut dyn Fs,
 ) -> Option<LogResult> {
     let name = format!("review_{feature}.json");
     let unsafe_path = |message: &str| {
@@ -1452,7 +1456,11 @@ fn log_review_result(
             "\n"
         };
         let text = format!("{prefix}{}\n", lines.join("\n"));
-        if let Err(error) = fs.append(Path::new(&log_path), text.as_bytes()) {
+        let appended = state_files::state_fs(&root).and_then(|mut fs| {
+            fs.append(Path::new(&log_path), text.as_bytes())
+                .map_err(|error| error.to_string())
+        });
+        if let Err(error) = appended {
             return Some(LogResult::Crash(format!(
                 "navori-rust: cannot append {log_path}: {error}"
             )));
@@ -1466,8 +1474,7 @@ fn log_review_result(
 
 /// `handoff log-review`.
 fn log_review(feature: &str, options: &LeafOptions<'_>, process_cwd: &str) -> Option<Output> {
-    let mut fs = RealFs::default();
-    let result = log_review_result(feature, options, process_cwd, &mut fs)?;
+    let result = log_review_result(feature, options, process_cwd)?;
     if let LogResult::Crash(message) = &result {
         return Some(Output {
             stderr: format!("{message}\n"),

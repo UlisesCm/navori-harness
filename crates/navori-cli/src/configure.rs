@@ -540,8 +540,9 @@ impl Run<'_> {
                     .to_owned()
             })
             .and_then(|text| {
-                write_file_atomic(&mut RealFs::default(), &self.config_path, &text)
-                    .map_err(|error| error.message)
+                let root = self.config_path.parent().unwrap_or_else(|| Path::new("."));
+                let mut fs = RealFs::repo_at(root).map_err(|error| error.to_string())?;
+                write_file_atomic(&mut fs, &self.config_path, &text).map_err(|error| error.message)
             });
         match written {
             Ok(()) => true,

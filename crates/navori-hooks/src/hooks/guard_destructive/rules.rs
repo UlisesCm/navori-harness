@@ -834,7 +834,9 @@ pub(super) fn evaluate(
     // 6d. Copy/move/install/link onto exact render-owned paths. The walk reads `live`. Only when
     // it cannot parse the quoting (an apostrophe in an inert heredoc body that `live` holds
     // because of a `$(`) and nothing runs (the tell: no body is what an interpreter executes) does
-    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009).
+    // it retry once on the skeleton, bodies elided; that verdict replaces the first (#2009). The
+    // retry also runs when an interpreter heredoc qualifies as body-free (0081): the extents of
+    // its bodies are confirmed by a second read and no shell, copy verb or `$` is in play.
     if rendered.owned_paths != "-" && copy_dest_possible(&live) {
         let inputs = Inputs {
             root: project.get(),
@@ -843,9 +845,15 @@ pub(super) fn evaluate(
             owned: &rendered.owned_paths,
         };
         let mut verdict = copy_dest::verdict(&live, &inputs);
-        if verdict == CopyDest::Unparsed && live != skeleton && !inert::executes(&skeleton, rules)?
-        {
-            verdict = copy_dest::verdict(&skeleton, &inputs);
+        if verdict == CopyDest::Unparsed && live != skeleton {
+            let retry = if inert::executes(&skeleton, rules)? {
+                inert::body_free_guard(cmd, &skeleton, rules)?
+            } else {
+                Some(skeleton.clone())
+            };
+            if let Some(text) = retry {
+                verdict = copy_dest::verdict(&text, &inputs);
+            }
         }
         match verdict {
             CopyDest::Safe => {}

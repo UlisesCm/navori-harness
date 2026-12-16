@@ -48,7 +48,18 @@ pub(super) fn reason(cmd: &str, rules: &Rules) -> Result<Option<String>, Failure
     let flat = rules
         .remove_quotes(&live.replace('\n', " "))
         .map_err(Failure)?;
-    if policy.background.is_match(&flat) {
+    // The `&` rule alone may read a body-free skeleton (0081): a heredoc body fed to an
+    // interpreter is data. The detached rule below keeps reading the whole `live`.
+    let background = policy.background.is_match(&flat)
+        && match inert::body_free(cmd, &skeleton, rules).map_err(Failure)? {
+            Some(elided) => policy.background.is_match(
+                &rules
+                    .remove_quotes(&elided.replace('\n', " "))
+                    .map_err(Failure)?,
+            ),
+            None => true,
+        };
+    if background {
         return Ok(Some(
             "operador de shell & (segundo plano) dentro de un subagente".to_owned(),
         ));

@@ -28,10 +28,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::ExitCode;
 
 use lexopt::Arg;
-use navori_core::backup::{BackupStore, backup_root, local_now};
+use navori_core::backup::{BackupStore, backup_root, local_now, repo_and_store_fs};
 use navori_core::config::{self, Config, HarnessRecord};
 use navori_core::conflict_markers;
-use navori_core::fs::RealFs;
 use navori_core::i18n;
 use navori_core::js_json::{self, JsValue};
 use navori_core::manifest::Command;
@@ -461,13 +460,11 @@ pub(crate) fn apply_render(
     options: &RenderOptions,
     backups: &mut BackupStore,
 ) -> Result<(RenderPlan, String), String> {
-    let mut fs = RealFs::default();
+    // The repository and the backup store are separate roles: a refused store (the repository,
+    // its parent, the home or the root) stops here, before any write.
+    let (mut repo_fs, mut store_fs) = repo_and_store_fs(cwd, backups).map_err(|e| e.message)?;
     let now = local_now();
-    let mut apply = Apply {
-        fs: &mut fs,
-        backups,
-        now: &now,
-    };
+    let mut apply = Apply::new(&mut repo_fs, &mut store_fs, backups, &now);
     match run_render(&DiskView(cwd), config, cwd, options, Some(&mut apply)) {
         Ok(plan) => {
             let stderr = match plan.applied.as_ref().and_then(|a| a.harness.as_ref()) {

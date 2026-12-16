@@ -35,16 +35,67 @@ struct Cells {
     unquote_single: Lazy,
     unquote_double: Lazy,
     execution: Lazy,
+    execution_shell: Lazy,
     assignment: Lazy,
 }
 
-const EXECUTION: &str = concat!(
-    r"(?m)(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*",
-    r"([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*",
-    r"((sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)",
-    r"([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+)*",
-    r"((bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__)([[:space:]]|$)|\.[[:space:]]|[.~]?/|\$[A-Za-z_])"
+/// The execution tell for a given runner alternation (`|`-joined words).
+macro_rules! execution {
+    ($runners:literal) => {
+        concat!(
+            r"(?m)(^|[;&|])[[:space:]]*((!|if|while|until|then|do|else|elif)[[:space:]]+)*",
+            r"([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*",
+            r"((sudo|doas|env|command|nohup|timeout|time|nice|ionice|stdbuf|setsid)",
+            r"([[:space:]]+(-[^[:space:]]+([[:space:]]+[^-[:space:]][^[:space:]]*)?|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*|[0-9][^[:space:]]*))*[[:space:]]+)*",
+            r"((",
+            $runners,
+            r")([[:space:]]|$)|\.[[:space:]]|[.~]?/|\$[A-Za-z_])"
+        )
+    };
+}
+
+const EXECUTION: &str = execution!(
+    "bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs|python[0-9.]*|node|deno|bun|perl|ruby|osascript|__navori_subst__"
 );
+
+/// [`EXECUTION`] limited to what runs TEXT as shell: [`body_free`] trusts a body no shell reads.
+const EXECUTION_SHELL: &str =
+    execution!("bash|sh|zsh|ksh|dash|ash|fish|tcsh|csh|source|eval|exec|xargs|__navori_subst__");
+
+/// Kept-text ceiling of the [`body_free`] scanner (bytes), same as the partial's.
+const BODY_FREE_SCAN_MAX: usize = 8192;
+
+/// Words that, anywhere in the command, make [`body_free`] refuse: a shell or a shell loader.
+/// Process-spawning API names count too: an interpreter that runs a file an inert body wrote.
+const SHELL_WORDS: [&str; 22] = [
+    "sh",
+    "bash",
+    "zsh",
+    "ksh",
+    "dash",
+    "ash",
+    "fish",
+    "csh",
+    "tcsh",
+    "eval",
+    "source",
+    "exec",
+    "xargs",
+    "system",
+    "popen",
+    "Popen",
+    "execSync",
+    "spawnSync",
+    "spawn",
+    "execFileSync",
+    "child_process",
+    "subprocess",
+];
+
+/// Words that, in an inert body, make [`body_free_guard`] refuse: a copy verb (or `git`); the
+/// shell set is checked too. Pure wrappers are left out: they copy nothing without a verb or a
+/// `$` indirection, and prose words like "command" or "time" would only add false refusals.
+const BODY_WORDS: [&str; 8] = ["cp", "mv", "install", "ln", "rsync", "dd", "tee", "git"];
 
 /// The partial's patterns for one locale, each compiled on first use: a short command that
 /// never reaches a rule (no `<<`, cut by the fast path) pays for none of them. They are static,
@@ -98,6 +149,7 @@ impl Rules {
             &c.unquote_single,
             &c.unquote_double,
             &c.execution,
+            &c.execution_shell,
             &c.assignment,
         ] {
             let _ = cell.set(Err("inert policy pattern: broken for a test".to_owned()));
@@ -192,6 +244,10 @@ impl Rules {
 
     fn execution(&self) -> Result<&Regex, String> {
         self.re(&self.cells.execution, EXECUTION)
+    }
+
+    fn execution_shell(&self) -> Result<&Regex, String> {
+        self.re(&self.cells.execution_shell, EXECUTION_SHELL)
     }
 
     fn assignment(&self) -> Result<&Regex, String> {
@@ -304,7 +360,7 @@ fn has_expansion(text: &str, rules: &Rules) -> Result<bool, String> {
 pub fn live(cmd: &str, skeleton: &str, rules: &Rules) -> Result<String, String> {
     let whole = has_expansion(skeleton, rules)?;
     let elided = sed(rules.flags()?, skeleton, "${1}${2} ''");
-    Ok(if whole || tell(&elided, rules)? {
+    Ok(if whole || tell(&elided, rules, false)? {
         cmd.to_owned()
     } else {
         elided
@@ -325,10 +381,269 @@ pub fn live(cmd: &str, skeleton: &str, rules: &Rules) -> Result<String, String> 
 /// # Errors
 /// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
 pub fn executes(skeleton: &str, rules: &Rules) -> Result<bool, String> {
-    tell(&sed(rules.flags()?, skeleton, "${1}${2} ''"), rules)
+    tell(&sed(rules.flags()?, skeleton, "${1}${2} ''"), rules, false)
 }
 
-fn tell(elided: &str, rules: &Rules) -> Result<bool, String> {
+/// Quote state of [`heredoc_extent`].
+#[derive(Clone, Copy, PartialEq)]
+enum Quote {
+    Top,
+    Single,
+    Double,
+    Ansi,
+}
+
+/// A heredoc opener read by [`heredoc_extent`]: delimiter and `<<-` flag, or `None` to bail.
+fn read_opener(line: &[u8], at: usize) -> Option<(String, bool, usize)> {
+    let mut j = at + 2;
+    if line.get(j) == Some(&b'<') {
+        return None;
+    }
+    let dash = line.get(j) == Some(&b'-');
+    if dash {
+        j += 1;
+    }
+    while matches!(line.get(j), Some(b' ' | b'\t')) {
+        j += 1;
+    }
+    let quote = *line.get(j)?;
+    if !matches!(quote, b'\'' | b'"' | b'\\') {
+        return None;
+    }
+    j += 1;
+    let start = j;
+    if !line
+        .get(j)
+        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+    {
+        return None;
+    }
+    while line
+        .get(j)
+        .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+    {
+        j += 1;
+    }
+    let word = String::from_utf8_lossy(&line[start..j]).into_owned();
+    if quote != b'\\' {
+        if line.get(j) != Some(&quote) {
+            return None;
+        }
+        j += 1;
+    }
+    match line.get(j) {
+        None | Some(b' ' | b'\t' | b';' | b'&' | b'|' | b'(' | b')' | b'<' | b'>') => {
+            Some((word, dash, j))
+        }
+        Some(_) => None,
+    }
+}
+
+/// What [`heredoc_extent`] found: the text outside every heredoc body and the bodies' lines.
+struct Extent {
+    /// Kept lines plus the bodies the skeleton keeps (an opener line naming a script file).
+    kept_skel: String,
+    /// Kept lines only: every body elided.
+    kept_all: String,
+    bodies: String,
+}
+
+/// An independent left-to-right read of the raw command: every top-level heredoc opener must
+/// have a QUOTED delimiter, its body ends at the exact delimiter line (`<<-` strips leading
+/// tabs). Bails (`None`) on anything it does not model: a backtick, `$(`, `${`, `$[`, a `<<<`,
+/// two openers on one line, an opener inside a quote, a quote or
+/// continuation open across an opener line, an unterminated quote, or too much kept text.
+fn heredoc_extent(cmd: &str, rules: &Rules) -> Result<Option<Extent>, String> {
+    let mut mode = Quote::Top;
+    let mut body: Option<(String, bool)> = None;
+    let mut kept: Vec<&str> = Vec::new();
+    let mut kept_skel: Vec<&str> = Vec::new();
+    let mut keep_body = false;
+    let mut bodies = String::new();
+    let (mut openers, mut total) = (0, 0);
+    for line in cmd.split('\n') {
+        if let Some((delimiter, dash)) = &body {
+            let candidate = if *dash {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            if candidate == delimiter {
+                body = None;
+            } else {
+                bodies.push_str(line);
+                bodies.push('\n');
+                if keep_body {
+                    kept_skel.push(line);
+                }
+            }
+            continue;
+        }
+        total += line.len() + 1;
+        if total > BODY_FREE_SCAN_MAX
+            || line.contains(['`'])
+            || line.contains("$(")
+            || line.contains("${")
+            || line.contains("$[")
+        {
+            return Ok(None);
+        }
+        kept.push(line);
+        kept_skel.push(line);
+        let b = line.as_bytes();
+        let mut pending: Option<(String, bool)> = None;
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            let next = b.get(i + 1).copied();
+            match mode {
+                Quote::Single | Quote::Double | Quote::Ansi => {
+                    if c == b'<' && next == Some(b'<') {
+                        return Ok(None);
+                    }
+                    if c == b'\\' && mode != Quote::Single {
+                        i += 2;
+                        continue;
+                    }
+                    let closer = if mode == Quote::Double { b'"' } else { b'\'' };
+                    if c == closer {
+                        mode = Quote::Top;
+                    }
+                }
+                Quote::Top => match c {
+                    b'\\' => {
+                        if i + 1 >= b.len() && pending.is_some() {
+                            return Ok(None);
+                        }
+                        i += 2;
+                        continue;
+                    }
+                    b'\'' => mode = Quote::Single,
+                    b'"' => mode = Quote::Double,
+                    b'$' if next == Some(b'\'') => {
+                        mode = Quote::Ansi;
+                        i += 1;
+                    }
+                    b'#' if i == 0
+                        || matches!(b[i - 1], b' ' | b'\t' | b';' | b'&' | b'|' | b'(' | b')') =>
+                    {
+                        break;
+                    }
+                    b'<' if next == Some(b'<') => {
+                        if pending.is_some() {
+                            return Ok(None);
+                        }
+                        let Some((word, dash, end)) = read_opener(b, i) else {
+                            return Ok(None);
+                        };
+                        pending = Some((word, dash));
+                        openers += 1;
+                        i = end;
+                        continue;
+                    }
+                    _ => {}
+                },
+            }
+            i += 1;
+        }
+        if pending.is_some() {
+            if mode != Quote::Top {
+                return Ok(None);
+            }
+            keep_body = rules.script()?.is_match(line);
+            body = pending;
+        }
+    }
+    if mode != Quote::Top || openers == 0 {
+        return Ok(None);
+    }
+    let norm = |lines: &[&str]| format!("{}\n", lines.join("\n").trim_end_matches('\n'));
+    Ok(Some(Extent {
+        kept_skel: norm(&kept_skel),
+        kept_all: norm(&kept),
+        bodies,
+    }))
+}
+
+/// Words of `text` once quotes and backslashes are dropped, split on non-word bytes: a shell
+/// named through quoting (`s"h"`) is still caught.
+fn names_shell(cmd: &str) -> bool {
+    let bare: String = cmd
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    bare.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| SHELL_WORDS.contains(&word))
+}
+
+/// Whether the heredoc bodies hold nothing that copies: no copy verb (or `git`) word
+/// and no `$` that builds one (variable, `${`, `$(`, `$'`, `$"`).
+fn bodies_inert(bodies: &str) -> bool {
+    let joined = bodies.replace("\\\n", "");
+    let expands = joined
+        .as_bytes()
+        .windows(2)
+        .any(|w| w[0] == b'$' && (w[1].is_ascii_alphabetic() || b"_{('\"".contains(&w[1])));
+    if expands {
+        return false;
+    }
+    let bare: String = joined
+        .chars()
+        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
+        .collect();
+    !bare
+        .split(|c: char| c.is_ascii_whitespace() || ";&|()<>`=/".contains(c))
+        .any(|word| BODY_WORDS.contains(&word) || SHELL_WORDS.contains(&word))
+}
+
+fn body_free_parts(
+    cmd: &str,
+    skeleton: &str,
+    rules: &Rules,
+) -> Result<Option<(String, String)>, String> {
+    if !cmd.contains("<<") {
+        return Ok(None);
+    }
+    let Some(extent) = heredoc_extent(cmd, rules)? else {
+        return Ok(None);
+    };
+    if extent.kept_skel != skeleton || names_shell(cmd) {
+        return Ok(None);
+    }
+    let elided = sed(rules.flags()?, &extent.kept_all, "${1}${2} ''");
+    if tell(&elided, rules, true)? {
+        return Ok(None);
+    }
+    Ok(Some((extent.kept_all, extent.bodies)))
+}
+
+/// The elided skeleton when NO shell can read what the heredoc bodies hold, else `None` (read
+/// the caller's `live` as before). Narrower than the #2009 tell: an interpreter heredoc
+/// (`python3 - <<'EOF'`) qualifies, but only when an independent read of the command agrees on
+/// where every body starts and ends, and nothing in the command names a shell.
+///
+/// # Errors
+/// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
+pub fn body_free(cmd: &str, skeleton: &str, rules: &Rules) -> Result<Option<String>, String> {
+    match body_free_parts(cmd, skeleton, rules)? {
+        Some((kept_all, _)) => Ok(Some(sed(rules.flags()?, &kept_all, "${1}${2} ''"))),
+        None => Ok(None),
+    }
+}
+
+/// [`body_free`] for rule 6d, which also needs the bodies themselves to carry no copy verb
+/// or `$` indirection (the retry on the skeleton would never read them).
+///
+/// # Errors
+/// Returns the message of an invalid pattern (a build defect, see [`Rules`]).
+pub fn body_free_guard(cmd: &str, skeleton: &str, rules: &Rules) -> Result<Option<String>, String> {
+    Ok(body_free_parts(cmd, skeleton, rules)?
+        .filter(|(_, bodies)| bodies_inert(bodies))
+        .map(|(kept_all, _)| kept_all))
+}
+
+/// The tell of [`executes`]; `shell_only` limits the runners to what reads TEXT as shell.
+fn tell(elided: &str, rules: &Rules, shell_only: bool) -> Result<bool, String> {
     let marked = elided
         .replace("$(", "__navori_subst__ ")
         .replace("${", "__navori_subst__ ")
@@ -338,7 +653,11 @@ fn tell(elided: &str, rules: &Rules) -> Result<bool, String> {
     let tell = sed(rules.wrappers()?, &tell, " ");
     let tell = sed(rules.unquote_single()?, &tell, "$1");
     let tell = sed(rules.unquote_double()?, &tell, "$1");
-    let execution = rules.execution()?;
+    let execution = if shell_only {
+        rules.execution_shell()?
+    } else {
+        rules.execution()?
+    };
     Ok(tell.split('\n').any(|line| execution.is_match(line)))
 }
 
@@ -477,6 +796,7 @@ mod tests {
                 r.unquote_single(),
                 r.unquote_double(),
                 r.execution(),
+                r.execution_shell(),
                 r.assignment(),
             ];
             for (i, regex) in regexes.iter().enumerate() {

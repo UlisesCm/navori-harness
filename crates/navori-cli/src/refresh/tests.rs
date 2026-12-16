@@ -62,14 +62,11 @@ impl World {
         std::fs::create_dir_all(dir.join("home")).expect("home");
         std::fs::write(repo.join("navori.config.json"), config).expect("config");
         if let Ok(parsed) = config::read(config.as_bytes()) {
-            let mut fs = RealFs::default();
+            let mut fs = RealFs::unscoped("test");
             let mut backups = BackupStore::new(Ok(dir.join("backups")), 1);
             let now = local_now();
-            let mut apply = Apply {
-                fs: &mut fs,
-                backups: &mut backups,
-                now: &now,
-            };
+            let mut store_fs = RealFs::unscoped("test");
+            let mut apply = Apply::new(&mut fs, &mut store_fs, &mut backups, &now);
             let _ = run_render(
                 &DiskView(&repo),
                 &parsed,
