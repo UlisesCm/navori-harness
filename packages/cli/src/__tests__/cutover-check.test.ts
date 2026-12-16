@@ -784,7 +784,7 @@ describe("cutover-check (spec 0062 T8)", () => {
     // aggregates `gate` (the post-cutover gate minus cargo test, and the cheap checks) and
     // `rust-tests` (the cargo tests, in nextest partitions), failing unless both succeeded.
     const jobText = (name: string): string =>
-      new RegExp(`\\n {2}${name}:\\n((?:(?: {3,}.*)?\\n)+)`).exec(ci)?.[1] ?? "";
+      new RegExp(`\\n {2}${name}:\\n((?:(?: {3,}.*)?\\n)+)`).exec(ci)?.[1] ?? ""; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- `name` is a literal CI job name written in this test
     const checks = jobText("checks");
     const gate = jobText("gate");
     const rustTests = jobText("rust-tests");
