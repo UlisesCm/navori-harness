@@ -301,7 +301,11 @@ The conditions run in this order (`run` in `crates/navori-core/src/autonomy/merg
 4. Worktree: exactly one clean linked worktree on the PR head branch, at the PR head (`worktree`).
 5. Review: `review_<feature>.json` is APPROVED and sealed against the PR base (`review`,
    `review-target`, `review-content`).
-6. Receipt: covers the delivery and is ok and not stale (`receipt`).
+6. Receipt: covers the delivery and is ok and not stale (`receipt`). The gate that governs is the
+   base's `qualityGate.full` (`origin/<base>`), never the branch's: a branch that changes its own
+   gate is merged by the owner, and a base that changed its gate after the fork leaves the receipt
+   stale until the branch is updated. A full receipt also needs a green `navori gate full` record
+   on the same bytes; that record is a guard against mistakes, not a security boundary.
 7. Second review: a `second-review` row for this PR and head sha (`second-review`).
 8. Policy: the PR touches neither the flight rules nor the autonomy key (`policy`). The changed
    paths come from git, not from `gh pr view --json files` (capped at 100 files): `git fetch origin

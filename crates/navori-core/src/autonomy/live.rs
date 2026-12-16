@@ -23,7 +23,7 @@ use super::{
     store_root,
 };
 use crate::config;
-use crate::diagnose::receipt::{CheckOptions, check_receipt};
+use crate::diagnose::receipt::{CheckOptions, GateMismatch, check_receipt, governing_full_gate};
 use crate::handoff::ownership::has_lone_surrogate;
 use crate::handoff::review::parse_sidecar;
 use crate::handoff::review_evidence::{
@@ -140,20 +140,40 @@ fn is_clean(path: &Path) -> bool {
             })
 }
 
-/// `qualityGate.full` of a worktree's config, `""` when none is configured.
+/// `qualityGate.full` of a worktree's config, `""` when none is configured; `None` when it is not
+/// text.
 fn gate_of(data: &JsValue) -> Option<String> {
-    let JsValue::Object(root) = data else {
-        return None;
-    };
-    match root.get("qualityGate") {
-        Some(JsValue::Object(gates)) => match gates.get("full") {
-            None | Some(JsValue::Undefined | JsValue::Null) => Some(String::new()),
-            Some(JsValue::String(text)) => text.to_rust(),
-            Some(_) => None,
-        },
-        None | Some(JsValue::Undefined | JsValue::Null) => Some(String::new()),
-        Some(_) => None,
+    config::full_gate(data).ok().map(Option::unwrap_or_default)
+}
+
+/// `qualityGate.full` of `navori.config.json` at `reference` (a commit-ish): `Ok(None)` only when
+/// the commit has no config or no gate. A ref that does not resolve, a git failure and a config
+/// that cannot be read are errors, never "no gate": the gate that governs a receipt is the base's,
+/// and a base that cannot be read must not let a branch pick its own (#2110).
+fn gate_at(dir: &Path, reference: &str, label: &str) -> Result<Option<String>, String> {
+    let commit = super::git_text(
+        dir,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("{reference}^{{commit}}"),
+        ],
+    )
+    .filter(|sha| !sha.is_empty())
+    .ok_or_else(|| format!("{label} cannot be resolved: fetch it"))?;
+    let listed = super::git_text(dir, &["ls-tree", "--name-only", &commit, "--", CONFIG_FILE])
+        .ok_or_else(|| format!("git cannot list {CONFIG_FILE} of {label}"))?;
+    if listed.is_empty() {
+        return Ok(None);
     }
+    let bytes = super::git_bytes(dir, &["show", &format!("{commit}:{CONFIG_FILE}")])
+        .ok_or_else(|| format!("git cannot read {CONFIG_FILE} of {label}"))?;
+    let config = config::read(&bytes)
+        .map_err(|_| format!("{CONFIG_FILE} of {label} is outside what navori models"))?;
+    let gate = config::full_gate(&config.data)
+        .map_err(|_| format!("{CONFIG_FILE} of {label}: qualityGate.full is not text"))?;
+    Ok(gate.filter(|gate| !gate.trim().is_empty()))
 }
 
 fn read_gate(cwd: &Path) -> Result<String, String> {
@@ -471,6 +491,34 @@ impl Facts for Live<'_> {
             Ok(gate) => gate,
             Err(why) => return unavailable(why),
         };
+        // The gate a receipt proves is the base's (#2110): `origin/<base>` as `role_checked`
+        // last fetched it. A branch that changed it merges through the owner; a base that moved
+        // after the fork leaves the receipt stale, the same cause `receipt sign` reports.
+        let reference = format!("origin/{base}");
+        let base_gate = match gate_at(&worktree.path, &reference, &reference) {
+            Ok(gate) => gate,
+            Err(why) => return unavailable(why),
+        };
+        let governing = governing_full_gate(base_gate.as_deref(), &gate, || {
+            let fork = super::git_text(&worktree.path, &["merge-base", "HEAD", &reference])
+                .filter(|sha| !sha.is_empty())
+                .ok_or_else(|| {
+                    format!("the fork point of this branch and {reference} cannot be found")
+                })?;
+            gate_at(&worktree.path, &fork, "the fork point")
+        });
+        match governing {
+            Err(why) => return unavailable(why),
+            Ok(Err(GateMismatch::BaseMoved)) => {
+                return Ok(ReceiptState::Stale(vec!["gate".to_owned()]));
+            }
+            Ok(Err(GateMismatch::BranchChanged)) => {
+                return unavailable(format!(
+                    "this branch changes qualityGate.full (it differs from {reference}): the owner merges it"
+                ));
+            }
+            Ok(Ok(_)) => {}
+        }
         let Some(result) = check_receipt(&CheckOptions {
             cwd: &root.cwd,
             process_cwd: &root.cwd,
@@ -663,6 +711,38 @@ mod tests {
     }
 
     #[test]
+    fn autonomy_live_gate_at_fails_closed_and_reads_absent_only_from_a_commit_without_a_gate() {
+        let (root, repo) = world("gate-at");
+        // A ref that does not resolve is an error, not "no gate": the base cannot be skipped.
+        let err = gate_at(&repo, "origin/nope", "origin/nope").expect_err("unresolvable");
+        assert!(err.contains("cannot be resolved"), "{err}");
+        // A commit without a config has no gate.
+        assert_eq!(gate_at(&repo, "origin/dev", "origin/dev"), Ok(None));
+        let commit = |text: &str| {
+            std::fs::write(repo.join(CONFIG_FILE), text).expect("config");
+            git(&repo, &["add", "."]);
+            git(&repo, &["commit", "-q", "-m", "config"]);
+        };
+        let schema = r#""name":"x","version":"1.0.0","engines":["claude"],"preset":"custom","language":"en","branchBase":"dev","gitignoreHarness":"off","commits":"conventional-es""#;
+        commit(&format!(r#"{{{schema}}}"#));
+        assert_eq!(gate_at(&repo, "HEAD", "HEAD"), Ok(None));
+        commit(&format!(
+            r#"{{{schema},"qualityGate":{{"fast":"true","full":" "}}}}"#
+        ));
+        assert_eq!(gate_at(&repo, "HEAD", "HEAD"), Ok(None));
+        commit(&format!(
+            r#"{{{schema},"qualityGate":{{"fast":"true","full":"bun check"}}}}"#
+        ));
+        assert_eq!(
+            gate_at(&repo, "HEAD", "HEAD"),
+            Ok(Some("bun check".to_owned()))
+        );
+        commit("{ not json");
+        assert!(gate_at(&repo, "HEAD", "HEAD").is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn autonomy_live_changed_paths_see_a_flight_rules_change_beyond_100_files() {
         let (root, repo) = world("many");
         for n in 0..120 {
@@ -722,6 +802,22 @@ mod tests {
         assert_eq!(list[1].branch.as_deref(), Some("feat/x"));
         assert_eq!(list[1].head, "bbb");
         assert_eq!(list[2].branch, None);
+    }
+
+    #[test]
+    fn config_full_gate_tells_absent_text_and_not_text_apart() {
+        let parse = |text: &str| js_json::parse(text).map(|v| config::full_gate(&v));
+        assert_eq!(parse("{}"), Some(Ok(None)));
+        assert_eq!(parse(r#"{"qualityGate":{"full":null}}"#), Some(Ok(None)));
+        assert_eq!(
+            parse(r#"{"qualityGate":{"full":" "}}"#),
+            Some(Ok(Some(" ".to_owned())))
+        );
+        assert_eq!(
+            parse(r#"{"qualityGate":{"full":3}}"#),
+            Some(Err(config::NotText))
+        );
+        assert_eq!(parse(r#"{"qualityGate":3}"#), Some(Err(config::NotText)));
     }
 
     #[test]

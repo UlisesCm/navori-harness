@@ -825,5 +825,20 @@
       "crates/navori-core/tests/containment.rs::commit_containment_dangling_leaf_refuses_the_whole_batch",
       "crates/navori-core/src/init/tests.rs::migrate_containment_snapshot_skips_nested_links"
     ]
+  },
+  {
+    "id": "receipt-sign-requires-green-full",
+    "ref": "#2110",
+    "introducedBy": "e66989f9f1a971ca561efc1c95528ec12ffe406a",
+    "reason": "A full receipt sign (explicit --gate-ran full, or no flag) refuses unless a green navori gate full ran on the same bytes in this checkout, and its gate is the base's qualityGate.full (a branch that changes its own gate is refused); the pinned TS signs without any gate evidence (#2108).",
+    "kind": "module",
+    "tests": [
+      "receipt_sign_parity"
+    ],
+    "rustTests": [
+      "crates/navori-core/src/gate/cache.rs::full_evidence_classifies_each_cause",
+      "crates/navori-core/src/diagnose/receipt.rs::governing_full_gate_follows_the_base",
+      "crates/navori-oracle-tests/tests/acceptance_0070.rs::step_3b_a_red_full_gate_blocks_the_full_sign"
+    ]
   }
 ]

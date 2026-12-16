@@ -685,6 +685,7 @@ const es: Record<string, CommandDoc> = {
     notes: [
       "Solo publica cuando el JSON devuelve status ok.",
       "`gate` es de solo lectura: devuelve { gateKind, reason, unit, closingMilestone } y decide si el ciclo del milestone necesita el gate acotado (scoped) o el completo (full). Un receipt scoped no es fresh: solo permite el commit, nunca el PR.",
+      "Una firma full (sin flag o `--gate-ran full`) exige un `navori gate full` verde registrado sobre los mismos bytes, y el gate es el `qualityGate.full` de la rama base; el registro protege de errores, no es una frontera de seguridad.",
     ],
   },
   plan: {
@@ -1552,6 +1553,7 @@ const en: Record<string, CommandDoc> = {
     notes: [
       "Publish only when JSON returns status ok.",
       "`gate` is read-only: it returns { gateKind, reason, unit, closingMilestone } and decides whether the milestone's cycle needs the scoped or the full gate. A scoped receipt is never fresh: it only allows the commit, never the PR.",
+      "A full sign (no flag or `--gate-ran full`) needs a green `navori gate full` recorded on the same bytes, and the gate is the base branch's `qualityGate.full`; the record guards against mistakes, it is not a security boundary.",
     ],
   },
   plan: {
@@ -2541,6 +2543,7 @@ const zhCN: Record<string, CommandDoc> = {
     notes: [
       "仅 JSON 返回 status ok 才发布。",
       "gate 只读，返回 { gateKind, reason, unit, closingMilestone }，决定 scoped/full。scoped receipt 从不 fresh，只允许提交，不允许创建 PR。",
+      "签署完整收据（无标志或 `--gate-ran full`）要求同一字节上有一次绿色的 `navori gate full` 记录，且 gate 取自基线分支的 `qualityGate.full`；该记录只用于防止误操作，并非安全边界。",
     ],
   },
   plan: {

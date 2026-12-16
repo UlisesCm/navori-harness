@@ -773,3 +773,76 @@ fn reuse_green_defaults_to_true() {
     assert_eq!(gate(&world, &repo, GateKind::Full).0, 0);
     assert!(gate(&world, &repo, GateKind::Full).1.contains("cached"));
 }
+
+// ---- the outcome of a full run (#2110) ----
+
+fn forced(world: &World, repo: &Path, force: bool) -> (i32, String) {
+    let req = GateRun {
+        kind: GateKind::Full,
+        force,
+        cwd: repo,
+        process_cwd: &world.temp.path(""),
+        env: &world.env,
+        now_millis: None,
+        lock: LockOptions::default(),
+    };
+    match run_gate(&req) {
+        GateOutcome::Done(done) => (done.exit_code, done.stdout),
+        GateOutcome::Delegate(why) => panic!("delegated: {why}"),
+    }
+}
+
+#[test]
+fn a_red_full_run_drops_the_full_green_of_its_bytes_and_writes_last_full() {
+    let world = World::new("last-full");
+    let rc = world.temp.path("rc");
+    stub(
+        &world.temp.path("bin"),
+        "npm",
+        &format!("exit $(cat {})", rc.display()),
+    );
+    let repo = world.temp.path("repo");
+    init_repo(&repo, &config(OK));
+    let last = repo.join(".navori/state/gate/last-full.json");
+    let results = repo.join(".navori/state/gate/results.json");
+
+    fs::write(&rc, "0").expect("rc");
+    assert_eq!(forced(&world, &repo, false).0, 0);
+    assert!(
+        fs::read_to_string(&results)
+            .expect("results")
+            .contains("\"kind\":\"full\"")
+    );
+    assert!(
+        fs::read_to_string(&last)
+            .expect("last")
+            .contains("\"exitCode\":0")
+    );
+
+    // A red on the same bytes: the verdict is unchanged, the green is gone, the slot says red.
+    fs::write(&rc, "1").expect("rc");
+    let (code, stdout) = forced(&world, &repo, true);
+    assert_eq!(code, 1, "{stdout}");
+    assert!(!stdout.contains("last-full"), "{stdout}");
+    assert!(
+        !fs::read_to_string(&results)
+            .expect("results")
+            .contains("\"kind\":\"full\"")
+    );
+    let slot = fs::read_to_string(&last).expect("last");
+    assert!(
+        slot.contains("\"exitCode\":1") && slot.contains("\"log\":\".navori/state/gate/full-"),
+        "{slot}"
+    );
+
+    // Without the dropped green a plain run executes again instead of answering cached.
+    fs::write(&rc, "0").expect("rc");
+    let (code, stdout) = forced(&world, &repo, false);
+    assert_eq!(code, 0, "{stdout}");
+    assert!(!stdout.contains("cached"), "{stdout}");
+    assert!(
+        fs::read_to_string(&last)
+            .expect("last")
+            .contains("\"exitCode\":0")
+    );
+}

@@ -383,6 +383,31 @@ pub fn reuse_green(data: &JsValue) -> bool {
     gate.get("reuseGreen") != Some(&JsValue::Bool(false))
 }
 
+/// `qualityGate.full` is present but not text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NotText;
+
+/// `qualityGate.full` of a parsed config: `Ok(None)` when the config, `qualityGate` or `full` is
+/// absent or null, the text as written (blank included) when it is a string, and [`NotText`] for
+/// any other type or a string Rust cannot represent.
+///
+/// # Errors
+/// [`NotText`] as described above.
+pub fn full_gate(data: &JsValue) -> Result<Option<String>, NotText> {
+    let JsValue::Object(root) = data else {
+        return Err(NotText);
+    };
+    match root.get("qualityGate") {
+        None | Some(JsValue::Undefined | JsValue::Null) => Ok(None),
+        Some(JsValue::Object(gates)) => match gates.get("full") {
+            None | Some(JsValue::Undefined | JsValue::Null) => Ok(None),
+            Some(JsValue::String(text)) => text.to_rust().map(Some).ok_or(NotText),
+            Some(_) => Err(NotText),
+        },
+        Some(_) => Err(NotText),
+    }
+}
+
 /// One entry of `RETIRED_CONFIG_KEYS`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Retired {
